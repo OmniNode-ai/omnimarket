@@ -94,6 +94,8 @@ async def closer_worker(
         batch_width=2,
         run_budget_seconds=budget,
     )
+    # These tests move the server's clock during a read, which no real heartbeat can keep up with.
+    sources.heartbeat_timeout_seconds = 5000
 
     async def client(target: str, namespace: str) -> object:
         return env.client

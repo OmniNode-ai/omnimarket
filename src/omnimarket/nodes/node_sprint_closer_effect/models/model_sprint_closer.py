@@ -351,7 +351,12 @@ class ModelSprintCloserTicketList(BaseModel):
     ticket_ids: tuple[str, ...]
     batch_width: int = Field(ge=1, description="Tickets read at once.")
     run_budget_seconds: int = Field(
-        ge=1, description="No batch starts after this long."
+        ge=1, description="No ticket starts after this long."
+    )
+    heartbeat_timeout_seconds: int | None = Field(
+        default=None,
+        ge=1,
+        description="Silence after which a ticket read counts as cut; None in a list recorded before heartbeats.",
     )
 
 
@@ -364,7 +369,7 @@ class ModelSprintCloserRunResult(BaseModel):
     outcomes: tuple[ModelTicketOutcome, ...] = ()
     not_reached: tuple[str, ...] = Field(
         default=(),
-        description="Tickets no batch started before the run budget ran out; the next run reads them after the unread ones.",
+        description="Tickets not started before the run budget ran out; the next run reads them after the unread ones.",
     )
     readings_owed: tuple[ModelReadingOwed, ...] = Field(
         default=(),

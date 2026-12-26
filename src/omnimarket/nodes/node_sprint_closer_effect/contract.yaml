@@ -17,7 +17,7 @@ description: >-
   The state changes first and the Done comment follows only when the ticket reads back Done; a ticket left gets one
   comment naming what is missing, written again only when that changes. The rule lives
   once, in handler_sprint_closer_eligibility.decide_eligibility. On Temporal the run is one workflow: one activity
-  lists the tickets, then one activity per ticket, read in batches within a run budget; a schedule starts it every 2 hours and a SEEN RUNNING mark starts
+  lists the tickets, then one activity per ticket, read in places that each take the next ticket when free, within a run budget; a schedule starts it every 2 hours and a SEEN RUNNING mark starts
   one run per change. At its end the run asks node_closer_run_verdict_compute whether it is completed, degraded or
   failed, carries the answer in its result, and ends the workflow as failed when the answer is failed.
 input_model:
@@ -98,6 +98,10 @@ sprint_closer:
   actor: "sprint-closer-workflow (no model)"
   activity_timeout_seconds: 1200
   activity_max_attempts: 3
+  # Whole seconds (int). A ticket read with no heartbeat for the timeout is taken as cut by an ended worker and is
+  # started again; the read sends one every interval. To move to the settings store with the other values here.
+  activity_heartbeat_timeout_seconds: 60
+  activity_heartbeat_interval_seconds: 10
   # Where the host keeps its copies of the settings store's records; the exclusion list is read from its copy there when
   # the process declares no store. How old a copy may be is its stale_after_s in the host's keep list record.
   store_snapshot_root: ~/.local/state/onex/overlay-store
@@ -166,5 +170,5 @@ env_dependencies:
     required: false
     default: "4320"
     description: >-
-      Read by the worker. Seconds after which a run starts no new batch: two thirds of the 6480 s execution timeout of the 2-hour
+      Read by the worker. Seconds after which a run starts no new ticket: two thirds of the 6480 s execution timeout of the 2-hour
       schedule. The tickets not reached are named in the result and read in the next run, after any unread ticket.

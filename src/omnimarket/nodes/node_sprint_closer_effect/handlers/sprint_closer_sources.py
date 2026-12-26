@@ -299,6 +299,8 @@ def _error_name(exc: BaseException) -> str:
 class ProtocolSprintCloserSources(Protocol):
     batch_width: int
     run_budget_seconds: int
+    heartbeat_timeout_seconds: int
+    heartbeat_interval_seconds: float
 
     def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]: ...
 
@@ -666,7 +668,7 @@ class LiveSprintCloserSources:
     read_order: TicketReadOrder | None = None
     # Asked before any Done; None: nothing answers, so no ticket is set Done.
     closeout: ProtocolCloseoutDecision | None = None
-    # Tickets read at once, and the seconds after which a run starts no new batch.
+    # Tickets read at once, and the seconds after which a run starts no new ticket.
     batch_width: int = field(
         default_factory=lambda: int(_contract_default("ONEX_SPRINT_CLOSER_BATCH_WIDTH"))
     )
@@ -674,6 +676,13 @@ class LiveSprintCloserSources:
         default_factory=lambda: int(
             _contract_default("ONEX_SPRINT_CLOSER_RUN_BUDGET_S")
         )
+    )
+    # A ticket read sends a heartbeat every interval; this long without one, its worker is taken to have ended.
+    heartbeat_timeout_seconds: int = field(
+        default_factory=lambda: _closer_seconds("activity_heartbeat_timeout_seconds")
+    )
+    heartbeat_interval_seconds: float = field(
+        default_factory=lambda: _closer_seconds("activity_heartbeat_interval_seconds")
     )
     # A ticket left only by checks that can run later is read again: the wait before each new read, the reads in
     # all, and the seconds of the activity limit no read may use, kept for the ticket's writes.
@@ -989,15 +998,24 @@ class LiveSprintCloserSources:
         )
 
 
-def _contract_default(name: str) -> str:
-    """The default the node's own contract.yaml declares for one of its env settings."""
+def _contract() -> dict[str, dict[str, object]]:
     text = (
         resources.files("omnimarket.nodes.node_sprint_closer_effect")
         .joinpath("contract.yaml")
         .read_text(encoding="utf-8")
     )
-    entry = yaml.safe_load(text)["env_dependencies"][name]
+    return cast("dict[str, dict[str, object]]", yaml.safe_load(text))
+
+
+def _contract_default(name: str) -> str:
+    """The default the node's own contract.yaml declares for one of its env settings."""
+    entry = cast("dict[str, object]", _contract()["env_dependencies"][name])
     return str(entry["default"])
+
+
+def _closer_seconds(key: str) -> int:
+    """A whole number of seconds from the contract's ``sprint_closer`` block."""
+    return int(str(_contract()["sprint_closer"][key]))
 
 
 def live_sources_from_env(

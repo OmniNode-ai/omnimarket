@@ -1,0 +1,434 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""A closer run reads tickets in places: a place takes the next ticket as soon as it is free. A read cut by an ended
+worker starts again, a read past its own limit is not read again, and a run recorded in batches still replays.
+
+Right answers, worked out by hand, for four places unless said otherwise:
+
+========================================  =====================================================================
+case                                      answer
+========================================  =====================================================================
+nine tickets, the first very slow         2..9 are all read while 1 runs; at most 4 at once; outcomes in list
+                                          order; nothing unreached
+nine quick tickets                        each read once; at most 4 at once; nothing unreached
+run time ends while three reads run       1..4 read, the three running ones finish; 5..9 unreached
+two of the running reads cut              each of the two is read twice; every outcome is whole
+one read slower than its limit            read once; named with that cause; counted as errored, not checked
+one read fails with an ordinary error     read twice (two attempts); its place takes further tickets
+two tickets                               at most 2 at once
+empty list                                no outcomes, nothing unreached, run verdict nothing_listed
+========================================  =====================================================================
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+import time
+import uuid
+from collections import Counter
+from collections.abc import AsyncIterator, Callable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+from temporalio import activity
+from temporalio.client import WorkflowHistory
+from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
+from temporalio.worker import Replayer, Worker
+
+from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_run_verdict import (
+    CloserRunVerdict,
+)
+from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
+    LinearIssue,
+    LiveSprintCloserSources,
+    TicketReadOrder,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer import (
+    WORKFLOW_NAME,
+    SprintCloserActivities,
+    SprintCloserWorkflow,
+)
+from omnimarket.nodes.node_sprint_closer_effect.models import (
+    EnumCheckStatus,
+    ModelCheckResult,
+    ModelSprintCloserPlan,
+    ModelSprintCloserRunResult,
+)
+
+pytestmark = pytest.mark.unit
+
+QUEUE = "sprint-closer-slot-test"
+HISTORY = Path(__file__).parent / "fixtures" / "sprint_closer_history_in_batches.json"
+SLOTS_MARKER = "sprint-closer-ticket-slots"
+PASS = (
+    ModelCheckResult(evidence_id="c1", status=EnumCheckStatus.PASS, binds=("AC1",)),
+)
+
+
+def _ids(count: int) -> list[str]:
+    return [f"OMN-{n}" for n in range(1, count + 1)]
+
+
+class FakeLinear:
+    def __init__(self, ids: list[str]) -> None:
+        self.ids = ids
+
+    def open_issue_ids(self, project_id: str) -> list[str]:
+        return list(self.ids)
+
+    def read_issue(self, ticket_id: str) -> LinearIssue:
+        return LinearIssue(
+            identifier=ticket_id,
+            title=ticket_id,
+            description="## Acceptance criteria\n\n- [ ] AC1: one\n",
+            state="In Review",
+            assignee="Owner",
+        )
+
+
+class FakeDod:
+    """Counts reads and the most at once; ``on_read`` is what one read does before it answers."""
+
+    def __init__(self, on_read: Callable[[str], None] | None = None) -> None:
+        self.on_read = on_read
+        self.order: list[str] = []
+        self.done: list[str] = []
+        self.calls: Counter[str] = Counter()
+        self.running = 0
+        self.peak = 0
+        self.lock = threading.Lock()
+
+    def run(
+        self, ticket_id: str
+    ) -> tuple[str | None, str | None, tuple[ModelCheckResult, ...]]:
+        with self.lock:
+            self.order.append(ticket_id)
+            self.calls[ticket_id] += 1
+            self.running += 1
+            self.peak = max(self.peak, self.running)
+        try:
+            if self.on_read:
+                self.on_read(ticket_id)
+            else:
+                time.sleep(0.05)
+            return "r@abc:contracts/x.yaml", None, PASS
+        finally:
+            with self.lock:
+                self.running -= 1
+                self.done.append(ticket_id)
+
+
+def _sources(
+    dod: FakeDod, ids: list[str], state_dir: Path, width: int = 4, budget: int = 600
+) -> LiveSprintCloserSources:
+    sources = LiveSprintCloserSources(
+        linear=cast(Any, FakeLinear(ids)),
+        dod=cast(Any, dod),
+        read_order=TicketReadOrder(state_dir),
+        batch_width=width,
+        run_budget_seconds=budget,
+    )
+    _beats(sources, timeout=600, interval=0.2)
+    return sources
+
+
+def _beats(sources: LiveSprintCloserSources, timeout: int, interval: float) -> None:
+    for name, value in (
+        ("heartbeat_timeout_seconds", timeout),
+        ("heartbeat_interval_seconds", interval),
+    ):
+        setattr(sources, name, value)
+
+
+def _plan(**kw: object) -> str:
+    base: dict[str, object] = {
+        "project_id": "p",
+        "owner_assignees": ("Owner",),
+        "actor": "test (none)",
+        "retry_initial_seconds": 1,
+        "activity_max_attempts": 2,
+    }
+    base.update(kw)
+    return ModelSprintCloserPlan.model_validate(base).model_dump_json()
+
+
+@pytest.fixture
+async def env() -> AsyncIterator[WorkflowEnvironment]:
+    environment = await WorkflowEnvironment.start_time_skipping()
+    try:
+        yield environment
+    finally:
+        await environment.shutdown()
+
+
+async def _run(
+    env: WorkflowEnvironment, sources: LiveSprintCloserSources, plan: str
+) -> tuple[ModelSprintCloserRunResult, WorkflowHistory]:
+    acts = SprintCloserActivities(sources, CloserRunVerdict())
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE,
+            workflows=[SprintCloserWorkflow],
+            activities=[acts.list_tickets, acts.run_ticket, acts.run_verdict],
+            activity_executor=pool,
+        ):
+            handle = await env.client.start_workflow(
+                WORKFLOW_NAME, plan, id=f"slots-{uuid.uuid4()}", task_queue=QUEUE
+            )
+            raw = await asyncio.wait_for(handle.result(), timeout=90)
+            history = await handle.fetch_history()
+    return ModelSprintCloserRunResult.model_validate_json(raw), history
+
+
+async def test_slow_ticket_holds_one_place_while_the_others_go_on(
+    env: WorkflowEnvironment, tmp_path: Path
+) -> None:
+    ids = _ids(9)
+    others_read = threading.Event()
+    went_on: list[bool] = []
+
+    def read(ticket_id: str) -> None:
+        if ticket_id == ids[0]:
+            went_on.append(others_read.wait(timeout=8))
+            return
+        time.sleep(0.1)
+        if len([i for i in dod.done if i != ids[0]]) >= 7:
+            others_read.set()
+
+    dod = FakeDod(read)
+    result, _ = await _run(env, _sources(dod, ids, tmp_path), _plan())
+    assert went_on == [True], "the other places waited for the slow ticket"
+    assert dod.peak == 4
+    assert all(dod.calls[i] == 1 for i in ids)
+    assert [o.ticket_id for o in result.outcomes] == ids
+    assert result.not_reached == ()
+
+
+async def test_slow_ticket_holds_one_place_and_quick_tickets_all_end(
+    env: WorkflowEnvironment, tmp_path: Path
+) -> None:
+    ids = _ids(9)
+    dod = FakeDod()
+    result, _ = await _run(env, _sources(dod, ids, tmp_path), _plan())
+    assert dod.peak <= 4
+    assert dod.calls == Counter(ids)
+    assert [o.ticket_id for o in result.outcomes] == ids
+    assert result.not_reached == ()
+
+
+async def test_slow_ticket_holds_one_place_but_none_starts_after_the_run_time(
+    env: WorkflowEnvironment, tmp_path: Path
+) -> None:
+    """Three reads are still running when the run's time passes and the fourth ends: nothing else starts."""
+    ids = _ids(9)
+
+    def read(ticket_id: str) -> None:
+        time.sleep(3.5 if ticket_id == ids[3] else 5.0)
+
+    dod = FakeDod(read)
+    result, _ = await _run(env, _sources(dod, ids, tmp_path, budget=3), _plan())
+    assert sorted(dod.order) == ids[:4]
+    assert [o.ticket_id for o in result.outcomes] == ids[:4]
+    assert all(o.error is None for o in result.outcomes)
+    assert result.not_reached == tuple(ids[4:])
+
+
+async def test_slow_ticket_holds_one_place_and_a_failed_one_frees_its_place(
+    env: WorkflowEnvironment, tmp_path: Path
+) -> None:
+    ids = _ids(9)
+
+    def read(ticket_id: str) -> None:
+        if ticket_id == ids[1]:
+            raise RuntimeError(f"{ticket_id} unreadable")
+        time.sleep(0.05)
+
+    dod = FakeDod(read)
+    result, _ = await _run(env, _sources(dod, ids, tmp_path, width=1), _plan())
+    assert dod.calls[ids[1]] == 2
+    assert all(dod.calls[i] == 1 for i in ids if i != ids[1])
+    assert [o.ticket_id for o in result.outcomes] == ids
+    assert "unreadable" in (result.outcomes[1].error or "")
+
+
+@pytest.mark.parametrize("count", [2, 0])
+async def test_slow_ticket_holds_one_place_with_fewer_tickets_than_places(
+    env: WorkflowEnvironment, tmp_path: Path, count: int
+) -> None:
+    ids = _ids(count)
+    dod = FakeDod()
+    result, _ = await _run(env, _sources(dod, ids, tmp_path), _plan())
+    assert dod.peak <= count
+    assert [o.ticket_id for o in result.outcomes] == ids
+    assert result.not_reached == ()
+    assert result.run_verdict is not None
+    assert (result.run_verdict.reason == "nothing_listed") is (count == 0)
+
+
+async def test_cut_read_starts_again_after_its_worker_ended(
+    env: WorkflowEnvironment, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dead worker sends no heartbeat: the first attempt of two reads sends none and does not end in time."""
+    ids = _ids(9)
+    cut = {ids[0], ids[1]}
+    release = threading.Event()
+    real_heartbeat = activity.heartbeat
+    first_attempts: set[str] = set()
+
+    def heartbeat(*details: Any) -> None:
+        if details[0] not in cut or activity.info().attempt > 1:
+            real_heartbeat(*details)
+
+    def read(ticket_id: str) -> None:
+        if ticket_id in cut and ticket_id not in first_attempts:
+            first_attempts.add(ticket_id)
+            release.wait(timeout=12)
+            return
+        time.sleep(0.05)
+
+    monkeypatch.setattr(activity, "heartbeat", heartbeat)
+    dod = FakeDod(read)
+    sources = _sources(dod, ids, tmp_path)
+    _beats(sources, timeout=2, interval=0.2)
+    started = time.monotonic()
+    try:
+        result, _ = await _run(env, sources, _plan(activity_timeout_seconds=60))
+    finally:
+        release.set()
+    assert dod.calls == Counter(ids) + Counter(cut), "a cut read did not start again"
+    assert time.monotonic() - started < 60
+    assert [o.ticket_id for o in result.outcomes] == ids
+    assert all(o.error is None for o in result.outcomes)
+
+
+async def test_cut_read_starts_again_but_a_read_past_its_limit_does_not(
+    tmp_path: Path,
+) -> None:
+    """On the real server: the time-skipping test server ignores which kind of time-out is not to be retried."""
+    ids = _ids(6)
+    slow = ids[2]
+
+    def read(ticket_id: str) -> None:
+        time.sleep(5 if ticket_id == slow else 0.05)
+
+    dod = FakeDod(read)
+    real = await WorkflowEnvironment.start_local()
+    try:
+        result, _ = await _run(
+            real,
+            _sources(dod, ids, tmp_path),
+            _plan(activity_timeout_seconds=2, activity_max_attempts=3),
+        )
+    finally:
+        await real.shutdown()
+    assert dod.calls[slow] == 1, "a read slower than its limit was read again"
+    by_id = {o.ticket_id: o for o in result.outcomes}
+    assert list(by_id) == ids
+    assert "time limit of 2 s" in (by_id[slow].error or "")
+    assert result.run_verdict is not None
+    assert (result.run_verdict.checked, result.run_verdict.errored) == (5, 1)
+
+
+def _beat_times(sources: LiveSprintCloserSources, plan: str) -> list[float]:
+    times: list[float] = []
+    env = ActivityEnvironment()
+    env.on_heartbeat = lambda *_: times.append(time.monotonic())
+    env.run(
+        SprintCloserActivities(sources, CloserRunVerdict()).run_ticket, plan, "OMN-1"
+    )
+    return times
+
+
+def test_cut_read_starts_again_because_the_read_beats_and_stops(
+    tmp_path: Path,
+) -> None:
+    dod = FakeDod(lambda _: time.sleep(1.0))
+    times = _beat_times(_sources(dod, ["OMN-1"], tmp_path), _plan())
+    assert len(times) >= 2, "the read sent no heartbeat beside it"
+    ended = len(times)
+    time.sleep(0.6)
+    assert len(times) == ended, "the heartbeat went on after the read ended"
+
+
+def test_cut_read_starts_again_and_the_beat_stops_at_the_read_limit(
+    tmp_path: Path,
+) -> None:
+    dod = FakeDod(lambda _: time.sleep(2.5))
+    started = time.monotonic()
+    times = _beat_times(
+        _sources(dod, ["OMN-1"], tmp_path), _plan(activity_timeout_seconds=1)
+    )
+    assert times, "the read sent no heartbeat beside it"
+    assert max(times) - started < 1.5, "the heartbeat kept a hung read alive"
+
+
+def test_cut_read_starts_again_within_two_minutes_by_the_declared_values() -> None:
+    cfg = runtime_sprint_closer.load_config()
+    timeout = cast(int, cfg["activity_heartbeat_timeout_seconds"])
+    interval = cast(int, cfg["activity_heartbeat_interval_seconds"])
+    assert 0 < interval < timeout
+    assert (
+        timeout
+        + ModelSprintCloserPlan.model_fields["retry_initial_seconds"].default * 2
+        < 120
+    )
+
+
+def _marked(history: WorkflowHistory) -> bool:
+    return any(
+        SLOTS_MARKER in payload.data.decode()
+        for event in history.events
+        for payloads in event.marker_recorded_event_attributes.details.values()
+        for payload in payloads.payloads
+    )
+
+
+async def test_running_workflow_survives_the_change_of_a_run_recorded_in_batches(
+    env: WorkflowEnvironment, tmp_path: Path
+) -> None:
+    recorded = json.loads(HISTORY.read_text(encoding="utf-8"))
+    replayer = Replayer(workflows=[SprintCloserWorkflow])
+    events = recorded["events"]
+    scheduled = [
+        n for n, e in enumerate(events) if "activityTaskScheduledEventAttributes" in e
+    ]
+    # Whole, and cut while the first batch runs: the worker changed in the middle of the run.
+    for cut in (events, events[: scheduled[2] + 1]):
+        await replayer.replay_workflow(
+            WorkflowHistory.from_json("recorded", {"events": cut})
+        )
+    ids = _ids(3)
+    _, history = await _run(env, _sources(FakeDod(), ids, tmp_path), _plan())
+    assert _marked(history), "a new run does not mark that it reads in places"
+    await replayer.replay_workflow(history)
+
+
+async def test_running_workflow_survives_the_change_and_unreached_are_read_first(
+    env: WorkflowEnvironment, tmp_path: Path
+) -> None:
+    ids = _ids(6)
+    loop = asyncio.get_running_loop()
+
+    def outlast(_: str) -> None:
+        asyncio.run_coroutine_threadsafe(
+            env.sleep(timedelta(seconds=601)), loop
+        ).result(timeout=30)
+
+    dod = FakeDod(outlast)
+    plan = _plan(activity_timeout_seconds=5000)
+    sources = _sources(dod, ids, tmp_path, width=2)
+    _beats(sources, timeout=5000, interval=0.2)
+    first, history = await _run(env, sources, plan)
+    assert _marked(history), "a new run does not mark that it reads in places"
+    assert first.not_reached == tuple(ids[2:])
+    again = _sources(dod, ids, tmp_path, width=2)
+    _beats(again, timeout=5000, interval=0.2)
+    second, _ = await _run(env, again, plan)
+    assert [o.ticket_id for o in second.outcomes] == ids[2:4]
