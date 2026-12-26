@@ -94,7 +94,9 @@ description: >
   not on the list (or no overlay) is refused variable_not_allowed; a name or value
   carrying one of the overlay's refuse markers is refused secret_refused; a
   source that cannot be read is refused variable_source_unreadable. All refusals
-  come before any GitHub call, in either mode. repo_variable_set reads the
+  come before any GitHub call, in either mode. A json_compact entry with
+  allow_empty_list writes a selected empty list as [], so a list can be shortened
+  to nothing (OMN-24239); any other empty or absent value is refused. repo_variable_set reads the
   variable, creates it when absent, updates it when the value differs and sends
   no write (replayed) when it already holds the value. repo_variable_get returns
   the value, its sha256 digest and whether it equals the declared source. Only the
