@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27719"
+title: "The fill-tick node stores no queue line naming a fix-site absent at its base"
+summary: >-
+  The floor backfill took a ticket's declared fix-site without checking that the path exists, so it stored a line the
+  queue door refuses with SITE-UNDECLARED. An absent declared site now gives way to a site derived from files at the
+  base, else the ticket is skipped as needs-site. AC1 to AC4 are not delivered here: red_feed.py rows, the
+  continuing-pull-request rows, the 24 hour park of the running producer and the three live fill outputs stay open.
+delivers: ["AC5"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27719-site-at-base"
+    statement: "the fill-tick node stores no line naming a fix-site absent at its base"
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: the fill-tick node never stores a queue line naming a fix-site absent at its base in a repository the host holds; a ticket declaring such a site gets one derived from files at the base, else is skipped as needs-site -- falsifier: uv run pytest tests/test_fill_producer_lines_pass_door.py in omnimarket fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27719-site-at-base-tests"
+    description: >-
+      The CronJob's own entry runs over real git clones and each stored line is put through row_verdict. At the merge
+      base the two absent-site tests fail.
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_fill_producer_lines_pass_door.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27719-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the same tests run through the lab work unit (hosted CI holds no lab bus, so
+      only the local Done gate runs this unbound check). It binds no acceptance criterion; the Lab line carries the
+      reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-deploy-proof-27719 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_fill_producer_lines_pass_door.py -q --no-cov -p no:randomly"
+        cwd: "."
