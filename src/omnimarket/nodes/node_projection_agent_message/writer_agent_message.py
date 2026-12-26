@@ -12,6 +12,12 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.agent_message.settings_store_directory import (
+    SettingsStoreAgentDirectory,
+)
+from omnimarket.handlers.delegation_scenario_settings import (
+    SecretStoreSettingsReader,
+)
 from omnimarket.handlers.handler_projection_runtime_writer import (
     RuntimeProjectionWriter,
 )
@@ -28,6 +34,9 @@ from omnimarket.nodes.node_projection_agent_message.projector_agent_message impo
     AgentMessageProjector,
 )
 from omnimarket.projection.runner import BaseProjectionRunner, MessageMeta
+from omnimarket.protocols.protocol_agent_sender_registry import (
+    ProtocolAgentSenderRegistry,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +61,12 @@ class PostgresAgentMessageStore:
 class AgentMessageRowWriter(BaseProjectionRunner):
     """Write each delivery of the agent message topic as one row, or one counted refused row."""
 
-    def __init__(self, contract_path: Path | None = None) -> None:
+    def __init__(
+        self,
+        contract_path: Path | None = None,
+        registry: ProtocolAgentSenderRegistry | None = None,
+    ) -> None:
+        self._injected_registry = registry
         super().__init__()
         source = (
             contract_path.read_text()
@@ -64,6 +78,14 @@ class AgentMessageRowWriter(BaseProjectionRunner):
         self._contract: dict[str, Any] = yaml.safe_load(source)
         self._handler = AgentMessageProjector(
             dlq_topics=self._contract.get("event_bus", {}).get("dlq_topics", [])
+        )
+
+    def _sender_registry(self) -> ProtocolAgentSenderRegistry:
+        if self._injected_registry is not None:
+            return self._injected_registry
+        return SettingsStoreAgentDirectory(
+            SecretStoreSettingsReader(),
+            self._contract["sender_proof"]["settings_store"],
         )
 
     @property
@@ -109,7 +131,7 @@ class AgentMessageRowWriter(BaseProjectionRunner):
         delivery = ModelAgentMessageDelivery(
             topic=topic, partition=meta.partition, offset=meta.offset, payload=data
         )
-        row = self._handler.handle(delivery)
+        row = await self._handler.read(delivery, self._sender_registry())
         inserted = await PostgresAgentMessageStore(self.db).put(row)
         # The counted row is stored first; the dead-letter copy follows for a refused record that was new.
         envelope = self._handler.dlq_envelope(delivery, row) if inserted else None

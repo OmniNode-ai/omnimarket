@@ -15,6 +15,9 @@ from typing import Any
 import pytest
 from pydantic import SecretStr
 
+from omnimarket.handlers.agent_message.settings_store_directory import (
+    SettingsStoreAgentDirectory,
+)
 from omnimarket.models.agent_message.model_agent_sender_registry_request import (
     EnumAgentSenderRegistryOperation,
     ModelAgentSenderRegistryRequest,
@@ -24,9 +27,6 @@ from omnimarket.models.agent_message.model_agent_sender_registry_result import (
 )
 from omnimarket.models.secret_store.model_secret_store_overlay import (
     ModelSecretStoreOverlay,
-)
-from omnimarket.nodes.node_agent_message_effect.adapters.adapter_settings_store_agent_directory import (
-    SettingsStoreAgentDirectory,
 )
 from omnimarket.nodes.node_agent_message_effect.handlers.handler_agent_message import (
     load_contract,

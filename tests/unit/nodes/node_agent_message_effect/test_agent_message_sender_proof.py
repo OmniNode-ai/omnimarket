@@ -21,6 +21,10 @@ from omnimarket.handlers.agent_message.signature import (
     canonical_signing_bytes,
     sign_message,
 )
+from omnimarket.handlers.agent_message.verifier import (
+    AgentMessageVerificationError,
+    AgentMessageVerifier,
+)
 from omnimarket.models.agent_message.model_agent_message import (
     MAX_TEXT_CHARS,
     ModelAgentMessage,
@@ -33,10 +37,6 @@ from omnimarket.models.agent_message.model_agent_message_result import (
 )
 from omnimarket.models.agent_message.model_agent_signing_key import (
     ModelAgentSigningKey,
-)
-from omnimarket.nodes.node_agent_message_effect.handlers.agent_message_verifier import (
-    AgentMessageVerificationError,
-    AgentMessageVerifier,
 )
 from omnimarket.nodes.node_agent_message_effect.handlers.handler_agent_message import (
     HandlerAgentMessage,

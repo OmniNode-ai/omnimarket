@@ -7,10 +7,10 @@ from typing import Protocol
 from omnimarket.models.agent_message.model_agent_signing_key import (
     ModelAgentSigningKey,
 )
-from omnimarket.models.agent_message.model_registered_agent_sender import (
-    ModelRegisteredAgentSender,
-)
 from omnimarket.nodes.node_event_emit_effect import ModelEmitRequest, ModelEmitResult
+from omnimarket.protocols.protocol_agent_sender_registry import (
+    ProtocolAgentSenderRegistry,
+)
 
 
 class ProtocolAgentMessageEmitter(Protocol):
@@ -21,14 +21,6 @@ class ProtocolAgentMessageBus(Protocol):
     async def read_to_end(self, topic: str) -> list[bytes]:
         """Every record ``topic`` held when the read began; it raises rather than return part of them."""
         ...
-
-
-class ProtocolAgentSenderRegistry(Protocol):
-    """The sender registry and the cutover flag, both read from the settings store (never from the message)."""
-
-    async def lookup(self, name: str) -> ModelRegisteredAgentSender | None: ...
-
-    async def accepts_legacy(self) -> bool: ...
 
 
 class ProtocolAgentSigningKeys(Protocol):
