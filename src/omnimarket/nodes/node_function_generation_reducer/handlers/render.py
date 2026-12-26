@@ -66,6 +66,123 @@ return max(value, floor)
 ```"""
 
 
+# Written into a level's test file: records the calls the checked function makes and judges each one against
+# its own contract, deepest first. Without a value in its checks a call of the right type stays unjudged.
+_TRACE = """def _judged(name, seen):
+    args, result, error, held, typed = seen
+    for values, matches in held:
+        if values == args:
+            return "ok" if matches(result, error) else "fails"
+    if error is not None:
+        return "unknown" if isinstance(error, (ImportError, OSError)) else "fails"
+    return "unknown" if typed(result) else "fails"
+
+
+def _blame(calls, depth=1):
+    unknown = None
+    for name, seen, inner in calls:
+        verdict = _judged(name, seen)
+        if verdict == "ok":
+            continue
+        deeper = _blame(inner, depth + 1)
+        if deeper and deeper[0] == "helper":
+            return deeper
+        if verdict == "fails":
+            args, result, error, _, _ = seen
+            got = f"raised {error!r}" if error is not None else f"returned {result!r}"
+            shown = ", ".join(f"{k}={v!r}" for k, v in args)
+            return ("helper", name, depth, f"{name}({shown}) {got}", args)
+        unknown = unknown or deeper or (
+            "unassigned", name, depth, f"no value in the checks of {name} judges this call: " + ", ".join(f"{k}={v!r}" for k, v in seen[0]), ()
+        )
+    return unknown
+
+
+def _traced(module, root, specs, record_property, call):
+    import copy, inspect, json
+
+    stack = [[]]
+    originals = {name: getattr(module, name) for name in specs if hasattr(module, name)}
+
+    def wrap(name, function):
+        def traced(*args, **kwargs):
+            bound = inspect.signature(function).bind(*args, **kwargs)
+            given = tuple((k, copy.deepcopy(v)) for k, v in bound.arguments.items())
+            stack.append([])
+            result, error = None, None
+            try:
+                result = function(*args, **kwargs)
+                return result
+            except Exception as exc:
+                error = exc
+                raise
+            finally:
+                inner = stack.pop()
+                if name != root:
+                    held, typed = specs[name]
+                    stack[-1].append((name, (given, result, error, held, typed), inner))
+                else:
+                    stack[-1].extend(inner)
+
+        return traced
+
+    for name, function in originals.items():
+        setattr(module, name, wrap(name, function))
+    failure = None
+    try:
+        call()
+    except BaseException as exc:
+        failure = exc
+        raise
+    finally:
+        for name, function in originals.items():
+            setattr(module, name, function)
+        found = _blame(stack[0])
+        if found is None and isinstance(failure, (ImportError, OSError)):
+            found = ("unassigned", root, 0, f"a dependency is missing: {failure!r}", ())
+        if found is None:
+            found = ("caller", root, 0, "", ())
+        kind, name, depth, why, args = found
+        sent = {}
+        for key, value in args:
+            sent[key] = _TypeAdapter(specs[name][1].types[key]).dump_json(value).decode()
+        record_property("blame", json.dumps([kind, name, depth, why, sent]))"""
+
+
+def _traced_specs(contract: ModelGenerationContract) -> str:
+    """Each function's valued checks and result type, as the source of the trace's table."""
+    rows = []
+    for spec in contract.functions().values():
+        held = []
+        for check in spec.done:
+            values = {a.name: a.value.literal() for a in check.arguments}
+            args = "".join(f"({p.name!r}, {values[p.name]}), " for p in spec.parameters)
+            if check.expected is None:
+                matches = f"lambda r, e: type(e) is {check.expected_error}"
+            else:
+                matches = (
+                    f"lambda r, e: e is None and _same(r, {check.expected.literal()})"
+                )
+            held.append(f"(({args}), {matches})")
+        types = ", ".join(f"{p.name!r}: {p.type}" for p in spec.parameters)
+        rows.append(
+            f"    {spec.name!r}: ([{', '.join(held)}], _typed({spec.result}, {{{types}}})),"
+        )
+    return "_SPECS = {\n" + "\n".join(rows) + "\n}"
+
+
+_TYPED = """def _typed(result_type, types):
+    def check(value):
+        try:
+            _TypeAdapter(result_type).validate_python(value, strict=True)
+        except ValueError:
+            return False
+        return True
+
+    check.types = types
+    return check"""
+
+
 def function_source(spec: ModelFunctionSpec, body: str) -> str:
     return f"{spec.signature()}\n{textwrap.indent(body, '    ')}\n"
 
@@ -200,12 +317,22 @@ def one_test(
     check: ModelDoneCheck,
     module: str,
     specs: Mapping[str, ModelFunctionSpec] | None = None,
+    traced: bool = False,
 ) -> str:
     """One check as a test; with ``specs`` the module holds stand-ins and the stated calls are enforced."""
     args = ", ".join(f"{a.name}={a.value.literal()}" for a in check.arguments)
     call = f"{module}.{check.function}({args})"
     mark = check_mark(check.id)
-    if check.expected is None:
+    if check.returns_type is not None:
+        missed = f"{mark} {check.function} did not return a {check.returns_type}"
+        body = [
+            "try:",
+            f"    result = {call}",
+            f"    _TypeAdapter({check.returns_type}).validate_python(result, strict=True)",
+            "except Exception as exc:",
+            f"    raise AssertionError({missed!r} + f': {{exc!r}}')",
+        ]
+    elif check.expected is None:
         missed = f"{mark} {check.function} did not raise {check.expected_error}"
         body = [
             "try:",
@@ -249,6 +376,13 @@ def one_test(
             "    f'stated {ways[0]}'",
             ")",
         ]
+    if traced:
+        inner = "".join(f"        {x}\n" for x in body)
+        return (
+            f"def test_{check.id}(record_property) -> None:\n"
+            f"    def _call():\n{inner}"
+            f"    _traced({module}, {check.function!r}, _SPECS, record_property, _call)\n"
+        )
     return f"def test_{check.id}() -> None:\n" + "".join(f"    {x}\n" for x in body)
 
 
@@ -260,12 +394,61 @@ def level_test_source(
 ) -> str:
     """One level's test file; ``joined`` tests run against the joined present code."""
     imports = "import pytest\n\nimport module\n" + ("import joined\n" if joined else "")
-    lines = [*contract.imports, *([_ADAPTER] if contract.record_types() else [])]
+    traced = not stand_ins and not joined
+    adapter = (
+        traced
+        or contract.record_types()
+        or any(c.returns_type for c in (*own, *joined))
+    )
+    lines = [*contract.imports, *([_ADAPTER] if adapter else [])]
     imports += "".join(f"{line}\n" for line in lines)
     specs = contract.functions() if stand_ins else None
-    tests = [one_test(c, "module", specs) for c in own]
+    tests = [one_test(c, "module", specs, traced) for c in own]
     tests += [one_test(c, "joined") for c in joined]
-    return imports + "\n\n" + "\n\n".join([_SAME, *tests])
+    head = [_SAME]
+    if traced:
+        head += [_TYPED, _traced_specs(contract), _TRACE]
+    return imports + "\n\n" + "\n\n".join([*head, *tests])
+
+
+def extract_bodies(answer: str, names: Sequence[str]) -> dict[str, str]:
+    """The body of each named function of one answer; a name it does not define is left out."""
+    text = answer.strip()
+    if "```" in text:
+        text = text.split("```")[1].removeprefix("python").strip("\n")
+    try:
+        nodes = ast.parse(text).body
+    except SyntaxError:
+        return {}
+    return {
+        node.name: "\n".join(ast.unparse(item) for item in node.body)
+        for node in nodes
+        if isinstance(node, ast.FunctionDef) and node.name in names
+    }
+
+
+def whole_prompt(
+    contract: ModelGenerationContract,
+    names: Sequence[str],
+    bodies: Mapping[str, str],
+    failing: str,
+    records: Sequence[str] = (),
+) -> str:
+    specs = contract.functions()
+    lines = [
+        _EXEMPLAR,
+        f"\nTask: {contract.task}",
+        *(["The module starts with:", *contract.imports] if contract.imports else []),
+        *(["The record types, with their fields:", *records] if records else []),
+        "All functions of the module (signature, then numbered requirements):",
+        *(f"{s.signature()}\n{s.rule()}" for s in specs.values()),
+        "Present code of the module:",
+        module_source(contract, bodies, list(specs)),
+        f"Repairs of single functions went back and forth. The failing checks: {failing}",
+        f"Write every function of this list again, together: {', '.join(names)}. "
+        "Reply with one python code block holding these functions and nothing else.",
+    ]
+    return "\n".join(lines)
 
 
 def task_prompt(
@@ -303,6 +486,7 @@ def task_prompt(
 
 
 __all__ = [
+    "extract_bodies",
     "extract_body",
     "function_source",
     "header",
@@ -314,4 +498,5 @@ __all__ = [
     "one_test",
     "stand_in",
     "task_prompt",
+    "whole_prompt",
 ]

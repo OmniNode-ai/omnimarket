@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import ast
+import textwrap
 from collections import deque
 from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
@@ -67,9 +69,58 @@ def overdue_calls(
     return (to_stamp, expired)
 
 
+def choose_blame(
+    blames: Mapping[str, tuple[str, int]], asked: Mapping[str, int]
+) -> str:
+    """The failing check to act on: a helper before a caller, the deepest helper first."""
+    rank = {"helper": 0, "caller": 1}
+    assignable = [check for check, (kind, _) in blames.items() if kind in rank]
+    if not assignable:
+        return ""
+    return min(
+        assignable,
+        key=lambda c: (rank[blames[c][0]], -blames[c][1], asked.get(c, 0), c),
+    )
+
+
+def oscillates(history: Sequence[str]) -> bool:
+    """True only when the last three entries are A, B, A, with A not ending in '#'."""
+    if len(history) < 3:
+        return False
+    third_last, middle, last = history[-3], history[-2], history[-1]
+    return last == third_last and last != middle and not last.endswith("#")
+
+
+def forbidden_construct(
+    body: str, function: str, allowed: Collection[str], others: Collection[str]
+) -> str:
+    """Return "" when the body is allowed, else a short sentence naming the construct."""
+    try:
+        tree = ast.parse("def probe():\n" + textwrap.indent(body, "    "))
+    except SyntaxError:
+        return ""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            return "Import statements are forbidden."
+        if isinstance(node, ast.ImportFrom):
+            return "From-import statements are forbidden."
+        if isinstance(node, ast.Global):
+            return "Global statements are forbidden."
+        if isinstance(node, ast.Nonlocal):
+            return "Nonlocal statements are forbidden."
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            name = node.func.id
+            if name in others and name not in allowed and name != function:
+                return f"Calls to {name} are forbidden."
+    return ""
+
+
 __all__ = [
+    "choose_blame",
     "choose_failing_test",
+    "forbidden_construct",
     "keeps_answer",
+    "oscillates",
     "overdue_calls",
     "proven_by",
     "reaching",

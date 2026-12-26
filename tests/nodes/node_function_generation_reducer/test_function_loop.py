@@ -28,6 +28,7 @@ from omnimarket.models.function_generation import (
     ModelGenerationVerdict,
     ModelTestRunRequest,
 )
+from omnimarket.models.function_generation.model_messages import ModelGateState
 from omnimarket.models.overlay_documents.model_function_generation_overlay import (
     ModelFunctionGenerationOverlay,
 )
@@ -1185,3 +1186,304 @@ def test_works_needs_runtime_proof_a_late_verdict_of_an_older_artifact_promotes_
     failed = _verdict_for(end, passed=False)
     late = _verdict_for(end, artifact_digest="older")
     assert run_reading(end, [failed, late]) == "tests_passed"
+
+
+# Repair order (AC14). Each case is worked out by hand from the cart contract.
+# part_ten asks cart_total([200], 10) == 180; part_two asks cart_total([1, 2], 0) == 3.
+# line_total passes its own checks but returns no int at price 200.
+_HELPER_NO_INT = "return price * quantity if price != 200 else None"
+_HELPER_MISSING = (
+    "return price * quantity if price != 200 else __import__('no_such_dependency')"
+)
+_HELPER_SILENT = "return price * quantity if price != 200 else 0"
+# Passes cart_total's own checks and calls nothing for part_two's cart.
+_CALLER_WRONG = "if prices == [1, 2]:\n    return 0\n" + RIGHT["cart_total"]
+# Three wrong line_total bodies: they fail {line_one, line_one_b}, {line_two, line_one}
+# and {line_two, line_one_b}.
+_A = "return price * quantity if quantity > 1 else 0"
+_B = "return 50 if price == 50 else 0"
+_C = "return 100 if price == 100 else 0"
+
+
+def _to_the_part(
+    bodies: dict[str, str], max_tries: int = 3
+) -> tuple[Run, ModelGenerationReduceOutput]:
+    """Answer the pricing functions, then run the part test once; return what followed."""
+    run, tasks = start(max_tries, data=_in_place(_cart_data()))
+    for name in ("line_total", "discounted", "cart_total"):
+        out = judged(run, tasks[name], bodies.get(name, RIGHT[name]))
+    (part,) = run.tests(out)
+    assert part.level is EnumGenerationLevel.PART
+    return run, run.feed(run_tests(part))
+
+
+def _repaired(run: Run, out: ModelGenerationReduceOutput) -> str:
+    """The one function a level failure sends down: the item of its new lower test."""
+    (baseline,) = run.tests(out)
+    assert baseline.level is EnumGenerationLevel.FUNCTION
+    return baseline.item
+
+
+def test_repair_order_a_helper_is_repaired_before_the_caller_that_it_broke() -> None:
+    run, out = _to_the_part({"line_total": _HELPER_NO_INT})
+    assert _repaired(run, out) == "line_total"
+    # The new test is the helper's own: the inputs it was called with, not the caller's check.
+    assert "at_line_total_part_ten" in run.tests(out)[0].check_ids
+    assert "part_ten" not in run.tests(out)[0].check_ids
+    asked = run.feed(run_tests(run.tests(out)[0]))
+    assert list(run.tasks(asked)) == ["line_total"]
+
+
+def test_repair_order_the_assembled_job_is_tested_before_the_caller_is_touched() -> (
+    None
+):
+    run, out = _to_the_part({"line_total": _HELPER_NO_INT, "cart_total": _CALLER_WRONG})
+    assert _repaired(run, out) == "line_total"
+    asked = run.feed(run_tests(run.tests(out)[0]))
+    out = judged(run, run.tasks(asked)["line_total"], RIGHT["line_total"])
+    assert run.state is not None
+    assert run.state.bodies["line_total"] == RIGHT["line_total"]
+    (part,) = run.tests(out)
+    assert part.level is EnumGenerationLevel.PART
+    assert not run.tasks(out)
+    out = run.feed(run_tests(part))
+    assert _repaired(run, out) == "cart_total"
+    assert run.state.bodies["line_total"] == RIGHT["line_total"]
+
+
+def test_repair_order_a_wrong_caller_over_right_helpers_is_blamed() -> None:
+    run, out = _to_the_part({"cart_total": _CALLER_WRONG})
+    assert _repaired(run, out) == "cart_total"
+
+
+@pytest.mark.parametrize("helper", [_HELPER_MISSING, _HELPER_SILENT])
+def test_repair_order_what_cannot_be_judged_is_unassigned_with_no_model_call(
+    helper: str,
+) -> None:
+    run, out = _to_the_part({"line_total": helper})
+    assert not run.tasks(out)
+    assert not run.tests(out)
+    (end,) = run.ended()
+    assert end.outcome.value == "unassigned"
+    assert end.test == "part_ten"
+    assert "line_total" in end.error
+
+
+def _turns(run: Run, task: ModelDelegationRequest, *bodies: str) -> Any:
+    """Give line_total the bodies in turn and return what followed the last."""
+    out = None
+    for body in bodies:
+        out = judged(run, task, body)
+        found = [e for e in out.emissions if isinstance(e, ModelDelegationRequest)]
+        task = found[0] if found else task
+    return out
+
+
+def _wholes(run: Run) -> list[ModelDelegationRequest]:
+    return [
+        e
+        for e in run.sent
+        if isinstance(e, ModelDelegationRequest) and "Write every function" in e.prompt
+    ]
+
+
+def _oscillating(
+    *bodies: str, max_tries: int = 3
+) -> tuple[Run, ModelGenerationReduceOutput]:
+    run, tasks = start(max_tries)
+    for name in ("discounted", "cart_total"):
+        judged(run, tasks[name], RIGHT[name])
+    return run, _turns(run, tasks["line_total"], *bodies)
+
+
+_WHOLE = (
+    "```python\n"
+    + "".join(
+        f"def {name}{signature}:\n    {RIGHT[name]}\n\n"
+        for name, signature in (
+            ("line_total", "(price, quantity)"),
+            ("discounted", "(amount, percent)"),
+            ("cart_total", "(prices, percent)"),
+        )
+    )
+    + "```"
+)
+
+
+def test_repair_order_a_b_a_asks_once_for_the_whole_part_and_green_is_accepted() -> (
+    None
+):
+    run, out = _oscillating(_A, _B, _A)
+    (whole,) = _wholes(run)
+    assert [e for e in out.emissions if isinstance(e, ModelDelegationRequest)] == [
+        whole
+    ]
+    queue = run.tests(run.feed(answer(whole.correlation_id, _WHOLE)))
+    assert {t.level for t in queue} == {
+        EnumGenerationLevel.FUNCTION,
+        EnumGenerationLevel.PART,
+    }
+    more: dict[str, ModelDelegationRequest] = {}
+    while queue and "printing" not in str(more):
+        out = run.feed(run_tests(queue.pop(0)))
+        queue.extend(run.tests(out))
+        more.update(run.tasks(out))
+    assert list(more) == ["receipt"]
+    assert run.state is not None
+    assert run.state.bodies["line_total"] == RIGHT["line_total"]
+    assert run.state.whole_attempt == "changed"
+
+
+def test_repair_order_a_b_c_is_no_oscillation() -> None:
+    run, _out = _oscillating(_A, _B, _C)
+    assert not _wholes(run)
+
+
+def test_repair_order_the_same_count_of_other_checks_is_no_oscillation() -> None:
+    run, _out = _oscillating(_A, _B, _C, max_tries=4)
+    assert not _wholes(run)
+    assert not run.ended()
+
+
+def test_repair_order_the_limit_ends_the_run_before_a_whole_attempt() -> None:
+    run, _out = _oscillating(_A, _B, _A, max_tries=2)
+    assert not _wholes(run)
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.STUCK
+    assert end.whole_attempt == "not_used"
+
+
+def test_repair_order_a_restart_does_not_repeat_the_whole_attempt() -> None:
+    run, _out = _oscillating(_A, _B, _A, max_tries=8)
+    assert run.state is not None
+    run.state = ModelGenerationState.model_validate_json(run.state.model_dump_json())
+    assert run.state.whole_attempt == "pending"
+    (whole,) = _wholes(run)
+    red = _WHOLE.replace(RIGHT["line_total"], "return 0")
+    queue = run.tests(run.feed(answer(whole.correlation_id, red)))
+    more: dict[str, ModelDelegationRequest] = {}
+    while queue:
+        out = run.feed(run_tests(queue.pop(0)))
+        queue.extend(run.tests(out))
+        more.update(run.tasks(out))
+    assert run.state.whole_attempt == "rejected"
+    assert run.state.bodies["line_total"] == _A
+    run.state = ModelGenerationState.model_validate_json(run.state.model_dump_json())
+    _turns(run, more["line_total"], _B, _A, _B, _A)
+    assert len(_wholes(run)) == 1
+
+
+def test_repair_order_a_helper_stays_repaired_when_its_caller_is_wrong_too() -> None:
+    caller = RIGHT["cart_total"] + " + (1 if prices == [200] else 0)"
+    # One try is allowed: the repaired helper must not count as a part that fell again.
+    run, out = _to_the_part(
+        {"line_total": _HELPER_NO_INT, "cart_total": caller}, max_tries=1
+    )
+    assert _repaired(run, out) == "line_total"
+    asked = run.feed(run_tests(run.tests(out)[0]))
+    out = judged(run, run.tasks(asked)["line_total"], RIGHT["line_total"])
+    out = run.feed(run_tests(run.tests(out)[0]))
+    assert run.state is not None
+    assert run.state.bodies["line_total"] == RIGHT["line_total"]
+    # No check holds a value for discounted(200, 10), so the caller is not blamed on it.
+    (end,) = run.ended()
+    assert end.outcome.value == "unassigned"
+    assert not run.tasks(out)
+
+
+def test_repair_order_a_part_that_fails_in_circles_is_asked_whole() -> None:
+    run, tasks = start(data=_in_place(_cart_data()))
+    for name in ("line_total", "discounted"):
+        judged(run, tasks[name], RIGHT[name])
+    out = judged(run, tasks["cart_total"], _CALLER_WRONG)
+    (part,) = run.tests(out)
+    assert run.state is not None
+    ids = "part_ten,part_two"
+    gate = ModelGateState(
+        level=EnumGenerationLevel.PART,
+        item="pricing",
+        history=(f"{ids}#part_two", f"{ids}#part_ten"),
+    )
+    run.state = run.state.model_copy(
+        update={"gates": {**run.state.gates, "part:pricing": gate}}
+    )
+    out = run.feed(run_tests(part))
+    assert not run.tests(out)
+    (whole,) = _wholes(run)
+    queue = run.tests(run.feed(answer(whole.correlation_id, _WHOLE)))
+    more: dict[str, ModelDelegationRequest] = {}
+    while queue and "receipt" not in more:
+        out = run.feed(run_tests(queue.pop(0)))
+        queue.extend(run.tests(out))
+        more.update(run.tasks(out))
+    assert list(more) == ["receipt"]
+    assert run.state.whole_attempt == "changed"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "import math\nreturn math.floor(price * quantity)",
+        "from math import floor\nreturn floor(price * quantity)",
+        "global seen\nreturn price * quantity",
+        "return cart_total([price], 0) * quantity",
+    ],
+)
+def test_repair_order_a_forbidden_construct_is_a_try_and_runs_no_test(
+    body: str,
+) -> None:
+    run, tasks = start()
+    out = run.answer(tasks["line_total"], body)
+    assert not run.tests(out)
+    assert list(run.tasks(out)) == ["line_total"]
+    assert run.state is not None
+    assert run.state.gates["function:line_total"].tries == 1
+
+
+def test_repair_order_a_run_records_its_tries_tokens_and_whole_attempt() -> None:
+    run, tasks = start(max_tries=2)
+    for body in ("return 0", "return 1"):
+        reply = answer(tasks["discounted"].correlation_id, body).model_copy(
+            update={
+                "prompt_tokens": 11,
+                "completion_tokens": 3,
+                "total_tokens": 14,
+            }
+        )
+        (test_run,) = run.tests(run.feed(reply))
+        out = run.feed(run_tests(test_run))
+        tasks = run.tasks(out) or tasks
+    (end,) = run.ended()
+    assert (end.tries, end.tokens_in, end.tokens_out) == (2, 22, 6)
+    assert end.whole_attempt == "not_used"
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_repair_order_the_repair_of_one_check_reads_no_error_of_another(
+    restart: bool,
+) -> None:
+    run, tasks = start()
+    out = None
+    task = tasks["line_total"]
+    for _ in range(2):
+        (test_run,) = run.tests(run.answer(task, "return 0"))
+        errors = {"line_one": "MARKER-A", "line_one_b": "error of b"}
+        result = verdict(test_run, tuple(errors))
+        result = result.model_copy(
+            update={
+                "results": tuple(
+                    r.model_copy(update={"error": errors.get(r.check_id, "")})
+                    for r in result.results
+                )
+            }
+        )
+        if restart:
+            assert run.state is not None
+            run.state = ModelGenerationState.model_validate_json(
+                run.state.model_dump_json()
+            )
+        out = run.feed(result)
+        task = run.tasks(out)["line_total"]
+    assert "def test_line_one_b" in task.prompt
+    assert "Its error: error of b" in task.prompt
+    assert "MARKER-A" not in task.prompt

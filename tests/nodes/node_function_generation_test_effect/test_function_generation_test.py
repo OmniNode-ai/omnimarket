@@ -181,3 +181,15 @@ def test_the_answer_topic_is_the_declared_one() -> None:
         "onex.evt.omnimarket.function-generation-test-run-completed.v1"
     )
     assert _CONTRACT["event_bus"]["publish_topics"] == list(declared.values())
+
+
+def test_an_abnormal_end_gives_no_check_the_error_of_another() -> None:
+    test = (
+        "def test_one() -> None:\n    raise AssertionError('MARKER-A')\n\n\n"
+        "def test_two() -> None:\n    raise KeyboardInterrupt\n"
+    )
+    out = _run("", test=test)
+    by_id = {r.check_id: r for r in out.results}
+    assert not by_id["two"].passed
+    assert "did not run to the end" in by_id["two"].error
+    assert "MARKER-A" not in by_id["two"].error

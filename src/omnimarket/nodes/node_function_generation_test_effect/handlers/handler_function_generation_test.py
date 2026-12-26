@@ -134,7 +134,11 @@ def _grade(
         errors.setdefault(name, []).append(_case_error(case))
         said_by[name] = said_by.get(name, "") + _said(case)
     if exit_code not in _RAN_TO_THE_END:
-        said = next((e for es in errors.values() for e in es if e), "")
+        # Only what no check raised, such as a failed import: a check's own text would be read as another's.
+        own = {f"test_{c}" for c in request.check_ids}
+        said = next(
+            (e for name, es in errors.items() if name not in own for e in es if e), ""
+        )
         return _all_failed(
             request, f"did not run to the end (exit {exit_code}) {said}".strip()
         )

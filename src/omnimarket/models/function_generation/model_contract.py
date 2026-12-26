@@ -192,6 +192,10 @@ class ModelDoneCheck(BaseModel):
     arguments: tuple[ModelArgument, ...]
     expected: ModelTypedValue | None = None
     expected_error: str | None = None
+    returns_type: str | None = Field(
+        default=None,
+        description="Written by the loop only: any value of this type, and no error.",
+    )
     source: EnumCheckSource
     calls: tuple[ModelStatedCall, ...] | None = Field(
         default=None,
@@ -224,7 +228,8 @@ class ModelDoneCheck(BaseModel):
 
     @model_validator(mode="after")
     def _one_expectation(self) -> ModelDoneCheck:
-        if (self.expected is None) == (self.expected_error is None):
+        expectations = (self.expected, self.expected_error, self.returns_type)
+        if sum(e is not None for e in expectations) != 1:
             raise ValueError(
                 f"check {self.id} needs exactly one of expected and expected_error"
             )
@@ -341,6 +346,10 @@ class ModelGenerationContract(BaseModel):
             _refuse_gaps(item, spec)
             ids.extend(check.id for check in spec.done)
             for check in spec.done:
+                if check.returns_type is not None:
+                    raise ValueError(
+                        f"check {check.id}: a check names its expected value or error"
+                    )
                 if check.function not in names:
                     raise ValueError(
                         f"{item}: check {check.id} calls an unknown function"

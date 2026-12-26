@@ -89,7 +89,7 @@ context:
         proposed_by: "lane=q-rsd-looprepair-1505"
         accepted_by: "lane=q-rsd-loopreader-1615"
         accepted_at: "2026-12-26T17:42:00Z"
-delivers: [AC1, AC2, AC3, AC4, AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13]
+delivers: [AC1, AC2, AC3, AC4, AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: []
@@ -126,6 +126,9 @@ requirements:
       - id: AC13
         statement: >-
           AC13: a run whose tests pass closes once as tests_passed, and it reads as works only when a separate runtime verdict matches its run id, artifact digest, contract digest, check revision and child obligations; a late verdict for an older digest promotes nothing
+      - id: AC14
+        statement: >-
+          AC14: after a failed run the loop repairs a failing helper first and tests the assembled job again before its caller is touched, blames a caller only on a failed obligation of that caller or a replay of the exact inputs at the boundary, leaves any other failure unassigned, and when the same frozen checks fail as A, then B, then A again asks once for the whole part, once per run also across a restart, inside the stored limits
 evidence_requirements:
   - kind: tests
     description: Run the function generation tests.
@@ -135,6 +138,15 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: dod-omn28423-repair-order
+    description: A failing helper is repaired before its caller; what cannot be judged is unassigned; one whole attempt.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC14]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k repair_order
+        cwd: .
   - id: dod-omn28423-one-task
     description: One command per function; a second or late answer changes nothing.
     source: manual

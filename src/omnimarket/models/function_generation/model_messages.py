@@ -63,8 +63,18 @@ class EnumGenerationLevel(StrEnum):
 class EnumRunOutcome(StrEnum):
     TESTS_PASSED = "tests_passed"
     STUCK = "stuck"
+    UNASSIGNED = "unassigned"
     UNSERVED = "unserved"
     REFUSED = "refused"
+
+
+class EnumWholeAttempt(StrEnum):
+    """The one attempt at a whole part: whether it was used, and whether it changed the run."""
+
+    NOT_USED = "not_used"
+    PENDING = "pending"
+    CHANGED = "changed"
+    REJECTED = "rejected"
 
 
 class EnumGateStatus(StrEnum):
@@ -198,6 +208,10 @@ class ModelGenerationEnded(BaseModel):
     artifact_digest: str = ""
     check_revision: str = ""
     child_obligations: tuple[str, ...] = ()
+    tries: int = Field(default=0, description="Model answers received in the run.")
+    tokens_in: int = 0
+    tokens_out: int = 0
+    whole_attempt: EnumWholeAttempt = EnumWholeAttempt.NOT_USED
 
 
 class ModelRuntimeVerdict(BaseModel):
@@ -238,6 +252,7 @@ class ModelFailedAnswer(BaseModel):
 
     body: str
     error: str
+    check_id: str = Field(default="", description="The check the error is of.")
 
 
 class ModelGateState(BaseModel):
@@ -254,6 +269,12 @@ class ModelGateState(BaseModel):
     asked: dict[str, int] = Field(default_factory=dict)
     failed_answers: tuple[ModelFailedAnswer, ...] = ()
     errors: dict[str, str] = Field(default_factory=dict)
+    history: tuple[str, ...] = Field(
+        default=(), description="The checks asked and failed, one entry per verdict."
+    )
+    blames: dict[str, str] = Field(
+        default_factory=dict, description="What each failed level check recorded."
+    )
 
 
 class ModelPendingCall(BaseModel):
@@ -274,6 +295,7 @@ class ModelPendingCall(BaseModel):
     )
     baseline: bool = False
     imports: bool = False
+    whole: bool = Field(default=False, description="Part of the whole attempt.")
     waiting_since: datetime | None = Field(
         default=None, description="The time of the first tick that saw the call."
     )
@@ -317,6 +339,13 @@ class ModelGenerationState(BaseModel):
     gates: dict[str, ModelGateState] = Field(default_factory=dict)
     pending: dict[str, ModelPendingCall] = Field(default_factory=dict)
     outcome: EnumRunOutcome | None = None
+    tries: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    whole_attempt: EnumWholeAttempt = EnumWholeAttempt.NOT_USED
+    whole_gate: str = ""
+    whole_bodies: dict[str, str] = Field(default_factory=dict)
+    whole_failed: bool = False
 
     @field_validator("outcome", mode="before")
     @classmethod
@@ -452,6 +481,7 @@ __all__ = [
     "EnumGateStatus",
     "EnumGenerationLevel",
     "EnumRunOutcome",
+    "EnumWholeAttempt",
     "ModelCheckResult",
     "ModelFailedAnswer",
     "ModelGateState",
