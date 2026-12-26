@@ -422,7 +422,7 @@ repos:
         name: Code-written limit list (OMN-28340)
         language: system
         entry: env -u PYTHONPATH uv run --frozen pytest tests/ci/test_code_written_limit_list.py -q -n 0 -p no:randomly --no-cov
-        files: ^(src/omnimarket/nodes/|tests/ci/(test_code_written_limit_list\.py|code_written_limit_list\.txt)$)
+        files: ^(src/omnimarket/nodes/[^/]*_(closer|landing|lander|placement|placer|fill|reading|readings|rollout)(_[^/]*)?/|tests/ci/(test_code_written_limit_list\.py|code_written_limit_list\.txt)$)
         pass_filenames: false
         require_serial: true
         stages: [pre-commit]

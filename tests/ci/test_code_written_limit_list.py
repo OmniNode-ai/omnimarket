@@ -275,6 +275,26 @@ def test_code_written_limit_list_sees_a_planted_number(tmp_path: Path) -> None:
     ]
 
 
+def test_code_written_limit_list_hook_runs_for_exactly_the_factory_nodes() -> None:
+    config = yaml.safe_load(
+        (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+    )
+    (files,) = [
+        hook["files"]
+        for repo in config["repos"]
+        for hook in repo["hooks"]
+        if hook["id"] == "code-written-limit-list"
+    ]
+    differs = [
+        node.name
+        for node in (ROOT / NODES).iterdir()
+        if node.is_dir()
+        and bool(re.search(files, f"{NODES}/{node.name}/contract.yaml"))
+        != bool(_FACTORY.search(node.name))
+    ]
+    assert not differs, f"the hook's `files` and the scanned nodes differ: {differs}"
+
+
 def write_list() -> None:
     header = (
         "# Numbers the factory's nodes write under a limit's name (OMN-28340). This list only shrinks.\n"
