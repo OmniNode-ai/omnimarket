@@ -12,7 +12,7 @@ import hashlib
 import os
 import sys
 import time
-from collections.abc import AsyncGenerator, Callable, Generator, Mapping
+from collections.abc import AsyncGenerator, Callable, Generator, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus
@@ -289,6 +289,22 @@ def _no_live_model_servers(monkeypatch: pytest.MonkeyPatch) -> None:
 def _no_live_exception_runner(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test starts a real repair lane through the host's configured exception runner (OMN-27505)."""
     monkeypatch.delenv("ONEX_EXCEPTION_RUNNER", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _lane_overlay_files_switch_ends_with_the_test() -> Iterator[None]:
+    """A test that starts the lane command in-process leaves its process-wide switch as it found it (OMN-19684).
+
+    ``allow_lane_overlay_files`` only ever turns the switch on. Left on, a later
+    customer-path test in the same process searched the overlay roots and failed,
+    depending on which file ran first.
+    """
+    name = "omnimarket.models.delegation.wire"
+    before = getattr(sys.modules.get(name), "_lane_overlay_files", False)
+    yield
+    wire = sys.modules.get(name)
+    if wire is not None:
+        vars(wire)["_lane_overlay_files"] = before
 
 
 @pytest.fixture(autouse=True)

@@ -12,6 +12,7 @@ from typing import TypeGuard
 import pytest
 import yaml
 
+from omnimarket.models.delegation import wire
 from tests.worker_postgres import use_worker_postgres
 
 pytestmark = pytest.mark.unit
@@ -120,3 +121,13 @@ def test_the_cases_with_a_random_value_have_a_fixed_name() -> None:
         ]
         assert random_calls, name
         assert len(named) == len(random_calls), name
+
+
+def test_the_lane_switch_is_turned_on_by_one_test() -> None:
+    """Pairs with the next test: the switch only ever turns on."""
+    wire.allow_lane_overlay_files()
+    assert wire.lane_overlay_files_allowed()
+
+
+def test_the_lane_switch_is_off_again_in_the_next_test() -> None:
+    assert not wire.lane_overlay_files_allowed()
