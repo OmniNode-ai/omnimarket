@@ -12,15 +12,26 @@ is_seam_ticket: false
 interface_change: true
 interfaces_touched:
 - public_api
+context:
+  ac_binding_provenance:
+    dod-omn28194-read-answers-assignee-id:
+    - label: AC1
+      criterion_hash: "d0412f5e56e9b7a1c9b1f2fc7afacfe20e00ac584ad8ddf9326529e10006078b"
+      proposed_by: "lane=askguard-2150"
+      accepted_by: "lane=accept6-2230"
+      accepted_at: "2026-12-26T22:40:00Z"
 requirements:
 - id: req-omn28194-assignee-id
   statement: A ticket read names the assignee by id as well as by name.
   acceptance:
   - id: AC1
     statement: >-
-      AC1: read and read_batch answer assignee_id for an assigned ticket and an empty one for an unassigned ticket --
-      falsifier: uv run pytest tests/nodes/node_create_ticket/test_ticket_read_costs_one_linear_request.py -q fails at
-      the merge base and passes on the change
+      AC1: the question guard treats a statement that asks the operator for a yes, an OK, a reply or a paste as an
+      ask, and refuses the reply unless each ask carries one line naming a reason only the operator can act (spend,
+      permanent delete, new credential, production, message in the operator's name, the operator's own login) and,
+      when it names a ticket, a ticket read in the session transcript whose assignee is the operator -- falsifier: uv
+      run pytest tests/test_already_ruled_question_guard.py -k statement_ask -q, with the recorded 2026-12-22 asks as
+      input, fails at the merge base and passes
 evidence_requirements:
 - kind: tests
   description: Read and read_batch answer the assignee id; red at the merge base.
