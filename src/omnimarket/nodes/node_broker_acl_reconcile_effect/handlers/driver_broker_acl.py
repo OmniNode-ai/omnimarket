@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""List, diff, and add declared broker ACLs with credentials kept on the broker host or in the broker pod."""
+"""List, diff, and add declared broker ACLs: rpk on the broker host or pod, or a list-only read over the network."""
 
 from __future__ import annotations
 
+import importlib
 import re
 import shlex
 import subprocess
@@ -645,6 +646,146 @@ def moved_write_rows(
         owed |= found
 
 
+def compare(
+    declared: frozenset[AclGrant], live: frozenset[AclGrant], lane: str
+) -> tuple[tuple[AclGrant, ...], list[str]]:
+    """The missing rows and the report of one listing: counts, then each missing and undeclared row."""
+    principals = frozenset(grant.principal for grant in declared)
+    live = frozenset(row for row in live if row.principal in principals)
+    missing, undeclared = diff(declared, live, principals)
+    lines = [
+        f"lane={lane} declared={len(declared)} live={len(live)} missing={len(missing)} undeclared={len(undeclared)}"
+    ]
+    lines.extend(_grant_line("MISSING", grant) for grant in missing)
+    lines.extend(_grant_line("UNDECLARED", grant) for grant in undeclared)
+    return missing, lines
+
+
+AdminFactory = Callable[[Mapping[str, str]], Any]
+
+_SASL_PROTOCOLS = frozenset({"SASL_PLAINTEXT", "SASL_SSL"})
+_SASL_MECHANISMS = frozenset({"SCRAM-SHA-256", "SCRAM-SHA-512"})
+#: The admin library names Kafka's CLUSTER resource BROKER.
+_ADMIN_RESOURCE_TYPES = {"BROKER": "CLUSTER"}
+#: The value forms of an env file the shell reads as written; any other form is refused, never guessed at.
+_ENV_VALUE = re.compile(
+    r"""(?:'([^']*)'|"([^"$`\\]*)"|([^\s'"$`\\;&|<>()~]+))(?:\s*|\s+#.*)"""
+)
+
+
+@dataclass(frozen=True)
+class NetworkReadSettings:
+    """Where the list-only login is declared: names in an env file of the host that runs the check, never values."""
+
+    env_file: str
+    bootstrap_name: str
+    username_name: str
+    password_name: str
+    security_protocol: str
+    sasl_mechanism: str
+    request_timeout_seconds: float
+
+    @classmethod
+    def from_mapping(cls, raw: object) -> NetworkReadSettings:
+        if not isinstance(raw, Mapping):
+            raise DeclarationError("network_read must be a mapping")
+        keys = (
+            "env_file",
+            "bootstrap_name",
+            "username_name",
+            "password_name",
+            "security_protocol",
+            "sasl_mechanism",
+        )
+        values = {key: _required_string(raw, key) for key in keys}
+        if values["security_protocol"] not in _SASL_PROTOCOLS:
+            raise DeclarationError("network_read security_protocol must use SASL")
+        if values["sasl_mechanism"] not in _SASL_MECHANISMS:
+            raise DeclarationError("network_read sasl_mechanism must be SCRAM")
+        timeout = raw.get("request_timeout_seconds")
+        if not isinstance(timeout, int | float) or timeout <= 0:
+            raise DeclarationError("network_read request_timeout_seconds is required")
+        _remote_path(values["env_file"])
+        return cls(**values, request_timeout_seconds=float(timeout))
+
+
+def network_client_config(settings: NetworkReadSettings) -> dict[str, str]:
+    """The admin client's config, read by name from the declared env file. An error names the key, never a value."""
+    path = Path(settings.env_file).expanduser()
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        raise BrokerCredentialMissingError(
+            f"{CREDENTIAL_MISSING_MARKER} no readable declared secret source {path}"
+        ) from None
+
+    def read(name: str) -> str:
+        assignment = re.compile(rf"\s*(?:export\s+)?{re.escape(name)}=(.*)")
+        found = [m.group(1) for line in lines if (m := assignment.fullmatch(line))]
+        value = _ENV_VALUE.fullmatch(found[-1]) if found else None
+        text = next((g for g in value.groups() if g is not None), "") if value else ""
+        if not text:
+            state = "has an unreadable form" if found and found[-1] else "is missing"
+            raise BrokerCredentialMissingError(
+                f"{CREDENTIAL_MISSING_MARKER} {name} {state} in {path}"
+            )
+        return text
+
+    return {
+        "bootstrap.servers": read(settings.bootstrap_name),
+        "security.protocol": settings.security_protocol,
+        "sasl.mechanism": settings.sasl_mechanism,
+        "sasl.username": read(settings.username_name),
+        "sasl.password": read(settings.password_name),
+    }
+
+
+def kafka_admin(config: Mapping[str, str]) -> Any:
+    from confluent_kafka.admin import AdminClient
+
+    return AdminClient(dict(config))
+
+
+def list_live_network(
+    config: Mapping[str, str],
+    timeout: float,
+    admin_factory: AdminFactory = kafka_admin,
+) -> frozenset[AclGrant]:
+    """Every ALLOW-any-host row on the broker, read by one DescribeAcls request, which needs CLUSTER DESCRIBE only."""
+    # Loaded untyped: the library does not mark these names as exported, and its filter takes None for "any".
+    admin: Any = importlib.import_module("confluent_kafka.admin")
+    every_row = admin.AclBindingFilter(
+        admin.ResourceType.ANY,
+        None,
+        admin.ResourcePatternType.ANY,
+        None,
+        None,
+        admin.AclOperation.ANY,
+        admin.AclPermissionType.ANY,
+    )
+    try:
+        # The client must outlive the answer: freed first, it ends the request as _DESTROY.
+        client = admin_factory(config)
+        future = client.describe_acls(every_row, request_timeout=timeout)
+        bindings = future.result(timeout=timeout)
+    except Exception as error:
+        # The library raises its own types; every one of them means the broker is unread.
+        code = getattr(error.args[0] if error.args else None, "name", None)
+        name = str(code()) if callable(code) else type(error).__name__
+        raise RuntimeError(f"network ACL listing failed: {name}") from None
+    return frozenset(
+        _live_grant(
+            row.principal,
+            _ADMIN_RESOURCE_TYPES.get(row.restype.name, row.restype.name),
+            row.resource_pattern_type.name,
+            row.name,
+            row.operation.name,
+        )
+        for row in bindings
+        if row.permission_type.name == "ALLOW" and row.host == "*"
+    )
+
+
 def apply(
     grants: Iterable[AclGrant],
     connection: AclConnection,
@@ -667,19 +808,15 @@ def apply(
     ]
     reports: list[str] = []
 
-    def read() -> tuple[tuple[AclGrant, ...], tuple[AclGrant, ...]]:
+    def read() -> tuple[AclGrant, ...]:
         live = parse_rpk_acl_list(
             runner(connection.ssh_target, build_remote_script(connection, listing))
         )
-        missing, undeclared = diff(declared, live, principals)
-        reports.append(
-            f"lane={connection.lane} declared={len(declared)} live={len(live)} missing={len(missing)} undeclared={len(undeclared)}"
-        )
-        reports.extend(_grant_line("MISSING", grant) for grant in missing)
-        reports.extend(_grant_line("UNDECLARED", grant) for grant in undeclared)
-        return missing, undeclared
+        missing, lines = compare(declared, live, connection.lane)
+        reports.extend(lines)
+        return missing
 
-    missing, _ = read()
+    missing = read()
     if mode == "dry_run":
         reports.extend(_grant_line("CREATE", grant) for grant in missing)
     elif missing:

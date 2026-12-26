@@ -102,6 +102,7 @@ from omnimarket.handlers.scm.scm_duplicate_guard import (
 )
 from omnimarket.handlers.scm.scm_gateway_open_prs import GatewayOpenPrFactsSource
 from omnimarket.handlers.scm.scm_git_credential import git_credential_command
+from omnimarket.handlers.scm.scm_ready_place import label_waiting, waiting_label
 from omnimarket.handlers.scm.scm_rerun_request import rerun_request_command
 from omnimarket.lab_work.cli import _with_bus_options
 from omnimarket.models.model_gateway_node_skew import plain_sentence, refused_fields
@@ -227,7 +228,10 @@ def _call_bus(
     bus_opts: dict[str, object],
     timeout_s: float,
     dispatch_receipt: Path | None = None,
+    terminals: list[ModelScmTerminal] | None = None,
 ) -> int:
+    """``terminals``, when given, receives the terminal event the exit code was read from."""
+
     async def main() -> ModelScmTerminal:
         async with _open_bus({**bus_opts, "scm_node": spec.node}) as opened:
             return await ScmBusCaller(
@@ -276,6 +280,8 @@ def _call_bus(
             ):
                 return EXIT_BUS_UNAVAILABLE
         else:
+            if terminals is not None:
+                terminals.append(terminal)
             failed = (
                 terminal.failed
                 or terminal.payload.get("outcome") == "failed"
@@ -1262,6 +1268,7 @@ def _write_command(spec: ModelScmVerb) -> click.Command:
                 raise click.UsageError(f"--input {item!r} is not KEY=VALUE")
             inputs[key] = value
         replaces = _replaces_given(fields.pop("replaces", ()))
+        waiting = ""
         if spec.operation == EnumRepoWriteOperation.PR_CREATE:
             # One fix, one pull request (OMN-17427): a duplicate or an unreadable check opens nothing.
             refused = refuse_or_continue(
@@ -1277,6 +1284,9 @@ def _write_command(spec: ModelScmVerb) -> click.Command:
             )
             if refused is not None:
                 sys.exit(refused)
+            waiting = "" if dry_run else waiting_label(repo, fields, body)
+            if waiting:
+                fields["draft"] = True
         run = fields.pop("run", None)
         claims_dir = fields.pop("claims_dir", None)
         claim = (
@@ -1340,7 +1350,19 @@ def _write_command(spec: ModelScmVerb) -> click.Command:
             )
         except ValidationError as exc:
             raise click.UsageError(str(exc)) from exc
-        sys.exit(_call_bus(spec, repo, request, correlation_id, bus_opts, timeout_s))
+        terminals: list[ModelScmTerminal] = []
+        code = _call_bus(
+            spec,
+            repo,
+            request,
+            correlation_id,
+            bus_opts,
+            timeout_s,
+            terminals=terminals,
+        )
+        if waiting and code == 0:
+            label_waiting(repo, waiting, terminals[-1])
+        sys.exit(code)
 
     decorated: Callable[..., None] = command
     for name in reversed(_WRITE_OPTIONS[spec.operation]):

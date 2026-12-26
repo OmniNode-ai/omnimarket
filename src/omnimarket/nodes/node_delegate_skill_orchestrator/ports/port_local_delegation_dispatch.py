@@ -1224,6 +1224,21 @@ def _record_transition(
     attempt["acceptance_detail"] = f"{detail} {stamp}".strip()
 
 
+def _record_endpoint_source(
+    attempt: dict[str, object], backend: ModelResolvedDelegationBackend
+) -> None:
+    """Name on ``attempt`` which declaration supplied the endpoint it called.
+
+    Stamped into ``acceptance_detail`` as ``endpoint_source=<name>``, as
+    :func:`_record_transition` does: the released consumer refuses a key it
+    does not know, and accepts ``endpoint_source`` only once its pin moves.
+    """
+    if backend.endpoint_source:
+        detail = str(attempt.get("acceptance_detail") or "")
+        stamp = f"endpoint_source={backend.endpoint_source}"
+        attempt["acceptance_detail"] = f"{detail} {stamp}".strip()
+
+
 def _local_rung_attempt(
     backend: ModelResolvedDelegationBackend,
     result: ModelLlmDelegationCallResult,
@@ -1234,7 +1249,7 @@ def _local_rung_attempt(
     size_band: object,
 ) -> dict[str, object]:
     """The attempt record of a local model whose call failed (OMN-21211)."""
-    return {
+    record: dict[str, object] = {
         "tier": _routing_tier_name(backend),
         "backend_id": backend.backend_id,
         "model_id": backend.model_id,
@@ -1259,6 +1274,8 @@ def _local_rung_attempt(
         # OMN-27099: the key slots tried, by name (never a value).
         **slot_receipt_fields(backend.credential_refs, result),
     }
+    _record_endpoint_source(record, backend)
+    return record
 
 
 def _is_retryable_transport_failure(
@@ -1754,6 +1771,7 @@ def _start_in_flight_attempt(
         "provider_id": _attempt_provider_id(backend.endpoint_ref),
         "host": endpoint_host(backend.endpoint_ref),
     }
+    _record_endpoint_source(progress.in_flight_attempt, backend)
     progress.in_flight_endpoint_ref = backend.endpoint_ref
     progress.in_flight_secret_ref = backend.secret_ref
     progress.in_flight_calls = []
@@ -4151,6 +4169,7 @@ class LocalDelegationDispatchPort:
                         ),
                     }
                 )
+                _record_endpoint_source(attempts[-1], backend)
 
                 _record_transition(
                     attempts[-1],
@@ -4597,6 +4616,7 @@ class LocalDelegationDispatchPort:
                         ),
                     }
                 )
+                _record_endpoint_source(attempts[-1], backend)
             gate_record = build_quality_gate_record(
                 gate_result=gate_result,
                 task_type=task_type,
@@ -4660,6 +4680,7 @@ class LocalDelegationDispatchPort:
                     "reasoning_preamble": gate_result.reasoning_preamble,
                 }
             )
+            _record_endpoint_source(attempts[-1], backend)
             # OMN-19987: the gate's verdict on that call, timed from the answer.
             run_steps.quality_gate(
                 backend_id=backend.backend_id,
@@ -6271,21 +6292,19 @@ class LocalDelegationDispatchPort:
             provider_request_options, outbound_prompt = apply_class_sampling(
                 provider_request_options, outbound_prompt, class_sampling
             )
-        output_budget = (
-            resolve_output_budget(
-                backend_id=backend.backend_id,
-                endpoint_ref=backend.endpoint_ref,
-                model_id=backend.model_id,
-                messages=_chat_messages(outbound_system_prompt, outbound_prompt),
-                requested=max_tokens,
-                meter=self._input_token_meter,
-                files=False,
-            )
-            if output_budget_named
-            else None
-        )
-        if not output_budget_named:
-            try:
+        output_budget = None
+        try:
+            if output_budget_named:
+                output_budget = resolve_output_budget(
+                    backend_id=backend.backend_id,
+                    endpoint_ref=backend.endpoint_ref,
+                    model_id=backend.model_id,
+                    messages=_chat_messages(outbound_system_prompt, outbound_prompt),
+                    requested=max_tokens,
+                    meter=self._input_token_meter,
+                    files=False,
+                )
+            else:
                 effective_max_tokens = clamp_max_tokens(
                     stated_prompt,
                     backend.tier,
@@ -6294,12 +6313,12 @@ class LocalDelegationDispatchPort:
                     endpoint_url=backend.endpoint_ref,
                     model_name=backend.model_id,
                 )
-            except NoOutputRoomError as error:
-                # OMN-26620 AC208: the same fact as a server that refuses the text for
-                # its length, so the next model gets the task.
-                return self._not_sent_for_its_length(
-                    backend, str(error), run_steps, correlation_id
-                )
+        except NoOutputRoomError as error:
+            # OMN-26620 AC208: the same fact as a server that refuses the text for
+            # its length, so the next model gets the task.
+            return self._not_sent_for_its_length(
+                backend, str(error), run_steps, correlation_id
+            )
         if output_budget is not None:
             effective_max_tokens = output_budget.tokens
             logger.info(
@@ -7921,6 +7940,7 @@ class _LocalShrinkPorts:
         result, gate = outcome.result, outcome.gate_result
         if result is None or gate is None:
             attempt["error_message"] = outcome.failure_message or "no answer"
+            _record_endpoint_source(attempt, backend)
             return ModelShrinkUnitOutcome(answer="", passed=False, attempt=attempt)
         verdict = record_attempt_rubric_verdict(
             task_class=self._task_type,
@@ -7946,6 +7966,7 @@ class _LocalShrinkPorts:
                 "rubric_verdict": verdict.model_dump(mode="json"),
             }
         )
+        _record_endpoint_source(attempt, backend)
         return ModelShrinkUnitOutcome(
             answer=result.content or "", passed=passed, attempt=attempt
         )

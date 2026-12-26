@@ -246,6 +246,7 @@ COLS=80
 DRAWN=0
 SAVED_STTY=""
 KEY=""
+PENDING="" # bytes read and not yet answered, as hexadecimal numbers
 PICKED=""
 PY=""
 PROGRAM_DIR=""
@@ -1590,6 +1591,7 @@ set_typed() {
 
 flush_keys() {
     local left
+    PENDING=""
     while :; do
         set_typed left 256
         [ -n "$left" ] || break
@@ -1597,6 +1599,7 @@ flush_keys() {
 }
 
 # Waits for a key that means something: KEY is up, down, enter, esc, or resize.
+# One read can hold several keys: what follows the answered one waits in PENDING.
 read_key() {
     local raw byte now
     while :; do
@@ -1610,16 +1613,22 @@ read_key() {
             KEY="resize"
             return 0
         fi
-        set_typed raw 32
-        raw="${raw//[[:space:]]/}"
+        raw="$PENDING"
+        PENDING=""
+        if [ -z "$raw" ]; then
+            set_typed raw 32
+            raw="${raw//[[:space:]]/}"
+        fi
         while [ -n "$raw" ]; do
             case "$raw" in
                 1b5b41* | 1b4f41*)
                     KEY="up"
+                    PENDING="${raw:6}"
                     return 0
                     ;;
                 1b5b42* | 1b4f42*)
                     KEY="down"
+                    PENDING="${raw:6}"
                     return 0
                     ;;
                 1b5b* | 1b4f*)
@@ -1640,10 +1649,12 @@ read_key() {
                 1b*) raw="${raw:4}" ;;
                 03*)
                     KEY="esc" # ctrl+c, where ask_done has it come as a key
+                    PENDING="${raw:2}"
                     return 0
                     ;;
                 0a* | 0d*)
                     KEY="enter"
+                    PENDING="${raw:2}"
                     return 0
                     ;;
                 *) raw="${raw:2}" ;;

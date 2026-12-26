@@ -3113,6 +3113,7 @@
       "producer": "node_projection_agent_message",
       "readers": [
         "node_concord_bridge_effect",
+        "node_concord_row_publish_effect",
         "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
@@ -9644,6 +9645,7 @@
         "node_code_finding_round_effect",
         "node_commitment_check_scheduled_effect",
         "node_concord_bridge_effect",
+        "node_concord_row_publish_effect",
         "node_convergence_orchestrator",
         "node_daily_line_scheduled_effect",
         "node_delegate_skill_orchestrator",
@@ -9699,6 +9701,7 @@
         "node_lab_state_alarm_scheduled_effect",
         "node_lab_test_harness_schedule_compute",
         "node_landing_canary_scheduled_effect",
+        "node_landing_ready_limit_effect",
         "node_landing_temporal_workflow",
         "node_lane_fill_tick_effect",
         "node_lane_result_sweep_scheduled_effect",
@@ -10468,6 +10471,7 @@
         "node_github_webhook_ingress_effect",
         "node_lab_fill_temporal_effect",
         "node_lab_job_check_effect",
+        "node_landing_ready_limit_effect",
         "node_lane_fill_tick_effect",
         "node_legacy_worktree_audit_effect",
         "node_linear_triage",
@@ -13532,7 +13536,8 @@
         "src/omnimarket/nodes/node_projection_savings/migrations/098_delegation_savings_measured_population.sql",
         "src/omnimarket/nodes/node_projection_savings/migrations/101_delegation_savings_unpriced_single_pass.sql",
         "src/omnimarket/nodes/node_projection_savings/migrations/102_delegation_savings_unpriced_matches_refresh.sql",
-        "src/omnimarket/nodes/node_projection_savings/migrations/103_delegation_savings_free_runs_zero.sql"
+        "src/omnimarket/nodes/node_projection_savings/migrations/103_delegation_savings_free_runs_zero.sql",
+        "src/omnimarket/nodes/node_projection_savings/migrations/104_delegation_savings_free_model_zero.sql"
       ],
       "blocked_reasons": [],
       "classification_evidence": "owning node migration plus referenced table domains",

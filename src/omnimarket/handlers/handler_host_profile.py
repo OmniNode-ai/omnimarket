@@ -18,15 +18,17 @@ from omnimarket.models.model_host_profile import (
 
 VENV_DIRNAME = ".venv"
 
-# OMN-21718: the three ticks that read the PR watcher's state file are gated on the watcher serve unit (ExecCondition in
+# OMN-21718: the ticks that read the PR watcher's state file are gated on the watcher serve unit (ExecCondition in
 # the registry units), so a host that carries the serve unit must carry them. The labels are the registry units
-# job-log-filler-systemd, review-gate-context-probe-systemd and landing-join-j8-systemd; a test keeps this list equal
-# to the registry units that name the serve unit or start only where the host writes the state file.
+# job-log-filler-systemd, review-gate-context-probe-systemd, landing-join-j8-systemd and landing-ready-limit-systemd
+# (OMN-27100); a test keeps this list equal to the registry units that name the serve unit or start only where the host
+# writes the state file.
 WATCHER_SERVE_UNIT = "onex-pr-watcher-serve.service"
 WATCHER_READER_TWIN_LABELS = (
     "onex-job-log-filler",
     "onex-review-gate-context-probe",
     "onex-landing-join-j8",
+    "onex-landing-ready-limit",
 )
 
 # The unit that keeps the first-path watcher state file current on a host that does not run the watcher (a registry unit,
