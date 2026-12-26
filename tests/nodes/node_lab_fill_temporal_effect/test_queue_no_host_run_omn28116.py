@@ -44,7 +44,7 @@ def _bounds() -> lane_queue.ModelLaneQueueBounds:
     def found(node: Any) -> dict[str, Any] | None:
         if not isinstance(node, dict):
             return None
-        if "max_parallel" in node.get("bounds", {}):
+        if "max_attempts" in node.get("bounds", {}):
             return dict(node["bounds"])
         return next((hit for child in node.values() if (hit := found(child))), None)
 

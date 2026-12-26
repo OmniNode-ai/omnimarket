@@ -3,11 +3,12 @@
 """Golden chain for node_dev_seed_effect (OMN-19970).
 
 The broker path end to end, without a broker: ``onex seed --bus kafka`` hands
-the node's wire messages to the lane bus on the delegate-skill completed topic;
+the node's wire messages to the lane bus on the delegate-skill completed and
+failed topics;
 each value is unwrapped the way the projection runner unwraps it; the envelope
 tag is read with ``envelope_data_source``; and the real delegation projection
 writes the row. It fails if the seed publishes anywhere but
-``onex.evt.omnimarket.delegate-skill-completed.v1``, or if the fixture tag is lost
+the two delegate-skill terminal topics, or if the fixture tag is lost
 between the envelope and the row.
 """
 
@@ -40,7 +41,10 @@ from omnimarket.projection.protocol_database import InmemoryDatabaseAdapter
 
 pytestmark = pytest.mark.unit
 
-_TOPIC = "onex.evt.omnimarket.delegate-skill-completed.v1"
+_TOPICS = {
+    "onex.evt.omnimarket.delegate-skill-completed.v1",
+    "onex.evt.omnimarket.delegate-skill-failed.v1",
+}
 
 
 class _CapturingBus:
@@ -93,7 +97,7 @@ def test_golden_chain_seed_publishes_then_projects_labelled_rows(
 
     expected = len(HandlerDevSeed().load_fixture_set().runs)
     assert len(captured.published) == expected
-    assert {topic for topic, _key, _value in captured.published} == {_TOPIC}
+    assert {topic for topic, _key, _value in captured.published} == _TOPICS
 
     db = InmemoryDatabaseAdapter()
     projection = HandlerProjectionDelegation(publisher=_NullPublisher())

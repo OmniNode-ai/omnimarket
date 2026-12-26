@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: "1.0.0"
+ticket_id: OMN-18984
+title: "A canonical clone carrying .git/shallow silently returns wrong ancestry, and every local git answer read off it is wrong with no error (2nd occurrence)"
+summary: "The test fetched a missing commit with a depth limit into its own checkout, which marks a shared repository shallow for every worktree. The fetch now runs in a throwaway repository."
+delivers:
+  - AC7
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn18984-debank-fetch
+    statement: "the dep-health ledger test reads a commit its checkout lacks without marking the checkout shallow"
+    acceptance:
+      - id: AC7
+        statement: "AC7: the dep-health ledger test reads a commit its checkout lacks without marking the checkout shallow -- falsifier: omnimarket tests/ci/test_dep_health_debanked_fetch_omn18984.py, failing at the merge base"
+evidence_requirements:
+  - kind: tests
+    description: The cases fail at the merge base and pass with the change.
+    command: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_dep_health_debanked_fetch_omn18984.py -q -n 0 --no-cov -p no:cacheprovider"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn18984-debank-fetch
+    description: The cases build real git repositories, fail at the merge base and pass with the change.
+    source: manual
+    binds_ac:
+      - AC7
+    checks:
+      - check_type: test_passes
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_dep_health_debanked_fetch_omn18984.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: .

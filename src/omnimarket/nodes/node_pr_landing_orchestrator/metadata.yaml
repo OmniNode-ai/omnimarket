@@ -1,5 +1,5 @@
 name: node_pr_landing_orchestrator
-version: "0.3.0"
+version: "0.4.0"
 description: "PR landing workflow orchestrator: per-PR FSM from push to merge (per-repository mode from its contract, enforce for the omnimarket canary)"
 omnibase_core_compat: ">=0.39.0,<1.0.0"
 entry_points:

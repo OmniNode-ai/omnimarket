@@ -191,8 +191,10 @@ ONEX_LANE=<registered relay sender> onex agent-message relay-agent-hub \
 `python -m omnimarket.nodes.node_agent_message_client_effect.runtime_agent_wake --settings <file>` keeps one agent
 answering with no person starting a turn. It takes the topic from its end with no consumer group; a record addressed
 to the agent wakes it, and one pass over the client's own read decides what to answer. For each message from an
-allowed sender on its thread it asks the turn socket for one turn and sends the answer back as kind `answer`,
-addressed by first word to the Concord sender the relay named.
+allowed sender on its thread (or on any thread when `thread` is `"*"`) it asks the turn socket for one turn and
+sends the answer to that sender in that thread as kind `answer`, addressed by first word to the Concord sender the
+relay named, else to the sender. Each refused message writes one line with its id, sender, thread and reason, never
+its text. A message whose sender did not verify starts no turn, whatever `accept_legacy` says.
 
 The settings are the contract's `agent_wake` block with the file laid over it. The limits it keeps: at most
 `max_turns_per_hour` turns (never above 30), one at a time; a message answered once; an `answer` never starts a turn
@@ -297,3 +299,7 @@ state_file: <dir>/concord-relay-state.json
 - A pass that Concord or the bus fails says `FAILED` on stderr, marks nothing unsent as sent, and is
   retried with a growing wait; `--passes 1` exits 3. A Concord message that is not yet sent stays
   in Concord's store.
+
+Install: `onex-host-install-units agent-wake-units --install --host-name <host> --agent-hosts-file <file>`
+(--status compares the host with the render, --rollback restores what the last install replaced). The file is host
+data, kept outside this repository; its shape is model_agent_wake_install in node_host_installer_registry_units.

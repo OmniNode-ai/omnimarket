@@ -5,10 +5,11 @@ ticket_id: OMN-28227
 title: "Tests generated from a node's declared scenarios work for effect, reducer and orchestrator nodes"
 summary: >-
   The chain-scenario runner passes the handler's event model and the contract's published events to the runtime adapter,
-  unwraps a fan-out envelope and judges each event, and lets an expected field name a nested value by path. The
-  correlation id on the envelope and in the payload is still checked. The merge checks run every node's scenario
-  tests except the emit node's, which a list that can only shrink names. AC3, AC4 and AC5 stay open.
-delivers: [AC1, AC2]
+  unwraps a fan-out envelope and judges each event, and lets an expected field name a nested value by path. It runs the
+  handler entry that takes the input topic. A golden case may end on a command the contract publishes, the dropped
+  terminal break also drops the last topic a case states, and a node's own correlation id is judged against the value
+  the case states. The recorded goal and landing orchestrator cases run through their real handlers. AC5 stays open.
+delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,9 +18,13 @@ requirements:
     statement: Contract scenarios judge a small node that answers with several events.
     acceptance:
       - id: AC1
-        statement: "AC1: a node that answers one input with several events is unwrapped and judged event by event through the runtime adapter"
+        statement: "AC1: a scenario can judge a node that answers with several events, through the node's real handler; the recorded lander orchestrator and goal orchestrator cases pass on correct code"
       - id: AC2
         statement: "AC2: an expected field can name a nested value by path, and a wrong nested value fails the case"
+      - id: AC3
+        statement: "AC3: the runner runs the handler entry that takes the input topic and refuses a topic no entry or two entries claim"
+      - id: AC4
+        statement: "AC4: each existing deliberate break still turns a passing case red for the three contracts that declare scenarios"
 evidence_requirements:
   - kind: tests
     description: Run the scenario runner tests.
@@ -37,6 +42,17 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/chains/scenarios -q --no-cov -n 0 -p no:randomly -k several_events
+        cwd: .
+  - id: dod-omn28227-recorded-orchestrators
+    description: >-
+      The recorded goal and landing orchestrator cases hold through each node's real handler, each declared break turns
+      them red, and each runner rule has a case that fails without it.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/chains/scenarios/test_recorded_orchestrators.py -q --no-cov -n 0 -p no:randomly -k several_events
         cwd: .
   - id: dod-omn28227-nested-fields
     description: A nested value is named by path; a wrong or absent one fails the case.
@@ -63,4 +79,22 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28227 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/chains/scenarios -q --no-cov -n 0 -p no:randomly'
+        cwd: .
+  - id: dod-omn28227-handler-route
+    description: The runner's handler choice matches the runtime's; an unclaimed or twice-claimed topic is refused.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/chains/scenarios -q --no-cov -n 0 -p no:randomly -k handler_route
+        cwd: .
+  - id: dod-omn28227-declared-breaks
+    description: Each declared break turns a passing case red for the three contracts that declare scenarios.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest src/omnimarket/nodes/node_golden_chain_sweep/tests/test_chain_scenarios.py src/omnimarket/nodes/node_projection_work_ledger/tests/test_chain_scenarios.py src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py -q --no-cov -n 0 -p no:randomly
         cwd: .

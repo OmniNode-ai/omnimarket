@@ -35,7 +35,7 @@ from omnibase_infra.cli.delegate_terminal_resolver import resolve_delegate_termi
 from omnibase_infra.cli.model_receipt_runtime_summary import ModelReceiptRuntimeSummary
 
 from omnimarket.handlers.routing.input_token_bound import (
-    LOCAL_MEMBER_INPUT_BOUNDS,
+    WRAPPER_MARGIN_TOKENS,
     input_token_upper_bound,
 )
 
@@ -605,7 +605,9 @@ def test_the_proof_prompt_is_run_and_its_metered_size_is_the_recorded_one() -> N
     assert len(prompt) // 4 > 8192
     assert (
         input_token_upper_bound(prompt)
-        <= LOCAL_MEMBER_INPUT_BOUNDS["local-omnipc2-chat"]
+        <= READINGS["spread_peer"]["window_per_slot_tokens"]
+        - READINGS["spread_peer"]["max_tokens"]
+        - WRAPPER_MARGIN_TOKENS
         == 48128
     )
     assert (

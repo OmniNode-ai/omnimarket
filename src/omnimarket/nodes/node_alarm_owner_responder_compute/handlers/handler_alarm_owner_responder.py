@@ -11,7 +11,8 @@ comes from the request's policy.
 
 A lane covers a key only by naming the key (``covered_causes``) or by carrying the key's lane
 stem (``covered_lanes``, the stall responder's rule). The ticket an alarm row cites in
-``existing=`` never covers a key: it is the same umbrella ticket on every row.
+``existing=`` never covers a key: it is the same umbrella ticket on every row. A key whose
+condition is not in the policy's conditions is skipped as ``condition-outside-policy``.
 """
 
 from __future__ import annotations
@@ -80,7 +81,7 @@ class HandlerAlarmOwnerResponder:
         refusals: list[ModelRowRefusal] = []
         raised: dict[str, _Raised] = {}
         alarm_rows = 0
-        outside_conditions = 0
+        outside: dict[str, int] = {}
 
         for line in dict.fromkeys(
             line.strip() for line in request.rows if line.strip()
@@ -108,10 +109,10 @@ class HandlerAlarmOwnerResponder:
                 )
                 continue
             alarm_rows += 1
-            if condition not in conditions:
-                outside_conditions += 1
-                continue
             key = f"{_slug(condition)}:{subject}"
+            if condition not in conditions:
+                outside[key] = outside.get(key, 0) + 1
+                continue
             ticket = row.value("existing") or ""
             entry = raised.get(key)
             if entry is None:
@@ -124,7 +125,12 @@ class HandlerAlarmOwnerResponder:
         window = timedelta(hours=policy.redispatch_after_hours)
         dispatched = dict(request.dispatched)
         dispatches: list[ModelCauseDispatch] = []
-        skipped: list[ModelCauseSkip] = []
+        skipped = [
+            ModelCauseSkip(
+                cause_key=key, reason="condition-outside-policy", occurrences=count
+            )
+            for key, count in outside.items()
+        ]
         for key, entry in raised.items():
             if now - entry.first < bound:
                 skipped.append(
@@ -194,7 +200,7 @@ class HandlerAlarmOwnerResponder:
             skipped=tuple(skipped),
             dispatched=dispatched,
             alarm_rows=alarm_rows,
-            outside_conditions=outside_conditions,
+            outside_conditions=sum(outside.values()),
             refusals=tuple(refusals),
         )
 

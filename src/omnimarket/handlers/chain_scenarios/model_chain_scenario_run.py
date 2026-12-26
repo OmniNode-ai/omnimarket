@@ -36,6 +36,7 @@ class ModelChainScenarioRun(BaseModel):
     state_writes: tuple[tuple[str, str, str], ...] = ()
     handler_error: str | None = None
     timed_out: bool = False
+    command_topics: tuple[str, ...] = ()
 
 
 __all__ = ["ModelChainScenarioRun", "ModelObservedLedgerRow"]

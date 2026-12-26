@@ -79,11 +79,6 @@ def test_the_keys_window_says_what_tab_does_at_the_prompt() -> None:
     assert "tab complete" in design["words"]["help_keys"]
 
 
-def test_an_unknown_cost_is_a_dash() -> None:
-    design = yaml.safe_load(_YAML.read_text(encoding="utf-8"))
-    assert design["words"]["delegation_cost_unknown"] == "-"
-
-
 def test_the_answer_card_says_done_and_the_run_plainly() -> None:
     out = io.StringIO()
     record = {

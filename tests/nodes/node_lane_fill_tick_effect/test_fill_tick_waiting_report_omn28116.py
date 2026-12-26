@@ -24,6 +24,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick import main
 from tests.nodes.node_lane_fill_tick_effect.test_lane_fill_tick import (
     T0,
     _Lab,
+    _one_at_a_time,
     _settings,
 )
 
@@ -131,12 +132,18 @@ def test_a_p0_line_waiting_longer_than_one_pass_is_named_once(
     assert "waiting report" not in str(lab.kept()["waiting_report_failed"])
 
 
-def test_a_p0_line_waiting_less_than_one_pass_is_not_named(tmp_path: Path) -> None:
+def test_a_p0_line_waiting_less_than_one_pass_is_not_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The pass may try lines side by side up to the ceiling's room (11 here), so how many of them it places for one
+    # lane of floor room depends on thread timing.
+    _one_at_a_time(monkeypatch)
     lab, ledger = _lab(tmp_path, running=29), _Ledger(tmp_path)
     _p0(lab, "q-2", waited_s=60)
     _p0(lab, "q-1", waited_s=60)
     assert _run(lab, ledger) == 0
     assert lab.kept()["placed"] == 1
+    assert lab.sent == ["q-1"]  # q-2, a P0 line, was left waiting
     assert ledger.messages() == []
 
 

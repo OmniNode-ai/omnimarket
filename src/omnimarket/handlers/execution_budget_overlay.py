@@ -3,9 +3,10 @@
 """A task class's delegation time limit, from the contract or a site overlay.
 
 The task-class contract's ``execution_budgets`` entry is the base. A site may
-override any field of a class's entry in ``<root>/delegation_budgets/overlay.yaml``
-under the first root in ``ONEX_SKILL_OVERLAY_ROOTS`` that holds one. The merged
-entry is validated as a whole, so the overlay is held to the contract's bounds.
+override any field of a class's entry in the ``delegation_budgets`` record of the
+settings store. No file is read (OMN-27465): an install whose store holds no record,
+or that declares no store, runs on the contract's values. The merged entry is
+validated as a whole, so the record is held to the contract's bounds.
 The runtime port's wait and the handler's own bound follow the largest declared
 class (:func:`largest_execution_budget`).
 """
@@ -13,12 +14,20 @@ class (:func:`largest_execution_budget`).
 from __future__ import annotations
 
 from collections.abc import Mapping
-from pathlib import Path
 
-import yaml
+from omnibase_core.enums.enum_delegation_ceiling_source import (
+    EnumDelegationCeilingSource,
+)
+from omnibase_core.models.delegation.wire import ModelDelegationBudgetEvidence
 from pydantic import ValidationError
 
-from omnimarket.handlers.node_overlay_reader import NodeOverlayError, find_node_overlay
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    NodeOverlayError,
+    NodeOverlayNotFoundError,
+)
 from omnimarket.handlers.routing.delegation_limits import (
     TIME_BUDGET_OVERLAY_ID,
     stored_delegate_skill_time_budget,
@@ -37,42 +46,36 @@ from omnimarket.models.delegation.model_execution_budget_overlay import (
 EXECUTION_BUDGET_OVERLAY_ID = "delegation_budgets"
 _CONTRACT_SOURCE = "contract:task_class_contracts.v1.yaml"
 
-_LoadedOverlay = tuple[Path, ModelExecutionBudgetOverlay]
+#: What a resolved budget names as its source when the store's record set it.
+_STORE_REF = f"settings_store:{EXECUTION_BUDGET_OVERLAY_ID}"
+
+_LoadedOverlay = tuple[str, ModelExecutionBudgetOverlay]
 
 
 def load_execution_budget_overlay(
     authority: ModelTaskClassAuthority,
     environ: Mapping[str, str] | None = None,
 ) -> _LoadedOverlay | None:
-    """Read the site's budget overlay, or ``None`` when no root holds one.
+    """Read the site's budget record, or ``None`` when the store holds none.
 
-    A present overlay that is unreadable, malformed, or names a class the
-    contract declares no budget for is refused: a broken overlay must not read
+    A present record that is unreadable, malformed, or names a class the
+    contract declares no budget for is refused: a broken record must not read
     as an absent one, and a typo must not leave a class at its contract value
     while the site believes it raised it.
     """
-    path = find_node_overlay(EXECUTION_BUDGET_OVERLAY_ID, environ)
-    if path is None:
+    try:
+        overlay = load_store_setting(
+            EXECUTION_BUDGET_OVERLAY_ID, ModelExecutionBudgetOverlay, environ
+        )
+    except NodeOverlayNotFoundError:
         return None
-    try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, yaml.YAMLError) as exc:
-        raise NodeOverlayError(
-            f"execution budget overlay {path} is unreadable ({type(exc).__name__})"
-        ) from None
-    try:
-        overlay = ModelExecutionBudgetOverlay.model_validate(raw)
-    except ValidationError as exc:
-        raise NodeOverlayError(
-            f"execution budget overlay {path} is invalid: {exc}"
-        ) from None
     unknown = sorted(set(overlay.execution_budgets) - set(authority.execution_budgets))
     if unknown:
         raise NodeOverlayError(
-            f"execution budget overlay {path} names task classes with no "
+            f"execution budget overlay {_STORE_REF} names task classes with no "
             f"contract budget: {unknown}"
         )
-    return path, overlay
+    return _STORE_REF, overlay
 
 
 def _resolve(
@@ -156,6 +159,36 @@ def execution_budget_source(
         return None
 
 
+def budget_evidence_for(
+    budget: ModelTaskClassExecutionBudget,
+    source: str | None,
+    requested_timeout_seconds: int | None,
+) -> ModelDelegationBudgetEvidence:
+    """The limit a run is held to, naming an overlay or stored ceiling as one.
+
+    ``requested_timeout_seconds`` must not exceed the class ceiling: a caller
+    refused for that has no execution limit to record.
+    """
+    overlaid = source is not None and (
+        source.startswith("overlay:") or "+settings_store:" in source
+    )
+    ceiling = budget.task_class_timeout_ceiling_seconds
+    return ModelDelegationBudgetEvidence(
+        requested_timeout_seconds=requested_timeout_seconds,
+        task_class_timeout_ceiling_seconds=ceiling,
+        execution_timeout_seconds=(
+            ceiling if requested_timeout_seconds is None else requested_timeout_seconds
+        ),
+        terminal_delivery_margin_seconds=budget.terminal_delivery_margin_seconds,
+        ceiling_source=(
+            EnumDelegationCeilingSource.OVERLAY
+            if overlaid
+            else EnumDelegationCeilingSource.PACKAGED
+        ),
+        ceiling_overlay_ref=source if overlaid else None,
+    )
+
+
 def largest_execution_budget(
     environ: Mapping[str, str] | None = None,
 ) -> ModelResolvedExecutionBudget | None:
@@ -184,6 +217,7 @@ def largest_execution_budget(
 
 __all__ = [
     "EXECUTION_BUDGET_OVERLAY_ID",
+    "budget_evidence_for",
     "execution_budget_source",
     "largest_execution_budget",
     "load_execution_budget_overlay",

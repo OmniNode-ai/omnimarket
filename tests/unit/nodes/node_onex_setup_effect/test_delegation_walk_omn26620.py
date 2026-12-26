@@ -3,14 +3,14 @@
 """Delegation as the terminal walkthrough saw it (OMN-26620 AC76, AC79, AC95).
 
 Failure modes this suite is written against (enumerated before the code):
-  W1  a long refusal takes the Recent tasks rows, or its heading.
   W2  a long refusal is cut with no way to read the rest.
   W3  a refusal, or a missing Claude Code, takes a spacing line: under the page
-      title, between the panels, or above the key line.
+      title, or above the key line.
   W4  with Claude Code missing the install instruction is shown twice, before or
       after the switch is pressed.
   W5  with Claude Code missing the instruction is cut off.
-  W6  the first-model line and its Models link give way to a long note.
+  W6  the first-model line, or the link to Models or the dashboard, gives way to a
+      long note.
   W7  a page with no single switch keeps the caps of an earlier fit.
   W8  the note redrawn with the same words goes back to its top.
   W9  words or a note are out of sight and the key line does not say how to
@@ -34,11 +34,9 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     screen_text,
     settle,
     start,
-    usage,
 )
 from tests.unit.nodes.node_onex_setup_effect.test_delegation_short_omn26620 import (
     _flip,
-    _list_lines,
     _machine,
     _words,
 )
@@ -53,12 +51,12 @@ _DEFAULT = (
     "onex could not change the onex plugin in Claude Code. Open Claude Code and "
     "check its plugins, then try again."
 )
-#: The walkthrough's refusal: the default four times, then its last words.
-_LONG = " ".join([_DEFAULT] * 4 + ["Last words of the fix."])
+#: A refusal longer than an 80x24 window, then its last words.
+_LONG = " ".join([_DEFAULT] * 12 + ["Last words of the fix."])
 
 
 def _refusing(monkeypatch: pytest.MonkeyPatch, fix: str) -> Any:
-    made = _machine(monkeypatch, tasks=5)
+    made = _machine(monkeypatch)
     runner = made._runner
     capture = runner.capture
 
@@ -72,7 +70,7 @@ def _refusing(monkeypatch: pytest.MonkeyPatch, fix: str) -> Any:
 
 
 def _no_claude(monkeypatch: pytest.MonkeyPatch) -> Any:
-    made = _machine(monkeypatch, tasks=5)
+    made = _machine(monkeypatch)
     runner = made._runner
     capture = runner.capture
 
@@ -104,54 +102,47 @@ def _no_claude(monkeypatch: pytest.MonkeyPatch) -> Any:
     return made
 
 
-def _assert_kept(made: Any, height: int, rows: int) -> None:
-    """The three spacing lines, the Recent tasks heading and its task rows."""
-    cards = panels(made)
-    claude, today = cards["Claude Code"].region, cards["Today"].region
-    recent = cards["Recent tasks"].region
+def _assert_kept(made: Any, height: int) -> None:
+    """The spacing lines, and the lines under the switch with both their links."""
+    claude = panels(made)["Claude Code"].region
     lines = screen_lines(made)
     # Amended 2026-12-06 (OMN-26620 Amendment 23, item 40): below 30 rows
     # there is no blank row under the title.
     if height >= 30:
         assert not lines[claude.y - 1].strip(), screen_text(made)  # under the title
-    assert recent.y == max(claude.bottom, today.bottom) + 1, screen_text(made)
-    assert recent.bottom == height - 2, screen_text(made)
-    assert "Recent tasks" in screen_text(made)
-    assert _list_lines(made) >= rows, screen_text(made)
-    assert usage().recent[0].title in screen_text(made)
-    # W6: the first-model line and Models, where Enter can reach them.
-    assert "Tasks try" in screen_text(made), screen_text(made)
-    assert "Models ▸" in screen_text(made), screen_text(made)
-    assert made.screen.query_one("#deleg-models").region.height == 1
+    assert claude.bottom <= height - 2, screen_text(made)
+    assert not lines[height - 2].strip(), screen_text(made)  # above the key line
+    # W6: both lines and their links, where Enter can reach them.
+    for words in ("Tasks try", "Models ▸", "Your tasks and savings", "Dashboard ▸"):
+        assert words in screen_text(made), screen_text(made)
+    for link in ("#deleg-models", "#deleg-dashboard"):
+        assert made.screen.query_one(link).region.height == 1
 
 
 @pytest.mark.parametrize("fix", [_DEFAULT, _LONG], ids=["default", "long"])
 @pytest.mark.parametrize("size", _SIZES)
-async def test_a_refusal_keeps_the_tasks_and_the_spacing(
+async def test_a_refusal_keeps_the_links_and_the_spacing(
     monkeypatch: pytest.MonkeyPatch, size: tuple[int, int], fix: str
 ) -> None:
-    """W1, W2, W3. A taller window keeps two task rows."""
+    """W2, W3, W6."""
     made = _refusing(monkeypatch, fix)
     async with made.run_test(size=size) as pilot:
         await start(pilot)
         await command(pilot, "delegation")
-        _assert_kept(made, size[1], 2)
+        _assert_kept(made, size[1])
         await _flip(pilot)
-        _assert_kept(made, size[1], 1 if size[1] == 24 else 2)
+        _assert_kept(made, size[1])
         # Amended 2026-12-06 (OMN-26620, operator report and screen review R1: one plain sentence, the switch agrees)
         assert "onex could not change the onex plugin" in _words(made)
         assert "████" in screen_text(made)  # the switch
         seen = _left_panel(made)
-        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 39): the page is
-        # inset one column like the others, so the long fix wraps to one more
-        # line and takes one more page at 80x24.
         for _ in range(6):
             await pilot.press("pagedown")
             await settle(pilot, 2)
             seen += " " + _left_panel(made)
         last = fix.split(". ")[-1].split(", ")[-1]
         assert last in " ".join(seen.split()), screen_text(made)
-        _assert_kept(made, size[1], 1)
+        _assert_kept(made, size[1])
 
 
 @pytest.mark.parametrize("size", _SIZES)
@@ -172,11 +163,11 @@ async def test_a_missing_claude_code_is_said_once_and_whole(
             assert shown.count("Not ready.") == 1, (state, shown)
             panel = " ".join(_left_panel(made).split())
             assert said in panel, (state, shown)
-            _assert_kept(made, size[1], 1)
+            _assert_kept(made, size[1])
 
 
 def _left_panel(made: Any) -> str:
-    """The Claude Code panel's own cells, line by line, without Today's."""
+    """The Claude Code panel's own cells, line by line."""
     region = panels(made)["Claude Code"].region
     cut = [line[region.x : region.right] for line in screen_lines(made)]
     inner = " ".join(c.strip("│ ") for c in cut[region.y + 1 : region.bottom - 1])
@@ -200,7 +191,7 @@ async def test_a_page_with_no_single_switch_drops_an_earlier_fit(
         panel = screen.query_one("#claude-panel")
         screen.set_class(True, "-fitted")
         panel.styles.max_height = 7
-        screen._fit_tasks()
+        screen._fit_page()
         assert not screen.has_class("-fitted")
         assert panel.styles.max_height is None
 
@@ -233,7 +224,7 @@ async def test_the_key_line_says_how_to_read_what_is_out_of_sight(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """W9."""
-    made = _refusing(monkeypatch, _DEFAULT)
+    made = _refusing(monkeypatch, _LONG)
     async with made.run_test(size=(80, 24)) as pilot:
         await start(pilot)
         await command(pilot, "delegation")
@@ -241,10 +232,6 @@ async def test_the_key_line_says_how_to_read_what_is_out_of_sight(
         keys = screen_lines(made)[-1]
         assert "pgdn more" in keys, screen_text(made)
         assert keys.rstrip().endswith("esc back · ? keys"), keys
-        made.screen.query_one("#recent").focus()
-        await settle(pilot, 3)
-        assert "pgdn" not in screen_lines(made)[-1]  # it pages the list there
-        made.screen.query_one("#dturn").focus()
         await pilot.resize_terminal(120, 40)
         await settle(pilot, 8)
         assert "pgdn" not in screen_lines(made)[-1], screen_text(made)

@@ -30,6 +30,14 @@ handler:
 # Not a runtime-dispatched handler: HandlerScenarioR8 takes its contract runtime block, lane, ledger append route,
 # event sink and clock as constructor parameters, so the node runs through its own CLI and schedule.
 
+# Where the lab can see this node run (OMN-28118).
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The onex-delegation-scenario-r8 systemd user unit on a lab host runs the node's own tick module every six hours; no runtime container consumes for it."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one tick of the installed unit read from its last-run record"
+    host_classes: [lab]
+
 descriptor:
   node_archetype: effect
   runtime_profiles: [effects]
@@ -62,8 +70,9 @@ externally_consumed_topics:
 
 runtime:
   dev_readiness:
+    # Declared in the settings overlay below (settings_overlay_relpath): the tick fills it from the host environment file or the store.
     host_env: ONEX_DEV_READINESS_HOST
-    port: 8085
+    port_env: ONEX_DEV_READINESS_PORT
     wait_seconds: 850
     poll_seconds: 5
   home_env: OMNI_HOME

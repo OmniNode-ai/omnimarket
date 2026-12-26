@@ -87,6 +87,15 @@ class ModelSelectorPolicy(BaseModel):
     savings_report_pr_limit: int | None = Field(default=None, ge=1, le=300)
     #: Largest selection record archive the report fetches, in bytes (same default rule).
     savings_report_artifact_max_bytes: int | None = Field(default=None, ge=1, le=524288)
+    #: The span report_time_saved covers, in days, and how many pull requests it reads at once.
+    time_saved_window_days: int | None = Field(default=None, ge=1)
+    time_saved_read_workers: int | None = Field(default=None, ge=1, le=16)
+
+    def time_saved_settings(self) -> tuple[int, int]:
+        """The window in days and the reads at once; a policy that sets neither cannot report."""
+        if self.time_saved_window_days is None or self.time_saved_read_workers is None:
+            raise ValueError("the policy sets no time_saved_* keys")
+        return self.time_saved_window_days, self.time_saved_read_workers
 
     def savings_report_settings(self) -> tuple[int, str, int, int]:
         """The report's first pull request, workflow, list limit and archive cap; a policy that sets none cannot report."""

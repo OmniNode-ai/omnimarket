@@ -4,18 +4,26 @@
 
 The waker starts one agent turn for a message addressed to the agent and sends the answer back. Every name and
 limit comes from the ``agent_wake`` block of the node contract, overridden by the file ``--settings`` names.
+A message whose sender did not verify starts no turn, whatever ``accept_legacy`` says.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
+from importlib.resources import files
 from typing import Final
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+_BOUNDS = yaml.safe_load(
+    (
+        files("omnimarket.nodes.node_agent_message_client_effect") / "contract.yaml"
+    ).read_text(encoding="utf-8")
+)["agent_wake_bounds"]
 #: The most turns an hour any settings may declare.
-MAX_TURNS_PER_HOUR: Final[int] = 30
+MAX_TURNS_PER_HOUR: Final[int] = _BOUNDS["max_turns_per_hour_ceiling"]
 #: Kinds that never start a turn, whatever the settings say: an answer must not start another round.
 NEVER_WAKES: Final[frozenset[str]] = frozenset({"answer", "retract", "upvote"})
 
@@ -59,6 +67,7 @@ class ModelAgentWakeConfig(BaseModel):
 
 class EnumAgentWakeRefusal(StrEnum):
     SENDER_NOT_ALLOWED = "sender_not_allowed"
+    UNVERIFIED_SENDER = "unverified_sender"
     NOT_A_WAKE_KIND = "not_a_wake_kind"
     TOO_LONG = "too_long"
     EXCHANGE_LIMIT = "exchange_limit"
@@ -66,11 +75,13 @@ class EnumAgentWakeRefusal(StrEnum):
 
 
 class ModelAgentWakeRefusal(BaseModel):
-    """One message the waker will never answer: its id and why, never its text."""
+    """One message the waker will never answer: its id, sender, thread and why, never its text."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     message_id: str
+    sender: str
+    thread: str | None
     reason: EnumAgentWakeRefusal
 
 

@@ -80,7 +80,11 @@ async def test_a_model_declared_for_another_topic_is_not_applied(
         "topic": STAMPED,
         "event_model": {"module": MODULE, "name": "ModelFixtureStamped"},
     }
-    subject = node(tmp_path, [other_topic], (case(event(READ), event(OPENED)),))
+    subject = node(
+        tmp_path,
+        [other_topic, route("HandlerFanout")],
+        (case(event(READ), event(OPENED)),),
+    )
     assert await verdict(subject) is None
 
 

@@ -41,6 +41,7 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models import (
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_store_snapshot import (
     LAB_STORES,
+    ModelSqliteStore,
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.protocols import CopyStepError
 
@@ -74,6 +75,9 @@ class FakeVerifiedStore:
 
 class FakeStoreMarkers:
     """Every store holds a copy verified one hour before ``NOW``."""
+
+    def declared_stores(self) -> tuple[str, ...]:
+        return LAB_STORES
 
     def newest_verified(self, store: str) -> str | None:
         return "20261215T200000Z"
@@ -236,6 +240,30 @@ def test_every_store_without_verified_copy_read_failing_leaves_the_others_judged
     assert f"{LAB_STORES[0]}:copy-stale:none" in row
     assert f"{LAB_STORES[1]}:copy-fresh:{FRESH_RUN}" in row
     assert f"{LAB_STORES[2]}:copy-none-verified:none" in row
+
+
+def test_a_declared_workflow_store_with_no_verified_copy_raises_the_alert_by_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    overlay = _overlay()
+    assert overlay.stores is not None
+    declared = overlay.stores.model_copy(
+        update={
+            "temporal_store": ModelSqliteStore(
+                namespace="workflows", pod="server-0", path="/data/server.db"
+            )
+        }
+    )
+    host = _AppendingHost(
+        {**dict.fromkeys(LAB_STORES, FRESH_RUN), "temporal_store": None}
+    )
+    monkeypatch.setattr(subprocess, "run", host)
+    result = create_handler_work_ledger_daily_freshness(
+        overlay.model_copy(update={"stores": declared})
+    ).handle(ModelFreshnessRequest(now=NOW))
+    assert result.alert
+    (row,) = host.rows
+    assert "temporal_store:copy-none-verified:none" in row
 
 
 def test_a_setting_with_no_stores_is_every_store_without_verified_copy(

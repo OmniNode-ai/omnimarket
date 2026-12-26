@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28368
+title: "The node generator writes the structure itself and asks the model for the decision only"
+summary: >-
+  The codegen spec declares input fields, output fields and a written rule. A program writes the request and result
+  models, the handler class and the decision signature. The model writes the decision function only; any other name
+  is refused, and an undefined name is found by the linter and asked for once more. AC4 stays open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: [events]
+requirements:
+  - id: req-omn28368-logic-only
+    statement: The generation pipeline asks a model for one decision and writes the rest by program.
+    acceptance:
+      - id: AC1
+        statement: "AC1: from declared input and output fields a program writes the request model, the result model, the handler class and one decision function with its signature and no body, the same bytes on every run, with no model call; a field type it does not know is refused by field and type name before any model call"
+      - id: AC2
+        statement: "AC2: the model is asked for the decision function only, with its signature, the models and the written rule, and the program joins the answer into the module; an answer that adds, removes or changes any other name is refused and names it"
+      - id: AC3
+        statement: "AC3: an answer that uses a name nothing defines is refused with the name and line before any test runs, and only that function is asked for again"
+evidence_requirements:
+  - kind: tests
+    description: Run the structure and decision-join tests.
+    command: uv run --frozen pytest tests/nodes/node_hybrid_codegen_orchestrator/test_program_writes_structure.py tests/nodes/node_hybrid_codegen_orchestrator/test_model_writes_logic_only.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28368-program-writes-structure
+    description: The program writes models, class and signature; an unknown type is refused.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_hybrid_codegen_orchestrator/test_program_writes_structure.py -q -k program_writes_structure
+        cwd: .
+  - id: dod-omn28368-model-writes-logic-only
+    description: The model is asked for the decision only; any other name is refused.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_hybrid_codegen_orchestrator/test_model_writes_logic_only.py -q -k model_writes_logic_only
+        cwd: .
+  - id: dod-omn28368-undefined-name
+    description: An undefined name is refused and only the decision is asked again.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_hybrid_codegen_orchestrator/test_model_writes_logic_only.py -q -k undefined_name
+        cwd: .
+  - id: dod-omn28368-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      program that writes the structure.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_hybrid_codegen_orchestrator/handlers/program_structure.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def render_decision_frame(' > /dev/null"
+        cwd: .
+  - id: dod-omn28368-integration-proof
+    description: Run the two test files at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28368 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_hybrid_codegen_orchestrator/test_program_writes_structure.py tests/nodes/node_hybrid_codegen_orchestrator/test_model_writes_logic_only.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

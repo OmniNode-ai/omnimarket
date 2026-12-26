@@ -9,6 +9,10 @@ from pathlib import Path
 from omnimarket.nodes.node_host_observability_install_effect.handlers.handler_observability_install import (
     HandlerObservabilityInstall,
 )
+from omnimarket.nodes.node_host_observability_install_effect.handlers.io_stall import (
+    Deliver,
+    no_delivery,
+)
 from omnimarket.nodes.node_host_observability_install_effect.models.model_observability import (
     ModelObservabilityInstallRequest,
     ModelObservabilityInstallResult,
@@ -18,8 +22,8 @@ from omnimarket.nodes.node_host_observability_install_effect.models.model_observ
 class NodeHostObservabilityInstallEffect:
     contract_path = Path(__file__).with_name("contract.yaml")
 
-    def __init__(self) -> None:
-        self.handler = HandlerObservabilityInstall()
+    def __init__(self, *, deliver: Deliver = no_delivery) -> None:
+        self.handler = HandlerObservabilityInstall(deliver=deliver)
 
     def handle(
         self, request: ModelObservabilityInstallRequest

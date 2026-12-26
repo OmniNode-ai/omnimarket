@@ -247,7 +247,7 @@ def _runtime_seed(
 ) -> tuple[str, ...]:
     """The kernel dispatches the payload and named metadata, never the envelope."""
     ids = []
-    for _key, value in HandlerDevSeed().wire_messages(
+    for topic, _key, value in HandlerDevSeed().wire_messages(
         ModelDevSeedRequest(tenant_id=PROJECTION_TENANT_SLUG)
     ):
         envelope = json.loads(value)
@@ -257,8 +257,8 @@ def _runtime_seed(
             {
                 **payload,
                 "_db": db,
-                "_event_type": "delegate-skill-completed",
-                "_topic": "onex.evt.omnimarket.delegate-skill-completed.v1",
+                "_event_type": topic.split(".")[-2],
+                "_topic": topic,
                 "_tenant_id": PROJECTION_TENANT_SLUG,
                 "_envelope_timestamp": envelope["envelope_timestamp"],
             }

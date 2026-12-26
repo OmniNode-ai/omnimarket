@@ -265,6 +265,20 @@ def _board_db() -> sqlite3.Connection:
     return conn
 
 
+def _unique_message_index(conn: sqlite3.Connection) -> None:
+    """Run the message-id migration's index on the SQLite table."""
+    import re
+    from pathlib import Path
+
+    path = (
+        Path(__file__).resolve().parents[4]
+        / "src/omnimarket/nodes/node_projection_agent_message/migrations"
+        / "0002_agent_messages_one_row_per_message.sql"
+    )
+    text = re.sub(r"--[^\n]*", "", path.read_text())
+    conn.executescript(text.replace("ON public.", "ON "))
+
+
 def _put(conn: sqlite3.Connection, row: ModelAgentMessageRow) -> None:
     sql = (
         insert_statement().replace("RETURNING source_offset", "").replace("public.", "")
@@ -364,3 +378,33 @@ def test_a_refused_row_stays_on_the_board_so_the_count_survives() -> None:
         "SELECT refusal_reason FROM agent_message_board WHERE status = 'refused'"
     ).fetchall()
     assert rows == [("dropped",)]
+
+
+def test_the_same_message_sent_twice_is_one_row_and_the_first_is_kept() -> None:
+    """OMN-28236: a resend is a second record at a new offset carrying the same message id."""
+    handler = AgentMessageProjector()
+    conn = _board_db()
+    _unique_message_index(conn)
+    stream = [
+        _wire(message_id="m-1", text="first"),
+        _wire(message_id="m-1", text="first", sent_at="2026-11-24T22:18:00+00:00"),
+        _wire(message_id="m-1", text="other sender", **{"from": "codex-b"}),
+        _wire(message_id="m-2", text="next"),
+        _wire(text="no id"),
+        _wire(text="no id"),
+    ]
+    for offset, wire in enumerate(stream):
+        _put(conn, handler.handle(_delivery(wire, offset=offset)))
+    stored = conn.execute(
+        "SELECT source_offset FROM agent_messages ORDER BY source_offset"
+    ).fetchall()
+    assert stored == [(0,), (2,), (3,), (4,), (5,)]
+
+
+def test_two_refused_records_are_both_counted_under_the_message_index() -> None:
+    handler = AgentMessageProjector()
+    conn = _board_db()
+    _unique_message_index(conn)
+    for offset in (0, 1):
+        _put(conn, handler.handle(_delivery(None, offset=offset)))
+    assert conn.execute("SELECT COUNT(*) FROM agent_messages").fetchone() == (2,)

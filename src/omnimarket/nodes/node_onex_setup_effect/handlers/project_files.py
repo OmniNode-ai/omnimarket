@@ -10,6 +10,7 @@ nothing at all.
 from __future__ import annotations
 
 import contextlib
+import heapq
 import os
 import re
 import subprocess
@@ -17,19 +18,41 @@ from collections.abc import Iterable, Iterator
 from itertools import chain, islice
 from pathlib import Path
 
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
+)
 from omnimarket.handlers.task_context import ChosenFile
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.read_only_file_tools import (
     ReadOnlyFileTools,
     file_tools_root,
 )
 
-__all__ = ["files_of", "files_offered", "names_here", "typed_name"]
+__all__ = ["file_to_explain", "files_of", "files_offered", "names_here", "typed_name"]
 
 #: Folders nobody chooses a file from, where git does not say what to leave out.
 _NOT_WALKED = frozenset(("node_modules", "__pycache__"))
-_GIT_SECONDS = 5
+_GIT_SECONDS = int(
+    packaged_contract_value(
+        "omnimarket.nodes.node_onex_setup_effect",
+        "tui_bounds",
+        "git_read_seconds",
+    )
+)
 #: How many names are looked at for one list of offers.
 _LOOKED_AT = 500
+#: What a first task can be about: code, or else text.
+_CODE = re.compile(
+    r"\.(?:py|jsx?|tsx?|go|rs|java|kt|swift|rb|php|cc?|cpp|cs|scala|sh)$"
+)
+_TEXT = re.compile(r"\.(?:md|rst|txt)$")
+#: Files that say little about the project, and those in a folder that is hidden.
+_ASIDE = re.compile(
+    r"(?:^|/)\.|(?:^|[/_.-])(?:__init__|setup|config|conftest|tests?|spec)(?:[/_.-]|$)"
+)
+#: A slow model explains this many characters in a short while.
+_SHORT = 12_000
+#: How many files are read to find a short one.
+_READ = 50
 #: An ``@`` that begins a word, as the one in an address does not.
 _AT = r"(?:^|(?<=[\s(\[{\"'`]))@"
 #: What can follow a file's name in a sentence, and before that its ``'s``.
@@ -96,6 +119,34 @@ def files_offered(names: Iterable[str], typed: str, rows: int) -> list[str]:
     may_read = ReadOnlyFileTools(root).may_read
     found = islice(chain(*places), _LOOKED_AT)
     return list(islice(filter(may_read, found), rows))
+
+
+def file_to_explain(names: Iterable[str]) -> str | None:
+    """The one of ``names`` for a first task (AC217): code before text, then the nearest
+    to the top of the project with the shortest name. It can go along, it is not empty,
+    and it is short unless all are long.
+    """
+    root = file_tools_root()
+    if root is None:
+        return None
+
+    def rank(name: str) -> tuple[bool, bool, int, int, str]:
+        low = name.lower()
+        aside = bool(_ASIDE.search(low))
+        return not _CODE.search(low), aside, name.count("/"), len(name), name
+
+    fit = (
+        one for one in names if _CODE.search(low := one.lower()) or _TEXT.search(low)
+    )
+    tools = ReadOnlyFileTools(root)
+    long = None
+    for name in heapq.nsmallest(_READ, filter(str.isprintable, fit), key=rank):
+        read = tools.call("read_file", {"path": name})
+        if read["ok"] and read["result"].strip():
+            if len(read["result"]) <= _SHORT:
+                return name
+            long = long or name
+    return long
 
 
 def typed_name(before: str) -> str | None:

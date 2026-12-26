@@ -11,9 +11,10 @@ lifecycle: experimental
 
 description: >
   Runs the falsifier command of each named criterion on a clean worktree at the default branch head.
-  Answers NOTHING-CHANGED with each command, exit code and output tail only when every one runs at least
-  one test and passes and no test's own handle(self, request) ran in place of a node handler; anything else
-  answers PROCEED naming the criterion and why.
+  Answers NOTHING-CHANGED with each command, exit code and output tail only when the ticket's contract on the
+  default branch binds every named criterion, live, with the quoted words, every command runs at least one test
+  and passes and no test's own handle(self, request) ran in place of a node handler; anything else answers
+  PROCEED naming the criterion and why.
 
 handler:
   module: omnimarket.nodes.node_rsd_read_first_effect.handlers.handler_rsd_read_first

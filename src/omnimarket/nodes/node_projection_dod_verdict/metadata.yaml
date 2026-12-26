@@ -35,6 +35,16 @@ ownership:
       parsing its standard output; it neither produces nor owns this
       relation. The materialized run row is an omnimarket projection, like
       every other node_projection_* read model.
+  dod_verify_criterion_verdicts:
+    ddl_owner: omnimarket.nodes.node_projection_dod_verdict
+    table_role: projection_read_model
+    create_migration: "migrations/0005_create_dod_verify_criterion_verdicts.sql"
+    duplicate_migration_policy: forbid_cross_repo_create_table
+    non_owner_repos:
+      - omnibase_infra
+    rationale: >
+      One row per criterion of each verification run, written by the same
+      projection as dod_verify_runs. Other repositories only read it.
 pack: "data"
 display_name: "Projection: DoD Verdict"
 node_role: "effect"

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,6 +30,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources i
     map_dod_checks,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models import (
+    ModelSprintCloserLimits,
     ModelSprintCloserPlan,
     ModelTicketOutcome,
 )
@@ -41,6 +43,24 @@ RECORDED = (
     / "recorded_wrong_closes.json"
 )
 OWNER = "Owner"
+
+
+class AllowingCloseout:
+    """A closeout decision that allows every ticket, for cases about what happens around an allowed Done.
+
+    The closer with the real decision node behind it is driven by ``closeout_seam``.
+    """
+
+    def ask(self, **_facts: object) -> Any:
+        # Imported here: the seam's other users must load at a base that has no ruling model.
+        from omnimarket.nodes.node_sprint_closer_effect.models import (
+            ModelCloseoutRuling,
+        )
+
+        return ModelCloseoutRuling(may_close=True)
+
+    def record(self, ticket_id: str, verdict: object) -> None:
+        return None
 
 
 def recorded(ticket_id: str) -> dict[str, Any]:
@@ -114,9 +134,14 @@ class Dod:
         return map_dod_checks(self.state)
 
 
-def linear_client(tracker: Linear, state_dir: Path) -> LinearTicketNode:
+def linear_client(
+    tracker: Linear,
+    state_dir: Path,
+    *,
+    node: HandlerLinearTicketWriteEffect | None = None,
+) -> LinearTicketNode:
     """The closer's Linear client over the write node's own handler and terminal models."""
-    node = HandlerLinearTicketWriteEffect(
+    node = node or HandlerLinearTicketWriteEffect(
         handler_factory=lambda _lane: _Handler(tracker)
     )
     topics = load_ticket_topics()
@@ -143,7 +168,9 @@ def run_closer(
     tracker: Linear, state: dict[str, Any], state_dir: Path, ticket_id: str = "OMN-1"
 ) -> ModelTicketOutcome:
     sources = LiveSprintCloserSources(
-        linear=linear_client(tracker, state_dir), dod=cast(Any, Dod(state))
+        linear=linear_client(tracker, state_dir),
+        dod=cast(Any, Dod(state)),
+        closeout=AllowingCloseout(),
     )
     plan = ModelSprintCloserPlan.model_validate(
         {
@@ -184,3 +211,17 @@ def one_criterion(
     falsifier: str = "uv run pytest tests/test_one.py -q",
 ) -> str:
     return f"## Acceptance criteria\n\n- [ ] AC1: one -- falsifier: {falsifier}\n"
+
+
+def stored_limits(
+    timeout: int = 5000, interval: float = 0.2
+) -> Callable[[], ModelSprintCloserLimits]:
+    """What the settings store holds for the closer's ticket reads, as a test states it.
+
+    The long default suits tests that move the server's clock during a read, which no real heartbeat keeps up with.
+    """
+    limits = ModelSprintCloserLimits(
+        activity_heartbeat_timeout_seconds=timeout,
+        activity_heartbeat_interval_seconds=interval,
+    )
+    return lambda: limits

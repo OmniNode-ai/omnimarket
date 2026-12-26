@@ -41,6 +41,7 @@ from omnimarket.enums.enum_dod_verify_status import EnumDodVerifyStatus
 from omnimarket.enums.enum_dod_verify_unresolved_cause import (
     EnumDodVerifyUnresolvedCause,
 )
+from omnimarket.models.model_dod_criterion_result import ModelDodCriterionResult
 
 
 class ModelDodVerdictWire(BaseModel):
@@ -102,6 +103,10 @@ class ModelDodVerdictWire(BaseModel):
     contract_repo_path: str | None = Field(
         default=None, description="POSIX contract path relative to the git top-level."
     )
+
+    # OMN-28271: absent on an event from a producer or run that names no criteria.
+    criterion_results: tuple[ModelDodCriterionResult, ...] = Field(default=())
+    criteria_revision: str | None = Field(default=None)
 
     started_at: datetime = Field(..., description="When the run started.")
     completed_at: datetime = Field(

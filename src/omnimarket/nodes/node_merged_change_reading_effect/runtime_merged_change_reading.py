@@ -17,6 +17,7 @@ import os
 import sys
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -56,8 +57,12 @@ from omnimarket.nodes.node_merged_change_reading_effect.overlay import (
 from omnimarket.nodes.node_merged_change_reading_effect.sources.source_merged_change_reading import (
     SourceMergedChangeReading,
 )
+from omnimarket.nodes.node_merged_change_reading_effect.sources.source_runtime_kubernetes import (
+    pod_image_provenance,
+)
 from omnimarket.nodes.node_merged_change_reading_effect.sources.source_runtime_log import (
     SourceRuntimeFacts,
+    run_process,
 )
 from omnimarket.nodes.node_merged_running_count_effect.sources.source_deployed_provenance import (
     ModelProvenanceLabels,
@@ -127,6 +132,18 @@ def build_sources(
     recorded: tuple[str, ...] = ()
     if host_reads is not None:
         declared = rt["deployed_provenance"]
+        kubernetes = _kubernetes_read(environ)
+        document = None
+        if kubernetes is not None:
+            # A Kubernetes dev runtime has no container to exec into: the build is the one its pod's image names.
+            document = partial(
+                pod_image_provenance,
+                kubernetes,
+                host_reads.repo_refs,
+                registry,
+                declared["git_timeout_seconds"],
+                run_process,
+            )
         provenance = SourceDeployedProvenance(
             overlay=host_reads,
             labels=ModelProvenanceLabels(
@@ -137,6 +154,7 @@ def build_sources(
             environ=environ,
             home=registry,
             now=now,
+            document=document,
         )
         recorded = tuple(entry.repo for entry in host_reads.repo_refs)
         runtime = SourceRuntimeFacts(
@@ -145,7 +163,7 @@ def build_sources(
             unit_hosts=runners.unit_hosts,
             environ=environ,
             manifest_url=runners.manifest_url,
-            kubernetes=_kubernetes_read(environ),
+            kubernetes=kubernetes,
         )
     return SourceMergedChangeReading(
         runners=runners,

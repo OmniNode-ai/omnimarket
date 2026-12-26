@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-27106
+title: "A new node in the wrong shape cannot merge into omnimarket, and the list of old breaks only gets shorter"
+summary: >-
+  The omnimarket part of the ticket. node_shape_ratchet_effect replaces the node-purity hook and its fixed exclude list
+  with one committed list per rule, made by the check itself, which only shrink. It runs omnibase_core's no-IO checker
+  and node-purity validator over every non-effect node, and adds two contract rules: a reducer sends no command and an
+  orchestrator has no state_io. The ticket's other criteria, AC1 (a core validator test), AC4 and AC5 (all three
+  repositories), are not listed here because this change does not prove them; they stay open on the ticket.
+delivers: [AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27106-shrink-only-purity
+    statement: COMPUTE and REDUCER purity is held by a shrink-only baseline in the three code repositories, and the check flags subprocess and clock reads.
+    acceptance:
+      - id: AC2
+        statement: "AC2: the omnimarket node-purity exclude list is replaced by a committed baseline file, and a CI job refuses a baseline entry the merge base does not hold -- falsifier: uv run pytest tests/ci/test_node_purity_baseline_only_shrinks.py -q, which adds one impure handler in a test fixture tree and expects a refusal"
+      - id: AC3
+        statement: "AC3: removing one baseline entry after its handler is made pure lowers the committed count and the job passes -- falsifier: the same test file, case baseline_decreases, expects a lower count and a pass"
+evidence_requirements:
+  - kind: tests
+    description: The ratchet cases pass at the pushed head.
+    command: uv run pytest tests/ci/test_node_purity_baseline_only_shrinks.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27106-new-entry-refused
+    description: "AC2: an added impure handler, a planted break of each kind and a list entry the merge base does not hold are each refused. The module does not exist at the merge base, so the cases fail there."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_node_purity_baseline_only_shrinks.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run python -m omnimarket.nodes.node_shape_ratchet_effect.runtime_shape_ratchet check --root .
+        cwd: .
+  - id: dod-omn27106-baseline-decreases
+    description: "AC3: a mended handler fails the check until its entry is removed, and the committed count then falls and the check passes."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_node_purity_baseline_only_shrinks.py -q --no-cov -p no:randomly --refuse-skips -k baseline_decreases
+        cwd: .
+  - id: dod-omn27106-integration-proof
+    description: "On a lab host at the pushed sha, the ratchet cases and the check of the real tree run through the lab work unit."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27106 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_node_purity_baseline_only_shrinks.py -q --no-cov
+        cwd: .

@@ -70,6 +70,12 @@ def _forward(**overrides: object) -> ModelHookCloudForwardOverlay:
         "endpoint": DOOR,
         "token_ref": "env:GATEWAY_INGEST_TOKEN",
         "topic": CLOUD_TOPIC,
+        "batch_size": 50,
+        "max_batch_bytes": 240_000,
+        "max_intake_records": 5_000,
+        "request_timeout_seconds": 30,
+        "backoff_initial_seconds": 2,
+        "backoff_max_seconds": 300,
     }
     values.update(overrides)
     return ModelHookCloudForwardOverlay.model_validate(values)

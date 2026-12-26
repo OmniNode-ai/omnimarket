@@ -186,7 +186,8 @@ async def _add_the_servers_model(pilot: Pilot[int]) -> None:
     table = one(pilot.app, "#found")
     assert await until(pilot, lambda: bool(table.entries))
     table.focus_rows()
-    await pilot.press("space", "ctrl+s")
+    # Amended 2026-12-24 (OMN-26620 AC212): the only model of a server is marked already.
+    await pilot.press("ctrl+s")
     await until(pilot, lambda: _page(pilot.app) != "ProviderModelsScreen")
     await settle(pilot, 12)
 

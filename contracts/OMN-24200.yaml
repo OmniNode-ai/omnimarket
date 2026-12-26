@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-24200
 title: A raised lab alarm that no lane covers past its bound is answered with one lane to start
 summary: A pure compute node reads the lab alarm's FRICTION rows into cause keys and answers one lane dispatch per distinct key whose first raise is older than the policy bound and that no live lane covers by cause key or lane name. A lane that names only the umbrella ticket the alarm rows cite does not cover a key. Every threshold comes from a policy the caller passes (the example overlay file names the keys). This pull request adds the node, its replay, error and seam tests; it starts no lane and writes no file, and the caller that starts the lanes is a separate change.
+delivers: ["AC1"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -10,7 +11,7 @@ requirements:
   statement: A lab alarm raised past its bound with no lane covering its cause key is answered with exactly one lane dispatch, with a typed skip reason for every other key.
   acceptance:
   - id: AC1
-    statement: 'AC1: for recorded lab alarm rows older than the policy bound with no covering lane, the responder returns one dispatch per cause key and a skip reason for every other key -- falsifier: pytest tests/nodes/node_alarm_owner_responder_compute/test_alarm_owner_responder.py -n 0 --no-cov fails when the alarm path is removed from the handler'
+    statement: 'AC1: for recorded lab alarm rows older than the policy bound with no covering lane, the responder returns one dispatch per cause key and a skip reason for every other key -- falsifier: pytest tests/nodes/node_stall_responder_compute/test_alarm_responder.py -n 0 --no-cov fails when the alarm path is removed from the handler'
   - id: AC2
     statement: 'AC2: a lane whose CLAIM names only the umbrella ticket does not cover an alarm key, and a lane that names the cause key does -- falsifier: the same test file fails when ticket-only coverage is accepted'
   - id: AC3
@@ -35,7 +36,15 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_alarm_owner_responder_compute/test_alarm_owner_responder.py -n 0 --no-cov -q -k 'golden or below_bound or redispatch or purity or old_behaviour'
+    check_value: uv run pytest tests/nodes/node_stall_responder_compute/test_alarm_responder.py -n 0 --no-cov -q
+- id: dod-omn24200-ac1-outside-policy-skip
+  description: Each recorded cause key whose condition is outside the policy gets one typed skip reason, not only a count.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_stall_responder_compute/test_alarm_responder.py -n 0 --no-cov -q -k 'skip_reason or raised_twice or own_reason'
 - id: dod-omn24200-ac2
   description: A lane that works the umbrella ticket does not cover a key; a lane that names the cause key or carries the key's lane stem does.
   source: manual

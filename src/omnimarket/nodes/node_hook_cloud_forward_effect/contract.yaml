@@ -21,10 +21,19 @@ description: >
   a grace either side of a switch keeps an event from falling between the machine and the lab), and drains the released
   events to the cloud dev batch ingest door with the lab sender's token, keyed by the hook event's own id. A record leaves
   the spool only on the door's confirmation; a network error, a 5xx or a refused token keeps every record.
+  The settings name how many batches are posted at once, the largest body a record bigger than one batch is sent alone in, and every
+  other limit of the send; the tick's outcome carries how long each phase took and the door's answer times.
 runtime_dispatch:
   # Every 60 s on the dev runtime host, the host timer of node_host_installer_registry_units runs runtime_hook_cloud_forward_tick (OMN-27010).
   host_unit:
     unit: hook-cloud-forward-systemd
+# It subscribes to no topic: a lab process runs its tick, reading the topic by partition assignment (OMN-28118).
+lab_proof_surface:
+  runs_by: command
+  reason: "A lab process runs runtime_hook_cloud_forward_tick in a loop; the node subscribes to no topic, so no runtime consumes it."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one tick read from the running forwarder's log"
+    host_classes: [lab]
 descriptor:
   node_archetype: effect
   purity: impure

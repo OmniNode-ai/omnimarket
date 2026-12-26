@@ -3,7 +3,7 @@ ticket_id: OMN-25931
 title: A host alarms, with a named owner, while its mounted data drives hold under 10 percent of its lane path bytes
 summary: The lane path switchover onto the mounted data drives was owned twice and dropped twice because nothing measured it. node_host_lane_path_share_compute reads the lane path sizes a host reports and the mount points that are its data drives, and writes one alarm STATUS row with owner= while the drives hold under 10 percent of the bytes, one ok row at or over it. The existing failure alarm router reads the row as the class lane-path-share and delivers it to the live orchestrator inbox and the operator push channel; it resolves the alarm on a later ok row.
 delivers:
-- AC5
+- AC6
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -27,6 +27,11 @@ requirements:
   acceptance:
   - id: AC5
     statement: "AC5: the scheduled retention pass covers the CI runner work, tmp and cache mounts, a uv cache over its cap shrinks to the cap, and ended-lane run folders on the big NVMe mount age out within a day of their TERMINAL -- falsifier: a test that builds a host row with a runner group over its keep_gib, a uv cache over cap_gib holding only sdists and linked archive entries and an ended lane run folder two days old, runs the default pass, and finds any of the three kept past its limit, fails at the merge base"
+- id: req-omn25931-archive-unavailable-status
+  statement: A host retention pass that keeps over-age entries because it has no archive root does not read ok.
+  acceptance:
+  - id: AC6
+    statement: "AC6: a retention class that removes nothing because its archive root is unavailable reports a status that is not ok, and its run raises one alarm -- falsifier: a test with a missing archive root reads status ok at the merge base"
 evidence_requirements:
 - kind: tests
   description: The lane path share and failure alarm router tests at the pushed head.
@@ -106,4 +111,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_default_pass_omn25931.py tests/nodes/node_host_retention_effect/test_runtime_host_retention_tick.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25931-ac6
+  description: 'AC6: with a missing archive root the pass and the tick read failed and the tick publishes one alarm; at the merge base both read ok, so the tests fail.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_archive_root_error.py -q --no-cov -n 0 -p no:randomly
     cwd: .

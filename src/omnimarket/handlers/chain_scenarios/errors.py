@@ -23,6 +23,10 @@ class EnumChainAssertionCode(StrEnum):
     HANDLER_ERROR = "HANDLER_ERROR"
 
 
+class ChainScenarioRouteError(ValueError):
+    """An input topic that no handler entry, or more than one, claims."""
+
+
 class ChainScenarioAssertionError(AssertionError):
     """A scenario expectation did not hold."""
 
@@ -31,4 +35,8 @@ class ChainScenarioAssertionError(AssertionError):
         self.code = code
 
 
-__all__ = ["ChainScenarioAssertionError", "EnumChainAssertionCode"]
+__all__ = [
+    "ChainScenarioAssertionError",
+    "ChainScenarioRouteError",
+    "EnumChainAssertionCode",
+]

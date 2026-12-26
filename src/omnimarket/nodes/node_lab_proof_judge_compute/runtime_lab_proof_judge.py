@@ -29,6 +29,7 @@ import subprocess
 import sys
 from collections.abc import Sequence
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 import yaml
@@ -40,6 +41,11 @@ from omnimarket.handlers.adapter_lab_proof_receipt_store import (
 )
 from omnimarket.handlers.adapter_local_session_files import LocalSessionFiles
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.node_start_reading import (
+    ReadRepoFile,
+    installer_units,
+    read_node_start,
+)
 from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_changed_path_live import (
     HandlerChangedPathLive,
 )
@@ -153,17 +159,36 @@ def _nodes(paths: Sequence[str]) -> set[str]:
     return {m.group("node") for p in paths if (m := _NODE_PATH.match(p))}
 
 
+def _merge_authored() -> set[str] | None:
+    """Staged paths that differ from the branch being merged in; ``None`` outside a merge."""
+    probe = subprocess.run(
+        ["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"],
+        capture_output=True,
+        check=False,
+    )
+    if probe.returncode != 0:
+        return None
+    names = _git("diff", "--cached", "--name-only", "--no-renames", "-z", "MERGE_HEAD")
+    return set(names.split("\0"))
+
+
 def _staged_nodes(paths: Sequence[str]) -> set[str]:
-    """Limit a hook batch to staged paths, including deletions pre-commit omits."""
+    """Limit a hook batch to staged paths, including deletions pre-commit omits.
+
+    A merge commit stages every change of the merged branch against ``HEAD``. A path
+    identical to ``MERGE_HEAD`` was not authored here and is not judged.
+    """
     fields = _git("diff", "--cached", "--name-status", "--no-renames", "-z").split("\0")
     if fields.pop():
         raise ValueError("incomplete staged diff")
     batch = set(paths)
+    authored = _merge_authored()
     return _nodes(
         [
             path
             for status, path in zip(fields[::2], fields[1::2], strict=True)
-            if status == "D" or not batch or path in batch
+            if (status == "D" or not batch or path in batch)
+            and (authored is None or path in authored)
         ]
     )
 
@@ -199,10 +224,32 @@ def _contract_text(
     path = Path("src/omnimarket/nodes") / node / "contract.yaml"
     if args.staged or args.changed_since:
         return _tracked_contract(path, staged=args.staged)
+    return _working_tree_text(files, path)
+
+
+def _working_tree_text(files: ProtocolSessionFiles, path: Path) -> str | None:
     try:
         return files.read_text(path, encoding="utf-8")
     except FileNotFoundError:
         return None
+
+
+def _snapshot_reader(
+    files: ProtocolSessionFiles, args: argparse.Namespace
+) -> ReadRepoFile:
+    """Serve a path from the snapshot the contracts are read from; None when it holds no such file."""
+
+    def read(path: str) -> str | None:
+        try:
+            if args.staged or args.changed_since:
+                revision = "" if args.staged else "HEAD"
+                # cat-file blob refuses a directory, which ``git show`` would list.
+                return _git("cat-file", "blob", f"{revision}:{path}")
+            return _working_tree_text(files, Path(path))
+        except (OSError, ValueError):
+            return None
+
+    return read
 
 
 def _contract_surface(args: argparse.Namespace, files: ProtocolSessionFiles) -> int:
@@ -217,10 +264,16 @@ def _contract_surface(args: argparse.Namespace, files: ProtocolSessionFiles) -> 
         git=_git if args.staged or args.changed_since else None,
         staged=args.staged,
     )
-    contracts = [
-        ModelNodeContractDocument(node=n, document=d, named_topics=named[n])
-        for n, d in documents.items()
-    ]
+    read = _snapshot_reader(files, args)
+    units = lru_cache(maxsize=None)(lambda: installer_units(read))
+    contracts = []
+    for n, d in documents.items():
+        contract = ModelNodeContractDocument(node=n, document=d, named_topics=named[n])
+        # The declared start is read only where the answer matters: a command topic nothing names.
+        if set(command_topics(d)) - named[n]:
+            start = read_node_start(n, d, units(), read)
+            contract = contract.model_copy(update={"start": start})
+        contracts.append(contract)
     handler = HandlerContractSurface()
     result = handler.handle(ModelContractSurfaceRequest(contracts=tuple(contracts)))
     for v in result.verdicts:

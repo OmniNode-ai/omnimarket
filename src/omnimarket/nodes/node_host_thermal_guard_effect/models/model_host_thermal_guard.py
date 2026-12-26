@@ -28,6 +28,16 @@ class EnumGuardError(StrEnum):
     ROW_NOT_DELIVERED = "row_not_delivered"
     ROW_REFUSED = "row_refused"
     LANES_NOT_CUT = "lanes_not_cut"
+    CARD_PROCESSES_UNREADABLE = "card_processes_unreadable"
+    ALARM_NOT_DELIVERED = "alarm_not_delivered"
+
+
+@dataclass(frozen=True, slots=True)
+class ModelCardProcess:
+    """One process holding a graphics card: its pid and the base name of its program."""
+
+    pid: int
+    name: str
 
 
 @dataclass(frozen=True, slots=True)

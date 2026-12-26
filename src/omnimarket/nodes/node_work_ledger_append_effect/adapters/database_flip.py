@@ -82,6 +82,9 @@ from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export impo
     read_seq_cache,
     recorded_db_env_file,
 )
+from omnimarket.nodes.node_work_ledger_append_effect.adapters.request_index import (
+    RequestIndex,
+)
 from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store import (
     LedgerStoreConnectionLostError,
     LedgerStoreUnavailableError,
@@ -108,6 +111,7 @@ SCHEMA = "omninode_internal"
 # How far back a redelivered request is looked up by its req= cell, in sequences: a writer retries within
 # minutes, and the bound keeps the lookup on the sequence index (about a week of rows), never the row's stamp.
 REQUEST_LOOKUP_ROWS = 100_000
+REQUEST_PAGE_ROWS = 10_000
 CONNECT_TIMEOUT_S = 10.0
 COMMAND_TIMEOUT_S = 30.0
 # The one check-then-append step of every serve of a ledger, whichever host it runs on (OMN-19609).
@@ -278,6 +282,11 @@ class _HeldStep:
         self.open = False
         await self._tx.commit()
 
+    async def rollback(self) -> None:
+        """End a step that landed nothing."""
+        self.open = False
+        await self._tx.rollback()
+
 
 def _blocks(rows: str) -> list[str]:
     blocks: list[list[str]] = []
@@ -323,6 +332,10 @@ class PostgresLedgerStore:
         self._ledger_id = ledger_id
         self._source = source
         self._held: _HeldStep | None = None
+        self._step_loop: asyncio.AbstractEventLoop | None = None
+        self._step_conn: Any = None
+        self._requests = RequestIndex(REQUEST_LOOKUP_ROWS)
+        self._requests_lock = threading.Lock()
 
     @contextlib.contextmanager
     def exclusive(self) -> Iterator[None]:
@@ -330,28 +343,57 @@ class PostgresLedgerStore:
 
         Two hosts serve one ledger, each taking some writers' commands from the one consumer group, and a command
         can be on both for a moment when one of them is presumed dead. The lock is the database's own, on the
-        connection that writes the rows: it goes with that connection, so a serve that lost it can write nothing."""
-        loop = asyncio.new_event_loop()
-        conn: Any = None
+        connection that writes the rows: it goes with that connection, so a serve that lost it can write nothing.
+
+        The connection stays open for the next step (OMN-28167): logging in for each command was 40% of the serve's
+        time on a lab host. The transaction, and the lock with it, never outlives the step. A connection the server
+        has dropped in between fails the step's first statement and is reported lost, so the step runs again on a
+        new one."""
+        kept = True
         try:
             with _unavailable_as_retry(), stage("connect"):
-                conn = loop.run_until_complete(self._open())
+                loop, conn = self._step_connection()
             held = _HeldStep(loop, conn)
             with stage("lock"):
                 held.run(held.begin(f"{SERVE_LOCK}:{self._ledger_id}"))
             self._held = held
             yield
+            if held.open:
+                held.run(held.rollback())
         except LedgerStoreUnavailableError as exc:
+            kept = False
+            conn = self._step_conn
             if conn is not None and _connection_lost(conn, exc.__cause__):
                 raise LedgerStoreConnectionLostError(str(exc)) from exc
             raise
+        except BaseException:
+            kept = False
+            raise
         finally:
             self._held = None
-            if conn is not None:
-                # Closing the connection ends a transaction that landed nothing, and lets the lock go.
-                with contextlib.suppress(Exception):
-                    loop.run_until_complete(conn.close(timeout=CONNECT_TIMEOUT_S))
-            loop.close()
+            if not kept:
+                self._drop_step_connection()
+
+    def _step_connection(self) -> tuple[asyncio.AbstractEventLoop, Any]:
+        """The open connection of the last step, or a new one; the caller holds the append lock."""
+        if self._step_loop is None:
+            self._step_loop = asyncio.new_event_loop()
+        if self._step_conn is not None and _connection_lost(self._step_conn, None):
+            self._step_conn = None
+        if self._step_conn is None:
+            self._step_conn = self._step_loop.run_until_complete(self._open())
+        return self._step_loop, self._step_conn
+
+    def _drop_step_connection(self) -> None:
+        """Close the step's connection: a transaction that landed nothing ends, and the lock goes."""
+        loop, conn = self._step_loop, self._step_conn
+        self._step_loop = self._step_conn = None
+        if loop is None:
+            return
+        if conn is not None:
+            with contextlib.suppress(Exception):
+                loop.run_until_complete(conn.close(timeout=CONNECT_TIMEOUT_S))
+        loop.close()
 
     async def _open(self) -> Any:
         count_connection()
@@ -384,6 +426,61 @@ class PostgresLedgerStore:
     # --- the bus store port -------------------------------------------------------------------
 
     def lookup(self, request_id: UUID) -> ModelBusAppend | None:
+        with self._requests_lock:
+            self._read_new_requests()
+            seqs = self._requests.sequences(str(request_id))
+        if not seqs:
+            return None
+        records = self._read(
+            "lookup",
+            f"SELECT ledger_seq, raw_row FROM {self._rows} WHERE ledger_id = $1 "
+            "AND ledger_seq = ANY($2::bigint[]) ORDER BY ledger_seq",
+            self._ledger_id,
+            seqs,
+        )
+        held = [r for r in records if _has_request_cell(r["raw_row"], request_id)]
+        if len(held) != len(seqs):
+            # A row this serve read was numbered again since: answer from the rows themselves.
+            held = self._search_request(request_id)
+        if not held:
+            return None
+        return ModelBusAppend(
+            request_id=request_id,
+            rows="".join(r["raw_row"] + "\n" for r in held),
+            ledger_seqs=tuple(int(r["ledger_seq"]) for r in held),
+        )
+
+    def _read_new_requests(self) -> None:
+        """Take in the request ids of the rows committed since the last read; the whole span the first time.
+
+        In pages, each kept once read, so a slow database is asked for the rest and not for all of it again."""
+        while True:
+            head = self._requests.head
+            after, bound = (
+                (
+                    f"(SELECT coalesce(max(ledger_seq), 0) FROM {self._rows} WHERE ledger_id = $1) - $2",
+                    REQUEST_LOOKUP_ROWS,
+                )
+                if head is None
+                else ("$2", head)
+            )
+            records = self._read(
+                "lookup",
+                "SELECT ledger_seq, ARRAY(SELECT cell[1] FROM regexp_matches("
+                "split_part(raw_row, E'\\n', 1), ' \\| req=([0-9a-f-]{36})(?= \\||$)', 'g') AS cell) AS request_ids "
+                f"FROM {self._rows} WHERE ledger_id = $1 AND ledger_seq > {after} ORDER BY ledger_seq LIMIT $3",
+                self._ledger_id,
+                bound,
+                REQUEST_PAGE_ROWS,
+            )
+            self._requests.extend(
+                (int(r["ledger_seq"]), r["request_ids"]) for r in records
+            )
+            if len(records) < REQUEST_PAGE_ROWS:
+                return
+
+    def _search_request(self, request_id: UUID) -> list[Any]:
+        """The rows of the span that carry the request, searched by their text."""
         records = self._read(
             "lookup",
             f"SELECT ledger_seq, raw_row FROM {self._rows} WHERE ledger_id = $1 "
@@ -393,14 +490,7 @@ class PostgresLedgerStore:
             REQUEST_LOOKUP_ROWS,
             f"%req={request_id}%",
         )
-        held = [r for r in records if _has_request_cell(r["raw_row"], request_id)]
-        if not held:
-            return None
-        return ModelBusAppend(
-            request_id=request_id,
-            rows="".join(r["raw_row"] + "\n" for r in held),
-            ledger_seqs=tuple(int(r["ledger_seq"]) for r in held),
-        )
+        return [r for r in records if _has_request_cell(r["raw_row"], request_id)]
 
     def append(self, request_id: UUID, row_count: int, rows: str) -> ModelBusAppend:
         blocks = _blocks(rows)

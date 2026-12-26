@@ -43,7 +43,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols import (
     LocalShellLabWorkExecutor,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 #: The host table the bus tests place against: the hosts they run, all available.
 HOST_TABLE = tuple(
@@ -360,7 +360,7 @@ def test_cli_run_exits_69_when_no_pool_host_advertises(host_table_env: Path) -> 
 @pytest.mark.parametrize(
     ("load1", "io_pressure", "extra_args", "reason"),
     [
-        pytest.param(25.0, None, (), "over the 0.75 load/core bar", id="load"),
+        pytest.param(50.0, None, (), "over the 1.50 load/core bar", id="load"),
         pytest.param(
             20.0, 45.0, (), "capacity: IO pressure 45.0% > 40%", id="capacity_refusal"
         ),
@@ -401,7 +401,7 @@ def test_cli_run_exits_75_when_no_host_has_capacity(
             )
             for name, runner, reader in [
                 ("worker-a", runners[0], _Reader(load1, 32, io_pressure=io_pressure)),
-                ("worker-b", runners[1], _Reader(8, 10)),
+                ("worker-b", runners[1], _Reader(16, 10)),
             ]
         ]
 
@@ -451,7 +451,7 @@ def test_cli_run_exits_75_when_no_host_has_capacity(
     assert "placement: refused (over_capacity)" in result.output
     assert f"worker-a: {reason}" in result.output
     if not extra_args:
-        assert "worker-b: over the 0.75 load/core bar" in result.output
+        assert "worker-b: over the 1.50 load/core bar" in result.output
     assert "not running it anywhere" in result.output
     assert "lab-work: sent" not in result.output
     assert all(runner.ran == [] for runner in runners)

@@ -42,14 +42,11 @@ node_demo_cost_compute onex.evt.omnimarket.demo-cost-computed.v1
 node_demo_fanout_orchestrator onex.cmd.omnimarket.demo-inference-request.v1
 node_demo_fanout_orchestrator onex.evt.omnimarket.demo-fanout-completed.v1
 node_demo_fix_dispatcher onex.evt.omnimarket.demo-fixes-dispatched.v1
-node_dispatch_worker_execution_effect onex.cmd.omnimarket.delegation-request.v1
-node_dispatch_worker_execution_effect onex.evt.omnimarket.dispatch-worker-execution-completed.v1
 node_entropy_experiment_orchestrator onex.evt.omnimarket.entropy-experiment-completed.v1
 node_entropy_experiment_orchestrator onex.evt.omnimarket.entropy-experiment-failed.v1
 node_epic_team_orchestrator onex.evt.omnimarket.epic-team-dod-gate-result.v1
 node_epic_team_orchestrator onex.evt.omnimarket.epic-team-wave-completed.v1
 node_evidence_dashboard_effect onex.evt.omnimarket.evidence-dashboard-normalized.v1
-node_evidence_dashboard_reducer reduced
 node_fixer_dispatcher onex.evt.omnimarket.fixer-dispatch-completed.v1
 node_full_triage_orchestrator onex.evt.omnimarket.triage-completed.v1
 node_github_diff_effect onex.evt.omnimarket.github-diff-resolve-failed.v1

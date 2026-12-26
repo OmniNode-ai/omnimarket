@@ -43,7 +43,7 @@ def _root() -> _Recording:
     def _doctor() -> None:
         """Check the install."""
 
-    # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
+    # AC48: /metering is no longer listed; it prints the numbers.
     @root.group("delegation")
     def _metering() -> None:
         """Spend."""

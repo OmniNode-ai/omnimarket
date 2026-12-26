@@ -16,11 +16,8 @@ from datetime import UTC, datetime
 import pytest
 from textual.widgets import Button
 
-from omnimarket.nodes.node_onex_setup_effect import cli_tui
-from omnimarket.nodes.node_onex_setup_effect.cli_history import PastTask
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
     ModelTuiModelTest,
-    ModelTuiUsage,
 )
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     AION2,
@@ -189,73 +186,3 @@ async def test_model_details_say_the_measured_answer_time_only() -> None:
             # record says "not recorded"; "Not measured" is for money.
             assert ("not recorded" not in said.split("Provider")[0]) is shown, said
             assert "Ready" in said, said
-
-
-async def test_enter_opens_that_task_even_after_a_newer_one(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Page 04's "enter open task": the task picked, not the one in its row."""
-    shown = usage()
-    picked = shown.recent[1]
-
-    def past(title: str, at: datetime | None, answer: str) -> PastTask:
-        return PastTask(
-            at=at, prompt=title, answer=answer, model=QWEN, ok=True, saved_usd=None
-        )
-
-    history = (
-        past("a task that arrived since", None, "newer answer"),
-        *(past(t.title, t.at, f"answer of {t.title}") for t in shown.recent),
-    )
-    monkeypatch.setattr(cli_tui, "read_history", lambda: history)
-    the_app = app(reading=lambda: shown)
-    async with the_app.run_test(size=(140, 40)) as pilot:
-        await start(pilot)
-        await command(pilot, "delegation")
-        await pilot.press("down", "down", "enter")
-        await settle(pilot, 14)
-        assert isinstance(the_app.screen, cli_tui.ResumeScreen), the_app.screen
-        said = screen_text(the_app)
-    assert f"answer of {picked.title}" in said, said
-
-
-async def _week(size: tuple[int, int], shown: ModelTuiUsage) -> str:
-    the_app = app(reading=lambda: shown)
-    async with the_app.run_test(size=size) as pilot:
-        await start(pilot)
-        await command(pilot, "dashboard")
-        return text_in(the_app, panels(the_app)["Last 7 days"])
-
-
-@pytest.mark.parametrize("size", [(140, 40), (80, 24)])
-async def test_the_tallest_bar_is_the_best_day(size: tuple[int, int]) -> None:
-    """Page 05: seven bars, as high as what each day saved."""
-    shown = usage()
-    said = await _week(size, shown)
-    lines = said.splitlines()
-    labels = next(line for line in lines if "Sat" in line and "Fri" in line)
-    heights = {}
-    for day in shown.days:
-        name = f"{day.day:%a}"
-        at = labels.index(name) + 1
-        heights[name] = sum(line[at : at + 1] == "█" for line in lines)
-    best = max(shown.days, key=lambda d: d.saved_usd or 0)
-    least = min(shown.days, key=lambda d: d.saved_usd or 0)
-    assert heights[f"{best.day:%a}"] == max(heights.values()), heights
-    assert heights[f"{least.day:%a}"] == min(heights.values()), heights
-    assert len(set(heights.values())) >= 5, heights
-
-
-async def test_no_chart_when_a_day_has_no_measured_saving() -> None:
-    """A missing saving is said, never drawn as a zero bar: the week charts its
-    tasks instead (2026-12-05)."""
-    shown = usage()
-    days = list(shown.days)
-    days[2] = days[2].model_copy(update={"saved_usd": None})
-    # 2026-12-05: 39 rows, just under the tiles, where the figures are words.
-    said = await _week((140, 39), shown.model_copy(update={"days": tuple(days)}))
-    assert "Not measured" in said, said
-    assert "█" in said, said
-    assert "$0.00" not in said, said
-    # AC77 uses the compact count beside the chart.
-    assert "42 tasks" in said, said

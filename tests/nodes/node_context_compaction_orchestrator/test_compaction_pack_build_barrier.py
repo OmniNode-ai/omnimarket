@@ -130,6 +130,7 @@ def _handler(compaction_bus, source=None, clock=None, **kwargs):
         kwargs.setdefault("barrier_wait", wait)
         kwargs["monotonic"] = clock.monotonic
     bus = compaction_bus(_PackOrchestrator())
+    kwargs.setdefault("event_publisher", bus.publish_and_await_reply)
     return bus, bus.handler(binding=binding, barrier_probe_source=source, **kwargs)
 
 

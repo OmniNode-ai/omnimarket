@@ -2135,6 +2135,7 @@ class HandlerDurableEvidenceGateEffect:
             ticket_labels=labels,
             merged_prs=command.merged_prs,
             ticket_description=description,
+            ticket_read_detail=ticket_detail,
         )
         return ModelDurableEvidenceGateRun(
             result=result, ticket_read_detail=ticket_detail
@@ -2146,8 +2147,7 @@ class HandlerDurableEvidenceGateEffect:
     def read_ticket(ticket_id: str) -> tuple[str, frozenset[str], str]:
         """Read the ticket's description over the bus; the node's read answers no labels.
 
-        Label-only gate checks therefore see no labels; dod_verify verdict
-        checks are unaffected.
+        So label-only gate checks see none; dod_verify verdict checks are unaffected.
         """
         from omnimarket.nodes.node_dod_verify.services.criteria_ticket_read import (
             contract_ticket_reader,

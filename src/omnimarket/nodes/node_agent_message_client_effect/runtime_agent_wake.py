@@ -23,7 +23,10 @@ import json
 import os
 import sys
 from collections.abc import Callable
+from importlib.resources import files
 from pathlib import Path
+
+import yaml
 
 from omnimarket.delegated_test_loop.lane_bus import open_lab_run_bus
 from omnimarket.handlers.bus_binding.select import positional_opener
@@ -55,7 +58,12 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.protocol_ungrouped_bus
     require_ungrouped,
 )
 
-_MAX_BACKOFF_SECONDS = 300.0
+_BOUNDS = yaml.safe_load(
+    (
+        files("omnimarket.nodes.node_agent_message_client_effect") / "contract.yaml"
+    ).read_text(encoding="utf-8")
+)["agent_wake_bounds"]
+_MAX_BACKOFF_SECONDS: float = _BOUNDS["max_backoff_seconds"]
 
 
 def read_state(path: Path) -> ModelAgentWakeState:
@@ -131,14 +139,17 @@ async def _listen(
                     await asyncio.wait_for(wake.wait(), timeout=wait)
                 wake.clear()
                 report = await asyncio.to_thread(one_pass, config)
-                if (
-                    report.answered
-                    or report.refused
-                    or report.failed
-                    or report.held
-                    or report.stopped
-                ):
-                    _log(report.model_dump(mode="json", exclude={"state"}))
+                for refusal in report.refused:
+                    _log(
+                        {
+                            "refused": refusal.message_id,
+                            "sender": refusal.sender,
+                            "thread": refusal.thread,
+                            "reason": refusal.reason.value,
+                        }
+                    )
+                if report.answered or report.failed or report.held or report.stopped:
+                    _log(report.model_dump(mode="json", exclude={"state", "refused"}))
                 if report.stopped:
                     sys.stderr.write(
                         f"ALARM: waker for {config.agent_name} stopped: "

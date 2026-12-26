@@ -10,8 +10,9 @@ DECLARED (its own ``lab_proof_surface`` block says how it runs outside the runti
 (a profile or a publish topic with nothing consuming it, and no declaration), which is refused.
 
 A node that passes that is then UNCALLED, and refused, when a command topic it subscribes to is named by no publisher,
-schedule, unit or workflow step outside it, unless its ``caller_owed`` block names the ticket criterion that will add
-the caller. The caller of this handler gathers the named topics; a topic it did not report has no caller.
+schedule, unit or workflow step outside it, unless its contract declares a start that holds (OMN-28363) or its
+``caller_owed`` block names the ticket criterion that will add the caller. The caller of this handler gathers the
+named topics and reads the declared start; a topic it did not report has no caller.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from omnimarket.models.model_node_trigger import ModelNodeStartReading
 from omnimarket.nodes.node_lab_proof_judge_compute.models.enum_surface_kind import (
     EnumSurfaceKind,
 )
@@ -57,6 +59,28 @@ def _topics(document: Mapping[str, Any]) -> Mapping[str, Any] | None:
     if bus is None:
         return {}
     return bus if isinstance(bus, Mapping) else None
+
+
+def _declared_problems(node: str, start: ModelNodeStartReading) -> str:
+    """Why each declared start earns nothing; empty when the contract declares none."""
+    problems = list(start.problems)
+    if start.invalid_fields:
+        problems.append(
+            f"runtime_dispatch declares a trigger with an invalid field: {start.invalid_fields}"
+        )
+    if start.unnamed_command is not None:
+        problems.append(f"on_demand command does not name {node}")
+    return "; ".join(problems)
+
+
+def _block_to_add(node: str) -> str:
+    """The declaration to paste. The path is a placeholder, so it holds only once a real file is named."""
+    return (
+        "runtime_dispatch:\n"
+        "  callers:\n"
+        f"    # a file of this repository, outside {node} and tests/, that starts it\n"
+        f'    - path: "<file that names {node}>"\n'
+    )
 
 
 def command_topics(document: Mapping[str, Any]) -> tuple[str, ...]:
@@ -143,15 +167,23 @@ class HandlerContractSurface:
         uncalled = [
             t for t in command_topics(document) if t not in contract.named_topics
         ]
-        if not uncalled:
+        if not uncalled or contract.start.holds:
             return surface
+        refused = (
+            f"no publisher, schedule, unit or workflow step names {', '.join(uncalled)}"
+        )
+        problems = _declared_problems(node, contract.start)
+        if problems:
+            detail = f"{refused}, and the declared start does not hold: {problems}"
+        else:
+            detail = (
+                f"{refused}; add the caller, or declare {CALLER_OWED_KEY} (ticket, criterion) naming the ticket "
+                "criterion that will add it, or declare what starts the node: runtime_dispatch.host_unit, "
+                f"runtime_dispatch.on_demand (a command that names {node}, and its owner) or this block, merged "
+                f"into contract.yaml:\n{_block_to_add(node)}"
+            )
         return ModelContractSurfaceVerdict(
-            node=node,
-            kind=EnumSurfaceKind.UNCALLED,
-            detail=(
-                f"no publisher, schedule, unit or workflow step names {', '.join(uncalled)}; add the caller, or declare "
-                f"{CALLER_OWED_KEY} (ticket, criterion) naming the ticket criterion that will add it"
-            ),
+            node=node, kind=EnumSurfaceKind.UNCALLED, detail=detail
         )
 
     def handle(

@@ -15,7 +15,7 @@ import pytest
 
 from omnimarket.handlers.host_capacity_overlay import load_host_capacity_limits
 from omnimarket.models.model_host_capacity import (
-    ModelHostCapacityLimits,
+    ModelHostCapacityBars,
     ModelHostCapacityReading,
     ModelHostCapacityRequest,
 )
@@ -102,7 +102,7 @@ def capacity(
     *,
     swap_in: float | None,
     swap_out: float | None,
-    limits: ModelHostCapacityLimits | None = None,
+    limits: ModelHostCapacityBars | None = None,
 ):
     return HandlerHostCapacity().handle(
         ModelHostCapacityRequest(

@@ -22,6 +22,7 @@ NODE = (
 )
 CREATE = NODE / "migrations/0000_create_agent_messages.sql"
 GRANT = NODE / "migrations/0001_grant_tenant_projection_writer_agent_messages.sql"
+ONE_PER_MESSAGE = NODE / "migrations/0002_agent_messages_one_row_per_message.sql"
 RESERVED = {"from", "to", "offset", "partition", "order", "user", "group"}
 
 
@@ -57,15 +58,15 @@ def test_the_migrations_are_where_the_contract_says() -> None:
 
 
 def test_every_statement_can_run_twice() -> None:
-    for statement in _statements(CREATE):
+    for statement in _statements(CREATE) + _statements(ONE_PER_MESSAGE):
         assert re.match(
-            r"(CREATE TABLE IF NOT EXISTS|CREATE INDEX IF NOT EXISTS|CREATE OR REPLACE VIEW|ALTER TABLE public\.agent_messages ADD COLUMN IF NOT EXISTS)",
+            r"(CREATE UNIQUE INDEX IF NOT EXISTS|CREATE TABLE IF NOT EXISTS|CREATE INDEX IF NOT EXISTS|CREATE OR REPLACE VIEW|ALTER TABLE public\.agent_messages ADD COLUMN IF NOT EXISTS)",
             statement,
         ), statement
 
 
 def test_the_migration_destroys_nothing() -> None:
-    for path in (CREATE, GRANT):
+    for path in (CREATE, GRANT, ONE_PER_MESSAGE):
         for statement in _statements(path):
             upper = statement.upper()
             # UPDATE is a privilege word in a GRANT and a destructive statement anywhere else.
@@ -137,3 +138,11 @@ def test_the_reconciliation_block_only_adds_and_constrains() -> None:
     for line in match.group(0).splitlines():
         if line.startswith("ALTER TABLE"):
             assert "ADD COLUMN IF NOT EXISTS" in line or "SET NOT NULL" in line, line
+
+
+def test_one_row_per_sender_and_message_id_among_readable_rows() -> None:
+    (statement,) = _statements(ONE_PER_MESSAGE)
+    flat = " ".join(statement.split())
+    assert flat.startswith("CREATE UNIQUE INDEX IF NOT EXISTS")
+    assert "ON public.agent_messages (from_agent, message_id)" in flat
+    assert "WHERE status = 'ok' AND message_id IS NOT NULL" in flat

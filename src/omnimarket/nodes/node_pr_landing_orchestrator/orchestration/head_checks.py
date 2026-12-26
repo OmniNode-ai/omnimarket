@@ -86,6 +86,7 @@ def _check_run(fact: ModelGithubCheckRunFact, *, required: bool) -> ModelHeadChe
         conclusion=EnumCheckRunConclusion(fact.conclusion)
         if completed and fact.conclusion
         else None,
+        started_at=fact.started_at,
         app_slug=fact.app_slug,
         run_id=fact.run_id,
         run_attempt=fact.run_attempt,

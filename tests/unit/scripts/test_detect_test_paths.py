@@ -53,7 +53,11 @@ _REMOTE_LANE_HANDLER = (
 # its import closure plus the contract-triggered paths summed to 1801.96 recorded seconds against the
 # selector's 1800 s bound, so every contract change there took the full suite and the two tests that
 # need the narrowed path failed on dev. A node nothing else imports keeps the margin as tests are added.
-_NARROWING_CONTRACT = "src/omnimarket/nodes/node_merge_sweep_effect/contract.yaml"
+# OMN-19684: at their measured seconds the tests any contract change starts take about 1219 s, and a
+# node named in this file also starts this file (162 s). That leaves 419 s here; node_merge_sweep_effect,
+# used before, leaves 357 s. No node can leave half the bound any more.
+_NARROWING_CONTRACT = "src/omnimarket/nodes/node_ticket_plan_compute/contract.yaml"
+_NARROWING_HEADROOM_SECONDS = 400
 # The same node's handler, for the tests that assert the narrowed path on a handler change; the
 # remote-lane compute handler's selection sat 0.7 s under the bound and tipped over with added tests.
 _NARROWING_HANDLER = (
@@ -476,7 +480,8 @@ def test_narrowing_fixture_contract_leaves_headroom_under_the_weight_bound() -> 
         )
     )
     assert decision.estimated_seconds is not None
-    assert decision.estimated_seconds <= policy.narrowed_bound_seconds / 2, (
+    headroom = policy.narrowed_bound_seconds - decision.estimated_seconds
+    assert headroom >= _NARROWING_HEADROOM_SECONDS, (
         f"{_NARROWING_CONTRACT} narrows to {decision.estimated_seconds:.0f} s of "
         f"{policy.narrowed_bound_seconds} s; pick a node with more headroom"
     )
@@ -763,7 +768,7 @@ def test_protected_surface_escalates(path: str, tracked_paths: list[str]) -> Non
     assert sel.is_full_suite is True
     assert sel.full_suite_reason == EnumFullSuiteReason.PROTECTED_SURFACE
     assert sel.selected_paths == ["tests/"]
-    assert sel.split_count == 20
+    assert sel.split_count == 12
 
 
 def test_non_delegation_node_still_narrows(tracked_paths: list[str]) -> None:
@@ -941,11 +946,11 @@ def test_empty_selection_fallback_uses_full_suite_shard_matrix() -> None:
     assert sel.selected_paths == ["tests/"]
     assert sel.is_full_suite is True
     assert sel.full_suite_reason == EnumFullSuiteReason.NO_NARROWABLE_SELECTION
-    assert sel.split_count == 20
-    assert sel.matrix == list(range(1, 21))
+    assert sel.split_count == 12
+    assert sel.matrix == list(range(1, 13))
 
 
-def test_workflow_only_diff_cli_emits_twenty_splits(tmp_path: Path) -> None:
+def test_workflow_only_diff_cli_emits_the_full_matrix(tmp_path: Path) -> None:
     changed = tmp_path / "changed.txt"
     changed.write_text(".github/workflows/ci.yml\n")
     out = tmp_path / "out.json"
@@ -971,8 +976,8 @@ def test_workflow_only_diff_cli_emits_twenty_splits(tmp_path: Path) -> None:
     data = json.loads(out.read_text())
     assert rc == 0
     assert data["is_full_suite"] is True
-    assert data["split_count"] == 20
-    assert len(data["matrix"]) == 20
+    assert data["split_count"] == 12
+    assert len(data["matrix"]) == 12
 
 
 _HEAVY_CHANGE = [
@@ -997,7 +1002,7 @@ def test_narrowed_selection_with_the_unit_tree_takes_the_full_suite_matrix(
     assert (
         selection.full_suite_reason == EnumFullSuiteReason.NARROWED_SELECTION_TOO_HEAVY
     )
-    assert selection.split_count == 20
+    assert selection.split_count == 12
     assert selection.selected_paths == ["tests/"]
 
 
@@ -1044,7 +1049,7 @@ def test_without_the_selector_the_heavy_selection_is_two_unplanned_shards(
 ) -> None:
     # Failing control (OMN-23296): a policy that sizes by path count alone, as the
     # old script did, gives the selection with tests/unit/ only the path-count
-    # rule's shards, each carrying past the target. (Before OMN-23719 narrowed
+    # rule's shards, far past the bound of a narrowed run. (Before OMN-23719 narrowed
     # node changes, this was tests/nodes/ with tests/unit/: two shards of about
     # 2,000 recorded seconds each.)
     from omnimarket.nodes.node_test_selection_selector_compute.handlers import (
@@ -1072,7 +1077,8 @@ def test_without_the_selector_the_heavy_selection_is_two_unplanned_shards(
     assert selection.is_full_suite is False
     assert selection.split_count == loose.path_count_max_shards
     assert "tests/unit/" in selection.selected_paths
-    assert _shard_seconds(selection) > load_policy().target_shard_seconds
+    weight = _shard_seconds(selection) * selection.split_count
+    assert weight > load_policy().narrowed_bound_seconds
 
 
 def _shard_seconds(selection: ModelTestSelection) -> float:
@@ -1098,6 +1104,10 @@ def _every_single_module_change() -> list[list[str]]:
     ]
 
 
+# One cold import-graph build over the whole checkout plus one selection per adjacency module:
+# more work than the suite's 300 s per-test limit holds on a shared runner, where the timeout
+# kills the worker and the split reads it as a crash.
+@pytest.mark.timeout(900)
 def test_split_count_by_duration_no_narrowed_shard_past_target() -> None:
     target = load_policy().target_shard_seconds
     narrowed = 0
@@ -1106,11 +1116,18 @@ def test_split_count_by_duration_no_narrowed_shard_past_target() -> None:
             changed, ADJACENCY_PATH, ref_name="omn-23296-x", event_name="pull_request"
         )
         if selection.is_full_suite:
-            assert selection.split_count == 20
+            assert selection.split_count == 12
             continue
         narrowed += 1
         assert _shard_seconds(selection) <= target, (changed, selection)
     assert narrowed > 0
+
+
+def test_selector_shard_bound_test_carries_its_own_time_limit() -> None:
+    marks = getattr(
+        test_split_count_by_duration_no_narrowed_shard_past_target, "pytestmark", []
+    )
+    assert [mark.args for mark in marks if mark.name == "timeout"] == [(900,)]
 
 
 def test_shards_fit_target_heavy_selection_is_the_planned_matrix(
@@ -1123,8 +1140,8 @@ def test_shards_fit_target_heavy_selection_is_the_planned_matrix(
         event_name="pull_request",
     )
     assert selection.is_full_suite is True
-    assert selection.split_count == 20
-    assert selection.matrix == list(range(1, 21))
+    assert selection.split_count == 12
+    assert selection.matrix == list(range(1, 13))
 
 
 def test_split_count_by_duration_mid_weight_gets_more_shards_than_paths() -> None:
@@ -1140,7 +1157,8 @@ def test_split_count_by_duration_mid_weight_gets_more_shards_than_paths() -> Non
         ModelSelectorRequest,
     )
 
-    policy = load_policy()
+    # A target well under the bound: the claim is about the rule, not today's policy figures.
+    policy = load_policy().model_copy(update={"target_shard_seconds": 600})
 
     class _FixedDurations:
         def __init__(self, durations: dict[str, float]) -> None:

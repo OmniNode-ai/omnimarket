@@ -6,6 +6,11 @@ One run reads the host's temperature once and decides with hysteresis: a reading
 host is released only by a reading below the lower ``release_below_c`` once it has been held ``min_hold_s``. A reading between the
 two changes nothing, so a host oscillating around the hold threshold is held once and stays held.
 
+The stop level acts on the part that is hot. A processor above ``stop_above_c`` cuts every lane (lane jobs are its load). A
+graphics card above it cuts only the lane jobs that hold that card: a job that is not on the card puts no heat on it. A run
+above the stop level (above the hold level when the cut is turned off) raises the alarm, naming the part and what holds the
+card; the alarm is cleared when the hold is released.
+
 The hold is the guard's declared hold file (written first, so the host is out of placement even when the ledger cannot be
 reached); no folder's mode is ever changed. Each hold and release queues one ledger row in the episode file under a request id
 derived from the hold, and a row leaves the queue only when the append command reports it accepted: a row that was not delivered
@@ -33,6 +38,7 @@ from ..protocols import (
     ProtocolHoldStore,
     ProtocolLaneCutter,
     ProtocolLedgerAppender,
+    ProtocolThermalAlarm,
     ProtocolThermalSensors,
 )
 
@@ -94,6 +100,7 @@ class HandlerHostThermalGuard:
         episodes: ProtocolEpisodeStore,
         appender: ProtocolLedgerAppender,
         cutter: ProtocolLaneCutter,
+        alarm: ProtocolThermalAlarm,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._sensors = sensors
@@ -101,6 +108,7 @@ class HandlerHostThermalGuard:
         self._episodes = episodes
         self._appender = appender
         self._cutter = cutter
+        self._alarm = alarm
         self._clock = clock
 
     def _row(
@@ -165,6 +173,76 @@ class HandlerHostThermalGuard:
             since=since,
             cut=",".join(cut) or "none",
         )
+
+    def _cut_limit(
+        self,
+        overlay: Any,
+        reading: ModelThermalReading,
+        errors: list[tuple[str, str]],
+    ) -> frozenset[int] | None:
+        """None cuts every lane (the processor is hot); else the pids on the hot cards, empty when they cannot be read."""
+        if reading.cpu_c is not None and reading.cpu_c > overlay.stop_above_c:
+            return None
+        on_card = self._sensors.card_processes(overlay.stop_above_c)
+        if on_card is None:
+            errors.append(
+                (
+                    EnumGuardError.CARD_PROCESSES_UNREADABLE.value,
+                    "the processes on the hot card cannot be read; nothing was cut",
+                )
+            )
+            return frozenset()
+        return frozenset(process.pid for process in on_card)
+
+    def _raise_or_clear(
+        self,
+        overlay: Any,
+        host: str,
+        reading: ModelThermalReading,
+        current: ModelHoldRecord | None,
+        cut: tuple[str, ...],
+        alarm_open: bool,
+        errors: list[tuple[str, str]],
+    ) -> bool:
+        """Raise above the alarm line (the alarm path keeps one post per episode), clear once the hold is gone."""
+        line = (
+            overlay.hold_above_c
+            if overlay.stop_above_c is None
+            else overlay.stop_above_c
+        )
+        hottest = reading.hottest_c or 0.0
+        if hottest > line:
+            parts = []
+            if any(t > line for t in reading.gpu_c):
+                on_card = self._sensors.card_processes(line)
+                holders = (
+                    "unreadable"
+                    if on_card is None
+                    else ", ".join(f"{p.name} (pid {p.pid})" for p in on_card) or "none"
+                )
+                parts.append(
+                    f"graphics card {max(reading.gpu_c):.1f} C, processes on it: {holders}"
+                )
+            if reading.cpu_c is not None and reading.cpu_c > line:
+                parts.append(f"processor {reading.cpu_c:.1f} C")
+            failure = self._alarm.raised(
+                host,
+                _one_line(
+                    f"{host} above {line:.1f} C: {'; '.join(parts)}. "
+                    f"Lane jobs cut now: {', '.join(cut) or 'none'}."
+                ),
+            )
+            opened = True
+        elif alarm_open and current is None:
+            failure = self._alarm.cleared(
+                host, f"{host} released from the heat hold: hottest {hottest:.1f} C"
+            )
+            opened = bool(failure)
+        else:
+            return alarm_open
+        if failure:
+            errors.append((EnumGuardError.ALARM_NOT_DELIVERED.value, failure))
+        return opened
 
     def handle(
         self, request: ModelHostThermalGuardRequest
@@ -296,7 +374,8 @@ class HandlerHostThermalGuard:
         stop_at = float(episode.get("stop_at", 0.0))
         if stop_due and not request.dry_run:
             try:
-                cut = self._cutter.cut()
+                only = self._cut_limit(overlay, reading, errors)
+                cut = () if only == frozenset() else self._cutter.cut(only)
             except OSError as exc:
                 errors.append(
                     (EnumGuardError.LANES_NOT_CUT.value, f"{type(exc).__name__}")
@@ -343,6 +422,16 @@ class HandlerHostThermalGuard:
             # The hold did not change on the host: queue nothing that says it did.
             return result(reading, EnumGuardAction.NONE, record)
 
+        alarm_open = self._raise_or_clear(
+            overlay,
+            host,
+            reading,
+            current,
+            cut,
+            bool(episode.get("alarm_open")),
+            errors,
+        )
+
         kept: list[dict[str, str]] = []
         refused: list[tuple[str, str]] = []
         delivered = 0
@@ -366,6 +455,7 @@ class HandlerHostThermalGuard:
                 {
                     "pending": kept,
                     "stop_at": stop_at,
+                    "alarm_open": alarm_open,
                     "refused": [
                         *episode.get("refused", []),
                         *({"row": r, "reason": why} for r, why in refused),

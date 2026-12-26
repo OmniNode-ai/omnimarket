@@ -18,6 +18,7 @@ import subprocess
 import uuid
 from collections.abc import Mapping
 from datetime import timedelta
+from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
@@ -71,7 +72,12 @@ logger = logging.getLogger(__name__)
 
 _TICKET = re.compile(r"\bOMN-\d+\b")
 _TOPIC = re.compile(r"^onex\.[a-z0-9._-]+$")
-_MAX_USES = 5
+_BOUNDS = yaml.safe_load(
+    (
+        files("omnimarket.nodes.node_code_finding_round_effect") / "contract.yaml"
+    ).read_text(encoding="utf-8")
+)["round_bounds"]
+_MAX_USES: int = _BOUNDS["max_uses"]
 _BRANCH_DAYS = 7
 ALARM_CONDITION = "code_finding_rounds_halted"
 # A Protocol is the container's service key; it is never instantiated here.
@@ -83,7 +89,7 @@ def is_lab_address(url: str) -> bool:
     try:
         return ipaddress.ip_address(host).is_private
     except ValueError:
-        return host.endswith((".local", ".lan")) or host == "localhost"
+        return host.endswith((".local", ".lan")) or host in _BOUNDS["lab_host_names"]
 
 
 def in_quiet_window(hour: int, start: int, end: int) -> bool:

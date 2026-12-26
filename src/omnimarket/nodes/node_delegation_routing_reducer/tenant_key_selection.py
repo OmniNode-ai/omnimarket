@@ -18,7 +18,10 @@ from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_provider_backend,
 )
 from omnimarket.handlers.tenant_identity_forms import sync_tenant_identity_forms
-from omnimarket.handlers.tenant_model_candidates import selected_key_models
+from omnimarket.handlers.tenant_model_candidates import (
+    selected_key_models,
+    usable_model_list,
+)
 from omnimarket.projection.tenant_isolation import (
     HOUSE_TENANT_SLUG,
     HOUSE_TENANT_UUID,
@@ -101,6 +104,8 @@ def _select_pool_secret_ref(
     * Candidates are this tenant's keys for the overlay's provider that are not
       revoked and whose ``expires_at`` is unset or still ahead of ``now``.
       Nothing routes to a lapsed key (ruling 2026-10-11T16:02:35Z).
+    * When at least one candidate has a usable model list, those with none are
+      dropped (OMN-28362).
     * A key with a ``bound_host`` is not a candidate (OMN-22822). Its value
       lives only in that host's local secret store and the host's own caller
       (the review gateway) reads it there; the shared delegation lane resolves a
@@ -169,24 +174,25 @@ def _select_pool_secret_ref(
         return None if exact_ref_only else overlay_secret_ref
     if not catalogued:
         return None if exact_ref_only else overlay_secret_ref
+    candidates = _newest_per_name(
+        [
+            row
+            for row in _newest_revision_per_slot(
+                [
+                    row
+                    for row in catalogued
+                    if row.get("api_key_ref")
+                    and row.get("revoked_at") is None
+                    and _not_expired(row.get("expires_at"), now)
+                    and not row.get("bound_host")
+                ]
+            )
+            if not exact_ref_only or row.get("api_key_ref") == overlay_secret_ref
+        ]
+    )
     live = sorted(
         str(row["api_key_ref"])
-        for row in _newest_per_name(
-            [
-                row
-                for row in _newest_revision_per_slot(
-                    [
-                        row
-                        for row in catalogued
-                        if row.get("api_key_ref")
-                        and row.get("revoked_at") is None
-                        and _not_expired(row.get("expires_at"), now)
-                        and not row.get("bound_host")
-                    ]
-                )
-                if not exact_ref_only or row.get("api_key_ref") == overlay_secret_ref
-            ]
-        )
+        for row in _drop_modelless(candidates, tenant_id=tenant_id, provider=provider)
     )
     if not live:
         if raise_on_dead_pool:
@@ -230,6 +236,28 @@ def _select_pool_secret_ref(
         len(live),
     )
     return None
+
+
+def _drop_modelless(
+    rows: list[dict[str, object]], *, tenant_id: str, provider: str
+) -> list[dict[str, object]]:
+    """Drop keys with no usable model list when another key has one (OMN-28362).
+
+    Picking one would refuse the request ``BYOK_MODEL_NOT_CHOSEN``. When no key
+    has a usable list the rows are returned unchanged, so that refusal stands.
+    """
+    usable = [row for row in rows if usable_model_list(row.get("models"))]
+    if not usable:
+        return rows
+    if len(usable) < len(rows):
+        logger.warning(
+            "tenant key pool skipped %d key(s) with no chosen model: "
+            "tenant_id=%s provider=%s",
+            len(rows) - len(usable),
+            tenant_id,
+            provider,
+        )
+    return usable
 
 
 def _created_at(value: object) -> datetime | None:

@@ -102,6 +102,12 @@ entry_point:
   stdin: one hook JSON document
   stdout: only the hook's output shape ({result}, {deny}, {messages}, hookSpecificOutput.additionalContext, or nothing)
 
+# OMN-28118: no publisher, schedule, unit or workflow step names this node's command topic
+# yet (the base has none either); OMN-27492 AC3 records the missing caller.
+caller_owed:
+  ticket: OMN-27492
+  criterion: AC3
+
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.claude-code-hook-adapt.v1
@@ -125,6 +131,9 @@ terminal_event: onex.evt.omnimarket.claude-code-hook-adapted.v1
 # the hook emit journal under the event type additive.miss, which the emit registry declares
 # node-owned because this node, not a hook script, writes it.
 published_events:
+  - event_type: CompactionRestoreRequested
+    topic: onex.cmd.omnimarket.compaction-restore-requested.v1
+    description: "The restore measure command of one compaction restore, journalled under compaction.restore.requested."
   - event_type: AdditivePackMissed
     topic: onex.evt.omnimarket.additive-pack-missed.v1
     description: "One additive call that injected nothing for want of a package: profile, reason (timeout, unavailable, unverified, over_cap) and elapsed_ms."

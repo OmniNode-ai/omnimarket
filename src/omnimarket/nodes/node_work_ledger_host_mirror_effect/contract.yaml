@@ -7,6 +7,10 @@
 # on a host. The handler is invoked locally by the tick; its empty bus topics and runtime profiles keep it
 # outside shared runtime dispatch.
 #
+# A POD BESIDE THAT TIMER (OMN-19998). The lab fill pod starts empty on every pass and runs this node once. Given the timer's
+# mirror directory (ONEX_LEDGER_MIRROR_SEED_FROM) it copies its window from those files and reads nothing from the bus, unless
+# their newest row is older than delivery.max_seconds, when it reads the bus as before.
+#
 # WHAT IT DOES. The ledger of record is on the operator host. A lab host's registry clone holds the ledger as
 # it stood when the file last went through git (the hourly clone fast-forward moves tracked files), plus rows
 # its own hooks appended, so a ruling written hours earlier read as absent (measured 2026-11-18: the newest
@@ -53,7 +57,7 @@ descriptor:
   timeout_ms: 100000
 dependency_ownership:
   registry_root: "Owned by the host timer that invokes the tick; the registry root (OMNI_HOME) of the host."
-  env: "ONEX_LEDGER_BUS_READ_COMMAND, declared by the unit in the host installer's contract."
+  env: "ONEX_LEDGER_BUS_READ_COMMAND, declared by the unit in the host installer's contract; ONEX_LEDGER_MIRROR_SEED_FROM, set only by a pod that runs beside a host's timer."
 runtime_dispatch:
   external_trigger: One host timer tick invokes the typed handler with the host registry root and environment.
   on_demand:
@@ -82,3 +86,7 @@ delivery:
   projection_lag_seconds: 60
   # Budget for a resumed tick's single re-read after a timeout.
   resume_reread_budget_seconds: 90
+  # Bounds (RULING 2026-12-21T12:03:22Z, OMN-28228): with less than this left, the re-read waits for the next tick.
+  min_reread_seconds: 10
+  # Rows per page of the lines-only snapshot read.
+  snapshot_page_size: 1000

@@ -50,6 +50,10 @@ handler_routing:
       handler:
         name: HandlerQueueAlreadyMet
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_already_met
+    - operation: queue_empty_endings
+      handler:
+        name: HandlerQueueEmptyEndings
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_empty_endings
 event_bus:
   subscribe_topics: []
   publish_topics: []
@@ -88,6 +92,11 @@ lab_fill_temporal:
     # {uv_dir} is where the scheduling host keeps uv: the fill's claim read runs `uv run` (OMN-19998).
     PATH: "{registry_root}/omnibase_infra/scripts:{uv_dir}:/usr/local/bin:/usr/bin:/bin"
     ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
+    # {python} is the interpreter both steps run under: the ledger reader they call is the code of the same checkout, never the
+    # dispatch environment's, which may not know a filter this pass asks for (OMN-19998).
+    ONEX_LEDGER_READER_PYTHON: "{python}"
+    # The bound above, told to the step it ends: the pass starts no lane it could not finish and prints its result (OMN-19998).
+    ONEX_LAB_FILL_PASS_SECONDS: "{activity_timeout_seconds}"
     # The append command of a line that ends refused (a STATUS row, state=queue-refused); the host name is the worker unit's own.
     ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
     # The ticket read of the owed-criteria read (OMN-26961): the ticket write node's read command over the bus.
@@ -108,18 +117,32 @@ lane_queue:
   activity_timeout_seconds: 510
   # A plan step whose ledger read was refused waits this long before it reads again.
   retry_initial_seconds: 60
+  # The settings store record holding the pass's operating limits, and its only holder (RULING 2026-12-24T01:16:24Z): key
+  # max_parallel, a count of lines placed side by side, integer of 1 or more. No value is written here, and a pass that
+  # cannot read the record refuses by name before it leases a line. Set it with: onex settings set lane_queue_limits max_parallel <n>.
+  # Keys min_lanes and max_lanes are optional: the fill-tick's floor and ceiling on running lanes (OMN-28116).
+  # What one placement in flight holds, measured in the fill pod on 2026-12-24 from six out-of-memory kills at 4 GiB with 20 in
+  # flight: about 220 MiB of resident memory (the runner process about 110, its child about 40, its node call about 80),
+  # over a pass process of about 200.
+  limits_overlay: lane_queue_limits
+  # The settings store record of the rule that sends no third job after empty endings (OMN-28209), and its only holder:
+  # key endings_in_a_row, a count of jobs, integer of 2 or more, and key lookback_seconds, how far back an ending is
+  # looked for, in seconds. No value is written here. While the record does not hold both, the rule is off and every line
+  # is sent as before. Set them with: onex settings set lane_queue_empty_endings <key> <n>.
+  empty_endings_overlay: lane_queue_empty_endings
+  # queue-place refuses a line whose ticket's newest TERMINAL in the ledger store is blocked for the line's repository and
+  # host, unless the line names that lane in addresses-block or different-task-from; a read with no whole answer holds the
+  # line (OMN-28304). The read is lane_rows' own, over the TERMINAL rows of this long back (30 days), asking for the
+  # newest row_limit rows that match: the store refuses a paged read of the whole lookback for its row count.
+  resend_block:
+    lookback_seconds: 2592000
+    row_limit: 50
   # Longer than one launch step, which starts the last of its lines well inside it.
   lease_ttl_seconds: 600
   bounds:
     # No count of lines a run takes: the plan leases up to the ceiling's room and the launch step places until the run's own
     # deadline (the schedule's execution timeout from its scheduled start, less place_timeout_seconds), a refused line freeing its
-    # worker for the next. 2026-12-15 the fixed 6 left 31 of 40 lanes unused and placed 3.2 per run (55 of 102 leased lines).
-    # Placements at 3 parallel took 90 to 128 s with no growth across a wave and no host refused one (0 of 102 exit 75).
-    # 2026-12-16 02:00Z to 03:00Z (OMN-24927): at 6 parallel a wave took 72 to 128 s, the plan step ended 150 to 192 s into the run and the
-    # cutoff is 320 s, so one wave started and a run placed 5 to 12 of the 14 to 25 lines it leased. 12 workers start ten lines or more.
-    # 2026-12-22 12:30Z: still one wave a pass, and 3 of its 12 lines were refused by the brief rules, so 9 lanes started where 19 were owed. The
-    # runner no longer queues its host choice behind one lock (12 s each), so 20 start in one wave (OMN-28116).
-    max_parallel: 20
+    # worker for the next. The lines placed side by side are not set here: limits_overlay below holds them.
     max_attempts: 4
     # A run stops only after this many no-host or host-fault answers in a row; a placed line starts the count again. One such answer
     # stopped whole runs of P0 lines on 2026-12-23: 07:20Z placed 2 of 6 (OMN-28116).

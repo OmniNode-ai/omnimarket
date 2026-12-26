@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+# Contract of the Track A agent (OMN-28228): the A2A agent card and the address it advertises. ADK reads the card as
+# app/agent.json, which is rendered from this file and not committed; the card's url is composed from agent_card_address.
+# The Dockerfile renders it, and outside a container run from the track_a_adk directory:
+#   uv run python -c "import json, pathlib, yaml; doc = yaml.safe_load(pathlib.Path('app/contract.yaml').read_text()); pathlib.Path('app/agent.json').write_text(json.dumps({**doc['agent_card'], 'url': '{scheme}://{host}:{port}{path}'.format(**doc['agent_card_address'])}, indent=2))"
+agent_card_address:
+  scheme: http
+  host: 127.0.0.1
+  port: 8000
+  path: /a2a/app
+agent_card:
+  name: type-debt-scout-adk
+  description: Prioritizes mypy findings for type-debt triage.
+  version: 0.1.0
+  capabilities:
+    streaming: false
+    pushNotifications: false
+    stateTransitionHistory: true
+  defaultInputModes:
+  - text/plain
+  - application/json
+  defaultOutputModes:
+  - application/json
+  - text/plain
+  skills:
+  - id: prioritize-type-debt
+    name: Prioritize Type Debt
+    description: Analyze mypy findings and return prioritized remediation guidance.
+    tags:
+    - python
+    - mypy
+    - type-debt
+    - triage
+    examples:
+    - Prioritize the type-checking findings for this repo.
+    inputModes:
+    - text/plain
+    - application/json
+    outputModes:
+    - application/json

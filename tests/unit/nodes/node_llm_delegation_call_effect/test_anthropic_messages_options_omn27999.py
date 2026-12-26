@@ -8,10 +8,8 @@ from typing import Any
 
 import pytest
 
+from omnimarket.handlers.delegation_thinking_control import apply_class_sampling
 from omnimarket.models.model_delegation_code_budget import ModelClassSampling
-from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegation_dispatch import (
-    _apply_class_sampling,
-)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.anthropic_messages import (
     build_messages_payload,
 )
@@ -41,7 +39,7 @@ _ALL_KEYS = {
 
 
 def _options(sampling: ModelClassSampling) -> dict[str, Any]:
-    options, _ = _apply_class_sampling({}, "prompt", sampling)
+    options, _ = apply_class_sampling({}, "prompt", sampling)
     return options
 
 

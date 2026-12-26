@@ -147,11 +147,11 @@ def test_readiness_polls_until_ready_or_deadline(
     monkeypatch.setattr(delegation_readiness_scenario, "_probe_ready", probe)
 
     config = delegation_readiness_scenario.ModelDevReadiness(
-        host_env="DEV_HOST", port=8085, wait_seconds=2, poll_seconds=1
+        host_env="DEV_HOST", port_env="DEV_PORT", wait_seconds=2, poll_seconds=1
     )
 
     assert delegation_readiness_scenario.wait_for_dev_readiness(
-        config, {"DEV_HOST": "dev"}
+        config, {"DEV_HOST": "dev", "DEV_PORT": "8085"}
     ) is (final_status == 200)
     assert attempts == [0, 1]
     assert now == (1 if final_status == 200 else 2)
@@ -192,11 +192,11 @@ def test_readiness_waits_for_the_responders_after_ready_answers(monkeypatch) -> 
         return next(answers)
 
     config = delegation_readiness_scenario.ModelDevReadiness(
-        host_env="DEV_HOST", port=8085, wait_seconds=10, poll_seconds=1
+        host_env="DEV_HOST", port_env="DEV_PORT", wait_seconds=10, poll_seconds=1
     )
 
     assert delegation_readiness_scenario.wait_for_dev_readiness(
-        config, {"DEV_HOST": "dev"}, responders_present
+        config, {"DEV_HOST": "dev", "DEV_PORT": "8085"}, responders_present
     )
     assert asked == [0, 1, 2]
 
@@ -209,10 +209,10 @@ def test_readiness_runs_the_scenario_when_a_responder_never_returns(
     clock = {"now": 0.0}
     _stub_ready_dev(monkeypatch, clock)
     config = delegation_readiness_scenario.ModelDevReadiness(
-        host_env="DEV_HOST", port=8085, wait_seconds=3, poll_seconds=1
+        host_env="DEV_HOST", port_env="DEV_PORT", wait_seconds=3, poll_seconds=1
     )
 
     assert delegation_readiness_scenario.wait_for_dev_readiness(
-        config, {"DEV_HOST": "dev"}, lambda: False
+        config, {"DEV_HOST": "dev", "DEV_PORT": "8085"}, lambda: False
     )
     assert clock["now"] == 3

@@ -11,7 +11,6 @@ import pytest
 from omnimarket.models.overlay_keys import ModelLabHostRow, ModelLabHostsTable
 from omnimarket.nodes.node_lab_placement_compute.handlers import HandlerLabPoolPlace
 from omnimarket.nodes.node_lab_placement_compute.models import (
-    DEFAULT_MAX_LOAD_PER_CORE,
     EnumPlacementDecision,
     EnumRefusalReason,
     ModelLabPoolPlaceRequest,
@@ -21,10 +20,12 @@ from omnimarket.nodes.node_lab_work_unit_effect.models import (
     ModelHostCapacityAdvertisement,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 NOW = datetime(2026, 9, 29, 18, 0, 0, tzinfo=UTC)
 GB = 1024**3
+#: A load bar the caller states itself; the shared admission limits are tested beside this file (OMN-28225).
+STATED_BAR = 0.75
 
 
 def _ad(
@@ -57,7 +58,7 @@ def _place(
     ads: list[ModelHostCapacityAdvertisement],
     *,
     evaluated_at: datetime,
-    max_load_per_core: float = DEFAULT_MAX_LOAD_PER_CORE,
+    max_load_per_core: float = STATED_BAR,
     need_tools: tuple[str, ...] = (),
     only_host: str | None = None,
 ) -> ModelPlacement:
@@ -215,9 +216,9 @@ def test_placement_capacity_ttl_boundary(age: float) -> None:
 
 
 def test_placement_breaks_equal_load_ties_by_more_free_memory() -> None:
-    ads = [_ad("h105", 1, 10, free_gb=8), _ad("h202", 3.2, 32, free_gb=32)]
+    ads = [_ad("worker-a", 1, 10, free_gb=12), _ad("worker-b", 3.2, 32, free_gb=32)]
     result = _place(ads, evaluated_at=NOW)
-    assert result.host_name == "h202"
+    assert result.host_name == "worker-b"
     assert all(verdict.eligible for verdict in result.verdicts)
     assert _place(ads[::-1], evaluated_at=NOW) == result
 

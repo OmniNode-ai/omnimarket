@@ -15,6 +15,9 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, NamedTuple
 
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
+)
 from omnimarket.models.closer_guard_facts import (
     ModelCloserChild,
     ModelCloserGuardFacts,
@@ -24,7 +27,13 @@ from omnimarket.models.closer_guard_facts import (
 )
 from omnimarket.models.model_ticket_io import ModelCreateTicketResult
 
-MAX_CITED_PRS = 25
+MAX_CITED_PRS = int(
+    packaged_contract_value(
+        "omnimarket.nodes.node_dod_closeout_sweep_compute",
+        "closer_bounds",
+        "max_cited_prs",
+    )
+)
 _FINISHED = frozenset({"completed", "canceled"})
 # An evidence companion is a receipt, not the shipped work.
 _WEAK_REPOS = frozenset({"onex_change_control"})

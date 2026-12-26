@@ -42,6 +42,7 @@ BOUND_S = 3600
 
 # A recorded watcher record of a red pull request (facts and CI verdict as the watcher writes them).
 RED_PR_FACTS = {
+    "author": "operator-login",
     "draft": False,
     "head_ref": "omn-24419-lab-fill-refusals-name-their-input",
     "head_sha": "0d65d44ab7d1f6501d6680177e2b8cab1535660b",
@@ -121,6 +122,31 @@ def test_a_red_goal_pull_request_becomes_a_row_and_a_green_one_does_not(
     assert [(r["ticket"], r["pr"], r["kind"]) for r in read.rows] == [
         ("OMN-24419", "omnimarket#6564", "pr-red")
     ]
+
+
+def test_a_red_pull_request_starts_from_its_head_branch(tmp_path: Path) -> None:
+    read = read_red_prs(watcher_source(tmp_path), ("omnimarket",), now=NOW)
+    assert [r["ref"] for r in read.rows] == [RED_PR_FACTS["head_ref"]]
+
+
+def _watched_for(tmp_path: Path, operator: str) -> ModelLabFillWatcherSource:
+    source = watcher_source(tmp_path)
+    state = json.loads(Path(source.path).read_text())
+    state["operator"] = operator
+    Path(source.path).write_text(json.dumps(state))
+    return source
+
+
+def test_a_red_pull_request_of_another_author_is_never_work(tmp_path: Path) -> None:
+    source = _watched_for(tmp_path, "another-login")
+    read = read_red_prs(source, ("omnimarket",), now=NOW)
+    assert read.rows == ()
+    assert read.skipped == {"other-author": 1}
+
+
+def test_a_watcher_state_that_names_no_operator_refuses(tmp_path: Path) -> None:
+    with pytest.raises(LiveWorkSourceError):
+        read_red_prs(_watched_for(tmp_path, ""), ("omnimarket",), now=NOW)
 
 
 def test_a_pull_request_outside_the_goal_repositories_is_not_work(

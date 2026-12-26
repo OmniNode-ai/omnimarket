@@ -117,6 +117,7 @@ def test_apply_writes_a_shared_database_named_exactly(ledger: Path) -> None:
         True,
     )
     assert len(importer.calls) == 1
+    assert (result.database_rows, result.database_sha256) == (3, "in-memory-3")
 
 
 def test_apply_writes_a_loopback_database(ledger: Path) -> None:
@@ -158,6 +159,47 @@ def test_a_missing_ledger_fails(tmp_path: Path) -> None:
         importer=InMemoryHistoryImporter(), environ={}
     ).handle(_request(tmp_path / "absent.md"))
     assert (result.state, result.exit_code) == ("FAILED", 2)
+
+
+# --- a request that carries its rows (OMN-24239) -----------------------------------------------------------------
+
+
+def test_a_carried_plan_applies_with_no_file(ledger: Path, tmp_path: Path) -> None:
+    out = tmp_path / "requests"
+    split = HandlerHistoryImport(importer=InMemoryHistoryImporter(), environ={}).handle(
+        _request(
+            ledger,
+            apply=True,
+            dsn_env="WL_DSN",
+            split_into=str(out),
+            rows_per_request=2,
+        )
+    )
+    assert (split.state, split.planned_rows) == ("SPLIT", _expected(ledger))
+    files = sorted(out.glob("request-*.json"))
+    carried = [
+        ModelHistoryImportRequest.model_validate_json(f.read_text()) for f in files
+    ]
+    assert len(files) == split.requests_written
+    assert sum(len(c.plan.rows) for c in carried if c.plan) == _expected(ledger)
+    ledger.unlink()
+    importer = InMemoryHistoryImporter(inserted_rows=2)
+    handler = HandlerHistoryImport(importer=importer, environ={"WL_DSN": LOOPBACK})
+    result = handler.handle(carried[0])
+    assert (result.state, result.planned_rows) == ("APPLIED", 2)
+    assert len(result.file_sha256) == 64
+    assert importer.calls[0][1] == carried[0].plan
+
+
+def test_a_request_names_exactly_one_source_of_rows(ledger: Path) -> None:
+    plan = plan_history_import(read_ledger_history(ledger, ledger.parent / "archive"))
+    for payload in (
+        {},
+        {"ledger_path": str(ledger), "plan": plan},
+        {"plan": plan, "days": 1},
+    ):
+        with pytest.raises(ValueError, match=r"exactly one|already sliced"):
+            ModelHistoryImportRequest.model_validate(payload)
 
 
 # --- golden chain over the in-memory bus ------------------------------------------------------------------------

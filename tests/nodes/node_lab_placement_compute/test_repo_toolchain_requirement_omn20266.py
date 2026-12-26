@@ -57,7 +57,7 @@ from omnimarket.nodes.node_lane_toolchain_provision_effect.models import (
     ModelLaneToolchainProvisionRequest,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 NOW = datetime(2026, 12, 14, 7, 0, 0, tzinfo=UTC)
 GIB = 1024**3

@@ -23,6 +23,7 @@ name: Reviewer Eval
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, dev]
 
 # OMN-19643: cancel only superseded pull request runs.
@@ -38,6 +39,7 @@ env:
 
 jobs:
   reviewer-eval:
+    if: ${{ !github.event.pull_request.draft }}
     name: reviewer-eval
     runs-on: ubuntu-latest
     timeout-minutes: 10

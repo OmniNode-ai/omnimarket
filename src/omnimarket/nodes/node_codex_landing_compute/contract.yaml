@@ -83,6 +83,9 @@
     "timestamp_authority": "ingest_sequence",
     "deterministic": true
   },
+  "hook_round_bounds": {
+    "run_rounds_per_hook_limit": 2
+  },
   "caller_owed": {
     "ticket": "OMN-24650",
     "criterion": "AC8"

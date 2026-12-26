@@ -6,6 +6,7 @@ summary: "The prose falsifier pair, predicate counter-signals, repeated determin
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: ["AC5"]
 requirements:
   - id: "req-omn18831-prose-falsifier-pair"
     statement: "AC1: the falsifier pair above is a test. The exact prompt opening quoted here classifies as `document`, and the rephrased variant classifies identically — a two-word difference must not change the class. -- falsifier: the pre-fix prompt classifies as `code_generation`; post-fix it does not."
@@ -27,6 +28,11 @@ requirements:
     acceptance:
       - id: "AC4"
         statement: "AC4: an attempt's recorded `tier` agrees with the backend that served it. -- falsifier: a run that escalates to the cloud records no attempt whose tier and model disagree."
+  - id: "req-omn18831-second-model-confirms-floor"
+    statement: "AC5: a run ends as repeated_deterministic_floor only when two different models failed the same required form rules; the same model failing twice moves the run to the next allowed model -- falsifier: `uv run pytest tests/unit/delegation/test_repeated_deterministic_floor_omn18831.py -q --no-cov -k same_model_twice_moves_on` fails at the merge base and passes on the change"
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: a run ends as repeated_deterministic_floor only when two different models failed the same required form rules; the same model failing twice moves the run to the next allowed model -- falsifier: `uv run pytest tests/unit/delegation/test_repeated_deterministic_floor_omn18831.py -q --no-cov -k same_model_twice_moves_on` fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: "tests"
     description: "Run the prose classifier, deterministic floor, attempted-backend escalation, and recorded routing tier tests without skips."
@@ -103,3 +109,19 @@ dod_evidence:
         check_value: "uv run pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_local_dispatch_tier_skip_omn15803.py::test_every_attempt_tier_declares_the_backend_and_model_that_served_it -q --refuse-skips"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC4"]
+  - id: "dod-omn18831-ac5-second-model-confirms-floor"
+    description: "One model failing a floor twice moves to another model on the bus and local paths; a second model failing it ends the run; with no other model the typed reason is unchanged."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_repeated_deterministic_floor_omn18831.py -q --no-cov -k same_model_twice"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC5"]
+  - id: "dod-omn18831-integration-proof-second-model-floor"
+    description: "Run the floor and escalation decision tests for both dispatch paths at the pushed revision on a lab worker. It binds no criterion."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-18831 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_repeated_deterministic_floor_omn18831.py -q --no-cov -n 0 -p no:randomly'
+        cwd: "."

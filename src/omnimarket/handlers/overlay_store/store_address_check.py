@@ -5,6 +5,9 @@
 It reads the settings-store surface of omnimarket (the files that wire, hold, read or hand on the store, and the contracts
 of the nodes that use it) and reports each line that writes one of those values as a literal. A name taken from the wiring
 (``bootstrap[PORT_INPUT]``, ``${FROM_WIRING}``) is not a finding. There is no allowlist.
+
+It also reads every Python and YAML file of the package and reports a line that writes a number for a lab admission limit:
+those limits live only in the settings store (OMN-28225).
 """
 
 from __future__ import annotations
@@ -93,6 +96,36 @@ _RULES: tuple[_Rule, ...] = (
 )
 
 
+_LIMIT_NAME = (
+    r"(?<!\w)(?:(?:admit|default)_)?"
+    r"(?:max_load_per_core|max_cpu_psi|max_io_psi|max_swap_out_kb_s|headroom_gb)"
+)
+_LIMIT_VALUE = re.compile(
+    _LIMIT_NAME + r"(?:"
+    r"[\"']?\s*[:=]\s*[-+]?\d"  # a YAML or dict entry, an assignment or a keyword argument
+    r"|\s*:[^=\n#(]*=\s*(?:Field\([^)\n]*?default\s*=\s*)?[-+]?\d"  # an annotated default
+    r")",
+    re.IGNORECASE,
+)
+
+
+def find_limit_findings(package_root: Path) -> list[Finding]:
+    """Every line under ``package_root`` that writes a number for a limit the settings store alone holds."""
+    findings: list[Finding] = []
+    for target in sorted(package_root.rglob("*")):
+        if target.suffix not in _KNOWN_SUFFIXES or not target.is_file():
+            continue
+        lines = target.read_text(encoding="utf-8").splitlines()
+        findings.extend(
+            Finding(
+                target.relative_to(package_root).as_posix(), number, "limit-value", line
+            )
+            for number, line in enumerate(lines, start=1)
+            if _LIMIT_VALUE.search(line)
+        )
+    return findings
+
+
 def scan_text(path: str, text: str) -> list[Finding]:
     """Every line of ``text`` that writes a store value as a literal."""
     suffix = Path(path).suffix
@@ -126,6 +159,7 @@ def find_store_findings(
             findings.append(Finding(relative, 0, "surface-file-missing", ""))
             continue
         findings.extend(scan_text(relative, target.read_text(encoding="utf-8")))
+    findings.extend(find_limit_findings(package_root))
     return findings
 
 
@@ -144,4 +178,11 @@ def main(argv: Iterable[str] | None = None) -> int:
 if __name__ == "__main__":
     raise SystemExit(main())
 
-__all__ = ["STORE_SURFACE", "Finding", "find_store_findings", "main", "scan_text"]
+__all__ = [
+    "STORE_SURFACE",
+    "Finding",
+    "find_limit_findings",
+    "find_store_findings",
+    "main",
+    "scan_text",
+]

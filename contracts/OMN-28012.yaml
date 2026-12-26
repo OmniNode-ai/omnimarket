@@ -1,0 +1,50 @@
+schema_version: 1.0.0
+ticket_id: OMN-28012
+title: The hook cloud sender reads the settings store's snapshot to its end, so a value held in the store is not ignored
+summary: >-
+  The sender's store read listened for the node contract's fixed 30 s window. A fresh consumer group replays the snapshot topic from its
+  earliest offset and an overlay's newest record comes last, so the window delivered 8,007 of 11,814 records and found no
+  hook_cloud_capture record, and the sender took its bootstrap file while the store held revision 12. The read now uses the idle stop,
+  maximum window and tail age bound the settings node's contract declares, as onex settings get does.
+delivers:
+- AC1
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn28012-sender-store-snapshot
+  statement: The hook cloud sender reads the settings store's snapshot to its end, so a value held in the store is not ignored for the bootstrap file's.
+  acceptance:
+  - id: AC1
+    statement: >-
+      AC1: the sender's store read returns the recorded hook_cloud_capture revision 12 record (batch_size 25) after a replay longer
+      than the 30 s window, and a window-only read of the same replay misses it -- falsifier: uv run pytest
+      tests/unit/nodes/node_hook_cloud_send_effect/test_settings_source_reads_snapshot_to_its_end.py -q --no-cov
+evidence_requirements:
+- kind: tests
+  description: The recorded revision 12 record is read after a replay longer than the window, and a window-only read misses it.
+  command: uv run pytest tests/unit/nodes/node_hook_cloud_send_effect/test_settings_source_reads_snapshot_to_its_end.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28012-ac1-store-snapshot
+  description: >-
+    The test replays the recorded hook_cloud_capture revision 12 record after a replay longer than the window; at the merge base it fails
+    with an ImportError, because the adapter there has no snapshot_document to import.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_hook_cloud_send_effect/test_settings_source_reads_snapshot_to_its_end.py -q --no-cov -p no:randomly --refuse-skips
+    cwd: .
+- id: dod-omn28012-integration-proof
+  description: Run the snapshot read test on a lab host at the pushed head; the local Done gate runs this check, which binds no acceptance criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28012 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_hook_cloud_send_effect/test_settings_source_reads_snapshot_to_its_end.py -q --no-cov
+    cwd: .

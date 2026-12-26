@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28349
+title: "The canonical inference and receipt honesty steps run their checker, and the refused line is mended"
+summary: >-
+  Both workflow steps ran a module with no __main__ block, so they imported it, checked nothing and exited 0.
+  Each step now runs the node runtime module of the same check. The one line the canonical inference check then
+  refuses, a model name read from the environment with a default in code, now reads model_id from the agent's
+  own model_registry.yaml.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28349-steps-run
+    statement: The two omnimarket check steps run their checker.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the omnimarket canonical inference and receipt honesty steps run their checker, and the refused line is mended"
+evidence_requirements:
+  - kind: tests
+    description: Run the test that resolves both workflow targets to a module with a __main__ block.
+    command: uv run --frozen pytest tests/ci/test_ci_checks_run.py -q --no-cov -n 0 -p no:randomly -k market_steps_run
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28349-steps-run
+    description: Both workflow targets are modules with a __main__ block, and a module without one is judged as such.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_ci_checks_run.py -q --no-cov -n 0 -p no:randomly -k market_steps_run
+        cwd: .
+  - id: dod-omn28349-integration-proof
+    description: Run the step test at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28349 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_ci_checks_run.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

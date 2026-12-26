@@ -106,7 +106,11 @@ class HandlerFloorBackfill:
                 skipped["needs-criteria"] += 1
                 continue
             ticket, title = str(issue.get("id", "")), str(issue.get("title", ""))
-            declared = [m["site"] for m in _FIX_SITE.finditer(description)]
+            declared = [
+                m["site"]
+                for m in _FIX_SITE.finditer(description)
+                if not index.absent_at_base(m["site"])
+            ]
             # Of several declared sites, one outside every shrink-only baseline is taken first.
             declared.sort(key=lambda each: each in shrink_only)
             site = declared[0] if declared else index.site(ticket, title, description)
@@ -126,6 +130,7 @@ class HandlerFloorBackfill:
                     merged_change=index.merged_change(ticket),
                     criteria=criteria,
                     unprovable=unprovable,
+                    ended_jobs=list(request.ended_jobs.get(ticket, ())),
                 )
             )
         return (

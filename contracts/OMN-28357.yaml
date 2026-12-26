@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28357
+title: "Queue-load refuses a job whose requirement number has two different texts on its ticket"
+summary: >-
+  queue-load reads the ticket of each code line that proves a label and refuses the line when a proved label has two
+  texts, by the same comparison the hand-off uses. A line whose ticket was not read is stored and named. AC3 stays open.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28357-doubled-labels
+    statement: queue-load judges the doubled labels of a job before a worker starts.
+    acceptance:
+      - id: AC1
+        statement: "AC1: queue-load refuses a code line when a label that the line proves has two different live texts on its ticket, judged by the same function the hand-off uses, and the refusal names the ticket, the label and the command that repairs it or says that the ticket must be edited by hand"
+      - id: AC2
+        statement: "AC2: queue-load stores a code line whose ticket could not be read and names that line in its answer as not checked for doubled labels"
+evidence_requirements:
+  - kind: tests
+    description: Run the doubled-label load tests.
+    command: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_doubled_label.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28357-refuses-doubled-label
+    description: A proved label with two texts is refused, with the repair command or the hand edit.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_doubled_label.py -q -k refuses_doubled_label
+        cwd: .
+  - id: dod-omn28357-names-unread-ticket
+    description: A line whose ticket was not read is stored and named.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_doubled_label.py -q -k names_unread_ticket
+        cwd: .
+  - id: dod-omn28357-integration-proof
+    description: Run the doubled-label load tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28357 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_doubled_label.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

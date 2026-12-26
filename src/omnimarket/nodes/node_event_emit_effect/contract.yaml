@@ -127,6 +127,8 @@ event_bus:
     # excluded for all producers: non-standard service name 'diagnostic',
     # fails the topic-naming lint (see node_emit_daemon's
     # dep_health_allowlist.yaml entry for the same exclusion).
+    # OMN-28236: the node's own request to the lab alarm's delivery when records are set aside; not a fan-out target.
+    - onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
     - onex.cmd.omnibase-infra.delegation-request.v1
     - onex.cmd.omniclaude.delegate-task.v1
     - onex.cmd.omniintelligence.claude-hook-event.v1
@@ -379,6 +381,15 @@ env_dependencies:
   ONEX_EMIT_EFFECT_SPOOL_DIR:
     required: false
     description: "Override the spool directory. Default: $XDG_RUNTIME_DIR/onex/event-emit-effect-spool, else /tmp/onex-event-emit-effect-spool. A default folder is for its owner only (folder 0700, files 0600); a folder set here is used as it is."
+
+topics:
+  alarm_delivery_requested: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1, operation: DESCRIBE}
 
 metadata:
   transport_type: kafka

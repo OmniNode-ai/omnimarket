@@ -67,6 +67,14 @@ env_dependencies:
     required: false
     default: "~/.claude"
     description: "Claude Code's settings folder, where onex uninstall looks for the onex plugin switch. Unset or empty: ~/.claude."
+  ZDOTDIR:
+    required: false
+    default: "~"
+    description: "The folder of zsh's startup files, where onex uninstall looks for the lines that the installer added. Unset or empty: the home folder."
+  XDG_CONFIG_HOME:
+    required: false
+    default: "~/.config"
+    description: "The folder of fish's settings, where onex uninstall looks for the file that finishes onex's commands with Tab. Unset or empty: ~/.config."
 
 metadata:
   transport_type: http

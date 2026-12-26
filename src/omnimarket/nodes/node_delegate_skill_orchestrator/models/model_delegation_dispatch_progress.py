@@ -42,6 +42,14 @@ class ModelDelegationDispatchProgress(BaseModel):
     stage: DispatchStage = "dispatch"
     cancelled_stage: DispatchStage | None = None
     failed_stage: DispatchStage | None = None
+    # True from just before the port is called; a raise before it ran no rung.
+    dispatch_started: bool = False
+    # True once the port answered; a later raise is in building the terminal.
+    dispatch_returned: bool = False
+    # The cause and words of a run the port ended as failed. They outlive an
+    # ending the response model refuses (OMN-18925).
+    reported_cause: str = ""
+    reported_error: str = ""
     # The port's own ladder of settled attempts, in the shape it returns on its
     # terminal. The port appends to this list in place.
     attempts: list[dict[str, object]] = Field(default_factory=list)

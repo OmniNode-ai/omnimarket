@@ -10,3 +10,5 @@ host: example-alarm-runtime
 job_runs_command: example-temporal-cli workflow list --output jsonl --limit 50
 # The worker unit's journal as JSON lines.
 unit_journal_command: example-journal-reader --unit example-worker.service --since "1 hour ago" --output json
+# Every unit these documents declare is read for restarts, one command per host.
+host_units_files: [/etc/onex/example-host-units/units.yaml]

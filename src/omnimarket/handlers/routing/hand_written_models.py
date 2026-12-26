@@ -18,10 +18,15 @@ from typing import Any
 import yaml
 from omnibase_infra.errors import ProtocolConfigurationError
 
+from omnimarket.handlers.adapter_terminal_environment import terminal_environment
 from omnimarket.handlers.routing.delegation_backend_resolution import (
     load_bifrost_backends,
 )
 from omnimarket.handlers.routing.local_byok_route import is_local_url_backend
+from omnimarket.inference.secret_store_resolver import (
+    SecretResolutionError,
+    resolve_api_key_with_source_loop_safe,
+)
 
 
 def settings_file_rows(path: Path) -> list[dict[str, Any]]:
@@ -101,7 +106,41 @@ def hand_written_models(path: Path) -> list[dict[str, Any]]:
     return list(found.values())
 
 
+def asked_without_a_choice(path: Path) -> list[tuple[str, bool]]:
+    """The address of each server that a task can get while no model was added in onex, and
+    whether the person runs it: a local one without a key, as the rule for own models has it.
+
+    OMN-26620 AC220. Such a run asks the settings file at ``path`` and onex's own contract,
+    where an entry needs an address, of its own or from the environment, and its key.
+    """
+    try:
+        rows = load_bifrost_backends(overlay_path=path, announce=False)
+    except (OSError, ValueError, ProtocolConfigurationError):
+        return []  # a run refuses such a file as well
+    environment = terminal_environment()
+    found: list[tuple[str, bool]] = []
+    for row in rows:
+        named_in = row.get("endpoint_url_env")
+        address = row.get("endpoint_url") or environment.get(str(named_in), "")
+        if address and not row.get("explicit_pin_only") and _has_its_key(row):
+            keyless = not (row.get("secret_ref") or row.get("api_key_env"))
+            found.append((str(address), keyless and row.get("tier") == "local"))
+    return found
+
+
+def _has_its_key(row: Mapping[str, Any]) -> bool:
+    """Whether the entry needs no key, or onex has the one it needs."""
+    try:
+        resolve_api_key_with_source_loop_safe(
+            row.get("secret_ref"), env_var_fallback=row.get("api_key_env")
+        )
+    except SecretResolutionError:
+        return False
+    return True
+
+
 __all__ = [
+    "asked_without_a_choice",
     "hand_written_models",
     "is_hand_written_model",
     "local_models_in_order",

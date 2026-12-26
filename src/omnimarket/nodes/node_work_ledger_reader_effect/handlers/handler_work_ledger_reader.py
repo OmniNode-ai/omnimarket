@@ -347,7 +347,8 @@ class HandlerWorkLedgerReader:
                     else request.lanes,
                     limit=request.limit,
                     ticket=request.ticket
-                    if request.query is EnumReaderQuery.OPEN_RULINGS
+                    if request.query
+                    in (EnumReaderQuery.OPEN_RULINGS, EnumReaderQuery.ROWS)
                     else None,
                     since=since,
                     until=until,

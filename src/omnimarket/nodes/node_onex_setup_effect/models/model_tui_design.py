@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from functools import cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -32,6 +32,8 @@ EnumTuiAction = Literal[
     "update",
     "resume",
     "settings",
+    "privacy",
+    "feedback",
     "login",
     "logout",
     "debug",
@@ -182,6 +184,17 @@ class ModelTuiGoesAlong(BaseModel):
     earlier: int = Field(gt=0)
 
 
+class ModelTuiPasted(BaseModel):
+    """The marks that stand for pasted texts in a task (OMN-26620 AC207)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    line: int = Field(gt=0)
+    lines: str = Field(min_length=1)
+    characters: str = Field(min_length=1)
+    again: str = Field(min_length=1)
+
+
 class ModelTuiFiles(BaseModel):
     """What an ``@`` lists (OMN-26620 AC202)."""
 
@@ -190,6 +203,10 @@ class ModelTuiFiles(BaseModel):
     most: int = Field(gt=0)
     offered: int = Field(gt=0)
     more: str = Field(min_length=1)
+    #: The first task the empty prompt offers (AC217), and the one for a project
+    #: without a file that could go along.
+    example: str = Field(min_length=1)
+    example_without_file: str = Field(min_length=1)
 
 
 class ModelTuiKept(BaseModel):
@@ -201,6 +218,7 @@ class ModelTuiKept(BaseModel):
     status: Path
     agents: Path
     launches: Path
+    restart: Path
 
     @field_validator("*")
     @classmethod
@@ -224,6 +242,11 @@ class ModelTuiChangelogEntry(BaseModel):
     version: str = Field(pattern=r"^\d+\.\d+\.\d+(?:\.post\d+)?$")
     summary: str = Field(min_length=1)
     changes: tuple[str, ...] = Field(min_length=1)
+    #: What the window of /update shows about this version, before it is installed. The
+    #: release run writes it into the package (OMN-26620 AC232).
+    news: tuple[Annotated[str, Field(pattern=r"^[^\[\]]{1,48}$")], ...] = Field(
+        default=(), max_length=3
+    )
 
 
 class ModelTuiGlyphs(BaseModel):
@@ -446,8 +469,6 @@ class ModelTuiDelegation(BaseModel):
     done_seconds: float = Field(default=2.0, gt=0)
     #: The mark of a switch's step not reached yet.
     step_waiting: str = Field(min_length=1)  # tui_design.yaml says it
-    #: The widest model name in Recent tasks, in cells.
-    recent_model_cells: int = Field(gt=0)
     state_on: str
     state_off: str
     state_pending: str
@@ -517,10 +538,6 @@ class ModelTuiDashboard(BaseModel):
     note_stopped: str
     could_not: str
     could_not_read: str
-    #: The window rows from which the week shows tiles (2026-12-05).
-    tiles_min_height: int = Field(ge=24)
-    #: A figure's characters drawn large in the week's tiles (2026-12-05).
-    digits: dict[str, tuple[str, ...]] = Field(min_length=1)
 
 
 class ModelTuiDocker(BaseModel):
@@ -814,6 +831,9 @@ class ModelTuiDoctorPage(BaseModel):
     #: not counted; and the checks left out until a model is set up.
     heading_optional: str = Field(min_length=1)
     optional: list[str] = Field(default_factory=list)
+    #: How many of them are for parts that nobody uses here (AC222).
+    unused_one: str = Field(min_length=1)
+    unused: str = Field(min_length=1)
     wait_for_model: list[str] = Field(default_factory=list)
     #: The check that says whether a model is set up (AC195).
     model_check: str = Field(min_length=1)
@@ -854,7 +874,7 @@ class ModelTuiDiagram(BaseModel):
     pulse: bool = True
     pulse_seconds: float = Field(default=0.3, gt=0.05, le=2.0)
     #: How long it moves before it is still (OMN-26620 AC200: within 10 s).
-    pulse_for_seconds: float = Field(default=8.4, gt=0.0, lt=10.0)
+    pulse_for_seconds: float = Field(gt=0.0, lt=10.0)
 
 
 class ModelTuiGuideStep(BaseModel):
@@ -894,6 +914,9 @@ class ModelTuiWelcome(BaseModel):
 
     min_width: int = Field(ge=60)
     min_height: int = Field(ge=20)
+    logo_min_width: int = Field(ge=60)
+    logo_min_height: int = Field(ge=20)
+    start_logo_min_height: int = Field(ge=20)
     headline: str = Field(min_length=1)
     subline: str = Field(min_length=1)
     brand: str = Field(min_length=1)
@@ -936,14 +959,12 @@ class ModelTuiKeyGroup(BaseModel):
 
 
 class ModelTuiSpacing(BaseModel):
-    """Shared panel insets and gaps, in terminal cells."""
+    """Shared panel insets, in terminal cells."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     panel_vertical: int = Field(ge=0)
     panel_horizontal: int = Field(ge=0)
-    row_gap: int = Field(ge=0)
-    column_gap: int = Field(ge=0)
 
 
 class ModelTuiDesign(BaseModel):
@@ -992,9 +1013,12 @@ class ModelTuiDesign(BaseModel):
     glyphs: ModelTuiGlyphs
     drawing: ModelTuiDrawing
     prompt_placeholder: str
+    #: The same with a first task that the down key puts in (OMN-26620 AC217).
+    prompt_example: str
     #: The same once a task was answered: it says how to follow it up.
     prompt_follow_up: str
     goes_along: ModelTuiGoesAlong
+    pasted: ModelTuiPasted
     files: ModelTuiFiles
     kept: ModelTuiKept
     help: str

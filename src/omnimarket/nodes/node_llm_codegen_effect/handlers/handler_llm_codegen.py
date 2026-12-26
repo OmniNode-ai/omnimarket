@@ -16,11 +16,11 @@ orchestrator threads state through this hop for real.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Final, Literal
 
 from omnimarket.codegen.models import (
-    ModelCodegenSpec,
     ModelLlmGenerateCommand,
     ModelLlmGenerateResult,
 )
@@ -31,6 +31,11 @@ from omnimarket.inference.adapter_inference_bridge import (
 )
 from omnimarket.inference.bridge_config_loader import resolve_bifrost_backend
 from omnimarket.inference.protocol_config import ModelInferenceProtocolSelection
+from omnimarket.models.model_codegen_spec import ModelCodegenSpec, ModelDecisionFrame
+from omnimarket.nodes.node_llm_codegen_effect.handlers.decision_join import (
+    join_answer,
+    undefined_names,
+)
 
 _DEFAULT_MODEL_KEY = "codegen"
 _DEFAULT_TIMEOUT_SECONDS = 120.0
@@ -51,15 +56,12 @@ _NO_THINK_PROTOCOL_SELECTION: Final[ModelInferenceProtocolSelection] = (
 )
 
 _SYSTEM_PROMPT = (
-    "You are an ONEX node code generator. Given a node spec, emit a single "
-    "Python module implementing the node's handler class. Output only the "
-    "Python source (optionally in one fenced code block); no prose. The module "
-    "is type-checked on its own, so it must import nothing outside the Python "
-    "standard library (define the spec's base class in the module itself as a "
-    "docstring-only class that declares no methods), and every function must "
-    "annotate its parameters and return type. The handler method must do the "
-    "real work: a body that only raises, passes or returns a constant "
-    "placeholder is rejected as a stub."
+    "You write one Python decision function for an ONEX node. A program has "
+    "already written the models, the handler class and the module around them. "
+    "Write only this function, with exactly the signature given. You may define "
+    "helper functions whose names start with an underscore and import from the "
+    "standard library; define nothing else. Annotate every parameter and return "
+    "type. Output only Python source (optionally in one fenced code block); no prose."
 )
 
 # Extract the first fenced Python block when the model wraps its output in one.
@@ -74,20 +76,28 @@ def _strip_code_fences(text: str) -> str:
     return text.strip() + "\n"
 
 
-def _build_prompt(spec: ModelCodegenSpec) -> str:
-    """Build the user prompt describing the node to generate."""
-    lines = [
-        f"Generate an ONEX {spec.archetype} node.",
-        f"Class name: {spec.node_name}",
-        f"Base class: {spec.base_class}",
-        f"Required handler method: {spec.handler_method}",
-        f"Namespace: {spec.namespace}",
-    ]
-    if spec.description:
-        lines.append(f"Description: {spec.description}")
-    if spec.prompt_hint:
-        lines.append(f"Additional guidance: {spec.prompt_hint}")
-    return "\n".join(lines)
+def _build_prompt(spec: ModelCodegenSpec, frame: ModelDecisionFrame) -> str:
+    """The models, the signature and the written rule; no example."""
+    return (
+        "Models, already defined and imported:\n\n"
+        f"{frame.models_source.strip()}\n\n"
+        f"Rule:\n{spec.rule.strip()}\n\n"
+        f"Write only this function:\n{frame.decide_signature}"
+    )
+
+
+def _build_repair_prompt(
+    spec: ModelCodegenSpec,
+    frame: ModelDecisionFrame,
+    findings: tuple[str, ...],
+    first_answer: str,
+) -> str:
+    """The first prompt, the answer it got and what the check found in it."""
+    return (
+        f"{_build_prompt(spec, frame)}\n\n"
+        f"Your first answer:\n{first_answer.strip()}\n\n"
+        "It was refused:\n" + "\n".join(findings)
+    )
 
 
 def build_lab_inference_adapter() -> ModelInferenceAdapter:
@@ -141,19 +151,40 @@ class HandlerLlmCodegen:
         self._model_key = model_key
         self._timeout_seconds = timeout_seconds
 
-    async def handle(self, command: ModelLlmGenerateCommand) -> ModelLlmGenerateResult:
-        spec = command.state.spec
+    async def _ask(self, user_prompt: str) -> str:
         if self._inference is None:
             self._inference = build_lab_inference_adapter()
         raw = await self._inference.infer(
             model_key=self._model_key,
             system_prompt=_SYSTEM_PROMPT,
-            user_prompt=_build_prompt(spec),
+            user_prompt=user_prompt,
             timeout_seconds=self._timeout_seconds,
             protocol_selection=_NO_THINK_PROTOCOL_SELECTION,
         )
-        source_text = _strip_code_fences(raw)
-        return ModelLlmGenerateResult(state=command.state.with_source(source_text))
+        return _strip_code_fences(raw)
+
+    async def handle(self, command: ModelLlmGenerateCommand) -> ModelLlmGenerateResult:
+        """Ask for the decision function; ask once more if a name is undefined."""
+        spec, frame = command.state.spec, command.frame
+        answer = await self._ask(_build_prompt(spec, frame))
+        source_text, refusals = join_answer(frame, answer)
+        if not refusals:
+            findings = await asyncio.to_thread(undefined_names, source_text)
+            if findings:
+                repaired = await self._ask(
+                    _build_repair_prompt(spec, frame, findings, answer)
+                )
+                source_text, again = join_answer(frame, repaired)
+                if not again:
+                    again = await asyncio.to_thread(undefined_names, source_text)
+                if again:
+                    refusals = (*findings, *again)
+        if refusals:
+            return ModelLlmGenerateResult(state=command.state, refusals=refusals)
+        state = command.state.with_source(source_text).model_copy(
+            update={"models_source": frame.models_source}
+        )
+        return ModelLlmGenerateResult(state=state)
 
 
 __all__ = ["HandlerLlmCodegen", "build_lab_inference_adapter"]

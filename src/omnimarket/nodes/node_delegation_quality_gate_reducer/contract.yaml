@@ -416,6 +416,23 @@ claim_grounding:
     - '^[ \t]*===[ \t]+\S.*$'
     - '^commit [0-9a-f]{7,40}\b.*$'
     - '^Title: .*$'
+  # OMN-20492. A source with no section header that names exactly one distinct
+  # ticket id is about that ticket, so a claim about the id is checked against
+  # the whole source, not only the line that holds the id. Ids are counted
+  # wherever they appear (paths and branch names too), so any second ticket
+  # keeps the rows apart.
+  ticket_id_pattern: '(?i)(?<![a-z0-9])OMN-\d+'
+  # OMN-21367. A worker's brief names its pull request and head on one line and
+  # writes what failed on the lines below ("ci=RED", "Cause: ..."). Those lines
+  # name no other thing, so they support a failed or blocked claim about the
+  # subject of the line they follow, or about its commit on that line. A blank
+  # line or a row that names another ticket or pull request ends the list.
+  # `completed` is left out on purpose: "5047 passed" in a cause line does not
+  # make the pull request merged, and that claim is still held to its own row.
+  fact_list:
+    subject_pattern: '(?i)(?<![a-z0-9])OMN-\d+|(?:[A-Za-z][A-Za-z0-9._-]*)?#\d{1,7}(?!\w)'
+    version_pattern: '(?<!\w)(?=[0-9a-f]*\d)[0-9a-f]{7,40}(?!\w)'
+    state_groups: [failed, blocked]
   excluded_answer_spans:
     - '```.*?(?:```|\Z)'
   # OMN-20492. The first word of a conventional commit subject is an imperative
@@ -433,7 +450,10 @@ claim_grounding:
     deprioritized: [deprioriti, demot, shelv, backlog, postpon, defer, paus, sidelin, low priority, lower priority]
     cancelled: [cancel, abandon, withdr, retire, dropped, scrapp, supersed]
     delayed: [delay, displac, slip, pushed back]
-    failed: [fail, kill, crash, broke, error, abort, reject, refus]
+    # OMN-21367: a source row writes a failure as ci=RED, a Red check or state
+    # red. A trailing $ ends the word, so "state redesign" asserts nothing, and a
+    # bare "red" is not a term.
+    failed: [fail, kill, crash, broke, error, abort, reject, refus, "ci=red$", "red check$", "state red$", "state=red$"]
   unverified_markers:
     - '\(\s*unverified\s*\)'
     - '\[\s*unverified\s*\]'
@@ -749,3 +769,8 @@ required_input_content:
         - '\b(?:name|include|identify|report|state|give)\b[^\n.]*\bupstream run[- ]ID\b'
       source_value_patterns:
         - '^\s*(?:[-*]\s*)?(?:\*\*)?Upstream run[- ]ID(?:\*\*)?\s*:\s*[`"\x27]?(?P<value>\d{9,12})\b'
+
+# OMN-19260: a failed record is delivered again. The reason names what removes the double.
+failed_delivery:
+  redeliver: true
+  reason: "A second run judges the same answer again and writes nothing outside: the orchestrator takes one gate result for the run's correlation id."

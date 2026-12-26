@@ -46,13 +46,11 @@ COUNTED = (
     "nav_providers",
     "nav_models",
     "config_models",
-    "deleg_tasks_handled",
-    "dash_tasks",
-    "dash_tasks_short",
     "models_available",
     "title_models",
     "models_found",
     "summary_models",
+    "bye",
 )
 
 

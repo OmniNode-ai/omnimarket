@@ -7,12 +7,18 @@ from __future__ import annotations
 import re
 from datetime import date
 from enum import StrEnum
+from importlib.resources import files
 from typing import Literal
 from uuid import UUID
 
+import yaml
 from omnibase_core.models.ticket.model_ticket_contract import ModelTicketContract
 from omnibase_core.models.ticket.model_ticket_draft import ModelTicketDraft
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+
+_TICKET_IO_DEFAULTS = yaml.safe_load(
+    (files("omnimarket.models") / "contract.yaml").read_text(encoding="utf-8")
+)["ticket_io"]
 
 _TICKET_ID_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
 _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -37,6 +43,7 @@ class EnumTicketOperation(StrEnum):
     SEARCH = "search"
     REPLACE_CRITERION = "replace_criterion"
     REMOVE_CRITERION = "remove_criterion"
+    LIST_COMMENTS = "list_comments"
 
 
 def _is_utc_day(value: str) -> bool:
@@ -52,6 +59,11 @@ def _is_utc_day(value: str) -> bool:
 MAX_READ_BATCH = 200
 MAX_SEARCH_LIMIT = 100
 DEFAULT_SEARCH_LIMIT = 20
+
+
+def _unset(value: object) -> bool:
+    """Left off the wire when unset: a caller built before the field forbids it."""
+    return value is None
 
 
 class ModelTicketBatchEntry(BaseModel):
@@ -89,6 +101,21 @@ class ModelTicketBatchEntry(BaseModel):
     )
     project_id: str = Field(default="", description="Empty when in no project.")
     project_name: str = Field(default="", description="Empty when in no project.")
+    read_at: AwareDatetime | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="When the ticket was read from Linear; set when max_age_s was above zero.",
+    )
+    age_s: float | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="Seconds since read_at; set with read_at.",
+    )
+    retry_at: AwareDatetime | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="rate_limited: the UTC time Linear's allowance returns, when Linear named it.",
+    )
 
 
 class ModelTicketStateTransition(BaseModel):
@@ -133,6 +160,19 @@ class ModelTicketSearchEntry(BaseModel):
     ticket_url: str = ""
 
 
+class ModelTicketCommentEntry(BaseModel):
+    """One comment created after a cutoff (OMN-28386). Only its first line is carried."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    comment_id: str
+    ticket_id: str = Field(default="", description="Empty for a comment on no ticket.")
+    first_line: str = Field(
+        default="", description="The body's first line, cut at 300."
+    )
+    created_at: str
+
+
 class ModelCreateTicketRequest(BaseModel):
     """Request to create, read or comment on a Linear ticket.
 
@@ -166,13 +206,13 @@ class ModelCreateTicketRequest(BaseModel):
         description="Ticket identifiers to read in one request (read_batch).",
     )
     readback_attempts: int = Field(
-        default=5,
+        default=_TICKET_IO_DEFAULTS["readback_attempts"],
         ge=1,
         le=10,
         description="transition to a completed state: reads of the new state and history before the write is unconfirmed (OMN-28270).",
     )
     readback_delay_s: float = Field(
-        default=2.0,
+        default=_TICKET_IO_DEFAULTS["readback_delay_s"],
         ge=0,
         le=10,
         description="transition to a completed state: seconds between those reads; Linear's history lags its state.",
@@ -184,6 +224,15 @@ class ModelCreateTicketRequest(BaseModel):
         description=(
             "read_batch: seconds one ticket's read may take; past it that ticket is "
             "marked unread and the others are unaffected."
+        ),
+    )
+    max_age_s: float = Field(
+        default=0.0,
+        ge=0,
+        allow_inf_nan=False,
+        description=(
+            "read and read_batch: above zero, a kept copy no older than this answers with no "
+            "Linear request, up to the settings store's ceiling; zero reads live (OMN-27938)."
         ),
     )
     body: str = Field(default="", description="Comment body (comment).")
@@ -207,6 +256,11 @@ class ModelCreateTicketRequest(BaseModel):
         ge=1,
         le=MAX_SEARCH_LIMIT,
         description=f"Most tickets a search returns, 1 to {MAX_SEARCH_LIMIT} (search).",
+    )
+    since: AwareDatetime | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="list_comments: only comments created after this instant.",
     )
     repo: str | None = Field(default=None, description="Primary repo for scoping.")
     parent: str | None = Field(default=None, description="Parent ticket ID (OMN-XXXX).")
@@ -307,6 +361,14 @@ class ModelCreateTicketRequest(BaseModel):
             raise ValueError("state is only valid with operation=transition or search")
         if (self.query or self.assignee) and op is not EnumTicketOperation.SEARCH:
             raise ValueError("query and assignee are only valid with operation=search")
+        if op is EnumTicketOperation.LIST_COMMENTS:
+            if self.since is None:
+                raise ValueError("operation=list_comments requires since")
+            if self.ticket_id:
+                raise ValueError("list_comments takes since, not ticket_id")
+            return self
+        if self.since is not None:
+            raise ValueError("since is only valid with operation=list_comments")
         if op is EnumTicketOperation.REPAIR_PROJECT:
             if not _is_utc_day(self.day):
                 raise ValueError(
@@ -455,6 +517,16 @@ class ModelCreateTicketResult(BaseModel):
         default="",
         description="read: exception type name when the history was not read.",
     )
+    read_at: AwareDatetime | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="read: when the ticket was read from Linear; set when max_age_s was above zero.",
+    )
+    age_s: float | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="read: seconds since read_at; set with read_at.",
+    )
     comment_id: str = Field(default="", description="Created comment id (comment).")
     guard_path: str = Field(
         default="", description="The ticket-creation guard that admitted a create."
@@ -517,4 +589,14 @@ class ModelCreateTicketResult(BaseModel):
     matches: list[ModelTicketSearchEntry] = Field(
         default_factory=list,
         description="search: the tickets that matched, best match first, at most the request's limit.",
+    )
+    comments: list[ModelTicketCommentEntry] | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="list_comments: the comments created after since, in every team.",
+    )
+    comments_complete: bool | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="list_comments: False when pages were left unread.",
     )

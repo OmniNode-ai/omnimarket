@@ -11,14 +11,19 @@ from typing import Any
 import pytest
 import yaml
 
+from omnimarket.handlers.routing.byok_provider_backends import (
+    resolve_byok_provider_backend,
+)
 from omnimarket.nodes.node_provider_model_catalogue_effect.handlers import (
     handler_provider_model_catalogue as check,
 )
 
 pytestmark = pytest.mark.unit
-# The current capture (OMN-26129, 2026-11-20); the 2026-10-25 capture still lists the
+# The current capture (OMN-20555, 2026-12-24); the 2026-10-25 capture still lists the
 # withdrawn Super model, so the Super checks below read it.
-FIXTURE = Path(__file__).parents[1] / "fixtures/openrouter_models_2026_11_20.json"
+FIXTURE = (
+    Path(__file__).parents[1] / "fixtures/receipts/openrouter_models_2026_12_24.json"
+)
 FIXTURE_2026_10_25 = (
     Path(__file__).parents[1] / "fixtures/openrouter_models_2026_10_25.json"
 )
@@ -76,16 +81,16 @@ def test_a_new_rung_with_an_unlisted_model_fails(tmp_path: Path) -> None:
     }
 
 
-def test_an_unlisted_onboarding_default_fails(tmp_path: Path) -> None:
-    catalogue = yaml.safe_load(check.CATALOGUE_PATH.read_text())
-    row = next(row for row in catalogue["providers"] if row["provider"] == "openrouter")
-    row["default_models"].append("vendor/retired-default")
-    path = tmp_path / "catalogue.yaml"
-    path.write_text(yaml.safe_dump(catalogue))
-    assert (
-        "vendor/retired-default"
-        in check.find_unlisted_models(_catalogue(), catalogue_path=path).values()
-    )
+def test_an_unlisted_onboarding_default_fails() -> None:
+    """Every offered default is looked up, wherever the row's list is declared."""
+    row = resolve_byok_provider_backend("openrouter")
+    assert row is not None
+    assert row.default_models
+    for model in row.default_models:
+        payload = _catalogue()
+        payload["data"] = [entry for entry in payload["data"] if entry["id"] != model]
+        missing = check.find_unlisted_models(payload)
+        assert missing[f"{row.backend_id}:default:{model}"] == model
 
 
 @pytest.mark.parametrize(
@@ -111,10 +116,9 @@ def test_the_withdrawn_rung_is_unusable_and_not_recommended() -> None:
         assert all(
             model["backend_id"] != DEAD_BACKEND for model in tier.get("models", [])
         )
-    catalogue = yaml.safe_load(check.CATALOGUE_PATH.read_text())
-    for row in catalogue["providers"]:
-        if row["provider"] == "openrouter":
-            assert DEAD_MODEL not in row["default_models"]
+    row = resolve_byok_provider_backend("openrouter")
+    assert row is not None
+    assert DEAD_MODEL not in row.default_models
 
 
 def test_retirement_leaves_neutral_packaged_rule_orders() -> None:

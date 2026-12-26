@@ -28,8 +28,11 @@ import sys
 import time
 import uuid
 from collections.abc import Callable, Iterator
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from omnimarket.handlers.adapter_harness_session import (
     session_value,
@@ -41,6 +44,11 @@ _HOOK_FORMATS = ("post-tool-use", "stop", "pre-tool-use")
 # Commands a session hook runs: a lost connection is said on stderr and never fails the hook.
 _HOOK_COMMANDS = ("inbox register", "inbox observe", "inbox release")
 _REWAKE_EXIT = 2
+_SELECT_TIMEOUT_SECONDS: float = yaml.safe_load(
+    (files("omnimarket.nodes.node_concord_bridge_effect") / "contract.yaml").read_text(
+        encoding="utf-8"
+    )
+)["client_loop"]["select_timeout_seconds"]
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -469,7 +477,7 @@ class McpBridge:
         self.selector.register(sys.stdin.fileno(), selectors.EVENT_READ, "client")
         try:
             while True:
-                for key, _ in self.selector.select(timeout=0.1):
+                for key, _ in self.selector.select(timeout=_SELECT_TIMEOUT_SECONDS):
                     side = str(key.data)
                     if side == "server" and (
                         self.server is None or key.fileobj is not self.server.stdout

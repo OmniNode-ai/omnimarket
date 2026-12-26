@@ -10,7 +10,7 @@ description: >-
   (OMN-19432). Given a prompt and the declared facts_first_prompt policy of the
   task-class contract, returns the prompt with the facts a script can compute
   from it stated first: its constraints as a numbered list copied from the
-  task, exact counts and numeric limits, every identifier it contains, numbered
+  task, exact counts and numeric limits, recognized identifiers in order, numbered
   code and diff lines, and a mark where the input is cut. The task follows
   unchanged and nothing the task did not state is added. A prompt with nothing
   to state is returned byte-identical. The handler reads no files and mutates
@@ -48,6 +48,8 @@ outputs:
   facts_stated: {type: bool}
 terminal_event: onex.evt.omnimarket.facts-first-prompt-completed.v1
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/delegation/acceptance_directives.py
   command_topic: onex.cmd.omnimarket.facts-first-prompt-requested.v1
 event_bus:
   subscribe_topics:

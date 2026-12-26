@@ -7,7 +7,10 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
+from importlib.resources import files
 from typing import Literal
+
+import yaml
 
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
@@ -18,7 +21,9 @@ from omnimarket.models.schedule_trigger.model_schedule_trigger import (
     ModelScheduleRunEvent,
 )
 
-REFUSED_DECLARATION_RETRY_SECONDS = 60.0
+REFUSED_DECLARATION_RETRY_SECONDS: float = yaml.safe_load(
+    (files("omnimarket.handlers") / "contract.yaml").read_text(encoding="utf-8")
+)["schedule_gate"]["refused_declaration_retry_seconds"]
 """How long a refused declaration stands before the gate reads the settings again.
 
 A scheduled node is asked for its declaration on every runtime tick. A read builds a settings store, an event loop

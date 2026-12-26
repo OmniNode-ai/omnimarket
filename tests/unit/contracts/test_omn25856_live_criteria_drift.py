@@ -1,13 +1,11 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 
-"""OMN-25856: the contract reads current against the live ticket's AC1 to AC6.
+"""OMN-25856: the contract reads current against the live ticket's criteria.
 
 The fixture is the ticket's acceptance-criteria block as it stood when the
 bindings were re-read. The criteria comparison is dod_verify's own
-``compare_criteria`` over the committed contract. ``added:AC5`` is the one label
-this contract does not bind (its criterion is delivered elsewhere); it is not
-widened here.
+``compare_criteria`` over the committed contract.
 """
 
 from __future__ import annotations
@@ -58,8 +56,20 @@ def test_control_an_unretired_dropped_binding_is_reported() -> None:
         if req["id"] == "req-omn25856-customer-key-defects":
             req["acceptance"].append(
                 {
-                    "id": "AC7",
-                    "statement": "AC7: revoke publishes before it deletes -- falsifier: x",
+                    "id": "AC8",
+                    "statement": "AC8: a key has no default host -- falsifier: x",
                 }
             )
-    assert "deleted:AC7" in _drift(contract)
+    assert "deleted:AC8" in _drift(contract)
+
+
+def test_recorded_copy_carries_ac15_and_ac16() -> None:
+    lines = _BODY.splitlines()
+    assert any(line.startswith("- [ ] AC15:") for line in lines)
+    assert any(line.startswith("- [ ] AC16:") for line in lines)
+
+
+def test_a_binding_of_ac16_reads_no_deleted_label() -> None:
+    contract = _contract()
+    contract["dod_evidence"].append({"id": "dod-planted-ac16", "binds_ac": ["AC16"]})
+    assert [d for d in _drift(contract) if d.startswith("deleted:")] == []

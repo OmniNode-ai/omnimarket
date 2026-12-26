@@ -31,6 +31,7 @@ from omnimarket.handlers.adapter_work_ledger_rows_reader import (
 )
 from omnimarket.handlers.rules_lab_fill_closer import (
     built_reports_from_ledger,
+    ended_lanes_from_ledger,
     terminal_rows_from_ledger,
 )
 from omnimarket.models.lab_fill.model_lab_fill_closer import (
@@ -87,6 +88,11 @@ LEDGER_BUS_LANE_ENV = "ONEX_LAB_FILL_LEDGER_BUS_LANE"
 #: and the node's 30 day window (the reader's longest). The reader overlay must list it, or each read is unread.
 LAB_FILL_PORTS_READER = "lab-fill-ports"
 LAB_FILL_PORTS_WINDOW_HOURS = 720
+#: The windows a ticket's newest TERMINAL is looked for in, narrowest first; the last is the node's own window. A ticket
+#: with thousands of ended lanes answers from the first, and no read asks for more rows than the answer needs (OMN-19998).
+TERMINAL_WINDOWS_HOURS = (24, 168, LAB_FILL_PORTS_WINDOW_HOURS)
+#: The text every already-built outcome holds (rules_lab_fill_closer.BUILT_OUTCOMES).
+BUILT_TERM = "already-built"
 WORKSPACE_ROOT_ENV = "OMNIBASE_PATH"
 APPROVED_KINDS = ("process-fix", "partial-node", "wiring")
 _REQUIRED = (
@@ -94,6 +100,7 @@ _REQUIRED = (
     "merge-drain/scripts/landing_placement.py",
 )
 _VERSION = re.compile(r"\d+")
+_INSTALLED = re.compile(r"\d+(?:\.\d+)*")
 
 
 def _version_key(path: Path) -> tuple[int, ...]:
@@ -108,8 +115,16 @@ def resolve_skills_dir(env: Mapping[str, str] | None = None) -> Path:
         found = [Path(os.path.expandvars(declared))]
     else:
         base = Path(env.get("HOME", str(Path.home())))
+        # An install keeps the copy it replaced beside the version (``0.4.584.rollback-<stamp>``), whose stamp would sort
+        # above the version itself: only a directory named by a plain version is an installed copy.
         found = sorted(
-            base.glob(".claude/plugins/cache/omninode-internal/omni/*/skills"),
+            (
+                skills
+                for skills in base.glob(
+                    ".claude/plugins/cache/omninode-internal/omni/*/skills"
+                )
+                if _INSTALLED.fullmatch(skills.parent.name)
+            ),
             key=_version_key,
             reverse=True,
         )
@@ -410,7 +425,8 @@ class LocalLiveChecks:
         if kind in APPROVED_KINDS and facts.state_type in ("completed", "canceled"):
             return "done", f"state {facts.state_type}"
         try:
-            fenced = self._fences(ledger_path)
+            # Only a pull request row has a fence of its own to leave out; a ticket row asks for them all.
+            fenced = self._fences(ledger_path, pr) if pr else self._fences(ledger_path)
         except LabFillPortError as exc:
             return "fences-unreadable", str(exc)[:200]
         if ticket in fenced:
@@ -420,7 +436,12 @@ class LocalLiveChecks:
         return "", ""
 
     @staticmethod
-    def _fences(ledger_path: str) -> set[str]:
+    def _fences(ledger_path: str, own_pr: str = "") -> set[str]:
+        """The fenced tickets: every live CLAIM's, and every open pull request's but ``own_pr``.
+
+        A red pull request is a row because it is open, so its own fence would refuse every such row (OMN-19998). A live
+        CLAIM on its ticket, and any other open pull request naming that ticket, still fence it.
+        """
         try:
             out = subprocess.run(
                 [
@@ -435,7 +456,14 @@ class LocalLiveChecks:
                 timeout=60,
                 check=True,
             )
-            return set(json.loads(out.stdout)["fenced_tickets"])
+            report = json.loads(out.stdout)
+            if not own_pr:
+                return set(report["fenced_tickets"])
+            return {t for claim in report["open_claims"] for t in claim["tickets"]} | {
+                fence["ticket"]
+                for fence in report["open_pr_fences"]
+                if f"{fence['repo']}#{fence['number']}" != own_pr
+            }
         except (
             OSError,
             subprocess.SubprocessError,
@@ -505,26 +533,36 @@ class LocalMergedWork:
             raise history_error
         return ()
 
-    def built_reports(self, ticket: str) -> Sequence[ModelLabFillBuiltReport]:
+    def _terminals(
+        self, ticket: str, window_hours: int, term: str = ""
+    ) -> tuple[str, ...]:
         try:
-            rows = self._rows.rows(
+            return self._rows.rows(
                 reader=LAB_FILL_PORTS_READER,
-                window_hours=LAB_FILL_PORTS_WINDOW_HOURS,
+                window_hours=window_hours,
                 kinds=("TERMINAL",),
+                ticket=ticket,
+                term=term,
             )
         except LedgerReadError as exc:
             raise LabFillPortError(f"ledger unreadable: {exc}") from exc
+
+    def built_reports(self, ticket: str) -> Sequence[ModelLabFillBuiltReport]:
+        rows = self._terminals(ticket, LAB_FILL_PORTS_WINDOW_HOURS, BUILT_TERM)
         return built_reports_from_ledger([line for line in rows if ticket in line])
 
     def terminal_rows(self, ticket: str) -> Sequence[ModelLabFillTerminalRow]:
-        try:
-            rows = self._rows.rows(
-                reader=LAB_FILL_PORTS_READER,
-                window_hours=LAB_FILL_PORTS_WINDOW_HOURS,
-                kinds=("TERMINAL",),
-            )
-        except LedgerReadError as exc:
-            raise LabFillPortError(f"ledger unreadable: {exc}") from exc
+        """The ticket's TERMINAL rows of the narrowest window that holds one, so its newest is always among them."""
+        for window_hours in TERMINAL_WINDOWS_HOURS:
+            found = self._terminal_rows_in(ticket, window_hours)
+            if found:
+                return found
+        return ()
+
+    def _terminal_rows_in(
+        self, ticket: str, window_hours: int
+    ) -> tuple[ModelLabFillTerminalRow, ...]:
+        rows = self._terminals(ticket, window_hours)
         return tuple(
             row
             for row in terminal_rows_from_ledger(
@@ -532,6 +570,19 @@ class LocalMergedWork:
             )
             if row.ticket == ticket
         )
+
+    def ended_lanes(self, ticket: str) -> Sequence[str]:
+        """Every lane whose newest CLAIM or TERMINAL for the ticket in the node's window is a TERMINAL."""
+        try:
+            rows = self._rows.rows(
+                reader=LAB_FILL_PORTS_READER,
+                window_hours=LAB_FILL_PORTS_WINDOW_HOURS,
+                kinds=("CLAIM", "TERMINAL"),
+                ticket=ticket,
+            )
+        except LedgerReadError as exc:
+            raise LabFillPortError(f"ledger unreadable: {exc}") from exc
+        return list(ended_lanes_from_ledger(rows, ticket))
 
     def repo_hook_ids(self, repo: str) -> Sequence[str]:
         if self._history is None:
@@ -894,7 +945,7 @@ class LocalOwnerReader:
         return {t: sorted(names) for t, names in merged.items()}
 
     def ended_lanes(self, ticket: str) -> Sequence[str]:
-        return sorted({t.lane for t in LocalMergedWork().terminal_rows(ticket)})
+        return LocalMergedWork().ended_lanes(ticket)
 
     def ticket_state(self, ticket: str) -> str:
         return NodeTicketFactsReader().read(ticket).state_type

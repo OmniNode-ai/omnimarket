@@ -124,7 +124,9 @@ def test_dashboard_overlay_that_cannot_be_read_is_plain(
 
 def _handler(home: Path) -> HandlerOnexUpdate:
     env = home / "tools" / "omninode-onex"
-    env.mkdir(parents=True)
+    told = env / "lib/python3.12/site-packages/omninode_onex-0.0.3.dist-info"
+    told.mkdir(parents=True)
+    (told / "METADATA").write_text("Name: omninode-onex\nVersion: 0.0.3\n")
     return HandlerOnexUpdate(tool_env=env, home=home)
 
 
@@ -145,23 +147,13 @@ def _refusal(action: Any) -> str:
     return str(raised.value.message)
 
 
-def _apply_with_uv_failing(
-    home: Path, monkeypatch: pytest.MonkeyPatch, still_installed: str | None
-) -> str:
+def _apply_with_uv_failing(home: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     handler = _handler(home)
     # A uv that cannot start, so no real uv runs here (the handler starts uv with Popen).
     missing_uv = str(home / "no-such-uv")
     monkeypatch.setattr(handler, "_uv", lambda: missing_uv)
     monkeypatch.setattr(handler, "_added_requirements", lambda: [])
     monkeypatch.setattr(handler, "_dashboard_running", lambda: False)
-    monkeypatch.setattr(handler, "_uv_dirs", lambda: {})
-    monkeypatch.setattr(
-        handler,
-        "_installed_versions",
-        lambda: (
-            {handler_onex_update.PACKAGE: still_installed} if still_installed else {}
-        ),
-    )
     monkeypatch.setattr(
         handler_onex_update.subprocess,
         "run",
@@ -174,18 +166,9 @@ def _apply_with_uv_failing(
 def test_a_failed_install_that_leaves_onex_in_place_says_so_and_the_fix(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    said = _apply_with_uv_failing(home, monkeypatch, "0.0.3")
+    said = _apply_with_uv_failing(home, monkeypatch)
     assert said == cli_failure.say(
         "update_install_failed_kept", target="0.0.4", now="0.0.3"
-    )
-
-
-def test_a_failed_install_that_leaves_no_onex_names_the_installer(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    said = _apply_with_uv_failing(home, monkeypatch, None)
-    assert said == cli_failure.say(
-        "update_install_failed_gone", target="0.0.4", line=INSTALL_LINE
     )
 
 
@@ -199,7 +182,9 @@ def test_an_added_package_from_a_local_source_is_a_word(
         lambda: [{"name": "mypkg", "directory": "/somewhere"}],
     )
     said = _refusal(handler._added_requirements)
-    assert said == cli_failure.say("update_added_package_unsupported", package="mypkg")
+    assert said == cli_failure.say(
+        "update_added_package_unsupported", package="mypkg", now="0.0.3"
+    )
 
 
 def test_a_socks_proxy_refusal_is_a_word(
@@ -210,7 +195,7 @@ def test_a_socks_proxy_refusal_is_a_word(
 
     monkeypatch.setattr(handler_onex_update.httpx, "get", _import_error)
     said = _refusal(lambda: _handler(home)._get("https://index.invalid/x"))
-    assert said == cli_failure.say("update_socks_proxy", line=INSTALL_LINE)
+    assert said == cli_failure.say("update_socks_proxy", now="0.0.3", line=INSTALL_LINE)
 
 
 @pytest.mark.parametrize("found", [None, "/usr/bin/uv"], ids=["missing", "too-old"])
@@ -224,7 +209,10 @@ def test_a_missing_or_old_uv_is_a_word(
     said = _refusal(handler._uv)
     name = "update_uv_too_old" if found else "update_uv_missing"
     assert said == cli_failure.say(
-        name, minimum=handler_onex_update.UV_MIN_VERSION, line=INSTALL_LINE
+        name,
+        minimum=handler_onex_update.UV_MIN_VERSION,
+        now="0.0.3",
+        line=INSTALL_LINE,
     )
 
 
@@ -263,13 +251,48 @@ def test_every_update_refusal_takes_its_sentence_from_the_words() -> None:
     assert not composed, f"sentences composed in Python at lines {composed}"
 
 
+def test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works() -> (
+    None
+):
+    """Each sentence an update can refuse with is found in its code. The one exception is
+    an onex that is really not complete any more."""
+    source = Path(handler_onex_update.__file__).read_text(encoding="utf-8")
+    words = {name: str(said) for name, said in tui_design().words.items()}
+    refusals = {"update_not_ours"}
+    for call in ast.walk(ast.parse(source)):
+        if not isinstance(call, ast.Call) or not call.args:
+            continue
+        called = getattr(call.func, "id", getattr(call.func, "attr", ""))
+        if called not in ("OnexUpdateRefusedError", "_unread"):
+            continue
+        for argument in call.args:
+            for part in ast.walk(argument):
+                name = part.value if isinstance(part, ast.Constant) else ""
+                if not str(name).startswith("update_"):
+                    continue
+                if str(name).endswith("_"):  # one word for each reason
+                    refusals |= {word for word in words if word.startswith(str(name))}
+                else:
+                    refusals.add(str(name))
+    assert len(refusals) > 25, sorted(refusals)
+    works = re.compile(
+        r"onex \{now\} (still works|stays|is still installed)|and it still works"
+        r"|This onex still works"
+    )
+    silent = {name for name in refusals if not works.search(words[name])}
+    assert silent == {"update_not_complete"}
+
+
 def test_every_new_update_and_local_sentence_ends_with_the_fix() -> None:
     words = tui_design().words
     for name in (
         "local_store_unreadable",
         "dashboard_overlay_unreadable",
         "update_install_failed_kept",
-        "update_install_failed_gone",
+        "update_new_cannot_start",
+        "update_launcher_taken",
+        "update_cannot_write",
+        "update_another_runs",
         "update_added_package_unsupported",
         "update_socks_proxy",
         "update_uv_too_old",

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+from importlib.resources import files
 from pathlib import Path
 
 import yaml
@@ -19,7 +20,11 @@ from omnimarket.nodes.node_ci_job_record_collect_effect.models import (
 )
 
 #: The limit GitHub applies to a job that declares none.
-_UNDECLARED_MINUTES = 360
+_UNDECLARED_MINUTES: int = yaml.safe_load(
+    (
+        files("omnimarket.nodes.node_ci_job_record_collect_effect") / "contract.yaml"
+    ).read_text(encoding="utf-8")
+)["settings"]["defaults"]["undeclared_job_limit_minutes"]
 _NAME = re.compile(r"^[A-Za-z0-9._-]+$")
 _UNKNOWN = ModelDeclaredLimit(minutes=None, source="unknown")
 

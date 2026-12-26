@@ -52,6 +52,8 @@ class _StubRows:
         window_hours: int,
         kinds: Sequence[str] = (),
         lanes: Sequence[str] = (),
+        ticket: str = "",
+        term: str = "",
     ) -> tuple[str, ...]:
         self.asks.append(
             {

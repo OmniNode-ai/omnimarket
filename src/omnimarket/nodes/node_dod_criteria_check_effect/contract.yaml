@@ -48,6 +48,9 @@ operations:
 # runs it before each merge or enqueue and refuses the merge on merge_blocked.
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.dod-criteria-check-requested.v1
+  on_demand:
+    command: uv run onex node node_dod_criteria_check_effect --input <request.json>
+    owner: OmniNode Platform Team
   terminal_events:
     success: onex.evt.omnimarket.dod-criteria-check-completed.v1
 

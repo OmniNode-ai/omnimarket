@@ -209,6 +209,70 @@ def test_repo_rows_are_the_pause_rows_and_the_rows_naming_the_repo_once_each() -
     assert ("rows-matching", (), "omnimarket") in reader.calls
 
 
+def test_repo_rows_keep_a_hold_older_than_the_window_while_it_is_in_force() -> None:
+    """A hold placed before the window still pauses; a released or expired one from then stays out."""
+    scoped = "2026-12-16T12:40:00Z-lane-a"
+    held = _row(-3000, "HOLD", "id=old1 | pr=omnimarket#7 | still held")
+    review = _row(-2990, "REVIEW_HOLD", "id=old2 | pr=omnimarket#8 | still held")
+    freed = _row(-2980, "HOLD", "id=old3 | pr=omnimarket#9 | released since")
+    freeing = _row(-2970, "RELEASE", "re=old3 | released")
+    two = _row(-2960, "HOLD", f"id={scoped} | pr=omnimarket#10,omnimarket#11 | two")
+    one_freed = _row(-2950, "RELEASE", f"re={scoped} | pr=omnimarket#10 | one freed")
+    lapsed = _row(
+        -2940,
+        "HOLD",
+        "id=old5 | surface=a-lab-lane | until=2026-12-18T00:00:00Z | a lease",
+    )
+    no_id = _row(-2930, "HOLD", "no id, long ago")
+    released_now = _row(-2920, "HOLD", "id=old6 | repo=omnimarket_x | freed inside")
+    release_now = _row(20, "RELEASE", "re=old6 | released inside the window")
+    # The holds verb counts an open-ended hold past its 14 day bound as not in force; an end stamp or a
+    # partial release keeps one standing.
+    stale = _row(
+        -30000, "HOLD", "id=old7 | repo=omnimarket_x | open ended and three weeks old"
+    )
+    dated = _row(
+        -29990,
+        "HOLD",
+        "id=old8 | pr=omnimarket#12 | until=2027-06-01T00:00:00Z | old with an end stamp",
+    )
+    partly = "2026-11-28T00:00:00Z-lane-b"
+    long_two = _row(
+        -29980, "HOLD", f"id={partly} | pr=omnimarket#13,omnimarket#14 | two"
+    )
+    long_freed = _row(-29970, "RELEASE", f"re={partly} | pr=omnimarket#13 | one freed")
+    old = (
+        stale,
+        dated,
+        long_two,
+        long_freed,
+        held,
+        review,
+        freed,
+        freeing,
+        two,
+        one_freed,
+        lapsed,
+        no_id,
+        released_now,
+    )
+    lines = _ask(
+        StoreReader((*old, *ROWS, release_now)),
+        query=EnumWorkLedgerQueryKind.REPO_ROWS,
+        repo="omnimarket_none",
+        page_size=1000,
+        lines_only=True,
+    )
+    window = [
+        r.text
+        for r in (*ROWS, release_now)
+        if r.row_type in ("HOLD", "REVIEW_HOLD", "RELEASE") and r.row_ts >= SINCE
+    ]
+    kept = (dated, long_two, long_freed, held, review, two, one_freed)
+    assert lines[: len(kept)] == [r.text for r in kept]
+    assert sorted(lines[len(kept) :]) == sorted(window)
+
+
 def test_repo_rows_needs_a_repo() -> None:
     with pytest.raises(ValueError, match="a repo-rows read names its repo"):
         ModelWorkLedgerQueryRequest.model_validate(

@@ -101,7 +101,9 @@ class _FileDocuments:
     def read(self, name: str) -> dict[str, Any] | None:
         path = self._paths.get(name)
         return (
-            None if not path else _mapping(load_yaml_text(Path(path).read_text()), name)
+            None
+            if not path
+            else _mapping(load_yaml_text(Path(path).read_text(encoding="utf-8")), name)
         )
 
 
@@ -116,7 +118,7 @@ class _RootDocuments:
         for root in os.environ.get(OVERLAY_ROOTS_ENV, "").split(os.pathsep):
             path = Path(root) / name / "overlay.yaml" if root else None
             if path is not None and path.is_file():
-                return _mapping(load_yaml_text(path.read_text()), name)
+                return _mapping(load_yaml_text(path.read_text(encoding="utf-8")), name)
         return None
 
 
@@ -161,7 +163,7 @@ _installed: list[ModelOverlayBindings] = []
 def declared_handler_dependencies(package: str) -> tuple[str, ...]:
     """The ``handler_dependencies`` the contract packaged with ``package`` declares."""
     contract = load_yaml_text(
-        resources.files(package).joinpath("contract.yaml").read_text()
+        resources.files(package).joinpath("contract.yaml").read_text(encoding="utf-8")
     )
     return tuple(contract.get("handler_dependencies", ()))
 
@@ -169,7 +171,7 @@ def declared_handler_dependencies(package: str) -> tuple[str, ...]:
 def packaged_contract_value(package: str, *keys: str) -> Any:
     """A value the contract packaged with ``package`` declares, found by its key path."""
     value: Any = load_yaml_text(
-        resources.files(package).joinpath("contract.yaml").read_text()
+        resources.files(package).joinpath("contract.yaml").read_text(encoding="utf-8")
     )
     for key in keys:
         value = value[key]
@@ -196,7 +198,9 @@ def installed_overlay() -> ModelOverlayBindings | None:
 
 def load_overlay_bindings(path: Path) -> ModelOverlayBindings:
     """Read a lane overlay file: the YAML form of ``ModelOverlayBindings``."""
-    return ModelOverlayBindings.model_validate(load_yaml_text(path.read_text()))
+    return ModelOverlayBindings.model_validate(
+        load_yaml_text(path.read_text(encoding="utf-8"))
+    )
 
 
 def bind_overlay_file(path: str) -> Path:

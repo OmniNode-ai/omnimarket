@@ -21,17 +21,27 @@ from __future__ import annotations
 
 import functools
 import os
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 
+from omnimarket.models.command_topic_reader_check import (
+    ModelCommandTopicFacts,
+    ModelCommandTopicReaderCheckRequest,
+)
+from omnimarket.nodes.node_command_topic_reader_check_compute.handlers.handler_command_topic_reader_check import (
+    HandlerCommandTopicReaderCheck,
+)
 from omnimarket.validators.contract_topic_graph import (
     CHECKOUT_PACKAGES,
     CHECKOUT_ROOT_ENV,
     FENCED_KEYS,
     GRAPH_PACKAGES,
     SCOPE_FENCE,
+    ModelContractNode,
     ModelGraphFinding,
     ModelTopicGraph,
     _evaluate_fence,
@@ -1251,3 +1261,466 @@ class TestExternallyProducedTopicsMustNameAProducer:
         )
         with pytest.raises(RuntimeError, match="Declared, never assumed"):
             parse_contract(path, "omnimarket")
+
+
+# --- a command topic nobody reads (OMN-28278) -----------------------------------------
+#
+# ``find_defects`` believes ``externally_consumed_topics``. The check below does not:
+# a command topic has a reader only when a contract subscribes to it or names it as its
+# ``runtime_dispatch.command_topic``. The topics that have none today are listed in
+# ``command_topics_without_reader.yaml``, and that list can only shrink.
+
+_PLANTED_CMD_TOPIC = "onex.cmd.omnimarket.planted-request.v1"  # onex-topic-allow: planted, never published
+_PLANTED_EVT_TOPIC = "onex.evt.omnimarket.planted-request.v1"  # onex-topic-allow: planted, never published
+
+
+def _declared_replies(data: dict[str, object]) -> set[str]:
+    """The topics a contract declares as a reply; never judged by the name."""
+    found: list[object] = [data.get("terminal_event")]
+    dispatch = data.get("runtime_dispatch")
+    if isinstance(dispatch, dict):
+        terminals = dispatch.get("terminal_events")
+        if isinstance(terminals, dict):
+            found += [terminals.get("success"), terminals.get("failure")]
+    bus = data.get("event_bus")
+    if isinstance(bus, dict):
+        request_response = bus.get("request_response")
+        if isinstance(request_response, dict):
+            for instance in request_response.get("instances") or []:
+                replies = instance.get("reply_topics") or {}
+                found += [replies.get("completed"), replies.get("failed")]
+    clients = data.get("client_bindings")
+    if isinstance(clients, dict):
+        for client in clients.values():
+            if isinstance(client, dict):
+                for binding in client.get("bindings") or []:
+                    found += binding.get("awaited_events") or []
+    return {t for t in found if isinstance(t, str) and t.startswith("onex.")}
+
+
+def _facts(nodes: Sequence[ModelContractNode]) -> tuple[ModelCommandTopicFacts, ...]:
+    """The graph reduced to who sends, marks, reads and declares a reply."""
+    sent: dict[str, set[str]] = {}
+    marked: dict[str, set[str]] = {}
+    read: dict[str, set[str]] = {}
+    replies: dict[str, set[str]] = {}
+    for node in nodes:
+        label = f"{node.package}:{node.name}"
+        for topic in node.publish_topics:
+            sent.setdefault(topic, set()).add(label)
+        for topic in node.externally_consumed:
+            marked.setdefault(topic, set()).add(label)
+        # parse_contract already folds runtime_dispatch.command_topic in here.
+        for topic in node.subscribe_topics:
+            read.setdefault(topic, set()).add(label)
+        contract = yaml.safe_load(Path(node.path).read_text(errors="replace"))
+        for topic in _declared_replies(contract):
+            replies.setdefault(topic, set()).add(label)
+    return tuple(
+        ModelCommandTopicFacts(
+            topic=topic,
+            sent_by=tuple(sorted(sent.get(topic, ()))),
+            marked_read_elsewhere_by=tuple(sorted(marked.get(topic, ()))),
+            read_by=tuple(sorted(read.get(topic, ()))),
+            reply_declared_by=tuple(sorted(replies.get(topic, ()))),
+        )
+        for topic in sorted(set(sent) | set(marked) | set(read))
+    )
+
+
+def _unread(
+    nodes: Sequence[ModelContractNode],
+) -> tuple[dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
+    """Unread command topics: their senders, and who declares each as a reply."""
+    result = HandlerCommandTopicReaderCheck().handle(
+        ModelCommandTopicReaderCheckRequest(topics=_facts(nodes))
+    )
+    return (
+        {finding.topic: finding.senders for finding in result.findings},
+        {f.topic: f.reply_declared_by for f in result.findings if f.reply_declared_by},
+    )
+
+
+def test_command_topic_without_reader_marked_externally_consumed_is_refused(
+    tmp_path: Path,
+) -> None:
+    """A sent ``onex.cmd.`` topic with no reader is refused.
+
+    Marking the topic as ``externally_consumed_topics`` does not clear
+    it: the finding names the sender so the missing reader is visible.
+    """
+    _write(
+        tmp_path,
+        "omnimarket",
+        "node_planted_sender",
+        {
+            "name": "node_planted_sender",
+            "event_bus": {"publish_topics": [_PLANTED_CMD_TOPIC]},
+            "externally_consumed_topics": [_PLANTED_CMD_TOPIC],
+        },
+    )
+
+    facts = _facts(_graph(tmp_path).nodes)
+    assert facts[0].topic == _PLANTED_CMD_TOPIC
+    assert facts[0].sent_by == ("omnimarket:node_planted_sender",)
+    assert facts[0].marked_read_elsewhere_by == ("omnimarket:node_planted_sender",)
+    assert facts[0].read_by == ()
+
+    result = HandlerCommandTopicReaderCheck().handle(
+        ModelCommandTopicReaderCheckRequest(topics=facts)
+    )
+
+    assert len(result.findings) == 1
+    assert result.findings[0].topic == _PLANTED_CMD_TOPIC
+    assert result.findings[0].senders == ("omnimarket:node_planted_sender",)
+
+
+def test_command_topic_without_reader_with_subscriber_passes(
+    tmp_path: Path,
+) -> None:
+    """The same sent and marked ``onex.cmd.`` topic passes with a reader."""
+    _write(
+        tmp_path,
+        "omnimarket",
+        "node_planted_sender",
+        {
+            "name": "node_planted_sender",
+            "event_bus": {"publish_topics": [_PLANTED_CMD_TOPIC]},
+            "externally_consumed_topics": [_PLANTED_CMD_TOPIC],
+        },
+    )
+    _write(
+        tmp_path,
+        "omnimarket",
+        "node_planted_reader",
+        {
+            "name": "node_planted_reader",
+            "event_bus": {"subscribe_topics": [_PLANTED_CMD_TOPIC]},
+        },
+    )
+
+    facts = _facts(_graph(tmp_path).nodes)
+    assert facts[0].read_by == ("omnimarket:node_planted_reader",)
+
+    result = HandlerCommandTopicReaderCheck().handle(
+        ModelCommandTopicReaderCheckRequest(topics=facts)
+    )
+
+    assert result.findings == ()
+
+
+def test_command_topic_without_reader_with_runtime_dispatch_reader_passes(
+    tmp_path: Path,
+) -> None:
+    """A reader only via ``runtime_dispatch.command_topic`` still counts."""
+    _write(
+        tmp_path,
+        "omnimarket",
+        "node_planted_sender",
+        {
+            "name": "node_planted_sender",
+            "event_bus": {"publish_topics": [_PLANTED_CMD_TOPIC]},
+            "externally_consumed_topics": [_PLANTED_CMD_TOPIC],
+        },
+    )
+    _write(
+        tmp_path,
+        "omnimarket",
+        "node_planted_dispatch_reader",
+        {
+            "name": "node_planted_dispatch_reader",
+            "runtime_dispatch": {"command_topic": _PLANTED_CMD_TOPIC},
+        },
+    )
+
+    facts = _facts(_graph(tmp_path).nodes)
+    assert facts[0].read_by == ("omnimarket:node_planted_dispatch_reader",)
+
+    result = HandlerCommandTopicReaderCheck().handle(
+        ModelCommandTopicReaderCheckRequest(topics=facts)
+    )
+
+    assert result.findings == ()
+
+
+def test_command_topic_without_reader_evt_topic_marked_externally_consumed_passes(
+    tmp_path: Path,
+) -> None:
+    """An ``onex.evt.`` topic never produces a reader finding.
+
+    Even when sent, marked externally consumed, and read by nobody, the
+    check only applies to ``onex.cmd.`` topics.
+    """
+    _write(
+        tmp_path,
+        "omnimarket",
+        "node_planted_evt_sender",
+        {
+            "name": "node_planted_evt_sender",
+            "event_bus": {"publish_topics": [_PLANTED_EVT_TOPIC]},
+            "externally_consumed_topics": [_PLANTED_EVT_TOPIC],
+        },
+    )
+
+    facts = _facts(_graph(tmp_path).nodes)
+    assert facts[0].topic == _PLANTED_EVT_TOPIC
+    assert facts[0].sent_by == ("omnimarket:node_planted_evt_sender",)
+    assert facts[0].read_by == ()
+
+    result = HandlerCommandTopicReaderCheck().handle(
+        ModelCommandTopicReaderCheckRequest(topics=facts)
+    )
+
+    assert result.findings == ()
+
+
+# --- the list of command topics with no reader -----------------------------------------
+
+_UNREAD_LIST = Path(__file__).with_name("command_topics_without_reader.yaml")
+_UNREAD_REASONS = frozenset(
+    {
+        "read by a program that has no contract",
+        "sender does not run",
+        "lost",
+        "unknown",
+    }
+)
+# The most the list may hold. Remove a pair with its entry; never add one.
+_MAY_BE_UNREAD: frozenset[tuple[str, str]] = frozenset(
+    (topic, sender)
+    for topic, sender in yaml.safe_load(
+        _UNREAD_LIST.with_name("command_topics_without_reader_ceiling.yaml").read_text(
+            encoding="utf-8"
+        )
+    )["may_be_unread"]
+)
+
+
+def _unread_entries() -> list[dict[str, Any]]:
+    loaded = yaml.safe_load(_UNREAD_LIST.read_text(encoding="utf-8"))
+    entries: list[dict[str, Any]] = loaded["command_topics_without_reader"]
+    return entries
+
+
+def _entry_problems(listed: list[dict[str, Any]]) -> list[str]:
+    """Why the list itself is not acceptable, whatever the graph says."""
+    problems: list[str] = []
+    topics = [entry["topic"] for entry in listed]
+    problems += [
+        f"{t}: listed twice" for t in sorted(set(topics)) if topics.count(t) > 1
+    ]
+    for entry in listed:
+        topic = entry["topic"]
+        if not entry.get("senders"):
+            problems.append(f"{topic}: an entry names its senders")
+        if not entry.get("owner") or not entry.get("reading"):
+            problems.append(f"{topic}: an entry names an owner and a reading")
+        if entry.get("reason") not in _UNREAD_REASONS:
+            problems.append(f"{topic}: unknown reason {entry.get('reason')!r}")
+        if entry.get("reply_declared_by") and entry.get("reason") == "lost":
+            problems.append(f"{topic}: a declared reply is not a lost request")
+        problems += [
+            f"{topic}: {sender} is new, and the list can only shrink"
+            for sender in entry.get("senders", [])
+            if (topic, sender) not in _MAY_BE_UNREAD
+        ]
+    return problems
+
+
+def _list_problems(
+    unread: dict[str, tuple[str, ...]],
+    listed: list[dict[str, Any]],
+    replies: dict[str, tuple[str, ...]] | None = None,
+) -> list[str]:
+    """Where the whole graph and the list disagree."""
+    by_topic = {entry["topic"]: tuple(sorted(entry["senders"])) for entry in listed}
+    problems = [
+        f"{t}: no contract reads it, sent by {list(unread[t])}"
+        for t in sorted(set(unread) - set(by_topic))
+    ]
+    problems += [
+        f"{t}: listed, and it now has a reader or is no longer sent; remove it"
+        for t in sorted(set(by_topic) - set(unread))
+    ]
+    problems += [
+        f"{t}: listed senders {list(by_topic[t])}, found {list(unread[t])}"
+        for t in sorted(set(by_topic) & set(unread))
+        if by_topic[t] != unread[t]
+    ]
+    declared = replies or {}
+    problems += [
+        f"{entry['topic']}: reply_declared_by must be {list(declared.get(entry['topic'], ()))}"
+        for entry in listed
+        if entry["topic"] in unread
+        and tuple(sorted(entry.get("reply_declared_by", ())))
+        != declared.get(entry["topic"], ())
+    ]
+    return problems
+
+
+def _repo_nodes() -> list[ModelContractNode]:
+    """This repository's contracts, read from the tree with no package discovery."""
+    root = Path(__file__).parents[2] / "src/omnimarket"
+    nodes = (
+        parse_contract(path, "omnimarket")
+        for path in sorted(root.rglob("contract.yaml"))
+    )
+    return [node for node in nodes if node is not None]
+
+
+def test_command_topic_without_reader_list_matches_the_graph() -> None:
+    """With every package present the findings and the list are equal.
+
+    A job that lacks the checkout packages cannot see all the readers or senders,
+    so it judges only what those cannot change: a listed topic that a contract of
+    this repository now reads, and a listed sender of this repository that no
+    longer sends. It never skips.
+    """
+    listed = _unread_entries()
+    assert _entry_problems(listed) == []
+    if _checkout_tier_available():
+        unread, replies = _unread(_real_graph().nodes)
+        assert _list_problems(unread, listed, replies) == []
+        return
+    nodes = _repo_nodes()
+    loaded = {f"{node.package}:{node.name}" for node in nodes}
+    packages = {node.package for node in nodes}
+    facts = {fact.topic: fact for fact in _facts(nodes)}
+    for entry in listed:
+        topic, fact = entry["topic"], facts.get(entry["topic"])
+        assert fact is None or not fact.read_by, f"{topic}: now read; remove it"
+        here = {s for s in entry["senders"] if s.split(":")[0] in packages}
+        assert here <= loaded, f"{topic}: a listed sender is gone"
+        assert fact is None or here == set(fact.sent_by), f"{topic}: senders differ"
+        assert not here or fact is not None, f"{topic}: no longer sent; remove it"
+
+
+_PLANTED_SENDER = "omnimarket:a"
+
+
+def _entry(topic: str, *senders: str) -> dict[str, Any]:
+    return {
+        "topic": topic,
+        "senders": list(senders),
+        "owner": "planted",
+        "reason": "lost",
+        "reading": "planted",
+    }
+
+
+def test_command_topic_without_reader_new_entry_is_refused() -> None:
+    entry = _entry(_PLANTED_CMD_TOPIC, _PLANTED_SENDER)
+    assert any("only shrink" in p for p in _entry_problems([entry]))
+
+
+def test_command_topic_without_reader_unlisted_finding_is_refused() -> None:
+    unread = {_PLANTED_CMD_TOPIC: (_PLANTED_SENDER,)}
+    assert len(_list_problems(unread, [])) == 1
+
+
+def test_command_topic_without_reader_stale_entry_is_refused() -> None:
+    entry = _entry(_PLANTED_CMD_TOPIC, _PLANTED_SENDER)
+    assert any("remove it" in p for p in _list_problems({}, [entry]))
+
+
+def test_command_topic_without_reader_changed_senders_are_refused() -> None:
+    unread = {_PLANTED_CMD_TOPIC: (_PLANTED_SENDER, "omnimarket:b")}
+    entry = _entry(_PLANTED_CMD_TOPIC, _PLANTED_SENDER)
+    assert len(_list_problems(unread, [entry])) == 1
+
+
+def test_command_topic_without_reader_reply_is_still_listed_and_named(
+    tmp_path: Path,
+) -> None:
+    """A topic a contract declares as a reply carries who declares it.
+
+    It stays a finding: a declared reply with no reader is not excused, it is told
+    apart from a request by the declaration.
+    """
+    _write(
+        tmp_path,
+        "omnimarket",
+        "node_planted_sender",
+        {
+            "name": "node_planted_sender",
+            "event_bus": {"publish_topics": [_PLANTED_CMD_TOPIC]},
+            "externally_consumed_topics": [_PLANTED_CMD_TOPIC],
+            "terminal_event": _PLANTED_CMD_TOPIC,
+        },
+    )
+    _write(
+        tmp_path,
+        "omnimarket",
+        "node_planted_caller",
+        {
+            "name": "node_planted_caller",
+            "event_bus": {
+                "request_response": {
+                    "instances": [{"reply_topics": {"completed": _PLANTED_CMD_TOPIC}}]
+                }
+            },
+        },
+    )
+
+    result = HandlerCommandTopicReaderCheck().handle(
+        ModelCommandTopicReaderCheckRequest(topics=_facts(_graph(tmp_path).nodes))
+    )
+
+    (finding,) = result.findings
+    assert finding.reply_declared_by == (
+        "omnimarket:node_planted_caller",
+        "omnimarket:node_planted_sender",
+    )
+
+
+def test_command_topic_without_reader_name_alone_never_makes_a_reply(
+    tmp_path: Path,
+) -> None:
+    topic = "onex.cmd.omnimarket.planted-completed.v1"  # onex-topic-allow: planted
+    _write(
+        tmp_path,
+        "omnimarket",
+        "node_planted_sender",
+        {"name": "node_planted_sender", "event_bus": {"publish_topics": [topic]}},
+    )
+
+    (fact,) = _facts(_graph(tmp_path).nodes)
+
+    assert fact.reply_declared_by == ()
+
+
+def test_command_topic_without_reader_reply_listed_as_lost_is_refused() -> None:
+    entry = _entry(_PLANTED_CMD_TOPIC, _PLANTED_SENDER)
+    entry["reply_declared_by"] = [_PLANTED_SENDER]
+    assert any("reply" in p for p in _entry_problems([entry]))
+
+
+def test_command_topic_without_reader_undeclared_reply_mark_is_refused() -> None:
+    entry = _entry(_PLANTED_CMD_TOPIC, _PLANTED_SENDER)
+    unread = {_PLANTED_CMD_TOPIC: (_PLANTED_SENDER,)}
+    declared = {_PLANTED_CMD_TOPIC: (_PLANTED_SENDER,)}
+    assert len(_list_problems(unread, [entry], declared)) == 1
+    entry["reply_declared_by"] = [_PLANTED_SENDER]
+    assert _list_problems(unread, [entry], declared) == []
+
+
+def test_command_topic_without_reader_ceiling_holds_only_listed_pairs() -> None:
+    """A pair left here after its entry is gone would let the entry come back."""
+    listed_pairs = {
+        (entry["topic"], sender)
+        for entry in _unread_entries()
+        for sender in entry["senders"]
+    }
+    missing = sorted(set(_MAY_BE_UNREAD) - listed_pairs)
+    assert missing == [], f"Remove the following pairs from _MAY_BE_UNREAD: {missing}"
+
+
+@pytest.mark.parametrize("field", ["senders", "owner", "reason", "reading"])
+def test_command_topic_without_reader_entry_missing_a_field_is_refused(
+    field: str,
+) -> None:
+    entry = _entry(_PLANTED_CMD_TOPIC, _PLANTED_SENDER)
+    del entry[field]
+    problems = _entry_problems([entry])
+    assert problems
+    assert any("only shrink" not in p for p in problems)

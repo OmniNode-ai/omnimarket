@@ -9,15 +9,13 @@ import contextlib
 import re
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Any, cast
+from functools import partial
+from typing import cast
 from urllib.parse import urlparse
 
 from omnibase_core.cli.cli_user_config import user_config_path
 from rich.cells import cell_len
-from rich.console import RenderableType
-from rich.table import Table
 from rich.text import Text
-from textual import events
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -30,15 +28,11 @@ from omnimarket.enums.enum_dashboard_start_fault import (
     UPDATING_LOCAL_DATA,
     is_dashboard_sentence,
 )
-from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import runs_today
-from omnimarket.nodes.node_onex_setup_effect.cli_dashboard_page import (
-    bar_chart,
-    big_number,
-    keys_line,
-    unmeasured_words,
-    week_figures,
-    week_tiles,
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
 )
+from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import run_environment
+from omnimarket.nodes.node_onex_setup_effect.cli_dashboard_page import keys_line
 from omnimarket.nodes.node_onex_setup_effect.cli_feedback import SlowJob
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import HintLine, Panel
 from omnimarket.nodes.node_onex_setup_effect.cli_state_names import (
@@ -49,35 +43,28 @@ from omnimarket.nodes.node_onex_setup_effect.cli_theme import style as _style
 from omnimarket.nodes.node_onex_setup_effect.dashboard_updating import (
     dashboard_updating,
 )
-from omnimarket.nodes.node_onex_setup_effect.metering_page import (
-    MeteringSummary,
-    parse_metering,
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command import (
+    on_daemon_thread,
 )
+from omnimarket.nodes.node_onex_setup_effect.handlers.system_programs import open_page
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
-from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
-    ModelTuiModelUse,
-)
 from omnimarket.nodes.node_onex_setup_effect.tui_app import OnexApp
 from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     _DOCKER_ACTIVE,
     _DOCKER_POLL_S,
     _LOG,
-    _STACK_WIDTH,
     ModelTuiSelection,
-    _hint_text,
     _last_json_object,
     _last_line,
     _say,
     _slow_job,
     _tab_hint,
     _when_words,
-    metering_never_used,
 )
 from omnimarket.nodes.node_onex_setup_effect.tui_output import _cloud_panel
 from omnimarket.nodes.node_onex_setup_effect.tui_tabs import (
     KeyScreen,
     KeysScreen,
-    _HistoryWatch,
     _TabbedScreen,
     _when_built,
 )
@@ -246,128 +233,6 @@ class StackLogScreen(ModalScreen[None]):
         self.app.push_screen(KeysScreen(page="docker"))
 
 
-class _AnswerKey(Static):
-    """One clickable answer in a terminal-style prompt line, drawn as plain text
-    (square brackets stay as they are written)."""
-
-    def __init__(
-        self,
-        label: str,
-        *,
-        answer: bool,
-        id: str,
-        classes: str = "",
-    ) -> None:
-        super().__init__(label, markup=False, id=id, classes=classes)
-        self.answer = answer
-
-    def on_click(self) -> None:
-        screen = self.screen
-        if isinstance(screen, ModalScreen):
-            screen.dismiss(self.answer)
-
-
-class UpdateScreen(ModalScreen[bool]):
-    """/update's question as one terminal line (OMN-25070 AC33, the approved
-    mock-up): "Update to onex X? [Y/n]". Enter or y updates, as [Y/n] does;
-    n or Esc changes nothing."""
-
-    CSS = """
-    UpdateScreen { align: left bottom; background: $background 0%; }
-    UpdateScreen #update-row { width: 100%; height: 3; padding: 1 2; background: $panel; layout: horizontal; }
-    UpdateScreen #update-row Static { width: auto; height: 1; }
-    UpdateScreen #update-row .default { text-style: bold; color: $primary; }
-    """
-    BINDINGS = [
-        Binding("escape", "not_now", show=False),
-        Binding("n", "not_now", show=False),
-        Binding("y", "update", show=False),
-        Binding("enter", "update", show=False),
-        Binding("question_mark", "keys", show=False),
-    ]
-
-    def action_keys(self) -> None:
-        # ? works in every window, dialogs too (A23 f4, item 1).
-        self.app.push_screen(KeysScreen(page="main"))
-
-    def __init__(self, version: str) -> None:
-        super().__init__()
-        self._version = version
-
-    def compose(self) -> ComposeResult:
-        with Horizontal(id="update-row"):
-            yield Static(_say("update_question", version=self._version), markup=False)
-            yield _AnswerKey(
-                _say("update_key_yes"), answer=True, id="update-yes", classes="default"
-            )
-            yield _AnswerKey(_say("update_key_no"), answer=False, id="update-no")
-            yield Static(_say("update_key_close"), markup=False)
-
-    def action_not_now(self) -> None:
-        self.dismiss(False)
-
-    def action_update(self) -> None:
-        self.dismiss(True)
-
-
-class RestartScreen(ModalScreen[bool]):
-    """After /update, as one line (OMN-25070 AC33, the approved mock-up):
-    "Restart onex to use it.  [R] Restart now  [L] Later". Enter or r starts
-    the updated onex in this terminal; l or Esc keeps this one open."""
-
-    CSS = """
-    RestartScreen { align: left bottom; background: $background 0%; }
-    RestartScreen #restart-row { width: 100%; height: 3; padding: 1 2; background: $panel; layout: horizontal; }
-    RestartScreen #restart-row Static { width: auto; height: 1; }
-    RestartScreen #restart-row .default { text-style: bold; }
-    RestartScreen #restart-row .other { color: $text-muted; }
-    RestartScreen #restart-now, RestartScreen #restart-later { margin-left: 2; }
-    """
-    BINDINGS = [
-        Binding("escape", "later", show=False),
-        Binding("l", "later", show=False),
-        Binding("r", "restart", show=False),
-        Binding("enter", "restart", show=False),
-        Binding("question_mark", "keys", show=False),
-    ]
-
-    def action_keys(self) -> None:
-        # ? works in every window, dialogs too (A23 f4, item 1).
-        self.app.push_screen(KeysScreen(page="main"))
-
-    def compose(self) -> ComposeResult:
-        with Horizontal(id="restart-row"):
-            yield Static(_say("update_restart"), markup=False)
-            yield _AnswerKey(
-                _say("update_restart_now"),
-                answer=True,
-                id="restart-now",
-                classes="default",
-            )
-            yield _AnswerKey(
-                _say("update_restart_later"),
-                answer=False,
-                id="restart-later",
-                classes="other",
-            )
-
-    def action_later(self) -> None:
-        self.dismiss(False)
-
-    def action_restart(self) -> None:
-        self.dismiss(True)
-
-
-def update_bar_renderable(percent: int, width: int = 30) -> Text:
-    """The installer's bar in the TUI's colours: done in primary, the rest muted."""
-    cell = _say("update_bar_cell")
-    filled = max(0, min(100, percent)) * width // 100
-    bar = Text(cell * filled, style=_style("primary"))
-    bar.append(cell * (width - filled), style=_style("muted"))
-    bar.append(_say("update_bar_label", percent=percent), style=_style("primary"))
-    return bar
-
-
 class QuitWhileBusyScreen(ModalScreen[bool]):
     """Ctrl+C while a page's work runs (OMN-26620 AC39): stop it and quit, or
     keep working. Keep working holds the keyboard, so Enter on a slip quits
@@ -389,9 +254,13 @@ class QuitWhileBusyScreen(ModalScreen[bool]):
         # ? works in every window, dialogs too (A23 f4, item 1).
         self.app.push_screen(KeysScreen(page="main"))
 
+    def __init__(self, question: str = "quit_busy_question") -> None:
+        super().__init__()
+        self._question = question
+
     def compose(self) -> ComposeResult:
         with Vertical(id="quit-box"):
-            yield Static(_say("quit_busy_question"), id="quit-question")
+            yield Static(_say(self._question), id="quit-question")
             with Horizontal(id="quit-buttons"):
                 yield Button(_say("quit_busy_keep"), id="quit-keep")
                 yield Button(_say("quit_busy_yes"), id="quit-yes")
@@ -845,23 +714,18 @@ class DockerScreen(_TabbedScreen[None]):
 
 
 #: How often the Dashboard page looks for a store update in progress.
-_UPDATE_POLL_S = 0.4
+_UPDATE_POLL_S = float(
+    packaged_contract_value(
+        "omnimarket.nodes.node_onex_setup_effect",
+        "tui_bounds",
+        "update_poll_seconds",
+    )
+)
 
 
-class _WeekChart(Static):
-    """The Last 7 days chart. Its bars are drawn for its own width and height,
-    so it is drawn again whenever they change: a chart drawn before the layout
-    settled would stay too narrow, or be cut (integration I6, 2026-12-06)."""
-
-    #: The content size the bars were last drawn for.
-    drawn_for: tuple[int, int] | None = None
-
-    def on_resize(self, _event: events.Resize) -> None:
-        screen = self.screen
-        if not isinstance(screen, DashboardScreen) or self.drawn_for is None:
-            return
-        if tuple(self.content_size) != self.drawn_for:
-            screen.call_after_refresh(screen.draw_chart)
+#: From this width on, the running dashboard's address and the cloud one's stand side by
+#: side, each on one line.
+_BESIDE_WIDTH = 90
 
 
 class DashboardScreen(_TabbedScreen[None]):
@@ -870,8 +734,7 @@ class DashboardScreen(_TabbedScreen[None]):
     TAB = "dashboard"
 
     def has_rows(self) -> bool:
-        app = self.app
-        return isinstance(app, OnexApp) and bool(app.usage.days)
+        return False  # two panels, as tall as what they say
 
     def hint_key(self) -> str:
         running = self._dash_running
@@ -884,63 +747,24 @@ class DashboardScreen(_TabbedScreen[None]):
 
     CSS = """
     DashboardScreen.-shelled #board { padding: 1 0 1 1; scrollbar-size-vertical: 1; }
-    DashboardScreen Panel { height: auto; padding: 1 2; }
-    #dash-top { height: auto; }
-    DashboardScreen #local-panel { width: 3fr; border: round $accent; border-title-color: $accent; border-title-style: bold; }
-    DashboardScreen #cloud-panel { width: 1fr; margin-left: 1; height: 6; }
-    DashboardScreen #week-panel, DashboardScreen #by-model { margin-top: 1; }
-    /* The legend's blank row above it comes from the one under it (R1-15). */
-    DashboardScreen #week-panel { height: auto; min-height: 13; padding: 1 2 0 2; }
-    DashboardScreen #week-panel.-unavailable { padding: 1 2; }
-    #week-panel.-unavailable #week-explanation { margin-top: 0; }
-    DashboardScreen #week-panel.-unavailable { height: 1fr; min-height: 7; }
-    /* Nothing measured yet: the week fits its one centred line (R1-13). */
-    DashboardScreen.-rowless #week-panel.-unavailable { height: auto; min-height: 0; }
-    DashboardScreen.-rowless #week-panel.-unavailable #week-row, DashboardScreen.-rowless #week-panel.-unavailable #week-left, DashboardScreen.-rowless #week-panel.-unavailable #usage-problem { height: auto; }
-    DashboardScreen.-rowless #usage-problem { text-align: center; }
-    DashboardScreen #week-panel.-uncharted { height: auto; min-height: 0; }
-    #week-panel.-uncharted #week-row { height: auto; }
-    #week-panel.-uncharted #week-left { width: 1fr; }
-    #week-panel.-unavailable #week-row, #week-panel.-unavailable #week-left { height: 1fr; }
-    #week-panel.-unavailable #usage-problem { height: 1fr; }
-    DashboardScreen #week-panel.-measured { min-height: 12; }
-    #week-row { height: 7; }
-    #week-panel.-measured #week-row { height: 7; }
-    #week-left { width: 3fr; height: auto; }
-    #week-figures { height: auto; }
-    #week-chart { width: 2fr; height: 100%; }
-    DashboardScreen.-stacked #week-left { width: 2fr; }
-    DashboardScreen.-stacked #week-chart { width: 3fr; }
-    #csoon { height: auto; color: $muted; }
-    #usage-totals, #usage-models, #usage-note { height: auto; }
-    #usage-problem { height: auto; color: $warning; }
-    /* A blank row between the weekdays and the legend (R1-15). */
-    #week-explanation { height: auto; color: $muted; margin-top: 1; }
-    /* The tiles' blank row moved inside them, above the digits (R1-15). */
-    #week-tiles { height: auto; margin-bottom: 0; }
-    .dash-tile { width: 1fr; height: auto; border: round $border; border-title-color: $muted; border-subtitle-color: $muted; padding: 0 1; }
-    #tile-tokens { margin: 0 1; }
-    DashboardScreen.-tiles #week-row { layout: vertical; height: auto; }
-    DashboardScreen.-tiles #week-left { width: 100%; height: auto; }
-    DashboardScreen.-tiles #week-chart { width: 100%; height: 7; }
-    /* Below 30 rows (Amendment 23, item 37): the local dashboard and Cloud are
-       one line, the 7-day panel is framed whole, and the page has no
-       scrollbar beside the frames; the key line says pgdn when more is below. */
-    DashboardScreen.-short #local-panel { border: none; padding: 0; width: 1fr; }
-    DashboardScreen.-short #cloud-panel, DashboardScreen.-short #bkeys { display: none; }
-    DashboardScreen.-short.-shelled #board { scrollbar-size-vertical: 0; }
+    /* The two panels end on the same row, whichever says more. */
+    #dash-top { layout: grid; grid-size: 2; grid-columns: 1fr auto; grid-rows: auto; grid-gutter: 0 1; height: auto; }
+    DashboardScreen Panel { height: 100%; padding: 1 2; }
+    /* One above the other where the dashboard's address would not fit beside. */
+    DashboardScreen.-stacked #dash-top { grid-size: 1; grid-columns: 1fr; grid-gutter: 0; }
+    DashboardScreen.-stacked Panel { height: auto; }
+    DashboardScreen.-stacked #cloud-panel { width: 100%; }
+    DashboardScreen #local-panel { border: round $accent; border-title-color: $accent; border-title-style: bold; }
+    #bstate, #bkeys, #bnote { height: auto; }
+    #cloud-panel, #csoon { width: auto; }
+    #csoon { height: auto; }
     """
     BINDINGS = [
         Binding("escape", "cancel", _say("button_cancel")),
         Binding("s", "start_or_stop", "Start or stop", show=False),
         Binding("enter", "open", _say("button_open"), show=False),
+        Binding("c", "open_cloud", "Open the cloud dashboard", show=False),
         Binding("r", "refresh", "Refresh", show=False),
-        Binding("up", "scroll_body('scroll_up')", show=False),
-        Binding("down", "scroll_body('scroll_down')", show=False),
-        Binding("pageup", "scroll_body('page_up')", show=False),
-        Binding("pagedown", "scroll_body('page_down')", show=False),
-        Binding("home", "scroll_body('scroll_home')", show=False),
-        Binding("end", "scroll_body('scroll_end')", show=False),
     ]
 
     def __init__(self, selection: ModelTuiSelection) -> None:
@@ -950,141 +774,19 @@ class DashboardScreen(_TabbedScreen[None]):
         self._dash_running: bool | None = None
         self._state: Mapping[str, object] | None = None
         self._note_said = False
-        #: Set by /metering: the Usage panel takes the keyboard (AC48).
-        self.focus_usage = False
-        #: What `onex metering` last answered: reading, empty, failed or figures.
-        self._metering: Any = "reading"
 
     def compose(self) -> ComposeResult:
         # Keep focus on the screen so an Esc followed immediately by a command
-        # reaches the prompt. The screen forwards scrolling keys to the body.
+        # reaches the prompt.
         board = VerticalScroll(id="board")
         board.can_focus = False
-        with board:
-            with Horizontal(id="dash-top"):
-                with Panel(_say("dash_local"), id="local-panel"):
-                    yield Static(self._state_line(None), id="bstate")
-                    yield Static("", id="bkeys")
-                    yield Static("", id="bnote")
-                with Panel(_say("dash_cloud"), id="cloud-panel"):
-                    # OMN-27629 C4: the cloud runs saved here, and the dashboard.
-                    yield Static(_cloud_panel(), id="csoon")
-            with Panel(_say("dash_week"), id="week-panel"):
-                # Tiles above a chart as wide as the panel, when the window is
-                # tall enough; else the figures as words beside it (2026-12-05).
-                with Horizontal(id="week-tiles"):
-                    for name in ("tasks", "tokens", "saved"):
-                        yield Static("", id=f"tile-{name}", classes="dash-tile")
-                with Horizontal(id="week-row"):
-                    # Figures, then what is not measured, beside the chart: no
-                    # gap under the figures as tall as the chart (2026-12-05).
-                    with Vertical(id="week-left"):
-                        yield Static("", id="week-figures")
-                        yield Static("", id="usage-problem")
-                    yield _WeekChart("", id="week-chart")
-                yield Static(_say("dash_modelled"), id="week-explanation")
-            with Panel(_say("dash_models"), id="by-model"):
-                yield Static("", id="usage-totals")
-                yield Static("", id="usage-models")
-                yield Static("", id="usage-note")
-
-    async def action_scroll_body(self, action: str) -> None:
-        board = self.query_one("#board")
-        if self.has_class("-short") and action in ("page_down", "page_up"):
-            # Whole panels: By model's top, or the top (A23 f4, item 4).
-            by_model = self.query_one("#by-model")
-            panel_top = by_model.virtual_region.y - by_model.styles.margin.top
-            if action == "page_down" and board.scroll_y < panel_top:
-                board.scroll_to(y=min(panel_top, board.max_scroll_y), animate=False)
-                self.call_after_refresh(self.show_hint)
-                return
-            if action == "page_up" and board.scroll_y <= panel_top:
-                board.scroll_home(animate=False)
-                self.call_after_refresh(self.show_hint)
-                return
-        await self.app.run_action(action, board)
-        self.call_after_refresh(self.show_hint)
-
-    def show_hint(self) -> None:
-        """The key line; below 30 rows, with pgdn while more is below (item 37)."""
-        sentence = _say(self.hint_key())
-        boards = self.query("#board")
-        if (
-            self.has_class("-short")
-            and boards
-            and boards.first().scroll_y < boards.first().max_scroll_y
-        ):
-            separator = _say("hint_separator")
-            parts = sentence.split(separator)
-            parts.insert(-2, _say("hint_more"))
-            sentence = separator.join(parts)
-        elif self.has_class("-short") and boards and boards.first().scroll_y > 0:
-            separator = _say("hint_separator")
-            parts = sentence.split(separator)
-            parts.insert(-2, _say("dash_back_up"))
-            sentence = separator.join(parts)
-        for line in self.query(HintLine):
-            line.update(_hint_text(sentence))
-
-    def _fit_week(self) -> None:
-        """Below 30 rows the 7-day panel reaches the row above the key line, so
-        no frame under it is cut; By model is a pgdn away (item 37)."""
-        if not (
-            self.query("#board")
-            and self.query("#week-panel")
-            and self.query("#by-model")
-        ):
-            return  # a layout pass can land before the last panel has mounted
-        board, week = self.query_one("#board"), self.query_one("#week-panel")
-        if not getattr(self, "_watching_board", False):
-            self._watching_board = True  # pgdn more goes once the end shows
-            self.watch(board, "scroll_y", lambda _y: self.show_hint(), init=False)
-        if not self.has_class("-short") or self.focus_usage:
-            # /metering opens on By model, whole: the panel above keeps its size.
-            week.styles.min_height = None
-            # A screen swapped out mid-mount may not hold the panel yet.
-            for by_model in self.query("#by-model"):
-                by_model.styles.min_height = None
-            return
-        top = week.region.y + round(board.scroll_y) - board.content_region.y
-        room = board.content_region.height - top
-        if room > 0:
-            week.styles.min_height = room
-            # By model fills the next window, so pgdn shows it whole.
-            by_model = self.query_one("#by-model")
-            by_model.styles.min_height = (
-                board.content_region.height - by_model.styles.margin.top
-            )
-        self.call_after_refresh(self.show_hint)
-
-    #: The unread state's line, kept so a resize shows it again (item 37).
-    _unread_line: Text | None = None
-
-    def _compact(self, line: Text) -> RenderableType:
-        """Below 30 rows: "Local dashboard", its state, and Cloud, on one line."""
-        if not self.has_class("-short"):
-            return line
-        left = Text(_say("dash_local") + "  ", _style("foreground", "bold"))
-        left.append_text(line)
-        count = runs_today()
-        cloud = Text(
-            _say("dash_cloud_line_runs", count=count)
-            if count
-            else _say("dash_cloud_line"),
-            _style("muted"),
-        )
-        bstate = self.query("#bstate")
-        width = (
-            bstate.first().content_region.width if bstate else 0
-        ) or self.app.size.width - 3
-        if left.cell_len + 2 + cloud.cell_len > width:
-            # The local state is never cut for Cloud's words: Cloud goes.
-            return left
-        row = Table.grid(expand=True, padding=(0, 2))
-        row.add_column(ratio=1, no_wrap=True, overflow="ellipsis")
-        row.add_column(justify="right", no_wrap=True)
-        row.add_row(left, cloud)
-        return row
+        with board, Horizontal(id="dash-top"):
+            with Panel(_say("dash_local"), id="local-panel"):
+                yield Static(self._state_line(None), id="bstate")
+                yield Static("", id="bkeys")
+                yield Static("", id="bnote")
+            with Panel(_say("dash_cloud"), id="cloud-panel"):
+                yield Static(_cloud_panel(), id="csoon")
 
     def _put_note(self, widget: Static, line: Text | str) -> None:
         super()._put_note(widget, line)
@@ -1092,22 +794,24 @@ class DashboardScreen(_TabbedScreen[None]):
         self._fold_note()
 
     def _fold_note(self) -> None:
-        """Give the chart the empty note's row, including at 80 columns."""
+        """A note that says nothing takes no row."""
         for note in self.query("#bnote"):
             note.display = self._note_said
 
+    def _stack(self) -> None:
+        self.set_class(self.app.size.width < _BESIDE_WIDTH, "-stacked")
+
+    def on_resize(self) -> None:
+        super().on_resize()
+        self._stack()
+
     def on_mount(self) -> None:
         self._stack()
-        self._show_week()
+        self._fold_note()
         self._read_state(cached=True)
-        # Focusable only for /metering: /dashboard opens with nothing focused.
-        self.query_one("#by-model").can_focus = self.focus_usage
-        self._show_metering()
-        self._read_metering()
         self.app.theme_changed_signal.subscribe(self, lambda _theme: self._redraw())
         # A start from here or from a terminal may be upgrading the store.
         self.set_interval(_UPDATE_POLL_S, self._watch_update)
-        _HistoryWatch(self, self._history_changed)
 
     #: Whether the note line is the one saying the data is being updated.
     _saying_update = False
@@ -1132,323 +836,18 @@ class DashboardScreen(_TabbedScreen[None]):
         elif self._saying_update:
             self._note("")
 
-    def _stack(self) -> None:
-        self.set_class(self.app.size.width < _STACK_WIDTH, "-stacked")
-        self._fold_note()
-
-    def on_resize(self) -> None:
-        super().on_resize()
-        self._stack()
-        self.call_after_refresh(self._resized)
-
-    @_when_built
-    def _resized(self) -> None:
-        if self._state is not None:
-            self._show_state(self._state)  # one line or the panels (item 37)
-        else:
-            unread = getattr(self, "_unread_line", None)
-            line = unread.copy() if unread is not None else self._state_line(None)
-            self.query_one("#bstate", Static).update(self._compact(line))
-        self._show_week()
-        self.call_after_refresh(self._fit_week)
-
     def _redraw(self) -> None:
         self.usage_read()
-        self._show_metering()
-
-    def _history_changed(self) -> None:
-        """A task landed: the week, and the by-model figures, are read again."""
-        self._read_metering()
-        if isinstance(self.app, OnexApp):
-            self.app.read_usage_again()
-
-    def _read_metering(self) -> None:
-        """The figures of `onex metering --json`, so both views agree (AC48)."""
-        app = self.app
-        if not isinstance(app, OnexApp):
-            return
-
-        async def go() -> None:
-            found: Any = "failed"
-            try:
-                code, out, err = await asyncio.wait_for(
-                    app.capture_command(("metering", "--json")), 20
-                )
-                if code:
-                    if metering_never_used(f"{out}\n{err}"):
-                        found = "empty"
-                else:
-                    summary = parse_metering(out or err)
-                    if summary is not None:
-                        found = summary
-                        if not summary.tasks and not summary.models:
-                            found = "empty"
-            except Exception as error:  # a read is a convenience; say it plainly
-                _LOG.warning("the usage read failed: %r", error)
-            self._metering = found
-            with contextlib.suppress(NoMatches):
-                self._show_metering()
-                self.call_after_refresh(self._focus_usage)
-
-        _: Worker[None] = self.run_worker(go, exclusive=True, group="usage-metering")
-
-    def _focus_usage(self) -> None:
-        if self.focus_usage:
-            for panel in self.query("#by-model"):
-                panel.focus(scroll_visible=False)
-                panel.scroll_visible(animate=False, force=True)
-
-    @_when_built
-    def _show_metering(self) -> None:
-        totals = self.query_one("#usage-totals", Static)
-        models = self.query_one("#usage-models", Static)
-        note = self.query_one("#usage-note", Static)
-        found = self._metering
-        # Only the all-time read failed: the week read the same store, so By
-        # model shows the week's rows, not a failure (screen review R1-15).
-        week = self._week_by_model() if found == "failed" else None
-        found = week or found
-        note.display = week is None
-        self._show_by_model()
-        totals.display = models.display = not isinstance(found, str)
-        if isinstance(found, str):
-            key, role = {
-                "reading": ("metering_reading", "muted"),
-                "empty": ("metering_empty", "muted"),
-                "failed": ("problem_metering", "warning"),
-            }[found]
-            note.update(Text(_say(key), style=_style(role)))
-            return
-        totals.update(
-            Text(
-                _say(
-                    "usage_totals",
-                    tasks=f"{found.tasks:,}",
-                    tokens=found.tokens,
-                    cost=found.cost,
-                    saved=found.saved,
-                ),
-                style=_style("foreground", "bold"),
-            )
-        )
-        table = Table(
-            box=None,
-            expand=True,
-            pad_edge=False,
-            padding=(0, 1),
-            header_style=_style("muted", "bold"),
-        )
-        # A long model name folds onto its own line; nothing is cut (AC79).
-        table.add_column(_say("metering_col_model"), ratio=1, overflow="fold")
-        for head in ("tasks", "tokens", "cost"):
-            table.add_column(
-                _say(f"metering_col_{head}"), justify="right", no_wrap=True
-            )
-        table.add_column(_say("metering_col_saved"), justify="right", no_wrap=True)
-        for name, runs, tokens, cost, saved in found.models:
-            table.add_row(
-                Text(name, _style("foreground", "bold")),
-                Text(f"{runs:,}", _style("foreground")),
-                Text(tokens, _style("info")),
-                Text(cost, _style("foreground" if cost[:1] == "$" else "muted")),
-                Text(saved, _style("success" if saved[:1] == "$" else "muted")),
-            )
-        if week is not None:
-            # Its totals are the tiles above and its legend says what Saved
-            # is, so the week's rows stand alone (screen review R1-15).
-            totals.display = False
-            models.update(table)
-            note.update("")
-            return
-        # All time is the table's last row, not a sentence above it (2026-12-05).
-        table.add_row(
-            Text(_say("usage_all_time"), _style("foreground", "bold")),
-            Text(f"{found.tasks:,}", _style("foreground", "bold")),
-            Text(found.tokens, _style("info")),
-            Text(
-                found.cost, _style("foreground" if found.cost[:1] == "$" else "muted")
-            ),
-            Text(found.saved, _style("success" if found.saved[:1] == "$" else "muted")),
-        )
-        totals.display = False
-        models.update(table)
-        said = _say("metering_note")
-        if any("*" in cell for row in found.models for cell in row[3:]):
-            said = f"{_say('metering_partial')}\n{said}"
-        note.update(Text(said, style=_style("muted")))
-
-    def _week_by_model(self) -> MeteringSummary | None:
-        """By model from the week's own record, for when only the all-time
-        `onex metering` read failed: the tiles above read that record, so
-        the panel does not say the usage could not be read (screen review
-        R1-15). None when the week has no per-model rows."""
-        app = self.app
-        if not isinstance(app, OnexApp) or app.usage.unreadable:
-            return None
-        unmeasured = _say("config_not_measured")
-        per: dict[str, list[ModelTuiModelUse]] = {}
-        for day in app.usage.days:
-            for use in day.by_model:
-                per.setdefault(use.model, []).append(use)
-        if not per:
-            return None
-
-        def money(values: list[Any]) -> str:
-            if not values or any(v is None for v in values):
-                return unmeasured
-            return f"${sum(v for v in values if v is not None):.2f}"
-
-        def tokens(values: list[Any]) -> str:
-            if not values or any(v is None for v in values):
-                return unmeasured
-            return f"{sum(v for v in values if v is not None):,}"
-
-        rows = tuple(
-            (
-                name,
-                sum(u.tasks for u in uses),
-                tokens([u.tokens for u in uses]),
-                money([u.spent_usd for u in uses]),
-                money([u.saved_usd for u in uses]),
-            )
-            for name, uses in per.items()
-        )
-        every = [u for uses in per.values() for u in uses]
-        return MeteringSummary(
-            period=_say("dash_week"),
-            tasks=sum(u.tasks for u in every),
-            tokens=tokens([u.tokens for u in every]),
-            cost=money([u.spent_usd for u in every]),
-            saved=money([u.saved_usd for u in every]),
-            models=rows,
-        )
-
-    def _show_by_model(self) -> None:
-        """No empty panel beside an unreadable week, unless it has figures or
-        /metering asked for it (AC77)."""
-        app = self.app
-        if isinstance(app, OnexApp):
-            self.query_one("#by-model").display = (
-                bool(app.usage.days)
-                or self.focus_usage
-                or not isinstance(self._metering, str)
-            )
+        self.query_one("#csoon", Static).update(_cloud_panel())
 
     @_when_built
     def usage_read(self) -> None:
-        if self._state is not None:
+        if self._state is not None:  # since when it runs is read with the usage
             self._show_state(self._state)
-        else:
-            self._show_week()
-        if self._metering == "failed":  # By model can show the week now (R1-15)
-            self._show_metering()
-
-    def _show_week(self) -> None:
-        """The last 7 days as measured: figures at the left, a bar a day."""
-        app = self.app
-        if not isinstance(app, OnexApp) or not self.query("#week-chart"):
-            return
-        days = app.usage.days
-        tiles = self.app.size.height >= tui_design().dashboard.tiles_min_height
-        self.set_class(tiles, "-tiles")
-        self.query_one("#week-tiles").display = tiles and bool(days)
-        self.query_one("#week-figures").display = bool(days) and not tiles
-        self._show_by_model()
-        problem = self.query_one("#usage-problem", Static)
-        missing = any(d.saved_usd is None or d.spent_usd is None for d in days)
-        missing = missing or any(
-            row.spent_usd is None or row.saved_usd is None or row.partially_measured
-            for day in days
-            for row in day.by_model
-        )
-        week = self.query_one("#week-panel")
-        week.set_class(not days, "-unavailable")
-        week.set_class(bool(days) and not missing, "-measured")
-        # Unmeasured savings chart the tasks a day instead (operator 2026-12-05).
-        week.set_class(False, "-uncharted")
-        self.query_one("#week-chart").display = bool(days)
-        problem.display = not days or missing
-        if not days:
-            if self._dash_running is False:
-                problem.update(
-                    Text(_say("dash_usage_stopped"), style=_style("warning"))
-                )
-            elif app.usage_was_read and not app.usage.unreadable:
-                # A23 item 33: nothing recorded yet is not an error.
-                problem.update(Text(_say("usage_no_tasks"), style=_style("muted")))
-            else:
-                problem.update(
-                    Text(_say("dash_usage_missing"), style=_style("warning"))
-                )
-            return
-        if missing:
-            problem.update(
-                Text(unmeasured_words(days, say=_say), style=_style("warning"))
-            )
-        self.query_one("#week-figures", Static).update(
-            week_figures(
-                days, say=_say, style=_style, compact=self.has_class("-stacked")
-            )
-        )
-        self.call_after_refresh(self._draw_chart)
-
-    def draw_chart(self) -> None:
-        """The chart again, for its size now (I6)."""
-        self._draw_chart()
-
-    def _draw_chart(self) -> None:
-        app = self.app
-        if not isinstance(app, OnexApp):
-            return
-        chart = self.query_one("#week-chart", _WeekChart)
-        width, height = chart.content_size
-        days = app.usage.days
-        if self.has_class("-tiles") and days:
-            self._show_tiles()
-        chart.update(
-            bar_chart(
-                days,
-                say=_say,
-                style=_style,
-                width=width,
-                height=height,
-                tasks=any(day.saved_usd is None for day in days),
-            )
-        )
-        chart.drawn_for = (width, height)
-
-    def _show_tiles(self) -> None:
-        """Each tile's figure: large when the tile has room, else in words."""
-        app = self.app
-        if not isinstance(app, OnexApp):
-            return
-        font = tui_design().dashboard.digits
-        drawn: list[tuple[Static, list[str], str, str]] = []
-        for name, title, figure, role, under in week_tiles(app.usage.days, say=_say):
-            tile = self.query_one(f"#tile-{name}", Static)
-            tile.border_title = title
-            tile.border_subtitle = under
-            rows = big_number(figure, font)
-            room = tile.content_size.width
-            fits = bool(rows) and room > 0 and cell_len(rows[0]) <= room
-            drawn.append((tile, rows if fits else [], figure, role))
-        # One height for all three, so the row of tiles ends on one line.
-        # Large digits get a blank row above them: their last row is half
-        # blocks, so the figure sits in the middle of its tile, not against
-        # the title (screen review R1-15).
-        big = max((len(rows) for _, rows, _, _ in drawn), default=0)
-        tall = big + 1 if big else 1
-        for tile, rows, figure, role in drawn:
-            shown = rows or [figure]
-            above = tall - len(shown) if rows else (tall - 1) // 2
-            rows = [""] * above + shown + [""] * (tall - len(shown) - above)
-            tile.styles.height = tall + 2
-            tile.update(Text("\n".join(rows), style=_style(role, "bold")))
 
     def action_refresh(self) -> None:
         self._note("")
         self._read_state()
-        self._read_metering()
         if isinstance(self.app, OnexApp):
             self.app.read_usage_again()
 
@@ -1498,18 +897,15 @@ class DashboardScreen(_TabbedScreen[None]):
         self._dash_running = None
         self._state = None
         self.show_hint()
-        # Kept, so a resize (one line below 30 rows, item 37) shows it again.
-        self._unread_line = Text(
-            words.state_unread.format(dot_reading=words.dot_reading),
-            style=_style("warning", "bold"),
-        )
         with contextlib.suppress(NoMatches):
             self.query_one("#bstate", Static).update(
-                self._compact(self._unread_line.copy())
+                Text(
+                    words.state_unread.format(dot_reading=words.dot_reading),
+                    style=_style("warning", "bold"),
+                )
             )
             self.query_one("#bkeys", Static).update("")
             self._note(Text(_say("dash_status_missing"), style=_style("warning")))
-            self._show_week()
 
     def _show_state(self, state: Mapping[str, object]) -> None:
         if state.get("status") not in {"success", "unavailable", "action_required"}:
@@ -1520,11 +916,10 @@ class DashboardScreen(_TabbedScreen[None]):
         running = state.get("status") == "success" and bool(found.get("url"))
         self._dash_running = running
         self._state = state
-        self._unread_line = None
         line = self._state_line(state)
         app = self.app
         since = app.usage.dashboard_since if isinstance(app, OnexApp) else None
-        if running and since is not None and not self.has_class("-short"):
+        if running and since is not None:
             local = since.astimezone()
             said = (
                 _say("dash_since_today", time=f"{local:%H:%M}")
@@ -1536,7 +931,7 @@ class DashboardScreen(_TabbedScreen[None]):
             url = urlparse(str(found["url"]))
             address = f"{url.scheme}://{url.netloc.rsplit('@', 1)[-1]}"
             line.append(_say("hint_separator") + address, _style("foreground"))
-        self.query_one("#bstate", Static).update(self._compact(line))
+        self.query_one("#bstate", Static).update(line)
         self.query_one("#bkeys", Static).update(
             keys_line(
                 _say("dash_keys_running" if running else "dash_keys_stopped"),
@@ -1545,7 +940,6 @@ class DashboardScreen(_TabbedScreen[None]):
             )
         )
         self.show_hint()
-        self._show_week()
 
     def _show_selection(self) -> None:
         # No summary line here: the panels say it.
@@ -1650,6 +1044,19 @@ class DashboardScreen(_TabbedScreen[None]):
     def action_open(self) -> None:
         if self._dash_running:
             self._run(lambda app: self._act(app, "open"))
+
+    def action_open_cloud(self) -> None:
+        self._run(self._open_cloud)
+
+    async def _open_cloud(self, _app: OnexApp) -> Text:
+        """What a click on the cloud dashboard's address does."""
+        words = tui_design().dashboard
+        address = run_environment()[1]
+        if address is None:  # the page shows none either
+            return Text(words.could_not_read, style=_style("warning"))
+        if await on_daemon_thread(partial(open_page, address)):
+            return Text(words.note_opened, style=_style("success"))
+        return Text(_say("page_not_opened", address=address), style=_style("warning"))
 
     def action_stop(self) -> None:
         self._run(lambda app: self._act(app, "stop"))

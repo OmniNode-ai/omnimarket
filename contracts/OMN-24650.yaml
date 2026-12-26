@@ -5,6 +5,8 @@ summary: At queue-load a code line with a declared fix-site or creates path gain
 delivers:
 - AC5
 - AC7
+- AC11
+- AC13
 is_seam_ticket: false
 interface_change: false
 requirements:
@@ -18,6 +20,16 @@ requirements:
   acceptance:
   - id: AC7
     statement: "AC7: the landing compute node counts hook-preflight retry rounds for each failing hook, so a hook that first fails in the last round is not answered as spent, under a fixed run total of twice the hook limit -- falsifier: uv run pytest tests/nodes/node_codex_landing_compute/test_hook_rounds_per_hook.py -q --no-cov, red at the merge base"
+- id: req-omn24650-contract-hook-rules
+  statement: The lane brief of a code line states each declared ticket contract hook rule before the first commit.
+  acceptance:
+  - id: AC11
+    statement: "AC11: the lane brief of a code lane states each contract hook rule before the first commit, read from the hook declarations -- falsifier: a brief test fails when a declared contract hook rule is absent from the text"
+- id: req-omn24650-merge-base-control
+  statement: The hand-over check runs each bound test check against the merge base, whatever launcher the command uses, and never passes one it cannot run there.
+  acceptance:
+  - id: AC13
+    statement: "AC13: the hand-over check runs each test check that a new or changed evidence item binds against the merge base and refuses one that passes there, so the refusal is known before the pull request is marked ready -- falsifier: uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k merge_base_control fails at the merge base"
 evidence_requirements:
 - kind: tests
   description: The queue-load test over a throwaway clone that holds this repository's own pre-commit config.
@@ -35,6 +47,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -q --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn24650-ac5-quoted-comment-lines
+  description: Every comment line of the block is a quoted line, so a ticket id in a hook comment is not read as a premise of the line, and the hook lines are unchanged. Fails at the merge base, where the comment lines are not quoted.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -k quoted -q --no-cov --refuse-skips
     cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn24650-deploy-import
   description: 'Hosted deploy check, runnable on the hosted runner with no lab route, broker or database. The queue fill runtime imports from the installed package and carries the repository-checks step; at the merge base it does not.'
@@ -59,4 +80,53 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_codex_landing_compute/test_hook_rounds_per_hook.py -q --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn24650-ac11-contract-rules
+  description: A code line with only a src/ site has a stored brief naming each ticket contract hook that the config marks, with its rule sentence. Fails at the merge base, where no hook over contracts/ covers the site.
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -k contract_rule -q --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn24650-deploy-contract-rules
+  description: 'Hosted deploy check with no lab route, broker or database. The installed repository-checks block takes the line ticket; at the merge base it does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: 'uv run --locked python -c "import inspect; from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import repo_checks_block as b; assert ''ticket'' in inspect.signature(b).parameters"'
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn24650-ac11-unmarked-hooks
+  description: Each commit or push hook whose own files pattern singles out the ticket contract is named with its comment, with or without a before-writing mark. A declared rule absent from the text fails the test. Fails before this change, where an unmarked contract hook is not named.
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -k contract_hook -q --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn24650-ac11-integration-proof
+  description: On a lab host, at the pushed sha, the queue-load test file passes. It drives the queue-load verb over a clone holding this repository's own pre-commit config. It binds no acceptance criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24650-ac11 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn24650-ac13-merge-base-control
+  description: A pytest command behind uv's own environment flags that passes at the merge base is refused, and a command that cannot be repeated there is could-not-check. Fails at the merge base, where such a command gets no control and reads READY.
+  source: manual
+  binds_ac:
+  - AC13
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k merge_base_control --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn24650-deploy-merge-base-control
+  description: 'Hosted deploy check with no lab route, broker or database. The installed hand-over check reads the launcher of a test command; at the merge base it does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: 'uv run --locked python -c "from omnimarket.nodes.node_rsd_handover_check_effect.services.change_parts import pytest_run; assert pytest_run(''uv run --no-project python -m pytest t.py'').launcher"'
     cwd: ${OMNI_HOME}/omnimarket

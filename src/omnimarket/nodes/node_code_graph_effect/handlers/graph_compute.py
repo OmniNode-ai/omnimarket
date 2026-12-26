@@ -29,6 +29,7 @@ from functools import lru_cache
 
 import yaml
 
+from omnimarket.handlers.libyaml_loader import load_yaml_text
 from omnimarket.models.import_relations import ModelImportEdge
 from omnimarket.models.model_code_graph import (
     ModelFileReferences,
@@ -224,7 +225,7 @@ def _scan(tree: ast.AST, package: Sequence[str]) -> _Scan:
 
 def _contract_modules(text: str, keys: Sequence[str]) -> Iterator[str]:
     try:
-        document = yaml.safe_load(text)
+        document = load_yaml_text(text)
     except yaml.YAMLError:
         return
     stack: list[object] = [document]

@@ -22,6 +22,7 @@ from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection 
     ModelTaskDelegatedSavingsSource,
 )
 from omnimarket.models.model_projection_request import ModelProjectionRequest
+from omnimarket.nodes.node_projection_savings import savings_amounts
 from omnimarket.nodes.node_projection_savings.dlq_routing import DlqRouting
 from omnimarket.nodes.node_projection_savings.handlers.handler_compaction_savings import (
     HandlerCompactionSavings,
@@ -1002,9 +1003,9 @@ class SavingsProjectionRunner(BaseProjectionRunner):
             session_id,
             model_local,
             model_cloud_baseline,
-            local_cost_usd,
-            cloud_cost_usd,
-            savings_usd,
+            # OMN-27474: the runner's one write point, so every source's amounts
+            # are stored at the columns' scale and the saving is taken from them.
+            *savings_amounts.stored_savings_amounts(local_cost_usd, cloud_cost_usd),
             repo_name,
             machine_id,
             task_type,

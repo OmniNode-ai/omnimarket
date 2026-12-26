@@ -33,6 +33,7 @@ name: PyPI Pin Resolvability
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   merge_group:
   schedule:
     # 06:23 UTC daily, off the hour and before the 07:11 release train.
@@ -51,6 +52,7 @@ env:
 
 jobs:
   pin-resolvability:
+    if: ${{ !github.event.pull_request.draft }}
     name: pypi-pin-resolvability
     # OMNI_RUNNER_SELECTOR_V1 - trusted CI defaults to ubuntu-latest;
     # public forks default to ubuntu-latest. The untrusted test is the FORK

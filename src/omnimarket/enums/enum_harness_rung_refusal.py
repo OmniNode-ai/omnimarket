@@ -15,6 +15,7 @@ class EnumHarnessRungRefusal(StrEnum):
     NOT_PIN_ROUTABLE = "explicit_pin_only"
     NOT_HOUSE_TENANT = "not_house_tenant"
     NOT_INTERNAL_SURFACE = "not_internal_surface"
+    NOT_SIGNED_IN = "not_signed_in"
 
 
 __all__: list[str] = ["EnumHarnessRungRefusal"]

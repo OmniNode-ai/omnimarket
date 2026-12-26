@@ -153,3 +153,30 @@ def test_reducer_materializes_three_projection_tables_idempotently() -> None:
     assert db.tables[DASHBOARD_TABLE][0]["last_ingest_sequence"] == 12
     assert db.tables[READINESS_TABLE][0]["readiness_state"] == "BLOCKED"
     assert db.tables[READINESS_TABLE][0]["total_events"] == 1
+
+
+def test_reducer_is_reduced_exactly_while_a_projection_exists() -> None:
+    """The declared machine and the table agree: no row while idle, one row from the first event on."""
+    machine = _contract("node_evidence_dashboard_reducer")["state_machine"]
+    assert isinstance(machine, dict)
+    moves = {
+        (move["from_state"], move["trigger"]): move["to_state"]
+        for move in machine["transitions"]
+    }
+    db = InmemoryDatabaseAdapter()
+    states = [machine["initial_state"]]
+    for sequence in (1, 2):
+        assert bool(db.tables.get(DASHBOARD_TABLE)) is (states[-1] == "reduced")
+        event = HandlerEvidenceDashboardEffect().normalize(
+            {
+                "_topic": "onex.evt.omnimarket.evidence-collected.v1",
+                "event_id": f"evt-{sequence}",
+                "ingest_sequence": sequence,
+                "correlation_id": "corr-states",
+            }
+        )
+        HandlerEvidenceDashboardReducer().project(event, db)
+        states.append(moves[(states[-1], "dashboard_normalized")])
+
+    assert states == ["idle", "reduced", "reduced"]
+    assert len(db.tables[DASHBOARD_TABLE]) == 1

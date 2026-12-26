@@ -20,7 +20,7 @@ description: >
   tried is skipped with that reason. The rows it records are kind
   superseded_run_sweep (outcome error or skipped) and superseded_run_cancel
   (outcome cancelled or refused). The rule that selects runs stays in the
-  cancel node. Sweep state is held through the state store port, never a file on
+  cancel node. A request with dry_run set cancels nothing. Sweep state is held through the state store port, never a file on
   one host; the default store is in process memory, so a restart starts a fresh
   memo, and the default sweep is a task on the runtime's event loop.
 
@@ -38,6 +38,9 @@ handler:
   input_model: omnimarket.nodes.node_superseded_run_sweep_effect.models.model_superseded_run_sweep_step.ModelSupersededRunSweepStepRequest
 
 operations:
+  - name: shadow_step
+    description: "Run one tick's sweep in dry run over the controller's request and record each row's kind and outcome."
+    transport: in_process
   - name: start_cancel_node
     description: "Run node_superseded_run_cancel_effect for one repository within the budget's remaining time."
     transport: in_process
@@ -68,6 +71,24 @@ descriptor:
 runtime_profiles:
   - effects
 
+# Bounds of one sweep step (OMN-28228); the request model and the handler hold no default of their own.
+sweep_step_bounds:
+  budget_s: 900.0
+  workers: 2
+  run_timeout_s: 120.0
+  min_run_s: 5.0
+# OMN-27690: the shadow step of the landing pass (python -m <this node>.runtime_sweep_shadow shadow-step). A dry run over the request the
+# controller wrote for the tick, bounded so it cannot hold the next scheduled tick back for long. tick_command and the
+# record file are under the worker's home; the request file is in the controller's state directory.
+sweep_shadow:
+  tick_command: .omninode/landing-controller/tick_command.json
+  tick_command_env: ONEX_LANDING_CONTROLLER_TICK_COMMAND
+  request_file: superseded-sweep-request.json
+  record_file: .local/state/omni/landing-pass-shadow/superseded-run-sweep.jsonl
+  budget_s: 90
+  workers: 2
+  run_timeout_s: 30
+  child_timeout_seconds: 130
 # OMN-28211: this step makes no GitHub call of its own. The cancel node it starts reads as the reader App and sends
 # only its cancels on the person's login; the block repeats that node's so this contract says the same.
 github_identity:

@@ -22,6 +22,7 @@ __all__ = [
     "api_key_from_environment",
     "explicit_credential",
     "refusal",
+    "refuse_own_models_only",
 ]
 
 
@@ -53,6 +54,18 @@ def explicit_credential(
             "$ONEX_API_BASE_URL) — there is no default gateway origin."
         )
     return base_url, SecretStr(key)
+
+
+def refuse_own_models_only() -> None:
+    """End the command while the person's rule keeps every task on models they run
+    (OMN-26620 AC220): nothing goes to OmniNode Cloud then, whoever asks."""
+    from omnimarket.handlers.model_scope_record import only_own_models
+
+    if only_own_models():
+        raise click.ClickException(
+            "Only your own models may get a task now, so nothing was sent to OmniNode "
+            "Cloud. To allow cloud models again, run: onex models only --clear"
+        )
 
 
 def refusal(store_detail: object, remediation: str) -> MachineCredentialMissing:

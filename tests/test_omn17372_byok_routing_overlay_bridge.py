@@ -157,7 +157,8 @@ class TestCatalog:
 
         entry = {
             "provider": "openrouter",
-            "plan": "free_tier",
+            # A plan the model overlay has no row for, so nothing is added to it.
+            "plan": "fixture_plan",
             "backend_id": "byok-openrouter",
             "endpoint_url": "https://openrouter.ai/api/v1/chat/completions",
             "models_url": "https://openrouter.ai/api/v1/models",

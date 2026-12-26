@@ -1,6 +1,6 @@
 schema_version: "1.0.0"
 ticket_id: OMN-28118
-delivers: [AC5]
+delivers: [AC4]
 title: A node's own contract declares where it runs and what proves it, the lab proof judge reads that, and a node with no determinable surface is refused at pre-commit and in the PR's CI
 summary: >-
   The landing lab proof refused 29 revisions with changed_path_live from 2026-12-16 to 2026-12-21, 27 because the silent node was absent from a hand-kept declaration list outside the node. A node contract can now carry a lab_proof_surface block (runs_by, reason, substitute_proof) that the judge reads from the probe text beside the overlay entries; a repository the overlay does not name is judged by its contracts alone. The judge node's contract-surface command classifies each touched node contract as local, consumed, declared or undetermined and refuses the undetermined ones at pre-commit and in the PR's CI. A silent runtime node, and a declared node with no substitute receipt, are still refused in the lab.
@@ -78,6 +78,15 @@ dod_evidence:
           tests/unit/nodes/node_lab_proof_judge_compute/test_contract_surface_wiring.py::test_hook_checks_only_staged_nodes_even_during_all_files
           tests/unit/nodes/node_lab_proof_judge_compute/test_contract_surface_wiring.py::test_caller_and_contract_use_the_same_snapshot
           -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28118-merge-scope
+    description: During a merge the hook judges only the nodes the merge commit authored, not those the merged branch brought in.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_lab_proof_judge_compute/test_contract_surface_wiring.py::test_merge_commit_judges_only_what_the_merge_authored -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn28118-registered-callers
     description: The public gate recognizes the registered CLI and skill dispatch without executing either caller.

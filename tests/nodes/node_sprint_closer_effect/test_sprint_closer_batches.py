@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""A closer run reads tickets in batches of the contract's width, starts no batch after the contract's run budget,
+"""A closer run reads at most the contract's width of tickets at once, starts none after the contract's run budget,
 names the tickets it did not reach and reads them first in the next run, and records a failed ticket while the
 others are still read."""
 
@@ -22,6 +22,9 @@ import yaml
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
+from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_run_verdict import (
+    CloserRunVerdict,
+)
 from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     LinearIssue,
@@ -39,6 +42,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserPlan,
     ModelSprintCloserRunResult,
 )
+from tests.nodes.node_sprint_closer_effect.closer_seam import stored_limits
 
 pytestmark = pytest.mark.unit
 
@@ -110,13 +114,15 @@ def _sources(
         TicketReadOrder,
     )
 
-    return LiveSprintCloserSources(
+    sources = LiveSprintCloserSources(
         linear=cast(Any, FakeLinear()),
         dod=cast(Any, dod),
         read_order=TicketReadOrder(state_dir),
         batch_width=width,
         run_budget_seconds=budget,
+        ticket_read_limits=stored_limits(),
     )
+    return sources
 
 
 def _plan(**kw: object) -> str:
@@ -143,13 +149,13 @@ async def env() -> AsyncIterator[WorkflowEnvironment]:
 async def _run(
     env: WorkflowEnvironment, sources: LiveSprintCloserSources, plan: str
 ) -> ModelSprintCloserRunResult:
-    acts = SprintCloserActivities(sources)
+    acts = SprintCloserActivities(sources, CloserRunVerdict())
     with ThreadPoolExecutor(max_workers=8) as pool:
         async with Worker(
             env.client,
             task_queue=QUEUE,
             workflows=[SprintCloserWorkflow],
-            activities=[acts.list_tickets, acts.run_ticket],
+            activities=[acts.list_tickets, acts.run_ticket, acts.run_verdict],
             activity_executor=pool,
         ):
             raw = await env.client.execute_workflow(
@@ -158,22 +164,18 @@ async def _run(
     return ModelSprintCloserRunResult.model_validate_json(raw)
 
 
-async def test_tickets_are_read_in_batches_of_the_width(
+async def test_no_more_than_the_width_is_read_at_once(
     env: WorkflowEnvironment, tmp_path: Path
 ) -> None:
     dod = FakeDod()
     result = await _run(env, _sources(dod, tmp_path, 2), _plan())
     assert dod.peak == 2
-    assert [sorted(dod.order[i : i + 2]) for i in (0, 2, 4)] == [
-        IDS[0:2],
-        IDS[2:4],
-        IDS[4:6],
-    ]
+    assert sorted(dod.order) == IDS
     assert [o.ticket_id for o in result.outcomes] == IDS
     assert result.not_reached == ()
 
 
-async def test_no_batch_starts_after_the_budget_and_the_rest_are_read_first_next_run(
+async def test_no_ticket_starts_after_the_budget_and_the_rest_are_read_first_next_run(
     env: WorkflowEnvironment, tmp_path: Path
 ) -> None:
     # The budget is spent on the test server's clock, which each read moves past it,

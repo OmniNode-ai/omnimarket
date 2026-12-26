@@ -10,8 +10,10 @@ synthetic values). Nothing here has a default: an absent key refuses the load an
 from __future__ import annotations
 
 from collections.abc import Mapping
+from importlib import resources
 from typing import Literal
 
+import yaml
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -102,6 +104,38 @@ class ModelOwnerRoute(BaseModel):
         return value
 
 
+class ModelFallbackRoute(BaseModel):
+    """The second path of an alarm the channel did not take: one MSG row on the ledger, to a declared lane (OMN-28167)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The lane the MSG row is addressed to.
+    lane: str = Field(min_length=1)
+    #: The ticket the MSG row carries in its ``ticket=`` cell.
+    ticket: str = Field(pattern=r"^OMN-\d+$")
+    #: The MSG row's free text: ``{condition}``, ``{subject}``, ``{detail}`` and ``{failure}`` are filled in.
+    text_template: str = Field(min_length=1)
+
+    @field_validator("text_template")
+    @classmethod
+    def _placeholders(cls, value: str) -> str:
+        for name in ("{condition}", "{subject}", "{detail}", "{failure}"):
+            if name not in value:
+                raise ValueError(f"the fallback template names no {name}")
+        return value
+
+
+class ModelResponderOwners(BaseModel):
+    """The contract's ``config.responder_owners``: conditions whose owner the alarm owner responder answers."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    conditions: tuple[str, ...]
+    #: The two bounds of the responder's policy.
+    owner_required_after_hours: float = Field(gt=0)
+    redispatch_after_hours: float = Field(gt=0)
+
+
 class ModelPlacementOutageSettings(BaseModel):
     """The bounds of the lab-wide placement outage and the lane start it triggers (OMN-27317)."""
 
@@ -129,6 +163,17 @@ class ModelPlacementOutageSettings(BaseModel):
         return value
 
 
+class ModelDeliveryProbeSettings(BaseModel):
+    """Where the delivery probe reaches the running member (OMN-26619)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The bus lane the running delivery member reads its command topic on.
+    bus_lane: str = Field(min_length=1)
+    #: The time the completed event of the test alarm has to arrive in.
+    timeout_seconds: float = Field(gt=0)
+
+
 class ModelDeliveryOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -139,6 +184,15 @@ class ModelDeliveryOverlay(BaseModel):
     #: Per-condition routes to an owner: one push notice and one MSG row addressed to the owner lane.
     #: Absent means no condition is routed, so an overlay written before the key existed still loads.
     owner_routes: dict[str, ModelOwnerRoute] = Field(default_factory=dict)
+    #: Where an alarm goes when the channel does not take its post (no destination, or a refusal): one MSG row per
+    #: episode under the ledger's dedupe window. The run still fails. Absent, the failure says there is no fallback.
+    #: A build older than the key refuses a document that carries it, as with ``repeat_interval_minutes``.
+    fallback_route: ModelFallbackRoute | None = None
+    #: An episode still in ALARM this many minutes after its last post is posted and routed to its owner again,
+    #: naming how long it has been open. The value is the settings store's; absent means no episode repeats, so a
+    #: document written before the key existed still loads. A build older than the key refuses a document that
+    #: carries it, so it is written only after every reader of the document runs a build that knows it.
+    repeat_interval_minutes: int | None = Field(default=None, ge=1)
     #: Where the episodes (active subjects, last ledger row, rows still to write) are kept between ticks.
     state_path: str = Field(min_length=1)
     #: The post policy (OMN-24562): which messages post, once per condition, reminded and resolved. Absent means
@@ -150,6 +204,10 @@ class ModelDeliveryOverlay(BaseModel):
     #: The lab-wide placement outage. Absent means a request carrying placement attempts is a failed run.
     placement_outage: ModelPlacementOutageSettings | None = None
 
+    #: The delivery probe's bus and time. Absent means the probe refuses, naming this block. A build older than the key
+    #: refuses a document that carries it, so it is written only after every reader runs a build that knows it.
+    delivery_probe: ModelDeliveryProbeSettings | None = None
+
     @model_validator(mode="after")
     def _one_push_per_outage(self) -> ModelDeliveryOverlay:
         if self.placement_outage and PLACEMENT_OUTAGE_CONDITION in self.owner_routes:
@@ -157,6 +215,16 @@ class ModelDeliveryOverlay(BaseModel):
                 f"{PLACEMENT_OUTAGE_CONDITION} takes no owner route: an owner route is a second push"
             )
         return self
+
+
+def load_responder_owners() -> ModelResponderOwners:
+    """The node contract's ``config.responder_owners``."""
+    text = (
+        resources.files(f"omnimarket.nodes.{NODE_NAME}") / "contract.yaml"
+    ).read_text(encoding="utf-8")
+    return ModelResponderOwners.model_validate(
+        yaml.safe_load(text)["config"]["responder_owners"]
+    )
 
 
 def load_overlay(environ: Mapping[str, str] | None = None) -> ModelDeliveryOverlay:
@@ -167,8 +235,12 @@ __all__ = [
     "NODE_NAME",
     "ModelChannelSettings",
     "ModelDeliveryOverlay",
+    "ModelDeliveryProbeSettings",
+    "ModelFallbackRoute",
     "ModelLedgerSettings",
     "ModelOwnerRoute",
     "ModelPlacementOutageSettings",
+    "ModelResponderOwners",
     "load_overlay",
+    "load_responder_owners",
 ]

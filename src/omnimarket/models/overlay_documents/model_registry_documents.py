@@ -135,24 +135,26 @@ DECLARED_ENTRY = re.compile(r"^\S+ ([A-Za-z_][A-Za-z0-9_]*)=")
 
 
 class ModelDeclaredSettingsOverlay(ModelVocabularyOverlay):
-    """The declared_settings register: a vocabulary whose ``declared_repo_variables`` lines the undeclared-read check can read.
+    """The declared_settings register: a vocabulary whose set-able lists hold lines the undeclared-read check can read.
 
-    A line that does not match ``DECLARED_ENTRY`` declares nothing, so a set that stored it would look good and change
-    nothing. The loader keeps its own pinned model; only the settings store's set uses this one.
+    A line in ``declared_repo_variables`` or ``declared_build_args`` that does not match ``DECLARED_ENTRY`` declares
+    nothing, so a set that stored it would look good and change nothing. The loader keeps its own pinned model; only the
+    settings store's set uses this one.
     """
 
     @model_validator(mode="after")
-    def _repo_variable_lines_are_readable(self) -> Self:
-        lines = (self.model_extra or {}).get("declared_repo_variables") or []
-        unreadable = [
-            line
-            for line in lines
-            if not (isinstance(line, str) and DECLARED_ENTRY.match(line))
-        ]
-        if unreadable:
-            raise ValueError(
-                f"declared_repo_variables lines the undeclared-read check cannot read: {unreadable}"
-            )
+    def _declared_lines_are_readable(self) -> Self:
+        for key in ("declared_repo_variables", "declared_build_args"):
+            lines = (self.model_extra or {}).get(key) or []
+            unreadable = [
+                line
+                for line in lines
+                if not (isinstance(line, str) and DECLARED_ENTRY.match(line))
+            ]
+            if unreadable:
+                raise ValueError(
+                    f"{key} lines the undeclared-read check cannot read: {unreadable}"
+                )
         return self
 
 

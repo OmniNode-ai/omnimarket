@@ -7,18 +7,31 @@ receive the store as an argument there. The source is declared in two places, re
 bootstrap inputs (``ONEX_SETTINGS_STORE_KIND`` and the inputs of its kind), then the bootstrap file the store provision
 node's overlay declares (``bootstrap_file``). A process that declares neither has no store, and the caller keeps the
 overlay file in force (bootstrap mode). A declared source that cannot be read or built raises: it is never skipped.
+
+A lab lane's in-process ``onex delegate`` has no store inputs and no store password, so :func:`resolve_lane_overlay_store`
+gives it the read ``onex settings get`` makes: the snapshot topic the store's projection publishes, on the bus the loader's
+overlay names under a root the process declares (OMN-23631). A customer's install declares no such overlay.
 """
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
+from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
-from omnimarket.handlers.node_overlay_reader import find_node_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    find_node_overlay,
+    load_structured_overlay,
+)
 from omnimarket.handlers.overlay_store.bootstrap_file import parse_bootstrap_file
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    NodeOverlayNotFoundError,
+)
 from omnimarket.handlers.overlay_store.store_backend_registry import (
     ProtocolStoreBackend,
 )
@@ -31,6 +44,10 @@ from omnimarket.handlers.overlay_store.store_wiring import (
 if TYPE_CHECKING:
     # Annotation only: importing the SPI protocol package costs a read process about a second (OMN-27756).
     from omnibase_spi.protocols.storage import ProtocolOverlayStore
+
+    from omnimarket.handlers.overlay_store.store_bus_snapshot import (
+        BusSnapshotOverlayStore,
+    )
 
 PROVISION_NODE = "node_settings_store_provision_effect"
 PROVISION_BOOTSTRAP_KEY = "bootstrap_file"
@@ -73,4 +90,107 @@ def resolve_declared_overlay_store(
     )
 
 
-__all__ = ["resolve_declared_overlay_store"]
+@dataclass(frozen=True)
+class LaneStore:
+    """The store and the name a refusal gives it."""
+
+    store: BusSnapshotOverlayStore
+    name: str
+
+
+def resolve_lane_overlay_store(
+    environ: Mapping[str, str], *, files: bool = False
+) -> LaneStore | None:
+    """The lane's snapshot store, or ``None`` when a store is declared or no searched root names the loader's overlay.
+
+    ``files=False`` searches the roots the process declares. ``files=True`` searches every root ``onex settings get``
+    searches, the host's store root and overlay clones among them, which a lab host that declares no root needs
+    (OMN-18925).
+    """
+    if environ.get(KIND_INPUT, "").strip():
+        return None
+    # Imported here: the loader's runtime reads its settings through the modules that import this one.
+    from omnimarket.models.overlay_store import ModelOverlayStoreLoadOverlay
+    from omnimarket.nodes.node_overlay_setting_set_effect.runtime_overlay_setting_set import (
+        LOADER_NODE,
+    )
+
+    try:
+        # store=None: this overlay names the store's own bus, so it is read before the store.
+        overlay = load_structured_overlay(
+            LOADER_NODE,
+            ModelOverlayStoreLoadOverlay,
+            environ,
+            store=None,
+            files=files,
+        )
+    except NodeOverlayNotFoundError:
+        return None
+    from omnimarket.handlers.overlay_store.bus_opener import workspace_root
+
+    return _store_at(
+        overlay.bus, overlay.bus_lane, overlay.kafka_bootstrap, workspace_root(environ)
+    )
+
+
+def resolve_process_overlay_store(
+    environ: Mapping[str, str] | None = None,
+) -> tuple[ProtocolOverlayStore | None, Mapping[str, str]]:
+    """The declared store, else the lane's snapshot store, and the bootstrap inputs that named it (OMN-19513).
+
+    ``environ`` defaults to the process environment. The store is None when the process declares neither.
+    """
+    env = os.environ if environ is None else environ
+    store = resolve_declared_overlay_store(env)
+    if store is None:
+        lane = resolve_lane_overlay_store(env)
+        store = None if lane is None else lane.store
+    return store, env
+
+
+@cache
+def _store_at(
+    bus: Literal["kafka", "inmemory"],
+    bus_lane: str | None,
+    kafka_bootstrap: str | None,
+    root: Path | None,
+) -> LaneStore:
+    """One store per declared bus per process, so one in-process run reads the topic once."""
+    # Imported here: the bus opener's package imports modules that read this one.
+    from omnimarket.handlers.overlay_store.bus_opener import (
+        open_lane_bus,
+    )
+    from omnimarket.handlers.overlay_store.store_bus_snapshot import (
+        BusSnapshotOverlayStore,
+    )
+    from omnimarket.nodes.node_overlay_setting_set_effect.runtime_overlay_setting_set import (
+        _contract,
+    )
+
+    contract = _contract()
+    config = contract["config"]
+    topic = contract["snapshot_read"]["topic"]
+
+    def open_bus() -> Any:
+        return open_lane_bus(
+            bus=bus,
+            lane=None if kafka_bootstrap or bus == "inmemory" else bus_lane,
+            kafka_bootstrap=kafka_bootstrap,
+            root=root,
+        )
+
+    return LaneStore(
+        store=BusSnapshotOverlayStore(
+            open_bus=open_bus,
+            topic=topic,
+            group_prefix=config["group_prefix"],
+            window_s=float(config["read_window_s"]),
+            idle_stop_s=float(config["read_idle_stop_s"]),
+            max_window_s=float(config["read_max_window_s"]),
+            tail_max_age_s=float(config["read_tail_max_age_s"]),
+        ),
+        name=f"snapshot topic {topic} on lane {bus_lane or bus}",
+    )
+
+
+__all__ = ["LaneStore", "resolve_declared_overlay_store", "resolve_lane_overlay_store"]

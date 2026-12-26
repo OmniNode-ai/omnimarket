@@ -13,6 +13,10 @@ from typing import Any
 
 import yaml
 
+from omnimarket.models.lab_alarm_delivery import (
+    EnumDeliveryOutcome,
+    ModelLabAlarmDeliveryResult,
+)
 from omnimarket.nodes.node_host_observability_install_effect.handlers.handler_observability_install import (
     HandlerObservabilityInstall,
 )
@@ -89,6 +93,16 @@ def _run(tmp_path: Path, *, publish_section: bool, publish: bool = True):
         environ={},
         publisher=publisher,
         clock=lambda: NOW,
+        # The stall alarm of a publishing readback has its own tests (test_io_stall_alarm.py).
+        deliver=lambda request: ModelLabAlarmDeliveryResult(
+            correlation_id=request.correlation_id,
+            condition=request.condition,
+            outcome=EnumDeliveryOutcome.NOTHING_NEW,
+            deliveries=(),
+            cleared=(),
+            retried=(),
+            state_kept=False,
+        ),
     )
     result = handler.handle(
         ModelObservabilityInstallRequest(

@@ -58,7 +58,12 @@ def guard_violations(workflow: dict[str, Any]) -> list[str]:
         )
     if lint.get("continue-on-error") is True:
         violations.append("the lint job is continue-on-error, so it cannot fail a PR")
-    if lint.get("if") not in (None, "always()"):
+    if lint.get("if") not in (
+        None,
+        "always()",
+        "${{ !github.event.pull_request.draft }}",
+        "always() && !github.event.pull_request.draft",
+    ):
         violations.append(f"the lint job can be skipped by {lint.get('if')!r}")
     steps: list[dict[str, Any]] = lint_steps(workflow)
     step = next((s for s in steps if s.get("name") == STEP_NAME), None)

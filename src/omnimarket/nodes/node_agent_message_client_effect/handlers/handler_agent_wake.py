@@ -7,8 +7,10 @@ never gives it more than the declared attempts, and it is marked done before not
 handed to the bus, so it is answered once. A send the bus refuses is not repeated: it may already be spooled.
 
 An answer never starts a turn, so two wakers cannot keep a round going; a thread also carries at most
-``max_exchanges_per_thread`` answers in one window. Turns are bounded by ``max_turns_per_hour``; a message over
+``max_exchanges_per_thread`` answers in one window (with every thread read, the count is over all of them). Turns are bounded by ``max_turns_per_hour``; a message over
 it waits. After ``max_consecutive_failures`` failed turns or sends the waker stops and raises one alarm.
+A message whose sender did not verify starts no turn, whatever ``accept_legacy`` says.
+The answer goes to the sender, in the sender's thread; only the alarm goes to ``reply_to``.
 """
 
 from __future__ import annotations
@@ -16,6 +18,9 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from importlib.resources import files
+
+import yaml
 
 from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_message import (
     ModelAgentMessage,
@@ -44,8 +49,15 @@ from omnimarket.nodes.node_agent_message_client_effect.runtime import (
     AgentMessageRuntime,
 )
 
-_READ_LIMIT = 1000
-_HOUR = timedelta(hours=1)
+_BOUNDS = yaml.safe_load(
+    (
+        files("omnimarket.nodes.node_agent_message_client_effect") / "contract.yaml"
+    ).read_text(encoding="utf-8")
+)["agent_wake_bounds"]
+_READ_LIMIT: int = _BOUNDS["read_limit"]
+_HOUR = timedelta(hours=_BOUNDS["rate_window_hours"])
+#: The ``thread`` setting that reads every thread; an unset one still refuses.
+_EVERY_THREAD = "*"
 #: The header the Concord relay puts first on what it carries; it names whom the answer is for.
 _CONCORD_SENDER = re.compile(r"^\[concord from ([A-Za-z0-9._:-]+) id=")
 
@@ -98,7 +110,12 @@ def reply_text(
 ) -> str:
     """The answer, addressed by its first word to whoever the carried message came from."""
     carried = _CONCORD_SENDER.match(message.text)
-    mention = carried.group(1) if carried else config.reply_mention
+    if carried:
+        mention = carried.group(1)
+    elif message.sender == config.reply_to:
+        mention = config.reply_mention
+    else:
+        mention = message.sender
     return f"@{mention} {answer.strip()}"[: config.max_reply_chars]
 
 
@@ -128,7 +145,7 @@ class HandlerAgentWake:
         result = runtime.read(
             ModelAgentMessageReadRequest(
                 to=config.agent_name,
-                thread=config.thread,
+                thread=None if config.thread == _EVERY_THREAD else config.thread,
                 since=since.isoformat(),
                 limit=_READ_LIMIT,
             )
@@ -162,16 +179,52 @@ class HandlerAgentWake:
 
         def refuse(message: ModelAgentMessage, reason: EnumAgentWakeRefusal) -> None:
             refused.append(
-                ModelAgentWakeRefusal(message_id=message.message_id, reason=reason)
+                ModelAgentWakeRefusal(
+                    message_id=message.message_id,
+                    sender=message.sender,
+                    thread=message.thread,
+                    reason=reason,
+                )
             )
             done(message)
 
-        pending = [m for m in result.messages if m.message_id not in state.handled]
+        # Across every thread, a broadcast is not a message to this agent and starts nothing.
+        pending = [
+            m
+            for m in result.messages
+            if m.message_id not in state.handled
+            and (config.thread != _EVERY_THREAD or m.to == config.agent_name)
+        ]
         for message in result.messages:
             newest = max(newest, message.sent_at)
+        for rejection in result.rejections:
+            if rejection.sender is None:
+                continue
+            key = f"rejected:{rejection.sender}:{rejection.message_id or ''}"
+            if key in state.handled:
+                continue
+            refused.append(
+                ModelAgentWakeRefusal(
+                    message_id=rejection.message_id or "",
+                    sender=rejection.sender,
+                    thread=rejection.thread,
+                    reason=(
+                        EnumAgentWakeRefusal.UNVERIFIED_SENDER
+                        if rejection.sender in config.allowed_senders
+                        else EnumAgentWakeRefusal.SENDER_NOT_ALLOWED
+                    ),
+                )
+            )
+            state = state.model_copy(
+                update={"handled": {**state.handled, key: clock()}}
+            )
+            checkpoint(state)
         for index, message in enumerate(pending):
             if message.sender not in config.allowed_senders:
                 refuse(message, EnumAgentWakeRefusal.SENDER_NOT_ALLOWED)
+                continue
+            if not message.sender_verified:
+                refuse(message, EnumAgentWakeRefusal.UNVERIFIED_SENDER)
                 continue
             if message.kind.value not in config.wake_kinds:
                 refuse(message, EnumAgentWakeRefusal.NOT_A_WAKE_KIND)
@@ -225,8 +278,8 @@ class HandlerAgentWake:
                 try:
                     runtime.send(
                         ModelAgentMessageSendRequest(
-                            to=config.reply_to,
-                            thread=config.thread,
+                            to=message.sender,
+                            thread=message.thread,
                             kind="answer",
                             platform=config.platform,
                             text=reply_text(config, message, answer),
@@ -260,7 +313,7 @@ class HandlerAgentWake:
                 state = state.model_copy(update={"stopped_reason": cause})
                 checkpoint(state)
                 stopped = True
-                alarm_sent = self._alarm(config, state, runtime)
+                alarm_sent = self._alarm(config, state, runtime, message.thread)
             else:
                 retry_after = config.retry_delay_seconds
             rest = pending[index + 1 if final else index :]
@@ -302,6 +355,7 @@ class HandlerAgentWake:
         config: ModelAgentWakeConfig,
         state: ModelAgentWakeState,
         runtime: AgentMessageRuntime,
+        failing_thread: str,
     ) -> bool:
         text = (
             f"@{config.reply_mention} ALARM agent waker for {config.agent_name} stopped after "
@@ -312,7 +366,9 @@ class HandlerAgentWake:
             runtime.send(
                 ModelAgentMessageSendRequest(
                     to=config.reply_to,
-                    thread=config.thread,
+                    thread=failing_thread
+                    if config.thread == _EVERY_THREAD
+                    else config.thread,
                     kind="notice",
                     platform=config.platform,
                     text=text[: config.max_reply_chars],

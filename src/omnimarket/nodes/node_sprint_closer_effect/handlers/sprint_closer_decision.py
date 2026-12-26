@@ -44,6 +44,8 @@ def render_comment(
     el: ModelEligibility,
     action: EnumCloserAction,
     fp: str,
+    *,
+    held_by_decision: bool = False,
 ) -> str:
     held_for = (
         f"This ticket is assigned to {ev.assignee}, so its state is left for them."
@@ -58,6 +60,8 @@ def render_comment(
         EnumCloserAction.COMMENT_MISSING: "Left open: not every acceptance criterion has a passing check or reading.",
         EnumCloserAction.NO_CHANGE: "No change.",
     }[action]
+    if held_by_decision:
+        head = "Left open: the closeout decision holds this ticket."
     lines = [f"actor: {actor}", "", head]
     if el.evidence:
         lines += ["", "Passing checks and readings:", *[f"- {e}" for e in el.evidence]]
@@ -74,8 +78,22 @@ class SprintCloserDecision:
         self._actor = actor
         self._last = last_fingerprint
 
-    def handle(self, request: ModelTicketEvidence) -> ModelTicketDecision:
+    def handle(
+        self,
+        request: ModelTicketEvidence,
+        closeout_missing: tuple[str, ...] = (),
+    ) -> ModelTicketDecision:
+        """``closeout_missing``: why the closeout decision node holds a ticket the eligibility rule would close."""
         el = decide_eligibility(request)
+        held = bool(closeout_missing) and el.verdict is EnumCloserVerdict.CLOSE
+        if held:
+            el = el.model_copy(
+                update={
+                    "verdict": EnumCloserVerdict.LEAVE,
+                    "basis": "",
+                    "missing": (*el.missing, *closeout_missing),
+                }
+            )
         if el.verdict is EnumCloserVerdict.CLOSE:
             # Only an assignee that was read, and is an owner's, lets the state change.
             action = (
@@ -98,5 +116,7 @@ class SprintCloserDecision:
             eligibility=el,
             action=action,
             fingerprint=fp,
-            comment=render_comment(self._actor, request, el, action, fp),
+            comment=render_comment(
+                self._actor, request, el, action, fp, held_by_decision=held
+            ),
         )

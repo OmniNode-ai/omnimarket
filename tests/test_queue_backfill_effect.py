@@ -33,7 +33,13 @@ def facts() -> ModelQueueBackfillRequest:
     return ModelQueueBackfillRequest.model_validate(
         {
             "sprint_tickets": [
-                {"id": f"OMN-{i}", "title": f"t{i}"} for i in range(1, 13)
+                {
+                    "id": f"OMN-{i}",
+                    "title": f"t{i}",
+                    "criteria": ["AC1: x"],
+                    "fix_site": "omnimarket@dev:src/omnimarket/__init__.py",
+                }
+                for i in range(1, 13)
             ],
             "live_claim_tickets": ["OMN-12"],
         }

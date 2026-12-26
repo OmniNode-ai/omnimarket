@@ -73,12 +73,15 @@ async def test_the_welcome_has_no_cards() -> None:
 
 
 async def test_a_small_terminal_keeps_the_compact_header() -> None:
-    rows, facts = await _shown(80, 24)
+    # Amended 2026-12-24 (OMN-26620 AC217): 80x24 has the big logo until the first task.
+    rows, facts = await _shown(80, 23)
     text = "\n".join(rows)
     assert "Build more. Spend less." not in text
     assert "View and manage" not in text
     assert facts["welcome"] is False
-    assert "Ask onex to delegate a task" in text, "the prompt must stay on screen"
+    # What the prompt offers is found a moment after the screen is drawn.
+    prompts = ("Ask onex to delegate a task", "Try “")
+    assert any(one in text for one in prompts), "the prompt must stay on screen"
 
 
 async def test_the_prompt_stays_on_screen_at_the_roomy_and_the_smallest_size() -> None:

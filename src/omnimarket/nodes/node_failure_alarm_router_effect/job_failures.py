@@ -37,6 +37,7 @@ JOB_CLASSES = frozenset({JOB_FAILURE, UNIT_RESTART_LOOP})
 
 _FAILED_STATUSES = frozenset({"failed", "timedout", "timed_out", "terminated"})
 _RESTART = re.compile(r"scheduled restart job|restart counter is at", re.IGNORECASE)
+_COUNTER = re.compile(r"restart counter is at (?P<count>\d+)", re.IGNORECASE)
 _ERROR_LINE = re.compile(
     r"traceback|error|exception|refused|failed|exit-code|status=\d", re.IGNORECASE
 )
@@ -139,8 +140,8 @@ def parse_job_runs(lines: list[str]) -> list[JobRun]:
     return runs
 
 
-def parse_unit_events(lines: list[str]) -> list[UnitEvent]:
-    """Journal records of the worker unit, oldest first: restarts, and the messages that look like errors."""
+def parse_unit_events(lines: list[str], host: str = "") -> list[UnitEvent]:
+    """Journal records of units, oldest first: restarts and error-like messages; ``host`` prefixes the unit name."""
     events: list[UnitEvent] = []
     for record in _records(lines):
         unit = (
@@ -160,7 +161,7 @@ def parse_unit_events(lines: list[str]) -> list[UnitEvent]:
         restart = bool(_RESTART.search(message))
         events.append(
             UnitEvent(
-                unit=unit,
+                unit=f"{host}/{unit}" if host else unit,
                 at=at,
                 restart=restart,
                 message=cell(message.splitlines()[-1]),
@@ -210,13 +211,15 @@ def unit_restart_causes(
             event for event in mine if event.is_error and event.at <= restarts[-1].at
         ]
         error = errors[-1].message if errors else "no error line in the journal"
+        counter = _COUNTER.search(restarts[-1].message)
+        total = f", NRestarts {counter['count']}" if counter else ""
         found.append(
             Cause(
                 UNIT_RESTART_LOOP,
                 unit,
                 stamp_of(restarts[0].at),
                 cell(
-                    f"{len(restarts)} restarts in {rules.restart_window_minutes} minutes, error: {error}"
+                    f"{len(restarts)} restarts in {rules.restart_window_minutes} minutes{total}, error: {error}"
                 ),
                 blocker=True,
             )

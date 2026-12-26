@@ -372,6 +372,10 @@ def delegation_group(ctx: click.Context) -> None:
 
 #: S2 (YES OMN27629-CLAUDE-CLOUD): the onex CLI's own words; it may name commands.
 _CLOUD_REFUSED = {
+    "cloud_own_models_only": (
+        "Only your own models may get a task now, so Cloud stays off. To allow cloud "
+        "models again, run: onex models only --clear"
+    ),
     "cloud_sign_in_first": "Cloud needs you to sign in to {where} first: run onex{flag} login.",
     "cloud_not_set_up": (
         "{where} needs a cloud key: run onex{flag} cloud login --api-key-stdin "

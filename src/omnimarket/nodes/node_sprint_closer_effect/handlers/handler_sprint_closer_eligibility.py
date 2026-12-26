@@ -8,6 +8,9 @@ unrun, and every criterion the ticket labels is bound by a passing behaviour che
 is listed as evidence and the ticket is left with the refusal ``MERGED_NOT_PROVEN_RUNNING``, as the shared Done gate
 refuses a merge with no runtime proof (OMN-22334). A SEEN RUNNING reading or a ticked box meets nothing either.
 
+A requirement that begins "integrated:" is the exception (OMN-28327): no check answers it and it needs none bound;
+only a lab reading does (``sprint_closer_lab_reading``).
+
 ``missing`` names each reason a ticket is left.
 """
 
@@ -19,9 +22,15 @@ from temporalio import workflow
 with workflow.unsafe.imports_passed_through():
     from omnimarket.handlers.runtime_proof_close_rules import MERGED_NOT_PROVEN_RUNNING
 
+from omnimarket.models.criterion_reading.model_recorded_check_run import (
+    EnumRecordedRunReason,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_falsifier import (
     answering_checks,
     describe_targets,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_reading import (
+    judge_lab_readings,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckStatus,
@@ -33,7 +42,42 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
 )
 
 
+def _with_recorded_runs(ev: ModelTicketEvidence) -> ModelTicketEvidence:
+    """A lab check passes when every label of it has a recorded run that answers, and is otherwise unrun.
+
+    Its detail is then the reason of each label that has none, so it is never reported as failed or passed.
+    """
+    checks = []
+    for check in ev.checks:
+        if not check.lab_commands:
+            checks.append(check)
+            continue
+        labels = check.lab_labels
+        found = {
+            a.label: a for a in ev.recorded_runs if a.evidence_id == check.evidence_id
+        }
+        reasons = dict.fromkeys(
+            found[label].detail if label in found else "no recorded result"
+            for label in labels
+            if label not in found
+            or found[label].reason is not EnumRecordedRunReason.ANSWERED
+        )
+        checks.append(
+            check.model_copy(
+                update={"status": EnumCheckStatus.NOT_RUN, "detail": "; ".join(reasons)}
+                if reasons
+                else {
+                    "status": EnumCheckStatus.PASS,
+                    "detail": "",
+                    "test_commands": check.lab_commands,
+                }
+            )
+        )
+    return ev.model_copy(update={"checks": tuple(checks)})
+
+
 def decide_eligibility(ev: ModelTicketEvidence) -> ModelEligibility:
+    ev = _with_recorded_runs(ev)
     missing: list[str] = []
     evidence: list[str] = []
     if not ev.criteria:
@@ -41,16 +85,21 @@ def decide_eligibility(ev: ModelTicketEvidence) -> ModelEligibility:
             "the ticket labels no acceptance criterion (AC<n>), so nothing can be checked"
         )
 
+    lab = judge_lab_readings(ev)
     if ev.checks:
         bound: dict[str, list[str]] = {}
         for check in ev.checks:
             for label in check.binds:
                 bound.setdefault(label, []).append(check.evidence_id)
-            if check.status is EnumCheckStatus.PASS:
+            if check.lab_commands and check.status is not EnumCheckStatus.PASS:
+                missing.append(f"lab check {check.evidence_id}: {check.detail}")
+            elif check.status is EnumCheckStatus.PASS:
                 where = f" from {ev.contract_ref}" if ev.contract_ref else ""
                 binds = f" (binds {', '.join(check.binds)})" if check.binds else ""
                 evidence.append(
-                    f"dod_verify check {check.evidence_id} passed{binds}{where}"
+                    f"lab check {check.evidence_id} answered by a recorded run{binds}{where}"
+                    if check.lab_commands
+                    else f"dod_verify check {check.evidence_id} passed{binds}{where}"
                 )
             elif check.status is EnumCheckStatus.FAIL:
                 missing.append(
@@ -65,7 +114,7 @@ def decide_eligibility(ev: ModelTicketEvidence) -> ModelEligibility:
                     )
                 )
         for label in ev.criteria:
-            if label not in bound:
+            if label not in bound and label not in lab.labels:
                 missing.append(
                     f"{label} is bound by no dod_verify check in the contract"
                 )
@@ -93,6 +142,10 @@ def decide_eligibility(ev: ModelTicketEvidence) -> ModelEligibility:
                     f"{', '.join(unticked)} not ticked as met on the ticket"
                 )
 
+    missing.extend(ev.requirement_holds)
+    evidence.extend(lab.answers)
+    missing.extend(f"{h.label} is open: {h.detail}" for h in lab.holds)
+
     refusal: EnumCloserRefusal | None = None
     if not ev.checks:
         if ev.merged_prs:
@@ -114,12 +167,15 @@ def decide_eligibility(ev: ModelTicketEvidence) -> ModelEligibility:
             evidence=tuple(evidence),
             missing=tuple(missing),
             refusal=refusal,
+            lab_answered=lab.answered,
+            lab_holds=lab.holds,
         )
     return ModelEligibility(
         ticket_id=ev.ticket_id,
         verdict=EnumCloserVerdict.CLOSE,
         basis="checks",
         evidence=tuple(evidence),
+        lab_answered=lab.answered,
     )
 
 
@@ -131,9 +187,11 @@ def _falsifiers(
     answered: list[str] = []
     unanswered: list[str] = []
     for label in ev.criteria:
-        if label not in bound:
-            continue
         falsifier = typed.get(label)
+        if label not in bound or (
+            falsifier is not None and falsifier.kind is EnumFalsifierKind.LAB_READING
+        ):
+            continue
         if falsifier is None or falsifier.kind is not EnumFalsifierKind.TEST_RUN:
             reason = (
                 falsifier.reason if falsifier else "its falsifier was not read"

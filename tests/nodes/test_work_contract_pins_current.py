@@ -27,7 +27,7 @@ def test_lock_postdates_the_post_release_relock() -> None:
 
     lock = tomllib.loads((ROOT / "uv.lock").read_text())
     version = next(p["version"] for p in lock["package"] if p["name"] == "omnimarket")
-    assert tuple(int(x) for x in version.split(".")) >= (0, 4, 362), (
+    assert tuple(int(x) for x in version.split(".")) >= (0, 4, 365), (
         f"uv.lock predates the post-release re-lock: omnimarket {version}"
     )
 

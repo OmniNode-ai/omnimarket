@@ -15,6 +15,7 @@ capabilities:
   requires_secrets: true
   side_effect_class: external_write
 dependencies:
+  - omnibase-spi>=0.23.15,<0.24.0
   - pydantic>=2.11.0
   - pyyaml
   - temporalio>=1.35.0,<2.0.0

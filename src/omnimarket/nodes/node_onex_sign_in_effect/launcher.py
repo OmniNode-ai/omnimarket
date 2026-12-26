@@ -20,12 +20,15 @@ it false the key sign-in commands run signed out and a stored key or the contrac
 Before the check, the line is read by ``handlers/front_door.py`` (OMN-26620 AC193): a task
 in quotes becomes ``delegate``, which the check then covers, and the help page is onex's own.
 ``onex doctor`` and ``onex health`` show their result through ``omnimarket.handlers.doctor_view``.
+A ``-`` beside the task asks for the text that is piped in (AC208).
 """
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Final
 
 import click
@@ -44,6 +47,7 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.front_door import (
     help_page,
     meant,
     refuse_unknown_word,
+    without_dash,
 )
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings import (
     browser_login_required,
@@ -85,6 +89,7 @@ ALLOWED_SIGNED_OUT: Final[frozenset[tuple[str, ...]]] = frozenset(
         ("settings",),
         ("stack", "stop"),
         ("dashboard", "stop"),
+        ("completion",),
     }
 )
 
@@ -233,6 +238,72 @@ def _person_reads_stderr() -> bool:
         return False
 
 
+def _runs_a_task(args: Sequence[str]) -> bool:
+    """Whether the line runs a task, as far as it shows before the commands are loaded:
+    ``delegate``, a task in quotes, for no command's name has a space in it, or a ``-``,
+    which asks for the piped text."""
+    if "--help" in args:
+        return False
+
+    def quoted(word: str) -> bool:
+        return len(word.split()) > 1
+
+    # A task may itself start with a dash.
+    first = next((word for word in args if quoted(word) or word[:1] != "-"), "")
+    return "delegate" in args[:2] or quoted(first) or "-" in args
+
+
+def _with_piped_text(args: list[str], group: click.Group) -> list[str]:
+    """The line to run. A ``-`` beside the task asks for the piped text, which then goes
+    along with it (OMN-26620 AC208). Without one it stays behind, and a person is told.
+
+    Raises:
+        click.UsageError: the text cannot go along.
+    """
+    from omnimarket.handlers import piped_text
+
+    person = _person_reads_stderr()
+    line = without_dash(args, group)
+    if line is not None:
+        piped_text.take(line, person=person)
+        return line
+    reads_it = {"-", "--prompt-file=-"} & set(args)  # the task itself
+    if person and not reads_it and piped_text.waits():
+        click.echo(piped_text.NOT_SENT, err=True)
+    return args
+
+
+def _say_too_long(args: Sequence[str]) -> None:
+    """Why no model answered, when the task was too long for each one (OMN-26620 AC208).
+    The commands of delegation say that it failed, and not this."""
+    from omnimarket.handlers import piped_text, task_context
+
+    if task_context.was_too_long() and (
+        _person_reads_stderr() or not piped_text.READ_BY_A_PROGRAM & set(args)
+    ):
+        click.echo(piped_text.TOO_LONG, err=True)
+
+
+def _keep_run_here(args: Sequence[str]) -> None:
+    """Keep a ``delegate`` run in this process when another one could not serve it.
+
+    Only a script that asks for the machine output, and gave this run nothing else,
+    leaves it to ``delegate`` to move the run (OMN-20288).
+    """
+    if args[:1] != ["delegate"]:
+        return
+    from omnimarket.handlers import piped_text, run_progress, task_context
+
+    if (
+        run_progress.heard()
+        or task_context.given()
+        or not piped_text.READ_BY_A_PROGRAM & set(args)
+    ):
+        from omnimarket.handlers.delegate_in_this_process import keep_run_here
+
+        keep_run_here()
+
+
 def hand_over(args: list[str]) -> None:
     """Run omnibase_core's cli with ``args`` as the command line."""
     _core_cli().main(args=args, prog_name="onex")
@@ -246,16 +317,33 @@ def main(argv: Sequence[str] | None = None) -> None:
     except EnvironmentFlagError as exc:
         click.echo(str(exc), err=True)
         sys.exit(2)
-    if "delegate" in args[:2] and "--help" not in args:
+    if not _runs_a_task(args):
+        _run(args, a_task=False)
+        return
+    from omnimarket.handlers.tool_environment_swap import hold_while_it_runs
+
+    with hold_while_it_runs(Path(sys.prefix)) as same:
+        if (
+            not same and argv is None
+        ):  # an update came first: once more, with the new onex
+            from omnimarket.handlers.onex_launcher import onex_argv
+
+            onex = onex_argv()
+            os.execv(onex[0], [*onex, *sys.argv[1:]])
+        _run(args, a_task=True)
+
+
+def _run(args: list[str], *, a_task: bool) -> None:
+    if a_task:
         from omnimarket.handlers import task_context
 
         task_context.connect()  # what the onex TUI gives with a task (AC201)
-    if args[:1] == ["delegate"] and "--help" not in args:
-        # Loading onex takes seconds; the code of the model call loads beside it (OMN-26620 AC198).
-        from omnimarket.handlers import model_process, run_progress
+        if args[0] != "cloud":
+            # Loading onex takes seconds; the code of the model call loads beside it (OMN-26620 AC198).
+            from omnimarket.handlers import model_process, run_progress
 
-        run_progress.connect()
-        model_process.load_ahead()
+            run_progress.connect()
+            model_process.load_ahead()
     group = _core_cli()
     args = meant(args, group)
     page = help_page(args, group)
@@ -271,10 +359,21 @@ def main(argv: Sequence[str] | None = None) -> None:
             sys.exit(1)
     try:
         refuse_unknown_word(args, group)
+        if a_task:
+            args = _with_piped_text(args, group)
     except click.UsageError as refused:
         refused.show()
         sys.exit(refused.exit_code)
-    hand_over(args)
+    except KeyboardInterrupt:  # while it waited for the piped text
+        sys.exit(130)
+    if a_task:
+        _keep_run_here(args)
+    try:
+        hand_over(args)
+    except SystemExit as ended:
+        if a_task and ended.code:
+            _say_too_long(args)
+        raise
 
 
 if __name__ == "__main__":

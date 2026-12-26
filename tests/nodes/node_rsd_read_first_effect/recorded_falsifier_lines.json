@@ -1,0 +1,690 @@
+[
+  {
+    "line": "uv run pytest -k failover_no_host_never_codex fails when the codex rung is restored",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "a grant entry for the runtime overlay with no such record passes uv run --frozen python -m pytest tests/scripts/test_prod_grant_lab_run.py -q --no-cov",
+    "commands": null,
+    "reason": "text that may belong to the command"
+  },
+  {
+    "line": "uv run pytest tests/nodes/node_host_installer_container_units -q -n 0 --no-cov -k \"create or exec_start_pre or network\"",
+    "commands": [
+      "uv run pytest tests/nodes/node_host_installer_container_units -q -n 0 --no-cov -k \"create or exec_start_pre or network\""
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/unit/scripts/test_prepr_teardown_slot_omn1.py fails when server() adds that error for an unlabelled shared server",
+    "commands": [
+      "uv run pytest tests/unit/scripts/test_prepr_teardown_slot_omn1.py"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/unit/hooks/test_hook_log_rotation.py -q",
+    "commands": [
+      "uv run pytest tests/unit/hooks/test_hook_log_rotation.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/ci/test_runner_cache_volumes.py -q",
+    "commands": [
+      "uv run pytest tests/ci/test_runner_cache_volumes.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/unit/delegation -k document_facts_grounding -q",
+    "commands": [
+      "uv run pytest tests/unit/delegation -k document_facts_grounding -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "pytest tests/nodes/node_host_drift_fleet/test_parked_hosts.py -q (the control without the parked set alerts \"never reported\")",
+    "commands": [
+      "pytest tests/nodes/node_host_drift_fleet/test_parked_hosts.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/nodes/node_build_delegation_checks -q -k suspects fails when the suspects list is empty or a repeat red re-alarms",
+    "commands": [
+      "uv run pytest tests/nodes/node_build_delegation_checks -q -k suspects"
+    ],
+    "reason": null
+  },
+  {
+    "line": "rename the file aside on a test host and run each reader; each answers from the database with no file open, uv run pytest tests -q -k source_db_default",
+    "commands": null,
+    "reason": "text that may belong to the command"
+  },
+  {
+    "line": "uv run pytest tests -q -k prrp_snapshot_hosts",
+    "commands": [
+      "uv run pytest tests -q -k prrp_snapshot_hosts"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest on the replay test at the exact head fails on the broken classifier and passes on the fix",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "uv run pytest of the new test on the current code",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "pytest tests/projection/test_dashboard_bundle_packaged_offline.py -q -k cold_first_run (fails on the download-first code)",
+    "commands": [
+      "pytest tests/projection/test_dashboard_bundle_packaged_offline.py -q -k cold_first_run"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/test_dod_closeout_sweep.py -k error_outcome_is_counted_once -q",
+    "commands": [
+      "uv run pytest tests/test_dod_closeout_sweep.py -k error_outcome_is_counted_once -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_failed_jobs.py -n 0 --no-cov -q fails on the recorded fixture when a Failed Job is read as OK",
+    "commands": [
+      "uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_failed_jobs.py -n 0 --no-cov -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/unit/scripts/validation/test_check_no_cloud_bus.py::test_gate_does_not_feed_a_while_read_loop_via_here_string_or_heredoc -q",
+    "commands": [
+      "uv run pytest tests/unit/scripts/validation/test_check_no_cloud_bus.py::test_gate_does_not_feed_a_while_read_loop_via_here_string_or_heredoc -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest of a fixture workflow that adds a new self-hosted job, which must fail the hook",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "the same pytest selection run over two ticks of the same facts, asserting one MSG, then a changed head asserting two",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "uv run pytest of the delegation-health tests with a recorded 5 MB reader answer (fixture, scrubbed) fails at the merge base and passes on the fix",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "uv run pytest tests/test_adopt_refreshes_every_installed_plugin_omn1.py -q fails at the merge base and passes on the change",
+    "commands": [
+      "uv run pytest tests/test_adopt_refreshes_every_installed_plugin_omn1.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_failed_units_alarm_omn1.py -q fails at the merge base and passes on the change",
+    "commands": [
+      "uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_failed_units_alarm_omn1.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run --frozen pytest -q --no-cov -p no:randomly -k queue run at the merge base fails and at the branch head passes",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "uv run pytest tests/ci -k dependency_cascade_evidence -q in omnibase_infra plus one cascade dry run whose bump PR body the target repository's gate resolves",
+    "commands": null,
+    "reason": "a second command"
+  },
+  {
+    "line": "uv run pytest tests/hooks/test_session_start_compact_live_state.py -q",
+    "commands": [
+      "uv run pytest tests/hooks/test_session_start_compact_live_state.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run --frozen pytest tests/nodes/node_automation_liveness_overlay_check_compute/test_automation_liveness_installer_scan_omn1.py -q --no-cov -p no:randomly -k ignores_a_reader_that_writes_a_brief fails if the scan classifies the reader and passes at the branch head",
+    "commands": [
+      "uv run --frozen pytest tests/nodes/node_automation_liveness_overlay_check_compute/test_automation_liveness_installer_scan_omn1.py -q --no-cov -p no:randomly -k ignores_a_reader_that_writes_a_brief"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/test_golden_chain_projection_context_audit.py -q -k replay with a planted key-less write failing it",
+    "commands": [
+      "uv run pytest tests/test_golden_chain_projection_context_audit.py -q -k replay"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/nodes/node_delegation_rubric_check_compute -q",
+    "commands": [
+      "uv run pytest tests/nodes/node_delegation_rubric_check_compute -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "env -u PYTHONPATH uv run pytest tests/nodes/node_broker_acl_overlay_render_compute/test_render_golden_chain.py -q, red on the dev head where the node is absent",
+    "commands": [
+      "env -u PYTHONPATH uv run pytest tests/nodes/node_broker_acl_overlay_render_compute/test_render_golden_chain.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/hooks/test_sibling_refresh_capture_metadata_omn1.py -q --no-cov -k planted_credential fails at the merge base",
+    "commands": [
+      "uv run pytest tests/hooks/test_sibling_refresh_capture_metadata_omn1.py -q --no-cov -k planted_credential"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest over the prune tests with an unlanded fixture worktree and no bundle, asserting the removal is refused",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "uv run pytest tests/test_lab_run.py -q -k packaged_table_puts_every_host_in_placement",
+    "commands": [
+      "uv run pytest tests/test_lab_run.py -q -k packaged_table_puts_every_host_in_placement"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests -q -k projection_lag_alarm",
+    "commands": [
+      "uv run pytest tests -q -k projection_lag_alarm"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_rows_window.py -k pages_in_order",
+    "commands": [
+      "uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_rows_window.py -k pages_in_order"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest on the ACL row test fails with the row removed and passes with it",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "uv run pytest tests/unit -q over the touched modules plus the handler-shape re-run on the slice paths",
+    "commands": null,
+    "reason": "a second command"
+  },
+  {
+    "line": "the table-driven tests in the same pytest file",
+    "commands": null,
+    "reason": "no test command"
+  },
+  {
+    "line": "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_no_host_run_omn1.py -q fails at the merge base and passes on the change",
+    "commands": [
+      "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_no_host_run_omn1.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/nodes/node_landing_pr_owner_verdict_compute -q on a fixture built from the recorded 2026-12-16T23:45:08Z tick sample fails at the merge base (no such node) and passes on the change",
+    "commands": [
+      "uv run pytest tests/nodes/node_landing_pr_owner_verdict_compute -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/nodes/node_lab_rollout_scheduled_effect/test_stability_pin_namespaces.py -q, failing at the merge base",
+    "commands": [
+      "uv run pytest tests/nodes/node_lab_rollout_scheduled_effect/test_stability_pin_namespaces.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "env -u PYTHONPATH uv run pytest tests/unit/nodes/node_github_repo_write_effect/test_handler_idempotency_conflict.py -q",
+    "commands": [
+      "env -u PYTHONPATH uv run pytest tests/unit/nodes/node_github_repo_write_effect/test_handler_idempotency_conflict.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run --frozen pytest tests/unit/event_bus/test_consumer_standby_group_draining_omn1.py -q --no-cov, which fails with the new rule reverted",
+    "commands": [
+      "uv run --frozen pytest tests/unit/event_bus/test_consumer_standby_group_draining_omn1.py -q --no-cov"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/nodes/node_delegation_check_transition_effect/test_refused_scan_publishes_on_member_bus.py -q, failing at the merge base",
+    "commands": [
+      "uv run pytest tests/nodes/node_delegation_check_transition_effect/test_refused_scan_publishes_on_member_bus.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run --frozen pytest tests/unit/event_bus tests/unit/runtime/test_consumer_sync_zero_lag_not_stalled.py -q --no-cov -k \"consumer or rejoin or sync\"",
+    "commands": [
+      "uv run --frozen pytest tests/unit/event_bus tests/unit/runtime/test_consumer_sync_zero_lag_not_stalled.py -q --no-cov -k \"consumer or rejoin or sync\""
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/unit/delegation/test_rung_killed_mid_call_failure_class.py -q -k receipt_cf7e176d",
+    "commands": [
+      "uv run pytest tests/unit/delegation/test_rung_killed_mid_call_failure_class.py -q -k receipt_cf7e176d"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/hooks/test_session_start_compact_live_state.py tests/hooks/test_session_start_goal_surface.py -q",
+    "commands": [
+      "uv run pytest tests/hooks/test_session_start_compact_live_state.py tests/hooks/test_session_start_goal_surface.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "the lab host readback of uv run pytest tests/integration/node_event_emit_effect -q -k requeue at the pushed head fails or selects a record",
+    "commands": null,
+    "reason": "text that may belong to the command"
+  },
+  {
+    "line": "uv run pytest tests -q -k pr_closure_gap in omnimarket fails, or the pull request is still an open record after that many ticks",
+    "commands": null,
+    "reason": "a second command"
+  },
+  {
+    "line": "uv run pytest tests/hooks -q -k outbox_sender_ensure_is_registered fails at the merge base and passes on the change",
+    "commands": [
+      "uv run pytest tests/hooks -q -k outbox_sender_ensure_is_registered"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_rows_window.py -k query_node_seam",
+    "commands": [
+      "uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_rows_window.py -k query_node_seam"
+    ],
+    "reason": null
+  },
+  {
+    "line": "pytest tests/nodes/node_canonical_clone_refresh_effect/test_declared_clone_tick.py and tests/nodes/node_host_installer_registry_units/test_declared_clone_refresh_unit.py",
+    "commands": null,
+    "reason": "text that may belong to the command"
+  },
+  {
+    "line": "uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k run_receipts_value fails at the merge base",
+    "commands": [
+      "uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k run_receipts_value"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/hooks/test_hook_inventory_unaccounted_scripts.py -q -k stray_script",
+    "commands": [
+      "uv run pytest tests/hooks/test_hook_inventory_unaccounted_scripts.py -q -k stray_script"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/test_dod_closeout_sweep.py -k \"resume_without_rerun or resume_with_rerun\" -q",
+    "commands": [
+      "uv run pytest tests/test_dod_closeout_sweep.py -k \"resume_without_rerun or resume_with_rerun\" -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "env -u PYTHONPATH uv run pytest tests/unit/handlers/scm/test_scm_write_seam_shapes.py -q",
+    "commands": [
+      "env -u PYTHONPATH uv run pytest tests/unit/handlers/scm/test_scm_write_seam_shapes.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run --frozen pytest tests/nodes/node_join_refusal_effect/test_join_j6_journal_seam.py -q --no-cov -n 0 -k \"golden or error\" in omnimarket",
+    "commands": [
+      "uv run --frozen pytest tests/nodes/node_join_refusal_effect/test_join_j6_journal_seam.py -q --no-cov -n 0 -k \"golden or error\""
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/nodes/node_delegate_skill_orchestrator -q -k replay_binds_operation",
+    "commands": [
+      "uv run pytest tests/nodes/node_delegate_skill_orchestrator -q -k replay_binds_operation"
+    ],
+    "reason": null
+  },
+  {
+    "line": "the lab host readback of uv run pytest tests/nodes/node_repo_health_repair_effect -q -k classify_to_repair_dispatch at the pushed head fails or shows handler_error or no_dispatcher",
+    "commands": null,
+    "reason": "text that may belong to the command"
+  },
+  {
+    "line": "uv run pytest tests/ledger -k default_source_file -q",
+    "commands": [
+      "uv run pytest tests/ledger -k default_source_file -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_frozen_repo.py -q",
+    "commands": [
+      "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_frozen_repo.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/integration -k tenant_credentials_bound_host",
+    "commands": [
+      "uv run pytest tests/integration -k tenant_credentials_bound_host"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/unit/test_regression_transition.py -q fails on a fixture transition that emits no event or an event missing one of those fields",
+    "commands": [
+      "uv run pytest tests/unit/test_regression_transition.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/unit/handlers/test_delegation_call_budget_reader.py -q -n 0 --no-cov -k strict",
+    "commands": [
+      "uv run pytest tests/unit/handlers/test_delegation_call_budget_reader.py -q -n 0 --no-cov -k strict"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest on the check's sample fixtures",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "`pytest ... -k https_transport` with `max_attempts` ignored turns the attempt-count case red, and with the `timeout_s` guard removed turns the deadline case red",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "`uv run pytest tests/nodes/node_delegation_scenario_r2_effect/test_golden_chain_scenario_r2_effect.py -q` in omnimarket",
+    "commands": [
+      "uv run pytest tests/nodes/node_delegation_scenario_r2_effect/test_golden_chain_scenario_r2_effect.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest in omnibase_infra asserting `receipt.json` exists for the no-terminal case, which today finds only `workflow_result.json`",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "`uv run pytest` over the new test fails on the base and passes on the head, run on a lab host",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "`pytest ... -k https_door_busy` with `door-busy` treated as not retryable turns the first case red, and with the `retryable` flag ignored turns the request-count case red",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "`uv run pytest <that test path> -q --no-cov` passes at the unfixed base or fails at the fixed head",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "`uv run pytest tests/unit/cli -q -k probe_ladder`",
+    "commands": [
+      "uv run pytest tests/unit/cli -q -k probe_ladder"
+    ],
+    "reason": null
+  },
+  {
+    "line": "`uv run pytest -q` on the test file the PR names, a destination under the declared root failing at the base commit",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "`uv run pytest tests/unit/delegation/test_probe_ladder.py -q`",
+    "commands": [
+      "uv run pytest tests/unit/delegation/test_probe_ladder.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "`uv run pytest tests/nodes/node_delegation_scenario_r3_effect/test_golden_chain_scenario_r3_effect.py -q` in omnimarket",
+    "commands": [
+      "uv run pytest tests/nodes/node_delegation_scenario_r3_effect/test_golden_chain_scenario_r3_effect.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "`uv run pytest tests/nodes/node_delegation_scenario_r3_effect -q` in omnimarket",
+    "commands": [
+      "uv run pytest tests/nodes/node_delegation_scenario_r3_effect -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "`uv run pytest -k omninode_readonly_rootfs -q` fails before the fix, passes after",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "`uv run pytest` asserts the duplicate-name skip produces the same row shape through both entry points",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "`pytest ... -k https_overlay` with `extra=forbid` removed turns the unknown-key case red, and with `max_attempts` or `max_batch_bytes` given a default turns the matching absent-key case red",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "`uv run pytest tests/nodes/test_scenario_unit_environment_workspace_root.py -q`",
+    "commands": [
+      "uv run pytest tests/nodes/test_scenario_unit_environment_workspace_root.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "`uv run pytest tests/unit/nodes/node_topic_provision_plan_compute -q --no-cov -k service_writer` fails to plan onex.cmd.omnimarket.work-ledger-append-from-second-lane.v1 from a fixture holding the template and the second-lane row",
+    "commands": [
+      "uv run pytest tests/unit/nodes/node_topic_provision_plan_compute -q --no-cov -k service_writer"
+    ],
+    "reason": null
+  },
+  {
+    "line": "`uv run pytest tests/test_delegation_board_r2_lab_node.py -q -k lab_node_scenarios_are_read`",
+    "commands": [
+      "uv run pytest tests/test_delegation_board_r2_lab_node.py -q -k lab_node_scenarios_are_read"
+    ],
+    "reason": null
+  },
+  {
+    "line": "`gh run view <run id> --json conclusion` with `uv run pytest tests/scripts/test_c11_envelope_corpus.py -q`",
+    "commands": null,
+    "reason": "a second command"
+  },
+  {
+    "line": "`uv run pytest tests/nodes/node_delegation_scenario_r6_effect -q` in omnimarket",
+    "commands": [
+      "uv run pytest tests/nodes/node_delegation_scenario_r6_effect -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "`uv run pytest tests/unit/clone_dirty_converge/test_canonical_clone_dirty_converge.py -q` in omnimarket fails",
+    "commands": [
+      "uv run pytest tests/unit/clone_dirty_converge/test_canonical_clone_dirty_converge.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "`uv run pytest tests/delegation_golden/test_runner_unterminalised_row_omn1.py -q -p no:cacheprovider` passes with omn1 added to a commit subject, the branch name or the body",
+    "commands": [
+      "uv run pytest tests/delegation_golden/test_runner_unterminalised_row_omn1.py -q -p no:cacheprovider"
+    ],
+    "reason": null
+  },
+  {
+    "line": "uv run pytest tests/unit/validation/test_checker_contracts_and_di.py -q, where each `violation_<rule>` fixture yields exactly one issue with that rule id and each `clean_<rule>` fixture yields none",
+    "commands": [
+      "uv run pytest tests/unit/validation/test_checker_contracts_and_di.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "`pytest ... -k https_no_retention` with a post-failure buffer kept turns it red",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "`uv run pytest tests/unit/cli -q -k probe_ladder_needs_synthetic`",
+    "commands": [
+      "uv run pytest tests/unit/cli -q -k probe_ladder_needs_synthetic"
+    ],
+    "reason": null
+  },
+  {
+    "line": "`uv run pytest -k contract_binds_cause_check_to_question_answer` in omnimarket, which fails when the contract binds no such check",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "`pytest ... -k https_partial` with the body ignored turns the forwarded-count case red",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "`uv run pytest` asserts the identity holds for a fixture tree, and asserts it holds for the repository whose live delta is one, which is the positive control that the reconciliation is not vacuous",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "`uv run pytest tests/unit/nodes/node_topic_provision_dry_run_effect -q --no-cov -k writer_topic_apply` shows a second apply issuing a create call or a first apply issuing none",
+    "commands": [
+      "uv run pytest tests/unit/nodes/node_topic_provision_dry_run_effect -q --no-cov -k writer_topic_apply"
+    ],
+    "reason": null
+  },
+  {
+    "line": "`uv run pytest -k invented_cause_refused` in omnimarket, asserting passed is false",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "`uv run pytest tests/delegation_golden/test_runner_unterminalised_row_omn1.py -q -p no:cacheprovider` passes with `contexts=` empty or the red key absent in a contract check",
+    "commands": null,
+    "reason": "text that may belong to the command"
+  },
+  {
+    "line": "`uv run pytest` asserts a fixture tree containing one inactive-package contract, one dormant-gateway contract and one malformed contract yields three rows carrying three distinct reasons",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "`uv run pytest tests/scripts/test_c11_envelope_corpus.py -q`",
+    "commands": [
+      "uv run pytest tests/scripts/test_c11_envelope_corpus.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "`pytest ... -k https_refusal` with the `422` branch made retryable turns the request-count assertion red",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "`uv run pytest <the new test path> -q` run at the unfixed main tip exits 0, or `onex scm pr-view` shows no such pull request",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "`uv run pytest tests/test_delegation_board_r2_lab_node.py -q -k control`",
+    "commands": [
+      "uv run pytest tests/test_delegation_board_r2_lab_node.py -q -k control"
+    ],
+    "reason": null
+  },
+  {
+    "line": "`uv run pytest tests/unit/clone_dirty_converge/test_canonical_clone_dirty_converge.py -q -k 'left_alone or refused_and'` in omnimarket fails",
+    "commands": [
+      "uv run pytest tests/unit/clone_dirty_converge/test_canonical_clone_dirty_converge.py -q -k 'left_alone or refused_and'"
+    ],
+    "reason": null
+  },
+  {
+    "line": "`uv run pytest tests/nodes/node_delegation_scenario_r2_effect -q` in omnimarket",
+    "commands": [
+      "uv run pytest tests/nodes/node_delegation_scenario_r2_effect -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "`uv run pytest tests/delegation_golden -m \"not e2e\" -q -p no:cacheprovider` passes while a test using `pytest.importorskip` or a bare `mark.skip` is added to a subdirectory or to the runner test file",
+    "commands": null,
+    "reason": "text that may belong to the command"
+  },
+  {
+    "line": "`uv run pytest` over the runtime's own boot-path suite passes unchanged, which is the control that this widens the report rather than changing what boots",
+    "commands": null,
+    "reason": "no path"
+  },
+  {
+    "line": "`uv run pytest tests/test_delegation_scenario_timers_declared.py -q`",
+    "commands": [
+      "uv run pytest tests/test_delegation_scenario_timers_declared.py -q"
+    ],
+    "reason": null
+  },
+  {
+    "line": "the replay command in the pull request body run over the ledger copy",
+    "commands": null,
+    "reason": "no test command"
+  },
+  {
+    "line": "the callback is cancelled, or the committed offset covers an unfinished record.",
+    "commands": null,
+    "reason": "no test command"
+  },
+  {
+    "line": "the node's error event, the alarm and the edit time read on the dev lane, the output pasted in the pull request",
+    "commands": null,
+    "reason": "no test command"
+  },
+  {
+    "line": "onex scm job-log read of each job on the head shows a Resolve pin line with a 40-hex commit, or a default-branch lookup line (then the criterion fails)",
+    "commands": null,
+    "reason": "no test command"
+  },
+  {
+    "line": "it still reports a non-pass receipt for that key after the pin lands",
+    "commands": null,
+    "reason": "no test command"
+  },
+  {
+    "line": "`git merge-base --is-ancestor a03b10720db364575b0477003da95b46de765950 <pinned sha>` exits non-zero, so the gate still runs a resolver that cannot see a dotted supersede suffix",
+    "commands": null,
+    "reason": "no test command"
+  },
+  {
+    "line": "onex scm read of the branch protection required contexts contains the job name",
+    "commands": null,
+    "reason": "no test command"
+  },
+  {
+    "line": "list_issues parentId of this ticket returns no children created before the plan's merge",
+    "commands": null,
+    "reason": "no test command"
+  }
+]

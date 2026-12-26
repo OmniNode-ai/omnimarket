@@ -20,6 +20,7 @@ on:
   push:
     branches: [main, 'hotfix/**']
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, dev]
   workflow_dispatch:
 
@@ -46,7 +47,8 @@ jobs:
     # same-file poller job failed, this `if:` evaluated false and the whole job
     # SKIPPED, which GitHub branch
     # protection treats as passing. See OMN-14668 for the precedent fix.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !github.event.pull_request.draft
 
     steps:
       - name: Checkout code

@@ -13,7 +13,7 @@ name: Non-dev base guard
 
 on:
   pull_request:
-    types: [opened, reopened, edited, synchronize, auto_merge_enabled, auto_merge_disabled]
+    types: [opened, reopened, edited, synchronize, auto_merge_enabled, auto_merge_disabled, ready_for_review, converted_to_draft]
 
 # OMN-19643: cancel only superseded pull request runs.
 concurrency:
@@ -37,6 +37,15 @@ jobs:
     timeout-minutes: 5
 
     steps:
+      # OMN-26815: a required context may not be skipped, so this job runs on a
+      # draft and stops here (tests/ci/test_draft_runs_nothing_omn26815.py).
+      - name: Refuse a draft
+        id: draft-refusal
+        if: github.event.pull_request.draft
+        run: |
+          echo "::error::This pull request is a draft. Mark it ready for review to run the tests."
+          exit 1
+
       - name: Check PR base branch
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}

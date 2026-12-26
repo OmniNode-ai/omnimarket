@@ -67,11 +67,32 @@ class ModelRuntimeDispatchTriggers(BaseModel):
     callers: tuple[ModelCallerTrigger, ...] = ()
 
 
+class ModelNodeStartReading(BaseModel):
+    """What was read of one contract's declared start."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    holds: tuple[str, ...] = Field(
+        default=(), description="The declarations whose named thing was read and holds."
+    )
+    problems: tuple[str, ...] = Field(
+        default=(), description="Why each declaration that does not hold earns nothing."
+    )
+    unnamed_command: str | None = Field(
+        default=None,
+        description="The on_demand command when it does not name the node.",
+    )
+    invalid_fields: str = Field(
+        default="", description="The runtime_dispatch trigger fields that do not read."
+    )
+
+
 __all__: list[str] = [
     "INSTALLER_REGISTRY_NODE",
     "NODE_PACKAGE_PREFIX",
     "ModelCallerTrigger",
     "ModelHostUnitTrigger",
+    "ModelNodeStartReading",
     "ModelOnDemandTrigger",
     "ModelRuntimeDispatchTriggers",
 ]

@@ -1,0 +1,10 @@
+{
+  "_provenance": {
+    "source": "strace -f -qq -e trace=connect,openat of /usr/bin/python3 -I lookups on a lab host, glibc 2.39, no nscd running, filtered to the lines parse_connects reads",
+    "captured_utc": "2026-12-24T18:25:00Z"
+  },
+  "account_passwd": "2691195 connect(3, {sa_family=AF_UNIX, sun_path=\"/var/run/nscd/socket\"}, 110) = -1 ENOENT (No such file or directory)\n2691195 connect(3, {sa_family=AF_UNIX, sun_path=\"/var/run/nscd/socket\"}, 110) = -1 ENOENT (No such file or directory)\n2691195 openat(AT_FDCWD, \"/etc/passwd\", O_RDONLY|O_CLOEXEC) = 3\n",
+  "account_group": "2691199 connect(3, {sa_family=AF_UNIX, sun_path=\"/var/run/nscd/socket\"}, 110) = -1 ENOENT (No such file or directory)\n2691199 connect(3, {sa_family=AF_UNIX, sun_path=\"/var/run/nscd/socket\"}, 110) = -1 ENOENT (No such file or directory)\n2691199 openat(AT_FDCWD, \"/etc/group\", O_RDONLY|O_CLOEXEC) = 3\n",
+  "host_getaddrinfo": "2691203 connect(3, {sa_family=AF_UNIX, sun_path=\"/var/run/nscd/socket\"}, 110) = -1 ENOENT (No such file or directory)\n2691203 connect(3, {sa_family=AF_UNIX, sun_path=\"/var/run/nscd/socket\"}, 110) = -1 ENOENT (No such file or directory)\n2691203 openat(AT_FDCWD, \"/etc/host.conf\", O_RDONLY|O_CLOEXEC) = 3\n2691203 openat(AT_FDCWD, \"/etc/resolv.conf\", O_RDONLY|O_CLOEXEC) = 3\n2691203 openat(AT_FDCWD, \"/etc/hosts\", O_RDONLY|O_CLOEXEC) = 3\n2691203 connect(3, {sa_family=AF_INET, sin_port=htons(53), sin_addr=inet_addr(\"127.0.0.53\")}, 16) = 0\n2691203 connect(3, {sa_family=AF_INET, sin_port=htons(53), sin_addr=inet_addr(\"127.0.0.53\")}, 16) = 0\n",
+  "host_gethostbyname": "2691209 openat(AT_FDCWD, \"/etc/host.conf\", O_RDONLY|O_CLOEXEC) = 3\n2691209 openat(AT_FDCWD, \"/etc/resolv.conf\", O_RDONLY|O_CLOEXEC) = 3\n2691209 connect(3, {sa_family=AF_UNIX, sun_path=\"/var/run/nscd/socket\"}, 110) = -1 ENOENT (No such file or directory)\n2691209 connect(3, {sa_family=AF_UNIX, sun_path=\"/var/run/nscd/socket\"}, 110) = -1 ENOENT (No such file or directory)\n2691209 openat(AT_FDCWD, \"/etc/hosts\", O_RDONLY|O_CLOEXEC) = 3\n"
+}

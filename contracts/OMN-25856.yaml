@@ -2,12 +2,20 @@ schema_version: 1.0.0
 ticket_id: OMN-25856
 title: A timed-out DoD verify command check kills its whole process tree
 summary: The evidence collector runs each command check in its own process group and kills the group when the check times out, so a check's uv and pytest children no longer outlive it inside the runtime container.
-delivers: [AC15]
+delivers: [AC21]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn25856-ac21-verifier-tool-set:
+      - label: AC21
+        criterion_hash: "6bcf669c13b37dc000e5a6b2acd0c31f8a79a03e187fa99f8e242532e457c9e2"
+        proposed_by: lane=q-verifiertools25856-0855
+    dod-omn25856-ac16-recorded-copy:
+      - label: AC16
+        criterion_hash: "639cf9122b6f019af186dfab060ccad9f78d93ca96f2982f2c460688a9016f82"
+        proposed_by: lane=q-ac16copy-0003
     dod-omn25856-ac4-ac5-pinned:
       - label: AC5
         criterion_hash: "5cbdefa5dc532ae736fadcc076c6384f9a3c2dafe45a9ccf9d09f57f00146199"
@@ -43,6 +51,16 @@ requirements:
   acceptance:
   - id: AC15
     statement: 'AC15: in node_linear_ticket_write_effect a read, read_batch, list_open or search answers while a write is in flight in the handler, and a second write still waits for the first -- falsifier: tests/nodes/node_linear_ticket_write_effect/test_reads_take_no_write_lock_omn25856.py fails'
+- id: req-omn25856-recorded-criteria-copy
+  statement: The recorded ticket copy the criteria drift tests read carries the labels a contract binds, so a bound live criterion does not read as deleted.
+  acceptance:
+  - id: AC16
+    statement: 'AC16: the recorded ticket copy that the two OMN-25856 criteria drift tests compare against carries AC15 and AC16, so a contract that binds either label reports no deleted label -- falsifier: tests/unit/contracts/test_omn25856_criteria_bindings_current.py or tests/unit/contracts/test_omn25856_live_criteria_drift.py reports a deleted label, or the recorded copy has no AC15 line'
+- id: req-omn25856-verifier-tool-set
+  statement: A check the running verifier cannot run is refused before a Done write, and a refused Done write names the failing command.
+  acceptance:
+  - id: AC21
+    statement: 'AC21: isolated: a contract check whose first tool the running verifier does not have is refused at authoring and by the closer''s local gate with that tool named, the declared verifier tool set no longer lists docker, and the refusal of a Done write keeps the failing command and its output tail -- falsifier: uv run pytest tests/nodes -q -k verifier_tool_set fails at the merge base'
 evidence_requirements:
 - kind: tests
   description: The focused regression, failing first with the surviving child process, then passing.
@@ -52,6 +70,22 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn25856-ac21-verifier-tool-set
+  description: A hosted docker check is refused at authoring and by the local Done gate naming docker, without being run; a failed command's message ends with the command; a refused Done write carries that command and the output tail with credential values redacted.
+  source: manual
+  binds_ac:
+  - AC21
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_dod_verify/test_verifier_tool_set_omn25856.py tests/nodes/node_linear_ticket_write_effect/test_verifier_tool_set_refusal_tail_omn25856.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-verifier-tool-set-integration-proof
+  description: Run the same tests on a lab host at the pushed head, where docker is installed and the local gate must still refuse the hosted docker item. Only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25856 --kind test -- uv run --frozen pytest tests/nodes/node_dod_verify/test_verifier_tool_set_omn25856.py tests/nodes/node_linear_ticket_write_effect/test_verifier_tool_set_refusal_tail_omn25856.py -q --no-cov -n 0 -p no:randomly
 - id: dod-omn25856-ac12-byok-writer-identity
   description: The intake store is built from the writer identity when both writer variables are set, from the process identity when neither is, and a half-set pair refuses without echoing a value.
   source: manual
@@ -462,4 +496,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_linear_ticket_write_effect/test_reads_take_no_write_lock_omn25856.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-ac16-recorded-copy
+  description: The recorded ticket copy carries the AC15 and AC16 lines and a contract binding of AC16 reads no deleted label, with the two criteria drift test files green. Against the copy without the AC16 line the two new tests fail with deleted:AC16.
+  source: manual
+  binds_ac:
+  - AC16
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/contracts/test_omn25856_criteria_bindings_current.py tests/unit/contracts/test_omn25856_live_criteria_drift.py -q --no-cov -n 0 -p no:randomly
     cwd: .

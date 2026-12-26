@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from omnimarket.models.model_ticket_io import (
     EnumTicketOperation,
@@ -56,6 +56,11 @@ class ModelTicketWriteFailed(_TicketTerminal):
     reason: str
     terminal_failure_cause: str
     finding_codes: list[str] = Field(default_factory=list)
+    retry_at: AwareDatetime | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="rate_limited: the UTC time Linear's allowance returns (OMN-27938).",
+    )
 
 
 class ModelTicketContractWritten(BaseModel):

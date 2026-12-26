@@ -45,6 +45,15 @@ class ModelNetUnitFile(BaseModel):
         return self
 
 
+class ModelNetUnitCardMemory(BaseModel):
+    """What a unit holds on one GPU once it serves: the card, by UUID or index, and its measured size."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    card: str = Field(min_length=1)
+    resident_gib: float = Field(gt=0)
+
+
 class ModelNetUnitDeclaration(BaseModel):
     """A single unit declaration in the overlay document."""
 
@@ -61,6 +70,8 @@ class ModelNetUnitDeclaration(BaseModel):
     # The budget's numbers are checked by the handler, which refuses each defect with its own typed reason
     # (gpu-budget-incomplete, gpu-budget-no-room, gpu-budget-kv-floor); this document model only requires a mapping.
     gpu_budget: dict[str, float | int] | None = None
+    # A unit that declares what it holds on a card is refused when the card cannot hold it beside what is there.
+    card_memory: ModelNetUnitCardMemory | None = None
     # A `server-package` unit names one package and the binaries it must provide; it declares no files.
     package: str = ""
     binaries: list[str] = Field(default_factory=list)

@@ -49,7 +49,10 @@ from tests.unit.cli.test_local_failed_skip_omn26620 import (
     pinned,
     state,
 )
-from tests.unit.cli.test_model_setup_local_url_omn21162 import server
+from tests.unit.cli.test_model_setup_local_url_omn21162 import (
+    _OpenAICompatible,
+    server,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -96,6 +99,9 @@ def test_nothing_left_is_a_handoff_to_claude(
     """F1."""
     _two_models(server)
     _test_local(pinned, "local-url", "local-url-2")
+    # Amended 2026-12-24 (OMN-26620 AC211): nobody else can answer, so both are asked
+    # again at once. They are still off.
+    monkeypatch.setattr(_OpenAICompatible, "do_GET", lambda it: it.send_error(503))
     effect = _Effect()
     terminal, evidence = _delegate(monkeypatch, tmp_path, effect)
     assert effect.calls == []
@@ -104,7 +110,8 @@ def test_nothing_left_is_a_handoff_to_claude(
     assert terminal.terminal_failure_reason == "no_rung_reachable"
     assert terminal.attempts_count == 0
     assert terminal.attempts == []
-    assert [t.returned_to_claude for t in read_history(evidence)] == [True]
+    # The task stays in the history, as one that was not answered.
+    assert [t.ok for t in read_history(evidence)] == [False]
     # Amended 2026-12-07 (OMN-26620, operator ruling "Notes out of 0.0.3"): the
     # skipped-model notes are no longer on the caller's terminal.
 

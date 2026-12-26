@@ -3,6 +3,11 @@
 name: node_delegation_health_compute
 node_type: compute
 runtime_profiles: [main]
+# No publisher names this node's command yet: the delegation check scan judges the failure share by the shared rule in
+# omnimarket.handlers.delegation_model_failure_share, not over the bus.
+caller_owed:
+  ticket: OMN-18925
+  criterion: AC9
 contract_version: {major: 1, minor: 0, patch: 0}
 node_version: "1.0.0"
 description: >-
@@ -50,6 +55,8 @@ inputs:
   required_local_model: {type: str, required: false, description: The ruled local model name read from the settings store; the first ordinary rung of the required tier must name it. Empty is not judged.}
   lanes_running: {type: int, required: false, description: Lanes with an open CLAIM that wrote a row inside the window.}
   hook_model_calls: {type: list, required: false, description: Model calls the hook events recorded per model (AssistantUsage events); a model with more hook calls than delegation events in the window is a call outside delegation. Absent is not judged.}
+  model_attempts: {type: list, required: false, description: Attempts per model and backend in the window with the unanswered ones by reason (length cut, provider HTTP error, time limit). Absent is not judged.}
+  model_failure_bound: {type: object, required: false, description: Share percent and minimum attempts read from the settings store; with attempts and no bound that part reads UNREADABLE.}
 outputs:
   correlation_id: {type: str}
   verdict: {type: str, enum: [OK, DEGRADED, UNREADABLE, UNTRUSTED]}
@@ -125,3 +132,6 @@ verdict_rules:
       route the calls through delegation: {smoke} --backend-id <claude-api backend for {model}>; then find the
       caller that bypasses it by joining the hook events of {model} to delegation_events on the lane and the
       correlation id, and move that caller to onex delegate
+    unanswered_share: >-
+      read the failed attempts of {model} on {backend_id}: a length cut is fixed at the output budget sent to it, a
+      provider HTTP error at the provider, a time limit at its capacity; then smoke it: {smoke} --backend-id {backend_id}

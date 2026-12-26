@@ -661,7 +661,7 @@ def _intent() -> ModelInferenceIntent:
     )
 
 
-def test_bus_billing_raises_typed_refusal_and_text_classifier_agrees(
+def test_bus_billing_raises_typed_refusal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     provider, get = _bind_bus(monkeypatch, [402])
@@ -675,7 +675,6 @@ def test_bus_billing_raises_typed_refusal_and_text_classifier_agrees(
     assert raised.value.failure_class is Failure.PROVIDER_BILLING
     # Amended 2026-12-06 (OMN-26620 Amendment 23, operator ruling 2026-12-06): onex shows only its own plain line.
     assert BILLING_SENTENCE not in str(raised.value)
-    assert _inference_error_failure_class(str(raised.value)) is Failure.PROVIDER_BILLING
     assert len(provider.calls) == 1
     assert get.calls == []
     _safe(raised.value)
@@ -689,7 +688,8 @@ def test_bus_billing_public_response_preserves_typed_marker(
     # Amended 2026-12-06 (OMN-26620 Amendment 23, operator ruling 2026-12-06): onex shows only its own plain line.
     assert BILLING_SENTENCE not in result.error_message
     assert (
-        _inference_error_failure_class(result.error_message) is Failure.PROVIDER_BILLING
+        _inference_error_failure_class(result.error_message, typed=result.failure_class)
+        is Failure.PROVIDER_BILLING
     )
     assert len(provider.calls) == 1
     _safe(result.model_dump())

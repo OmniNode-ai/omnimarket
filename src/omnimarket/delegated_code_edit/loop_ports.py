@@ -31,7 +31,6 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
 from typing import cast
@@ -50,7 +49,6 @@ from omnimarket.delegation.rubric.tool_use_transcript import (
     declared_tools_from_schemas,
     recorded_calls_request,
 )
-from omnimarket.handlers import delegate_receipt_fields as receipt_fields
 from omnimarket.handlers import delegate_retry_cause as retry_causes
 from omnimarket.inference.bridge_config_loader import resolve_bifrost_backend
 from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
@@ -66,9 +64,11 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
     bound_error,
     parse_turn_reply,
 )
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.delegate_run_receipt import (
+    read_delegate_receipt,
+)
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.pin_receipt import (
     delegate_run,
-    delegate_terminal,
     pin_violation,
 )
 from omnimarket.nodes.node_delegation_rubric_check_compute.models import (
@@ -161,63 +161,19 @@ def _run_subprocess(argv: list[str]) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _text_or_empty(path: Path) -> str:
+    """The file's text, or an empty text when it cannot be read."""
+    try:
+        return path.read_text()
+    except (OSError, UnicodeError):
+        return ""
+
+
 def check_fingerprint(exit_code: int | None, output: str) -> str:
     """A failure identity that ignores timings and addresses."""
     return hashlib.sha256(
         f"{exit_code}\0{_VOLATILE.sub('', output)}".encode()
     ).hexdigest()
-
-
-@dataclass(frozen=True)
-class _DelegateReceipt:
-    model: str = ""
-    model_revision: str = ""
-    tokens_in: int = 0
-    tokens_out: int = 0
-    failure: str = ""
-    retry_cause: str = ""
-    vetoed: bool = False
-
-
-def _read_delegate_receipt(path: Path) -> _DelegateReceipt:
-    """Read delegate metrics and failure details, tolerating malformed receipts."""
-
-    def block(value: object) -> dict[str, object]:
-        return cast("dict[str, object]", value) if isinstance(value, dict) else {}
-
-    try:
-        receipt = block(json.loads(path.read_text()))
-    except (OSError, ValueError, UnicodeError, RecursionError):
-        return _DelegateReceipt()
-    result = block(block(receipt.get("receipt")).get("result"))
-    terminal = delegate_terminal(result)
-    metrics = block(terminal.get("metrics"))
-    failures = [
-        receipt.get("status") if receipt.get("status") != "success" else "",
-        receipt.get("terminal_failure_cause"),
-        receipt.get("terminal_failure_reason"),
-        receipt.get("failure_reason"),
-        result.get("error"),
-        result.get("runtime_error_type"),
-    ]
-    null_terminal = "terminal_payload" in result and result["terminal_payload"] is None
-    if null_terminal:
-        failures.append("terminal_payload is null")
-    return _DelegateReceipt(
-        model=str(receipt.get("model") or ""),
-        model_revision=receipt_fields.model_revision(
-            receipt, result, terminal, metrics
-        ),
-        tokens_in=receipt_fields.tokens(metrics.get("input_tokens")),
-        tokens_out=receipt_fields.tokens(metrics.get("output_tokens")),
-        failure="; ".join(
-            text
-            for value in failures
-            if value and (text := " ".join(str(value).split()))
-        ),
-        retry_cause=retry_causes.delegate_retry_cause(receipt, null_terminal),
-        vetoed=receipt.get("terminal_failure_reason") == "quality_veto",
-    )
 
 
 class DelegatedCodeEditPorts:
@@ -665,7 +621,7 @@ class DelegatedCodeEditPorts:
             *IN_PROCESS_DELEGATE_FLAGS,
             *argv[flags_start + len(flags) :],
         ]
-        retry, _ = self._delegate_attempt(retry_argv)
+        retry = self._delegate_attempt(retry_argv)[0].after(reply)
         if retry.ok:
             return retry
         return retry.model_copy(
@@ -686,6 +642,7 @@ class DelegatedCodeEditPorts:
                     run_id="",
                     ok=False,
                     invalid_reason=f"onex delegate ran past {_DELEGATE_TIMEOUT_SECONDS} s",
+                    cut_off=True,
                 ),
                 "timed out",
             )
@@ -722,13 +679,20 @@ class DelegatedCodeEditPorts:
         text = ""
         if (run_dir / "result.txt").is_file():
             text = (run_dir / "result.txt").read_text()
-        receipt = _read_delegate_receipt(run_dir / "receipt.json")
+        receipt = read_delegate_receipt(_text_or_empty(run_dir / "receipt.json"))
+        cut_off = receipt.retry_cause == retry_causes.TIMED_OUT_CAUSE
+        # A run past its time limit can leave part of its answer: never read it.
+        cut_text = cut_off and bool(text)
+        if cut_text:
+            text = ""
         if not text:
             reason = (
                 f"onex delegate exited {result.returncode}: {result.stderr.rstrip()}"
                 if result.returncode != 0
                 else f"onex delegate run {run_id} returned no result text"
             )
+            if cut_text:
+                reason = f"onex delegate run {run_id} passed its time limit"
             if receipt.failure:
                 reason += f" | receipt: {receipt.failure}"
             # A pinned run whose answer a gate refused is the model's unusable
@@ -744,7 +708,9 @@ class DelegatedCodeEditPorts:
                 model=receipt.model,
                 model_revision=receipt.model_revision,
                 invalid_reason=bound_error(reason),
-            ), receipt.retry_cause
+                backend_id=receipt.backend_id,
+                cut_off=cut_off,
+            ), "" if cut_text else receipt.retry_cause
         actions, reason = parse_turn_reply(text)
         return ModelTurnReply(
             run_id=run_id,
@@ -756,6 +722,7 @@ class DelegatedCodeEditPorts:
             tokens_out=receipt.tokens_out,
             model=receipt.model,
             model_revision=receipt.model_revision,
+            backend_id=receipt.backend_id,
         ), ""
 
     # -- score ----------------------------------------------------------------

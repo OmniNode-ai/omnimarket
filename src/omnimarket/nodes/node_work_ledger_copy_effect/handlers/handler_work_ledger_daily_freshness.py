@@ -52,7 +52,8 @@ class HandlerWorkLedgerDailyFreshness:
     def _with_stores(
         self, ledger: ModelFreshnessResult, now: datetime
     ) -> ModelFreshnessResult:
-        stores = tuple(self._judge_store(name, now) for name in LAB_STORES)
+        names = LAB_STORES if self._stores is None else self._stores.declared_stores()
+        stores = tuple(self._judge_store(name, now) for name in names)
         bad = [s.store for s in stores if s.outcome is not EnumFreshnessOutcome.FRESH]
         if not bad:
             return ledger.model_copy(update={"stores": stores})

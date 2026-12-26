@@ -146,7 +146,7 @@ class HandlerRemoteLaneStop:
         status = str(receipt.get("status") or "")
         base = {"run_id": run_id, "host": host_name or None}
         try:
-            rows = _lane_rows(self._ledger.read_text(request.ledger_path), lane)
+            rows = _lane_rows(self._ledger.read_rows(lane), lane)
             claim, closer = _claim_and_closer(rows, run_id)
             if receipt.get("final") is True or status not in NOT_FINAL_STATUSES:
                 self._release_claims(request, receipt, base)
@@ -407,7 +407,7 @@ class HandlerRemoteLaneStop:
                 signals=signals,
                 **base,
             )
-        rows = _lane_rows(self._ledger.read_text(request.ledger_path), lane)
+        rows = _lane_rows(self._ledger.read_rows(lane), lane)
         _, closer = _claim_and_closer(rows, run_id)
         if closer is not None:  # the other closer won: this stop is a no-op
             return self._ended(

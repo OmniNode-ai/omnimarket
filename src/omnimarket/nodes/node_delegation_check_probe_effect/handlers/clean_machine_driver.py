@@ -38,6 +38,8 @@ SWITCH_MODULE = "omnibase_core.models.cli.model_cli_command_surface"
 SWITCH_ATTR = "OPERATOR_SWITCH_ENV"
 SWITCH_ON = "1"
 CUSTOMER_COMMANDS = ("delegate", "info", "local")
+#: The launcher module function that builds the click group a ``onex`` function launcher runs.
+LAUNCHER_GROUP = "_core_cli"
 
 
 def run(argv: list[str], env: Mapping[str, str] | None = None) -> dict[str, Any]:
@@ -108,7 +110,16 @@ def _onex_command() -> Any:
         raise RuntimeError(
             f"expected exactly one 'onex' console script, found {len(matches)}"
         )
-    return matches[0].load()
+    loaded = matches[0].load()
+    if isinstance(loaded, importlib.import_module("click").Command):
+        return loaded
+    # omninode-onex points ``onex`` at its sign-in launcher, a function that hands over to the click group it builds
+    build = getattr(importlib.import_module(matches[0].module), LAUNCHER_GROUP, None)
+    if build is None:
+        raise RuntimeError(
+            f"the 'onex' console script {matches[0].value} is no click command and builds none"
+        )
+    return build()
 
 
 def _walk(cmd: Any, path: list[str], parent: Any, out: list[dict[str, Any]]) -> None:

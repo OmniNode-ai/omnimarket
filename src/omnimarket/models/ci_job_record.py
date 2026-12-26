@@ -7,11 +7,16 @@ Shared: the collector writes it, and any node that judges or sizes limits reads 
 
 from __future__ import annotations
 
+from importlib.resources import files
+
+import yaml
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 #: A job cancelled this close before its limit still counts as cut at it: the server's clock starts the job
 #: slightly before the worker writes its first line.
-LIMIT_TOLERANCE_SECONDS = 30
+LIMIT_TOLERANCE_SECONDS: int = yaml.safe_load(
+    (files("omnimarket.models") / "contract.yaml").read_text(encoding="utf-8")
+)["ci_job_record"]["limit_tolerance_seconds"]
 
 
 class ModelCiJobRecord(BaseModel):

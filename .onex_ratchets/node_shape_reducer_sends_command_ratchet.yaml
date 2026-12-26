@@ -1,0 +1,11 @@
+# Shrink-only list of the breaks of one node shape rule that existed when the check was installed (OMN-27106).
+# One entry per break: the file, the rule id and the name the check reports. Entries are counted.
+# A break not listed here fails. A listed break that is gone fails until its entry is removed. The list may
+# not hold an entry the merge base's copy does not. write-lists only ever removes entries from this file.
+---
+schema_version: 1
+hook: node-shape-reducer-sends-command
+entries:
+  - path: src/omnimarket/nodes/node_delegation_routing_reducer/contract.yaml
+    rule: reducer_publishes_command
+    text: onex.cmd.omnibase-infra.invocation.v1

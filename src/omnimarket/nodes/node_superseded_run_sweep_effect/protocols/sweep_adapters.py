@@ -75,10 +75,12 @@ class ContractSecretToken:
 class CancelNodeStarter:
     """Runs the cancel node's handler for one repository within a timeout."""
 
-    async def run(self, repo: str, timeout_s: float) -> ModelSweepRun:
+    async def run(
+        self, repo: str, timeout_s: float, *, dry_run: bool = False
+    ) -> ModelSweepRun:
         start = time.monotonic()
         request = ModelSupersededRunSweepRequest(
-            correlation_id=uuid4(), repo=repo, dry_run=False
+            correlation_id=uuid4(), repo=repo, dry_run=dry_run
         )
         try:
             result = await asyncio.wait_for(cancel_superseded_runs(request), timeout_s)

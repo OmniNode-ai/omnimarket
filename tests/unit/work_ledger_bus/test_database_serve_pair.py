@@ -276,7 +276,8 @@ def test_the_rows_land_on_the_connection_that_holds_the_ledger(
     assert written == [held]
     assert "work-ledger-serve:rolling-work-ledger" in " ".join(held.log)
     assert any("idle_in_transaction_session_timeout" in line for line in held.log)
-    assert held.log[-1] == "close"
+    # OMN-28167: the transaction and its lock end with the step; the connection stays for the next one.
+    assert held.log[-1] == "commit"
 
 
 def test_a_holder_that_lost_its_connection_lands_nothing_and_is_asked_again(

@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The pending-required policy the node's packaged contract declares."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ModelPendingRequiredPolicy(BaseModel):
+    """The contract's ``pending_required`` block: how long a context may hold."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    bound_minutes: float = Field(..., gt=0)
+
+
+__all__: list[str] = ["ModelPendingRequiredPolicy"]

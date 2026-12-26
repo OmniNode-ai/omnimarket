@@ -52,7 +52,7 @@ descriptor:
   runtime_profiles: [effects]
   purity: impure
   idempotent: true
-  side_effects: [workflow-run-read, ledger-read, git-log-read, bus-publish, state-file-write]
+  side_effects: [workflow-run-read, ledger-read, git-log-read, postgres-read, bus-publish, state-file-write]
   timeout_ms: 300000
 
 input_model:
@@ -133,6 +133,7 @@ golden_path:
   - "A scan reads each watched check's finished runs through the SCM gateway"
   - "Each green to red transition not yet raised publishes one regression event, hands one alarm to the lab alarm delivery command and queues one fix lane unless a live CLAIM holds the check"
   - "A tick with no ledger route returns every watched check as unread and raises one alarm that the scan cannot run"
+  - "Each scan reads the attempt records of the stored window and hands one alarm naming each model whose unanswered share is at the stored bound; without the stored numbers it reads UNREADABLE"
   - "A red run the next run turned green inside one interval is a flap; the second flap in 24 hours raises a flap alarm"
 
 metadata:

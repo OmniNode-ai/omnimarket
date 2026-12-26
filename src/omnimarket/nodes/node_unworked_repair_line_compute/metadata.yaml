@@ -1,0 +1,23 @@
+name: node_unworked_repair_line_compute
+version: "0.1.0"
+description: "Unworked repair line compute: reads the landing controller's UNWORKED notices and answers one repair queue line per handed-off change and head"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_unworked_repair_line_compute: "omnimarket.nodes.node_unworked_repair_line_compute"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: none
+dependencies:
+  - "omnibase_core>=0.39.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "unworked-repair", "pure"]
+pack: "routing"
+display_name: "Unworked Repair Line Compute"
+node_role: "compute"

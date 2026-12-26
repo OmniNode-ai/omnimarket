@@ -47,6 +47,7 @@ def linux_host(monkeypatch: pytest.MonkeyPatch) -> None:
         "shutil.which", lambda name: "/usr/bin/uv" if name == "uv" else None
     )
     monkeypatch.delenv(READINESS_ENV, raising=False)
+    monkeypatch.delenv("ONEX_DEV_READINESS_PORT", raising=False)
 
 
 @pytest.mark.parametrize("unit", SCENARIO_UNITS)
@@ -77,6 +78,7 @@ def test_install_renders_the_dev_readiness_host_into_the_unit(
             path_overrides={},
             ledger_host_name="h053",
             dev_readiness_host="h201",
+            dev_readiness_port="9999",
             workspace_config_root=str(tmp_path / "config"),
         )
     )

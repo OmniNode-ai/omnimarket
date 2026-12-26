@@ -43,7 +43,7 @@ on:
     # workflow against an already-saturated fleet. The body/title/base-parsing
     # gates KEEP `edited`; that split
     # is machine-checked in tests/unit/workflows/test_edited_trigger_scope_omn16171.py.
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, dev]
   merge_group:
 
@@ -64,6 +64,15 @@ jobs:
     name: No Faked Boundary Gate
     runs-on: ubuntu-latest
     steps:
+      # OMN-26815: a required context may not be skipped, so this job runs on a
+      # draft and stops here (tests/ci/test_draft_runs_nothing_omn26815.py).
+      - name: Refuse a draft
+        id: draft-refusal
+        if: github.event.pull_request.draft
+        run: |
+          echo "::error::This pull request is a draft. Mark it ready for review to run the tests."
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:

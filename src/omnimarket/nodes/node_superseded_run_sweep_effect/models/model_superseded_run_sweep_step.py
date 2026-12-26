@@ -4,13 +4,21 @@
 
 from __future__ import annotations
 
+from importlib.resources import files
 from uuid import UUID
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.models.superseded_run.model_superseded_run_sweep import (
     ModelSupersededRunSweepResult,
 )
+
+_BOUNDS = yaml.safe_load(
+    (
+        files("omnimarket.nodes.node_superseded_run_sweep_effect") / "contract.yaml"
+    ).read_text(encoding="utf-8")
+)["sweep_step_bounds"]
 
 
 class ModelSupersededRunSweepStepRequest(BaseModel):
@@ -22,11 +30,21 @@ class ModelSupersededRunSweepStepRequest(BaseModel):
     tick: int
     heads: dict[str, tuple[tuple[str, str], ...]] = Field(default_factory=dict)
     budget_s: float = Field(
-        default=900.0, ge=0.0, description="Wall seconds one sweep may take."
+        default=_BOUNDS["budget_s"],
+        ge=0.0,
+        description="Wall seconds one sweep may take.",
     )
-    workers: int = Field(default=2, ge=1, description="Runs in flight together.")
+    workers: int = Field(
+        default=_BOUNDS["workers"], ge=1, description="Runs in flight together."
+    )
     run_timeout_s: float = Field(
-        default=120.0, gt=0.0, description="Wall seconds one repository's run may take."
+        default=_BOUNDS["run_timeout_s"],
+        gt=0.0,
+        description="Wall seconds one repository's run may take.",
+    )
+    dry_run: bool = Field(
+        default=False,
+        description="Read and decide as usual; the cancel node cancels nothing.",
     )
 
 

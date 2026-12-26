@@ -6,7 +6,7 @@ title: "The lab Kubernetes namespace rolls to the newest registry tag on its own
 summary: >-
   Adds a pure rollout decision node and a scheduled rollout effect node. The ticket's three written criteria concern the
   k3s agent unit and the read-only kubectl in another repository, so this change binds AC4 (the two nodes) and AC5 (the row names the failing step).
-delivers: ["AC4", "AC5", "AC6", "AC7", "DOD1", "AC10", "AC11", "AC13", "AC14"]
+delivers: ["AC22"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -36,6 +36,11 @@ requirements:
     acceptance:
       - id: "DOD1"
         statement: "DOD1: the omnimarket database readers run psql against the declared POSTGRES_HOST, POSTGRES_PORT and POSTGRES_USER, not docker exec into the removed database container; this is part of AC8, whose broker reads are not covered -- falsifier: uv run pytest tests/test_retired_docker_reader_omn27589.py -q fails at the merge base"
+  - id: "req-omn27589-ac9"
+    statement: "every dev-bus main member runs the image of the newest lab roll"
+    acceptance:
+      - id: "AC9"
+        statement: "AC9: every live runtime dev-bus main member, main-m included, is applied by the lab update and runs the image of the newest roll -- falsifier: a member whose image tag differs from deploy/omninode-runtime after a finished roll, read from the pods of the lab namespace"
   - id: "req-omn27589-ac10"
     statement: "a failed or rolled-back scheduled lab roll raises one alarm through the shared alert channel"
     acceptance:
@@ -56,12 +61,58 @@ requirements:
     acceptance:
       - id: "AC14"
         statement: "AC14: the lab rollout tick writes a merged_not_running row for the runtime deployment too when its running image lacks a merged runtime change older than one hour (the bound a contract default with a settings store override), naming the newest change and the tag still running -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect -q -k deployment_merged_not_running"
+  - id: "req-omn27589-ac15"
+    statement: "a branch deploy or release only takes a state directory the scheduled rollout has marked"
+    acceptance:
+      - id: "AC15"
+        statement: "AC15: a branch deploy or release given a state directory the scheduled rollout has not marked refuses with exit 2 and applies nothing (falsifier: an unmarked directory reaches the apply command)"
+  - id: "req-omn27589-ac16"
+    statement: "a Ready node whose kubelet cannot be reached through the API server raises an alarm"
+    acceptance:
+      - id: "AC16"
+        statement: "AC16: isolated: a Ready node whose kubelet cannot be reached through the API server raises one alarm naming it -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_node_unreachable_omn27589.py -q fails at the merge base and passes on the change"
+  - id: "req-omn27589-ac17"
+    statement: "a dev bus with no server for the delegate-skill topic raises a page alarm"
+    acceptance:
+      - id: "AC17"
+        statement: "AC17: node_lab_alarm's delegation_consumer_live condition returns ALARM at severity page when the dev bus has no live member consuming onex.cmd.omnimarket.delegate-skill.v1, OK when it has one and INDETERMINATE when the broker cannot be read -- falsifier: uv run pytest tests/nodes/node_lab_alarm -q --no-cov -k delegation_consumer"
+  - id: "req-omn27589-ac18"
+    statement: "a recorded roll hold stops the scheduled roll until the newest build holds its commit or it expires"
+    acceptance:
+      - id: "AC18"
+        statement: "AC18: a recorded roll hold naming the commit it waits for, its owner and its expiry makes the scheduled rollout apply nothing while it holds, still write the runtime merged_not_running row counting every missing change, and end by itself once the newest build holds that commit or it expires -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect -q"
+  - id: "req-omn27589-ac22"
+    statement: "the lane client settings give the consumer check's admin client the lane's declared SASL login"
+    acceptance:
+      - id: "AC22"
+        statement: "AC22: isolated: the lane client settings give the consumer check's admin client the lane's declared SASL login -- falsifier: uv run pytest tests/unit/test_lane_client_kwargs_sasl_omn27589.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn27589-lane-admin-sasl"
+    description: >-
+      On a SASL lane whose login is held in the environment, the lane client settings and the delegation consumer
+      check's admin config carry that login, and a plaintext lane takes none. The test file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC22"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/test_lane_client_kwargs_sasl_omn27589.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27589-lane-sasl-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the lane client settings test file runs through the lab work unit. It binds no
+      acceptance criterion; the Lab line carries the live broker reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27589 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/test_lane_client_kwargs_sasl_omn27589.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn27589-rollout-nodes-tests"
     description: >-
       The decision node's cases (newest tag by build time, one roll from the oldest running tag, alarms for images over
@@ -302,4 +353,107 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly -k deployment_merged_not_running"
+        cwd: "."
+  - id: "dod-omn27589-state-dir-mark"
+    description: >-
+      A deploy and a release given a state directory with no scheduled-rollout mark return exit 2, naming the directory,
+      call no command and write nothing into it; the directory a scheduled tick used (also one that found the roll lock
+      held) is accepted and applied to; a probe marks nothing. The two unmarked cases and the probe case fail without
+      the change.
+    source: "manual"
+    binds_ac: ["AC15"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_state_dir_mark_omn27589.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27589-node-unreachable"
+    description: >-
+      A Ready node whose kubelet read through the API server proxy answers 502 or a dial error raises one alarm naming it,
+      a later successful read of that node clears it, and a refused read, an unreachable API server or an unread node
+      list is INDETERMINATE, never OK. The test file fails at the merge base, where the condition does not exist.
+    source: "manual"
+    binds_ac: ["AC16"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_node_unreachable_omn27589.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27589-node-unreachable-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the node-unreachable test file runs through the lab work unit. It binds no
+      acceptance criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27589 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_node_unreachable_omn27589.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27589-delegation-consumer-live"
+    description: >-
+      The orchestrator group empty while projections stay live on the topic is ALARM, a live orchestrator member is OK,
+      and an unreadable broker, a listing with no group or a rebalancing group is INDETERMINATE; the canary tick runs
+      the condition. The test file fails at the merge base, where the condition does not exist.
+    source: "manual"
+    binds_ac: ["AC17"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_alarm -q --no-cov -p no:randomly -k delegation_consumer"
+        cwd: "."
+  - id: "dod-omn27589-delegation-consumer-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the delegation consumer tests run through the lab work unit. It binds no
+      acceptance criterion; the Lab line carries the live broker reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27589 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm -q --no-cov -p no:randomly -k delegation_consumer"
+        cwd: "."
+  - id: "dod-omn27589-roll-hold"
+    description: >-
+      A recorded hold applies nothing and the runtime row counts every missing change and names the hold; it ends once the
+      newest build holds the commit or at its expiry; a commit that cannot be compared keeps it, a record that does not load
+      applies nothing, and the host tick reads it from its state directory. The test file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC18"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27589-roll-hold-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the roll hold test file runs through the lab work unit. It binds no
+      acceptance criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27589 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_roll_hold_omn27589.py -q --no-cov -p no:randomly"
+  - id: "dod-omn27589-check-whole-tree"
+    description: >-
+      The check after a roll runs the smoke script from the whole committed tree, so a script that calls a program beside it,
+      which reads a file of the config folder, passes; the same script run alone in an empty folder fails. The named test fails
+      at the merge base, where the script is written out alone.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_check_reads_script_at_ref.py::test_the_files_the_script_calls_come_with_it -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27589-members-on-newest-roll"
+    description: >-
+      The scheduled roll with the real check at a committed ref, on a namespace holding member main-m: the roll finishes
+      and main-m runs the newest build. The named test fails at the merge base, where the check fails on a script that
+      calls a program beside it and the roll is taken back. It runs on a fake namespace; the reading of the running
+      pods is on the Lab line.
+    source: "manual"
+    binds_ac: ["AC9"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_check_reads_script_at_ref.py::test_the_update_applies_main_m_and_keeps_it_on_the_newest_build -q --no-cov -p no:randomly"
         cwd: "."

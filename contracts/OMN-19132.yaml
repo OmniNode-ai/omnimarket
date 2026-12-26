@@ -1,0 +1,142 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-19132"
+title: "The lab alarm raises when a delegation receipt's queue wait dwarfs its execution time"
+summary: >-
+  node_lab_alarm's delegation queue-wait condition reads two things: recent local receipts against the overlay's
+  queue-wait and execution bounds, and the share of every machine's runs, read from the delegation decisions exposure,
+  that waited longer than a bound for their pick-up over a window. It is one alarm, delivered by the severity router.
+  This change delivers AC7 and AC8. AC1 to AC5 keep their bindings. AC6 is left open on the ticket.
+delivers: ["AC7", "AC8"]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: ["public_api", "events"]
+requirements:
+- id: req-omn19132-ac1
+  statement: 'the positive control receipt raises exactly one alarm naming its run id and its queue wait'
+  acceptance:
+  - id: AC1
+    statement: 'AC1: the positive control receipt raises exactly one alarm naming its run id and its queue wait -- falsifier: uv run --frozen pytest tests/test_omn19132_delegation_queue_wait_alarm.py -q -n 0 --no-cov -p no:cacheprovider -k "positive_control"'
+- id: req-omn19132-ac2
+  statement: 'the negative control receipt and the nine healthy receipts raise nothing'
+  acceptance:
+  - id: AC2
+    statement: 'AC2: the negative control receipt and the nine healthy receipts raise nothing -- falsifier: uv run --frozen pytest tests/test_omn19132_delegation_queue_wait_alarm.py -q -n 0 --no-cov -p no:cacheprovider -k "negative_and_healthy"'
+- id: req-omn19132-ac3
+  statement: 'a receipt with a long queue wait and a long execution time raises nothing'
+  acceptance:
+  - id: AC3
+    statement: 'AC3: a receipt with a long queue wait and a long execution time raises nothing -- falsifier: uv run --frozen pytest tests/test_omn19132_delegation_queue_wait_alarm.py -q -n 0 --no-cov -p no:cacheprovider -k "slow_inference"'
+- id: req-omn19132-ac4
+  statement: 'a run with no recent receipts records that it evaluated the condition and found nothing to judge, distinctly from clearing receipts'
+  acceptance:
+  - id: AC4
+    statement: 'AC4: a run with no recent receipts records that it evaluated the condition and found nothing to judge, distinctly from clearing receipts -- falsifier: uv run --frozen pytest tests/test_omn19132_delegation_queue_wait_alarm.py -q -n 0 --no-cov -p no:cacheprovider -k "no_evidence or no_recent"'
+- id: req-omn19132-ac5
+  statement: 'the alarm names the receipt path, the run id and both millisecond figures'
+  acceptance:
+  - id: AC5
+    statement: 'AC5: the alarm names the receipt path, the run id and both millisecond figures -- falsifier: uv run --frozen pytest tests/test_omn19132_delegation_queue_wait_alarm.py -q -n 0 --no-cov -p no:cacheprovider -k "positive_control"'
+- id: req-omn19132-ac7
+  statement: 'the delegation queue-wait lab alarm condition meets AC1 to AC5 with positive, negative and slow-inference controls'
+  acceptance:
+  - id: AC7
+    statement: 'AC7: the delegation queue-wait lab alarm condition meets AC1 to AC5 with positive, negative and slow-inference controls -- falsifier: uv run --frozen pytest tests/test_omn19132_delegation_queue_wait_alarm.py -q -n 0 --no-cov -p no:cacheprovider'
+- id: req-omn19132-ac8
+  statement: 'one alarm per episode on the share of delegation runs that waited too long for their pick-up'
+  acceptance:
+  - id: AC8
+    statement: 'AC8: the lab alarm raises one alarm per episode when the share of delegation runs in a window that waited longer than a bound for their pick-up passes a second bound, names the window, the number of runs, the share and the longest wait, clears when a later window is under it, and reads both bounds and the window from the settings store, with no number of them in code or contract -- falsifier: uv run pytest tests/unit/nodes/node_lab_alarm/test_omn19132_pickup_wait.py -q -n 0 --no-cov'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn19132-ac1
+  description: 'AC1: the positive control receipt raises exactly one alarm naming its run id and its queue wait; the modules it imports do not exist at the merge base.'
+  source: manual
+  binds_ac:
+  - AC1
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run --frozen pytest tests/test_omn19132_delegation_queue_wait_alarm.py -q -n 0 --no-cov -p no:cacheprovider -k "positive_control"'
+    cwd: .
+- id: dod-omn19132-ac2
+  description: 'AC2: the negative control receipt and the nine healthy receipts raise nothing; the modules it imports do not exist at the merge base.'
+  source: manual
+  binds_ac:
+  - AC2
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run --frozen pytest tests/test_omn19132_delegation_queue_wait_alarm.py -q -n 0 --no-cov -p no:cacheprovider -k "negative_and_healthy"'
+    cwd: .
+- id: dod-omn19132-ac3
+  description: 'AC3: a receipt with a long queue wait and a long execution time raises nothing; the modules it imports do not exist at the merge base.'
+  source: manual
+  binds_ac:
+  - AC3
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run --frozen pytest tests/test_omn19132_delegation_queue_wait_alarm.py -q -n 0 --no-cov -p no:cacheprovider -k "slow_inference"'
+    cwd: .
+- id: dod-omn19132-ac4
+  description: 'AC4: a run with no recent receipts records that it evaluated the condition and found nothing to judge, distinctly from clearing receipts; the modules it imports do not exist at the merge base.'
+  source: manual
+  binds_ac:
+  - AC4
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run --frozen pytest tests/test_omn19132_delegation_queue_wait_alarm.py -q -n 0 --no-cov -p no:cacheprovider -k "no_evidence or no_recent"'
+    cwd: .
+- id: dod-omn19132-ac5
+  description: 'AC5: the alarm names the receipt path, the run id and both millisecond figures; the modules it imports do not exist at the merge base.'
+  source: manual
+  binds_ac:
+  - AC5
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run --frozen pytest tests/test_omn19132_delegation_queue_wait_alarm.py -q -n 0 --no-cov -p no:cacheprovider -k "positive_control"'
+    cwd: .
+- id: dod-omn19132-ac7
+  description: 'AC7: the delegation queue-wait lab alarm condition meets AC1 to AC5 with positive, negative and slow-inference controls; the modules it imports do not exist at the merge base.'
+  source: manual
+  binds_ac:
+  - AC7
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run --frozen pytest tests/test_omn19132_delegation_queue_wait_alarm.py -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+- id: dod-omn19132-ac8
+  description: 'AC8: the pick-up wait share over a window raises one alarm per episode through the severity router, clears when a later window is under it, and has no bound of its own; the modules it imports do not exist at the merge base.'
+  source: manual
+  binds_ac:
+  - AC8
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run --frozen pytest tests/unit/nodes/node_lab_alarm/test_omn19132_pickup_wait.py -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+- id: dod-omn19132-ac8-integration-proof
+  description: On a lab host, at the pushed sha, the pick-up wait tests run through the lab work unit. It binds no acceptance criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19132-ac8 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_lab_alarm/test_omn19132_pickup_wait.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn19132-integration-proof
+  description: On a lab host, at the pushed sha, the condition's tests run through the lab work unit. It binds no acceptance criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19132 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn19132_delegation_queue_wait_alarm.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .

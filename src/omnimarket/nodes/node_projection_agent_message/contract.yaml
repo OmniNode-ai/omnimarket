@@ -15,7 +15,8 @@ description: >
   time, broker time when the reader has it, partition, offset, text). A record with nothing in it (dropped), bytes that
   are not a JSON object (unreadable) or a message the agent message model refuses (refused) is a refused row that names
   the reason, so the page can count what it could not show. The primary key is the record's partition and offset: a
-  replay of a record is one row, and the same offset on another partition is another row. The sender is never marked
+  replay of a record is one row. A message sent twice is also one row: a readable row is unique by its sender and message
+  id, and the first is kept (migration 0002). The sender is never marked
   verified while sender_proof.deployed is false. The reader and the store are injected (ProtocolAgentMessageReader,
   ProtocolAgentMessageStore); the projection API serves the table, cached in the shared Valkey as the other dashboard
   projections are.
@@ -50,7 +51,7 @@ sender_proof:
 golden_path:
   - "Consume a record of the agent message topic"
   - "Validate it against the shared agent message model; a dropped, unreadable or refused record becomes a counted refused row"
-  - "INSERT the row keyed by partition and offset; a replay conflicts on the key and changes nothing"
+  - "INSERT the row keyed by partition and offset; a replay or a resend of one message id conflicts and changes nothing"
   - "The projection API serves the newest rows; the factory floor page lists, filters and counts them"
 
 dod_evidence:
@@ -58,6 +59,8 @@ dod_evidence:
     description: "The same offset on two partitions is two rows"
   - test: tests/unit/nodes/node_projection_agent_message/test_agent_message_projection.py::test_the_same_offset_delivered_twice_is_one_row
     description: "A record delivered twice is one row"
+  - test: tests/unit/nodes/node_projection_agent_message/test_agent_message_projection.py::test_the_same_message_sent_twice_is_one_row_and_the_first_is_kept
+    description: "A message sent twice is one row"
   - test: tests/unit/nodes/node_projection_agent_message/test_agent_message_projection.py::test_a_dropped_message_is_a_counted_row_not_a_gap
     description: "A dropped record is a counted refused row"
   - test: tests/unit/nodes/node_projection_agent_message/test_agent_message_projection.py::test_an_unreadable_message_is_a_counted_row_that_keeps_what_was_read
@@ -142,6 +145,19 @@ projection_api:
     - "projected_at"
     - "projection_cursor"
   cursor_column: "projection_cursor"
+  # OMN-28236: the writer is deployed and materializes the table, so the read is served; without this the API answers 503
+  # not_yet_bus_backed.
+  bus_backed: true
+  # OMN-28387: exposure-reader-coverage (omnibase_infra) knows omnidash components, omnidash local pages and status page
+  # slots as readers. The change that makes it read the factory floor page, or adds one of those, deletes both keys.
+  consumers: none
+  consumers_reason: >-
+    The messages view of the factory floor page reads this exposure
+    (node_factory_floor_publish_effect, page/floor/index.html). No omnidash
+    component, omnidash local page or typed status-page reader does.
+  key_columns:
+    - "source_partition"
+    - "source_offset"
   order_by: "projected_at DESC"
   freshness_column: "projected_at"
   limit: 500

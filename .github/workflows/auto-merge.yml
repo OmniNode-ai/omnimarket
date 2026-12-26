@@ -62,7 +62,7 @@ name: Auto-Merge
 
 on:
   pull_request:
-    types: [opened, ready_for_review]
+    types: [opened, ready_for_review, converted_to_draft]
     branches: [dev, main]
   pull_request_review:
     types: [submitted, dismissed]
@@ -99,6 +99,7 @@ concurrency:
 
 jobs:
   occ-preflight:
+    if: ${{ !github.event.pull_request.draft }}
     name: Repo Evidence Dependency
     runs-on: ubuntu-latest
     permissions:

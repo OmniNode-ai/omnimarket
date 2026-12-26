@@ -178,7 +178,12 @@ class TestAc4NoEnvironmentVariableIsConsulted:
         monkeypatch.setenv("OMN18695_LANE_DECLARED", _FAKE_HOUSE_KEY)
         clear_secret_store_resolver_cache()
 
-        resolved = resolve_api_key("llm.glm.api_key", required=False)
+        try:
+            resolved = resolve_api_key("llm.glm.api_key", required=False)
+        finally:
+            # The store is cached for the process: left behind, it answers every
+            # later test on this worker that a customer key is absent.
+            clear_secret_store_resolver_cache()
 
         assert resolved is not None
         assert resolved.get_secret_value() == _FAKE_HOUSE_KEY

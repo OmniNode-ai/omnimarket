@@ -64,7 +64,12 @@ def test_morning_phase_tools_wiring_required_ci() -> None:
         for job in lint_jobs(config)
         if any(GUARD in step.get("run", "") for step in job.get("steps", []))
     )
-    assert job.get("if") in (None, "always()")
+    assert job.get("if") in (
+        None,
+        "always()",
+        "${{ !github.event.pull_request.draft }}",
+        "always() && !github.event.pull_request.draft",
+    )
     assert "paths" not in job
     assert "paths-ignore" not in job
     assert not job.get("continue-on-error", False)

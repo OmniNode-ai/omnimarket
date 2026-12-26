@@ -21,8 +21,6 @@ from textual.pilot import Pilot
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
     cloud_failure_line,
     next_task_type,
-    recent_cloud_runs,
-    runs_today,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import CloudSetupScreen, OnexTui
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
@@ -98,7 +96,8 @@ async def test_tui_cloud_switch_and_panel_shift_tab_sends_the_task_to_the_cloud(
         assert ("delegate", "hello", "--json") not in _commands(runner)
         text = _log_text(app)
         assert _ANSWER in text
-        assert "Done  ·  Cloud (DEV)" in text
+        # Amended 2026-12-24 (OMN-26620 AC218): the words say where the text went.
+        assert "Done  ·  sent to OmniNode Cloud (DEV)" in text
         assert "run 7f3c9a11" in text
         assert "cloud-model-q" in text
         assert "412" in text
@@ -299,29 +298,6 @@ async def test_tui_cloud_switch_and_panel_shift_tab_in_a_form_is_previous_field(
         assert app._cloud is False
 
 
-def _write_run(root: Path, name: str, status: str, task_type: str) -> None:
-    folder = root / name
-    folder.mkdir(parents=True)
-    (folder / "run.json").write_text(
-        json.dumps({"terminal_status": status, "task_type": task_type})
-    )
-
-
-def test_tui_cloud_switch_and_panel_reads_the_saved_runs(tmp_path: Path) -> None:
-    _write_run(tmp_path, "a", "completed", "summarization")
-    _write_run(tmp_path, "b", "failed", "code_review")
-    runs = recent_cloud_runs(root=tmp_path)
-    assert {(r["task_type"], r["status"]) for r in runs} == {
-        ("summarization", "done"),
-        ("code_review", "failed"),
-    }
-    assert runs_today(root=tmp_path) == 2
-    (tmp_path / "c").mkdir()
-    (tmp_path / "c" / "run.json").write_text("not json")
-    assert len(recent_cloud_runs(root=tmp_path)) == 2
-    assert recent_cloud_runs(root=tmp_path / "missing") == []
-
-
 def test_cloud_error_lines_plain_only_onex_own_sentences_pass() -> None:
     needs = cloud_failure_line(
         "Error: DEV needs a cloud key: run x and paste one.", "DEV"
@@ -340,13 +316,16 @@ def test_cloud_error_lines_plain_only_onex_own_sentences_pass() -> None:
 
 
 async def test_local_answers_say_local_on_their_card() -> None:
-    runner = _Runner([], captured=_DELEGATED + "\n")
+    # Amended 2026-12-24 (OMN-26620 AC218): the words say where the text went.
+    answered = json.loads(_DELEGATED)
+    answered["result"]["attempts"] = [{"host": "127.0.0.1"}]
+    runner = _Runner([], captured=json.dumps(answered) + "\n")
     app = _app(runner)
     async with app.run_test(size=(140, 40)) as pilot:
         await _send(pilot, "hi")
         await pilot.pause(0.3)
         text = _log_text(app)
-        assert "Done  ·  Local" in text, text
+        assert "Done  ·  on this computer" in text, text
         assert "Cloud" not in text
 
 

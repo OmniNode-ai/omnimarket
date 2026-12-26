@@ -9,6 +9,7 @@ fakes, so the contract's real ``lane_queue`` block, the plan and launch steps an
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Barrier, BrokenBarrierError
@@ -28,13 +29,16 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
     InMemoryFloorStateStore,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect import runtime_lane_queue_fill
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
+    ModelLaneQueueLimits,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     SETTINGS_KEY,
     LaneQueueInputError,
     ModelLaneRows,
 )
-from omnimarket.nodes.node_lane_fill_tick_effect import runtime_fill_tick
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
     EnumLaneFillRefusal,
     ModelLaneFillTickRequest,
@@ -146,13 +150,13 @@ class _Lab:
 
 def _one_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
     """Which leased line takes a free slot depends on thread timing; one worker places them in queue order."""
-    real = runtime_fill_tick.load_queue_config
 
-    def one_worker(root: str) -> dict[str, Any]:
-        config = real(root)
-        return {**config, "bounds": {**config["bounds"], "max_parallel": 1}}
+    def one_worker(
+        overlay_id: str, environ: Mapping[str, str], store: Any = None
+    ) -> ModelLaneQueueLimits:
+        return ModelLaneQueueLimits(max_parallel=1)
 
-    monkeypatch.setattr(runtime_fill_tick, "load_queue_config", one_worker)
+    monkeypatch.setattr(runtime_lane_queue_fill, "read_queue_limits", one_worker)
 
 
 def test_one_queued_lane_is_sent_end_to_end_and_settled(
@@ -404,7 +408,13 @@ def _budgeted(lab: _Lab, started_ago_s: int, tmp_path: Path) -> int:
 def test_the_contract_declares_the_pass_budget() -> None:
     budget = load_packaged_contract_section("node_lane_fill_tick_effect", "pass_budget")
     assert isinstance(budget, dict)
-    assert set(budget) == {"deadline_s", "placement_s", "margin_s", "lease_factor"}
+    assert set(budget) == {
+        "deadline_s",
+        "placement_s",
+        "margin_s",
+        "closing_s",
+        "lease_factor",
+    }
     assert budget["placement_s"] + budget["margin_s"] < budget["deadline_s"]
 
 
@@ -425,13 +435,12 @@ def test_a_pass_past_its_last_start_time_leases_nothing_and_says_why(
 def test_a_pass_places_no_more_than_the_waves_it_can_still_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real = runtime_fill_tick.load_queue_config
+    def two_at_once(
+        overlay_id: str, environ: Mapping[str, str], store: Any = None
+    ) -> ModelLaneQueueLimits:
+        return ModelLaneQueueLimits(max_parallel=2)
 
-    def two_at_once(root: str) -> dict[str, Any]:
-        config = real(root)
-        return {**config, "bounds": {**config["bounds"], "max_parallel": 2}}
-
-    monkeypatch.setattr(runtime_fill_tick, "load_queue_config", two_at_once)
+    monkeypatch.setattr(runtime_lane_queue_fill, "read_queue_limits", two_at_once)
     lab = _Lab(tmp_path, settings=_settings(), running=0)
     assert _budgeted(lab, 250, tmp_path) == 0
     assert len(lab.sent) == 2

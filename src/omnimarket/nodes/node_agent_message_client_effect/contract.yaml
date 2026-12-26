@@ -119,6 +119,12 @@ env_dependencies:
 # The settings of `onex agent-message relay-concord` (OMN-17427). `--settings <file>` names a YAML mapping that
 # overrides any of these keys (the overlay). The values shipped here name no agent, bus name or thread, so the command
 # refuses until the overlay names them, and the empty allowlist sends nothing.
+# Bounds (RULING 2026-12-21T12:03:22Z, OMN-28228): a value lives here; the code holds no default of its own.
+concord_relay_bounds:
+  pull_lease_seconds: 90            # Concord drops a pull receiver that has not drained for this long
+  max_posted_text_chars: 5000       # the posted message must fit Concord's 16384 character content bound
+  read_limit: 1000                  # the most topic messages one pass reads
+  rate_window_hours: 1              # the window of max_messages_per_hour
 concord_relay:
   concord_command: [concord]        # the command and any leading arguments; run in the caller's folder
   concord_agent_id: ""              # the Concord agent the relay registers for its peer
@@ -138,19 +144,28 @@ concord_relay:
   inbox_window: 1000                # the newest Concord messages of the agent that one pass lists
   state_file: ""                    # the durable position and dedup keys, written mode 0600
 
+# Bounds of the waker and of one turn (OMN-28228); the code holds no default of its own. max_turns_per_hour_ceiling
+# is the most any agent_wake settings may declare, so no overlay of that block reaches it.
+agent_wake_bounds:
+  max_prompt_bytes: 65536
+  read_limit: 1000                  # the most topic messages one pass reads
+  rate_window_hours: 1              # the window of max_turns_per_hour
+  max_turns_per_hour_ceiling: 30
+  max_backoff_seconds: 300.0        # the longest wait between attempts to read the bus
+
 # The settings of the waker (OMN-28238), `runtime_agent_wake --settings <file>`, run by a host unit. The file is the
 # overlay: it overrides any key below. The values shipped here name no agent, thread or turn, so the waker refuses until
 # the overlay names them.
 agent_wake:
   agent_name: ""                    # the recipient name on the topic
-  thread: ""                        # the one conversation it answers in
+  thread: ""                        # the one conversation it answers in, or "*" for every thread
   allowed_senders: []               # bus names whose messages may start a turn
-  reply_to: ""                      # bus name the answer goes to
+  reply_to: ""                      # bus name the alarm goes to; an answer goes to its sender
   reply_mention: ""                 # whom the answer names first when the message carries no sender of its own
   platform: other
   bus_lane: dev
   wake_kinds: [message, question]   # an answer never starts a turn
-  max_turns_per_hour: 30            # no settings may declare more than 30
+  max_turns_per_hour: 30            # at most agent_wake_bounds.max_turns_per_hour_ceiling
   max_exchanges_per_thread: 20      # answers in one thread within the window below; over it a message is refused
   exchange_window_seconds: 3600
   max_attempts_per_message: 2       # turns one message may cost; a refused send is never repeated

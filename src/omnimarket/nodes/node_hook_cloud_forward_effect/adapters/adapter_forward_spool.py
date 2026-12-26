@@ -8,6 +8,9 @@
 to the door; a record leaves it only on the door's confirmation. ``offsets.json`` is the next broker offset
 of each partition, written after the records it covers are on disk, so a forwarder killed between the two
 reads them again and loses nothing. ``state.json`` keeps when the forwarder last read the route ``via-lab``.
+
+``ClaimingSpool`` is one sender lane's view of the outbox: a record it hands out is claimed until the lane
+releases it, so lanes posting side by side never post the same record twice (OMN-28013).
 """
 
 from __future__ import annotations
@@ -15,6 +18,8 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_cloud_spool import (
@@ -45,6 +50,38 @@ def _fsync_dir(directory: Path) -> None:
             os.close(fd)
 
 
+class OutboxClaims:
+    """The record names the sender lanes of one tick hold."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.names: set[str] = set()
+
+
+class ClaimingSpool(CloudSpool):
+    """One lane's view of a spool: it hands out only records no other lane holds."""
+
+    def __init__(self, directory: Path, claims: OutboxClaims) -> None:
+        super().__init__(directory)
+        self._claims = claims
+        self._mine: set[str] = set()
+
+    def pending(self, limit: int) -> list[Path]:
+        listed = super().pending(limit=10**9)
+        with self._claims.lock:
+            free = [p for p in listed if p.name not in self._claims.names][:limit]
+            names = {p.name for p in free}
+            self._claims.names |= names
+            self._mine |= names
+        return free
+
+    def release(self) -> None:
+        """Give back every record this lane holds; those still on disk can be handed out again."""
+        with self._claims.lock:
+            self._claims.names -= self._mine
+            self._mine = set()
+
+
 class ForwardSpool:
     """The held records, the outbox, the broker offsets and the route state of one forwarder."""
 
@@ -59,7 +96,11 @@ class ForwardSpool:
 
     def hold(self, partition: int, offset: int, value: bytes) -> Path:
         path = self.held_dir / f"{partition:04d}-{offset:020d}.json"
-        _write_atomic(path, value)
+        # No flush here: one per record cost 82 s for 3,000 records (OMN-28013). ``sync`` flushes them all,
+        # and the caller saves the offsets only after it.
+        tmp = path.with_name(f".{path.name}.tmp")
+        tmp.write_bytes(value)
+        tmp.replace(path)
         return path
 
     def held(self) -> list[Path]:
@@ -83,7 +124,28 @@ class ForwardSpool:
         with contextlib.suppress(FileNotFoundError):
             record.unlink()
 
+    def requeue_parked(self, fits: Callable[[bytes], bool]) -> int:
+        """Move records parked as too large back to the outbox, unchanged, once ``fits`` says they can be sent."""
+        moved = 0
+        for reason_path in sorted(self.outbox.parked_dir.glob("*.reason.json")):
+            record = reason_path.with_name(
+                reason_path.name.removesuffix(".reason.json")
+            )
+            try:
+                reason = json.loads(reason_path.read_text(encoding="utf-8"))["reason"]
+                raw = record.read_bytes()
+            except (OSError, ValueError, KeyError):
+                continue
+            if not str(reason).startswith("too large") or not fits(raw):
+                continue
+            record.replace(self.outbox.directory / record.name)
+            reason_path.unlink()
+            moved += 1
+        return moved
+
     def sync(self) -> None:
+        """Put every held record on disk."""
+        os.sync()
         _fsync_dir(self.held_dir)
         _fsync_dir(self.outbox.directory)
 
@@ -124,4 +186,4 @@ class ForwardSpool:
         )
 
 
-__all__ = ["ForwardSpool"]
+__all__ = ["ClaimingSpool", "ForwardSpool", "OutboxClaims"]

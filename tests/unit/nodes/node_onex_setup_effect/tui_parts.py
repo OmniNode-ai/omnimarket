@@ -8,17 +8,27 @@ the stored sign-in: a part left out would read this machine's own.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import importlib
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 import pytest
+from textual.app import App
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 
-__all__ = ["FILES", "in_every_part", "modules", "monkeypatch", "source"]
+__all__ = [
+    "FILES",
+    "in_every_part",
+    "modules",
+    "monkeypatch",
+    "source",
+    "tasks_begin_at_once",
+]
 
 _NODE = Path(cli_tui.__file__).parent
 #: ``cli_tui.py`` and what it was divided into.
@@ -58,3 +68,26 @@ def monkeypatch(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     """pytest's own, but a name replaced in ``cli_tui`` is replaced in every part of the TUI."""
     monkeypatch.setattr(monkeypatch, "setattr", in_every_part(monkeypatch.setattr))
     return monkeypatch
+
+
+@pytest.fixture(autouse=True)
+def tasks_begin_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test starts tasks as the real onex TUI does. Textual's ``App.run`` has every new
+    task do its first step at once, and ``App.run_test`` leaves that out: what ends within
+    that step, such as a refused task, was then only seen by someone who used onex."""
+    run_test = App.run_test
+
+    @contextlib.asynccontextmanager
+    async def as_in_a_terminal(
+        self: App[Any], *args: Any, **how: Any
+    ) -> AsyncIterator[Any]:
+        loop = asyncio.get_running_loop()
+        before = loop.get_task_factory()
+        loop.set_task_factory(asyncio.eager_task_factory)
+        try:
+            async with run_test(self, *args, **how) as pilot:
+                yield pilot
+        finally:
+            loop.set_task_factory(before)
+
+    monkeypatch.setattr(App, "run_test", as_in_a_terminal)

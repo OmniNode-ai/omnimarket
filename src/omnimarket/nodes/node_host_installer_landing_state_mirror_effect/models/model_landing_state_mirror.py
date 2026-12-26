@@ -6,9 +6,18 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Sequence
+from importlib.resources import files
 from typing import Protocol
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field
+
+_BOUNDS = yaml.safe_load(
+    (
+        files("omnimarket.nodes.node_host_installer_landing_state_mirror_effect")
+        / "contract.yaml"
+    ).read_text(encoding="utf-8")
+)["pull_bounds"]
 
 
 class ProtocolLandingStateRunner(Protocol):
@@ -34,10 +43,14 @@ class ModelLandingStateMirrorRequest(BaseModel):
         description="A Mac landing controller agent is loaded."
     )
     read_timeout_seconds: int = Field(
-        default=60, ge=1, description="Bound of the one remote read."
+        default=_BOUNDS["read_timeout_seconds"],
+        ge=1,
+        description="Bound of the one remote read.",
     )
     pull_timeout_seconds: int = Field(
-        default=240, ge=1, description="Bound of one file pull."
+        default=_BOUNDS["pull_timeout_seconds"],
+        ge=1,
+        description="Bound of one file pull.",
     )
 
 

@@ -117,7 +117,7 @@ async def test_p3_a_failed_sign_in_says_why_and_close_keeps_onex(
         await pilot.pause(0.6)
         assert isinstance(app.screen, SignInScreen)
         words = tui_design().words
-        assert _choices(app) == [words["gate_sign_in"], words["gate_close"]]
+        assert _choices(app) == [words["gate_sign_in_again"], words["gate_close"]]
         await pilot.press("down", "enter")
         await pilot.pause(0.3)
         assert not isinstance(app.screen, SignInScreen)
@@ -136,7 +136,7 @@ async def test_p4_esc_cancels_then_closes(disk: _Disk, local: None) -> None:
         await pilot.press("escape")
         await pilot.pause(0.4)
         assert isinstance(app.screen, SignInScreen)
-        assert tui_design().words["gate_cancelled"] in _said(app)
+        assert "Sign-in cancelled. Choose “Sign in” to try again." in _said(app)
         await pilot.press("escape")
         await pilot.pause(0.3)
         assert not isinstance(app.screen, SignInScreen)

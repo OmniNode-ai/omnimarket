@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import ast
+import sys
 import tomllib
 from pathlib import Path
 
@@ -29,7 +30,13 @@ def test_lock_excludes_reported_vulnerabilities(package: str, floor: str) -> Non
     assert all(Version(version) >= Version(floor) for version in versions), versions
 
 
-def test_alembic_renders_a_revision_with_the_locked_mako(tmp_path: Path) -> None:
+def test_alembic_renders_a_revision_with_the_locked_mako(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The generated alembic.ini has ``prepend_sys_path = .``, so ``revision`` adds
+    # a working-directory entry to this process, and later tests that start
+    # child processes then import a file of their folder in place of a module.
+    monkeypatch.setattr(sys, "path", list(sys.path))
     config = Config(str(tmp_path / "alembic.ini"))
     command.init(config, str(tmp_path / "migrations"))
     revision = command.revision(config, message="security pin smoke")

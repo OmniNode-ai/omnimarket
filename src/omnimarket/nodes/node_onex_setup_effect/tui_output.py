@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any, ClassVar
+from typing import Any, ClassVar, NamedTuple
 from urllib.parse import urlparse
 
 from rich.cells import cell_len
@@ -17,6 +17,8 @@ from rich.console import Console, ConsoleOptions, Group, RenderableType
 from rich.console import RenderResult as ConsoleResult
 from rich.markdown import CodeBlock, Heading, Markdown, MarkdownElement
 from rich.rule import Rule
+from rich.segment import Segment
+from rich.style import Style
 from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
@@ -28,10 +30,9 @@ from textual.visual import VisualType
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
-from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
-    recent_cloud_runs,
-    run_environment,
-)
+from omnimarket.handlers.shown_values import shown_money
+from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import run_environment
+from omnimarket.nodes.node_onex_setup_effect.cli_model_table import cut_middle
 from omnimarket.nodes.node_onex_setup_effect.cli_selection import SELECT, RowBar, prefix
 from omnimarket.nodes.node_onex_setup_effect.cli_state_names import (
     DASH,
@@ -175,21 +176,10 @@ class _CommandMenu(RowBar, OptionList):
 
 
 def _cloud_panel() -> Text:
-    """OMN-27629 C4: the newest cloud runs saved here, then the dashboard link.
-    The panel is narrow: a long line is cut with an ellipsis, never wrapped."""
+    """The way to the cloud dashboard (OMN-27629 C4, OMN-26620 AC206). The panel is
+    narrow: a long line is cut with an ellipsis, never wrapped."""
     text = Text(no_wrap=True, overflow="ellipsis")
-    runs = recent_cloud_runs(limit=3)
-    if not runs:
-        text.append(_say("dash_cloud_none"), style=_style("muted"))
-    for index, run in enumerate(runs):
-        if index:
-            text.append("\n")
-        style = (
-            _style("error")
-            if run["status"] != _say("resume_ok")
-            else _style("foreground")
-        )
-        text.append(_say("dash_cloud_row", **run), style=style)
+    text.append(_say("dash_cloud_none"), style=_style("muted"))
     dashboard = run_environment()[1]
     if dashboard:
         text.append("\n")
@@ -417,7 +407,7 @@ class TaskCard:
         bar = tui_design().drawing.card_bar
         head = f"{bar} {self.mark()} {card.labels.get(self.state, self.state)}"
         where = self._recorded.get("where")
-        if isinstance(where, str) and where:  # OMN-27629: Local or Cloud
+        if isinstance(where, str) and where:  # where the text went (AC218)
             head += _say("card_where", where=where)
         return [
             Text(
@@ -582,6 +572,18 @@ class OutputPane(VerticalScroll):
         elif block.plain != plain:
             block.redraw(answer_renderable(answer, checked=False), plain)
 
+    def newest_answer(self) -> str:
+        """The newest answer as the model wrote it; "" while there is none. One that is
+        still being checked is not an answer yet (OMN-26620 AC219)."""
+        for block in reversed(self.blocks):
+            if (
+                block.has_class(f"{DASH}answer")
+                and block is not self._unchecked
+                and block.display
+            ):
+                return block.plain
+        return ""
+
     def fit(self, *, small: bool) -> None:
         """A finished task is one line in a small window and a card in a large one
         (OMN-26620 AC199); after a change of size each is drawn again."""
@@ -663,9 +665,11 @@ def _draw_diagram(design: Any, tick: int = 0) -> Text:
     return flow_diagram(design, tick)
 
 
-def welcome_renderable(tick: int = 0, *, diagram: bool = True) -> Text:
+def welcome_renderable(
+    tick: int = 0, *, diagram: bool = True, brand_line: bool = True, lines: bool = True
+) -> Text:
     """The pixel wordmark, the brand line with the version, the headline and the
-    subline, then the routing diagram; all centred."""
+    subline, then the routing diagram; all centred. Without lines, the wordmark alone."""
     design = tui_design()
     welcome = design.welcome
     letter_rows = len(next(iter(welcome.letters.values())))
@@ -680,6 +684,9 @@ def welcome_renderable(tick: int = 0, *, diagram: bool = True) -> Text:
             if position < len(welcome.order) - 1:
                 text.append(" " * welcome.letter_gap)
         text.append("\n")
+    if not lines:
+        text.right_crop()
+        return text
     text.append("\n")
     public = _version().split("+")[0]  # the build label is internal
     # With no onex version known, the brand ends at its name (2026-12-06).
@@ -688,10 +695,10 @@ def welcome_renderable(tick: int = 0, *, diagram: bool = True) -> Text:
         if public
         else re.sub(r"\W+$", "", welcome.brand.partition("{version}")[0])
     )
-    text.append(
-        f"{welcome.brand_rule}  {brand}  {welcome.brand_rule}\n", _style("muted")
-    )
-    text.append("\n")
+    if brand_line:
+        text.append(
+            f"{welcome.brand_rule}  {brand}  {welcome.brand_rule}\n\n", _style("muted")
+        )
     text.append(welcome.headline + "\n", _style("foreground", "bold"))
     text.append(welcome.subline, _style("muted"))
     if diagram:
@@ -757,18 +764,29 @@ def _code_colours() -> str:
 
 
 class _AnswerCode(CodeBlock):
-    """Code on the answer's own background, not on a slab of its own."""
+    """Code on the answer's own background, not on a slab of its own. No colour can be
+    named for that: the terminal's default is another one than onex's, and a chosen
+    answer has its own (OMN-26620 AC219)."""
 
     def __rich_console__(
         self, console: Console, options: ConsoleOptions
     ) -> ConsoleResult:
-        yield Syntax(
+        code = Syntax(
             str(self.text).rstrip(),
             self.lexer_name,
             theme=self.theme,
             word_wrap=True,
-            background_color="default",
         )
+        for part in console.render(code, options):
+            drawn = part.style
+            if drawn is not None:
+                drawn = Style(
+                    color=drawn.color,
+                    bold=drawn.bold,
+                    italic=drawn.italic,
+                    underline=drawn.underline,
+                )
+            yield Segment(part.text, drawn, part.control)
 
 
 class _AnswerHeading(Heading):
@@ -818,12 +836,59 @@ def answer_renderable(markdown_text: str, *, checked: bool = True) -> Table:
     return grid
 
 
+class DoneTask(NamedTuple):
+    """What a task cost and saved in US dollars, each None where nobody measured it,
+    whether it ran in OmniNode Cloud, and whether it failed."""
+
+    cost: float | None = None
+    saved: float | None = None
+    cloud: bool = False
+    failed: bool = False
+
+
+def goodbye(ended: Sequence[DoneTask]) -> list[str]:
+    """What stands in the terminal once onex was quit: the tasks done, what was spent and
+    saved, and where each can be opened again (AC221). A provider also charges for an
+    answer that onex did not take."""
+    done = [task for task in ended if not task.failed]
+    lost = sum(task.cost or 0 for task in ended if task.failed)
+    seen = round(lost, 4)  # less than that is in the sum, but no amount of its own
+    if not done and not seen:
+        return []
+    many = len(done) > 1
+    parts = [_say("bye", count=len(done))]
+    costs = [task.cost for task in done if task.cost is not None]
+    if costs or seen:
+        parts.append(_say("bye_spent", cost=shown_money(sum(costs) + lost)))
+        if seen:
+            parts.append(_say("bye_failed", cost=shown_money(lost)))
+        saved = sum(task.saved or 0 for task in done if task.cost is not None)
+        if round(saved, 4):
+            parts.append(_say("bye_saved", saved=shown_money(saved)))
+        if unmeasured := len(done) - len(costs):
+            parts.append(_say("bye_unmeasured", count=unmeasured))
+    else:
+        parts.append(_say("run_cost_unmeasured"))
+    lines = [_say("hint_separator").join(parts)]
+    in_cloud = sum(task.cloud for task in done)
+    if in_cloud < len(done):
+        again = "bye_again" if many else "bye_again_one"
+        lines.append(_say("bye_again_local" if in_cloud else again))
+    if in_cloud and (address := run_environment()[1]):
+        lines.append(_say("bye_again_cloud", address=address))
+    if not done:
+        lines.append(_say("bye_costs"))
+    return lines
+
+
 class RunCard:
     """A finished task's facts in a box under its answer (operator's design,
     2026-12-01). A number nobody measured is never drawn as zero."""
 
     #: A narrower card puts its facts under each other.
     _WIDE = 72
+    #: The least of a name that a small window shows.
+    _NAME = 8
 
     def __init__(
         self, record: Mapping[str, object], saved: float | None, run: str
@@ -831,6 +896,15 @@ class RunCard:
         self._record, self._saved, self._run = record, saved, run
         #: Drawn as one line: the pane it stands in says so.
         self.small = False
+
+    def facts(self) -> tuple[dict[str, str | int | float | None], float | None, str]:
+        """What the card is made of, to draw it again after a restart (AC233)."""
+        record = {
+            name: value
+            for name, value in self._record.items()
+            if value is None or isinstance(value, str | int | float)
+        }
+        return record, self._saved, self._run
 
     def _tokens(self) -> str:
         """The total, or both sides added; one side alone is not a total."""
@@ -861,8 +935,7 @@ class RunCard:
         measured = isinstance(cost, float)
         paid = f"${cost:.4f}" if isinstance(cost, float) else none
         loss = self._saved is not None and self._saved < 0
-        sign = DASH if loss else ""
-        kept = f"{sign}${abs(self._saved):.4f}" if self._saved else ""
+        kept = shown_money(self._saved) if self._saved else ""
         gain = "warning" if loss else "success"
         plain = "foreground" if measured else "muted"
         facts = [
@@ -899,7 +972,7 @@ class RunCard:
             style=_style("success", "bold"),
         )
         where = self._record.get("where")
-        if isinstance(where, str) and where:  # OMN-27629: Local or Cloud
+        if isinstance(where, str) and where:  # where the text went (AC218)
             title.append(_say("card_where", where=where), _style("accent", "bold"))
         if self._run:
             branch = tui_design().drawing.branch
@@ -915,7 +988,9 @@ class RunCard:
 
     def _line(self, width: int) -> Text:
         """The facts in one row, for a small window (OMN-26620 AC199). What has no
-        room is left out, the run's name first; then the model's name is cut."""
+        room is left out, the run's name first; then the names are cut in their middle,
+        the model's before the server's. Where the text went is never left out
+        (AC218)."""
         facts = {word: (value, role) for _, word, value, role in self._facts()}
         model, _ = facts.get(_say("card_model"), ("", ""))
         tokens, _ = facts.get(_say("card_tokens"), ("", ""))
@@ -926,15 +1001,16 @@ class RunCard:
         seconds = self._record.get("seconds")
         took = f"{seconds:.1f}" if isinstance(seconds, float) else ""
         run = self._run.removeprefix("run-")
+        where = str(self._record.get("where") or "")
         #: Each part, its colour, and its turn to be left out; 0: never.
         parts = [
             (f"{tui_design().glyphs.done} {_say('card_done')}", "success", 0),
             (model, "info", 0),
-            (_say("run_tokens", tokens=tokens) if tokens else "", "foreground", 3),
+            (_say("run_tokens", tokens=tokens) if tokens else "", "foreground", 2),
             (_say("run_seconds", seconds=took) if took else "", "foreground", 0),
             (cost, paid, 0),
-            (_say("line_saved", saved=saved) if saved else "", gain, 4),
-            (str(self._record.get("where") or ""), "accent", 2),
+            (_say("line_saved", saved=saved) if saved else "", gain, 3),
+            (where, "accent", 0),
             (_say("card_run", run=run) if run else "", "muted", 1),
         ]
         between = _say("hint_separator")
@@ -944,13 +1020,18 @@ class RunCard:
             words = sum(cell_len(part[0]) for part in shown)
             return words + cell_len(between) * (len(shown) - 1) - width
 
-        for turn in range(1, 5):
+        for turn in range(1, 4):
             if over() > 0:
                 shown = [part for part in shown if part[2] != turn]
-        if model and (cut := over()) > 0:
-            name = Text(model)
-            name.truncate(max(cell_len(model) - cut, 1), overflow="ellipsis")
-            shown[1] = (name.plain, "info", 0)
+        for name in (model, where):  # each keeps its two ends
+            if name and (cut := over()) > 0:
+                room = max(cell_len(name) - cut, min(cell_len(name), self._NAME))
+                shown = [
+                    (cut_middle(Text(name), room).plain, *part[1:])
+                    if part[0] == name
+                    else part
+                    for part in shown
+                ]
         line = Text(no_wrap=True, overflow="ellipsis")
         for index, (words, role, _) in enumerate(shown):
             if index:

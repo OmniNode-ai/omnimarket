@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 from omnibase_infra.event_bus.models import ModelEventHeaders
+from omnibase_infra.models.runtime import ModelRuntimeNodeSelection
 from omnibase_infra.runtime.contract_topic_router import (
     build_topic_router_from_contract,
 )
@@ -359,6 +360,21 @@ class PluginDelegation:
                     "runtime profile does not own delegation orchestration "
                     f"consumers: {runtime_profile}"
                 ),
+            )
+
+        # A runtime member that does not load the orchestrator contract has no
+        # dispatcher for these topics, so whatever it subscribes is dead-lettered
+        # (OMN-28296). The check sits here because the kernel can register this
+        # plugin through entry-point discovery whatever the node selection says.
+        if not ModelRuntimeNodeSelection.from_env().admits_delegation_plugin():
+            logger.info(
+                "Skipping delegation orchestration consumer startup: this runtime "
+                "does not load node_delegation_orchestrator (correlation_id=%s)",
+                correlation_id,
+            )
+            return ModelDomainPluginResult.skipped(
+                plugin_id=self.plugin_id,
+                reason="runtime does not load node_delegation_orchestrator",
             )
 
         if not (self._handler_wiring_succeeded and self._dispatcher_wiring_succeeded):

@@ -2,6 +2,7 @@ name: Market Skill Baseline
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, dev]
     paths:
       - "src/omnimarket/market_skill_baseline.py"
@@ -26,6 +27,7 @@ env:
 
 jobs:
   occ-preflight:
+    if: ${{ !github.event.pull_request.draft }}
     name: Repo Evidence Dependency
     runs-on: ubuntu-latest
     permissions:

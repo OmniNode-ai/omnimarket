@@ -12,21 +12,29 @@ workflow with the recorded timeouts on the time-skipping server.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
+from temporalio import workflow
 from temporalio.client import WorkflowExecutionStatus
 from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from omnimarket.models.temporal_run_bounds import schedule_execution_timeout
 from omnimarket.nodes.node_prove_running_workflow import (
     runtime_prove_running as runtime,
 )
+from omnimarket.nodes.node_prove_running_workflow.handlers.temporal_prove_running import (
+    WORKFLOW_NAME,
+)
 from omnimarket.nodes.node_prove_running_workflow.handlers.temporal_prove_running_batch import (
     ProveRunningBatchWorkflow,
+    prove_running_batch_step,
+    prove_running_earlier,
 )
 from omnimarket.nodes.node_prove_running_workflow.models import (
     ModelProveRunningBatchResult,
@@ -110,11 +118,14 @@ async def _run_pass(
     execution_timeout: int,
     step_timeout: int,
     step_attempts: int,
+    reserve_divisor: int | None = None,
 ) -> tuple[ModelProveRunningBatchResult, WorkflowExecutionStatus | None]:
     cfg = runtime.contract_config()
     cfg["batch"]["steps"].update(steps)
     cfg["batch"]["step_timeout_seconds"] = step_timeout
     cfg["batch"]["step_max_attempts"] = step_attempts
+    if reserve_divisor is not None:
+        cfg["batch"]["pass_reserve_divisor"] = reserve_divisor
     async with _worker(env.client):
         handle = await env.client.start_workflow(
             ProveRunningBatchWorkflow.run,
@@ -142,15 +153,19 @@ def _batch_steps(**overrides: list[str]) -> dict[str, list[str]]:
 async def test_recorded_read_step_that_never_returns_ends_the_run_with_an_alarm_row(
     env: WorkflowEnvironment, batch_files: dict[str, Path]
 ) -> None:
-    """The first step never answers: the run ends before its execution timeout, COMPLETED, with one alarm row."""
+    """The first step never answers: the run ends before its execution timeout, COMPLETED, with one alarm row.
+
+    The run is one and a half times the recorded one and keeps a third of it for the closing write, a real process: the
+    recorded tenth is 3 s here, which ran out on a loaded runner. The step's attempts still outlast the run."""
     recorded = _recorded()
     result, status = await _run_pass(
         env,
         "batch-read-hangs",
         _batch_steps(read_not_running=HANG),
-        execution_timeout=recorded["execution_timeout"] // SCALE,
+        execution_timeout=recorded["execution_timeout"] * 3 // 2 // SCALE,
         step_timeout=recorded["step_timeout"] // SCALE,
         step_attempts=recorded["step_attempts"],
+        reserve_divisor=3,
     )
     assert status is WorkflowExecutionStatus.COMPLETED
     assert result.read_changes == 0
@@ -169,16 +184,20 @@ async def test_changes_still_open_when_the_budget_is_spent_end_in_one_row_each(
     batch_files: dict[str, Path],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Every change is started, none finishes inside the pass (each reads for 360 s, the pass has 180 s): the summary
-    row counts them."""
+    """Every change is started, none finishes inside the pass (each reads for 360 s, the pass has 300 s): the summary
+    row counts them.
+
+    The closing write is a real process and the server's clock runs while it does, so the pass keeps 300 s of its
+    600 s for it: a 20 s reserve ran out on a loaded runner and the run ended TIMED_OUT."""
     monkeypatch.setenv("FAKE_RUNNING_AFTER", "0")
     result, status = await _run_pass(
         env,
         "batch-children-open",
         _batch_steps(),
-        execution_timeout=200,
+        execution_timeout=600,
         step_timeout=300,
         step_attempts=1,
+        reserve_divisor=2,
     )
     assert status is WorkflowExecutionStatus.COMPLETED
     assert result.read_changes == 3
@@ -188,4 +207,46 @@ async def test_changes_still_open_when_the_budget_is_spent_end_in_one_row_each(
     (row,) = batch_files["ledger"].read_text(encoding="utf-8").splitlines()
     assert " | case=pass-summary | " in row
     assert " | budget_spent=3 | " in row
+    assert " | stopped_in=children | " in row
+
+
+@workflow.defn(name=WORKFLOW_NAME)
+class _SlowToCancelProof:
+    """A proof that outlasts the run, both before and after it is asked to cancel."""
+
+    @workflow.run
+    async def run(self, plan_json: str) -> str:
+        try:
+            await workflow.sleep(3600)
+        except asyncio.CancelledError:
+            await workflow.sleep(3600)
+            raise
+        return plan_json
+
+
+async def test_closing_row_does_not_wait_for_a_proof_to_confirm_its_cancel(
+    env: WorkflowEnvironment, batch_files: dict[str, Path]
+) -> None:
+    """The budget cancels every open proof; one that is slow to confirm must not use up the reserve for the row."""
+    cfg = runtime.contract_config()
+    cfg["batch"]["steps"].update(_batch_steps())
+    async with Worker(
+        env.client,
+        task_queue=QUEUE,
+        workflows=[ProveRunningBatchWorkflow, _SlowToCancelProof],
+        activities=[prove_running_batch_step, prove_running_earlier],
+        # The stand-in proof lives in this module, which the workflow sandbox cannot import.
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    ):
+        handle = await env.client.start_workflow(
+            ProveRunningBatchWorkflow.run,
+            runtime.build_batch_plan(cfg).model_dump_json(),
+            id="batch-slow-cancel",
+            task_queue=QUEUE,
+            execution_timeout=timedelta(seconds=3240),
+        )
+        result = ModelProveRunningBatchResult.model_validate_json(await handle.result())
+    assert result.summary is not None
+    assert result.summary.budget_spent == 3
+    (row,) = batch_files["ledger"].read_text(encoding="utf-8").splitlines()
     assert " | stopped_in=children | " in row

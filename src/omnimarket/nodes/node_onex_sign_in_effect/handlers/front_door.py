@@ -24,7 +24,15 @@ from typing import Final
 
 import click
 
-__all__ = ["EVERYDAY", "OwnHelp", "help_page", "meant", "refuse_unknown_word"]
+__all__ = [
+    "EVERYDAY",
+    "OwnHelp",
+    "help_page",
+    "meant",
+    "refuse_unknown_word",
+    "shown",
+    "without_dash",
+]
 
 #: The first help page's commands, in the order a person meets them; ``--all`` adds the rest.
 EVERYDAY: Final[dict[str, str]] = {
@@ -42,15 +50,21 @@ EVERYDAY: Final[dict[str, str]] = {
     "uninstall": "Remove onex from this computer.",
 }
 
+#: omnibase_core's table does not name it yet, and would list it to a developer only.
+_ALSO: Final = "completion"
 _START: Final = (
     ("onex", "open the onex TUI"),
     ('onex "explain app.py"', "run one task and print the answer"),
+    ('git diff | onex "review it" -', "send piped text along with the task"),
     ("onex setup", "set up this computer"),
 )
 #: Below this likeness a word is no typo of a command: "test" is not "tenant".
 _TYPO: Final = 0.7
 _REFERENCE: Final = re.compile(r"[\w.]+:[\w.]+")
 _NEVER_CUT: Final = 10_000
+#: The commands that run a task, and a word that no program can be given.
+_TASKS: Final = (("delegate",), ("cloud", "delegate"))
+_MARK: Final = "\0"
 
 
 def _context(group: click.Group) -> click.Context:
@@ -72,9 +86,31 @@ def _known(word: str, group: click.Group) -> bool:
     return word in group.list_commands(ctx) or group.get_command(ctx, word) is not None
 
 
+def _listed(group: click.Group) -> list[str]:
+    """The commands ``onex --help --all`` names."""
+    names = set(group.list_commands(_context(group)))
+    if _known(_ALSO, group):
+        names.add(_ALSO)
+    return sorted(names)
+
+
+def shown(group: click.Group) -> dict[str, str]:
+    """The commands of a person on the whole help page, everyday ones first, each with
+    its sentence."""
+    from omnibase_core.models.cli.model_cli_command_surface import (
+        customer_command_names,
+    )
+
+    listed = _listed(group)
+    customer = customer_command_names() | {_ALSO}
+    more = [name for name in listed if name in customer and name not in EVERYDAY]
+    everyday = {name: said for name, said in EVERYDAY.items() if name in listed}
+    return everyday | dict(_sentences(more, group))
+
+
 def _nearest(word: str, group: click.Group) -> str | None:
     """The listed command ``word`` was most likely meant to be."""
-    listed = group.list_commands(_context(group))
+    listed = _listed(group)
     near = difflib.get_close_matches(word.lower(), listed, n=1, cutoff=_TYPO)
     return near[0] if near else None
 
@@ -104,17 +140,56 @@ def _command_in_quotes(text: str, group: click.Group) -> str | None:
 
 
 def meant(args: Sequence[str], group: click.Group) -> list[str]:
-    """``args`` with a task in quotes, and ``onex help``, written as what they stand for."""
+    """``args`` with a task in quotes, and ``onex help``, written as what they stand for.
+    One word is a task too when a ``-`` beside it asks for the piped text (AC208)."""
     flags, words = _split(args, group)
     if not words or {"--help", "--version"} & set(flags):
         return list(args)
     first, *rest = words
     if first == "help":
         return [*flags, *rest, "--help"]
-    if len(first.split()) > 1 and _command_in_quotes(first, group) is None:
-        # After ``--`` a task that starts with a dash is still text.
-        return [*flags, "delegate", *rest, "--", first]
-    return list(args)
+    # After ``--`` a task that starts with a dash is still text.
+    line = [*flags, "delegate", *rest, "--", first]
+    if len(first.split()) > 1:
+        return line if _command_in_quotes(first, group) is None else list(args)
+    if _known(first, group) or without_dash(line, group) is None:
+        return list(args)
+    return line
+
+
+def without_dash(args: Sequence[str], group: click.Group) -> list[str] | None:
+    """The line without the ``-`` beside its task, which asks for the piped text (AC208);
+    None when it has none. ``onex delegate -`` reads the task itself from there, and the
+    ``-`` of an option belongs to the option."""
+    flags, words = _split(args, group)
+    depth = next((len(one) for one in _TASKS if tuple(words[: len(one)]) == one), 0)
+    if not depth or "-" not in words:
+        return None
+    ctx, command = _context(group), group.get_command(_context(group), words[0])
+    if depth > 1 and isinstance(command, click.Group):
+        command = command.get_command(ctx, words[1])
+    if command is None:
+        return None
+    parser_of = click.Context(command, parent=ctx)
+    rest = words[depth:]
+
+    def said(line: list[str]) -> list[object]:
+        """The words of ``line`` that no option takes."""
+        values, left, _ = command.make_parser(parser_of).parse_args(line)
+        return [values.get("prompt"), *left]
+
+    try:
+        spoken = said(list(rest))
+    except click.ClickException:  # click refuses the line itself
+        return None
+    if len(spoken) != 2 or spoken.count("-") != 1:
+        return None
+    place = next(
+        i
+        for i, word in enumerate(rest)
+        if word == "-" and _MARK in said([*rest[:i], _MARK, *rest[i + 1 :]])
+    )
+    return [*flags, *words[:depth], *rest[:place], *rest[place + 1 :]]
 
 
 def refuse_unknown_word(args: Sequence[str], group: click.Group) -> None:
@@ -172,9 +247,9 @@ def _page(group: click.Group, *, everything: bool) -> str:
     )
 
     ctx = _context(group)
-    listed = group.list_commands(ctx)
+    listed = _listed(group)
     more = [name for name in listed if name not in EVERYDAY]
-    customer = customer_command_names()
+    customer = customer_command_names() | {_ALSO}
     everything = everything or operator_switch_on()
     out = ctx.make_formatter()
     out.write_usage("onex", '[OPTIONS] ["TASK" | COMMAND [ARGS]...]')

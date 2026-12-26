@@ -45,7 +45,7 @@ ADJACENCY = ROOT / "scripts/ci/test_selection_adjacency.yaml"
 PROBE = "dev-tree-pass-probe"
 VERDICT = "dev-suite-reuse-verdict"
 PROBE_RUN_TESTS = f"needs.{PROBE}.outputs.run_tests"
-FULL_SPLITS = 20
+FULL_SPLITS = 12
 TREE, PUSHED = "a" * 40, "b" * 40
 REPO = "repos/example/repo"
 
@@ -96,6 +96,8 @@ def _detect_admitted(
         {
             "github.event_name": event,
             "github.ref": ref,
+            # OMN-26815: empty on a push, so the draft term never refuses one.
+            "github.event.pull_request.draft": "",
             "needs.repo-evidence-preflight.result": "success",
             "needs.zone-filter.outputs.docs_only": values.pop("docs_only", "false"),
             PROBE_RUN_TESTS: values.pop("run_tests", ""),
@@ -337,7 +339,11 @@ def test_dev_push_runs_test_shards_summary_accepts_only_a_complete_green_suite()
     code, report = gate.evaluate(green, event="push", ref_name="dev")
     assert code == gate.EXIT_SUCCESS, report
     # One shard missing: the whole full suite is required, so the summary waits.
-    partial = [job for job in green if job["name"] != f"Tests (Split 20/{FULL_SPLITS})"]
+    partial = [
+        job
+        for job in green
+        if job["name"] != f"Tests (Split {FULL_SPLITS}/{FULL_SPLITS})"
+    ]
     code, report = gate.evaluate(partial, event="push", ref_name="dev")
     assert code == gate.EXIT_PENDING, report
     # A failed shard is red whatever the verdict job says.

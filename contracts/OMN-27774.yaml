@@ -50,3 +50,19 @@ dod_evidence:
         check_value: |-
           bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_delegation_claim.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "def request_input_identity" > /dev/null'
         cwd: "."
+  - id: "dod-omn27774-delivery-id-reuse"
+    description: "Binds AC2: a delivery id that arrives again with different content is refused, and a redelivery of the same content still returns the original answer."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegate_skill_orchestrator/test_correlation_reuse_answer_binding.py -q -n 0 --no-cov -p no:cacheprovider -k reused_delivery_id"
+        cwd: "."
+  - id: "dod-omn27774-delivery-id-deploy-probe"
+    description: "Deploy probe: the handler at the checked-out commit carries the delivery id refusal reason, which the merge base does not."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_delegate_skill.py?ref=$(git rev-parse HEAD)" -H "Accept: application/vnd.github.raw" | grep -F "delivery_id_reused_by_different_command" > /dev/null'
+        cwd: "."

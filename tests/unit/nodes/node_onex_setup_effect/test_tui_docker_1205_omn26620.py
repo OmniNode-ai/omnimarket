@@ -59,16 +59,17 @@ async def _open(pilot) -> None:
 
 
 @pytest.mark.parametrize("size", [(180, 46), (100, 30)])
-async def test_each_service_says_what_it_keeps(size) -> None:
+async def test_each_service_says_what_it_is(size) -> None:
     """K1."""
     made, size = await _docker(_STACK, size=size)
     async with made.run_test(size=size) as pilot:
         await _open(pilot)
         rows = text_in(made, panels(made)["Self-hosted stack"]).splitlines()
     database = next(row for row in rows if "Database" in row)
-    bus = next(row for row in rows if "Event bus" in row)
-    assert "task history" in database, rows
-    assert "events" in bus, rows
+    # Amended 2026-12-24 (OMN-26620 AC223): the services as the page names them; the history is not kept there.
+    messages = next(row for row in rows if "Message server" in row)
+    assert "PostgreSQL" in database, rows
+    assert "Redpanda" in messages, rows
 
 
 async def test_the_page_says_docker_is_running() -> None:

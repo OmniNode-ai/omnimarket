@@ -234,8 +234,10 @@ def _epoch(value: str) -> float | None:
         return None
 
 
-def _owner(ticket: str, facts: LabFillClaimFacts | str, now: float) -> tuple[str, str]:
-    """``(reason, detail)`` when the ticket is owned or its owner unread; empty when free."""
+def _owner(
+    ticket: str, facts: LabFillClaimFacts | str, now: float, pr: str = ""
+) -> tuple[str, str]:
+    """``(reason, detail)`` when the ticket, or the row's pull request, is owned or its owner unread; empty when free."""
     if isinstance(facts, str):
         return "owned-unreadable", facts[:200]
     if isinstance(facts.index, str):
@@ -246,7 +248,7 @@ def _owner(ticket: str, facts: LabFillClaimFacts | str, now: float) -> tuple[str
     if record is not None and record.get("state") == "held":
         return f"owned:{record.get('lane', '')}", "claim-index"
     for claim in facts.open_claims:
-        if claim.get("subject") != ticket:
+        if claim.get("subject") not in (ticket, pr.lower() or ticket):
             continue
         when = _epoch(str(claim.get("when", "")))
         if when is None or now - when <= facts.staleness_hours * 3600:
@@ -439,8 +441,12 @@ class HandlerLabFillTick:
         """One line: the placement verdict and why, the newest cloud CLAIM's age, the credit left."""
         auto = sum(d.placement == "auto" for d in result.dispatched)
         if not request.cloud.enabled:
-            verdict = "placement=off reason=overlay flag cloud.enabled is off"
-        elif not request.cloud.lane_kinds:
+            # Placement is off, so the newest cloud CLAIM decides nothing: the window is not read for it (OMN-19998).
+            return (
+                "cloud: placement=off reason=overlay flag cloud.enabled is off "
+                f"newest_cloud_claim_age=not-read credit_left={_credit_left(request)}"
+            )
+        if not request.cloud.lane_kinds:
             verdict = "placement=none reason=overlay names no lane kind"
         elif auto:
             verdict = f"placement=auto lanes={auto}"
@@ -539,7 +545,9 @@ class HandlerLabFillTick:
         for gone in [t for t in memory.refusals if t not in wanted]:
             del memory.refusals[gone]
         for row in candidates:
-            reason, detail = _owner(str(row["ticket"]), facts, now)
+            reason, detail = _owner(
+                str(row["ticket"]), facts, now, str(row.get("pr") or "")
+            )
             if reason:
                 skipped.append(
                     ModelLabFillTickSkip(
@@ -589,6 +597,9 @@ class HandlerLabFillTick:
         queue = deque(free)
         for i, host in enumerate(slots):
             while queue and not stopped:
+                if self._pass_ends(request):
+                    stopped = "pass-end"
+                    break
                 row = queue.popleft()
                 ticket, row_id = str(row["ticket"]), str(row["id"])
                 lane = lane_name(ticket, request.run_key)
@@ -637,6 +648,7 @@ class HandlerLabFillTick:
                             priority=priority,
                             receipt=launched.receipt,
                             placement=placement,
+                            elapsed_s=launched.elapsed_s,
                         )
                     )
                     break
@@ -657,6 +669,7 @@ class HandlerLabFillTick:
                         host=host,
                         reason=reason,
                         detail=launched.detail,
+                        elapsed_s=launched.elapsed_s,
                     )
                 )
                 typed = self._typed_refusal(ticket, reason, launched)
@@ -709,6 +722,14 @@ class HandlerLabFillTick:
             red_checks_unplaced=unplaced,
             red_check_report=red_report,
         )
+
+    def _pass_ends(self, request: ModelLabFillTickRequest) -> bool:
+        """Whether less than one whole launch slice is left before the pass's scheduler ends it."""
+        if request.pass_end_epoch_s is None:
+            return False
+        left = request.pass_end_epoch_s - self._clock.now_epoch_s()
+        slice_s = int(ModelLabFillLaunchRequest.model_fields["default_slice_s"].default)
+        return left < slice_s
 
     def _typed_refusal(
         self, ticket: str, reason: str, launched: ModelLabFillLaunchResult
@@ -924,6 +945,8 @@ class HandlerLabFillTick:
             parent=request.parent,
             timeout_min=request.timeout_min,
             repo=_repo(row),
+            # The lane of a pull request starts from its head branch; every other lane from the default branch.
+            ref=str(row.get("ref") or "") or None,
             pr=pr if _PR.match(pr) else None,
             approved_row=ModelLabFillApprovedRow(
                 id=row_id, kind=kind, ticket=ticket, marker=marker

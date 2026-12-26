@@ -5,7 +5,10 @@
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from omnibase_core.models.delegation.wire import ModelDelegationProvenance
+from omnibase_core.models.delegation.wire import (
+    ModelDelegationBudgetEvidence,
+    ModelDelegationProvenance,
+)
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
@@ -31,6 +34,10 @@ class ModelDelegationReapContext(BaseModel):
     deadline_at: datetime
     runtime_instance_id: UUID | None = None
     request: ModelDelegateSkillRequest | None = None
+    # OMN-21344 AC2: the limit set at first claim and where it came from, so a
+    # terminal built without the original waiter records both.
+    budget_evidence: ModelDelegationBudgetEvidence | None = None
+    budget_source: str | None = None
 
     @field_validator("deadline_at")
     @classmethod

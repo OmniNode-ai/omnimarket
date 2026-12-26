@@ -65,6 +65,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 from omnimarket.models.boundary_failure_terminal import (
     acknowledge_boundary_failure_terminal,
 )
+from omnimarket.models.delegation.delegation_caller_lane import caller_lane_refusal
 from omnimarket.models.delegation.quality_bar_evidence import (
     extract_quality_bar_evidence,
 )
@@ -80,6 +81,9 @@ from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection 
 from omnimarket.models.delegation.wire.model_quality_gate import (
     ModelQualityGateResult,
 )
+from omnimarket.models.model_harness_backend_call import (
+    HARNESS_NO_MODEL_EXIT_CAUSES,
+)
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     TENANT_OVERLAY_TIER_NAME,
 )
@@ -91,6 +95,9 @@ from omnimarket.nodes.node_projection_delegation.handlers.cloud_run_prompt_store
     discard_held_prompt,
     held_prompt_for_terminal,
     request_tenant,
+)
+from omnimarket.nodes.node_projection_delegation.handlers.delegation_coercion import (
+    _redact_stored_text,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_budget_state import (
     ModelDelegationBudgetStateEvent,
@@ -125,6 +132,7 @@ from omnimarket.nodes.node_projection_delegation.models.model_attempt_reduction 
     reduce_delegation_attempts,
 )
 from omnimarket.nodes.node_projection_delegation.models.model_terminal_precedence import (
+    NOT_REACHED,
     NOT_ROUTED,
     apply_terminal_precedence,
     derived_attempt_id,
@@ -398,6 +406,8 @@ class ModelProjectionTaskDelegatedEvent(BaseModel):
     # terminal carries no ``backend_id`` (the canonical result has no such field); this is what prices a zero-cost one.
     endpoint_url: str | None = Field(default=None)
     host: str | None = Field(default=None)
+    # OMN-23381: the lane that asked, when the terminal names it.
+    caller_lane: str | None = Field(default=None)
     # OMN-19448: the deciding terminal's stop reason and output truncation.
     finish_reason: str | None = Field(default=None)
     truncated: bool | None = Field(default=None)
@@ -660,7 +670,7 @@ class HandlerProjectionDelegation:
         written = db.upsert_returning(
             TABLE,
             CONFLICT_KEY,
-            _unpriced_cost_as_null(row),
+            _stored_row(row),
             insert_only_columns=insert_only_columns,
             sql_expression_columns=WRITE_ATTESTATION_COLUMNS,
             returning=tuple(
@@ -1834,6 +1844,7 @@ def _canonical_result_to_task_delegated_payload(
         "backend_id": _blank_to_none(payload.get("backend_id")),
         "endpoint_url": _blank_to_none(payload.get("endpoint_url")),
         "host": _blank_to_none(payload.get("host")),
+        "caller_lane": _blank_to_none(payload.get("caller_lane")),
         "finish_reason": finish_reason,
         "truncated": truncated,
         # Canonical escalation rungs name model_used, not model_id; only an
@@ -2439,7 +2450,8 @@ def _stamp_not_routed(
     neither this event nor an earlier one named a model, the row reads
     ``not routed (<cause>)`` for the model and ``not routed`` for the backend and
     host, so a failed run never reads unknown. A run that was routed names its
-    routed model and backend instead and is not touched here.
+    routed model and backend instead; only its blank host may be stamped, with
+    ``no model reached`` (OMN-23381).
 
     OMN-18534: such a run, or one refused before dispatch, made no inference
     call, so its turn count is stamped 0 only when no terminal reported a count
@@ -2466,6 +2478,7 @@ def _stamp_not_routed(
     ):
         row["turn_count"] = 0
     if not not_routed:
+        _stamp_no_model_reached(row)
         return
     reason = str(cause) if not _is_blank(cause) else "no routing decision recorded"
     row["model_name"] = f"{NOT_ROUTED} ({reason})"
@@ -2476,6 +2489,36 @@ def _stamp_not_routed(
     for key in ("backend_id", "host"):
         if _is_blank(row.get(key)):
             row[key] = NOT_ROUTED
+
+
+def _stamp_caller_lane(row: dict[str, object], lane: str | None) -> None:
+    """Store a well-formed caller lane (OMN-23381).
+
+    A terminal with no lane, or a malformed one, names no column.
+    """
+    if lane is not None and caller_lane_refusal(lane) is None:
+        row["caller_lane"] = lane
+
+
+def _stamp_no_model_reached(row: dict[str, object]) -> None:
+    """Say no model was reached where a routed run would name no host (OMN-23381).
+
+    A harness rung has no endpoint, so a call that was refused before any model
+    answered left the host blank. The row keeps the model and backend that were
+    asked and reads ``no model reached (<cause>)`` for the host. A named host, a
+    run that did not fail, or any try that may have reached a model is left alone.
+    """
+    if row.get("terminal_ok") is not False or not _is_blank(row.get("host")):
+        return
+    history = row.get("attempt_history")
+    if not isinstance(history, list) or not history:
+        return
+    causes = [
+        str(attempt.get("failure_class") or "") if isinstance(attempt, Mapping) else ""
+        for attempt in history
+    ]
+    if all(cause in HARNESS_NO_MODEL_EXIT_CAUSES for cause in causes):
+        row["host"] = f"{NOT_REACHED} ({causes[-1]})"
 
 
 def _deciding_rung_stop_reason(rungs: object) -> tuple[str | None, bool | None]:
@@ -2542,6 +2585,7 @@ def _stamp_terminal_trace_and_routing(
     # OMN-26623 AC9: both typed writers (sync and asyncpg) stamp terminals here,
     # before their merge, so the derived attempt history rides the same step.
     _stamp_canonical_attempt_history(row, event)
+    _stamp_caller_lane(row, event.caller_lane)
 
 
 def _nonnegative_int_or_none(value: object) -> int | None:
@@ -2925,6 +2969,11 @@ def _keep_stored_attempt_history(
 
 def _is_blank(value: object) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _stored_row(row: dict[str, object]) -> dict[str, object]:
+    """The row as both writers store it: unpriced cost as NULL, secrets redacted."""
+    return _redact_stored_text(_unpriced_cost_as_null(row))
 
 
 def _unpriced_cost_as_null(row: dict[str, object]) -> dict[str, object]:

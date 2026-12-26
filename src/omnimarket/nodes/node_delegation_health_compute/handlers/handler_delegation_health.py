@@ -6,6 +6,7 @@ from pathlib import Path
 
 import yaml
 
+from omnimarket.handlers.delegation_model_failure_share import describe, over_bound
 from omnimarket.nodes.node_delegation_health_compute.handlers.local_model_match import (
     serves_ruled_model,
 )
@@ -81,6 +82,7 @@ class HandlerDelegationHealth:
             *self._timeouts(request, not_judged),
             *self._local_model(request),
             *self._agent_calls(request, not_judged),
+            *self._model_failure_share(request, not_judged),
             *self._expected(request, by_backend, not_judged),
         ]
         evidence = [
@@ -285,6 +287,33 @@ class HandlerDelegationHealth:
                 )
             )
         return out
+
+    def _model_failure_share(
+        self, request: ModelDelegationHealthRequest, not_judged: list[str]
+    ) -> list[ModelDelegationHealthFinding]:
+        """A model whose share of unanswered attempts is at or above the stored bound."""
+        if request.model_attempts is None:
+            not_judged.append(
+                "model failure share: not judged, the caller read no attempt records"
+            )
+            return []
+        bound = request.model_failure_bound
+        if bound is None:
+            not_judged.append(
+                "model failure share: UNREADABLE, the settings store holds no share "
+                "and minimum attempts"
+            )
+            return []
+        return [
+            self._finding(
+                EnumDelegationHealthFindingKind.UNANSWERED_SHARE,
+                f"{describe(count)} (bound {bound.share_percent}% of at least "
+                f"{bound.min_attempts})",
+                backend_id=count.backend_id,
+                model=count.model,
+            )
+            for count in over_bound(request.model_attempts, bound)
+        ]
 
     def _expected(
         self,

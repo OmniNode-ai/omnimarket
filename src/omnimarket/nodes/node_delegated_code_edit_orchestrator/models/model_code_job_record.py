@@ -27,6 +27,7 @@ class ModelCodeJobPart(BaseModel):
     expected_answer_tokens: int
     turn: int | None = None
     called_at_ms: int | None = None
+    first_called_at_ms: int | None = None
 
 
 class ModelCodeJobSplit(BaseModel):

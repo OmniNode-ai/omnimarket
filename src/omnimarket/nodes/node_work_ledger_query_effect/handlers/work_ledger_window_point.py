@@ -5,16 +5,23 @@
 ``window-digest`` is the digest the ledger-catchup skill's catchup.sh prints, computed here from the store's
 non-STATUS rows of the window (the STATUS rows are only counted), so the reader prints a few dozen lines
 instead of folding every row of the window. ``repo-rows`` is what pause_check.sh reads: the window's HOLD,
-REVIEW_HOLD and RELEASE rows and the rows naming one repository, oldest first, each once. Both are read with
-the store's narrowing, so the query node never loads the whole window for them.
+REVIEW_HOLD and RELEASE rows, every older hold still in force with the releases naming it, and the rows naming
+one repository, oldest first, each once. Both are read with the store's narrowing (repo-rows reads the pause
+types with no start, because a hold does not lapse with age), so the query node never loads a whole window.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from omnimarket.models.work_ledger_query import ModelWorkLedgerRowRecord
+from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
+    work_ledger_query_replay as replay,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_state_answer import (
+    stale_hold,
+)
 
 #: The row types catchup's digest lists or folds; STATUS rows are only counted.
 DIGEST_KINDS = (
@@ -33,6 +40,7 @@ DIGEST_KINDS = (
 )
 #: The row types pause_check reads whatever they name.
 PAUSE_KINDS = ("HOLD", "REVIEW_HOLD", "RELEASE")
+_HELD_KINDS = tuple(k for k in PAUSE_KINDS if k != "RELEASE")
 #: Rows a digest section prints when the request names no limit (catchup's CATCHUP_CAP default).
 DEFAULT_DIGEST_CAP = 6
 _SHORT = 150
@@ -43,6 +51,36 @@ def _ordered(
 ) -> list[ModelWorkLedgerRowRecord]:
     unique = {r.row_id: r for r in rows}
     return sorted(unique.values(), key=lambda r: (r.row_ts, r.row_id))
+
+
+def pause_rows(
+    records: Sequence[ModelWorkLedgerRowRecord],
+    *,
+    since: datetime,
+    now: datetime,
+    stale_after: timedelta,
+) -> list[ModelWorkLedgerRowRecord]:
+    """``records`` (the pause types, read with no start) cut to the window's rows plus, from before it, each
+    hold still in force and each RELEASE naming one, so a scoped release still frees its pull requests.
+    In force is the ``holds`` verb's reading: an until=open hold past ``stale_after`` is not."""
+    parsed = replay.parse_rows(records)
+    stale = {
+        r.record.row_id
+        for r in parsed
+        if stale_hold(r.token("until") or None, r.record.row_ts, now, stale_after)
+    }
+    standing = replay.ids_in_force(parsed, types=_HELD_KINDS, now=now)
+    held = {
+        identifier
+        for identifier, row_id, freed in standing
+        if freed or row_id not in stale
+    }
+    older = {
+        r.record.row_id
+        for r in parsed
+        if r.token("re" if r.row_type == "RELEASE" else "id") in held
+    }
+    return [r for r in records if r.row_ts >= since or r.row_id in older]
 
 
 def repo_rows(

@@ -11,11 +11,10 @@ content, so each case fails; that is the node-purity gate's (OMN-13283) behaviou
 from __future__ import annotations
 
 import hashlib
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+from omnibase_core.validation.validator_node_purity import ValidatorNodePurity
 
 from omnimarket.models.session_scope.model_session_scope import ModelSessionScope
 from omnimarket.nodes.node_session_checkpoint_compute.handlers import checkpoint as ckpt
@@ -197,27 +196,16 @@ SESSION_HANDLERS = (
 
 
 def test_node_purity_gate_passes_on_the_four_session_nodes() -> None:
-    """AC1: the repo's own node-purity hook (the pinned omnibase_core validator) passes the seven files.
+    """AC1: the pinned omnibase_core node-purity validator passes the seven files.
 
-    On omnimarket dev 63bc3719c the same hook reports 12 file-I/O violations in these files.
+    On omnimarket dev 63bc3719c the same validator reports 12 file-I/O violations in these files. The validator is
+    called directly: the node-shape-ratchet hook that runs it (OMN-27106) judges the whole tree against lists of
+    old breaks, so its exit status says nothing about these seven files.
     """
-    proc = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pre_commit",
-            "run",
-            "node-purity",
-            "--files",
-            *SESSION_HANDLERS,
-        ],
-        cwd=REPO,
-        capture_output=True,
-        text=True,
-        timeout=900,
-        check=False,
-    )
-    assert proc.returncode == 0, proc.stdout[-4000:] + proc.stderr[-2000:]
+    validator = ValidatorNodePurity()
+    for relative in SESSION_HANDLERS:
+        source = (REPO / relative).read_text(encoding="utf-8")
+        assert not validator.check_source(Path(relative), source), relative
     for relative in SESSION_HANDLERS:
         assert "node-purity-ok" not in (REPO / relative).read_text(encoding="utf-8"), (
             relative

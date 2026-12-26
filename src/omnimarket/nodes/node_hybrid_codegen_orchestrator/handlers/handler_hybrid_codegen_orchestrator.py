@@ -34,8 +34,11 @@ concurrency note; the reducer/state_io lane owns durable state).
 
 Flow (event-driven, no in-process loop):
 
-  1. ``ModelCodegenSpec`` (hybrid-codegen-start) -> emit ``ModelLlmGenerateCommand``.
-  2. ``ModelLlmGenerateResult`` -> emit ``ModelValidatorRequestSeam``.
+  1. ``ModelCodegenSpec`` (hybrid-codegen-start): the program writes the models, the
+     handler class and the decision signature -> emit ``ModelLlmGenerateCommand``; a
+     declared type it does not know -> ``ModelCodegenCompleted`` (REJECTED_SPEC).
+  2. ``ModelLlmGenerateResult`` -> emit ``ModelValidatorRequestSeam``; a refused
+     answer -> ``ModelCodegenCompleted`` (REJECTED_GENERATION).
   3. ``ModelCodegenValidationOutcome``: valid -> ``ModelMypyRequestSeam``;
      invalid -> terminal ``ModelCodegenCompleted`` (REJECTED_VALIDATION).
   4. ``ModelCodegenTypecheckOutcome``: clean -> ``ModelContractAssemblyRequestSeam``;
@@ -66,7 +69,6 @@ from omnimarket.codegen.models import (
     ModelCodegenHandlerTestResult,
     ModelCodegenPipelineState,
     ModelCodegenSerializeOutcome,
-    ModelCodegenSpec,
     ModelCodegenTypecheckOutcome,
     ModelCodegenValidationOutcome,
     ModelContractAssemblyRequestSeam,
@@ -79,6 +81,14 @@ from omnimarket.codegen.models import (
     ModelNodeAnalysisSeam,
     ModelValidatorExpectedSeam,
     ModelValidatorRequestSeam,
+)
+from omnimarket.models.model_codegen_spec import ModelCodegenSpec
+from omnimarket.nodes.node_hybrid_codegen_orchestrator.handlers.program_structure import (
+    UnknownFieldTypeError,
+    UnusableFieldNameError,
+    package_stem,
+    render_decision_frame,
+    single_module,
 )
 
 HANDLER_ID = "hybrid-codegen-orchestrator"
@@ -133,23 +143,6 @@ CodegenOrchestratorOutput = (
 # Retained for parity with the module's historical layout; topic strings now live
 # in the contract's published_events, not here.
 _CONTRACT = Path(__file__).resolve().parent.parent / "contract.yaml"
-
-
-def _package_stem(node_name: str) -> str:
-    """Snake-case stem naming the generated node, without the ``node_`` prefix.
-
-    ``NodeGreeterCompute`` -> ``greeter_compute``; ``UpperCaseText`` ->
-    ``upper_case_text``. The package directory is ``node_<stem>`` and the
-    handler module ``handler_<stem>``, matching the canonical hand-authored
-    node layout (``node_x/handlers/handler_x.py``).
-    """
-    chars: list[str] = []
-    for index, char in enumerate(node_name):
-        if char.isupper() and index > 0:
-            chars.append("_")
-        chars.append(char.lower())
-    stem = "".join(chars)
-    return stem[len("node_") :] if stem.startswith("node_") else stem
 
 
 def _render_metadata_yaml(spec: ModelCodegenSpec, package_dir: str) -> str:
@@ -255,7 +248,7 @@ def _generated_files(
 ) -> tuple[ModelGeneratedFile, ...]:
     """Assemble the canonical node package file set from the pipeline state."""
     spec = state.spec
-    stem = _package_stem(spec.node_name)
+    stem = package_stem(spec.node_name)
     package_dir = f"node_{stem}"
     dotted_module = f"omnimarket.nodes.{package_dir}.handlers.handler_{stem}"
     base = "/".join((*GENERATED_PACKAGE_ROOT, package_dir))
@@ -269,6 +262,8 @@ def _generated_files(
         "metadata.yaml": metadata_yaml,
         "handlers/__init__.py": handlers_init,
         f"handlers/handler_{stem}.py": state.source_text,
+        "models/__init__.py": "",
+        f"models/model_{stem}.py": state.models_source,
         # OMN-21153: one test per generated handler ships in the package; the
         # acceptance control ran it against the handler and its stubbed mutant
         # before anything was written.
@@ -322,14 +317,28 @@ class HandlerHybridCodegenOrchestrator:
 
     def _on_start(self, spec: ModelCodegenSpec) -> CodegenOrchestratorOutput:
         state = ModelCodegenPipelineState(spec=spec, correlation_id=spec.correlation_id)
-        return ModelLlmGenerateCommand(state=state)
+        try:
+            frame = render_decision_frame(spec)
+        except (UnknownFieldTypeError, UnusableFieldNameError) as refusal:
+            return self._completed(
+                state, EnumCodegenStatus.REJECTED_SPEC, issues=(str(refusal),)
+            )
+        return ModelLlmGenerateCommand(state=state, frame=frame)
 
     def _on_llm_generated(
         self, result: ModelLlmGenerateResult
     ) -> CodegenOrchestratorOutput:
         spec = result.state.spec
+        if result.refusals:
+            return self._completed(
+                result.state,
+                EnumCodegenStatus.REJECTED_GENERATION,
+                issues=result.refusals,
+            )
         return ModelValidatorRequestSeam(
-            source_text=result.state.source_text,
+            source_text=single_module(
+                result.state.models_source, result.state.source_text
+            ),
             expected=ModelValidatorExpectedSeam(
                 class_name=spec.node_name,
                 base_class=spec.base_class,
@@ -348,7 +357,9 @@ class HandlerHybridCodegenOrchestrator:
                 issues=outcome.issues,
             )
         return ModelMypyRequestSeam(
-            source_text=outcome.state.source_text,
+            source_text=single_module(
+                outcome.state.models_source, outcome.state.source_text
+            ),
             correlation_id=outcome.state.correlation_id,
         )
 

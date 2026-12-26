@@ -12,6 +12,9 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime, timedelta
+from importlib.resources import files
+
+import yaml
 
 from omnimarket.handlers.ledger_rows_via_node import read_ledger_rows_range_via_node
 
@@ -20,8 +23,13 @@ from .lab_stack_support import cell_value, cells_of, tickets_of
 #: The reader name the deployed overlay lists in ``moved_readers``.
 LEDGER_READER = "lab-stack-reaper"
 WINDOW_HOURS = 336
-#: The positive control's window: long enough to hold a CLAIM row, far smaller than the claim window.
-CONTROL_HOURS = 24
+_BOUNDS = yaml.safe_load(
+    (
+        files("omnimarket.nodes.node_lab_stack_reaper_effect") / "contract.yaml"
+    ).read_text(encoding="utf-8")
+)["claim_read_bounds"]
+#: The positive control's window, declared in the node contract.
+CONTROL_HOURS: int = _BOUNDS["control_hours"]
 KINDS = ("CLAIM", "TERMINAL")
 #: A lane name the reader accepts; a container label of any other shape names no ledger lane.
 _LANE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,127}")

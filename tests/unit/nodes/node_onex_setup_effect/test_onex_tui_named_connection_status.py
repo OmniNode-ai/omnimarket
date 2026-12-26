@@ -198,7 +198,8 @@ async def test_home_skips_failed_first_and_counts_only_ready_models(
     )
     monkeypatch.setattr(tui, "HandlerOnexCommand", lambda: runner)
     app = tui.OnexTui(root=_root, runner=_Runner([]), load_status=tui.load_status)
-    async with app.run_test(size=(80, 24)) as pilot:
+    # Amended 2026-12-24 (OMN-26620 AC217): from 80x24 the big logo stands there, so one line less.
+    async with app.run_test(size=(80, 23)) as pilot:
         await settle(pilot)
         lines = screen_lines(app)
         assert ("1 model ready" if mixed else "0 models ready") in "\n".join(lines)
@@ -213,7 +214,8 @@ async def test_home_skips_failed_first_and_counts_only_ready_models(
 
 
 @pytest.mark.parametrize("status", ["off", "on", "unknown"])
-@pytest.mark.parametrize("size", [(80, 24), (120, 34)])
+# Amended 2026-12-24 (OMN-26620 AC217): from 80x24 the big logo stands there, so one line less.
+@pytest.mark.parametrize("size", [(80, 23), (120, 34)])
 async def test_home_names_missing_claude_after_the_read(
     monkeypatch: pytest.MonkeyPatch, size: tuple[int, int], status: str
 ) -> None:

@@ -1,0 +1,23 @@
+{
+ "digest": "de54d10ad752b8d1f3e6b0554d125f5f710665b4332f960f4b675a98cde8c1e4",
+ "document": {
+  "batch_size": 25,
+  "endpoint": "https://dev.api.omninode.ai/v1/gateway/batch-ingest",
+  "route": "direct",
+  "schema_version": 1,
+  "token_ref": "aws-sm:omninode-nonprod:omninode/dev/gateway-ingest/token/operator-mac#gateway.ingest.token",
+  "topic": "onex.evt.omniclaude.tool-executed.v1"
+ },
+ "loaded_at": "2026-12-21T04:59:38.781690Z",
+ "loaded_by": "hookcloud-0400",
+ "operator_paths": [
+  "batch_size",
+  "endpoint",
+  "route",
+  "token_ref",
+  "topic"
+ ],
+ "overlay_id": "hook_cloud_capture",
+ "revision": 12,
+ "source_ref": "hook_cloud_capture@store-first-record"
+}

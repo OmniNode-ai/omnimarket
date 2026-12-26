@@ -18,7 +18,7 @@ from omnimarket.handlers.host_capacity_overlay import load_host_capacity_limits
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.nodes.node_host_capacity_compute import HandlerHostCapacity
 from omnimarket.nodes.node_host_capacity_compute.models import (
-    ModelHostCapacityLimits,
+    ModelHostCapacityBars,
     ModelHostCapacityReading,
     ModelHostCapacityRequest,
     ModelHostCapacityVerdict,
@@ -30,7 +30,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("host_capacity_overlay")
 OLD_ABSOLUTE_LOAD_BAR = 8.0
 
 
-def limits() -> ModelHostCapacityLimits:
+def limits() -> ModelHostCapacityBars:
     return load_host_capacity_limits()
 
 
@@ -44,7 +44,7 @@ def judge(
     running: int = 0,
     swap_in: float | None = 0.0,
     swap_out: float | None = 0.0,
-    lim: ModelHostCapacityLimits | None = None,
+    lim: ModelHostCapacityBars | None = None,
 ) -> ModelHostCapacityVerdict:
     return HandlerHostCapacity().handle(
         ModelHostCapacityRequest(
@@ -189,7 +189,7 @@ def test_adaptive_slot_cap_is_held_between_the_overlay_floor_and_ceiling() -> No
 
 
 def test_adaptive_slot_cap_a_host_named_in_the_overlay_has_its_own_bounds() -> None:
-    lim = ModelHostCapacityLimits.model_validate(
+    lim = ModelHostCapacityBars.model_validate(
         {
             **limits().model_dump(),
             "hosts": {"h201": {"slot_floor": 2, "slot_ceiling": 6}},
@@ -267,7 +267,7 @@ def test_error_a_slot_load_under_the_admission_bar_is_refused_when_the_overlay_l
     with pytest.raises(
         ValueError, match="slot_load_per_core is under max_load_per_core"
     ):
-        ModelHostCapacityLimits.model_validate(
+        ModelHostCapacityBars.model_validate(
             {
                 **limits().model_dump(),
                 "slot_load_per_core": limits().max_load_per_core / 2,
@@ -277,7 +277,7 @@ def test_error_a_slot_load_under_the_admission_bar_is_refused_when_the_overlay_l
 
 def test_error_a_ceiling_under_the_floor_is_refused_when_the_overlay_loads() -> None:
     with pytest.raises(ValueError, match="slot_ceiling is under slot_floor"):
-        ModelHostCapacityLimits.model_validate(
+        ModelHostCapacityBars.model_validate(
             {
                 **limits().model_dump(),
                 "hosts": {"h1": {"slot_floor": 3, "slot_ceiling": 2}},

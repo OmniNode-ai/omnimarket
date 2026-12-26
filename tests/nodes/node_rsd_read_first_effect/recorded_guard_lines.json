@@ -1,0 +1,319 @@
+[
+ {
+  "line": "uv run pytest tests/ci/test_lab_probe_windows_cross_repo_pr_omn19412.py -k omnimarket -q in omnimarket",
+  "repository": "omnimarket"
+ },
+ {
+  "line": "uv run pytest tests/ci/test_lab_pass_receipt_gate_omn17530.py in omnibase_infra",
+  "repository": "omnibase_infra"
+ },
+ {
+  "line": "`uv run pytest tests/ -q -k \"contract and pr_checks\"` in omnimarket exits non-zero at c63e9dec2571 or selects zero tests",
+  "repository": "omnimarket"
+ },
+ {
+  "line": "`uv run pytest tests/unit/nodes/node_board_probe_effect/test_handler_consumer_flow.py -q` in omnibase_infra fails.",
+  "repository": "omnibase_infra"
+ },
+ {
+  "line": "uv run pytest tests/unit/delegation/test_output_only_raw_response_carrier.py -q in omnimarket",
+  "repository": "omnimarket"
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_context_pack_orchestrator -q -k lane_brief_ledger_tier in omnimarket, on a fixture ledger with two earlier lanes on one PR where a missing TERMINAL row or a missing tag fails the test",
+  "repository": "omnimarket"
+ },
+ {
+  "line": "a workflow-file test in omnibase_infra run with `uv run pytest tests/ci -k hostile_review_agent_accept -v -rs` fails when the step holds more than a node call or the Enforce step run text differs from the default branch",
+  "repository": "omnibase_infra",
+  "words_in_front": true
+ },
+ {
+  "line": "uv run pytest tests -q -k ctx_ledger_dedupe in omnimarket, failing with the copy path restored",
+  "repository": "omnimarket"
+ },
+ {
+  "line": "uv run pytest tests -q -k rebase_effect_ref in omnimarket",
+  "repository": "omnimarket"
+ },
+ {
+  "line": "uv run pytest tests/scripts/test_gh_usage_log.py -k parent_host -q in omniclaude",
+  "repository": "omniclaude"
+ },
+ {
+  "line": "pytest tests/unit/runtime/test_runtime_local_bus_binding.py -k forwarder in omnibase_core",
+  "repository": "omnibase_core"
+ },
+ {
+  "line": "uv run pytest tests/unit/validation -k script_refusal in omnibase_core fails on the old node and passes on the new",
+  "repository": "omnibase_core"
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_context_pack_orchestrator -q -k lane_brief_rung_binding in omnimarket, with one test that names the rung per tier and one that feeds a Claude rung and expects the refusal, red before the change and green after",
+  "repository": "omnimarket"
+ },
+ {
+  "line": "`uv run pytest tests/nodes/node_delegation_scenario_r3_effect/test_golden_chain_scenario_r3_effect.py -q` in omnimarket",
+  "repository": "omnimarket"
+ },
+ {
+  "line": "uv run pytest tests/unit/nodes/node_context_source_ledger_effect -k provisional -q in omnimarket, red on head e49d19acb965 and green on the new head",
+  "repository": "omnimarket"
+ },
+ {
+  "line": "`uv run pytest tests/nodes/node_delegation_scenario_r8_effect -q` in omnimarket",
+  "repository": "omnimarket"
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_routing_complexity_compute -k limit_from_store -v in omnimarket",
+  "repository": "omnimarket"
+ },
+ {
+  "line": "uv run pytest plugins/onex/hooks/tests -k \"lab_host_work and refused\" -q in omniclaude fails on the unguarded gate and passes on the fix",
+  "repository": "omniclaude"
+ },
+ {
+  "line": "uv run pytest tests -q -k pr_thread in omnimarket, one recorded payload per verb",
+  "repository": "omnimarket"
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_ledger_outbox_drain_scheduled_effect -q",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_delegation_output_materialize_effect -q with traversal, absolute and symlink fixtures",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_record_summary_fact_check_compute -q fails when a label file labeller id or model family equals the rules author, and when a verdict with a stale rules hash is accepted",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_record_summary_eval_orchestrator -q expects inconclusive with required 600, cap 400 and the available count, and the literal model ranking not run: one routable model when D3 is unanswered or one backend is routable",
+  "repository": null
+ },
+ {
+  "line": "uv run --frozen pytest src/omnimarket/nodes/node_triage_fences_effect/tests -q --no-cov",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_record_summary_orchestrator -q expects the sectionwise or extractive prompt for a 9 KB report and source_only no later than 5 seconds after the total deadline for a client that sleeps past every timeout",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_floor_emission_compute -q with the bound taken from the global freshness_max_age_s fails the test",
+  "repository": null
+ },
+ {
+  "line": "`uv run pytest tests/nodes/node_host_installer_registry_units -q -p no:cacheprovider` passes with one tick file dropped from the ledger rows the check reads",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_record_summary_policy_effect -q includes a test where the reader answers policy_absent and a fake client counts zero calls",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_stall_responder_compute -q, run on the base with the test files copied in (red) and on the fix branch (green)",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/unit/nodes/node_delegated_code_edit_orchestrator fails any of these cases",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/unit/models/delegation -q",
+  "repository": null
+ },
+ {
+  "line": "`uv run pytest tests/ -q` run in parts on the lab, any part at nonzero exit, or no Lab comment at the pushed head",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest plugins/omni/skills/queue-status/tests -q fails on the two-rung fixture",
+  "repository": null
+ },
+ {
+  "line": "pytest tests for the sync orchestrator retry rule with a named injected break that retries anyway",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/integration/nodes/node_host_table_keys_ingest_effect -q --no-cov passes with a caplog assertion that no record contains FileNotFoundError",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_worktree_reconcile_effect -q, red with the live_unit rule removed",
+  "repository": null
+ },
+ {
+  "line": "uv run --frozen pytest src/omnimarket/nodes/node_projection_live_events/tests -q --no-cov",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/unit/nodes/node_pr_handoff_decision_compute -q in omnimarket",
+  "repository": "omnimarket"
+ },
+ {
+  "line": "uv run pytest tests/unit/nodes/node_floor_cost_throughput_compute -q fails on a fixture with one source removed",
+  "repository": null
+ },
+ {
+  "line": "pytest tests/test_pytest_host_guard_overlay.py -q fails when either entry is removed or renamed",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/unit/nodes/node_seam_read_orchestrator/test_attach_on_demand.py -q",
+  "repository": null
+ },
+ {
+  "line": "pytest tests/nodes/node_pr_handoff_install_proof_compute/test_install_files_overlay.py -q",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest plugins/omni/skills/remote-lane/tests/test_rsd_delivered_criteria.py -q, failing at the merge base",
+  "repository": null
+ },
+ {
+  "line": "`uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_golden_chain_scenario_r8_effect.py -q` in omnimarket",
+  "repository": "omnimarket"
+ },
+ {
+  "line": "uv run pytest tests/ledger/test_ledger_scratch_target.py -q",
+  "repository": null
+ },
+ {
+  "line": "pytest tests/triggers/test_morning_tick_workflow_result_omn20882.py -q",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_superseded_run_cancel_effect/test_reader_identity.py -q, failing at the merge base",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_host_state_end_not_counted.py in omnimarket fails at the merge base and passes on the change",
+  "repository": "omnimarket"
+ },
+ {
+  "line": "pytest plugins/omni/skills/merge-sweep/tests/test_sweep_tickets.py",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/test_golden_chain_hook_chain_probe_verdict_effect.py -q in omnimarket",
+  "repository": "omnimarket"
+ },
+ {
+  "line": "uv run pytest tests/skills/test_preflight_skill_profile.py -q --no-cov",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_claude_token_pool_effect/test_claude_token_steering.py -q",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_read_fills_on_miss.py fails on the merge base, where the test file is absent",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/unit/event_bus/test_in_flight_delivery_limit_omn19260.py -q fails at the merge base, and fails when a third process start at a limit of two dispatches the same record again",
+  "repository": null
+ },
+ {
+  "line": "pytest tests/nodes/node_oneoff_register_compute/test_seam_oneoff_to_replacement_node.py -q",
+  "repository": null
+ },
+ {
+  "line": "`uv run pytest tests/nodes/node_host_table_compute/test_host_table_seam_placement_board.py -q -p no:randomly --no-cov` fails with the board's host reader at the base commit",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_source_read_cache_effect/test_tally_receipt_lines.py -q fails without the change",
+  "repository": null
+ },
+ {
+  "line": "`uv run pytest tests/hooks/test_here_string_free_hooks.py -q` fails (a static ratchet over the changed scripts), or a here-string or heredoc carrying a variable-size value is found in any of those scripts.",
+  "repository": null
+ },
+ {
+  "line": "`uv run pytest tests/ci/test_omn25309_local_check_assertions.py -q` passes with a stub answer that has no comments\\[\\].body",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q -k fit_declared_is_accepted, failing when any of the three is refused",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/ci/test_check_deploy_scope_dod.py -q -k unbound",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/automation_liveness -q -k ignored, which fails on main without the fix",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests -q -k tick_topic_reader_back_to_back_passes_join in omnimarket, failing when the second pass raises TickJoinTimeoutError",
+  "repository": "omnimarket"
+ },
+ {
+  "line": "uv run pytest plugins/omni/skills/standup/tests/test_standup_check.py -k milestone_line",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests -q -k throughput_tick_declared_controller_host fails at the merge base and passes at the change head",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q -k five_whys_appends",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests -q -k drainer_acl_refusal leaves a later record queued behind a refused head",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests -q -k host_unreadable_replay",
+  "repository": null
+ },
+ {
+  "line": "`uv run pytest tests -k ruling_register_unit -q -p no:cacheprovider` fails when the check names onex-host-install-units bare on the ssh command line",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests -k lab_fill_claim_lock_race",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_host_retention_effect/test_host_retention.py -k \"guard or runner or unreadable\" -q",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/hooks -k git_fetch_guard_no_agent_allowed -q fails at the merge base and passes on the change",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/test_session_start_skill.py tests/test_loops_check.py -q -k \"tick_set\" fails on head 2966d7010cfb and passes after the fix",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests -k recorded_guard_census -q",
+  "repository": null
+ },
+ {
+  "line": "python3 -m pytest tests/test_landing_flaky_test_rerun.py -k one_rerun_at_the_head_is_spent",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/triggers/test_host_installer_lab_collectors_omn21275.py -q -k 'redeclaring or losing' fails if the check names neither case",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests/nodes/node_standup_draft_check_compute -k p0",
+  "repository": null
+ },
+ {
+  "line": "uv run pytest tests -q -k delegation_idle in omnimarket, failing with the row removed",
+  "repository": "omnimarket"
+ },
+ {
+  "line": "uv run pytest tests/ -q -k remote_lane_stop_scope (in omnimarket)",
+  "repository": "omnimarket"
+ }
+]
