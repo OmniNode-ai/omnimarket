@@ -24,6 +24,7 @@ from omnimarket.delegation.identifier_grounding import (
     answer_segment,
     resolve_identifier_grounding_policy,
 )
+from omnimarket.handlers.task_context import StatedPrompt
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_cause_grounding import (
     ModelCauseGroundingPolicy,
     ModelCauseGroundingVerdict,
@@ -192,6 +193,9 @@ def check_claims_grounded(
         content=content,
         grounding_source=grounding_source,
         policy=resolve_claim_grounding_policy(),
+        state_claim_source=grounding_source.state_claim_source
+        if isinstance(grounding_source, StatedPrompt)
+        else None,
     )
     if not verdict.evaluated:
         return None, False, ()

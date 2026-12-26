@@ -433,32 +433,6 @@ claim_grounding:
     subject_pattern: '(?i)(?<![a-z0-9])OMN-\d+|(?:[A-Za-z][A-Za-z0-9._-]*)?#\d{1,7}(?!\w)'
     version_pattern: '(?<!\w)(?=[0-9a-f]*\d)[0-9a-f]{7,40}(?!\w)'
     state_groups: [failed, blocked]
-  # OMN-21367. Instructions are not evidence. A paragraph that opens with one of
-  # these is an instruction whole. Outside it a sentence is a request only when
-  # it starts with a request word not followed by ':' or '=', names no
-  # identifier, and the word is only a verb (request_words) or is also a noun
-  # (request_words_also_nouns) and the next word is in request_followers. In
-  # doubt a sentence is a fact. Only the search for a state word skips requests;
-  # which ticket a prompt is about is still counted over the whole prompt.
-  instruction_opening_patterns:
-    - '^Output contract:'
-    - '^Output rule:'
-  # A status line does not begin with any of these, so the word alone tells.
-  request_words: [reply, summarize, summarise, rewrite, keep, put, avoid, omit, do, never, always, say, mention, explain, describe, classify, give]
-  # A status line can begin with any of these ("State of the change", "Write
-  # path change", "Add command merged"), so the next word has to tell.
-  request_words_also_nouns: [state, draft, write, return, answer, output, list, start, begin, end, use, report, leave, include, add]
-  # The words that follow a command and not the noun of a status line.
-  request_followers: [the, a, an, that, whether, if, your, each, every, only, it, its, this, "no", one, exactly, which, what]
-  # OMN-21367. What must or should happen is never evidence that it happened.
-  # In a sentence outside a fence, the text from the first requirement word to
-  # the end of the sentence is no fact; the text before it stays one, also when
-  # the sentence names an identifier ("OMN-111 is merged and must be deployed").
-  # A sentence that holds a requirement ending, or starts with "please", and
-  # names no identifier is no fact at all. No list of words for the reply is
-  # kept: an adjective before the noun escaped one.
-  requirement_words: [must, should, shall, has to, have to, needs to, need to]
-  requirement_endings: [is required, are required]
   excluded_answer_spans:
     - '```.*?(?:```|\Z)'
   # OMN-20492. The first word of a conventional commit subject is an imperative

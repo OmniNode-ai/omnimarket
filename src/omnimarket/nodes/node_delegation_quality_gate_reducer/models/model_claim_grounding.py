@@ -78,47 +78,6 @@ class ModelClaimGroundingPolicy(BaseModel):
             "support a claim about it (OMN-21367). None keeps every row separate."
         ),
     )
-    instruction_opening_patterns: tuple[str, ...] = Field(
-        default=(),
-        description=(
-            "Python re patterns matching the start of a paragraph's first line. "
-            "Such a paragraph is an instruction and supports no state (OMN-21367)."
-        ),
-    )
-    request_words: tuple[str, ...] = Field(
-        default=(),
-        description=(
-            "Lowercase words that are only verbs. A sentence that starts with "
-            "one asks for something and supports no state, unless it names an "
-            "identifier (OMN-21367)."
-        ),
-    )
-    request_words_also_nouns: tuple[str, ...] = Field(
-        default=(),
-        description=(
-            "Lowercase words a status line can also begin with. A sentence that "
-            "starts with one is a request only when its next word is in "
-            "request_followers (OMN-21367)."
-        ),
-    )
-    request_followers: tuple[str, ...] = Field(
-        default=(),
-        description="Lowercase words that follow a command (OMN-21367).",
-    )
-    requirement_words: tuple[str, ...] = Field(
-        default=(),
-        description=(
-            "Lowercase words that state a requirement, some of two words. A "
-            "sentence is no fact from the first one to its end (OMN-21367)."
-        ),
-    )
-    requirement_endings: tuple[str, ...] = Field(
-        default=(),
-        description=(
-            "Lowercase phrases that end a requirement. A sentence that holds one "
-            "and names no identifier is no fact (OMN-21367)."
-        ),
-    )
     excluded_answer_spans: tuple[str, ...] = Field(default=())
     imperative_subject_patterns: tuple[str, ...] = Field(
         default=(),
@@ -150,7 +109,6 @@ class ModelClaimGroundingPolicy(BaseModel):
         "excluded_answer_spans",
         "unverified_markers",
         "source_section_start_patterns",
-        "instruction_opening_patterns",
     )
     @classmethod
     def _patterns_compile(cls, patterns: tuple[str, ...]) -> tuple[str, ...]:

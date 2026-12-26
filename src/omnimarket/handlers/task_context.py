@@ -32,6 +32,7 @@ __all__ = [
     "ChosenFile",
     "Exchange",
     "Passage",
+    "StatedPrompt",
     "TaskContext",
     "add",
     "connect",
@@ -39,6 +40,7 @@ __all__ = [
     "given",
     "say_too_long",
     "server_in",
+    "state_claim_source",
     "was_too_long",
     "with_context",
     "with_texts",
@@ -197,6 +199,46 @@ def with_context(task: str, context: TaskContext) -> str:
     ]
     parts += map(_said, context.texts)
     return "\n\n".join([*parts, f"The task now:\n{task}"]) if parts else task
+
+
+def state_claim_source(context: TaskContext) -> str | None:
+    """The text alone that may support a state claim: every chosen file's text,
+    then every passage's text, with one blank line between them, or None
+    when there is neither."""
+    if not context.files and not context.texts:
+        return None
+    return "\n\n".join(
+        [file.text for file in context.files]
+        + [passage.text for passage in context.texts]
+    )
+
+
+class StatedPrompt(str):
+    """The words stated to the model, which also carry the facts given beside the task
+    (``state_claim_source``), so that only the claim check reads those (OMN-21367)."""
+
+    state_claim_source: str | None
+
+    def __new__(cls, words: str, context: TaskContext) -> StatedPrompt:
+        stated = super().__new__(cls, words)
+        stated.state_claim_source = state_claim_source(context)
+        return stated
+
+    def checks(
+        self, asked: tuple[str, ...], declared: tuple[str, ...]
+    ) -> tuple[str, ...]:
+        """The checks ``asked`` for this prompt. With facts given, the claim check the
+        task class ``declared`` stays also where a short reply was asked for."""
+        # Imported here: onex starts without loading the grounding rules.
+        from omnimarket.delegation.content_grounding import (
+            resolve_claim_grounding_policy,
+        )
+
+        name = resolve_claim_grounding_policy().check_name
+        dropped = name in declared and name not in asked
+        return (
+            (*asked, name) if self.state_claim_source is not None and dropped else asked
+        )
 
 
 def _bytes(text: str) -> int:

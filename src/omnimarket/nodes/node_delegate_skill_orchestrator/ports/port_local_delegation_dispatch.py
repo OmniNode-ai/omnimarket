@@ -6770,30 +6770,28 @@ class LocalDelegationDispatchPort:
                 task_type
             )
 
-        # OMN-16932: the prompt is threaded in so this bus-less path resolves the
-        # SAME request-scoped response shape the bus routing reducer resolves. A
-        # prompt that declares its own answer shape selects the contract's
-        # shape_overrides heuristic band; a prompt that declares nothing resolves
-        # UNCONSTRAINED and gets the class DoD unchanged.
+        # OMN-16932: the prompt's declared answer shape picks the heuristic band,
+        # as on the bus routing reducer.
         dod_deterministic, dod_heuristic = resolve_task_class_dod_checks(
             task_type, prompt=prompt
         )
+        stated = task_context.StatedPrompt(
+            grounding_source or prompt, task_context.given()
+        )
+        declared = resolve_task_class_dod_checks(task_type)[1]
         gate_input = ModelQualityGateInput(
             correlation_id=correlation_id,
             task_type=task_type,
             llm_response_content=content,
             dod_deterministic=dod_deterministic,
-            dod_heuristic=dod_heuristic,
+            dod_heuristic=stated.checks(dod_heuristic, declared),
             quality_contract_mode=cast(EnumQualityContractMode, quality_contract_mode),
             acceptance_criteria=acceptance_criteria,
             deliverable_evidence=deliverable_evidence,
         )
 
-        # OMN-19432: ``grounding_source`` is the prompt as it was stated to the
-        # model, facts included, when the task class states facts first. The
-        # facts are computed from the prompt, so a count or line number the
-        # model was given is grounded, and an identifier in them already occurs
-        # in the prompt. ``None`` grounds on ``prompt`` as before.
+        # OMN-19432: the source is the prompt as stated to the model, facts
+        # computed from it included, so their counts and lines are grounded.
         # OMN-18297: the prompt is the grounding source. The gate's declared
         # identifier classes are checked against it, so a response citing a
         # pull request, sha or run id that appears nowhere in its own input
@@ -6803,9 +6801,7 @@ class LocalDelegationDispatchPort:
         return evaluate_quality_gate(
             gate_input,
             response_contract=effective_response_contract,
-            grounding_source=grounding_source
-            if grounding_source is not None
-            else prompt,
+            grounding_source=stated,
             finish_reason=finish_reason,
             reasoning_stripped_chars=reasoning_stripped_chars,
             output_tokens_spent=output_tokens_spent,
