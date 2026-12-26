@@ -14,7 +14,8 @@ is shared by every omnimarket path that writes Done on delivery evidence.
 * A docs-only or plan ticket closes when its change is merged AND the proof its own
   definition of done names is evidenced. Nothing is inferred when none is named.
 
-The rule narrows the evidence a close accepts; it admits no new kind.
+The rule narrows the evidence a close accepts. The sprint closer also reads what the running build records per
+repository (OMN-28339); those receipts name their repository and are runtime proof of it.
 """
 
 from __future__ import annotations

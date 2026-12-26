@@ -33,6 +33,10 @@ from omnimarket.models.model_dod_verify_state import (
     ModelEvidenceCheckResult,
 )
 from omnimarket.models.model_ticket_io import ModelTicketStateTransition
+from omnimarket.models.runtime_proof.model_runtime_proof_close import (
+    EnumRuntimeReceiptKind,
+    ModelRuntimeReceipt,
+)
 from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
     HandlerCreateTicket,
 )
@@ -187,6 +191,20 @@ def watcher_pr(number: int, state: str, title: str) -> dict[str, Any]:
     }
 
 
+class LabPass:
+    """The lab-pass receipt of the dev build: it ran the repository's own merge."""
+
+    def __init__(self, sha: str) -> None:
+        self.sha = sha
+
+    def read(self) -> tuple[ModelRuntimeReceipt, ...]:
+        return (
+            ModelRuntimeReceipt(
+                kind=EnumRuntimeReceiptKind.LAB_PASS, passed=True, revision=self.sha
+            ),
+        )
+
+
 class World:
     """A registry root with one repository, one merged pull request naming the ticket and every stored source."""
 
@@ -292,6 +310,7 @@ class World:
         closeout = getattr(built, "closeout", None)
         if closeout is not None:
             closeout.settings_store = self.store
+            closeout.running.lab_pass = LabPass(self.sha)
         return built
 
     def run(self, linear: Linear, *, dod: Dod | None = None) -> ModelTicketOutcome:
