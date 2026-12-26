@@ -137,6 +137,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     head_delivers_reader,
     is_read_only,
     open_labels,
+    pass_umbrella_tickets,
     repo_checks_block,
     watcher_open_changes_reader,
     with_head_delivers,
@@ -1706,6 +1707,7 @@ def load_text(
         **_load_settings(queue),
         base_file=base_file_reader(*at_base),
         public_repos=config["public_repos"],
+        umbrella_tickets=queue.umbrella_tickets,
     )
     lines, doubled, labels_unread = _refuse_doubled_labels(
         read_ticket or _ticket_reader(config, env), lines
@@ -1922,6 +1924,8 @@ def _answer(
             with_store_limits(config, env, limits_store)["bounds"]
         )
         batch = LedgerRowBatch(config, env, now)
+        # Read once, before a line is leased; every line of this pass is judged on it (OMN-28116).
+        queue.umbrella_tickets = pass_umbrella_tickets()
         # Before the lease, so this pass can take the line. A read that fails never stops the plan.
         try:
             queue_owed_criteria(config, queue, env, now)
@@ -1956,9 +1960,15 @@ def _answer(
             runner_refused=lanes.runner_refused,
         )
         # The launch step appends the plan's rows after its placements, so none of them holds back a start.
-        return plan.model_copy(update={"status_rows": batch.drain()}).model_dump_json()
+        return plan.model_copy(
+            update={
+                "status_rows": batch.drain(),
+                "umbrella_tickets": queue.umbrella_tickets,
+            }
+        ).model_dump_json()
     if args.verb == "queue-place":
         plan = ModelLaneQueuePlan.model_validate_json(sys.stdin.read())
+        queue.umbrella_tickets = plan.umbrella_tickets
         batch = LedgerRowBatch(config, env, now)
         batch.extend(plan.status_rows)
         try:
