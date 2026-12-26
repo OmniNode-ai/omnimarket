@@ -4,8 +4,8 @@
 
 The read node refuses an answer over its byte bound, so the tick pages with the node's own ``page_size`` and ``next_cursor``
 and reads only the row kinds the overlay's ``ledger_reads`` names. A read that does not reach its last page (a page that did
-not answer, a cursor still open after ``ledger_max_pages``, a spent time budget) is unread and refuses the tick: a rollup is
-never drawn from a short read.
+not answer, a spent time budget) is unread and refuses the tick: a rollup is never drawn from a short read. No page count
+ends a read: ``ledger_time_budget_seconds`` is the one bound on it.
 """
 
 from __future__ import annotations
@@ -145,7 +145,7 @@ def _read_pages(
     cursor: str | None = None
     page_size = settings.ledger_page_size
     page = 0
-    while page < settings.ledger_max_pages:
+    while True:
         page += 1
         left = settings.ledger_time_budget_seconds - (monotonic() - started)
         if left <= 0:
@@ -168,7 +168,7 @@ def _read_pages(
         )
         if answer.error and _is_over_bound(answer.error):
             # The node refused this page for its answer bound: ask the same cursor again, smaller. A refused page is not
-            # an answer, so it does not count against ledger_max_pages.
+            # an answer, so it keeps its page number.
             smaller = smaller_page_size(answer.error, page_size)
             if smaller is None:
                 raise LedgerUnreadError(
@@ -187,6 +187,3 @@ def _read_pages(
         cursor = answer.next_cursor
         if not cursor:
             return collected
-    raise LedgerUnreadError(
-        f"the ledger {label} is unread: {settings.ledger_max_pages} pages and the cursor is still open"
-    )
