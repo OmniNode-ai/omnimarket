@@ -131,7 +131,11 @@ def test_golden_a_limit_then_a_revoke_then_a_sync_clear_each_leave_one_event(
             operation="sync_marks",
             marks=(
                 ModelRotationMark(label="acct-a"),
-                ModelRotationMark(label="onexbot"),
+                # the source probed the login after this host's revoke, so its clear is followed
+                ModelRotationMark(
+                    label="onexbot",
+                    probed_at=(T0 + timedelta(seconds=1)).isoformat(),
+                ),
             ),
             marks_at=clock.at + timedelta(seconds=1),
         )
@@ -363,7 +367,10 @@ def test_golden_the_rotation_tick_names_its_unit_as_who_when_its_sync_clears_a_m
                 at=T0 + timedelta(seconds=30),
                 marks=(
                     ModelRotationMark(label="acct-a"),
-                    ModelRotationMark(label="onexbot"),
+                    ModelRotationMark(
+                        label="onexbot",
+                        probed_at=(T0 + timedelta(seconds=20)).isoformat(),
+                    ),
                 ),
             )
 

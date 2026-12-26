@@ -135,6 +135,19 @@ sprint_closer:
   readings_owed_publish_timeout_seconds: 60
   # Attempts of the publication activity: one, so a run's list is put on the bus once.
   readings_owed_publish_max_attempts: 1
+  # Where the proof that a repository's merge runs is read, for an entry of the closeout scope overlay that sets no
+  # running_receipt of its own. A repository named neither here nor on its entry holds its ticket; only the entry's
+  # stored running_receipt "excused" asks for no receipt (OMN-28339).
+  running_receipts:
+    omnimarket: {running_receipt: lab_pass}
+    omnibase_infra: {running_receipt: runtime_base_label}
+    omnibase_core: {running_receipt: lock_pin}
+    omnibase_spi: {running_receipt: lock_pin}
+    omniclaude: {running_receipt: installed_plugin, plugin_id: onex@omninode-tools}
+  # The runtime whose ready pods name the running image; its labels record what runs (OMN-28339).
+  running_image:
+    deployment: omninode-runtime
+    timeout_seconds: 30
 # The closer reads SEEN RUNNING from the floor_integration_rows snapshot topic on the bus (no ledger file, no host-declared reader).
 env_dependencies:
   ONEX_PR_WATCHER_STATE:
@@ -162,6 +175,24 @@ env_dependencies:
     required: false
     default: onex.snapshot.projection.floor-integration-rows.v1  # onex-topic-allow: the projection's snapshot topic
     description: "Snapshot topic of the floor_integration_rows projection the eligibility step reads."
+  ONEX_SPRINT_CLOSER_KUBECTL:
+    required: false
+    default: kubectl
+    description: "The command that reads the pods of the running runtime, words split as a shell would."
+  ONEX_SPRINT_CLOSER_RUNTIME_NAMESPACE:
+    required: false
+    default: ""
+    description: "Namespace of the running runtime's pods; unset means the running image's labels are unread."
+  ONEX_SPRINT_CLOSER_REGISTRY_URL:
+    required: false
+    default: ""
+    description: >-
+      Base address of the registry that holds the running image's labels. Unset means the labels are unread, which
+      holds every ticket with a merge that only they can prove running.
+  ONEX_SPRINT_CLOSER_PLUGIN_RECORD:
+    required: false
+    default: "~/.claude/plugins/installed_plugins.json"
+    description: "The plugin installation record of the lab host the closer runs on."
   ONEX_SPRINT_CLOSER_BUS_LANE:
     required: false
     default: dev
