@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28409"
+title: "the morning lane report index reads the work-ledger store, not the live ledger file"
+summary: >-
+  lane_reports_index of node_morning_ground_state_orchestrator reads the last 7 days of TERMINAL, CLOSEOUT and naming
+  rows through the context's rows reader and older rows from the archive rolls. It opens no live ledger file, and a
+  refused store read is raised. AC1 is another lane's outcome row and is not delivered here.
+delivers: ["AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28409-reports-from-store"
+    statement: >-
+      The lane report index answers from the store and the archive rolls only.
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: lane_reports_index of node_morning_ground_state_orchestrator finds a lane's TERMINAL or CLOSEOUT row in the store through ctx.rows_reader and opens no live ledger file, only the archive rolls for rows older than the store window, and a refused store read is an unread section and never an empty one -- falsifier: uv run pytest tests/unit/nodes/node_morning_ground_state_orchestrator/test_lane_reports_from_store_omn28409.py -q fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28409-lane-reports-from-store"
+    description: >-
+      The lane report index closes a lane from a store row with no live ledger file, ignores a stale one, reads older
+      rows from the archive rolls, and raises a refused store read.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_morning_ground_state_orchestrator/test_lane_reports_from_store_omn28409.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28409-deploy-import"
+    description: >-
+      The changed tool module imports from the installed package and names a ledger reader.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          uv run python -c "from omnimarket.nodes.node_morning_ground_state_orchestrator.tools import local_reads as m; assert m.REPORT_ROWS_READER == 'morning-ledger-lane-rows' and m.REPORT_STORE_DAYS == 7"
+        cwd: "."
+  - id: "dod-omn28409-integration-proof"
+    description: >-
+      On a lab host, the tool runs over a real reports folder with a ledger path that has no file and answers from rows
+      the work-ledger store returned.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28409 --kind test --
+          uv run --frozen python -c "import pathlib, tempfile; from omnimarket.nodes.node_morning_ground_state_orchestrator.tools import local_reads as m, context as c, base as b; d = pathlib.Path(tempfile.mkdtemp()); (d / 'x.md').write_text('r'); ctx = c.ModelMorningToolContext.model_construct(ledger_path=d / 'absent.md', places={'reports_dir': d}); r = m.lane_reports_index(ctx, b.ModelNoInput()); assert r['ledger_files_searched'] == [m.STORE_SOURCE]; print(r['unclosed_total'])"
+        cwd: "."
