@@ -11,6 +11,32 @@ delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28510-slow-ticket:
+      - label: AC1
+        criterion_hash: 3c9ac238594d606fbcc10abe7567e011fc240e8fee3eec934f27e4ca67e12e49
+        proposed_by: lane=q-closerslots-1215
+        accepted_by: lane=closeraccept-1735
+        accepted_at: '2026-12-26T18:31:30Z'
+    dod-omn28510-cut-read:
+      - label: AC2
+        criterion_hash: df5d02d3d3d451b0f20124e4f846db63217535f70db793ad38528101c26edf13
+        proposed_by: lane=q-closerslots-1215
+        accepted_by: lane=closeraccept-1735
+        accepted_at: '2026-12-26T18:31:30Z'
+    dod-omn28510-running-run:
+      - label: AC3
+        criterion_hash: 954e6dc0e0ed26dc06e8dc6150ab83833ed1dc360b775443863bc4e85e22e4ef
+        proposed_by: lane=q-closerslots-1215
+        accepted_by: lane=closeraccept-1735
+        accepted_at: '2026-12-26T18:31:30Z'
+    dod-omn28510-stored-limits:
+      - label: AC2
+        criterion_hash: df5d02d3d3d451b0f20124e4f846db63217535f70db793ad38528101c26edf13
+        proposed_by: lane=q-closerslotsreader-1335
+        accepted_by: lane=closeraccept-1735
+        accepted_at: '2026-12-26T18:31:30Z'
 requirements:
   - id: req-omn28510-closer-places
     statement: A scheduled run loses no time to one slow ticket and little time to a worker restart.
