@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.363"
+version = "0.4.364"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -1827,7 +1827,6 @@ node_work_ledger_history_import_effect = "omnimarket.nodes.node_work_ledger_hist
 node_work_ledger_host_mirror_effect = "omnimarket.nodes.node_work_ledger_host_mirror_effect"
 node_work_ledger_landing_mirror = "omnimarket.nodes.node_work_ledger_landing_mirror"
 node_work_ledger_no_file_readings_effect = "omnimarket.nodes.node_work_ledger_no_file_readings_effect"
-node_work_ledger_parity_receipt_effect = "omnimarket.nodes.node_work_ledger_parity_receipt_effect"
 node_work_ledger_query_effect = "omnimarket.nodes.node_work_ledger_query_effect"
 node_work_ledger_reader_effect = "omnimarket.nodes.node_work_ledger_reader_effect"
 node_work_ledger_reducer_compute = "omnimarket.nodes.node_work_ledger_reducer_compute"
