@@ -1781,8 +1781,11 @@ jobs:
     # OMN-26446: detect-changes now needs dev-tree-pass-probe, which is skipped on a pull
     # request. A skipped ancestor skips this job under the implicit success(), so no shard
     # ran and Coverage Sweep Gate found no artifacts. Name the two results this job needs.
+    # OMN-26094: not always(). GitHub lets an always() job run on after its run is cancelled,
+    # so a newer push left up to 20 machines testing the old head, and the new run waited for
+    # them. !cancelled() still starts the job after a skipped ancestor.
     if: >-
-      always() && needs.repo-evidence-preflight.result == 'success' && needs.detect-changes.result == 'success' && !github.event.pull_request.draft
+      !cancelled() && needs.repo-evidence-preflight.result == 'success' && needs.detect-changes.result == 'success' && !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     # OMN-18405: no timeout-minutes meant a stuck shard fell back to GitHub's
     # implicit 360m job default. Measured p95 across 524 successful shards
