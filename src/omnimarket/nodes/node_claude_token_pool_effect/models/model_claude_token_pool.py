@@ -79,7 +79,9 @@ class ModelClaudeTokenPoolRequest(BaseModel):
     execute the typed ``clear_commands`` the revoke staleness compute decided (see ``clear_commands``).
     ``apply_limit_rechecks``: execute the typed ``limit_commands`` the limit recheck compute decided after a probe
     (see ``limit_commands``). ``apply_revoke_rechecks``: execute the typed ``revoke_commands`` the revoke recheck
-    compute decided after a probe of a revoked label (see ``revoke_commands``). ``export``: hand the stored
+    compute decided after a probe of a revoked label (see ``revoke_commands``). ``retire``: mark ``label`` as
+    no longer used (a canceled login): it is never drawn and the tick never probes it, until the same
+    operation with ``retired=False`` takes the mark off. ``export``: hand the stored
     token of ``label`` to the caller's pipe, for adopting a host-held label into the secret store; the value
     is never in a result, only in ``token``.
 
@@ -105,6 +107,7 @@ class ModelClaudeTokenPoolRequest(BaseModel):
         "clear_revokes",
         "apply_limit_rechecks",
         "apply_revoke_rechecks",
+        "retire",
         "export",
     ]
     label: str | None = None
@@ -114,6 +117,8 @@ class ModelClaudeTokenPoolRequest(BaseModel):
     #: ``mark_revoked``: why the login is out. A challenge is out of rotation like a revoke until the
     #: pool tick re-tests the label and clears the mark when it answers.
     cause: Literal["revoked", "challenged"] = "revoked"
+    #: ``retire``: ``True`` sets the retired mark, ``False`` takes it off.
+    retired: bool = True
     #: ``pin``: who sets the pin. An operator's ``assign`` pin is never replaced by the spread rule.
     pinned_by: Literal["assign", "spread"] = "assign"
     marks: tuple[ModelRotationMark, ...] = ()
@@ -160,6 +165,8 @@ class ModelClaudeTokenPoolEntry(BaseModel):
     until: str | None = None
     limited: bool = False
     revoked: bool = False
+    #: An operator retired the label (``retire``): out of the draw and never probed, whatever its other marks.
+    retired: bool = False
     #: How many times a lane on this host started under the token, and when the last one did.
     uses: int = 0
     last_used_at: str | None = None
@@ -195,6 +202,7 @@ class ModelClaudeTokenPoolResult(BaseModel):
         "clear_revokes",
         "apply_limit_rechecks",
         "apply_revoke_rechecks",
+        "retire",
         "export",
     ]
     host: str
@@ -210,6 +218,8 @@ class ModelClaudeTokenPoolResult(BaseModel):
     #: so every existing reader keeps treating them as out until the recheck clears the mark.
     challenged: tuple[str, ...] = ()
     synced: tuple[str, ...] = ()
+    #: The labels an operator retired.
+    retired: tuple[str, ...] = ()
     #: ``clear_revokes``: the labels whose revoked mark was cleared.
     cleared: tuple[str, ...] = ()
     #: ``apply_limit_rechecks``: labels whose limited mark was cleared, whose stamp was replaced by a newer

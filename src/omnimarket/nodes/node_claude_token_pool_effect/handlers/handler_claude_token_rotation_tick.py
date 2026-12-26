@@ -239,6 +239,8 @@ class HandlerClaudeTokenRotation(HandlerClaudeTokenRotationBase):
             state = "absent"
         elif held is None:
             state = "unmanaged"
+        elif held.retired:
+            state = "retired"
         elif held.revoked:
             state = "revoked"
         elif held.limited:
@@ -306,7 +308,9 @@ class HandlerClaudeTokenRotation(HandlerClaudeTokenRotationBase):
         usable = [
             by_label[label]
             for label in sorted(by_label)
-            if not by_label[label].limited and not by_label[label].revoked
+            if not by_label[label].limited
+            and not by_label[label].revoked
+            and not by_label[label].retired
         ]
         usable = [e for e in usable if held is None or e.label != held.label]
         # a label no other host is on comes first; a shared one is still better than a dead login
@@ -403,6 +407,7 @@ class HandlerClaudeTokenRotation(HandlerClaudeTokenRotationBase):
             and e.label not in elsewhere
             and not e.limited
             and not e.revoked
+            and not e.retired
             and e.uses == 0
         ]
         if not candidates:
@@ -443,6 +448,7 @@ class HandlerClaudeTokenRotation(HandlerClaudeTokenRotationBase):
             and e.label not in elsewhere
             and not e.limited
             and not e.revoked
+            and not e.retired
         )
         return self._move(
             request,
@@ -618,7 +624,12 @@ class HandlerClaudeTokenRotation(HandlerClaudeTokenRotationBase):
         commands: list[ModelLimitRecheckCommand] = []
         outcomes: list[ModelLimitRecheckOutcome] = []
         for entry in pooled.tokens:
-            if not entry.limited or entry.revoked or entry.until is None:
+            if (
+                not entry.limited
+                or entry.revoked
+                or entry.retired
+                or entry.until is None
+            ):
                 continue
             common = {
                 "label": entry.label,
@@ -718,6 +729,7 @@ class HandlerClaudeTokenRotation(HandlerClaudeTokenRotationBase):
             e
             for e in pooled.tokens
             if e.revoked
+            and not e.retired
             and e.revoked_at is not None
             and (holds_marks or e.revoked_here)
         ]
@@ -955,6 +967,16 @@ class HandlerClaudeTokenAssign(HandlerClaudeTokenRotationBase):
                 outcome="refused",
                 refusal="unknown_label",
                 lines=(f"{self._host}: {request.label} is not in this host's pool",),
+            )
+        if entry.retired:
+            return ModelClaudeTokenAssignResult(
+                host=self._host,
+                label=request.label,
+                outcome="refused",
+                refusal="retired",
+                lines=(
+                    f"{self._host}: {request.label} is retired; take the mark off with retire --off",
+                ),
             )
         if entry.revoked:
             return ModelClaudeTokenAssignResult(
