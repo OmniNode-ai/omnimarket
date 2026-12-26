@@ -244,7 +244,8 @@ def test_error_chain_a_failed_page_is_unreadable_and_the_session_is_closed() -> 
     clients: list[FakeBusClient] = []
 
     def factory() -> FakeBusClient:
-        clients.append(FakeBusClient([], fail_on_query=2 if not clients else None))
+        # both asks of the first read fail: the overlay gives a rows read two attempts
+        clients.append(FakeBusClient([], fail_on_query=2 if len(clients) < 2 else None))
         return clients[-1]
 
     read = BusSessionPointRead(factory, 60)
@@ -262,13 +263,13 @@ def test_error_chain_a_failed_page_is_unreadable_and_the_session_is_closed() -> 
     assert result.status is EnumReaderStatus.UNREADABLE
     assert "bus-session-failed" in result.reason
     assert result.lines == ()
-    assert clients[0].closed is True
+    assert [c.closed for c in clients] == [True, True]
     assert [e.kind for e in sink.events] == [EnumReaderEventKind.REFUSED]
     # The next read opens a fresh session and reads the whole window.
     again = handler.handle(rows_request(window_hours=25))
     assert again.status is EnumReaderStatus.OK, again.reason
     assert len(again.lines) == ROWS_25H
-    assert read.sessions_opened == 2
+    assert read.sessions_opened == 3
 
 
 def test_error_chain_a_session_that_cannot_open_is_unreadable_never_empty() -> None:
