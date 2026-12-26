@@ -65,6 +65,11 @@ _DESCRIPTION = re.compile(
 _ALGORITHM = re.compile(_ALGORITHM_NAMES, _FLAGS)
 
 
+def tells_how_it_is_kept(value: str) -> bool:
+    """ "SHA256-hashed", "ChaCha20-Poly1305": how a secret is kept or made, not one."""
+    return bool(_DESCRIPTION.fullmatch(value) or _ALGORITHM.fullmatch(value))
+
+
 def _words(text: str) -> frozenset[str]:
     """The whitespace-separated words of a block of text, as a set."""
     return frozenset(text.split())
@@ -284,4 +289,4 @@ def states_a_secret(text: str) -> bool:
     )
 
 
-__all__ = ["states_a_secret"]
+__all__ = ["states_a_secret", "tells_how_it_is_kept"]

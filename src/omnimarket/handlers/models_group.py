@@ -16,11 +16,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from itertools import takewhile
+from pathlib import Path
 from typing import Any, Final, cast
 
 import click
 
 from omnimarket.handlers import model_provider_labels as provider_labels
+from omnimarket.handlers.cli_failure import fail, shown_path
 from omnimarket.handlers.local_settings_file import LocalSettingsUnreadableError
 
 MODELS_HELP = (
@@ -67,7 +69,7 @@ class ModelsGroup(click.Group):
             ["--all"],
             is_flag=True,
             expose_value=False,
-            help="With --help: show every command.",
+            help="With --help: show all commands.",
         )
         super().__init__(
             name,
@@ -162,6 +164,15 @@ class ModelsGroup(click.Group):
         except LocalSettingsUnreadableError as error:
             click.echo(str(error), err=True)
             ctx.exit(1)
+        except PermissionError as error:  # a file onex may not open is named (AC9)
+            if not error.filename:
+                raise
+            fail(
+                "cli_failed_read_file",
+                command="onex models",
+                detail=repr(error),
+                file=shown_path(Path(error.filename)),
+            )
 
 
 __all__ = ["EVERYDAY", "MODELS_HELP", "ModelsGroup"]

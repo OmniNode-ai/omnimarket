@@ -9,7 +9,6 @@ for.
 
 from __future__ import annotations
 
-import logging
 from typing import ClassVar
 
 from omnibase_core.doctor.doctor_check_base import DoctorCheckBase
@@ -20,8 +19,7 @@ from omnibase_core.models.doctor.model_doctor_check_result import (
 )
 
 from omnimarket.enums.enum_dashboard_start_fault import DASHBOARD_LOG_SHOWN
-
-_LOG = logging.getLogger(__name__)
+from omnimarket.handlers.cli_failure import log_detail
 
 
 class CheckDashboard(DoctorCheckBase):
@@ -39,7 +37,9 @@ class CheckDashboard(DoctorCheckBase):
         try:
             url = HandlerSetupDashboard().running_url()
         except Exception as error:  # a read that failed is said, not raised
-            _LOG.warning("the dashboard record could not be read: %r", error)
+            log_detail(
+                "onex doctor", f"the dashboard record could not be read: {error!r}"
+            )
             return self._result(
                 EnumHealthStatusValue.UNKNOWN,
                 f"Could not tell whether it runs. Its log: {DASHBOARD_LOG_SHOWN}",

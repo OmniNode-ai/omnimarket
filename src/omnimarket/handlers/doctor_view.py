@@ -21,6 +21,7 @@ from typing import Any, Final
 import click
 
 from omnimarket.handlers.cli_failure import say
+from omnimarket.handlers.design_colours import terminal_colour
 
 __all__ = ["with_own_checks"]
 
@@ -102,10 +103,10 @@ def _page(checks: list[Mapping[str, str]]) -> str:
     parts = [say("doctor_nothing")]
     if fixing:
         head = say("doctor_fixing", count=len(fixing))
-        parts = ["\n".join([head, *_rows("✗", "red", fixing)])]
+        parts = ["\n".join([head, *_rows("✗", "error", fixing)])]
     if working:
         head = say("doctor_working", count=len(working))
-        parts.append("\n".join([head, *_rows("✓", "green", working)]))
+        parts.append("\n".join([head, *_rows("✓", "success", working)]))
     if waits:
         parts.append(say("doctor_waits", checks=", ".join(waits)))
     if left:
@@ -115,14 +116,19 @@ def _page(checks: list[Mapping[str, str]]) -> str:
     return "\n\n".join(parts)
 
 
-def _rows(mark: str, colour: str, checks: Iterable[Mapping[str, str]]) -> list[str]:
+def _painted(text: str, role: str) -> str:
+    """``text`` in the terminal's own colour for this role of the design (AC10)."""
+    return click.style(text, fg=terminal_colour(role))
+
+
+def _rows(mark: str, role: str, checks: Iterable[Mapping[str, str]]) -> list[str]:
     """One line a check; in a terminal a long one goes on under its own words."""
     width = shutil.get_terminal_size().columns if sys.stdout.isatty() else _NEVER_CUT
     rows = []
     for check in checks:
         said = " — ".join(filter(None, (check["name"], check["message"])))
         row = click.wrap_text(said, width, f"  {mark} ", " " * 4)
-        rows.append(row.replace(mark, click.style(mark, fg=colour), 1))
+        rows.append(row.replace(mark, _painted(mark, role), 1))
     return rows
 
 
@@ -174,9 +180,9 @@ def _health_page(checks: list[dict[str, Any]], *, well: bool, verbose: bool) -> 
     line = "-" * 40
     rows = ["ONEX Health Check", line]
     for check in checks:
-        mark, colour = ("OK", "green") if check["healthy"] else ("FAIL", "red")
-        rows.append(f"  [{click.style(mark, fg=colour)}] {check['name']}")
+        mark, role = ("OK", "success") if check["healthy"] else ("FAIL", "error")
+        rows.append(f"  [{_painted(mark, role)}] {check['name']}")
         if verbose or not check["healthy"] or "skipped" in check["message"]:
             rows.append(f"       {check['message']}")
     end = "All health checks passed!" if well else "Some health checks failed."
-    return "\n".join([*rows, line, click.style(end, fg="green" if well else "red")])
+    return "\n".join([*rows, line, _painted(end, "success" if well else "error")])

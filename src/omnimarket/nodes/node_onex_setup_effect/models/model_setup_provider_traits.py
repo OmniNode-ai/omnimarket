@@ -53,15 +53,24 @@ class ModelSetupProviderTraits(BaseModel):
     def offered(self) -> tuple[ModelSetupPickerProvider, ...]:
         """The providers a person can add, in /config's order (OMN-27629 AC16).
 
-        The declared picker only, less any provider a feature flag keeps off. The
+        The declared picker and each added provider whose own row says it is offered
+        (OMN-26620 AC14), less any provider a feature flag keeps off. The
         onex CLI's ``onex models add`` and the onex TUI's /config both offer exactly
         these; a key saved earlier under another provider keeps working.
         """
+        from omnimarket.handlers.routing.byok_catalog_providers import (
+            load_byok_catalog_added_providers,
+        )
         from omnimarket.handlers.routing.provider_feature_flags import (
             provider_turned_off,
         )
 
-        return tuple(p for p in self.picker if provider_turned_off(p.provider) is None)
+        declared = {p.provider for p in self.picker}
+        added = {
+            row.id for row in load_byok_catalog_added_providers() if row.offered
+        } - declared
+        shown = (*self.picker, *(p for p in _listed_picker() if p.provider in added))
+        return tuple(p for p in shown if provider_turned_off(p.provider) is None)
 
     def registration(self, provider: str, *, keyed: bool) -> str:
         """The canonical endpoint owner a selection registers as."""

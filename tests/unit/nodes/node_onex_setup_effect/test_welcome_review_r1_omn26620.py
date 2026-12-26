@@ -38,7 +38,6 @@ from textual.color import Color
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_feedback import NotificationStore
 from omnimarket.nodes.node_onex_setup_effect.cli_state_names import DelegationState
-from omnimarket.nodes.node_onex_setup_effect.cli_theme import _TERMINAL_TOKENS
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     KeysScreen,
     ModelTuiStatus,
@@ -148,7 +147,7 @@ def test_only_the_faster_role_is_yellow(theme: str) -> None:
 
 
 def test_an_ansi_theme_keeps_yellow_for_faster_alone() -> None:
-    for name, value in _TERMINAL_TOKENS.items():
+    for name, value in tui_design().terminal_tokens.items():
         if name == "faster":
             assert value == "ansi_yellow"
         else:

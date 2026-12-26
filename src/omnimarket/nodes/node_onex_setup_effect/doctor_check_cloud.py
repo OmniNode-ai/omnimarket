@@ -12,7 +12,6 @@ TUI words, never a command.
 
 from __future__ import annotations
 
-import logging
 from typing import ClassVar
 
 from omnibase_core.doctor.doctor_check_base import DoctorCheckBase
@@ -22,11 +21,10 @@ from omnibase_core.models.doctor.model_doctor_check_result import (
     ModelDoctorCheckResult,
 )
 
+from omnimarket.handlers.cli_failure import log_detail
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_preflight import (
     gateway_answers,
 )
-
-_LOG = logging.getLogger(__name__)
 
 _SIGN_IN_NEXT = "To use the cloud, open onex and type /login."
 _SET_UP_NEXT = "To use the cloud, open onex, type /settings and choose Set up cloud."
@@ -39,7 +37,7 @@ def _view() -> dict[str, object] | None:
     try:
         return settings_view(say=lambda _line: None)
     except Exception as error:  # a read that failed is said, not raised
-        _LOG.warning("the sign-in settings could not be read: %r", error)
+        log_detail("onex doctor", f"the sign-in settings could not be read: {error!r}")
         return None
 
 
