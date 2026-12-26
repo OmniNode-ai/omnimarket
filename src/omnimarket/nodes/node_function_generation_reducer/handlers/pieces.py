@@ -26,6 +26,8 @@ from omnimarket.models.function_generation import (
 )
 from omnimarket.nodes.node_function_generation_reducer.handlers import render
 from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import (
+    identity_refusal,
+    known_studies,
     measured_state,
 )
 
@@ -39,6 +41,8 @@ REQUIRED_FACTORS = (
     EnumContextFactor.REPO_STATE,
     EnumContextFactor.LOCAL_FAILURES,
 )
+# Ids under this prefix name the required pieces; no optional piece may take one.
+_REQUIRED_PREFIX = "required:"
 _UNMEASURED = ModelSelectionRuleRef(profile_id=JOB_KIND, rule_id="unmeasured_is_sent")
 _UNCLEAR = ModelSelectionRuleRef(profile_id=JOB_KIND, rule_id="unclear_is_sent")
 
@@ -54,7 +58,7 @@ def package_hash(pieces: Sequence[ModelContextPiece]) -> str:
 
 
 def required_id(factor: EnumContextFactor) -> str:
-    return f"required:{factor.value}"
+    return f"{_REQUIRED_PREFIX}{factor.value}"
 
 
 def offered(supplied: Sequence[ModelSuppliedPiece]) -> list[ModelSuppliedPiece]:
@@ -85,22 +89,35 @@ def stable_id(piece: ModelSuppliedPiece) -> str:
     return piece.piece_id or content_hash(piece.content)
 
 
+def selection_id(piece: ModelSuppliedPiece) -> str:
+    """The piece at this content: what the policy selects and the question renders."""
+    return f"{stable_id(piece)}@{content_hash(piece.content)}"
+
+
+def refused_identity(supplied: Sequence[ModelSuppliedPiece], trial_piece: str) -> str:
+    """Why the pieces or the trial name do not name one piece each, or an empty text."""
+    named = [(stable_id(p), content_hash(p.content)) for p in offered(supplied)]
+    return identity_refusal(named, trial_piece, _REQUIRED_PREFIX)
+
+
 def on_trial(
     supplied: Sequence[ModelSuppliedPiece], trial_piece: str
 ) -> ModelSuppliedPiece | None:
-    """The optional piece a trial names, by its id first and else by its content hash."""
-    rows = offered(supplied)
-    named = [p for p in rows if stable_id(p) == trial_piece]
-    named += [p for p in rows if content_hash(p.content) == trial_piece]
-    return named[0] if named else None
+    """The one optional piece a trial names, by its id or its content hash; else None."""
+    named = [
+        p
+        for p in offered(supplied)
+        if trial_piece in (stable_id(p), content_hash(p.content))
+    ]
+    return named[0] if len(named) == 1 else None
 
 
 def _studies(
     scores: Sequence[ModelStoredPieceScore], piece: ModelSuppliedPiece, model: str
-) -> list[tuple[float, int]]:
-    """The stored studies of this piece at this content, on this kind of job and model."""
+) -> list[tuple[str, float, int]]:
+    """The stored rows of this piece at this content, on this kind of job and model, with their study."""
     wanted = (stable_id(piece), content_hash(piece.content), JOB_KIND, model)
-    found: list[tuple[float, int]] = []
+    found: list[tuple[str, float, int]] = []
     for row in scores:
         evidence = ModelPairedEvidence.from_stored_scope(row.validity_scope)
         # A plain success rate, or a row without the parts of the key, scores nothing.
@@ -113,7 +130,7 @@ def _studies(
             evidence.model,
         )
         if row.factor == piece.factor and key == wanted:
-            found.append((row.success_rate, evidence.paired_cases))
+            found.append((evidence.study, row.success_rate, evidence.paired_cases))
     return found
 
 
@@ -125,7 +142,7 @@ def candidates(
     model: str,
     min_paired_cases: int | None,
 ) -> tuple[ModelContextCandidate, ...]:
-    """What the policy is offered. Only a piece measured as no help carries a lift that leaves it out."""
+    """What the policy is offered. Only a piece measured as harmful carries a lift that leaves it out."""
     rows: list[ModelContextCandidate] = [
         ModelContextCandidate(
             factor=factor, source=required_id(factor), is_required=True
@@ -133,12 +150,16 @@ def candidates(
         for factor in REQUIRED_FACTORS
     ]
     for piece in offered(supplied):
-        state, score = measured_state(_studies(scores, piece, model), min_paired_cases)
+        rows_of_piece = _studies(scores, piece, model)
+        studies = known_studies(rows_of_piece)
+        state, score = measured_state(studies, min_paired_cases)
+        if rows_of_piece and not studies:
+            state = "unclear"
         rule = {"unmeasured": _UNMEASURED, "unclear": _UNCLEAR}.get(state)
         rows.append(
             ModelContextCandidate(
                 factor=piece.factor,
-                source=stable_id(piece),
+                source=selection_id(piece),
                 is_required=False,
                 effectiveness_score=score,
                 measured_lift=None if score is None else 2 * score - 1,
@@ -158,11 +179,11 @@ def question(
     texts: list[str] = []
     named: list[ModelContextPiece] = []
     rows: list[tuple[EnumContextFactor, str, ModelPieceSource, str]] = [
-        (p.factor, p.content, p, stable_id(p)) for p in offered(supplied)
+        (p.factor, p.content, p, selection_id(p)) for p in offered(supplied)
     ]
     rows += [(f, text, source, required_id(f)) for f, text in fixed]
-    for factor, text, origin, selection_id in rows:
-        if selection_id not in selected:
+    for factor, text, origin, wanted in rows:
+        if wanted not in selected:
             continue
         texts.append(text)
         named.append(
@@ -185,7 +206,9 @@ __all__ = [
     "on_trial",
     "package_hash",
     "question",
+    "refused_identity",
     "required_id",
+    "selection_id",
     "stable_id",
     "without_source",
 ]

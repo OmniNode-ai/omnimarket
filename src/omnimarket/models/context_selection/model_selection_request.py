@@ -76,7 +76,7 @@ class ModelContextCandidate(BaseModel):
         description=(
             "Pass rate with this candidate less the pass rate without it, on the "
             "same tasks and model. None when no paired trial measured it. An "
-            "optional candidate at zero or below is left out."
+            "optional candidate below zero is left out; a tie keeps it."
         ),
     )
     scope_rule_ref: ModelSelectionRuleRef | None = Field(

@@ -184,9 +184,9 @@ class _Run:
         trial = pieces.on_trial(self.base.optional_pieces, self.base.trial_piece)
         if arm and trial is not None:
             if arm == _WITH:
-                kept.add(pieces.stable_id(trial))
+                kept.add(pieces.selection_id(trial))
             elif arm == _WITHOUT:
-                kept.discard(pieces.stable_id(trial))
+                kept.discard(pieces.selection_id(trial))
         return frozenset(kept)
 
     def ask(
@@ -944,9 +944,9 @@ class HandlerFunctionGenerationReducer:
             policy,
         )
         refusal = pieces.without_source(message.source, message.optional_pieces)
-        trial = pieces.on_trial(message.optional_pieces, message.trial_piece)
-        if not refusal and message.trial_piece and trial is None:
-            refusal = "the piece on trial is no optional piece of the run"
+        refusal = refusal or pieces.refused_identity(
+            message.optional_pieces, message.trial_piece
+        )
         if refusal:
             run.close(
                 EnumRunOutcome.REFUSED,

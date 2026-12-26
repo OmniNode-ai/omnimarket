@@ -28,8 +28,8 @@ Policy (mirrors the routing-policy precedent, applied to context):
 All candidates are classified before selection. Required candidates are always
 kept. A model ranking may order eligible optional source ids for filling the
 optional limit; rankings with unknown, required-only or duplicate ids are
-ignored and counted. An optional candidate with a ``measured_lift`` of zero or
-below is left out; a required one is kept whatever it measured. Fill by that ranking, then restore deterministic precedence
+ignored and counted. An optional candidate with a ``measured_lift`` below zero is
+left out; a tie or an unread lift keeps it, and a required one is kept whatever it measured. Fill by that ranking, then restore deterministic precedence
 order for the output and assign consecutive ranks.
 
 No randomness, no I/O, same input = same output.
@@ -159,11 +159,11 @@ class HandlerContextSelectionPolicy:
             for index, (candidate, _, _) in enumerate(ordered)
             if not candidate.is_required
         ]
-        # A paired trial measured no help: never fills an optional slot.
+        # A paired trial measured harm: never fills an optional slot.
         unhelpful = {
             index
             for index in optional_indices
-            if (lift := ordered[index][0].measured_lift) is not None and lift <= 0
+            if (lift := ordered[index][0].measured_lift) is not None and lift < 0
         }
         rejected_ids: tuple[str, ...] = ()
         if request.model_ranking is not None:

@@ -138,4 +138,5 @@ def test_two_rules_of_one_file_are_two_stored_rows_and_each_reads_its_own(
         min_paired_cases=4,
     )
     lifts = {c.source: c.measured_lift for c in offered}
-    assert (lifts["rule-a"], lifts["rule-b"]) == (1.0, -0.5)
+    revision = pieces.content_hash(helpful.content)
+    assert (lifts[f"rule-a@{revision}"], lifts[f"rule-b@{revision}"]) == (1.0, -0.5)

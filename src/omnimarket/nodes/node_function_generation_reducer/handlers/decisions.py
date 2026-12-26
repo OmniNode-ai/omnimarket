@@ -55,26 +55,86 @@ def judge_trial(pairs: Sequence[tuple[bool, str, bool, str]]) -> tuple[float, bo
 def measured_state(
     studies: Sequence[tuple[float, int]], min_cases: int | None
 ) -> tuple[str, float | None]:
-    """What the studies of one piece say: helps, no_help, unclear or unmeasured.
+    """What the studies of one piece say: helps, hurts, tie, unclear or unmeasured.
 
-    Each study is its paired score and its number of paired cases. An unread ``min_cases`` leaves every
-    measured piece unclear. Only studies with enough cases count, and they must all say the same.
+    Each study is its paired score and its number of paired cases. No studies is unmeasured, and an
+    unread ``min_cases`` leaves every measured piece unclear. Only studies with enough cases count;
+    if none remain the state is unclear. If every kept score is above 0.5 the state is helps, if
+    every kept score is below 0.5 it is hurts, and if every kept score equals 0.5 it is a tie.
+    Any other mix is unclear. The reported value is the plain mean of the kept scores, or 0.5 for
+    a tie.
     """
     if not studies:
         return ("unmeasured", None)
     if min_cases is None:
         return ("unclear", None)
     scores = [score for score, cases in studies if cases >= min_cases]
-    if len({score > 0.5 for score in scores}) != 1:
+    if not scores:
         return ("unclear", None)
     mean = sum(scores) / len(scores)
-    return ("helps" if mean > 0.5 else "no_help", mean)
+    if all(score > 0.5 for score in scores):
+        return ("helps", mean)
+    if all(score < 0.5 for score in scores):
+        return ("hurts", mean)
+    if all(score == 0.5 for score in scores):
+        return ("tie", 0.5)
+    return ("unclear", None)
+
+
+def known_studies(
+    rows: Sequence[tuple[str, float, int]],
+) -> list[tuple[float, int]]:
+    """One (score, cases) per known study, in order of first appearance.
+
+    Rows sharing a study id count as one study when they are all identical.
+    A study whose rows differ in score or cases is unknown and is left out.
+    """
+    seen: dict[str, tuple[float, int]] = {}
+    unknown: set[str] = set()
+    for study_id, score, cases in rows:
+        if study_id in unknown:
+            continue
+        value = (score, cases)
+        if study_id in seen:
+            if seen[study_id] != value:
+                unknown.add(study_id)
+                del seen[study_id]
+        else:
+            seen[study_id] = value
+    return list(seen.values())
+
+
+def identity_refusal(
+    offered: Sequence[tuple[str, str]], trial_piece: str, reserved_prefix: str
+) -> str:
+    """Refusal reason for offered optional pieces, or an empty string when all is well."""
+    for piece_id, _ in offered:
+        if reserved_prefix and piece_id.startswith(reserved_prefix):
+            return f"the piece id '{piece_id}' is reserved for a required piece"
+    seen: set[str] = set()
+    for piece_id, _ in offered:
+        if piece_id in seen:
+            return f"two optional pieces have the id '{piece_id}'"
+        seen.add(piece_id)
+    if trial_piece:
+        matches = sum(
+            1
+            for piece_id, content_hash in offered
+            if piece_id == trial_piece or content_hash == trial_piece
+        )
+        if matches == 0:
+            return "the piece on trial is no optional piece of the run"
+        if matches > 1:
+            return f"the trial name '{trial_piece}' fits more than one piece"
+    return ""
 
 
 __all__ = [
     "choose_failing_test",
+    "identity_refusal",
     "judge_trial",
     "keeps_answer",
+    "known_studies",
     "measured_state",
     "overdue_calls",
 ]

@@ -21,6 +21,10 @@ from omnimarket.events.capsule_feedback import (
     EnumRowAttributionClass,
     ModelScoredRuntimeRow,
 )
+from omnimarket.models.context_selection.model_selection_request import (
+    ModelContextCandidate,
+    ModelContextSelectionRequest,
+)
 from omnimarket.models.delegation.wire.model_delegation_request import (
     ModelDelegationRequest,
 )
@@ -37,6 +41,9 @@ from omnimarket.models.overlay_documents.model_function_generation_overlay impor
 )
 from omnimarket.nodes.node_capsule_effectiveness_feedback_reducer.handlers.handler_capsule_effectiveness_feedback import (
     HandlerCapsuleEffectivenessFeedback,
+)
+from omnimarket.nodes.node_context_selection_policy_compute.handlers.handler_context_selection_policy import (
+    HandlerContextSelectionPolicy,
 )
 from omnimarket.nodes.node_function_generation_orchestrator.handlers import (
     HandlerFunctionGenerationOrchestrator,
@@ -236,7 +243,7 @@ def test_only_a_paired_trial_claims_after_asking_both_ways() -> None:
         _request(
             optional_pieces=(_HINT,),
             trial_piece=_HINT_HASH,
-            stored_scores=(_hint_score(0.5),),
+            stored_scores=(_hint_score(0.25),),
         )
     )
     asked = [_HINT.content in r.prompt for r in _of(sent, ModelDelegationRequest)]
@@ -363,7 +370,7 @@ def _hint_score(rate: float, scope: str = "") -> ModelStoredPieceScore:
         ((), True),
         ((_hint_score(1.0),), True),
         ((_hint_score(0.625),), True),
-        ((_hint_score(0.5),), False),
+        ((_hint_score(0.5),), True),
         ((_hint_score(0.25),), False),
         # A plain success rate is no measure of help.
         ((_hint_score(0.0, "repo:omnimarket"),), True),
@@ -440,7 +447,8 @@ def test_unhelpful_piece_is_left_out_of_no_run_that_names_no_model() -> None:
         # Two studies that disagree, in both orders: unclear, not the first row.
         ((_study(1.0), _study(0.25, study="study-2")), 4, True),
         ((_study(0.25), _study(1.0, study="study-2")), 4, True),
-        ((_study(0.5), _study(0.25, study="study-2")), 4, False),
+        # A tie beside a hurting study is a disagreement.
+        ((_study(0.5), _study(0.25, study="study-2")), 4, True),
         # One pair of runs is too few cases to tell.
         ((_study(0.0, paired_cases=1),), 2, True),
         ((_study(0.0, paired_cases=2),), 2, False),
@@ -462,7 +470,7 @@ def test_unhelpful_piece_is_left_out_as_one_of_three_different_states() -> None:
         rows = pieces.candidates(
             SOURCE, (_HINT,), scores, model="recorded", min_paired_cases=4
         )
-        (row,) = [r for r in rows if r.source == _HINT_HASH]
+        (row,) = [r for r in rows if r.source == f"{_HINT_HASH}@{_HINT_HASH}"]
         rule = row.scope_rule_ref.rule_id if row.scope_rule_ref else ""
         return row.measured_lift, rule
 
@@ -536,15 +544,16 @@ def test_only_a_paired_trial_claims_one_row_for_each_key() -> None:
 @pytest.mark.parametrize(
     ("needs", "model", "sent"),
     [
-        ((), "recorded", False),
-        (("line_total",), "recorded", True),
-        ((), "another-model", True),
+        ({"hurt_by_hint": ("line_total",)}, "recorded", False),
+        ({}, "recorded", True),
+        ({"needs_hint": ("line_total",)}, "recorded", True),
+        ({"hurt_by_hint": ("line_total",)}, "another-model", True),
     ],
 )
 def test_unhelpful_piece_is_left_out_after_the_stored_trial_is_read_back(
-    needs: tuple[str, ...], model: str, sent: bool
+    needs: dict[str, Any], model: str, sent: bool
 ) -> None:
-    stored = _trial_row(_RULE_A, needs_hint=needs)
+    stored = _trial_row(_RULE_A, **needs)
     handler_function_generation_orchestrator.RUNS.clear()
     prompt, _ = _first_prompt(_read(stored), offered=(_RULE_A,), model=model)
     assert (_RULE_A.content in prompt) is sent
@@ -583,14 +592,16 @@ def test_only_a_paired_trial_claims_an_old_row_keeps_its_capsule_key() -> None:
         ([], None, ("unmeasured", None)),
         ([(0.0, 400)], None, ("unclear", None)),
         ([(1.0, 4)], 4, ("helps", 1.0)),
-        ([(0.5, 4)], 4, ("no_help", 0.5)),
-        ([(0.25, 5)], 4, ("no_help", 0.25)),
+        ([(0.5, 4)], 4, ("tie", 0.5)),
+        ([(0.5, 4), (0.5, 8)], 4, ("tie", 0.5)),
+        ([(0.25, 5)], 4, ("hurts", 0.25)),
         ([(0.0, 3)], 4, ("unclear", None)),
         ([(1.0, 4), (0.75, 4)], 4, ("helps", 0.875)),
-        ([(0.5, 4), (0.25, 4)], 4, ("no_help", 0.375)),
+        ([(0.5, 4), (0.25, 4)], 4, ("unclear", None)),
+        ([(0.25, 4), (0.0, 4)], 4, ("hurts", 0.125)),
         ([(1.0, 4), (0.25, 4)], 4, ("unclear", None)),
         ([(0.25, 4), (1.0, 4)], 4, ("unclear", None)),
-        ([(1.0, 1), (0.0, 4)], 4, ("no_help", 0.0)),
+        ([(1.0, 1), (0.0, 4)], 4, ("hurts", 0.0)),
         # A small spread across the line between help and no help is a disagreement.
         ([(0.75, 4), (0.5, 4)], 4, ("unclear", None)),
         # The mean is of the studies, however many cases each holds.
@@ -617,3 +628,101 @@ def test_unhelpful_piece_is_left_out_of_one_arm_of_a_trial_named_by_rule_id() ->
         "function_generation",
         "recorded",
     )
+
+
+def _refused(sent: list[Any]) -> str:
+    """The reason of a run that was refused before any model call."""
+    assert not _of(sent, ModelDelegationRequest)
+    (end,) = _of(sent, ModelGenerationEnded)
+    assert end.outcome is EnumRunOutcome.REFUSED
+    return end.error
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_every_piece_is_named_once_so_a_duplicate_id_is_refused(reverse: bool) -> None:
+    """Two texts under one id: a score or a trial could not say which one it means."""
+    offered = (
+        _rule("rule-x", "Rule A: round halves to the even number."),
+        _rule("rule-x", "Rule B: never round an amount."),
+    )
+    offered = offered[::-1] if reverse else offered
+    assert "'rule-x'" in _refused(_drive(_request(optional_pieces=offered)))
+
+
+def test_every_piece_is_named_once_so_a_repeated_text_is_refused() -> None:
+    """Without an id the content hash is the name; the fixed example holds one already."""
+    assert _HINT_HASH in _refused(_drive(_request(optional_pieces=(_HINT, _HINT))))
+    handler_function_generation_orchestrator.RUNS.clear()
+    example = _HINT.model_copy(update={"content": render.EXEMPLAR})
+    error = _refused(_drive(_request(optional_pieces=(example,))))
+    assert pieces.content_hash(render.EXEMPLAR) in error
+
+
+@pytest.mark.parametrize("piece_id", ["required:invariants", "required:new_kind"])
+def test_every_piece_is_named_apart_from_the_required_ids(piece_id: str) -> None:
+    """A trial of an optional piece under a required id would take the requirements out."""
+    offered = (_rule(piece_id, "Optional text."),)
+    sent = _drive(_request(optional_pieces=offered, trial_piece=piece_id))
+    assert f"'{piece_id}'" in _refused(sent)
+
+
+def test_every_piece_is_named_to_the_text_from_selection_to_question() -> None:
+    """A selection made for one text of a rule does not send another text of it."""
+    old, new = _rule("rule-x", "The older text."), _rule("rule-x", "The newer text.")
+    chosen = pieces.candidates(SOURCE, (old,), (), model="recorded", min_paired_cases=4)
+    selected = frozenset(row.source for row in chosen)
+    assert old.content in pieces.question(SOURCE, (old,), (), selected)[0]
+    assert new.content not in pieces.question(SOURCE, (new,), (), selected)[0]
+
+
+@pytest.mark.parametrize("named", ["shared-content", "id-is-a-hash"])
+def test_only_a_paired_trial_claims_for_exactly_one_piece(named: str) -> None:
+    """A trial name that fits two pieces is refused, never the first of them."""
+    if named == "shared-content":
+        offered = (_rule("rule-a", "Same text."), _rule("rule-b", "Same text."))
+        trial_piece = pieces.content_hash("Same text.")
+    else:
+        other = _rule("rule-b", "The other text.")
+        trial_piece = pieces.content_hash(other.content)
+        offered = (_rule(trial_piece, "First text."), other)
+    sent = _drive(_request(optional_pieces=offered, trial_piece=trial_piece))
+    assert "more than one" in _refused(sent)
+
+
+@pytest.mark.parametrize(
+    ("scores", "sent"),
+    [
+        # One study holding two different rows says nothing, in either order.
+        ((_study(0.0), _study(0.25)), True),
+        ((_study(0.25), _study(0.0)), True),
+        ((_study(0.0), _study(1.0)), True),
+        ((_study(0.0), _study(0.0, paired_cases=8)), True),
+        # A replayed row is one study, and it still counts.
+        ((_study(0.0), _study(0.0)), False),
+        # Another study that was not contradicted still counts.
+        ((_study(0.0), _study(1.0), _study(0.0, study="study-2")), False),
+    ],
+    ids=["both-hurt", "both-hurt-reversed", "opposite", "cases", "replay", "other"],
+)
+def test_unhelpful_piece_is_left_out_by_no_study_that_contradicts_itself(
+    scores: tuple[ModelStoredPieceScore, ...], sent: bool
+) -> None:
+    prompt, _ = _first_prompt(*scores)
+    assert (_HINT.content in prompt) is sent
+
+
+def test_unhelpful_piece_is_left_out_by_the_policy_only_below_no_lift() -> None:
+    def kept(lift: float) -> bool:
+        row = ModelContextCandidate(
+            factor=EnumContextFactor.ADRS,
+            source="piece",
+            is_required=False,
+            effectiveness_score=0.5,
+            measured_lift=lift,
+        )
+        answer = HandlerContextSelectionPolicy().handle(
+            ModelContextSelectionRequest(candidates=(row,))
+        )
+        return bool(answer.selections)
+
+    assert [kept(x) for x in (-0.01, 0.0, 0.01)] == [False, True, True]
