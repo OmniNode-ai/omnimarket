@@ -21,6 +21,18 @@ context:
       proposed_by: lane=q-rsd-closerjoin-1300
       accepted_by: lane=closerreader-1445
       accepted_at: '2026-12-26T15:12:44Z'
+    dod-omn28442-unread-topic-cases:
+    - label: AC3
+      criterion_hash: d996ed33ee460e1450aa161c06d50259ebc2a85bd18c27041b88057024a85c11
+      proposed_by: lane=rsd-takeover-1420
+      accepted_by: lane=closeraccept-1735
+      accepted_at: '2026-12-26T17:56:11Z'
+    dod-omn28442-age-setting:
+    - label: AC4
+      criterion_hash: c93a7a2fb156cb7ba972dfaff65061bc6b5522cdc94ef0e3f7f01354f30512b1
+      proposed_by: lane=rsd-takeover-1420
+      accepted_by: lane=closeraccept-1735
+      accepted_at: '2026-12-26T17:56:11Z'
 requirements:
 - id: req-omn28442-recorded-lab-run
   statement: A lab check is answered by the recorded run of it.
@@ -120,7 +132,7 @@ dod_evidence:
     cwd: .
 - id: dod-omn28442-unread-topic-cases
   description: A failed read of either topic ends as records unread, never as no recorded run, and no record answers an
-    item that also holds a docker check, in either order. No second worker has checked this item.
+    item that also holds a docker check, in either order. A second reader accepted this binding.
   source: manual
   execution_scope: hosted_and_local
   binds_ac:
