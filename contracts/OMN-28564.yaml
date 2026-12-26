@@ -13,6 +13,26 @@ delivers:
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28564-same-answer:
+    - label: AC1
+      criterion_hash: sha256:4b9c386e5d0a12ef8ebc4ba0793da71159cf85f7e32aacf4d3db59ed7e6d5e7c
+      proposed_by: lane=q-createcheck28564-1945
+      accepted_by: lane=accept5-2050
+      accepted_at: '2026-12-26T22:51:18Z'
+    dod-omn28564-edge-cases:
+    - label: AC2
+      criterion_hash: sha256:ff0e74c54e0f7c1b2fe8ed107371856216c8c372e430fcbe8019500c59a974ea
+      proposed_by: lane=q-createcheck28564-1945
+      accepted_by: lane=accept5-2050
+      accepted_at: '2026-12-26T22:51:18Z'
+    dod-omn28564-create-reports:
+    - label: AC3
+      criterion_hash: sha256:c9a22624f30ed8782aa7f0efb0ce91da16faf777d4ec58824e40916a659ece1d
+      proposed_by: lane=q-createcheck28564-1945
+      accepted_by: lane=accept5-2050
+      accepted_at: '2026-12-26T22:51:18Z'
 requirements:
 - id: req-omn28564-report
   statement: Creation reports what the closer cannot read and refuses nothing.
