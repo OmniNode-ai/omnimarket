@@ -52,10 +52,13 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn27690-sweep-shadow"
-    description: "Binds AC5: the landing workflow runs the sweep node as a shadow activity and records each row's kind and outcome for the tick. Runs the directory the criterion's falsifier names; the sweep shadow test's handler import is absent at the merge base."
+    description: "Binds AC5: the landing workflow runs the sweep node as a shadow activity and records each row's kind and outcome for the tick. The sweep shadow test file is absent at the merge base, so the first check fails there; the second runs the directory the criterion's falsifier names."
     source: "manual"
     binds_ac: ["AC5"]
     checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_landing_temporal_workflow/test_landing_sweep_shadow.py -q --no-cov -p no:randomly"
+        cwd: "."
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_landing_temporal_workflow -q --no-cov -p no:randomly"
         cwd: "."
