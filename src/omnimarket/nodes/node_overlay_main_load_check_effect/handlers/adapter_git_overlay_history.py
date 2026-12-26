@@ -36,9 +36,22 @@ def _node_dirs(repo: Path, ref: str) -> set[str]:
     }
 
 
+def _merge_base(repo: Path, base_ref: str) -> str:
+    """The merge base of ``base_ref`` and HEAD; raises ``ValueError`` when git cannot compute one."""
+    try:
+        return _git(repo, "merge-base", base_ref, "HEAD").strip()
+    except subprocess.CalledProcessError as exc:
+        cause = exc.stderr.strip() or "no common commit, or a clone too shallow"
+        raise ValueError(f"git merge-base {base_ref} HEAD: {cause}") from exc
+
+
 def added_node_names(repo: Path, base_ref: str) -> tuple[str, ...]:
-    """The ``node_*`` directories the head holds that ``base_ref`` does not, sorted."""
-    return tuple(sorted(_node_dirs(repo, "HEAD") - _node_dirs(repo, base_ref)))
+    """The ``node_*`` directories the head holds that its merge base with ``base_ref`` does not, sorted.
+
+    A node that ``base_ref`` removed after the branch forked is not one the branch adds.
+    """
+    base = _merge_base(repo, base_ref)
+    return tuple(sorted(_node_dirs(repo, "HEAD") - _node_dirs(repo, base)))
 
 
 def changed_node_names(repo: Path, base_ref: str) -> tuple[str, ...]:
