@@ -112,6 +112,20 @@ def _stamp(instant: datetime) -> str:
 _RULING_LOOKUPS = frozenset({EnumReaderQuery.RULING_SINCE, EnumReaderQuery.RULING_ON})
 # A refusal the node names, carried through the bus client's message (OMN-18645).
 _REFUSED = re.compile(r"refused the request: (?P<why>.+)$", re.S)
+# A failed bus session, as the session read port words it: the error class, then its message.
+_SESSION = re.compile(r"^bus-session-failed:(?P<name>\w+):(?P<rest>.*)$", re.S)
+# Errors that are a settled outcome, which the same read would repeat: the node answered with an
+# error, or one of the reader's own bounds ended the read.
+_SETTLED = (
+    "node-error:",
+    "open-set-longer-than-",
+    "read-window-over-row-bound:",
+    "page-over-answer-bound-",
+)
+
+
+def _is_settled(error: str) -> bool:
+    return error.startswith(_SETTLED) or _REFUSED.search(error) is not None
 
 
 def failure_reason(error: str) -> str:
@@ -120,13 +134,19 @@ def failure_reason(error: str) -> str:
     ``node-read-failed-timeout-...`` when the node did not answer within the route's bound,
     ``node-read-failed-refused-<the node's reason>`` when it refused (for example a missing table or
     index), and ``node-read-failed-<error>`` otherwise; the cause stays inside the bounded cell.
+    A failed bus session puts its error class first, ahead of the session words, so a caller that
+    keeps only the start of the cell still reads the name (OMN-24239).
     """
     refused = _REFUSED.search(error)
     if refused:
         return f"node-read-failed-refused-{_token(refused['why'])}"
+    session = _SESSION.match(error)
+    cause = (
+        f"{session['name']} bus-session-failed {session['rest']}" if session else error
+    )
     if "TimeoutError" in error or "timed out" in error.lower():
-        return f"node-read-failed-timeout-{_token(error)}"
-    return f"node-read-failed-{_token(error)}"
+        return f"node-read-failed-timeout-{_token(cause)}"
+    return f"node-read-failed-{_token(cause)}"
 
 
 class HandlerWorkLedgerReader:
@@ -251,6 +271,8 @@ class HandlerWorkLedgerReader:
             and now - since > timedelta(hours=self._overlay.rows_part_hours)
         ):
             return self._read_parts(request, now, since)
+        if request.query is EnumReaderQuery.ROWS:
+            return self._read_asked_again(request, now, since, until)
         return self._read_slice(request, now, since, until, [0])
 
     def _read_parts(
@@ -260,20 +282,31 @@ class HandlerWorkLedgerReader:
         window against the route's bound (OMN-24239). A part not read is asked again; one still not read
         is the answer, so a window is never answered short."""
         part = timedelta(hours=self._overlay.rows_part_hours)
-        attempts = self._overlay.rows_part_attempts
         count = -((since - now) // part)
         edges: list[datetime | None] = [since + part * i for i in range(count)]
         answers: list[ModelPointAnswer] = []
         for lower, upper in zip(edges, [*edges[1:], None], strict=True):
-            answer = self._read_slice(request, now, lower, upper, [0])
-            for _ in range(attempts - 1):
-                if answer.error is None:
-                    break
-                answer = self._read_slice(request, now, lower, upper, [0])
+            answer = self._read_asked_again(request, now, lower, upper)
             if answer.error is not None:
                 return answer
             answers.append(answer)
         return _join_slices(answers)
+
+    def _read_asked_again(
+        self,
+        request: ModelReaderRequest,
+        now: datetime,
+        since: datetime | None,
+        until: datetime | None,
+    ) -> ModelPointAnswer:
+        """One rows read, whether a part, a window or a named range: a read that failed is asked again
+        until the overlay's rows_part_attempts are used; a settled error is not (OMN-24239)."""
+        answer = self._read_slice(request, now, since, until, [0])
+        for _ in range(self._overlay.rows_part_attempts - 1):
+            if answer.error is None or _is_settled(answer.error):
+                break
+            answer = self._read_slice(request, now, since, until, [0])
+        return answer
 
     def _read_slice(
         self,
