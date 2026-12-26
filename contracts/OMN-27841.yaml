@@ -3,14 +3,7 @@ ticket_id: OMN-27841
 title: The lab queue-load verb refuses a line whose ticket lists no criterion its change proves, naming the fix the placement door names
 summary: row_verdict, and so batch_verdicts, refuses a code line that quotes its ticket's criteria and carries neither a proves line naming a quoted label nor an appends-criterion line with the append-criteria verb, with a CRITERIA-FIT refusal naming the ticket, the missing or unquoted label and both fixes. It also refuses a code line with own-pr=new that cites a five whys report and carries no appends-criterion line (AC6). It refuses a code line whose proves line names an integrated criterion or a whole-tree pytest -k falsifier (AC7). AC5 is delivered by the install on the lab runtime after the merge.
 delivers:
-- AC8
-- AC1
-- AC2
-- AC3
-- AC4
-- AC6
-- AC7
-- AC11
+- AC9
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -34,6 +27,8 @@ requirements:
     statement: 'AC7: queue-load refuses a kind: code line whose proves: criterion cannot be shown inside that one lane, namely a criterion starting integrated: or a falsifier that runs pytest over the whole tests tree with only a -k filter, and the refusal names the label and says to prove a lane-provable criterion or append one -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q -k unprovable_in_lane'
   - id: AC11
     statement: 'AC11: a CRITERIA-FIT refusal of queue-load names the exact lines to put in the brief, the next free label for appends-criterion: and the provable quoted labels for proves: -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q -k names_the_exact_line fails at the merge base and passes on the change'
+  - id: AC9
+    statement: 'AC9: queue-load refuses a line that the placement check of the same brief would refuse (shrink-only baseline, frozen repository without its ruling, open pull request on the declared site or ticket), by running that one check and no copy of it, and the refusal carries its fix line -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k intake_placement_parity, failing at the merge base'
 evidence_requirements:
 - kind: tests
   description: The queue intake tests pass at the pushed head.
@@ -146,4 +141,26 @@ dod_evidence:
     cwd: .
   - check_type: command
     check_value: grep -qF "def _lines_to_put" src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/queue_intake.py
+    cwd: .
+- id: dod-omn27841-intake-placement-parity
+  description: The intake placement parity tests pass at the pushed head; they replay the placement program's recorded answers and fail at the merge base.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q --no-cov -p no:randomly -k intake_placement_parity
+    cwd: .
+- id: dod-omn27841-intake-placement-deploy-probe
+  description: 'Deploy probe: the pushed head carries _placement_check, which the merge base does not.'
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_intake_placement_parity.py -q --no-cov -p no:randomly -k intake_placement_parity
+    cwd: .
+  - check_type: command
+    check_value: grep -qF "def _placement_check" src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py
     cwd: .

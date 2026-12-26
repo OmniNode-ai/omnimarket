@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -48,6 +49,23 @@ CRITERIA = (
 def _umbrella_tickets(monkeypatch: pytest.MonkeyPatch) -> None:
     """The queue's load reads the umbrella set from the environment before any overlay."""
     monkeypatch.setenv("ONEX_UMBRELLA_TICKETS", "OMN-1")
+
+
+@pytest.fixture(autouse=True)
+def _placement_clear(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The placement check answers clear: these tests are about which lines are owed."""
+
+    def clear(
+        config: Any,
+        queue: Any,
+        env: Any,
+        now: Any,
+        lines: Mapping[str, str],
+        limits_store: Any = None,
+    ) -> tuple[dict[str, str], list[Any], list[Any]]:
+        return dict(lines), [], []
+
+    monkeypatch.setattr(fill, "_placement_check", clear)
 
 
 def _git(clone: Path, *args: str) -> None:
@@ -259,7 +277,7 @@ def test_the_queue_plan_step_the_fill_tick_runs_reads_the_owed_criteria(
     """The wiring: the schedule's plan step runs the read before it leases, so the line can be taken in the same pass."""
     calls: list[str] = []
 
-    def read(*_args: object) -> dict[str, object]:
+    def read(*_args: object, **_kwargs: object) -> dict[str, object]:
         calls.append("owed")
         return {"stored_names": [], "unread": []}
 
