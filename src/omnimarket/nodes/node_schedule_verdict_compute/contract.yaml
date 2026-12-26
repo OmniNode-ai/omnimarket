@@ -59,6 +59,8 @@ input_subscriptions:
     event_type: omnimarket.schedule-verdict-requested
 
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_schedule_verdict_effect/handlers/handler_schedule_verdict_scheduled.py
   command_topic: onex.cmd.omnimarket.schedule-verdict-requested.v1
 
 event_bus:

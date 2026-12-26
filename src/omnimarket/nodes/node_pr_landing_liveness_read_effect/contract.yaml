@@ -52,6 +52,8 @@ terminal_event: onex.evt.omnimarket.pr-landing-liveness-read-completed.v1
 # pass of its unit, when its overlay carries a liveness_reads section; the pass prints one liveness_read line per read. This node
 # subscribes to nothing: the tick calls the handler, and the read never changes a landing decision.
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_pr_landing_tick_orchestrator/handlers/tick_liveness.py
   external_trigger: true
 
 topics:
