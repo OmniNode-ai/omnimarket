@@ -42,6 +42,13 @@ requirements:
       - id: "AC5"
         statement: |-
           AC5: both pytest steps of the Tests job run four workers that keep a file together, every worker has its own server, and the plan for 12 groups is an exact, balanced split of the files -- falsifier: env -u PYTHONPATH uv run pytest tests/ci/test_worker_postgres_omn19684.py tests/unit/test_ci_shard_plan_omn19684.py -q --no-cov, red with one worker server removed from ci.yml
+  - id: "req-privacy-switch-end-to-end-holds-under-load"
+    statement: |-
+      The end-to-end test of the /privacy switch presses its button only after the page is ready, so a loaded host does not lose the key press.
+    acceptance:
+      - id: "AC6"
+        statement: |-
+          AC6: the /privacy end-to-end test passes 10 of 10 on a loaded host with four workers -- falsifier: env -u PYTHONPATH uv run pytest tests/e2e/test_only_own_models_omn26620_a32.py -q --no-cov -n 4, ten runs in a row
 evidence_requirements:
   - kind: "tests"
     description: "The planner and workflow-shape tests pass at the head and fail at the merge base."
@@ -91,6 +98,14 @@ dod_evidence:
         check_value: "uv run pytest tests/ci/test_worker_postgres_omn19684.py tests/unit/test_ci_shard_plan_omn19684.py -q --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC5"]
+  - id: "dod-privacy-switch-ten-of-ten-ac6"
+    description: "The /privacy end-to-end test, ten runs in a row with four workers. One failed run fails the check."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "for run in 1 2 3 4 5 6 7 8 9 10; do env -u PYTHONPATH uv run pytest tests/e2e/test_only_own_models_omn26620_a32.py -q --no-cov -n 4 || exit 1; done"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC6"]
   - id: "dod-omn19684-integration-proof"
     description: "Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check: the selector node, its policy and the committed record together, on a lab host at the head."
     source: "manual"
