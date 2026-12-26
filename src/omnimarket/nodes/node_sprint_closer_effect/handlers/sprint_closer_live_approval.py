@@ -3,22 +3,20 @@
 """Whether a live run may write for a ticket (OMN-28496).
 
 A live run writes only for a ticket the stored approval names. The decision is one pure function; the reader reads the
-record again for every write, from the settings store only, so a withdrawn approval stops the next write.
+record again for every write, strictly (``sprint_closer_strict_approval``), so a withdrawn approval stops the next write.
 """
 
 from __future__ import annotations
 
-from omnimarket.handlers.overlay_store import customer_path_settings
-from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayNotFoundError
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_approval import (
+    DECISION_POINT,
+    SETTING_ID,
+)
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumLiveWriteRefusal,
-    ModelLiveApprovalReading,
     ModelLiveWriteDecision,
     ModelLiveWriteRequest,
-    ModelSprintCloserLiveApproval,
 )
-
-SETTING_ID = "sprint_closer_live_approval"
 
 
 class LiveWriteRefusedError(RuntimeError):
@@ -27,26 +25,6 @@ class LiveWriteRefusedError(RuntimeError):
     def __init__(self, decision: ModelLiveWriteDecision) -> None:
         super().__init__(decision.detail)
         self.decision = decision
-
-
-def read_live_write_approval() -> ModelLiveApprovalReading:
-    """One read of the stored approval, from the settings store only: a host's copy could hold a withdrawn one."""
-    try:
-        store = customer_path_settings.declared_store_from_inputs(SETTING_ID)
-        if store is None:
-            return ModelLiveApprovalReading(
-                unread_reason="no settings store is declared"
-            )
-        record = customer_path_settings.load_store_setting(
-            SETTING_ID, ModelSprintCloserLiveApproval, store=store
-        )
-    except NodeOverlayNotFoundError:
-        return ModelLiveApprovalReading()
-    except Exception as exc:  # anything else is one fact: the approval was not read
-        return ModelLiveApprovalReading(
-            unread_reason=f"{type(exc).__name__}: {exc}"[:300]
-        )
-    return ModelLiveApprovalReading(approved_ticket_ids=record.approved_ticket_ids)
 
 
 def decide_live_write(request: ModelLiveWriteRequest) -> ModelLiveWriteDecision:
@@ -67,7 +45,9 @@ def decide_live_write(request: ModelLiveWriteRequest) -> ModelLiveWriteDecision:
         return ModelLiveWriteDecision(
             write=False,
             refusal=EnumLiveWriteRefusal.NO_APPROVAL,
-            detail=f"{request.ticket_id}: no approval record in {SETTING_ID}",
+            detail=(
+                f"{request.ticket_id}: no approval record in {SETTING_ID}. Before one is stored: {DECISION_POINT}."
+            ),
         )
     if not approval.approved_ticket_ids:
         return ModelLiveWriteDecision(

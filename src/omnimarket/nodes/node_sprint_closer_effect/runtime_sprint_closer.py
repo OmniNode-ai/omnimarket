@@ -43,9 +43,16 @@ from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_ru
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
     HandlerDodCloseoutSweep,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_strict_approval_read import (
+    HandlerStrictApprovalRead,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     LiveSprintCloserSources,
     live_sources_from_env,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_approval import (
+    DECISION_POINT,
+    StrictApprovalReader,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     ModelSprintCloserPlan,
@@ -75,6 +82,7 @@ def live_sources(home_root: Path) -> LiveSprintCloserSources:
         home_root,
         closeout_node=decision_node,
         verifier_receipt=_ScheduledCloserProof().verifier_receipt,
+        approval=StrictApprovalReader(HandlerStrictApprovalRead().handle),
     )
 
 
@@ -263,7 +271,10 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument(
             "--live",
             action="store_true",
-            help="write comments and states of the tickets the stored approval names (default: dry run)",
+            help=(
+                "write comments and states of the tickets the stored approval names (default: dry run); "
+                f"{DECISION_POINT}"
+            ),
         )
         p.add_argument("--actor", default=None)
         p.add_argument("--ticket", action="append", default=None)

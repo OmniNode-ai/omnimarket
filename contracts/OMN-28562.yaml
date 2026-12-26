@@ -1,0 +1,99 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28562
+title: "The ticket closer reads its stored live write approval strictly on its own host"
+summary: >-
+  The closer reads the approval from a declared store, else from the lane's settings topic, complete or not at all. The highest
+  revision decides and anything unproven is unread, which writes nothing. AC6 stays open for a second reader.
+delivers: [AC1, AC2, AC3, AC4, AC5]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28562-strict-approval
+    statement: The permission to write is read strictly and anew.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a strict reader answers with data only after it read every partition of the settings topic from its earliest kept record to the end offsets taken at the start; a topic that is missing or not visible, empty partition data, an end that was not reached and kept records that moved during the read are each unread with that reason"
+      - id: AC2
+        statement: "AC2: the highest revision decides whatever the load time says: grant 7, withdrawal 8 and a late grant 7 answer withdrawn; two different documents with one revision, a revision that is no whole number, a malformed record under the approval's key and a record whose key cannot be told are each unread; a plain grant and a plain withdrawal answer as they stand"
+      - id: AC3
+        statement: "AC3: the closer reads the approval anew before the state change, before the comment and before each retry, never from a kept answer, and a revision lower than one seen before in the run is unread"
+      - id: AC4
+        statement: "AC4: a declared store that fails is unread and never falls through to the lane's store; the lane's store is asked only when none is declared, with the lane named; no host copy and no clone is searched"
+      - id: AC5
+        statement: "AC5: the closer's contract and the text shown before an approval say that permission is decided at the partition ends taken when the last approval read before a write starts, and that a withdrawal after that point may still allow that one write"
+      - id: AC6
+        statement: "AC6: integrated: on a lab host, in the environment of the closer's worker, the strict reader answers a known record with the revision the settings command shows, twenty reads are timed, and against a recording stand-in of the ticket system a grant writes once and a withdrawal writes nothing"
+evidence_requirements:
+  - kind: tests
+    description: Run the strict approval read tests.
+    command: uv run pytest tests/handlers/overlay_store/test_strict_approval_read.py -q
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28562-complete-read
+    description: The complete read or unread cases of the strict approval read.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/handlers/overlay_store/test_strict_approval_read.py -q -k complete_read_or_unread
+        cwd: .
+  - id: dod-omn28562-highest-revision
+    description: The highest revision decides cases of the strict approval read.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/handlers/overlay_store/test_strict_approval_read.py -q -k highest_revision_decides
+        cwd: .
+  - id: dod-omn28562-read-anew
+    description: The read anew in a warm worker cases of the strict approval read.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/handlers/overlay_store/test_strict_approval_read.py -q -k read_anew_in_a_warm_worker
+        cwd: .
+  - id: dod-omn28562-order-of-sources
+    description: The order of sources cases of the strict approval read.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/handlers/overlay_store/test_strict_approval_read.py -q -k order_of_sources
+        cwd: .
+  - id: dod-omn28562-decision-point
+    description: The decision point is stated cases of the strict approval read.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/handlers/overlay_store/test_strict_approval_read.py -q -k decision_point_is_stated
+        cwd: .
+  - id: dod-omn28562-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      strict reader.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/handler_strict_approval_read.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class HandlerStrictApprovalRead' > /dev/null"
+        cwd: .
+  - id: dod-omn28562-integration-proof
+    description: Run the strict approval read tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28562 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/handlers/overlay_store/test_strict_approval_read.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

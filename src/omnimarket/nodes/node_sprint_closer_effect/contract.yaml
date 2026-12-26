@@ -63,6 +63,10 @@ handler_routing:
       handler:
         name: HandlerSprintCloserEligibility
         module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_eligibility
+    - operation: strict_approval_read
+      handler:
+        name: HandlerStrictApprovalRead
+        module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_strict_approval_read
 event_bus:
   subscribe_topics: []
   publish_topics: []
@@ -131,9 +135,17 @@ env_dependencies:
       sprint_closer.store_snapshot_root is read; no copy, a damaged copy, a copy the host's keep list gives no bound, or
       one last refreshed longer ago than that bound is unread. An unread list holds every Done.
       The live write approval is the store's sprint_closer_live_approval record (approved_ticket_ids, a list of whole
-      ticket ids, no unit). It is read from a declared store only, never from a host's copy, before every write of a
-      live run: no record, an empty list or a list that does not name the ticket writes nothing, and no store, no
-      answer or a record of another shape is unread and writes nothing.
+      ticket ids, no unit). It is read anew before every write of a live run, strictly and never from a host's copy or a
+      clone. A declared store is asked alone, and its failure never falls through. Only with none declared is the lane's
+      settings topic read, under the lane the loader's overlay names on a declared root: every partition from its
+      earliest kept record to the end offsets taken at the start, the highest revision deciding whatever the load time
+      says. No record of the key after that full read, an empty list or a list that does not name the ticket writes
+      nothing. A topic not listed, no partition data, an end not reached, records that move during the read, a record
+      that is malformed or whose key cannot be told (the projection's own keyless terminal notice, payload projected
+      only, is known and passed over), a revision that is no whole number or lower than one seen before,
+      and two documents under one revision are unread and write nothing. The read is bounded by the settings topic's
+      read_max_window_s. In one sentence: permission is decided at the partition ends taken when the last approval read
+      before a write starts, and a withdrawal after that point may still allow that one write.
   DOD_VERIFY_CHECK_TIMEOUT_S:
     required: false
     default: "240"

@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from omnimarket.handlers.overlay_store.store_bus_snapshot import (
         BusSnapshotOverlayStore,
     )
+    from omnimarket.models.overlay_store import ModelOverlayStoreLoadOverlay
 
 PROVISION_NODE = "node_settings_store_provision_effect"
 PROVISION_BOOTSTRAP_KEY = "bootstrap_file"
@@ -107,6 +108,24 @@ def resolve_lane_overlay_store(
     searches, the host's store root and overlay clones among them, which a lab host that declares no root needs
     (OMN-18925).
     """
+    overlay = lane_bus_overlay(environ, files=files)
+    if overlay is None:
+        return None
+    from omnimarket.handlers.overlay_store.bus_opener import workspace_root
+
+    return _store_at(
+        overlay.bus, overlay.bus_lane, overlay.kafka_bootstrap, workspace_root(environ)
+    )
+
+
+def lane_bus_overlay(
+    environ: Mapping[str, str] | None = None, *, files: bool = False
+) -> ModelOverlayStoreLoadOverlay | None:
+    """The loader's overlay, which names the lane's store, under :func:`resolve_lane_overlay_store`'s conditions.
+
+    ``environ`` defaults to the process environment.
+    """
+    environ = os.environ if environ is None else environ
     if environ.get(KIND_INPUT, "").strip():
         return None
     # Imported here: the loader's runtime reads its settings through the modules that import this one.
@@ -117,7 +136,7 @@ def resolve_lane_overlay_store(
 
     try:
         # store=None: this overlay names the store's own bus, so it is read before the store.
-        overlay = load_structured_overlay(
+        return load_structured_overlay(
             LOADER_NODE,
             ModelOverlayStoreLoadOverlay,
             environ,
@@ -126,11 +145,6 @@ def resolve_lane_overlay_store(
         )
     except NodeOverlayNotFoundError:
         return None
-    from omnimarket.handlers.overlay_store.bus_opener import workspace_root
-
-    return _store_at(
-        overlay.bus, overlay.bus_lane, overlay.kafka_bootstrap, workspace_root(environ)
-    )
 
 
 def resolve_process_overlay_store(
@@ -193,4 +207,9 @@ def _store_at(
     )
 
 
-__all__ = ["LaneStore", "resolve_declared_overlay_store", "resolve_lane_overlay_store"]
+__all__ = [
+    "LaneStore",
+    "lane_bus_overlay",
+    "resolve_declared_overlay_store",
+    "resolve_lane_overlay_store",
+]

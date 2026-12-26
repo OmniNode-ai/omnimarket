@@ -97,7 +97,6 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_readi
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_live_approval import (
     LiveWriteRefusedError,
     decide_live_write,
-    read_live_write_approval,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_recorded_run import (
     count_answered,
@@ -108,6 +107,9 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_recorded_
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_requirements import (
     read_requirements,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_approval import (
+    StrictApprovalReader,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckRetryCause,
@@ -488,8 +490,10 @@ class BusTicketCall:
     lane: str = "sprint-closer-workflow"
     timeout_seconds: float = 90.0
     call: ProtocolTicketWriteCall | None = None
-    # Reads the stored approval; asked anew for every write.
-    approval: Callable[[], ModelLiveApprovalReading] = read_live_write_approval
+    # Reads the stored approval; asked anew for every write, never below a revision it has seen.
+    approval: Callable[[], ModelLiveApprovalReading] = field(
+        default_factory=StrictApprovalReader
+    )
 
     def _write_decision(
         self, request: ModelTicketWriteRequest
@@ -1178,6 +1182,7 @@ def live_sources_from_env(
     *,
     closeout_node: ProtocolCloseoutNode | None = None,
     verifier_receipt: VerifierReceipt | None = None,
+    approval: Callable[[], ModelLiveApprovalReading] | None = None,
 ) -> LiveSprintCloserSources:
     def setting(name: str) -> str:
         return os.environ.get(name, "").strip() or _contract_default(name)
@@ -1235,7 +1240,9 @@ def live_sources_from_env(
 
     return LiveSprintCloserSources(
         recorded_runs=read_runs,
-        linear=LinearTicketNode(BusTicketCall(), state_dir),
+        linear=LinearTicketNode(
+            BusTicketCall(approval=approval or StrictApprovalReader()), state_dir
+        ),
         dod=DodVerifyCall(
             home_root=home_root,
             python=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHON", sys.executable),

@@ -337,6 +337,17 @@ class ModelLiveApprovalReading(BaseModel):
 
     approved_ticket_ids: tuple[str, ...] | None = None
     unread_reason: str | None = None
+    # The store's revision of the record that answered, and which store was asked.
+    revision: int | None = None
+    source: str | None = None
+
+
+class ModelStrictApprovalReadRequest(BaseModel):
+    """One strict read of the approval: the highest revision seen before in the run, which the answer may not go below."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    floor_revision: int | None = Field(default=None, ge=1)
 
 
 class ModelLiveWriteRequest(BaseModel):
