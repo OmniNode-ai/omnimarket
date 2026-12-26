@@ -562,6 +562,21 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_host_io_stall_alarm_overlay:ModelHostIoStallAlarmOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28167: the host disk write history recorder. Neither value is in code or a contract.
+  - overlay_id: host_write_history
+    loader_asserted: false
+    key: interval_seconds
+    path: interval_seconds
+    document_model: "omnimarket.models.overlay_documents.model_host_write_history_overlay:ModelHostWriteHistoryOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: host_write_history
+    loader_asserted: false
+    key: slow_sync_ms
+    path: slow_sync_ms
+    document_model: "omnimarket.models.overlay_documents.model_host_write_history_overlay:ModelHostWriteHistoryOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-27938: how many tickets the ticket node's read_batch reads at once. With no record the node's contract value holds.
   - overlay_id: node_create_ticket
     loader_asserted: false

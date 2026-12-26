@@ -1,6 +1,9 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Command line: ``<dry-run|install|status|readback> --host H [--overlay F] [--hosts F]``."""
+"""Command line: ``<dry-run|install|status|readback> --host H [--overlay F] [--hosts F]``.
+
+``record --textfile-directory D`` runs the disk write history recorder; ``record-unit`` prints its systemd unit.
+"""
 
 import argparse
 import os
@@ -12,10 +15,15 @@ from pydantic import ValidationError
 
 from omnimarket.nodes.node_host_observability_install_effect.handlers.handler_observability_install import (
     OVERLAY_ENV,
+    HandlerObservabilityInstall,
 )
 from omnimarket.nodes.node_host_observability_install_effect.handlers.schedule import (
     ReadbackScheduler,
     load_schedule,
+)
+from omnimarket.nodes.node_host_observability_install_effect.handlers.write_history import (
+    render_unit,
+    run_recorder,
 )
 from omnimarket.nodes.node_host_observability_install_effect.models.model_observability import (
     ModelObservabilityInstallRequest,
@@ -68,9 +76,37 @@ def _schedule(arguments: Sequence[str]) -> int:
     return result.exit_code
 
 
+def _record(verb: str, arguments: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(prog=verb)
+    parser.add_argument("--textfile-directory", required=True)
+    parser.add_argument("--python", default=sys.executable)
+    parser.add_argument("--omni-root", default="")
+    parser.add_argument("--workspace-root", default="")
+    args = parser.parse_args(list(arguments))
+    if verb == "record":
+        # The settings store is named by the environment the node's handler was given.
+        return run_recorder(
+            Path(args.textfile_directory), HandlerObservabilityInstall().environ
+        )
+    named = {
+        "OMNI_HOME": args.omni_root,
+        "ONEX_WORKSPACE_CONFIG_ROOT": args.workspace_root or args.omni_root,
+    }
+    sys.stdout.write(
+        render_unit(
+            python=args.python,
+            textfile_directory=args.textfile_directory,
+            environment={key: value for key, value in named.items() if value},
+        )
+    )
+    return 0
+
+
 def main(argv: Sequence[str]) -> int:
     if argv and argv[0] == "schedule":
         return _schedule(argv[1:])
+    if argv and argv[0] in ("record", "record-unit"):
+        return _record(argv[0], argv[1:])
     parser = argparse.ArgumentParser(prog="node_host_observability_install_effect")
     parser.add_argument("mode", choices=("dry-run", "install", "status", "readback"))
     parser.add_argument("--host", required=True)

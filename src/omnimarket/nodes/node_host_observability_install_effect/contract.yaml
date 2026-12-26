@@ -17,6 +17,9 @@ description: >-
   A publishing readback (the scheduled one) also judges each host's disk full IO stall against the settings store's
   host_io_stall_alarm limit and hold time and hands the lab alarm delivery one episode per host, with one recovery message;
   a setting that cannot be read raises its own alarm.
+  The record mode (OMN-28167) runs on a lab host and writes, for the exporter's textfile collector, the bytes each cgroup
+  has read from and written to each disk and the synced writes slower than the settings store's host_write_history limit; the reading
+  interval is that setting's too. record-unit prints its systemd user unit. The probe needs sudo -n bpftrace.
 input_model:
   name: ModelObservabilityInstallRequest
   module: omnimarket.nodes.node_host_observability_install_effect.models.model_observability
@@ -91,6 +94,7 @@ descriptor:
   - publishes one readback event on the bus when a readback runs with publish
   - raises and ends the disk full stall alarm through node_lab_alarm_deliver_effect when a readback runs with publish
   - signals the Prometheus container to reload its configuration when its files changed
+  - in record mode, runs a bpftrace probe on fsync and fdatasync and replaces one textfile in the exporter's textfile directory
 metadata:
   ticket: OMN-26657
   transport_type: in_process
