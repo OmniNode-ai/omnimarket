@@ -26,6 +26,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.ci import ci_summary_gate as gate
 from scripts.ci.ci_summary_gate import (
     EXIT_FAILURE,
     EXIT_PENDING,
@@ -134,6 +135,18 @@ RECORDED_EXPECTED = (
     "Hostile Review Gate",
     "Hostile Reviewer (adversarial gate)",
 )
+
+
+def test_a_poll_with_own_jobs_pending_runs_before_the_replay(tmp_path: Path) -> None:
+    """Plants what a shared test worker can plant: ``main`` with no own job
+    reported yet leaves ``OWN_JOBS_PENDING`` set, which lifts the upper bound of
+    the supersession window. The replay below needs that window closed."""
+    empty = tmp_path / "empty.json"
+    empty.write_text("[]", encoding="utf-8")
+    gate.main(
+        ["--jobs-file", str(empty), "--check-runs-file", str(empty), "--report-only"]
+    )
+    assert gate.OWN_JOBS_PENDING
 
 
 def test_replay_of_omnimarket_2913_is_a_negative_control() -> None:
