@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 name: work_ledger_file_census_effect
 version: "1.0.0"
-description: "Counts executable readers and writers of the ledger file's name and path variable over the registered repositories and holds the count in a shrink-only ratchet.  The daily run publishes its record with the change against the previous day on the bus."
+description: "Counts executable readers and writers of the ledger file's name and path variable over the registered repositories and holds the count in a shrink-only ratchet.  The daily run publishes its record with the change against the previous day on the bus.  A run mode starts the listed reader commands with no ledger file."
 omnibase_core_compat: ">=0.39.0,<1.0.0"
 entry_points:
   onex.nodes:

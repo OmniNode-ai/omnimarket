@@ -5,7 +5,12 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Protocol
+
+from omnimarket.nodes.node_work_ledger_file_census_effect.models.model_reader_run import (
+    ModelReaderProcessOutcome,
+)
 
 
 class ProtocolRepositorySource(Protocol):
@@ -34,8 +39,28 @@ class ProtocolFileBaselineStore(Protocol):
     def read(self) -> dict[str, dict[str, int]]: ...
 
 
+class ProtocolReaderClock(Protocol):
+    """The time a reader run judges a row's age against, timezone-aware."""
+
+    def now(self) -> datetime: ...
+
+
+class ProtocolReaderProcess(Protocol):
+    """Start one reader command with each missing-path variable naming a file that does not exist."""
+
+    def run(
+        self,
+        repository: str,
+        argv: Sequence[str],
+        missing_path_variables: Sequence[str],
+        timeout_seconds: float,
+    ) -> ModelReaderProcessOutcome: ...
+
+
 __all__ = [
     "ProtocolFileBaselineStore",
     "ProtocolRatchetStore",
+    "ProtocolReaderClock",
+    "ProtocolReaderProcess",
     "ProtocolRepositorySource",
 ]

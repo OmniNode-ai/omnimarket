@@ -21,13 +21,23 @@ from omnimarket.nodes.node_work_ledger_file_census_effect.models.model_file_cens
     ModelCensusRepository,
     ModelCensusRequest,
     ModelCensusResult,
+    ModelReaderCommand,
+    ModelReaderRunSettings,
     ModelRepositoryCount,
+)
+from omnimarket.nodes.node_work_ledger_file_census_effect.models.model_reader_run import (
+    EnumReaderState,
+    ModelReaderCommandResult,
+    ModelReaderProcessOutcome,
+    ModelReaderRunRequest,
+    ModelReaderRunResult,
 )
 
 __all__ = [
     "EVENT_TYPE",
     "EnumCensusChangeBasis",
     "EnumCensusKind",
+    "EnumReaderState",
     "ModelCensusDailyChange",
     "ModelCensusDailyEvent",
     "ModelCensusDailyEventRequest",
@@ -41,5 +51,11 @@ __all__ = [
     "ModelCensusRepositoryChange",
     "ModelCensusRequest",
     "ModelCensusResult",
+    "ModelReaderCommand",
+    "ModelReaderCommandResult",
+    "ModelReaderProcessOutcome",
+    "ModelReaderRunRequest",
+    "ModelReaderRunResult",
+    "ModelReaderRunSettings",
     "ModelRepositoryCount",
 ]
