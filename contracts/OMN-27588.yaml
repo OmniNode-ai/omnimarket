@@ -8,7 +8,7 @@ summary: >-
   to a second host, restored on a scratch database there and compared table by table
   with a manifest read in the dump's own database snapshot. A difference raises the alert. No database password exists for
   the unit. The unit is declared in the host installer registry.
-delivers: ["AC4"]
+delivers: ["AC4", "AC9"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -30,6 +30,8 @@ requirements:
       # AC8 is not delivered: the copy node's refusal is in, the cluster database copies are not yet written encrypted.
       - id: "AC8"
         statement: "AC8: isolated: k3s cluster database copies are written encrypted, and the copy node refuses to store key store copies on a machine that holds a cluster database copy -- falsifier: uv run pytest tests -q -k store_copy_colocation fails at the merge base and passes on the change."
+      - id: "AC9"
+        statement: "AC9: isolated: the daily ledger copy job records a verified copy, or names the exact step that stopped it, instead of copy-none-verified with no reason -- falsifier: uv run pytest tests/ -q -k ledger_copy_none_verified_names_its_step, fails at the merge base"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -176,4 +178,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_work_ledger_copy_effect/test_settings_and_key_store_snapshot.py -q --no-cov -p no:randomly -k store_copy_colocation"
+        cwd: "."
+  - id: "dod-omn27588-none-verified-names-step"
+    description: >-
+      A store with no verified ledger copy names why in the freshness result, its STATUS row and the unit heartbeat: no copy
+      directory, no run directory, or the step the newest run stopped at. An older run without its marker no longer makes a
+      newer verified copy unreadable. The tests fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC9"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_copy_effect/test_daily_freshness_and_replica.py -q --no-cov -p no:randomly -k ledger_copy_none_verified_names_its_step"
         cwd: "."

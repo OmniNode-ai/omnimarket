@@ -180,6 +180,9 @@ class ProtocolDailyVerifiedStore(Protocol):
     def newest_verified(self) -> str | None:
         """The run id of the newest copy that was restored and matched its manifest, or None."""
 
+    def why_none_verified(self) -> str:
+        """The step that left the store without a verified copy; ``CopyStepError`` if unreadable."""
+
 
 class ProtocolStoreVerifiedMarkers(Protocol):
     def declared_stores(self) -> tuple[str, ...]:
