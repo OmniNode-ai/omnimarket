@@ -3,7 +3,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-27725
 title: Person-held rows get one dated question to the operator, a re-ask and an answer close
-summary: 'Binds the pure compute node node_operator_ask_register_compute (AC1 to AC5): one action per person-held row. AC6 (the live operator-waiting reading after the hourly refresh calls the node) is
+summary: 'Binds the pure compute node node_operator_ask_register_compute (AC1 to AC5) and, at the writer seam, the effect node node_operator_ask_register_effect (AC1 to AC4): one action per person-held row, one ledger MSG per ASK and RE_ASK. AC6 (the live operator-waiting reading after the hourly refresh calls the node) is
   not claimed here.'
 delivers:
 - AC1
@@ -87,6 +87,51 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_operator_ask_register_compute -k recorded_thirteen_person_held_rows -q -n 0 --refuse-skips --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn27725-writer-ac1
+  description: 'Binds AC1 at the writer seam: runs the operator_ask_first_ask_is_dated test of node_operator_ask_register_effect, absent at the merge base.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_operator_ask_register_effect -k operator_ask_first_ask_is_dated -q -n 0 --refuse-skips --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn27725-writer-ac2
+  description: 'Binds AC2 at the writer seam: runs the operator_ask_reask_interval test of node_operator_ask_register_effect, absent at the merge base.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_operator_ask_register_effect -k operator_ask_reask_interval -q -n 0 --refuse-skips --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn27725-writer-ac3
+  description: 'Binds AC3 at the writer seam: runs the operator_ask_answer_closes_or_derives test of node_operator_ask_register_effect, absent at the merge base.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_operator_ask_register_effect -k operator_ask_answer_closes_or_derives -q -n 0 --refuse-skips --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn27725-writer-ac4
+  description: 'Binds AC4 at the writer seam: runs the operator_ask_routes_non_operator_rows test of node_operator_ask_register_effect, absent at the merge base.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_operator_ask_register_effect -k operator_ask_routes_non_operator_rows -q -n 0 --refuse-skips --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn27725-writer-shared-ticket
+  description: 'Runs the operator_ask_shared_ticket_ruling_does_not_answer test of node_operator_ask_register_effect: a ruling on a shared ticket that names no row answers none, absent at the merge base.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_operator_ask_register_effect -k operator_ask_shared_ticket_ruling_does_not_answer -q -n 0 --refuse-skips --no-cov -p no:cacheprovider
     cwd: .
 - id: "dod-omn27725-integration-proof"
   description: "The pushed head, run on a lab host, passes the ask register tests. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."

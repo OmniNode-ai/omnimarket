@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from omnimarket.nodes.node_operator_ask_register_compute.models.model_operator_ask_register import (
+from omnimarket.models.operator_ask_register import (
     ModelOperatorAskAction,
     ModelOperatorAskRegisterRequest,
     ModelOperatorAskRegisterResult,
