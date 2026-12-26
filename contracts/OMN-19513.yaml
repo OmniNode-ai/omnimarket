@@ -314,14 +314,3 @@ dod_evidence:
           PROBE
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC17", "AC99"]
-    ac_bindings:
-      - label: "AC17"
-        criterion_hash: "94831fc706faf422b3d8dcae4bb5716f02e2377eaec8b9ac626c693e7e4f1169"
-        proposed_by: "lane=writer-of-commit-9950077c4c"
-        accepted_by: "lane=q-accept9133names-1118"
-        accepted_at: "2026-12-26T12:56:24Z"
-      - label: "AC99"
-        criterion_hash: "3ee64fe4538ab623a06567089f73f082f59d707416816dd98deaccc0dafbbebf"
-        proposed_by: "lane=writer-of-commit-9950077c4c"
-        accepted_by: "lane=q-accept9133names-1118"
-        accepted_at: "2026-12-26T12:56:24Z"
