@@ -777,12 +777,19 @@ class HandlerClaudeTokenPool:
         return self._revoked_alert(label)
 
     def _revoked_alert(self, label: str) -> str:
+        # A host that reads a declared store refuses add, so it is never told to run it.
+        renew = (
+            f"put the new token in the store (store reference {self._reference(label)})"
+            if self._store_declared()
+            else "re-add it with `python -m omnimarket.nodes."
+            f"node_claude_token_pool_effect add --label {label} --force`"
+        )
         return (
             f"ALERT claude-pool host={self._host} revoked={label}: its login was "
-            "refused. Check the account's subscription and payment first (a plan that "
-            "ended or a payment past due refuses a good token); only if the OAuth token "
-            "was revoked, re-add it with `python -m "
-            f"omnimarket.nodes.node_claude_token_pool_effect add --label {label} --force`"
+            "refused. If the plan ended or a payment is past due, renew at "
+            "claude.ai/settings/billing: no sign-in is needed, and a pool revoke recheck "
+            "clears the mark once the login answers. Only if the OAuth token was "
+            f"revoked, {renew}"
         )
 
     def _resolve(

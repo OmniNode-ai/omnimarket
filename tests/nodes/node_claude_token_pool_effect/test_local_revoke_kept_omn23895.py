@@ -206,8 +206,38 @@ def test_the_alert_of_a_revoke_names_the_subscription_and_payment(
 
     assert alert is not None
     assert f"revoked={LABEL}:" in alert
-    assert "subscription" in alert
-    assert "payment" in alert
+    assert "plan ended or a payment is past due" in alert
+    assert "claude.ai/settings/billing" in alert
+    assert "add --label" in alert
+
+
+class DeclaredStore:
+    """A host whose overlay names a secret store: it reads tokens there and refuses add."""
+
+    def declared(self) -> bool:
+        return True
+
+    def reference(self, label: str) -> str:
+        return f"ref/{label}"
+
+
+def test_the_alert_on_a_store_reading_host_names_the_store_not_add(
+    tmp_path: Path,
+) -> None:
+    make_pool(tmp_path, Clock())
+    pool = HandlerClaudeTokenPool(
+        store=LocalByokCredentialStore(db_path=tmp_path / "store" / "e.sqlite"),
+        token_reader=DeclaredStore(),
+        status_path=tmp_path / "cache" / "claude-token-pool.json",
+        host=HOST,
+        now=Clock(),
+    )
+
+    alert = op(pool, "mark_revoked", label=LABEL).alert
+
+    assert alert is not None
+    assert f"ref/{LABEL}" in alert
+    assert "add --label" not in alert
 
 
 def overlay() -> ModelRotationOverlay:
