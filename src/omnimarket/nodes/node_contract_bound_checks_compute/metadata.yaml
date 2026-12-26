@@ -22,5 +22,6 @@ authors:
 - OmniNode Team
 tags:
 - compute
+pack: operator_tooling
 display_name: Contract Bound Checks Compute
 node_role: compute
