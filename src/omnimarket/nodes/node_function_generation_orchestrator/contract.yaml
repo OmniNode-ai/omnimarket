@@ -1,0 +1,172 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# The orchestrator of the function generation loop (OMN-28423). Exemplar: node_code_eval_trial_orchestrator.
+# It folds each message through node_function_generation_reducer and sends what that returns. The test run
+# command is served by node_function_generation_test_effect.
+name: "node_function_generation_orchestrator"
+contract_name: "node_function_generation_orchestrator"
+node_name: "node_function_generation_orchestrator"
+contract_version: {major: 0, minor: 2, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: "ORCHESTRATOR_GENERIC"
+lifecycle: experimental
+description: >
+  Function generation orchestrator. Passes each message to the reducer, sends the delegation and test run
+  commands it returns, and publishes one event per task, verdict and end. It holds no rule.
+input_model:
+  name: "ModelGenerationRunRequest"
+  module: "omnimarket.models.function_generation"
+  description: "The run command: the typed contract of every level."
+output_model:
+  name: "ModelGenerationEnded"
+  module: "omnimarket.models.function_generation"
+  description: "The end event."
+terminal_event: "onex.evt.omnimarket.function-generation-ended.v1"
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.function-generation-requested.v1"
+  on_demand:
+    command: onex run-node node_function_generation_orchestrator
+    owner: OmniNode Platform Team
+runtime_profiles:
+  - main
+settings:
+  record: node_function_generation_orchestrator
+  keys:
+    - name: max_tries_without_progress
+      type: int
+      unit: tries
+      description: "Tries of one item without progress after which its run closes as stuck."
+    - name: max_unserved_calls
+      type: int
+      unit: calls
+      description: "Calls of one task without an answer, a refused answer included, that close the run as unserved."
+    - name: max_call_wait_seconds
+      type: int
+      unit: seconds
+      description: "Time a sent command may stay unanswered, counted from the first tick that saw it."
+    - name: min_paired_cases
+      type: int
+      unit: tasks
+      description: "Tasks judged with and without a piece that a study needs before its score counts. Unread, no piece is left out by a score."
+event_bus:
+  version: {major: 1, minor: 0, patch: 0}
+  subscribe_topics:
+    - onex.cmd.omnimarket.function-generation-requested.v1
+    - onex.evt.omnibase-infra.delegation-completed.v1
+    - onex.evt.omnibase-infra.delegation-failed.v1
+    - onex.evt.omnimarket.function-generation-test-run-completed.v1
+    - onex.intent.platform.runtime-tick.v1
+  publish_topics:
+    - onex.cmd.omnibase-infra.delegation-request.v1
+    - onex.cmd.omnimarket.function-generation-test-run-requested.v1
+    - onex.evt.omnimarket.function-generation-task-requested.v1
+    - onex.evt.omnimarket.function-generation-verdict.v1
+    - onex.evt.omnimarket.function-generation-ended.v1
+    - onex.evt.omnimarket.context-roi-runtime-row-scored.v1
+published_events:
+  - event_type: "DelegationRequest"
+    topic: onex.cmd.omnibase-infra.delegation-request.v1
+    description: "One function asked of a model."
+  - event_type: "TestRunRequest"
+    topic: onex.cmd.omnimarket.function-generation-test-run-requested.v1
+    description: "One level's test file to run."
+  - event_type: "GenerationTaskRequested"
+    topic: onex.evt.omnimarket.function-generation-task-requested.v1
+    description: "One event per task."
+  - event_type: "GenerationVerdict"
+    topic: onex.evt.omnimarket.function-generation-verdict.v1
+    description: "One event per test verdict or unanswered call."
+  - event_type: "GenerationEnded"
+    topic: onex.evt.omnimarket.function-generation-ended.v1
+    description: "The end of a run."
+  - event_type: "ScoredRuntimeRow"
+    topic: onex.evt.omnimarket.context-roi-runtime-row-scored.v1
+    description: "A piece of context scored: a claim only after a paired trial, else observational."
+externally_consumed_topics:
+  - onex.evt.omnimarket.function-generation-task-requested.v1
+  - onex.evt.omnimarket.function-generation-verdict.v1
+  - onex.evt.omnimarket.function-generation-ended.v1
+# The broker grants of the topics this node adds (OMN-24005 coverage gate).
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.function-generation-test-run-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.function-generation-test-run-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-ended.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-ended.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-task-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-task-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-verdict.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-verdict.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.context-roi-runtime-row-scored.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.context-roi-runtime-row-scored.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.function-generation-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.function-generation-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-test-run-completed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-test-run-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: DESCRIBE}
+handler_routing:
+  routing_strategy: "payload_type_match"
+  handlers:
+    - operation: "function_generation.run"
+      message_category: "command"
+      handler:
+        name: "HandlerFunctionGenerationOrchestrator"
+        module: "omnimarket.nodes.node_function_generation_orchestrator.handlers.handler_function_generation_orchestrator"
+      event_model:
+        name: "ModelGenerationRunRequest"
+        module: "omnimarket.models.function_generation"
+      topic: onex.cmd.omnimarket.function-generation-requested.v1
+      description: "The run request: reads the stored try limit and returns the first part's tasks."
+    - operation: "function_generation.answered"
+      message_category: "event"
+      handler:
+        name: "HandlerFunctionGenerationOrchestrator"
+        module: "omnimarket.nodes.node_function_generation_orchestrator.handlers.handler_function_generation_orchestrator"
+      event_model:
+        name: "ModelDelegationCompleted"
+        module: "omnibase_core.models.delegation.wire.model_delegation_completed"
+      topic: onex.evt.omnibase-infra.delegation-completed.v1
+      description: "A model's answer to one task."
+    - operation: "function_generation.unanswered"
+      message_category: "event"
+      handler:
+        name: "HandlerFunctionGenerationOrchestrator"
+        module: "omnimarket.nodes.node_function_generation_orchestrator.handlers.handler_function_generation_orchestrator"
+      event_model:
+        name: "ModelDelegationFailed"
+        module: "omnibase_core.models.delegation.wire.model_delegation_failed"
+      topic: onex.evt.omnibase-infra.delegation-failed.v1
+      description: "A call that ended without an answer."
+    - operation: "function_generation.judged"
+      message_category: "event"
+      handler:
+        name: "HandlerFunctionGenerationOrchestrator"
+        module: "omnimarket.nodes.node_function_generation_orchestrator.handlers.handler_function_generation_orchestrator"
+      event_model:
+        name: "ModelTestRunCompleted"
+        module: "omnimarket.models.function_generation"
+      topic: onex.evt.omnimarket.function-generation-test-run-completed.v1
+      description: "A test verdict."
+    - operation: "function_generation.tick"
+      handler:
+        name: "HandlerFunctionGenerationOrchestrator"
+        module: "omnimarket.nodes.node_function_generation_orchestrator.handlers.handler_function_generation_orchestrator"
+      event_model:
+        name: "ModelRuntimeTick"
+        module: "omnibase_infra.runtime.models.model_runtime_tick"
+      topic: onex.intent.platform.runtime-tick.v1
+      description: "The time: ends the wait of a call nobody answered."
+metadata:
+  description: "Function generation orchestrator."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-26"
+  tags:
+    - orchestrator
+    - code-generation
+  related_tickets:
+    - "OMN-28423"
+    - "OMN-13651"

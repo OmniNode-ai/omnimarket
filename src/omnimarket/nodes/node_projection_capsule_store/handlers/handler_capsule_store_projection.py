@@ -31,6 +31,7 @@ import yaml
 from omnibase_core.enums.enum_context_factor import EnumContextFactor
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from omnimarket.events.capsule_feedback import ModelPairedEvidence
 from omnimarket.events.topics import (
     CAPSULE_STORE_APPLIED_TOPIC_V1,
     CONTEXT_ROI_SCORE_COMPLETED_TOPIC_V1,
@@ -110,6 +111,10 @@ class ModelCapsuleScoredEvent(BaseModel):
     event_timestamp: datetime = Field(
         description="Score event timestamp; stored as last_scored (tz-aware UTC)."
     )
+    evidence: ModelPairedEvidence | None = Field(
+        default=None,
+        description="The paired study behind the score; it keys and marks the row.",
+    )
 
     @field_validator("event_timestamp")
     @classmethod
@@ -125,6 +130,7 @@ class ModelCapsuleScoredEvent(BaseModel):
             source_artifact=self.source_artifact,
             source_commit=self.source_commit,
             schema_version=self.schema_version,
+            study_key=self.evidence.study_key() if self.evidence else "",
         )
 
     def effectiveness(self, *, hit_count: int) -> ModelCapsuleEffectiveness:
@@ -258,7 +264,11 @@ class HandlerCapsuleStoreProjection:
             "source_commit": record.identity.source_commit,
             "source_artifact": record.identity.source_artifact,
             "schema_version": record.identity.schema_version.value,
-            "validity_scope": record.validity_scope,
+            "validity_scope": (
+                event.evidence.stored_scope(record.validity_scope)
+                if event.evidence
+                else record.validity_scope
+            ),
             "success_rate": record.effectiveness.success_rate,
             "first_pass_rate": record.effectiveness.first_pass_rate,
             "cost_per_success": record.effectiveness.cost_per_success,

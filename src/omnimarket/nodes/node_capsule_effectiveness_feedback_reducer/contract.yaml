@@ -14,7 +14,9 @@ description: >
   row republishes a context-roi-score-completed.v1 effectiveness CLAIM (folded
   onto capsule_store via the M2 projection, the sole capsule_store writer); an
   observational row republishes ONLY a capsule-effectiveness-hypothesis.v1 and is
-  never written as a measured score.
+  never written as a measured score. A row that carries its paired evidence is
+  stored under one piece, job kind, model and study, so two pieces of one file
+  never share a score (OMN-13651).
 
 handler:
   module: omnimarket.nodes.node_capsule_effectiveness_feedback_reducer.handlers.handler_capsule_effectiveness_feedback
@@ -55,11 +57,4 @@ externally_consumed_topics:
 metadata:
   transport_type: kafka
   implementation_wave: m5
-  related_tickets: ["OMN-12845", "OMN-12837", "OMN-12842"]
-
-# OMN-18013 -- explicit external PRODUCER declaration (contract topic graph closure).
-# Replaces the deleted contract_topic_graph_baseline.yaml external_producers map:
-# the declaration now lives beside the subscription it explains.
-externally_produced_topics:
-  - topic: onex.evt.omnimarket.context-roi-runtime-row-scored.v1
-    producer: "the context-ROI runtime scorer emitting through omnimarket.events.topics, not a node contract"
+  related_tickets: ["OMN-12845", "OMN-12837", "OMN-12842", "OMN-13651"]

@@ -1,0 +1,329 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Commands, events and the stored state of one generation run (OMN-28423).
+
+A verdict is "wrong" when tests judged an answer and "unserved" when a call ended without one; the two are never
+merged. Every event names the contract by its hash, so an answer to an older contract is dropped.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from enum import StrEnum
+from uuid import UUID
+
+from omnibase_core.models.delegation.wire.model_delegation_result import (
+    ModelDelegationResult,
+)
+from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
+from pydantic import BaseModel, ConfigDict, Field
+
+from omnimarket.events.capsule_feedback import ModelScoredRuntimeRow
+from omnimarket.models.delegation.wire.model_delegation_request import (
+    ModelDelegationRequest,
+)
+from omnimarket.models.function_generation.model_contract import (
+    ModelDoneCheck,
+    ModelGenerationContract,
+)
+from omnimarket.models.function_generation.model_pieces import (
+    ModelArmResult,
+    ModelContextPiece,
+    ModelPieceSource,
+    ModelStoredPieceScore,
+    ModelSuppliedPiece,
+)
+from omnimarket.models.overlay_documents.model_function_generation_overlay import (
+    ModelFunctionGenerationOverlay,
+)
+
+_FROZEN = ConfigDict(frozen=True, extra="forbid")
+
+
+class EnumGenerationLevel(StrEnum):
+    FUNCTION = "function"
+    PART = "part"
+    WORKFLOW = "workflow"
+
+
+class EnumRunOutcome(StrEnum):
+    WORKS = "works"
+    STUCK = "stuck"
+    UNSERVED = "unserved"
+    REFUSED = "refused"
+    TRIAL_JUDGED = "trial_judged"
+
+
+class EnumGateStatus(StrEnum):
+    OPEN = "open"
+    PASSED = "passed"
+
+
+class ModelGenerationRunRequest(BaseModel):
+    """The run command."""
+
+    model_config = _FROZEN
+
+    correlation_id: UUID
+    emitted_at: datetime
+    contract: ModelGenerationContract
+    source: ModelPieceSource | None = Field(
+        default=None, description="The file and commit the contract was read from."
+    )
+    optional_pieces: tuple[ModelSuppliedPiece, ...] = ()
+    stored_scores: tuple[ModelStoredPieceScore, ...] = ()
+    model: str = Field(
+        default="",
+        description=(
+            "The model the run's stored scores must have been measured on. Empty, "
+            "no stored score applies and every piece is sent."
+        ),
+    )
+    trial_piece: str = Field(
+        default="",
+        description=(
+            "Id or content hash of one optional piece. Set, the run is a paired trial: each "
+            "task is asked with and without it, once, and judged by the contract's checks."
+        ),
+    )
+
+
+class ModelCheckResult(BaseModel):
+    model_config = _FROZEN
+
+    check_id: str
+    passed: bool
+    error: str = ""
+    detail: str = Field(
+        default="",
+        description="What a passing test reported, such as a record's fields.",
+    )
+
+
+class ModelTestRunRequest(BaseModel):
+    """Run one level's test file against one module."""
+
+    model_config = _FROZEN
+
+    correlation_id: UUID
+    run_id: UUID
+    contract_hash: str
+    level: EnumGenerationLevel
+    item: str
+    module_source: str
+    test_source: str
+    check_ids: tuple[str, ...]
+    joined_source: str = Field(
+        default="",
+        description="The joined present code, for tests sent down from a higher level.",
+    )
+
+
+class ModelTestRunCompleted(BaseModel):
+    """The runner's verdict; ``unrun`` says the tests never ran."""
+
+    model_config = _FROZEN
+
+    correlation_id: UUID
+    run_id: UUID
+    contract_hash: str
+    results: tuple[ModelCheckResult, ...] = ()
+    unrun: str = ""
+
+
+class ModelGenerationTaskRequested(BaseModel):
+    """Event: one function was asked of a model."""
+
+    model_config = _FROZEN
+
+    run_id: UUID
+    contract_hash: str
+    part: str
+    function: str
+    task_correlation_id: UUID
+    failing_check: str = ""
+    context_package_hash: str
+    context_pieces: tuple[ModelContextPiece, ...]
+    arm: str = ""
+
+
+class ModelGenerationVerdict(BaseModel):
+    """Event: one test verdict, or one call that ended without an answer."""
+
+    model_config = _FROZEN
+
+    run_id: UUID
+    contract_hash: str
+    level: EnumGenerationLevel
+    item: str
+    passed: tuple[str, ...] = ()
+    failed: tuple[str, ...] = ()
+    kept: bool = False
+    tries: int = 0
+    unserved: str = ""
+
+
+class ModelGenerationEnded(BaseModel):
+    """Event: the run closed."""
+
+    model_config = _FROZEN
+
+    run_id: UUID
+    contract_hash: str
+    outcome: EnumRunOutcome
+    level: EnumGenerationLevel | None = None
+    item: str = ""
+    function: str = ""
+    test: str = ""
+    error: str = ""
+    module_source: str = ""
+
+
+class ModelFailedAnswer(BaseModel):
+    """An answer that did not help, with the error it led to."""
+
+    model_config = _FROZEN
+
+    body: str
+    error: str
+
+
+class ModelGateState(BaseModel):
+    """The progress of one judged item: a function, a part or the workflow."""
+
+    model_config = _FROZEN
+
+    level: EnumGenerationLevel
+    item: str
+    status: EnumGateStatus = EnumGateStatus.OPEN
+    passing: frozenset[str] = frozenset()
+    seen: frozenset[frozenset[str]] = frozenset()
+    tries: int = 0
+    asked: dict[str, int] = Field(default_factory=dict)
+    failed_answers: tuple[ModelFailedAnswer, ...] = ()
+    errors: dict[str, str] = Field(default_factory=dict)
+
+
+class ModelPendingCall(BaseModel):
+    """A command sent and not yet answered."""
+
+    model_config = _FROZEN
+
+    function: str = ""
+    gate: str
+    asked_check: str = ""
+    delegation: ModelDelegationRequest | None = None
+    test_run: ModelTestRunRequest | None = None
+    unserved_calls: int = 0
+    proof: bool = False
+    baseline: bool = False
+    imports: bool = False
+    arm: str = ""
+    package_hash: str = ""
+    model: str = ""
+    cost_usd: float = 0.0
+    waiting_since: datetime | None = Field(
+        default=None, description="The time of the first tick that saw the call."
+    )
+
+
+class ModelRepairOrigin(BaseModel):
+    """A fault found above the function level: the new lower test, and the gate that found it."""
+
+    model_config = _FROZEN
+
+    gate: str
+    check: ModelDoneCheck
+    previous_body: str
+
+
+class ModelGenerationState(BaseModel):
+    """The whole stored state of one run."""
+
+    model_config = _FROZEN
+
+    run_id: UUID
+    contract: ModelGenerationContract
+    contract_hash: str
+    emitted_at: datetime = Field(
+        description="The latest time seen: of the run command, then of each runtime tick."
+    )
+    limits: ModelFunctionGenerationOverlay
+    part_index: int = 0
+    sent: int = 0
+    records: tuple[str, ...] = Field(
+        default=(), description="The fields of each record, read from its type."
+    )
+    bodies: dict[str, str] = Field(default_factory=dict)
+    candidates: dict[str, str] = Field(default_factory=dict)
+    ready: frozenset[str] = frozenset()
+    proven: frozenset[str] = frozenset()
+    added_checks: dict[str, tuple[ModelDoneCheck, ...]] = Field(default_factory=dict)
+    origins: dict[str, ModelRepairOrigin] = Field(default_factory=dict)
+    gates: dict[str, ModelGateState] = Field(default_factory=dict)
+    pending: dict[str, ModelPendingCall] = Field(default_factory=dict)
+    outcome: EnumRunOutcome | None = None
+    source: ModelPieceSource | None = None
+    optional_pieces: tuple[ModelSuppliedPiece, ...] = ()
+    stored_scores: tuple[ModelStoredPieceScore, ...] = ()
+    model: str = ""
+    trial_piece: str = ""
+    packages: dict[str, tuple[ModelContextPiece, ...]] = Field(
+        default_factory=dict,
+        description="The pieces of every question sent, by the hash of the package.",
+    )
+    arms: dict[str, ModelArmResult] = Field(default_factory=dict)
+
+
+class ModelGenerationReduceInput(BaseModel):
+    """The stored state (None before the run request) and one message."""
+
+    model_config = _FROZEN
+
+    state: ModelGenerationState | None
+    message: (
+        ModelGenerationRunRequest
+        | ModelDelegationResult
+        | ModelTestRunCompleted
+        | ModelRuntimeTick
+    )
+    limits: ModelFunctionGenerationOverlay | None = None
+
+
+class ModelGenerationReduceOutput(BaseModel):
+    """The next state, the commands and events to send, and why a message was dropped."""
+
+    model_config = _FROZEN
+
+    state: ModelGenerationState | None
+    emissions: tuple[
+        ModelDelegationRequest
+        | ModelTestRunRequest
+        | ModelGenerationTaskRequested
+        | ModelGenerationVerdict
+        | ModelGenerationEnded
+        | ModelScoredRuntimeRow,
+        ...,
+    ] = ()
+    dropped: str = ""
+
+
+__all__ = [
+    "EnumGateStatus",
+    "EnumGenerationLevel",
+    "EnumRunOutcome",
+    "ModelCheckResult",
+    "ModelFailedAnswer",
+    "ModelGateState",
+    "ModelGenerationEnded",
+    "ModelGenerationReduceInput",
+    "ModelGenerationReduceOutput",
+    "ModelGenerationRunRequest",
+    "ModelGenerationState",
+    "ModelGenerationTaskRequested",
+    "ModelGenerationVerdict",
+    "ModelPendingCall",
+    "ModelRepairOrigin",
+    "ModelTestRunCompleted",
+    "ModelTestRunRequest",
+]

@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# The pure rule of the function generation loop (OMN-28423): the stored run state and one message (run request,
+# delegation result or test verdict) give the next state and what to send. Exemplar:
+# node_code_eval_trial_reducer. The orchestrator calls it in process, so it has no bus surface.
+name: "node_function_generation_reducer"
+contract_name: "node_function_generation_reducer"
+node_name: "node_function_generation_reducer"
+contract_version: {major: 0, minor: 2, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: "REDUCER_GENERIC"
+lifecycle: experimental
+description: >
+  Pure reducer of a function generation run: one delegation command per function, each judged alone by its own
+  checks, joined only when it passed, then the part and the workflow are tested; progress is kept, a run without
+  progress closes as stuck, an unanswered call closes as unserved. Every question names its pieces; the
+  context selection policy says which optional ones go in; a paired trial gives the scored row of a piece.
+input_model:
+  name: "ModelGenerationReduceInput"
+  module: "omnimarket.models.function_generation"
+  description: "The stored run state (None before the run request), one message and the stored try limit."
+output_model:
+  name: "ModelGenerationReduceOutput"
+  module: "omnimarket.models.function_generation"
+  description: "The next state, the commands and events to send, or why the message was dropped."
+handler:
+  module: "omnimarket.nodes.node_function_generation_reducer.handlers.handler_function_generation_reducer"
+  class: "HandlerFunctionGenerationReducer"
+  input_model: "omnimarket.models.function_generation.ModelGenerationReduceInput"
+runtime_dispatch:
+  external_trigger: true
+  callers:
+    - path: src/omnimarket/nodes/node_function_generation_orchestrator/handlers/handler_function_generation_orchestrator.py
+metadata:
+  description: "Pure transition function of a function generation run."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-26"
+  tags:
+    - reducer
+    - code-generation
+    - pure
+  related_tickets:
+    - "OMN-28423"
