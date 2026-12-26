@@ -18,6 +18,7 @@ from omnimarket.enums.enum_routing_exclusion import EnumRoutingExclusionReason
 from omnimarket.handlers.routing.input_exclusion import input_exclusion_reason
 from omnimarket.handlers.routing.input_token_bound import (
     ProtocolServedBackend,
+    backend_answer_room,
     input_bound_members,
 )
 from omnimarket.handlers.routing.paid_gate import paid_gate_closed_for
@@ -104,6 +105,7 @@ def pinned_backend_refusal[BackendT: ProtocolServedBackend](
         if any(m.backend_ref == pinned_ref for m in tier.models)
     ]
     found: list[EnumRoutingExclusionReason] = []
+    room = None
     if pinned_ref in excluded:
         found.append(
             EnumRoutingExclusionReason.BACKEND_EXCLUDED_AFTER_TRANSPORT_FAILURE
@@ -135,6 +137,8 @@ def pinned_backend_refusal[BackendT: ProtocolServedBackend](
             found.append(
                 input_exclusion_reason(pinned_members, request.prompt, backends)
             )
+            if backend is not None:
+                room = backend_answer_room(backend, request.prompt)
         elif all(estimated_tokens > m.max_context_tokens for m in members):
             found.append(EnumRoutingExclusionReason.PROMPT_EXCEEDS_MODEL_CONTEXT)
     exclusion = ",".join(
@@ -143,4 +147,5 @@ def pinned_backend_refusal[BackendT: ProtocolServedBackend](
     return (
         f"{_PIN_REFUSED_CODE}: Caller-pinned backend_id='{pinned_ref}' is not "
         f"routable; exclusion={exclusion or 'unrecorded'}"
+        + ("" if room is None else f": {room.refusal()}")
     )

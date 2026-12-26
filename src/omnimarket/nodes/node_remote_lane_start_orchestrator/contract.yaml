@@ -67,6 +67,9 @@ handler_routing:
         module: "omnimarket.nodes.node_remote_lane_start_orchestrator.handlers.handler_remote_lane_start"
       input_model: "omnimarket.nodes.node_remote_lane_start_orchestrator.models.model_remote_lane_start.ModelRemoteLaneStartRequest"
       output_model: "omnimarket.nodes.node_remote_lane_start_orchestrator.models.model_remote_lane_start.ModelRemoteLaneStartResult"
+# OMN-28261: seconds of every ledger row the lane-start snapshot stages (48 hours); older rows come as durable kinds only.
+timeouts:
+  snapshot_recent_window: 172800
 protocol_dependencies:
 - name: ProtocolLaneHostPool
   protocol: omnibase_spi.protocols.lane.protocol_lane_host_pool:ProtocolLaneHostPool
