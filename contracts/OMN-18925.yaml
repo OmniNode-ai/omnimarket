@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18925"
 title: "A delegation whose provider returns nothing is an unscored typed failure"
 summary: "Hand-authored OCC companion for OmniNode-ai/omnimarket#3444."
-delivers: ["AC8"]
+delivers: ["AC10"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -57,6 +57,13 @@ requirements:
       - id: "AC11"
         statement: |-
           AC11: isolated: a model server answer of HTTP 500 for output in an unexpected tool format gets its own failure reason and one re-ask of the same model -- falsifier: uv run pytest tests -k peg_native_reask fails when the recorded answer climbs without a re-ask
+  - id: "req-spread-counts-house-places"
+    statement: |-
+      The model spread ranks a server by the places a house request can use, its slot count less the customer reserve.
+    acceptance:
+      - id: "AC10"
+        statement: |-
+          AC10: isolated: the model spread ranks a server by the places a house request can use, its slot count less the customer reserve -- falsifier: uv run pytest tests -k spread_reserve fails when a 2 slot server with reserve 1 and 1 running call ranks as free
   - id: "req-model-failure-share-alarm"
     statement: |-
       The delegation health verdict reads DEGRADED and names the model when its share of unanswered attempts is at the stored bound.
@@ -240,6 +247,21 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/delegation/test_peg_native_reask_omn18925.py -q --no-cov -n 0 -p no:randomly -k test_peg_native_reask_succeeds_on_retry"
         cwd: "."
+  - id: "dod-omn18925-spread-counts-house-places"
+    description: "A 2 slot server with a customer reserve of 1 and 1 running call reads as full and ranks behind a server with a free house place."
+    source: "manual"
+    binds_ac: ["AC10"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/routing/test_spread_reserve_omn18925.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn18925-spread-house-places-deploy-check"
+    description: "The load read at the PR head counts house places: the spread read calls house_places and the pick ranks on the full flag."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -q 'house_places(targets' src/omnimarket/handlers/routing/spread_load_snapshot.py && grep -q 'reading.full' src/omnimarket/handlers/routing/endpoint_load_pick.py"
+        cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn18925-model-failure-share-alarm"
     description: "A model with 14 of 20 cut answers reads DEGRADED naming the model, backend and failures by reason; without stored numbers that part reads UNREADABLE; the delegation check scan hands the alarm to the lab alarm delivery command."
     source: "manual"
