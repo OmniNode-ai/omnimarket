@@ -23,7 +23,7 @@
                                    breaching runs reaches the persistence bound, and the alarms are delivered.
 ``delegation-chain-canary-probe``  the same read, keeping no streak and delivering nothing.
 
-``work-ledger-projection-stale``        compare the ledger file's newest row with the projection's; a breach alarms once its
+``work-ledger-projection-stale``        read the age of the newest stored row from the live source; a breach (old, none, or unreadable) alarms once its
                                         streak of breaching runs reaches the persistence bound, and the alarms are delivered.
 ``work-ledger-projection-stale-probe``  the same read, keeping no streak and delivering nothing.
 
@@ -62,7 +62,6 @@ from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.nodes.node_lab_alarm.adapters.bus_adapters import (
     BusProjectionNewest,
     GatewayCanaryRunSource,
-    ledger_newest_reader,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.inmemory_adapters import (
     InMemoryCanaryRunSource,
@@ -72,7 +71,6 @@ from omnimarket.nodes.node_lab_alarm.adapters.inmemory_adapters import (
     InMemoryHeartbeatSource,
     InMemoryHeldState,
     InMemoryLag,
-    InMemoryLedgerNewest,
     InMemoryListenerProbe,
     InMemoryManifest,
     InMemoryProjectionNewest,
@@ -810,7 +808,6 @@ def _inmemory_projection_handler(
 ) -> HandlerWorkLedgerProjectionStale:
     return HandlerWorkLedgerProjectionStale(
         settings=settings,
-        ledger=InMemoryLedgerNewest(error="no fixture ledger"),
         projection=InMemoryProjectionNewest(error="no fixture projection"),
         streaks=InMemoryGrowthStreaks(),
         delivery=_delivery_for(overlay),
@@ -825,7 +822,6 @@ def _runtime_projection_handler(
 ) -> HandlerWorkLedgerProjectionStale:
     return HandlerWorkLedgerProjectionStale(
         settings=settings,
-        ledger=ledger_newest_reader(overlay.bus.lane, settings, clock),
         projection=BusProjectionNewest(overlay.bus.lane, settings.timeout_seconds),
         streaks=FileGrowthStreaks(Path(settings.persistence.streak_path)),
         delivery=_delivery_for(overlay),

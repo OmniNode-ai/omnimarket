@@ -401,7 +401,8 @@ class EnumLandingDegradedReason(StrEnum):
 
     ``stale_refresh_exhausted``: a PR held at BLOCKED by stale cancelled check
     copies was refreshed ``max_stale_refreshes`` times and the class came back;
-    no further refresh, no fix worker and no escalation (a person looks).
+    no further refresh, no fix worker and no escalation (a person looks). On a
+    merge-queue base, which takes no update, it is named on first sight (OMN-20497).
     """
 
     LEASE_STUCK = "lease_stuck"

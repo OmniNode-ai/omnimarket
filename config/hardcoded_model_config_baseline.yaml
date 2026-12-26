@@ -104,9 +104,6 @@ entries:
     content_sha1: 361705c36f430d4bdc74eb6fde11a90a86139c65
   - path: .github/workflows/ci.yml
     family: G
-    content_sha1: 361705c36f430d4bdc74eb6fde11a90a86139c65
-  - path: .github/workflows/ci.yml
-    family: G
     content_sha1: 3765706d589d02717d7e47dbebe3d7f8a64e97f8
   - path: .github/workflows/ci.yml
     family: G
@@ -1956,9 +1953,6 @@ entries:
   - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
     family: M
     content_sha1: e69318f5c4fccf1b6828444a36c7e693e184cf3f
-  - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
-    family: M
-    content_sha1: e710d19e262c5810aa058f9ffbf16bd29fcd6dd1
   - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
     family: M
     content_sha1: f53caf389991b2d55b514324224e28e072e66184
@@ -3941,16 +3935,7 @@ entries:
     content_sha1: fbe9f39cf299924957102b327d2bc9c543a4269d
   - path: src/omnimarket/handlers/claim_index.py
     family: O
-    content_sha1: 0566a62242307c9c4437c794996a639ebf3cb72f
-  - path: src/omnimarket/handlers/claim_index.py
-    family: O
     content_sha1: 15adaa570f51f59a96648dfff944748f9058ad95
-  - path: src/omnimarket/handlers/claim_index.py
-    family: O
-    content_sha1: 70040e28db2c195bc641a07a0eb8cb6be302265b
-  - path: src/omnimarket/handlers/claim_index.py
-    family: O
-    content_sha1: a3a17961897478513c113c8166f00270873a5187
   - path: src/omnimarket/handlers/cleanup_unit_liveness.py
     family: O
     content_sha1: 2a8204c737246ce1ae2c81d8b37341f4afd3016a
@@ -9711,9 +9696,6 @@ entries:
   - path: src/omnimarket/nodes/node_lab_alarm/adapters/bus_adapters.py
     family: O
     content_sha1: cb65d4cbfebc79d4375149f5be4ff4d84915caa5
-  - path: src/omnimarket/nodes/node_lab_alarm/adapters/bus_adapters.py
-    family: O
-    content_sha1: cb65d4cbfebc79d4375149f5be4ff4d84915caa5
   - path: src/omnimarket/nodes/node_lab_alarm/adapters/capture_queue_depth.py
     family: F
     content_sha1: e8f3b10e98e021a7a332c6addee2f7b33131578d
@@ -11718,9 +11700,6 @@ entries:
   - path: src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py
     family: F
     content_sha1: 0048e2ecb7dd7faa1106d455be5eb3400e36f526
-  - path: src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py
-    family: F
-    content_sha1: 2ef3f2c13d736b6def465814c45f2a965a469fc7
   - path: src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py
     family: O
     content_sha1: a61f6d136a4827a6fb14612ba184a741c78f0faa
@@ -15156,9 +15135,6 @@ entries:
   - path: src/omnimarket/nodes/node_work_ledger_no_file_readings_effect/models/model_no_file_readings.py
     family: O
     content_sha1: b1bf3d82b48c8c63ae568efd4886f3eb53086343
-  - path: src/omnimarket/nodes/node_work_ledger_parity_receipt_effect/handlers/handler_parity_receipt.py
-    family: F
-    content_sha1: f8e96d2c98f9ac596aefc4ef05063da9db535900
   - path: src/omnimarket/nodes/node_work_ledger_query_effect/handlers/handler_work_ledger_query.py
     family: O
     content_sha1: 6b389c1f895d245bf3abb95d0db5452ac4864e2c

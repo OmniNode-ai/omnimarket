@@ -227,6 +227,9 @@ def test_empty_allowed_tier_does_not_excuse_an_unresolved_answer_with_an_error()
                 status=EnumContextSourceStatus.UNRESOLVED,
                 error_code=EnumContextSourceErrorCode.INVALID_REQUEST,
                 error_message="no lane",
+                has_more=False,
+                entry_counts={},
+                leg_timings_ms={},
             )
 
     bound = sources(open_work=Erroring(EnumContextFactor.OPEN_WORK))
@@ -497,6 +500,9 @@ class ManySource(FixtureSource):
                 )
                 for text, as_of, ref in self.rows
             ),
+            has_more=False,
+            entry_counts={},
+            leg_timings_ms={},
         )
 
 

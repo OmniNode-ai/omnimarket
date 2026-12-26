@@ -25,8 +25,10 @@ A ``-`` beside the task asks for the text that is piped in (AC208).
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Final
 
 import click
@@ -295,7 +297,23 @@ def main(argv: Sequence[str] | None = None) -> None:
     except EnvironmentFlagError as exc:
         click.echo(str(exc), err=True)
         sys.exit(2)
-    a_task = _runs_a_task(args)
+    if not _runs_a_task(args):
+        _run(args, a_task=False)
+        return
+    from omnimarket.handlers.tool_environment_swap import hold_while_it_runs
+
+    with hold_while_it_runs(Path(sys.prefix)) as same:
+        if (
+            not same and argv is None
+        ):  # an update came first: once more, with the new onex
+            from omnimarket.handlers.onex_launcher import onex_argv
+
+            onex = onex_argv()
+            os.execv(onex[0], [*onex, *sys.argv[1:]])
+        _run(args, a_task=True)
+
+
+def _run(args: list[str], *, a_task: bool) -> None:
     if a_task:
         from omnimarket.handlers import task_context
 

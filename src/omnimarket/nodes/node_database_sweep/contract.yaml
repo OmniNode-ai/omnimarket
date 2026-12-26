@@ -57,6 +57,10 @@ inputs:
     description: "If true, report findings without creating Linear tickets"
     required: false
     default: false
+  claim_delivery_id:
+    type: str
+    required: false
+    description: "Delivery id (UUID); when set the run answers only the number of claim rows for it and scans nothing else"
 
 outputs:
   table_results:
@@ -68,6 +72,19 @@ outputs:
   summary:
     type: object
     description: "Aggregated counts by table status and migration state"
+  claim_row_count:
+    type: int
+    description: "Number of claim rows for claim_delivery_id, when set"
+  claim_read_error:
+    type: str
+    description: "Error reading the claim row count, when claim_delivery_id is set and the read fails"
+
+# Declared read-only claim count; the schema comes from the owning node's db_io declaration.
+claim_count_read:
+  table_owner: node_delegate_skill_orchestrator
+  table: delegate_skill_command_claims
+  key_column: delivery_id
+  database_url_secret_ref: env:OMNINODE_INTERNAL_DB_URL
 
 terminal_event: onex.evt.omnimarket.database-sweep-completed.v1
 

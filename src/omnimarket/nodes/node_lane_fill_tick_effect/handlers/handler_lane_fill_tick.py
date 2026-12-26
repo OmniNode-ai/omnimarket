@@ -51,10 +51,16 @@ SETTINGS_ABSENT_TEXT = "holds none"
 RUNNER_ABSENT_PREFIX = "runner:"
 
 
+def _not_a_worker(name: str, prefixes: tuple[str, ...]) -> bool:
+    """Whether a running lane is no worker: a live run no claim names is known by its run id (``rlane-<lane>-<hex>``)."""
+    return name.removeprefix("rlane-").startswith(prefixes)
+
+
 def _ended_since(
     previous: ModelPreviousPass | None,
     lanes: ModelLaneRows,
     settled: Sequence[str],
+    not_workers: tuple[str, ...],
 ) -> int:
     """The remote lanes that ended since the previous pass: a TERMINAL it did not read, or one this pass writes.
 
@@ -70,7 +76,8 @@ def _ended_since(
         and end >= claim.at
         and end > previous.read_at
     }
-    return len((closed | set(settled)) - set(previous.settled))
+    gone = (closed | set(settled)) - set(previous.settled)
+    return len([lane for lane in gone if not _not_a_worker(lane, not_workers)])
 
 
 def _left(lane: str, reason: str) -> str:
@@ -105,6 +112,7 @@ class HandlerLaneFillTick:
         runner_fit: Callable[[], int | None] = lambda: None,
         stored_min_lanes: int | None = None,
         stored_max_lanes: int | None = None,
+        not_workers: tuple[str, ...] = (),
     ) -> None:
         self._read_settings = read_settings
         self._read_lanes = read_lanes
@@ -127,6 +135,7 @@ class HandlerLaneFillTick:
         self._runner_fit = runner_fit
         self._stored_min_lanes = stored_min_lanes
         self._stored_max_lanes = stored_max_lanes
+        self._not_workers = not_workers
 
     def _placeable(self) -> tuple[int, float]:
         """The lines this pass can still start, in whole waves, and the seconds left until its last start time."""
@@ -196,8 +205,10 @@ class HandlerLaneFillTick:
             return refused(
                 EnumLaneFillRefusal.LANES_UNREADABLE, str(exc), ceiling=ceiling
             )
-        running = len(settled.running)
+        others = sum(_not_a_worker(name, self._not_workers) for name in settled.running)
+        running = len(settled.running) - others
         reading: dict[str, Any] = {
+            "not_workers": others,
             "live": settled.live,
             "unread_hosts": settled.unread,
             "settled_lanes": tuple(f"{e.lane}:{e.outcome}" for e in settled.endings),
@@ -205,11 +216,11 @@ class HandlerLaneFillTick:
         self._stage(f"lanes-read running={running}")
         floor_bound = min(min_lanes, ceiling)
         endings = tuple(e.lane for e in settled.endings)
-        ended = _ended_since(self._read_previous(), lanes, endings)
+        ended = _ended_since(self._read_previous(), lanes, endings, self._not_workers)
         # Lanes end faster than passes come, so filling to the floor alone leaves the average under it (OMN-28003 AC11).
-        room = 0
-        if running < floor_bound:
-            room = min(ceiling - running, floor_bound - running + ended)
+        # A count at the floor with lanes ending is under it before the next pass, so it replaces them too (OMN-19998).
+        free = max(0, ceiling - running - others)
+        room = max(0, min(free, floor_bound - running + ended))
 
         try:
             placer = self._make_placer(settings)
@@ -247,7 +258,7 @@ class HandlerLaneFillTick:
                 f"with {room} under the floor"
             )
         room = min(room, capacity)
-        width = max(0, ceiling - running)
+        width = max(0, ceiling - running - others)
         # Each placement leaves a runner in this pod, so the pass starts no more than its memory holds (AC12).
         fit = self._runner_fit()
         if fit is not None:

@@ -47,3 +47,15 @@ dod_evidence:
       - check_type: "command"
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-18873 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_caller_in_flight_setting.py -q --no-cov -p no:randomly'
         cwd: "."
+  - id: "dod-omn18873-reader-without-a-declared-store-kind"
+    description: >-
+      A process that declares no store kind reads the number from the store `onex settings get` reads, found in the same
+      overlay roots, and gets 1 with a warning when that store cannot be read. These tests fail at the merge base, where the
+      reader answered no limit.
+    source: "manual"
+    execution_scope: hosted_and_local
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_caller_in_flight_setting.py -q --no-cov -p no:randomly -k 'settings_get_reads or lane_host or settings_get_does'"
+        cwd: "."

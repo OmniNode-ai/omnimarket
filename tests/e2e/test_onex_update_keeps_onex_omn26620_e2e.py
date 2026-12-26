@@ -129,9 +129,16 @@ def _python(version: str) -> str:
         text=True,
         check=False,
     )
-    if told.returncode:
-        pytest.skip(f"no Python {version} on this computer")
-    return os.path.realpath(told.stdout.strip())
+    if not told.returncode:
+        return os.path.realpath(told.stdout.strip())
+    # GitHub's computers keep the other versions in a folder that is not on PATH.
+    kept = Path(os.environ.get("RUNNER_TOOL_CACHE") or os.devnull) / "Python"
+    for found in sorted(kept.glob(f"{version}.*/*/bin/python{version}")):
+        if not subprocess.run(
+            [found, "-V"], capture_output=True, check=False
+        ).returncode:
+            return os.path.realpath(found)
+    pytest.skip(f"no Python {version} on this computer")
 
 
 class Machine:
@@ -207,6 +214,11 @@ class Machine:
         )
 
     def leftovers(self) -> list[str]:
+        """What stays there. The old onex is deleted while the new one works already."""
+        _until(lambda: not self.beside(), 20)
+        return self.beside()
+
+    def beside(self) -> list[str]:
         """What lies beside uv's own folders and beside the tool."""
         beside = {path.name for path in self.data.iterdir()} - {"tools"}
         tools = {path.name for path in (self.data / "tools").iterdir()}
@@ -426,7 +438,7 @@ def test_ac228_an_update_that_cannot_work_there_says_so(
                 pytest.skip("root may write everywhere")
             machine.data.chmod(0o500)
             tools.chmod(0o500)
-            expected = f"onex could not write to {machine.data}"
+            expected = f"onex could not write to {tools}"
         try:
             update = machine.update()
             said, _ = update.communicate(timeout=60)
@@ -536,7 +548,7 @@ def test_ac228_what_a_killed_update_left_goes_although_nothing_is_newer(
         update = machine.update(*asked, *(["--check"] if only_look else []))
         said, _ = update.communicate(timeout=60)
         assert answer in said
-        assert bool(machine.leftovers()) is only_look, said
+        assert bool(machine.beside()) is only_look, said
     assert machine.onex() == f"onex {OLD}"
 
 

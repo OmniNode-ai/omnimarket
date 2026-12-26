@@ -5,12 +5,18 @@
 Order of refusal, each before any later work: method and path, header limits (431), content-length (400, 413), the
 in-flight reservation (503), the bearer token (401), then the bounded body read (408, 413), the JSON read (422, 400) and
 the handler. The reservation is released in a finally on every exit.
+
+The bounds follow the settings store while the door serves: a request starts one read of the record in the background when
+none is running, and bounds that changed apply from a later request on. A request keeps the bounds it began with, and waits
+for no read. A record that cannot be read or honoured leaves the bounds as they are. Everything else of the record (claims,
+topics, tenants, kafka) is read when the door starts.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 from collections.abc import Awaitable, Callable, MutableMapping
 from pathlib import Path
@@ -51,6 +57,7 @@ from omnimarket.nodes.node_gateway_batch_ingest_effect.overlay import (
     ModelClaimsOverlay,
     ModelIssuerClaimsOverlay,
     load_overlay,
+    record_reader,
 )
 from omnimarket.nodes.node_gateway_batch_ingest_effect.protocols.protocol_record_publisher import (
     ProtocolRecordPublisher,
@@ -68,13 +75,29 @@ _Message = MutableMapping[str, Any]
 _Receive = Callable[[], Awaitable[_Message]]
 _Send = Callable[[_Message], Awaitable[None]]
 
+_ReadRecord = Callable[[], Awaitable[ModelBatchIngestOverlay | None]]
+
 CONTRACT_PATH = Path(__file__).with_name("contract.yaml")
+
+logger = logging.getLogger(__name__)
 
 
 def mount_ceiling() -> tuple[str, int]:
     """The contract's mount path prefix and the body ceiling the runtime enforces on it."""
     mount = yaml.safe_load(CONTRACT_PATH.read_text(encoding="utf-8"))["http_mount"]
     return str(mount["path_prefix"]), int(mount["max_body_bytes"])
+
+
+def refuse_beyond_mount(overlay: ModelBatchIngestOverlay, ceiling: int) -> None:
+    """The mount enforces its own ceiling, so bounds that do not fit it are refused."""
+    if overlay.limits.max_body_bytes > ceiling:
+        raise ValueError(
+            "overlay max_body_bytes exceeds the contract's http_mount max_body_bytes"
+        )
+    if overlay.limits.chunk_headroom_bytes <= ceiling:
+        raise ValueError(
+            "chunk_headroom_bytes must exceed the mount's max_body_bytes so no server chunk can pass its reservation"
+        )
 
 
 class OverlayBindings:
@@ -92,7 +115,7 @@ class OverlayBindings:
 
 
 class BatchIngestApp:
-    """One ASGI application; its only mutable state is the in-flight counters."""
+    """One ASGI application; its mutable state is the in-flight counters and the bounds the settings store holds."""
 
     def __init__(
         self,
@@ -103,15 +126,12 @@ class BatchIngestApp:
         publisher: ProtocolRecordPublisher | None,
         path_prefix: str,
         mount_max_body_bytes: int,
+        read_record: _ReadRecord | None = None,
     ) -> None:
-        if overlay.limits.max_body_bytes > mount_max_body_bytes:
-            raise ValueError(
-                "overlay max_body_bytes exceeds the contract's http_mount max_body_bytes"
-            )
-        if overlay.limits.chunk_headroom_bytes <= mount_max_body_bytes:
-            raise ValueError(
-                "chunk_headroom_bytes must exceed the mount's max_body_bytes so no server chunk can pass its reservation"
-            )
+        refuse_beyond_mount(overlay, mount_max_body_bytes)
+        self._mount_max_body_bytes = mount_max_body_bytes
+        self._read_record = read_record
+        self._reading: asyncio.Task[None] | None = None
         self._overlay = overlay
         self._claims = claims
         self._bindings = bindings
@@ -122,13 +142,54 @@ class BatchIngestApp:
         )
         self._handler: HandlerGatewayBatchIngest | None = None
         if publisher is not None:
-            self._handler = HandlerGatewayBatchIngest(
-                overlay=overlay, bindings=bindings, publisher=publisher
-            )
+            self._handle_with(publisher)
 
     @property
     def gate(self) -> InflightGate:
         return self._gate
+
+    def _handle_with(self, publisher: ProtocolRecordPublisher) -> None:
+        """Serve the overlay the door holds now."""
+        self._handler = HandlerGatewayBatchIngest(
+            overlay=self._overlay, bindings=self._bindings, publisher=publisher
+        )
+
+    def _follow_limits(self) -> None:
+        """Start one background read of the record's bounds, when none is running."""
+        if self._read_record is not None and (
+            self._reading is None or self._reading.done()
+        ):
+            self._reading = asyncio.create_task(self._take_limits(self._read_record))
+
+    async def _take_limits(self, read_record: _ReadRecord) -> None:
+        try:
+            # A store that never answers must not hold the one read; the upload deadline is the longest the door waits for anything.
+            async with asyncio.timeout(self._overlay.limits.total_upload_deadline_s):
+                held = await read_record()
+            if held is None or held.limits == self._overlay.limits:
+                return
+            taken = ModelBatchIngestOverlay.model_validate(
+                {**self._overlay.model_dump(), "limits": held.limits.model_dump()}
+            )
+            refuse_beyond_mount(taken, self._mount_max_body_bytes)
+        except Exception as exc:
+            # The door serves on with the bounds it has. The class alone is logged: a record's values are not for a log.
+            logger.warning(
+                "batch ingest door: the stored bounds were not taken: %s",
+                type(exc).__name__,
+            )
+            return
+        before, self._overlay = self._overlay.limits, taken
+        self._gate.resize(
+            taken.limits.max_inflight_requests, taken.limits.max_inflight_bytes
+        )
+        if self._publisher is not None:
+            self._handle_with(self._publisher)
+        logger.info(
+            "batch ingest door: bounds taken from the settings store: max_body_bytes %d -> %d",
+            before.max_body_bytes,
+            taken.limits.max_body_bytes,
+        )
 
     async def __call__(self, scope: _Scope, receive: _Receive, send: _Send) -> None:
         if scope["type"] == "lifespan":
@@ -145,11 +206,7 @@ class BatchIngestApp:
                         self._publisher = KafkaConfirmingPublisher.from_overlay(
                             self._overlay, os.environ
                         )
-                    self._handler = HandlerGatewayBatchIngest(
-                        overlay=self._overlay,
-                        bindings=self._bindings,
-                        publisher=self._publisher,
-                    )
+                    self._handle_with(self._publisher)
                 except Exception as exc:
                     await send(
                         {
@@ -160,6 +217,8 @@ class BatchIngestApp:
                     return
                 await send({"type": "lifespan.startup.complete"})
             elif message["type"] == "lifespan.shutdown":
+                if self._reading is not None:
+                    self._reading.cancel()
                 close = getattr(self._publisher, "close", None)
                 if callable(close):
                     close()
@@ -189,14 +248,17 @@ class BatchIngestApp:
         if scope["method"] != "POST":
             await self.respond(send, 405, {"error": "method-not-allowed"})
             return
-        if self._handler is None:
+        # One request, one set of bounds: a change taken while it is served applies to the requests after it.
+        overlay, handler = self._overlay, self._handler
+        if handler is None:
             await self.respond(send, 503, {"error": "starting", "retryable": True})
             return
+        self._follow_limits()
         reserved = 0
         try:
-            headers = check_headers(list(scope["headers"]), self._overlay)
-            declared = declared_length(headers, self._overlay)
-            reserved = reservation_bytes(declared, self._overlay)
+            headers = check_headers(list(scope["headers"]), overlay)
+            declared = declared_length(headers, overlay)
+            reserved = reservation_bytes(declared, overlay)
             if not self._gate.try_reserve(reserved):
                 reserved = 0
                 await self.respond(
@@ -209,11 +271,9 @@ class BatchIngestApp:
             except ClaimsRefusedError as exc:
                 await self.respond(send, 401, {"error": exc.reason})
                 return
-            body = await self._read_body(receive, declared)
+            body = await self._read_body(receive, declared, overlay)
             try:
-                document = parse_json(
-                    body, max_depth=self._overlay.limits.max_json_depth
-                )
+                document = parse_json(body, max_depth=overlay.limits.max_json_depth)
             except JsonRefusedError as exc:
                 await self.respond(
                     send,
@@ -221,7 +281,7 @@ class BatchIngestApp:
                     {"error": exc.reason},
                 )
                 return
-            response = await self._handler.handle(
+            response = await handler.handle(
                 ModelBatchIngestRequest(claims=verified, document=document)
             )
             await self.respond(send, response.status_code, response.body)
@@ -233,9 +293,11 @@ class BatchIngestApp:
             if reserved:
                 self._gate.release(reserved)
 
-    async def _read_body(self, receive: _Receive, declared: int | None) -> bytes:
+    async def _read_body(
+        self, receive: _Receive, declared: int | None, overlay: ModelBatchIngestOverlay
+    ) -> bytes:
         """Read at most the bound plus one chunk, under an idle timeout and a total upload deadline."""
-        lim = self._overlay.limits
+        lim = overlay.limits
         bound = lim.max_body_bytes if declared is None else declared
         loop = asyncio.get_running_loop()
         deadline = loop.time() + lim.total_upload_deadline_s
@@ -324,6 +386,8 @@ def create_app(
         publisher=publisher,
         path_prefix=prefix,
         mount_max_body_bytes=ceiling,
+        # A door handed its overlay is not the store's; one that read the store follows it.
+        read_record=None if overlay is not None else record_reader(environ),
     )
 
 

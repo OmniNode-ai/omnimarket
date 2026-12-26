@@ -4,7 +4,7 @@
 
 One part holds names of one node kind and one module. Within them, names are packed in declared order while the part's
 expected answer stays within the limit; a name larger than the limit is a part of its own. A part carries the
-requirements of its own names and only the signatures of their direct neighbours.
+requirements of its own names, and the signature and requirement of each direct neighbour.
 """
 
 from __future__ import annotations
@@ -46,12 +46,12 @@ def _groups(
 
 def _neighbours(
     interface: ModelCodeInterface, part: list[ModelCodeName]
-) -> tuple[str, ...]:
-    """Signatures of the names a part calls or is called by, outside the part."""
+) -> tuple[ModelCodeName, ...]:
+    """The names a part calls or is called by, outside the part."""
     own = {item.name for item in part}
     called = {name for item in part for name in item.calls}
     return tuple(
-        item.signature
+        item
         for item in interface.names
         if item.name not in own and (item.name in called or own & set(item.calls))
     )
@@ -60,7 +60,7 @@ def _neighbours(
 def _source(
     interface: ModelCodeInterface,
     part: list[ModelCodeName],
-    neighbours: tuple[str, ...],
+    neighbours: tuple[ModelCodeName, ...],
 ) -> str:
     """The task text of one part."""
     text = f"{interface.summary}\n\n" if interface.summary else ""
@@ -69,13 +69,22 @@ def _source(
     )
     text += "".join(
         f"- {item.name}\n  signature: {item.signature}\n  requirement: {item.requirement}\n"
+        + (
+            f"  new module constants: {', '.join(item.new_constants)}\n"
+            if item.new_constants
+            else ""
+        )
         for item in part
     )
     if neighbours:
         text += (
-            "\nSignatures of their direct neighbours, written by another part or "
-            "already there. Call them by these names; do not write or stub them:\n"
-            + "".join(f"- {signature}\n" for signature in neighbours)
+            "\nTheir direct neighbours, written by another part or already there, "
+            "each with the requirement it meets. Call them by these names and rely "
+            "on that behaviour; do not write or stub them:\n"
+            + "".join(
+                f"- {item.signature}\n  requirement: {item.requirement}\n"
+                for item in neighbours
+            )
         )
     return text
 
@@ -106,10 +115,12 @@ def split_code(request: ModelDelegationSplitRequest) -> ModelDelegationSplitResu
                 task_class=request.task_class,
                 size_band=band,
                 source=_source(interface, part, neighbours),
-                owned_names=tuple(item.name for item in part),
+                owned_names=tuple(
+                    name for item in part for name in (item.name, *item.new_constants)
+                ),
                 node_kind=part[0].node_kind,
                 path=part[0].path,
-                neighbour_contracts=neighbours,
+                neighbour_contracts=tuple(item.signature for item in neighbours),
             )
         )
     return ModelDelegationSplitSuccess(task_id=request.task_id, units=tuple(units))

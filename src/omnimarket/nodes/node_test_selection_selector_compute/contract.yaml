@@ -62,6 +62,11 @@ description: >-
   artifacts) and makes no call of its own to GitHub. A pull request whose record is absent, expired, unparseable or bound
   to another head, run or attempt, has no selected seconds, or whose selected seconds exceed the full-suite seconds is a
   row with its reason and is in no total; nothing is estimated for it.
+  report_stage_savings given pr_numbers reports that sample instead, reading each head commit with pr_text.
+  HandlerTimeSavedReport (operation report_time_saved) is pure: it groups those rows into narrowed against full pull
+  request runs over the window that ends at the request's window_end, with the narrowed share and, per kind, the
+  sample size, run ids, test seconds (the selector's estimate) and CI minutes. The report model refuses a figure that
+  differs from the runs it lists; config/test_selection_time_saved_report.json is the committed report.
   Rollback is an owner change that lowers selection_stage, or the owner setting the ENABLE_SMART_TESTS repository
   variable false; no job writes the variable. A narrowing rule changes what a pull request runs only at or above its
   stage, so data files and entry points narrow only once their stage is entered.
@@ -136,6 +141,12 @@ handler_routing:
       handler:
         name: HandlerStageSavingsReport
         module: omnimarket.nodes.node_test_selection_selector_compute.handlers.handler_stage_savings_report
+    - operation: report_time_saved
+      input_model: omnimarket.nodes.node_test_selection_selector_compute.models.model_time_saved_report.ModelTimeSavedReportRequest
+      output_model: omnimarket.nodes.node_test_selection_selector_compute.models.model_time_saved_report.ModelTimeSavedReport
+      handler:
+        name: HandlerTimeSavedReport
+        module: omnimarket.nodes.node_test_selection_selector_compute.handlers.handler_time_saved_report
     - operation: calculate_policy_bound
       input_model: omnimarket.nodes.node_test_selection_selector_compute.models.model_policy_bound.ModelPolicyBoundRequest
       output_model: omnimarket.nodes.node_test_selection_selector_compute.models.model_policy_bound.ModelPolicyBoundResult
@@ -150,6 +161,9 @@ descriptor:
 terminal_event: onex.evt.omnimarket.test-selection-selected.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.test-selection-select-requested.v1
+  callers:
+    # The Detect Changes job of ci.yml runs this file on every pull request; it calls the handler in process.
+    - path: "scripts/ci/detect_test_paths.py"
   # ModelSelectorFailed carries terminal_failure_cause, so the runtime's failure-terminal guard
   # publishes it on the failure topic.
   terminal_events:

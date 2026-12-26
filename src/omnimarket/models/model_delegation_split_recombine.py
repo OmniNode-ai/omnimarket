@@ -176,7 +176,11 @@ class ModelCodeJoinRefusal(BaseModel):
     unit_id: str = Field(min_length=1)
     name: str
     reason: Literal[
-        "missing_name", "foreign_name", "conflicting_name", "unparsable_answer"
+        "missing_name",
+        "foreign_name",
+        "conflicting_name",
+        "unparsable_answer",
+        "undefined_name",
     ]
     owner_unit_id: str = ""
 

@@ -18,7 +18,7 @@ summary: >-
   The twelfth criterion keeps the ticket backfill from ending placement: it runs as its own limited process, each stage is
   written as it happens, and a pass starts no more runners than the pod's memory holds. The run on the lab cluster needs
   the image built after the merge and is not delivered here.
-delivers: ["AC12"]
+delivers: ["AC5", "AC11"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -202,4 +202,29 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_pass_memory_omn28003.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28003-ac10-held-draft-repair-line"
+    description: >-
+      The repair line source and the plan step's treatment of its lines: a line is stored for each open red or
+      conflicting pull request with no worker, and a repair line whose change is now a draft stays queued and is taken
+      once the change is ready. At the merge base the plan step has no draft reader and the second file fails.
+    source: "manual"
+    binds_ac: ["AC10"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_open_change_lines_omn28003.py tests/nodes/node_lab_fill_temporal_effect/test_held_draft_repair_line.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28003-ac11-top-up-at-the-floor"
+    description: >-
+      The lanes ended since the previous pass are replaced when the count reads at the floor, never past the ceiling, and
+      the room they open is no shortfall: the floor step under the floor still derives lines and raises its one alarm, and
+      at the floor stores nothing and counts no pass. The floor step is unchanged by this pull request. Red at the merge
+      base, where the room at the floor is zero.
+    source: "manual"
+    binds_ac: ["AC5", "AC11"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_floor_topup_omn28003.py tests/nodes/node_lane_fill_tick_effect/test_floor_backfill.py -q --no-cov -p no:randomly"
         cwd: "."

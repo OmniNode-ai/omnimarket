@@ -233,131 +233,6 @@ class StackLogScreen(ModalScreen[None]):
         self.app.push_screen(KeysScreen(page="docker"))
 
 
-class _AnswerKey(Static):
-    """One clickable answer in a terminal-style prompt line, drawn as plain text
-    (square brackets stay as they are written)."""
-
-    def __init__(
-        self,
-        label: str,
-        *,
-        answer: bool,
-        id: str,
-        classes: str = "",
-    ) -> None:
-        super().__init__(label, markup=False, id=id, classes=classes)
-        self.answer = answer
-
-    def on_click(self) -> None:
-        screen = self.screen
-        if isinstance(screen, ModalScreen):
-            screen.dismiss(self.answer)
-
-
-class UpdateScreen(ModalScreen[bool]):
-    """/update's question as one terminal line (OMN-25070 AC33, the approved
-    mock-up): "Update to onex X? [Y/n]". Enter or y updates, as [Y/n] does;
-    n or Esc changes nothing."""
-
-    CSS = """
-    UpdateScreen { align: left bottom; background: $background 0%; }
-    UpdateScreen #update-row { width: 100%; height: 3; padding: 1 2; background: $panel; layout: horizontal; }
-    UpdateScreen #update-row Static { width: auto; height: 1; }
-    UpdateScreen #update-row .default { text-style: bold; color: $primary; }
-    """
-    BINDINGS = [
-        Binding("escape", "not_now", show=False),
-        Binding("n", "not_now", show=False),
-        Binding("y", "update", show=False),
-        Binding("enter", "update", show=False),
-        Binding("question_mark", "keys", show=False),
-    ]
-
-    def action_keys(self) -> None:
-        # ? works in every window, dialogs too (A23 f4, item 1).
-        self.app.push_screen(KeysScreen(page="main"))
-
-    def __init__(self, version: str) -> None:
-        super().__init__()
-        self._version = version
-
-    def compose(self) -> ComposeResult:
-        with Horizontal(id="update-row"):
-            yield Static(_say("update_question", version=self._version), markup=False)
-            yield _AnswerKey(
-                _say("update_key_yes"), answer=True, id="update-yes", classes="default"
-            )
-            yield _AnswerKey(_say("update_key_no"), answer=False, id="update-no")
-            yield Static(_say("update_key_close"), markup=False)
-
-    def action_not_now(self) -> None:
-        self.dismiss(False)
-
-    def action_update(self) -> None:
-        self.dismiss(True)
-
-
-class RestartScreen(ModalScreen[bool]):
-    """After /update, as one line (OMN-25070 AC33, the approved mock-up):
-    "Restart onex to use it.  [R] Restart now  [L] Later". Enter or r starts
-    the updated onex in this terminal; l or Esc keeps this one open."""
-
-    CSS = """
-    RestartScreen { align: left bottom; background: $background 0%; }
-    RestartScreen #restart-row { width: 100%; height: 3; padding: 1 2; background: $panel; layout: horizontal; }
-    RestartScreen #restart-row Static { width: auto; height: 1; }
-    RestartScreen #restart-row .default { text-style: bold; }
-    RestartScreen #restart-row .other { color: $text-muted; }
-    RestartScreen #restart-now, RestartScreen #restart-later { margin-left: 2; }
-    """
-    BINDINGS = [
-        Binding("escape", "later", show=False),
-        Binding("l", "later", show=False),
-        Binding("r", "restart", show=False),
-        Binding("enter", "restart", show=False),
-        Binding("question_mark", "keys", show=False),
-    ]
-
-    def action_keys(self) -> None:
-        # ? works in every window, dialogs too (A23 f4, item 1).
-        self.app.push_screen(KeysScreen(page="main"))
-
-    def compose(self) -> ComposeResult:
-        with Horizontal(id="restart-row"):
-            yield Static(_say("update_restart"), markup=False)
-            yield _AnswerKey(
-                _say("update_restart_now"),
-                answer=True,
-                id="restart-now",
-                classes="default",
-            )
-            yield _AnswerKey(
-                _say("update_restart_later"),
-                answer=False,
-                id="restart-later",
-                classes="other",
-            )
-
-    def action_later(self) -> None:
-        self.dismiss(False)
-
-    def action_restart(self) -> None:
-        self.dismiss(True)
-
-
-def update_bar_renderable(percent: int, doing: str = "", width: int = 30) -> Text:
-    """The installer's bar in the TUI's colours: done in primary, the rest muted. Below
-    it stands what the update does right now."""
-    cell = _say("update_bar_cell")
-    filled = max(0, min(100, percent)) * width // 100
-    bar = Text(cell * filled, style=_style("primary"))
-    bar.append(cell * (width - filled), style=_style("muted"))
-    bar.append(_say("update_bar_label", percent=percent), style=_style("primary"))
-    if doing:
-        bar.append("\n" + _say("job_stoppable", job=doing), style=_style("muted"))
-    return bar
-
-
 class QuitWhileBusyScreen(ModalScreen[bool]):
     """Ctrl+C while a page's work runs (OMN-26620 AC39): stop it and quit, or
     keep working. Keep working holds the keyboard, so Enter on a slip quits
@@ -379,9 +254,13 @@ class QuitWhileBusyScreen(ModalScreen[bool]):
         # ? works in every window, dialogs too (A23 f4, item 1).
         self.app.push_screen(KeysScreen(page="main"))
 
+    def __init__(self, question: str = "quit_busy_question") -> None:
+        super().__init__()
+        self._question = question
+
     def compose(self) -> ComposeResult:
         with Vertical(id="quit-box"):
-            yield Static(_say("quit_busy_question"), id="quit-question")
+            yield Static(_say(self._question), id="quit-question")
             with Horizontal(id="quit-buttons"):
                 yield Button(_say("quit_busy_keep"), id="quit-keep")
                 yield Button(_say("quit_busy_yes"), id="quit-yes")

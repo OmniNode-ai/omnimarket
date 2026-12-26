@@ -218,9 +218,11 @@ _RULE: dict[str, tuple[dict[str, Any], int]] = {
         {"model_name": _UNLISTED, "delegated_to": _UNLISTED, "cost_usd": -0.01},
         1,
     ),
+    # OMN-27474 F30 (operator ruling 2026-12-25): a stored zero on a model the manifest prices above zero is
+    # unpriced off a free or local route; OMN-25862 had counted it priced.
     "listed_priced_zero": (
         {"model_name": _PRICED, "delegated_to": _PRICED, "cost_usd": 0.0},
-        0,
+        1,
     ),
     "listed_priced_positive": (
         {"model_name": _PRICED, "delegated_to": _PRICED, "cost_usd": 0.02},
@@ -309,6 +311,11 @@ _MUTANTS: dict[str, tuple[str, str]] = {
         rf"\({_ALIAS}\.cost_usd > 0 AND COALESCE\(pm_exact\.free, pm_lower\.free\) = 1\)",
         "0",
     ),
+    # OMN-27474 F30: drop the clause that makes a stored zero on a priced model unpriced.
+    "priced_zero_is_priced": (
+        rf"\({_ALIAS}\.cost_usd = 0 AND COALESCE\(pm_exact\.free, pm_lower\.free\) = 0\)",
+        "0",
+    ),
     "no_lower_case_key": (r"pm_lower\.model_key = lower\(", "pm_lower.model_key = ("),
     "no_delegated_to_fallback": (
         rf"COALESCE\(NULLIF\(({_ALIAS})\.model_name, ''\), NULLIF\({_ALIAS}\.delegated_to, ''\), ''\)",
@@ -331,7 +338,7 @@ _KILLS: dict[str, str] = {
     "unlisted_zero": "unlisted_is_priced",
     "unlisted_positive": "unlisted_is_priced",
     "unlisted_negative": "unlisted_is_priced",
-    "listed_priced_zero": "listed_is_unpriced",
+    "listed_priced_zero": "priced_zero_is_priced",
     "listed_priced_positive": "listed_is_unpriced",
     "listed_free_zero": "listed_is_unpriced",
     "listed_free_positive": "free_positive_is_priced",
@@ -492,6 +499,34 @@ _READERS: dict[str, Callable[[Path], dict[str, Any]]] = {
 }
 
 
+# OMN-27474 F30 (operator ruling 2026-12-25): the one served field besides the count that the ruling moves, as
+# (session, field, now, before). The run is unpriced now, so the view serves its cost as null, not the stored 0.
+_RULED: dict[tuple[str, str], tuple[str, str, Any, Any]] = {
+    ("listed_priced_zero", _SAVINGS_VIEW): ("case", "local_cost_usd", None, 0.0),
+}
+
+
+def _session_field(row: dict[str, Any], session_id: str, field: str) -> Any:
+    [session] = [s for s in row["sessions"] if s["session_id"] == session_id]
+    return session[field]
+
+
+def _without_session_field(
+    row: dict[str, Any], session_id: str, field: str
+) -> dict[str, Any]:
+    return {
+        **row,
+        "sessions": [
+            {
+                key: value
+                for key, value in session.items()
+                if not (session["session_id"] == session_id and key == field)
+            }
+            for session in row["sessions"]
+        ],
+    }
+
+
 @pytest.mark.parametrize("view", [_SAVINGS_VIEW, _ROUTING_VIEW])
 @pytest.mark.parametrize("case", sorted({*_POPULATION, *_RULE}))
 def test_only_the_unpriced_count_differs_from_the_previous_revision(
@@ -516,4 +551,12 @@ def test_only_the_unpriced_count_differs_from_the_previous_revision(
         )
         assert hits == 1
     _replace_view(path, view, previous_sql)
-    assert _without(read(path), _COUNT_FIELD[view]) == current
+    previous = _without(read(path), _COUNT_FIELD[view])
+    ruled = _RULED.get((case, view))
+    if ruled is not None:
+        session_id, field, now, before = ruled
+        assert _session_field(current, session_id, field) == now
+        assert _session_field(previous, session_id, field) == before
+        current = _without_session_field(current, session_id, field)
+        previous = _without_session_field(previous, session_id, field)
+    assert previous == current

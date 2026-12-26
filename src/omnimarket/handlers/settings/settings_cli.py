@@ -84,6 +84,7 @@ SEED_ACTOR = "onex-settings-seed"
 _REFUSAL_REASONS = {
     "SettingReplyTimeoutError": EXIT_NO_ANSWER,
     "SettingBaseRevisionStaleError": EXIT_REVISION_MOVED,
+    "SettingBaseDigestMismatchError": EXIT_REVISION_MOVED,
 }
 
 
@@ -304,6 +305,7 @@ def _run_setter(
     key: str,
     actor: str,
     expect_revision: int | None,
+    expect_digest: str | None,
     change: list[str],
 ) -> None:
     """Run the setter node's command line for one change; a failure exits with its exit code."""
@@ -326,6 +328,11 @@ def _run_setter(
                         if expect_revision is None
                         else ["--expect-revision", str(expect_revision)]
                     ),
+                    *(
+                        []
+                        if expect_digest is None
+                        else ["--expect-digest", expect_digest]
+                    ),
                 ]
             )
     except Exception as exc:
@@ -341,6 +348,14 @@ def _run_setter(
             click.echo(typed, err=True)
         sys.exit(code)
     sys.stderr.write(setter_stderr.getvalue())
+
+
+expect_digest_option = click.option(
+    "--expect-digest",
+    default=None,
+    help="the digest of the record the value was read from, or its first 8 or more characters; refused when the store "
+    "holds another document",
+)
 
 
 @settings_group.command("set")
@@ -359,8 +374,14 @@ def _run_setter(
     default=None,
     help="the revision the value was read from (`settings get --with-revision`); refused when the store holds another",
 )
+@expect_digest_option
 def set_command(
-    overlay: str, key: str, value_json: str, actor: str, expect_revision: int | None
+    overlay: str,
+    key: str,
+    value_json: str,
+    actor: str,
+    expect_revision: int | None,
+    expect_digest: str | None,
 ) -> None:
     """Set one declared setting in the store, with an audit row; no overlay file is written."""
     _resolve(overlay, key)
@@ -378,6 +399,7 @@ def set_command(
         key,
         actor,
         expect_revision,
+        expect_digest,
         ["--value-json", value_json],
     )
     # The store is the settings home (OMN-27741): the overlay file under the roots is a tracked file in a canonical clone and a
@@ -400,13 +422,24 @@ def set_command(
     default=None,
     help="the revision the value was read from (`settings get --with-revision`); refused when the store holds another",
 )
+@expect_digest_option
 def remove_command(
-    overlay: str, key: str, actor: str, expect_revision: int | None
+    overlay: str,
+    key: str,
+    actor: str,
+    expect_revision: int | None,
+    expect_digest: str | None,
 ) -> None:
     """Delete one declared setting's stored value, with an audit row; no overlay file is written."""
     _resolve(overlay, key)
     _run_setter(
-        "onex settings remove", overlay, key, actor, expect_revision, ["--remove"]
+        "onex settings remove",
+        overlay,
+        key,
+        actor,
+        expect_revision,
+        expect_digest,
+        ["--remove"],
     )
     click.echo(f"removed {overlay} {key} from the store; no overlay file was rewritten")
 

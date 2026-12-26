@@ -1,0 +1,530 @@
+{
+ "read_at": "2026-12-25T22:44:00Z",
+ "changes": [
+  {
+   "number": 6519,
+   "ticket": "OMN-17427",
+   "created_at": "2026-11-20T16:47:33Z",
+   "by_operator": true,
+   "kept_by_hand": false
+  },
+  {
+   "number": 7882,
+   "ticket": "OMN-25942",
+   "created_at": "2026-12-15T11:14:58Z",
+   "by_operator": true,
+   "kept_by_hand": false
+  },
+  {
+   "number": 7917,
+   "ticket": "OMN-23393",
+   "created_at": "2026-12-15T19:28:02Z",
+   "by_operator": true,
+   "kept_by_hand": false
+  },
+  {
+   "number": 7933,
+   "ticket": "OMN-20739",
+   "created_at": "2026-12-15T23:16:20Z",
+   "by_operator": true,
+   "kept_by_hand": false
+  },
+  {
+   "number": 7976,
+   "ticket": "OMN-27659",
+   "created_at": "2026-12-16T04:08:17Z",
+   "by_operator": true,
+   "kept_by_hand": false
+  },
+  {
+   "number": 7984,
+   "ticket": "OMN-20686",
+   "created_at": "2026-12-16T05:00:25Z",
+   "by_operator": true,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8012,
+   "ticket": "OMN-27594",
+   "created_at": "2026-12-16T10:37:10Z",
+   "by_operator": true,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8022,
+   "ticket": "OMN-19998",
+   "created_at": "2026-12-16T13:20:02Z",
+   "by_operator": true,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8056,
+   "ticket": "OMN-27664",
+   "created_at": "2026-12-17T01:51:29Z",
+   "by_operator": true,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8060,
+   "ticket": "OMN-27637",
+   "created_at": "2026-12-17T02:52:49Z",
+   "by_operator": true,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8146,
+   "ticket": "OMN-27822",
+   "created_at": "2026-12-18T02:08:19Z",
+   "by_operator": true,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8202,
+   "ticket": "OMN-17427",
+   "created_at": "2026-12-18T13:15:56Z",
+   "by_operator": true,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8220,
+   "ticket": "OMN-27725",
+   "created_at": "2026-12-18T21:30:17Z",
+   "by_operator": true,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8259,
+   "ticket": "OMN-26733",
+   "created_at": "2026-12-19T06:18:24Z",
+   "by_operator": true,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8295,
+   "ticket": "OMN-27722",
+   "created_at": "2026-12-19T15:35:51Z",
+   "by_operator": true,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8381,
+   "ticket": "OMN-17427",
+   "created_at": "2026-12-21T04:05:11Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8440,
+   "ticket": "OMN-20912",
+   "created_at": "2026-12-22T01:20:02Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8518,
+   "ticket": "OMN-23347",
+   "created_at": "2026-12-22T18:48:32Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8557,
+   "ticket": "OMN-27769",
+   "created_at": "2026-12-22T21:49:29Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8591,
+   "ticket": "OMN-21414",
+   "created_at": "2026-12-23T01:47:08Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8608,
+   "ticket": "OMN-21931",
+   "created_at": "2026-12-23T03:36:33Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8612,
+   "ticket": "OMN-27909",
+   "created_at": "2026-12-23T04:14:38Z",
+   "by_operator": false,
+   "kept_by_hand": true
+  },
+  {
+   "number": 8629,
+   "ticket": "OMN-19475",
+   "created_at": "2026-12-23T06:11:46Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8631,
+   "ticket": "OMN-27667",
+   "created_at": "2026-12-23T06:30:12Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8647,
+   "ticket": "OMN-19834",
+   "created_at": "2026-12-23T07:37:50Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8717,
+   "ticket": "OMN-28115",
+   "created_at": "2026-12-23T14:04:14Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8856,
+   "ticket": "OMN-23169",
+   "created_at": "2026-12-24T13:06:05Z",
+   "by_operator": false,
+   "kept_by_hand": true
+  },
+  {
+   "number": 8898,
+   "ticket": "OMN-28279",
+   "created_at": "2026-12-24T20:23:17Z",
+   "by_operator": false,
+   "kept_by_hand": true
+  },
+  {
+   "number": 8956,
+   "ticket": "OMN-27841",
+   "created_at": "2026-12-25T02:26:46Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 8979,
+   "ticket": "OMN-18925",
+   "created_at": "2026-12-25T03:55:29Z",
+   "by_operator": false,
+   "kept_by_hand": true
+  },
+  {
+   "number": 8983,
+   "ticket": "OMN-28293",
+   "created_at": "2026-12-25T04:20:17Z",
+   "by_operator": false,
+   "kept_by_hand": true
+  },
+  {
+   "number": 8998,
+   "ticket": "OMN-28291",
+   "created_at": "2026-12-25T06:38:26Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 9014,
+   "ticket": "OMN-28310",
+   "created_at": "2026-12-25T11:44:15Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 9023,
+   "ticket": "OMN-21146",
+   "created_at": "2026-12-25T14:22:18Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 9028,
+   "ticket": "OMN-28167",
+   "created_at": "2026-12-25T15:29:22Z",
+   "by_operator": false,
+   "kept_by_hand": true
+  },
+  {
+   "number": 9038,
+   "ticket": "OMN-19513",
+   "created_at": "2026-12-25T16:26:33Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 9040,
+   "ticket": "OMN-28167",
+   "created_at": "2026-12-25T16:34:12Z",
+   "by_operator": false,
+   "kept_by_hand": true
+  },
+  {
+   "number": 9053,
+   "ticket": "OMN-23369",
+   "created_at": "2026-12-25T18:36:51Z",
+   "by_operator": false,
+   "kept_by_hand": true
+  },
+  {
+   "number": 9055,
+   "ticket": "OMN-27723",
+   "created_at": "2026-12-25T18:49:34Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 9056,
+   "ticket": "OMN-18873",
+   "created_at": "2026-12-25T18:50:10Z",
+   "by_operator": false,
+   "kept_by_hand": true
+  },
+  {
+   "number": 9061,
+   "ticket": "OMN-24239",
+   "created_at": "2026-12-25T20:06:58Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 9062,
+   "ticket": "OMN-26619",
+   "created_at": "2026-12-25T20:14:15Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 9064,
+   "ticket": "OMN-27013",
+   "created_at": "2026-12-25T20:53:20Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 9066,
+   "ticket": "OMN-28013",
+   "created_at": "2026-12-25T21:09:47Z",
+   "by_operator": false,
+   "kept_by_hand": true
+  },
+  {
+   "number": 9067,
+   "ticket": "OMN-21367",
+   "created_at": "2026-12-25T21:10:37Z",
+   "by_operator": false,
+   "kept_by_hand": true
+  },
+  {
+   "number": 9068,
+   "ticket": "OMN-27109",
+   "created_at": "2026-12-25T21:12:21Z",
+   "by_operator": false,
+   "kept_by_hand": true
+  },
+  {
+   "number": 9069,
+   "ticket": "OMN-26905",
+   "created_at": "2026-12-25T21:14:49Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 9070,
+   "ticket": "OMN-24400",
+   "created_at": "2026-12-25T21:14:52Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 9071,
+   "ticket": "OMN-28006",
+   "created_at": "2026-12-25T21:19:00Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 9072,
+   "ticket": "OMN-23087",
+   "created_at": "2026-12-25T21:20:10Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 9073,
+   "ticket": "OMN-28283",
+   "created_at": "2026-12-25T21:20:16Z",
+   "by_operator": false,
+   "kept_by_hand": true
+  },
+  {
+   "number": 9074,
+   "ticket": "OMN-26578",
+   "created_at": "2026-12-25T21:22:24Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 9075,
+   "ticket": "OMN-28399",
+   "created_at": "2026-12-25T21:25:01Z",
+   "by_operator": false,
+   "kept_by_hand": true
+  },
+  {
+   "number": 9076,
+   "ticket": "OMN-27963",
+   "created_at": "2026-12-25T21:26:28Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 9078,
+   "ticket": "OMN-28047",
+   "created_at": "2026-12-25T21:30:00Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 9079,
+   "ticket": "OMN-20495",
+   "created_at": "2026-12-25T21:46:01Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 9080,
+   "ticket": "OMN-28405",
+   "created_at": "2026-12-25T22:11:02Z",
+   "by_operator": false,
+   "kept_by_hand": true
+  },
+  {
+   "number": 9081,
+   "ticket": "OMN-23906",
+   "created_at": "2026-12-25T22:21:42Z",
+   "by_operator": false,
+   "kept_by_hand": false
+  },
+  {
+   "number": 9082,
+   "ticket": "OMN-27589",
+   "created_at": "2026-12-25T22:25:57Z",
+   "by_operator": false,
+   "kept_by_hand": true
+  },
+  {
+   "number": 9083,
+   "ticket": "OMN-27099",
+   "created_at": "2026-12-25T22:39:46Z",
+   "by_operator": false,
+   "kept_by_hand": true
+  }
+ ],
+ "parents": {
+  "OMN-13976": null,
+  "OMN-13982": "OMN-13976",
+  "OMN-14377": null,
+  "OMN-15402": "OMN-13982",
+  "OMN-16176": "OMN-14377",
+  "OMN-16304": null,
+  "OMN-17427": null,
+  "OMN-17530": null,
+  "OMN-18010": null,
+  "OMN-18232": null,
+  "OMN-18300": null,
+  "OMN-18342": "OMN-18232",
+  "OMN-18852": "OMN-18342",
+  "OMN-18873": "OMN-18852",
+  "OMN-18925": null,
+  "OMN-19096": null,
+  "OMN-19432": null,
+  "OMN-19470": "OMN-19096",
+  "OMN-19475": "OMN-16304",
+  "OMN-19513": "OMN-16176",
+  "OMN-19787": "OMN-19432",
+  "OMN-19822": null,
+  "OMN-19834": "OMN-19822",
+  "OMN-19854": "OMN-15402",
+  "OMN-19986": null,
+  "OMN-19998": "OMN-17427",
+  "OMN-20495": "OMN-19470",
+  "OMN-20667": null,
+  "OMN-20686": "OMN-20667",
+  "OMN-20739": "OMN-16176",
+  "OMN-20768": null,
+  "OMN-20912": "OMN-20768",
+  "OMN-21146": "OMN-19432",
+  "OMN-21269": "OMN-17427",
+  "OMN-21279": "OMN-20768",
+  "OMN-21367": "OMN-17427",
+  "OMN-21373": "OMN-17427",
+  "OMN-21414": "OMN-21373",
+  "OMN-21430": "OMN-21279",
+  "OMN-21733": "OMN-17427",
+  "OMN-21931": "OMN-21733",
+  "OMN-22347": "OMN-17427",
+  "OMN-22478": "OMN-17427",
+  "OMN-22874": "OMN-22478",
+  "OMN-23024": "OMN-22874",
+  "OMN-23043": "OMN-23024",
+  "OMN-23077": "OMN-22478",
+  "OMN-23087": "OMN-22478",
+  "OMN-23169": "OMN-18925",
+  "OMN-23304": "OMN-23043",
+  "OMN-23340": "OMN-23304",
+  "OMN-23347": "OMN-19986",
+  "OMN-23369": "OMN-23340",
+  "OMN-23393": "OMN-23077",
+  "OMN-23906": "OMN-19998",
+  "OMN-24028": "OMN-19998",
+  "OMN-24239": "OMN-19998",
+  "OMN-24400": "OMN-19998",
+  "OMN-24478": "OMN-19998",
+  "OMN-25856": "OMN-24478",
+  "OMN-25942": "OMN-25856",
+  "OMN-26044": "OMN-25856",
+  "OMN-26578": "OMN-16176",
+  "OMN-26619": "OMN-19432",
+  "OMN-26733": "OMN-18010",
+  "OMN-26905": "OMN-19787",
+  "OMN-27013": "OMN-19998",
+  "OMN-27099": "OMN-17427",
+  "OMN-27109": "OMN-21430",
+  "OMN-27237": "OMN-19998",
+  "OMN-27589": "OMN-17530",
+  "OMN-27594": "OMN-23393",
+  "OMN-27637": "OMN-19854",
+  "OMN-27659": "OMN-17427",
+  "OMN-27664": "OMN-17427",
+  "OMN-27667": "OMN-17427",
+  "OMN-27701": "OMN-27237",
+  "OMN-27720": "OMN-19998",
+  "OMN-27722": "OMN-22347",
+  "OMN-27723": "OMN-19998",
+  "OMN-27725": "OMN-17427",
+  "OMN-27769": "OMN-27637",
+  "OMN-27788": "OMN-17427",
+  "OMN-27822": "OMN-17427",
+  "OMN-27841": "OMN-27720",
+  "OMN-27884": "OMN-26044",
+  "OMN-27894": "OMN-17427",
+  "OMN-27909": "OMN-27884",
+  "OMN-27963": "OMN-24239",
+  "OMN-28003": "OMN-17427",
+  "OMN-28006": "OMN-28003",
+  "OMN-28013": "OMN-17427",
+  "OMN-28030": "OMN-28006",
+  "OMN-28047": "OMN-28030",
+  "OMN-28115": "OMN-27788",
+  "OMN-28167": "OMN-27701",
+  "OMN-28279": "OMN-18300",
+  "OMN-28283": "OMN-24028",
+  "OMN-28291": "OMN-17427",
+  "OMN-28293": "OMN-18925",
+  "OMN-28310": "OMN-27894",
+  "OMN-28399": "OMN-21269",
+  "OMN-28405": "OMN-21269"
+ }
+}

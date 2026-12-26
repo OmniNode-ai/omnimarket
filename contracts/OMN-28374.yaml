@@ -1,0 +1,107 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28374
+title: "A contract's bound checks are counted from the two contract versions, so a quoted item id is read like a plain one"
+summary: >-
+  A compute node takes the evidence items of the two versions of a ticket contract as typed rows and answers how many
+  bound checks the change adds or changes. The caller reads and parses the contract files. AC3 and AC4 stay open.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28374-recorded-contracts:
+      - label: AC1
+        criterion_hash: "0eab16c585d29b0e22a5627ec1e28c456000ab03f3e653232edc4896b92aa844"
+        proposed_by: "lane=q-rsd-genpart-0025"
+        accepted_by: "lane=q-boundaccept-0215"
+        accepted_at: "2026-12-26T02:25:16Z"
+    dod-omn28374-malformed-rows:
+      - label: AC1
+        criterion_hash: "0eab16c585d29b0e22a5627ec1e28c456000ab03f3e653232edc4896b92aa844"
+        proposed_by: "lane=q-rsd-genpart-0025"
+        accepted_by: "lane=q-boundaccept-0215"
+        accepted_at: "2026-12-26T02:25:16Z"
+    dod-omn28374-planted-decisions:
+      - label: AC2
+        criterion_hash: "324c564caa4900359694aeddc6c3183bd9f3cb69cd447d51f4f210ebb5f907d6"
+        proposed_by: "lane=q-rsd-genpart-0025"
+        accepted_by: "lane=q-boundaccept-0215"
+        accepted_at: "2026-12-26T02:25:16Z"
+requirements:
+  - id: req-omn28374-bound-checks
+    statement: The number of bound checks a change adds is counted from the two versions of the contract.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a compute node in omnimarket takes the evidence items of the two versions of a ticket contract as typed rows and answers how many bound checks the change adds or changes; the same contract with quoted and with plain ids gives the same number, for three contracts recorded from merged pull requests; a malformed row is refused"
+      - id: AC2
+        statement: "AC2: four planted wrong decisions, one that counts an item without a criterion, one that counts a local_done_gate item, one that counts an unchanged item and one that misses a changed command, are each refused by the same test"
+  - id: req-omn28374-still-open
+    statement: >-
+      Not delivered by this change and still open on the ticket: criterion three, where the hand-over of the internal
+      plugin reads the number from this node, and criterion four, the read-back of one real hand-over on a lab host.
+evidence_requirements:
+  - kind: tests
+    description: Run the node's tests.
+    command: uv run --frozen pytest tests/nodes/node_contract_bound_checks_compute -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28374-recorded-contracts
+    description: Recorded contract changes give the hand-counted number, with quoted and with plain item ids.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_contract_bound_checks_compute/test_contract_bound_checks.py -q --no-cov -k recorded
+        cwd: .
+  - id: dod-omn28374-malformed-rows
+    description: A malformed row on either side is refused by the typed input and is never counted.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_contract_bound_checks_compute/test_contract_bound_checks.py -q --no-cov -k malformed
+        cwd: .
+  - id: dod-omn28374-planted-decisions
+    description: Each of the four planted wrong decisions disagrees with a hand-counted case.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_contract_bound_checks_compute/test_contract_bound_checks.py -q --no-cov -k planted
+        cwd: .
+  - id: dod-omn28374-type-change-and-reorder
+    description: >-
+      A check whose type alone changed is counted, and checks that only changed their order are not.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_contract_bound_checks_compute/test_contract_bound_checks.py -q --no-cov -k "changed_check_type or reordered_checks"
+        cwd: .
+  - id: dod-omn28374-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      node's decision.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_contract_bound_checks_compute/handlers/handler_contract_bound_checks_compute.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def decide(' > /dev/null"
+        cwd: .
+  - id: dod-omn28374-integration-proof
+    description: Run the node's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28374 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_contract_bound_checks_compute src/omnimarket/nodes/node_contract_bound_checks_compute/tests -q --no-cov -n 0 -p no:randomly'
+        cwd: .

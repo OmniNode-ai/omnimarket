@@ -139,16 +139,13 @@ def test_a_second_first_key_row_is_refused(tmp_path: Path) -> None:
 
 def test_a_default_model_outside_the_preferences_is_refused(tmp_path: Path) -> None:
     data = yaml.safe_load(Path(CATALOG_PATH).read_text(encoding="utf-8"))
-    rows = data["providers"]
-    first_row = rows[0]
-
-    first_row["default_models"] = [
-        *first_row.get("default_models", []),
-        "not-a-listed-model",
-    ]
+    # A row whose list is in this file: a second list for a row of the model
+    # overlay is refused for another reason.
+    row = next(row for row in data["providers"] if row.get("default_models"))
+    row["default_models"].append("not-a-listed-model")
 
     out_path = tmp_path / "catalog.yaml"
     out_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
-    with pytest.raises(ByokCatalogError, match="default_models"):
+    with pytest.raises(ByokCatalogError, match="no model_preference entry matches"):
         _read_plan_catalog(out_path)

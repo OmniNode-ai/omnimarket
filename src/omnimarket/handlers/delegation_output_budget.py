@@ -23,7 +23,10 @@ from omnimarket.handlers.node_overlay_reader import (
     OverlayStoreChoice,
     load_structured_overlay,
 )
-from omnimarket.handlers.routing.input_token_bound import input_token_upper_bound
+from omnimarket.handlers.routing.input_token_bound import (
+    NoOutputRoomError,
+    input_token_upper_bound,
+)
 from omnimarket.handlers.routing.measured_correct_ceiling import CODE_BUDGET_OVERLAY_ID
 from omnimarket.handlers.routing.vllm_input_token_meter import InputTokenMeterError
 from omnimarket.models.model_delegation_code_budget import (
@@ -42,7 +45,7 @@ from omnimarket.protocols.protocol_input_token_meter import ProtocolInputTokenMe
 _OUTPUT_BUDGET_TASK_CLASS = "output_budget"
 
 
-class OutputBudgetRefusedError(ValueError):
+class OutputBudgetRefusedError(NoOutputRoomError):
     """The request leaves no room for the declared floor of output."""
 
 

@@ -81,6 +81,9 @@ def resolved(
     return ModelContextSourceResult(
         status=EnumContextSourceStatus.RESOLVED,
         entries=tuple(entry(factor, slot, text) for slot, text in entries),
+        has_more=False,
+        entry_counts={},
+        leg_timings_ms={},
     )
 
 

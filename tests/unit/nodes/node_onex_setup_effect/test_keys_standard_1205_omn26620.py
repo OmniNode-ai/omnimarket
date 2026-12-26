@@ -53,6 +53,9 @@ _NAMED |= {"@"}
 # Amended 2026-12-24 (OMN-26620 AC201, the operator's choice): + starts a follow-up,
 # with one spelling.
 _NAMED |= {"+"}
+# Amended 2026-12-25 (OMN-26620 AC232, the operator's choice): ←→ moves between the
+# buttons of the update window, with one spelling.
+_NAMED |= {"←→"}
 _KEY = re.compile(r"^(?:ctrl\+[a-z]|[a-z])$")
 #: How a hint's key is pressed.
 _PRESS = {
@@ -60,6 +63,7 @@ _PRESS = {
     "?": "question_mark",
     "/": "slash",
     "↑↓": "down",
+    "←→": "right",
     "pgup": "pageup",
     "pgdn": "pagedown",
     "type": "a",

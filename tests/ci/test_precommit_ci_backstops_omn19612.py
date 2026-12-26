@@ -156,8 +156,6 @@ def _staged_scoped_hook_ids() -> set[str]:
 
 def _job(workflow_path: Path, job_id: str) -> dict:
     workflow = _load_yaml(workflow_path)
-    jobs = workflow["jobs"]
-    assert job_id in jobs, f"{workflow_path.name} has no `{job_id}` job"
     return job_with_lint_steps(workflow, job_id)
 
 

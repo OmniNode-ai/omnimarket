@@ -32,6 +32,19 @@ _VIEWS = (
         "omnimarket.nodes.node_projection_savings",
         "migrations/105_savings_views_exclude_experiment.sql",
     ),
+    # AC38 revisions (2026-12-24): each still names the free routes.
+    (
+        "omnimarket.nodes.node_projection_savings",
+        "sqlite/delegation_savings_view_free_model_zero.sql",
+    ),
+    (
+        "omnimarket.nodes.node_projection_delegation",
+        "sqlite/delegation_model_routing_view_v8.sql",
+    ),
+    (
+        "omnimarket.nodes.node_projection_savings",
+        "migrations/104_delegation_savings_free_model_zero.sql",
+    ),
 )
 _LIST = re.compile(r"cost_tier_name, ''\)\)\) IN \(([^)]*)\)")
 
