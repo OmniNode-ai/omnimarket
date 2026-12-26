@@ -34,6 +34,8 @@ class ModelOpenClaim(BaseModel):
     host: str
     run: str
     ticket: str
+    #: The CLAIM's ``pr=`` cell as written, else empty.
+    pr: str = ""
 
 
 class ModelRunEvidence(BaseModel):

@@ -42,6 +42,9 @@ from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import (
 )
 from omnimarket.nodes.node_dod_verify.services.criteria_drift import doubled_labels
 from omnimarket.nodes.node_floor_simple_effect.handlers.sources import read_admissions
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    second_lane_prs,
+)
 from omnimarket.nodes.node_repo_commit_checks_compute.container.container_repo_commit_checks_compute import (
     create_handler_repo_commit_checks,
 )
@@ -291,6 +294,12 @@ def intake_problems(
         f"the brief declares continues-pr={declared} but the pr cell is {pr}; fix: put {declared} in the pr cell, "
         "so the runner writes the pr= cell of the CLAIM"
         for declared in dict.fromkeys(_CONTINUES.findall(_unfenced(brief)))
+        if declared != pr
+    )
+    problems.extend(
+        f"the brief declares second-lane-pr={declared} but the pr cell is {pr}; fix: put {declared} in the pr cell, "
+        "so the runner writes the pr= cell of the CLAIM, by which the next second lane of it is held"
+        for declared in second_lane_prs(_unfenced(brief))
         if declared != pr
     )
     if kept_out is not None and _PR_CELL.fullmatch(pr) and (why := kept_out(pr)):
