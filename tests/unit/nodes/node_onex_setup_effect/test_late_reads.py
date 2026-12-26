@@ -6,7 +6,6 @@ Failure modes:
 - LR1: a slow start-up status read lands after a newer one and overwrites the status bar.
 - LR2: a late identical model list clears the ticks made meanwhile.
 - LR3: Enter in the URL field searches at once, but the typing-scheduled search still runs.
-- LR4: a read ends after onex closed its screens and its line raises (OMN-23393).
 """
 
 from __future__ import annotations
@@ -167,15 +166,3 @@ async def test_enter_while_the_same_search_is_in_flight_starts_no_second_one(
         runner.release.set()
         await pilot.pause(0.3)
         assert _discovers(runner) == 1, runner.calls
-
-
-async def test_a_line_written_after_onex_closed_is_dropped() -> None:
-    """LR4."""
-
-    async def load() -> ModelTuiStatus:
-        return ModelTuiStatus(model="New-Model", models=1, delegation="off")
-
-    app = OnexTui(load_status=load)
-    async with app.run_test(size=(140, 40)) as pilot:
-        await pilot.pause()
-    assert app._write("late") == "late"

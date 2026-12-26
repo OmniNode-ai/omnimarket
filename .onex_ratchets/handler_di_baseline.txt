@@ -759,7 +759,7 @@ src/omnimarket/nodes/node_full_triage_orchestrator/handlers/handler_full_triage.
 src/omnimarket/nodes/node_gate_store_effect/handlers/handler_gate_store.py 2
 src/omnimarket/nodes/node_gate_store_effect/handlers/handler_gate_store_join_j6.py 3
 src/omnimarket/nodes/node_gate_store_effect/handlers/handler_gate_store_join_j6_run.py 2
-src/omnimarket/nodes/node_gateway_batch_ingest_effect/asgi.py 3
+src/omnimarket/nodes/node_gateway_batch_ingest_effect/asgi.py 2
 src/omnimarket/nodes/node_gateway_batch_ingest_effect/kafka_publisher.py 1
 src/omnimarket/nodes/node_gateway_batch_ingest_effect/overlay.py 1
 src/omnimarket/nodes/node_gateway_batch_pull_effect/overlay.py 1
@@ -2118,7 +2118,6 @@ src/omnimarket/nodes/node_transcript_session_scan_effect/node.py 3
 src/omnimarket/nodes/node_triage_fences_effect/handlers/handler_triage_fences.py 4
 src/omnimarket/nodes/node_triage_fences_effect/logic/triage_fences_state.py 1
 src/omnimarket/nodes/node_triage_fences_effect/runtime_triage_fences_cli.py 1
-src/omnimarket/nodes/node_trigger_declaration_check_effect/handlers/handler_trigger_declaration_check.py 1
 src/omnimarket/nodes/node_trigger_declaration_check_effect/runtime_trigger_declaration_check.py 1
 src/omnimarket/nodes/node_two_backend_suite_effect/handlers/handler_two_backend_suite.py 2
 src/omnimarket/nodes/node_two_strike_arbiter/handlers/handler_two_strike_arbiter.py 1
@@ -2155,7 +2154,6 @@ src/omnimarket/nodes/node_wip_gate_reducer/handlers/handler_wip_gate.py 1
 src/omnimarket/nodes/node_work_intent_classify_effect/handlers/handler_work_intent_classify.py 2
 src/omnimarket/nodes/node_work_ledger_accepted_row_relay_effect/handlers/handler_work_ledger_accepted_row_relay.py 1
 src/omnimarket/nodes/node_work_ledger_append_effect/adapters/database_flip.py 5
-src/omnimarket/nodes/node_work_ledger_append_effect/adapters/row_event_journal.py 1
 src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py 12
 src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_join_j5.py 7
 src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_join_j5_run.py 2

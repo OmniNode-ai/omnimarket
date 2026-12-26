@@ -101,6 +101,7 @@ _SHARED_RED_RECORD_FIELDS = (
     "conflict_head",
     "conflict_since",
     "dirty_msg_heads",
+    "unworked_red_since",
 )
 
 
@@ -173,6 +174,13 @@ class ModelLandingPrRecord(BaseModel):
     dirty_msg_heads: tuple[str, ...] = Field(
         default=(),
         description="Heads of a shared-red cause PR already raised as DIRTY too long.",
+    )
+    unworked_red_since: datetime | None = Field(
+        default=None,
+        description=(
+            "OMN-28126: when this PR was first read red with a base update owed and no "
+            "worker on it; a green head, a lease or a hold clears it."
+        ),
     )
     update_no_new_commits_at: datetime | None = Field(
         default=None, description="Latest no-new-commits response already retried."
