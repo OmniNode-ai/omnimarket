@@ -62,6 +62,10 @@ handler_routing:
       handler:
         name: "HandlerLabWorkUnitEffect"
         module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_unit_effect"
+    - operation: "claim_unit"
+      handler:
+        name: "HandlerUnitClaim"
+        module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_unit_claim"
     - operation: "advertise_host_capacity"
       handler:
         name: "HandlerHostCapacityAdvertiseEffect"
@@ -109,6 +113,42 @@ capacity:
     requirements: tests/skill_suites_requirements.txt
     stamp: .venv/.onex-proof-env.sha256
     interpreter: .venv/bin/python
+# The serve process says here that it took a unit, before it runs it (OMN-28431).
+unit_taken_topic: "onex.evt.omnimarket.lab-work-unit-taken.v1"
+# ONE UNIT ID RUNS ONCE (OMN-28560). The serve process writes and flushes a claim
+# file under its work root before the taken event and before anything runs. A later
+# command for the id is answered on unit_taken_topic (answer pending, other_request
+# or outcome_unknown), or gets the stored result when the unit has finished.
+unit_claim:
+  port: omnimarket.nodes.node_lab_work_unit_effect.protocols.protocol_unit_claims.ProtocolUnitClaims
+  claim_retention:
+    record: lab_work_claim_retention
+    key: retention_seconds
+    type: integer
+    unit: seconds
+    meaning: >
+      How long a finished claim is kept. It must exceed the longest accepted age of a command plus the retention of the
+      command topic; a value that does not is refused by name. Unread means no claim is removed.
+  command_topic_retention:
+    record: lab_work_claim_retention
+    key: command_topic_retention_seconds
+    type: integer
+    unit: seconds
+    meaning: How long the broker keeps a command of the command topic.
+# Every sender of the command, where its host comes from, and whether a replay can
+# change the host of one unit id. covered: false is stage 2: the sender chooses again.
+command_senders:
+  - {sender: node_lab_fill_orchestrator, unit_id_from: plan lane + ticket + revision, host_from: the stored unit row, replay_can_change_host: false, covered: true}
+  - {sender: node_code_eval_trial_orchestrator, unit_id_from: run + task + model + try, host_from: the stored run row, replay_can_change_host: false, covered: true}
+  - {sender: node_lane_work_orchestrator, unit_id_from: action id, host_from: overlay or start settings, replay_can_change_host: false, covered: true}
+  - {sender: node_lab_test_harness_effect, unit_id_from: run + case, host_from: the case, replay_can_change_host: false, covered: true}
+  - {sender: node_host_drift_orchestrator, unit_id_from: new per run, host_from: overlay host row, replay_can_change_host: false, covered: true}
+  - {sender: node_host_hygiene_orchestrator, unit_id_from: new per run, host_from: decision item, replay_can_change_host: false, covered: true}
+  - {sender: node_convergence_orchestrator, unit_id_from: new per run, host_from: overlay host row, replay_can_change_host: false, covered: true}
+  - {sender: node_gpu_power_caps_effect, unit_id_from: new per run, host_from: the request, replay_can_change_host: false, covered: true}
+  - {sender: node_host_reading_effect, unit_id_from: new per run, host_from: the host under test, replay_can_change_host: false, covered: true}
+  - {sender: onex lab-work run, unit_id_from: new per call, host_from: placement at call time, replay_can_change_host: false, covered: true}
+  - {sender: node_morning_ground_state_orchestrator, unit_id_from: "mgs- + run + phase", host_from: placement at send time, replay_can_change_host: true, covered: false}
 # HOW THE CALLER READS. The caller (omnimarket.lab_work.bus.LabWorkCaller, behind
 # `onex lab-work run` and `onex lab-work hosts`) is a one-shot reader: it listens for
 # one capacity window and one receipt and leaves. It joins no consumer group
@@ -124,6 +164,9 @@ caller_subscription:
 externally_consumed_topics:
   - onex.evt.omnimarket.lab-host-capacity-advertised.v1
 published_events:
+  - event_type: ModelLabWorkUnitTaken
+    topic: onex.evt.omnimarket.lab-work-unit-taken.v1
+    description: "This host took the unit and is about to run it."
   - event_type: ModelLabWorkUnitReceipt
     topic: onex.evt.omnimarket.lab-work-unit-completed.v1
     description: "The receipt of a unit this host ran, refused or could not run."

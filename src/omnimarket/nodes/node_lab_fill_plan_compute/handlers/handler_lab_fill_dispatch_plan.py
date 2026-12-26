@@ -664,6 +664,8 @@ class HandlerLabFillDispatchPlan:
             if truthy(c.get("fix_evidence")):
                 fields["fix_evidence"] = text_of(c["fix_evidence"])[:200]
             fields["priority_class"] = lane_class(c, cfg) or None
+            if truthy(c.get("work_unit")):
+                fields["work_unit"] = c["work_unit"]
             if c["kind"] == MACHINERY:
                 fields["machinery_key"] = text_of(c.get("machinery_key"))
             if truthy(c.get("repo_source")):

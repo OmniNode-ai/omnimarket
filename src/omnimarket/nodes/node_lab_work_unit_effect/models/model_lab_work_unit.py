@@ -19,6 +19,8 @@ by OMN-16738).
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from enum import StrEnum
 from pathlib import PurePosixPath
@@ -216,6 +218,20 @@ class ModelLabWorkUnitRequest(BaseModel):
         return value
 
 
+def request_digest(request: ModelLabWorkUnitRequest) -> str:
+    """The identity of the whole validated request: ordered argv, tools and draft."""
+    text = json.dumps(
+        request.model_dump(mode="json", exclude_none=True),
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+#: Why a taken record is not a first take; ``""`` is the first take.
+UnitAnswer = Literal["", "pending", "other_request", "outcome_unknown"]
+
+
 class ModelLabWorkUnitReceipt(BaseModel):
     """What the host that ran (or refused) a unit answers."""
 
@@ -243,6 +259,22 @@ class ModelLabWorkUnitReceipt(BaseModel):
     code_edit_result: ModelCodeEditResult | None = None
 
 
+class ModelLabWorkUnitTaken(BaseModel):
+    """A pool host took one unit and is about to run it (OMN-28431)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    work_unit_id: str
+    taken_by: str
+    lane: str = ""
+    #: A later command for a claimed unit (OMN-28560); a caller ends its wait on
+    #: ``pending`` and ``other_request`` only.
+    answer: UnitAnswer = ""
+    detail: str = ""
+    #: The digest of the request this record answers; a row moves only on its own.
+    request_digest: str = ""
+
+
 __all__ = [
     "MAX_DRAFT_DIFF_BYTES",
     "MAX_TAIL_CHARS",
@@ -253,5 +285,8 @@ __all__ = [
     "ModelLabCodeDraft",
     "ModelLabWorkUnitReceipt",
     "ModelLabWorkUnitRequest",
+    "ModelLabWorkUnitTaken",
+    "UnitAnswer",
     "WorkKind",
+    "request_digest",
 ]

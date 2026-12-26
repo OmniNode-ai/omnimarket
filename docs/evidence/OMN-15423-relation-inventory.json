@@ -7927,6 +7927,7 @@
       "partitioning": [],
       "producer": null,
       "readers": [
+        "node_lab_fill_waiting_effect",
         "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
@@ -9742,6 +9743,7 @@
         "node_lab_disk_watermark_effect",
         "node_lab_fill_effect",
         "node_lab_fill_temporal_effect",
+        "node_lab_fill_waiting_effect",
         "node_lab_sli_schedule_compute",
         "node_lab_state_alarm_scheduled_effect",
         "node_lab_test_harness_schedule_compute",

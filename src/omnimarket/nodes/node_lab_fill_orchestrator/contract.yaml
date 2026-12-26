@@ -17,7 +17,7 @@ description: >
   request carrying those readings; the compute's plan leaves on the decided terminal,
   or on the failure terminal as HEADROOM_UNKNOWN when a host with an idle slot has no
   fresh reading or no host has published one. A fire_id already planned emits nothing.
-  Effect work is not dispatched here.
+  A decided plan gets one planned-unit event, or one refused event with its reason, per item.
 handler_routing:
   routing_strategy: operation_match
   handlers:
@@ -44,6 +44,15 @@ handler_routing:
     event_model:
       name: ModelLabFillDecidedRecord
       module: omnimarket.models.model_lab_fill_fire_headroom
+  - operation: start_planned_unit
+    topic: onex.evt.omnimarket.lab-fill-unit-state-reduced.v1
+    message_category: event
+    handler:
+      name: HandlerLabFillUnitStart
+      module: omnimarket.nodes.node_lab_fill_orchestrator.handlers.handler_lab_fill_unit_start
+    event_model:
+      name: ModelLabFillUnitState
+      module: omnimarket.models.model_lab_fill_work_unit
 descriptor:
   node_archetype: orchestrator
   purity: effectful
@@ -54,9 +63,46 @@ event_bus:
   subscribe_topics:
   - onex.evt.omnimarket.lab-host-capacity-advertised.v1
   - onex.evt.omnimarket.lab-fill-plan-decided.v1
+  - onex.evt.omnimarket.lab-fill-unit-state-reduced.v1
   # The fire-plan request is emitted as an envelope naming this topic.
   publish_topics:
   - onex.cmd.omnimarket.lab-fill-fire-plan-requested.v1
+  # OMN-28431: per planned item, one planned-unit event, or one refused event.
+  - onex.cmd.omnimarket.lab-work-unit-requested.v1
+  - onex.evt.omnimarket.lab-fill-unit-dispatched.v1
+  - onex.evt.omnimarket.lab-fill-unit-planned.v1
+  - onex.evt.omnimarket.lab-fill-unit-refused.v1
+# The seam with node_lab_fill_unit_reducer, which says sent once per unit; the command goes out then.
+lab_work_seam:
+  command_topic: onex.cmd.omnimarket.lab-work-unit-requested.v1
+  dispatched_topic: onex.evt.omnimarket.lab-fill-unit-dispatched.v1
+  planned_topic: onex.evt.omnimarket.lab-fill-unit-planned.v1
+  refused_topic: onex.evt.omnimarket.lab-fill-unit-refused.v1
+externally_consumed_topics:
+- onex.cmd.omnimarket.lab-work-unit-requested.v1
+- onex.evt.omnimarket.lab-fill-unit-dispatched.v1
+published_events:
+- event_type: ModelLabWorkUnitRequest
+  topic: onex.cmd.omnimarket.lab-work-unit-requested.v1
+- event_type: ModelLabFillUnitDispatched
+  topic: onex.evt.omnimarket.lab-fill-unit-dispatched.v1
+- event_type: ModelLabFillUnitRefused
+  topic: onex.evt.omnimarket.lab-fill-unit-refused.v1
+- event_type: ModelLabFillUnitPlanned
+  topic: onex.evt.omnimarket.lab-fill-unit-planned.v1
+broker_acl_grants:
+- principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+  grants:
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-work-unit-requested.v1, operation: WRITE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-work-unit-requested.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-dispatched.v1, operation: WRITE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-dispatched.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-state-reduced.v1, operation: READ}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-state-reduced.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-planned.v1, operation: WRITE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-planned.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-refused.v1, operation: WRITE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-refused.v1, operation: DESCRIBE}
 config:
   lab_fill_orchestrator:
     # The fires this node plans; node_lab_fill_plan_compute's schedule names them.

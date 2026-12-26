@@ -33,12 +33,11 @@ import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from importlib import resources
-from typing import Literal
 
 import yaml
 from omnibase_core.event_bus.util_consumer_group import derive_service_group_id
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import ValidationError
 
 from omnimarket.delegated_test_loop.lab_run_bus import (
     ProtocolBusMessage,
@@ -50,13 +49,19 @@ from omnimarket.handlers.lab_bus_subscribe import subscribe_with_offset
 from omnimarket.models.model_lab_work_held_unit import ModelLabWorkHeldUnit
 from omnimarket.nodes.node_lab_placement_compute import handlers, models
 from omnimarket.nodes.node_lab_work_unit_effect.handlers import HostAdvertiser
+from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_unit_claim import (
+    claim_retention_seconds,
+    ends_wait,
+    unit_claim,
+)
 from omnimarket.nodes.node_lab_work_unit_effect.models import (
     EnumLabWorkUnitStatus,
     ModelHostCapacityAdvertisement,
     ModelHostCapacityProbeRequest,
+    ModelLabWorkCommandFailure,
+    ModelLabWorkTopics,
     ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
-    WorkKind,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.protocols import require_ungrouped
 from omnimarket.protocols.protocol_lab_work_handlers import (
@@ -87,36 +92,6 @@ DEFAULT_TOOLS = (
 )
 
 
-class ModelLabWorkTopics(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    command: str
-    success: str
-    failure: str
-    capacity: str
-    cadence_seconds: int
-    #: How the caller reads the capacity and terminal topics. Only ``ungrouped``
-    #: exists: the caller joins no consumer group, so it leaves none behind.
-    caller_subscription_mode: Literal["ungrouped"]
-
-
-class ModelLabWorkCommandFailure(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    status: str = "failed"
-    work_unit_id: str = ""
-    host: str = ""
-    lane: str = ""
-    repo: str = ""
-    commit_sha: str = ""
-    kind: WorkKind = "other"
-    duration_seconds: float = 0.0
-    error_message: str = Field(default="", max_length=2000)
-    #: The command envelope's own correlation id, echoed so a caller that put
-    #: its run's id on the command can match the terminal to the run.
-    correlation_id: str = ""
-
-
 def load_lab_work_topics(node: str = LAB_WORK_NODE) -> ModelLabWorkTopics:
     """Read the command, terminal and capacity topics from the node contract."""
     text = (
@@ -132,6 +107,7 @@ def load_lab_work_topics(node: str = LAB_WORK_NODE) -> ModelLabWorkTopics:
         success=dispatch["terminal_events"]["success"],
         failure=dispatch["terminal_events"]["failure"],
         capacity=capacity["capacity_topic"],
+        taken=contract["unit_taken_topic"],
         cadence_seconds=int(capacity["cadence_seconds"]),
         caller_subscription_mode=contract["caller_subscription"]["mode"],
     )
@@ -192,6 +168,7 @@ class LabWorkHost:
         self._check_seconds = check_seconds
         self._clock = clock
         self.advertiser = HostAdvertiser(self._host)
+        self._once = unit_claim(work_handler, bus, self._topics, self._host)
         self._queue: asyncio.Queue[ProtocolBusMessage] = asyncio.Queue()
         self._tasks: list[asyncio.Task[None]] = []
         self._beat_task: asyncio.Task[None] | None = None
@@ -217,6 +194,12 @@ class LabWorkHost:
         return self._beat_task is not None and not self._beat_task.done()
 
     async def start(self, *, advertise: bool = True) -> None:
+        try:
+            retention = claim_retention_seconds(self._max_age)
+        except ValueError:
+            logger.exception("lab-work host %s: claims are kept", self._host)
+            retention = None
+        await self._once.recover(retention)
         for index in range(self._max_units):
             self._tasks.append(asyncio.create_task(self._worker(index)))
         self._tasks.append(asyncio.create_task(self._watch()))
@@ -373,11 +356,19 @@ class LabWorkHost:
         try:
             request = ModelLabWorkUnitRequest.model_validate(payload)
         except ValidationError as exc:
-            await self._publish_failure(
-                command_id,
+            if await self._once.bound_to_a_claim(command_id):
+                logger.warning(
+                    "lab-work host %s: unreadable copy of a taken command, not answered",
+                    self._host,
+                )
+                return
+            refusal = f"not a lab work unit: {exc}"
+            await self._once.publish(
+                self._topics.failure,
                 "",
-                f"not a lab work unit: {exc}",
-                correlation_id=correlation_id,
+                self._once.failure("", refusal, correlation_id),
+                command_id,
+                correlation_id,
             )
             return
         age = self._age(raw)
@@ -391,40 +382,15 @@ class LabWorkHost:
             )
             return
         self.running += 1
-        started = time.monotonic()
         now = self._clock()
         self._held[index] = ModelLabWorkHeldUnit(
             request.work_unit_id, now, float(request.timeout_seconds), now
         )
         try:
-            receipt = await self._work.handle(request)
-        except (
-            Exception
-        ) as exc:  # fallback-ok: a handler crash is answered on the failure terminal
-            logger.exception("lab-work handler raised")
-            await self._publish_failure(
-                command_id,
-                request.work_unit_id,
-                f"{type(exc).__name__}: {exc}",
-                request=request,
-                duration_seconds=time.monotonic() - started,
-                correlation_id=correlation_id,
-            )
-            return
+            await self._once.run(request, command_id, correlation_id, self._work.handle)
         finally:
             self.running -= 1
             self.processed += 1
-        envelope = ModelEventEnvelope[dict[str, object]](
-            payload=receipt.model_copy(
-                update={"lane": request.lane, "kind": request.kind}
-            ).model_dump(mode="json"),
-            correlation_id=correlation_id or uuid.uuid4(),
-            parent_envelope_id=command_id,
-            event_type=event_type_for(self._topics.success),
-        )
-        await self._bus.publish(
-            self._topics.success, receipt.work_unit_id.encode("utf-8"), _bytes(envelope)
-        )
 
     def _age(self, raw: dict[str, object]) -> float | None:
         stamp = raw.get("envelope_timestamp")
@@ -437,39 +403,6 @@ class LabWorkHost:
         if sent.tzinfo is None:
             sent = sent.replace(tzinfo=UTC)
         return (self._now() - sent).total_seconds()
-
-    async def _publish_failure(
-        self,
-        command_id: uuid.UUID | None,
-        work_unit_id: str,
-        message: str,
-        *,
-        request: ModelLabWorkUnitRequest | None = None,
-        duration_seconds: float = 0.0,
-        correlation_id: uuid.UUID | None = None,
-    ) -> None:
-        failure = ModelLabWorkCommandFailure(
-            correlation_id=str(correlation_id) if correlation_id else "",
-            work_unit_id=work_unit_id,
-            host=self._host,
-            error_message=message[:2000],
-            lane=request.lane if request else "",
-            repo=request.repo if request else "",
-            commit_sha=request.commit_sha if request else "",
-            kind=request.kind if request else "other",
-            duration_seconds=duration_seconds,
-        )
-        envelope = ModelEventEnvelope[dict[str, object]](
-            payload=failure.model_dump(mode="json"),
-            correlation_id=correlation_id or uuid.uuid4(),
-            parent_envelope_id=command_id,
-            event_type=event_type_for(self._topics.failure),
-        )
-        await self._bus.publish(
-            self._topics.failure,
-            (work_unit_id or self._host).encode("utf-8"),
-            _bytes(envelope),
-        )
 
 
 class LabWorkCaller:
@@ -510,6 +443,11 @@ class LabWorkCaller:
             await subscribe(topics.success, self._terminal(topics.success)),
             await subscribe(topics.failure, self._terminal(topics.failure)),
         ]
+        try:
+            answers = self._terminal(topics.taken)
+            self._unsubscribes.append(await subscribe(topics.taken, answers))
+        except Exception:
+            logger.warning("lab-work caller cannot read %s", topics.taken)
 
     async def stop(self) -> None:
         for unsubscribe in self._unsubscribes:
@@ -554,6 +492,8 @@ class LabWorkCaller:
             if not isinstance(raw, dict):
                 return
             parent = _uuid_or_none(raw.get("parent_envelope_id"))
+            if topic == self._topics.taken and not ends_wait(raw.get("payload")):
+                return
             future = self._pending.get(parent) if parent else None
             if future is not None and not future.done():
                 future.set_result((topic, raw))
@@ -592,6 +532,11 @@ class LabWorkCaller:
         finally:
             self._pending.pop(envelope.envelope_id, None)
         payload = raw.get("payload")
+        if topic == self._topics.taken and isinstance(payload, dict):
+            return _infra_error(
+                request,
+                f"pool host answer {payload.get('answer')}: {payload.get('detail')}",
+            )
         if topic == self._topics.failure or not isinstance(payload, dict):
             detail = (
                 str(payload.get("error_message", ""))

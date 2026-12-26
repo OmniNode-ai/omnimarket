@@ -1,0 +1,59 @@
+---
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_lab_fill_waiting_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+node_version: {major: 1, minor: 0, patch: 0}
+lifecycle: experimental
+description: >
+  On each runtime tick, reads the lab-fill units still waiting for a worker (rows in state sent that stood when the tick
+  was stamped) and publishes one check-due event per unit with the tick's time and the stored limit. It keeps nothing
+  between ticks and decides nothing; node_lab_fill_unit_reducer decides.
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+  - operation: read_waiting_units
+    topic: onex.intent.platform.runtime-tick.v1
+    handler:
+      name: HandlerLabFillWaitingUnits
+      module: omnimarket.nodes.node_lab_fill_waiting_effect.handlers.handler_lab_fill_waiting_units
+    event_model:
+      name: ModelRuntimeTick
+      module: omnibase_infra.runtime.models.model_runtime_tick
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  side_effects:
+  - reads the lab-fill unit rows
+  runtime_profiles: [main]
+event_bus:
+  subscribe_topics:
+  - onex.intent.platform.runtime-tick.v1
+  publish_topics:
+  - onex.evt.omnimarket.lab-fill-unit-check-due.v1
+published_events:
+- event_type: ModelLabFillUnitCheckDue
+  topic: onex.evt.omnimarket.lab-fill-unit-check-due.v1
+secrets:
+  OMNIBASE_INFRA_DB_URL:
+    description: "Database holding lab_fill_workflow_state, the rows node_lab_fill_unit_reducer stores; read only."
+    required: false
+settings:
+  record: node_lab_fill_orchestrator
+  keys:
+    - name: not_taken_after_seconds
+      type: int
+      unit: seconds
+      description: "Time a sent unit may wait for a worker, counted from the first tick that saw it."
+broker_acl_grants:
+- principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+  grants:
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: READ}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-check-due.v1, operation: WRITE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-check-due.v1, operation: DESCRIBE}
+metadata:
+  ticket: OMN-28431
+  transport_type: kafka

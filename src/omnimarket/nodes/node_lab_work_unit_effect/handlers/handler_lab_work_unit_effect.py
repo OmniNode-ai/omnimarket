@@ -29,7 +29,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import socket
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Literal
 
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
@@ -85,6 +85,12 @@ class HandlerLabWorkUnitEffect:
         self._runner = runner or LocalShellLabWorkExecutor()
         self._owners = allowed_owners
         self._executables = allowed_executables
+
+    @property
+    def claim_root(self) -> Path | None:
+        """Where this host keeps its unit claims, under the runner's work root."""
+        root: Path | None = getattr(self._runner, "work_root", None)
+        return None if root is None else root / "claims" / self._host
 
     @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:

@@ -1,0 +1,136 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28560
+title: "A pool host runs one unit of work once, however often its start command arrives"
+summary: >-
+  A serve process writes and flushes one claim per unit id before it says it took the unit and before it runs it. A
+  later command for the id runs nothing: it gets the stored result, or a named answer on the taken topic. A claimed unit
+  whose process died is recorded as outcome unknown. The lab-fill unit row keeps the first host and request digest, and
+  the unit key no longer holds the host. The recovery and morning senders still choose the host again on a replay.
+delivers: [AC1, AC2, AC3, AC4, AC5, AC6]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: []
+requirements:
+  - id: req-omn28560-host-claim
+    statement: A serving host takes one unit id once.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a serving host takes one unit id once: two processes on one host, two workers in one process and a restart between two deliveries each run it a single time, the claim being written durably before the taken event and before anything runs, and a claim that cannot be read or written runs nothing"
+  - id: req-omn28560-other-request
+    statement: The same unit id with another request is refused.
+    acceptance:
+      - id: AC2
+        statement: "AC2: the same unit id with another request (arguments in another order, other tools, another draft, revision or time limit) is refused by name, also after a restart, and only the digest, never the request or an environment value, is kept on disk"
+  - id: req-omn28560-caller-waits
+    statement: No duplicate ends a caller's wait.
+    acceptance:
+      - id: AC3
+        statement: "AC3: a duplicate, a conflict and an unreadable claim end no caller's wait: the first caller gets the first run's real result, and a second caller with its own envelope id gets the stored result or a named pending answer within a bound"
+  - id: req-omn28560-first-assignment
+    statement: The placer keeps the first assignment of a unit.
+    acceptance:
+      - id: AC4
+        statement: "AC4: the placer stores the first assignment of a unit (id, host, request digest) before it publishes, and a replay, a retry and a second placer with other host loads send exactly the stored assignment or nothing"
+  - id: req-omn28560-unknown-outcome
+    statement: A unit claimed without a result is not run again.
+    acceptance:
+      - id: AC5
+        statement: "AC5: a unit that was claimed and has no result after a restart is recorded as outcome unknown, is not run again, and is closed by a later success or failure result"
+  - id: req-omn28560-senders
+    statement: Every sender of the command is named.
+    acceptance:
+      - id: AC6
+        statement: "AC6: the contract names every sender of the command with whether a replay can change its host, and the two replay cases of the uncovered senders are kept as tests that show the double start"
+evidence_requirements:
+  - kind: tests
+    description: Run the one-run tests.
+    command: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28560-host-claim
+    description: One unit id runs once on a host, the claim flushed first.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k host_claims_once
+        cwd: .
+  - id: dod-omn28560-other-request
+    description: Another request for a claimed id is refused by name.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k other_request_is_refused
+        cwd: .
+  - id: dod-omn28560-first-caller
+    description: The first caller gets the first run's result.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k first_caller_gets_its_result
+        cwd: .
+  - id: dod-omn28560-first-assignment
+    description: The placed unit keeps its first host and request.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k first_assignment_is_kept
+        cwd: .
+  - id: dod-omn28560-unknown-outcome
+    description: A claim without a result is not run again.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k unknown_outcome_is_kept
+        cwd: .
+  - id: dod-omn28560-senders-named
+    description: The contract names each sender; two replays show the double start.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k senders_are_named
+        cwd: .
+  - id: dod-omn28560-bound-answers
+    description: >-
+      A result that is not stored is outcome unknown, only the bound host and request move a row, a changed request is
+      refused in one process, an unreadable copy ends no wait, and a short claim retention is refused.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2, AC3, AC4, AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k "cannot_be_stored or only_its_host_and_request or within_one_process or unreadable_copy or age_plus_topic_retention"
+        cwd: .
+  - id: dod-omn28560-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      claim handler.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_work_unit_effect/handlers/handler_unit_claim.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class HandlerUnitClaim' > /dev/null"
+        cwd: .
+  - id: dod-omn28560-integration-proof
+    description: Run the one-run tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28560 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
