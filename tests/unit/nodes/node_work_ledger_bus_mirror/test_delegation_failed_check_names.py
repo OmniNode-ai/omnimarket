@@ -220,3 +220,26 @@ def test_mirror_names_failed_checks_in_the_gate_log_line(
     assert "failed_checks=" in line
     assert "failed_checks=-" not in line
     assert "SECRET" not in line
+
+
+def test_mirror_names_failed_checks_of_a_repeated_floor_give_back() -> None:
+    """The service's own give-back carries the rule names only in this reason."""
+    cells = _cells(
+        status="failed",
+        terminal_failure_cause="returned_to_caller",
+        quality_gates_failed=[
+            "repeated_deterministic_floor: task_class=code_generation; "
+            "review task classification; "
+            "failed_rules=code_artifact_present,compiles_without_errors"
+        ],
+    )
+    assert "failed_checks=code_artifact_present,compiles_without_errors" in cells
+
+
+def test_mirror_names_failed_checks_reads_rule_names_from_that_reason_only() -> None:
+    cells = _cells(
+        status="failed",
+        quality_gates_failed=[f"MALFORMED: {ANSWER} failed_rules=SECRET-ANSWER-TEXT"],
+    )
+    assert "failed_checks=MALFORMED" in cells
+    assert "SECRET" not in " | ".join(cells)
