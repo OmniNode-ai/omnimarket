@@ -33,9 +33,7 @@ context:
     dod-omn24138-ac1:
     - label: AC1
       criterion_hash: abaf8b59d1c3b7437ac4739fc35c6c0494d676c0af2050c9c3738592d29cc9e0
-      proposed_by: lane=q-closerbind24138-1430
-      accepted_by: lane=q-closeraccept24138-1625
-      accepted_at: '2026-12-26T16:54:31Z'
+      proposed_by: lane=q-pr-omnimarket-9227-8ae4f7a3
     dod-omn24138-ac2:
     - label: AC2
       criterion_hash: 160e0e1133044cc309eb8011996f3b8b425abceadc789a4f9b2f26c57139c21b
@@ -54,13 +52,13 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-omn24138-ac1
-  description: 'AC1: a ticket flips only when the existing flip predicate passes; each missing conjunct (unbound criterion, no runtime proof, receipt revision lacking the change, unmerged change, no behaviour proof, no running-system exercise) holds it and a loosened rule is shown flipping an unproven ticket (the control). Only a ticket with a contract, a merge, no open pull request, an eligible state and criteria is examined.'
+  description: 'AC1: a ticket flips only when the existing flip predicate passes; each missing conjunct (unbound criterion, no runtime proof, receipt revision lacking the change, unmerged change, no behaviour proof, no running-system exercise) holds it and a loosened rule is shown flipping an unproven ticket (the control). Only a ticket with a contract, a merge, no open pull request, an eligible state and criteria is examined. The test is self-contained and runs without the suite conftest, so the same file also runs at the merged fix that added the node.'
   source: manual
   binds_ac:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_golden_chain_ticket_closer.py tests/nodes/node_ticket_closer_scheduled_effect/test_contract_candidate_source.py tests/nodes/node_ticket_closer_scheduled_effect/test_watcher_merged_candidate_source.py -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_ac1_flip_rule_ticket_closer.py --noconftest -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn24138-ac2
   description: 'AC2: a verifier that cannot run or raises, a refused or raising write, an unread source and a tick inside the interval each leave every ticket open and are reported.'
