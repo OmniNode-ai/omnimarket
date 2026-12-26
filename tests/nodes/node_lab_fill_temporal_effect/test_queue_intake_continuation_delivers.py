@@ -142,15 +142,15 @@ def test_the_head_list_joins_the_line_s_proves(
 ) -> None:
     door.head("delivers: [AC3, AC4, AC9]\n")
     code, answer = door.load(_line(*said))
-    # AC4 is integrated: and AC9 is in no quote: neither goes on the list, and neither refuses the line.
+    # AC4 is integrated: and open, so it joins; AC9 is in no quote, so it does not; neither refuses the line.
     assert code == 0, answer
-    assert door.delivers() == ["AC2", "AC3"]
-    assert _proves(door.brief()) == ["AC2, AC3"]
-    assert answer["head_delivers"] == {"q-a": ["AC2", "AC3"]}
+    assert door.delivers() == ["AC2", "AC3", "AC4"]
+    assert _proves(door.brief()) == ["AC2, AC3, AC4"]
+    assert answer["head_delivers"] == {"q-a": ["AC2", "AC3", "AC4"]}
     assert "head_delivers_unread" not in answer
     # The plan step parses the stored line again, and the launch text carries the same list.
     stored = lane_queue.parse_line(door.queue.document("q-a") or "")
-    assert _proves(lane_queue.task_text(stored)) == ["AC2, AC3"]
+    assert _proves(lane_queue.task_text(stored)) == ["AC2, AC3, AC4"]
 
 
 @pytest.mark.parametrize(

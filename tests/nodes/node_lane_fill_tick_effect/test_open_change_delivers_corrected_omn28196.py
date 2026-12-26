@@ -59,10 +59,15 @@ def _commit(clone: Path, path: str, text: str) -> str:
 
 @pytest.mark.parametrize(
     ("delivers", "want"),
-    [("[AC1, AC2]", "AC1, AC2"), ("[AC1, AC3]", "AC1"), ("[AC1]", "AC1")],
+    [
+        ("[AC1, AC2]", "AC1, AC2"),
+        ("[AC1, AC3]", "AC1, AC3"),
+        ("[AC1]", "AC1"),
+        ("[AC1, AC9]", "AC1"),
+    ],
 )
 def test_delivers_corrected_open_change_backfill(
-    tmp_path: Path, delivers: str, want: str
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], delivers: str, want: str
 ) -> None:
     clone = tmp_path / "pkg"
     clone.mkdir()
@@ -120,3 +125,5 @@ def test_delivers_corrected_open_change_backfill(
     brief = (queue.document("q-pr-pkg-7") or "").split("\t")[5]
     assert f"head-delivers: {want}" in brief.replace("\\n", "\n")
     assert f"head-revision: {head}" in brief
+    printed = "AC9 is not a criterion of the ticket" in capsys.readouterr().err
+    assert printed is ("AC9" in delivers)

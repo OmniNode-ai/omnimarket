@@ -1184,16 +1184,12 @@ def corrected_list(
 ) -> CorrectedList:
     """The head's labels and the author's that are ``open`` in ``status``; an unchanged set keeps the typed order.
 
-    ``status`` maps each label read on the ticket to ``open``, ``closed`` or ``unprovable``.
+    ``status`` maps each label read on the ticket to ``open`` or ``closed``.
     """
     typed_u, head_u, appends_u = (
         tuple(dict.fromkeys(label.upper() for label in labels))
         for labels in (typed, head, appends)
     )
-    whys = {
-        "closed": "is closed on the ticket",
-        "unprovable": "is open and no code job can prove it",
-    }
     labels: list[str] = []
     dropped: list[tuple[str, str]] = []
     missing: list[str] = []
@@ -1202,7 +1198,7 @@ def corrected_list(
         if found == "open":
             labels.append(label)
         elif found is not None:
-            dropped.append((label, whys[found]))
+            dropped.append((label, "is closed on the ticket"))
         elif label in appends_u:
             missing.append(label)
         else:
@@ -1213,17 +1209,15 @@ def corrected_list(
 
 
 def _label_status(criteria: Collection[str]) -> dict[str, str]:
-    """Each labelled criterion of ``criteria`` as ``open``, ``closed`` or ``unprovable`` by one lane."""
+    """Each labelled criterion of ``criteria`` as ``open`` or ``closed``.
+
+    An open criterion stays on a continued job's list whether or not one lane can show it (OMN-28196 AC4).
+    """
     out: dict[str, str] = {}
     for raw in criteria:
         text = _norm(raw)
         if match := _QUOTE_LABEL.match(text):
-            if _TICKED.match(text):
-                out[match[1]] = "closed"
-            elif _outruns_lane(text[match.end() :].strip()):
-                out[match[1]] = "unprovable"
-            else:
-                out[match[1]] = "open"
+            out[match[1]] = "closed" if _TICKED.match(text) else "open"
     return out
 
 

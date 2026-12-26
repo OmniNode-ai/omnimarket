@@ -334,12 +334,7 @@ CASES = {
         ["AC2"],
         ("AC1 is closed on the ticket",),
     ),
-    "integrated-criterion": Case(
-        HeadDelivers(("AC2", "AC4")),
-        "AC2",
-        ["AC2"],
-        ("AC4 is open and no code job can prove it",),
-    ),
+    "integrated-criterion": Case(HeadDelivers(("AC2", "AC4")), "AC2", ["AC2", "AC4"]),
     "append-not-read-back": Case(
         HeadDelivers(("AC2",)),
         "",
@@ -484,3 +479,32 @@ def test_delivers_corrected_neither_door_refuses_a_difference() -> None:
     brief = _producer(Case(HeadDelivers(("AC2", "AC3")), "AC2", ["AC2", "AC3"]))
     assert _claim(brief) == ["AC2", "AC3"]
     assert "DELIVERS-LEFT-OUT" not in brief
+
+
+@pytest.mark.parametrize(
+    "criterion",
+    [
+        "integrated: the lab shows it -- falsifier: read the receipt",
+        "the close path starts no process -- falsifier: a test with a stub fails at the merge base",
+    ],
+    ids=["integrated", "test-named-falsifier"],
+)
+def test_delivers_corrected_keeps_an_open_label_no_code_job_can_prove(
+    door: _Door, criterion: str
+) -> None:
+    door.head("delivers: [AC4]\n")
+    scope = f"- [ ] AC4: {criterion}"
+    brief = "\n".join(
+        [
+            "kind: code",
+            "Read at: 2026-12-14T19:00:00Z",
+            "ticket-criteria: OMN-1",
+            f"> {scope}",
+            "proves: AC4",
+        ]
+    ).replace("\n", "\\n")
+    code, answer = door.load(
+        f"q-a\tOMN-1\tomnimarket\tlab\t{WATCHED_PR}\t{brief}\tsonnet\n"
+    )
+    assert code == 0, answer
+    assert door.delivers() == ["AC4"]
