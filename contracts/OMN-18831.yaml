@@ -6,7 +6,15 @@ summary: "The prose falsifier pair, predicate counter-signals, repeated determin
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers: ["AC5"]
+context:
+  ac_binding_provenance:
+    dod-omn18831-ac6-escalation-decision-tests:
+      - label: AC6
+        criterion_hash: "d177ef94269452f6f80f641f706cbd87556c155ea30d0684473808df8c5ff2a7"
+        proposed_by: "lane=q-floortests18831-1945"
+        accepted_by: "lane=q-fwread9276-1629"
+        accepted_at: "2026-12-26T22:28:30Z"
+delivers: ["AC6"]
 requirements:
   - id: "req-omn18831-prose-falsifier-pair"
     statement: "AC1: the falsifier pair above is a test. The exact prompt opening quoted here classifies as `document`, and the rephrased variant classifies identically — a two-word difference must not change the class. -- falsifier: the pre-fix prompt classifies as `code_generation`; post-fix it does not."
@@ -33,6 +41,11 @@ requirements:
     acceptance:
       - id: "AC5"
         statement: "AC5: a run ends as repeated_deterministic_floor only when two different models failed the same required form rules; the same model failing twice moves the run to the next allowed model -- falsifier: `uv run pytest tests/unit/delegation/test_repeated_deterministic_floor_omn18831.py -q --no-cov -k same_model_twice_moves_on` fails at the merge base and passes on the change"
+  - id: "req-omn18831-escalation-decision-tests"
+    statement: "AC6: isolated: the escalation decision tests pass on the development branch -- falsifier: uv run pytest src/omnimarket/nodes/node_delegation_escalation_decision_compute/tests/test_handler_escalation_decision.py -q reads 3 failed at dev f2a840932d and none failed on the change"
+    acceptance:
+      - id: "AC6"
+        statement: "AC6: isolated: the escalation decision tests pass on the development branch -- falsifier: uv run pytest src/omnimarket/nodes/node_delegation_escalation_decision_compute/tests/test_handler_escalation_decision.py -q reads 3 failed at dev f2a840932d and none failed on the change"
 evidence_requirements:
   - kind: "tests"
     description: "Run the prose classifier, deterministic floor, attempted-backend escalation, and recorded routing tier tests without skips."
@@ -124,4 +137,20 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-18831 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_repeated_deterministic_floor_omn18831.py -q --no-cov -n 0 -p no:randomly'
+        cwd: "."
+  - id: "dod-omn18831-ac6-escalation-decision-tests"
+    description: "The escalation decision tests pass: a floor ends a run only after a second model fails it, and a typed billing refusal is terminal."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest src/omnimarket/nodes/node_delegation_escalation_decision_compute/tests/test_handler_escalation_decision.py -q --refuse-skips"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC6"]
+  - id: "dod-omn18831-integration-proof-decision-tests"
+    description: "Run the escalation decision tests at the pushed revision on a lab worker. It binds no criterion."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-18831 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest src/omnimarket/nodes/node_delegation_escalation_decision_compute/tests/test_handler_escalation_decision.py -q --no-cov -n 0 -p no:randomly'
         cwd: "."
