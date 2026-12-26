@@ -356,6 +356,15 @@ settable_settings:
     # The gateway document has required keys with no default, so the value is the whole document; the first set creates the record.
     first_document: {}
     whole_document: true
+  # OMN-18873: how many delegation runs one job (caller lane) may have in flight on one host. The number lives only in
+  # the store; handlers/delegation_caller_bound_reader.py reads it.
+  - overlay_id: delegate_caller_bound
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.overlay_documents.model_delegate_caller_bound_overlay:ModelDelegateCallerBoundOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-27115: the cloud dev check target's gateway row, the same shape as delegation_check_gateway (gateway URL, tenant slug, credential
   # secret name, chosen provider and model). The lab row is untouched; the probe reads this row only for the cloud_dev check target.
   - overlay_id: delegation_check_gateway_cloud_dev
