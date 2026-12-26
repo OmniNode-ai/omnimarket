@@ -236,10 +236,6 @@ def _count(state: Mapping[str, object], name: str) -> int:
     return value if isinstance(value, int) else 0
 
 
-def check_labels(check: ModelCheckResult) -> tuple[str, ...]:
-    return check.binds or (UNBOUND_LABEL,)
-
-
 def read_recorded_runs(
     ticket_id: str, publications: Sequence[bytes]
 ) -> tuple[ModelRecordedCheckRun, ...]:
@@ -264,7 +260,9 @@ def newest_run(
     found = [
         r
         for r in runs
-        if r.label == label
+        # A check with no live binding is looked up as unbound, yet its run carries the
+        # contract's label when every binding was retired, so any label of the check counts.
+        if label in (UNBOUND_LABEL, r.label)
         and evidence_id in (r.evidence_id, f"{r.repository}:{r.evidence_id}")
     ]
     if not found:
@@ -355,7 +353,7 @@ def recorded_run_answers(
     for check in checks:
         if not check.lab_commands:
             continue
-        for label in check_labels(check):
+        for label in check.lab_labels:
             run = newest_run(runs, label, check.evidence_id)
             seen = (
                 None
@@ -558,7 +556,6 @@ __all__ = [
     "PRODUCER_LANE_ENV",
     "SETTING_ID",
     "answer_recorded_run",
-    "check_labels",
     "claim_rows_via_node",
     "count_answered",
     "lab_checks_of_contract",

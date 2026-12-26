@@ -267,6 +267,9 @@ def map_dod_checks(state: dict[str, object]) -> DodReading:
                 else (),
                 repositories=_check_repositories(item, state),
                 lab_commands=tuple(str(c) for c in item.get("lab_commands") or ()),
+                record_labels=tuple(str(b) for b in binds)
+                if item.get("lab_commands") and isinstance(binds, list)
+                else (),
             )
         )
     if checks and all(c.evidence_id == "contract" for c in checks):

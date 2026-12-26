@@ -23,7 +23,6 @@ with workflow.unsafe.imports_passed_through():
     from omnimarket.handlers.runtime_proof_close_rules import MERGED_NOT_PROVEN_RUNNING
 
 from omnimarket.models.criterion_reading.model_recorded_check_run import (
-    UNBOUND_LABEL,
     EnumRecordedRunReason,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_falsifier import (
@@ -53,7 +52,7 @@ def _with_recorded_runs(ev: ModelTicketEvidence) -> ModelTicketEvidence:
         if not check.lab_commands:
             checks.append(check)
             continue
-        labels = check.binds or (UNBOUND_LABEL,)
+        labels = check.lab_labels
         found = {
             a.label: a for a in ev.recorded_runs if a.evidence_id == check.evidence_id
         }

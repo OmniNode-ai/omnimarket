@@ -31,6 +31,9 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers import (
 from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_eligibility import (
     decide_eligibility,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
+    map_dod_checks,
+)
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckStatus,
     EnumCloserVerdict,
@@ -88,10 +91,11 @@ def _answers(
     changes: tuple[ModelMergedChange, ...] | None = (CHANGE,),
     records_error: str | None = None,
     now: datetime = NOW,
+    check: ModelCheckResult = CHECK,
 ) -> Any:
     return recorded.recorded_run_answers(
         ticket_id=TICKET,
-        checks=(CHECK,),
+        checks=(check,),
         runs=runs,
         records_error=records_error,
         changes=changes,
@@ -385,3 +389,211 @@ def test_run_answers_or_names_why_not_in_the_closeout_counts(answered: bool) -> 
     assert counted["skipped_count"] == (0 if answered else 1)
     assert counted["status"] == ("verified" if answered else "failed")
     assert state["verified_count"] == 1
+
+
+@pytest.mark.parametrize("drafts", [[], ["AC1"]])
+def test_run_answers_or_names_why_not_for_a_draft_bound_check(
+    drafts: list[str],
+) -> None:
+    # The recorder labels the run as the contract binds it, accepted or not.
+    _, _, (check,) = map_dod_checks(
+        {
+            "checks": [
+                {
+                    "evidence_id": "dod-proof",
+                    "status": "skipped",
+                    "binds_ac": ["AC1"],
+                    "draft_binds_ac": drafts,
+                    "lab_commands": [COMMAND],
+                }
+            ]
+        }
+    )
+    assert check.binds == (() if drafts else ("AC1",))
+    run = ModelRecordedCheckRun.model_validate(_fields(label="AC1"))
+    (answer,) = recorded.recorded_run_answers(
+        ticket_id=TICKET,
+        checks=(check,),
+        runs=(run,),
+        records_error=None,
+        changes=(CHANGE,),
+        containments=(
+            ModelChangeContainment(
+                repository="omnimarket",
+                commit=MERGE,
+                revision=REVISION,
+                contained=True,
+            ),
+        ),
+        settings=SETTINGS,
+        limit_error=None,
+        writer_lanes=("writer-lane",),
+        now=NOW,
+    )
+    assert answer.reason == EnumRecordedRunReason.ANSWERED
+    eligibility = decide_eligibility(
+        ModelTicketEvidence(ticket_id=TICKET, checks=(check,), recorded_runs=(answer,))
+    )
+    assert not any("dod-proof" in m for m in eligibility.missing)
+
+
+def _record(**changes: Any) -> ModelRecordedCheckRun:
+    return ModelRecordedCheckRun.model_validate(_fields(**changes))
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("evidence_id", " "),
+        ("command", " "),
+        ("host", " "),
+        ("producer_lane", " "),
+        ("revision", "a" * 12),
+    ],
+)
+def test_record_names_every_field_with_a_concrete_value(name: str, value: str) -> None:
+    with pytest.raises(ValidationError, match=name):
+        _record(**{name: value})
+
+
+@pytest.mark.parametrize("order", [(0, 3), (3, 0)])
+def test_run_answers_or_names_why_not_when_two_runs_end_at_one_time(
+    order: tuple[int, int],
+) -> None:
+    (answer,) = _answers(tuple(_record(exit_code=code) for code in order))
+    assert answer.reason == EnumRecordedRunReason.NONZERO_EXIT
+
+
+def test_run_answers_or_names_why_not_for_a_run_killed_by_a_signal() -> None:
+    (answer,) = _answers((_record(exit_code=-9),))
+    assert answer.reason == EnumRecordedRunReason.NONZERO_EXIT
+
+
+def test_run_answers_or_names_why_not_when_one_of_two_changes_is_lacking() -> None:
+    other = "c" * 40
+    second = ModelMergedChange(
+        repository="omnimarket", name="omnimarket#2", commit=other, merged_at=NOW
+    )
+    (answer,) = recorded.recorded_run_answers(
+        ticket_id=TICKET,
+        checks=(CHECK,),
+        runs=(_record(),),
+        records_error=None,
+        changes=(CHANGE, second),
+        containments=tuple(
+            ModelChangeContainment(
+                repository="omnimarket",
+                commit=commit,
+                revision=REVISION,
+                contained=contained,
+            )
+            for commit, contained in ((MERGE, True), (other, False))
+        ),
+        settings=SETTINGS,
+        limit_error=None,
+        writer_lanes=("writer-lane",),
+        now=NOW,
+    )
+    assert answer.reason == EnumRecordedRunReason.REVISION_LACKS_CHANGE
+    assert "omnimarket#2" in answer.detail
+
+
+def test_run_answers_or_names_why_not_for_a_writer_between_two_merges() -> None:
+    changes = tuple(
+        ModelMergedChange(
+            repository="omnimarket",
+            name=f"omnimarket#{day}",
+            commit=MERGE,
+            merged_at=datetime(2026, 1, day, tzinfo=UTC),
+        )
+        for day in (1, 3)
+    )
+
+    def rows(since: datetime, ticket_id: str) -> tuple[str, ...]:
+        return ("2026-01-02T00:00:00Z | CLAIM | lane=second | ticket=OMN-1 | x",)
+
+    assert recorded.read_writer_lanes(TICKET, changes, 3600, rows) == ("second",)
+
+
+def test_run_answers_or_names_why_not_for_another_criterions_record() -> None:
+    check = CHECK.model_copy(update={"binds": ("AC1",)})
+    assert recorded.newest_run((_record(label="AC2"),), "AC1", "dod-proof") is None
+    (answer,) = recorded.recorded_run_answers(
+        ticket_id=TICKET,
+        checks=(check,),
+        runs=(_record(label="AC2"),),
+        records_error=None,
+        changes=(CHANGE,),
+        containments=(),
+        settings=SETTINGS,
+        limit_error=None,
+        writer_lanes=("writer-lane",),
+        now=NOW,
+    )
+    assert answer.reason == EnumRecordedRunReason.NO_RECORDED_RESULT
+
+
+def test_run_answers_or_names_why_not_until_every_label_is_answered() -> None:
+    check = CHECK.model_copy(update={"binds": ("AC1", "AC2")})
+    answers = recorded.recorded_run_answers(
+        ticket_id=TICKET,
+        checks=(check,),
+        runs=(_record(label="AC1"),),
+        records_error=None,
+        changes=(CHANGE,),
+        containments=(
+            ModelChangeContainment(
+                repository="omnimarket",
+                commit=MERGE,
+                revision=REVISION,
+                contained=True,
+            ),
+        ),
+        settings=SETTINGS,
+        limit_error=None,
+        writer_lanes=("writer-lane",),
+        now=NOW,
+    )
+    eligibility = decide_eligibility(
+        ModelTicketEvidence(ticket_id=TICKET, checks=(check,), recorded_runs=answers)
+    )
+    assert "lab check dod-proof: no recorded result" in eligibility.missing
+
+
+def test_run_answers_or_names_why_not_from_the_publications() -> None:
+    mine = _record()
+    published = [
+        _record(ticket_id="OMN-2").model_dump_json().encode(),
+        mine.model_dump_json().encode(),
+    ]
+    assert recorded.read_recorded_runs(TICKET, published) == (mine,)
+    # A publication that cannot be read may be a newer run of this ticket.
+    with pytest.raises(ValueError, match="Expecting value"):
+        recorded.read_recorded_runs(TICKET, [*published, b"not json"])
+
+
+@pytest.mark.parametrize("label", ["AC1", "AC2", "unbound"])
+def test_run_answers_or_names_why_not_when_every_binding_is_retired(
+    label: str,
+) -> None:
+    # dod_verify leaves a retired label out; the recorder still labels the run as the contract lists it.
+    _, _, (check,) = map_dod_checks(
+        {
+            "checks": [
+                {
+                    "evidence_id": "dod-proof",
+                    "status": "skipped",
+                    "binds_ac": [],
+                    "lab_commands": [COMMAND],
+                }
+            ]
+        }
+    )
+    (answer,) = _answers((_record(label=label),), check=check)
+    assert answer.reason == EnumRecordedRunReason.ANSWERED
+    eligibility = decide_eligibility(
+        ModelTicketEvidence(ticket_id=TICKET, checks=(check,), recorded_runs=(answer,))
+    )
+    assert not any("dod-proof" in m for m in eligibility.missing)
+    (other,) = _answers((_record(label=label, evidence_id="dod-other"),), check=check)
+    assert other.reason == EnumRecordedRunReason.NO_RECORDED_RESULT
