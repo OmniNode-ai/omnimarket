@@ -4289,6 +4289,7 @@ class EvidenceCollector:
             runner=runner,
             repo_dir=repo_dir,
             timeout_seconds=max(1, int(clamp_to_budget(_check_timeout_s()))),
+            cited_tickets=(ticket_id,),
         )
         return [self._with_control(head, control), *results[1:]]
 

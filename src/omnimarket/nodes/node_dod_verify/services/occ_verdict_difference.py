@@ -40,6 +40,7 @@ from omnimarket.enums.enum_check_proof_class import EnumCheckProofClass
 from omnimarket.enums.enum_occ_verdict_difference_reason import (
     EnumOccVerdictDifferenceReason,
 )
+from omnimarket.models.test_side_paths import is_test_record_path, is_test_side_path
 from omnimarket.nodes.node_dod_verify.models.model_occ_verdict_difference import (
     ModelNewPathVerdict,
     ModelOccVerdict,
@@ -93,15 +94,6 @@ DEPENDENCY_REPIN_PACKAGE_LOCK_BASENAMES: Final[frozenset[str]] = frozenset(
     {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock"}
 )
 
-# OMN-20917: receipt-gate.yml TEST_SIDE, overlaid on the merge base.
-TEST_SIDE_PATTERN: Final[re.Pattern[str]] = re.compile(
-    r"^tests?/|/tests?/|(^|/)conftest\.py$|(^|/)test_[^/]*\.py$|_test\.py$"
-)
-
-
-def is_test_side(path: str) -> bool:
-    return TEST_SIDE_PATTERN.search(path) is not None
-
 
 def classify_dependency_repin(
     changed_paths: Sequence[str],
@@ -123,7 +115,11 @@ def classify_dependency_repin(
         return False, "no changed files observed"
     cited = {f"contracts/{ticket}.yaml" for ticket in tickets}
     product_paths = [
-        path for path in changed_paths if not is_test_side(path) and path not in cited
+        path
+        for path in changed_paths
+        if not is_test_side_path(path)
+        and not is_test_record_path(path)
+        and path not in cited
     ]
     if not product_paths:
         return False, "only the evidence side changed"
