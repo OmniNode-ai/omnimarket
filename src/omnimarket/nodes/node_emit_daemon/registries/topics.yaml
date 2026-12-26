@@ -1055,6 +1055,19 @@ events:
     required_fields: [profile, reason, elapsed_ms]
 
   # =========================================================================
+  # Compaction restore measurement (OMN-27492): the command the hook adapter
+  # queues after a compaction restore. node_owned: never a hook script.
+  # =========================================================================
+  compaction.restore.requested:
+    node_owned: true
+    fan_out:
+      - topic: "onex.cmd.omnimarket.compaction-restore-requested.v1"
+        tier: telemetry
+        description: "Restore measure command of one compaction restore"
+    partition_key_field: session_id
+    required_fields: [session_id, compaction_id, compacted_at, overlay]
+
+  # =========================================================================
   # Context compaction (OMN-21112): two restricted commands, six receipts.
   # Receipt schemas carry ids, hashes, counts, names and enums only.
   # node_owned: the orchestrator node emits these, never a Claude Code hook, so

@@ -28,6 +28,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill imp
     ModelFloorBackfillRequest,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
+    EnumLaneBoundSource,
     EnumLaneFillRefusal,
     ModelLaneFillRefusal,
     ModelLaneFillTickRequest,
@@ -102,6 +103,8 @@ class HandlerLaneFillTick:
         keep_previous: Callable[[ModelPreviousPass], None],
         stage: Callable[[str], None] = lambda _text: None,
         runner_fit: Callable[[], int | None] = lambda: None,
+        stored_min_lanes: int | None = None,
+        stored_max_lanes: int | None = None,
     ) -> None:
         self._read_settings = read_settings
         self._read_lanes = read_lanes
@@ -122,6 +125,8 @@ class HandlerLaneFillTick:
         self._keep_previous = keep_previous
         self._stage = stage
         self._runner_fit = runner_fit
+        self._stored_min_lanes = stored_min_lanes
+        self._stored_max_lanes = stored_max_lanes
 
     def _placeable(self) -> tuple[int, float]:
         """The lines this pass can still start, in whole waves, and the seconds left until its last start time."""
@@ -131,6 +136,17 @@ class HandlerLaneFillTick:
         return self._wave_size * (1 + int(left // self._placement_seconds)), left
 
     def handle(self, request: ModelLaneFillTickRequest) -> ModelLaneFillTickResult:
+        # The settings store's floor and ceiling win; the command line holds only for a bound the store holds none of.
+        min_lanes, floor_source = request.min_lanes, EnumLaneBoundSource.COMMAND_LINE
+        if self._stored_min_lanes is not None:
+            min_lanes, floor_source = self._stored_min_lanes, EnumLaneBoundSource.STORE
+        max_lanes, ceiling_source = request.max_lanes, EnumLaneBoundSource.COMMAND_LINE
+        if self._stored_max_lanes is not None:
+            max_lanes, ceiling_source = (
+                self._stored_max_lanes,
+                EnumLaneBoundSource.STORE,
+            )
+
         def refused(
             kind: EnumLaneFillRefusal,
             detail: str,
@@ -139,7 +155,9 @@ class HandlerLaneFillTick:
             running: int = 0,
         ) -> ModelLaneFillTickResult:
             return ModelLaneFillTickResult(
-                min_lanes=request.min_lanes,
+                min_lanes=min_lanes,
+                floor_source=floor_source,
+                ceiling_source=ceiling_source,
                 ceiling=ceiling,
                 running=running,
                 room=0,
@@ -162,7 +180,9 @@ class HandlerLaneFillTick:
                 else EnumLaneFillRefusal.STORE_UNAVAILABLE
             )
             return refused(kind, str(exc))
-        ceiling = min(request.max_lanes, settings.max_running_lanes)
+        ceiling = min(max_lanes, settings.max_running_lanes)
+        if settings.max_running_lanes < max_lanes:
+            ceiling_source = EnumLaneBoundSource.STORE
 
         # A minute ahead, so a row stamped by a host whose clock runs fast is inside the last window.
         until = self._now + timedelta(minutes=1)
@@ -183,7 +203,7 @@ class HandlerLaneFillTick:
             "settled_lanes": tuple(f"{e.lane}:{e.outcome}" for e in settled.endings),
         }
         self._stage(f"lanes-read running={running}")
-        floor_bound = min(request.min_lanes, ceiling)
+        floor_bound = min(min_lanes, ceiling)
         endings = tuple(e.lane for e in settled.endings)
         ended = _ended_since(self._read_previous(), lanes, endings)
         # Lanes end faster than passes come, so filling to the floor alone leaves the average under it (OMN-28003 AC11).
@@ -205,7 +225,9 @@ class HandlerLaneFillTick:
 
         if request.dry_run:
             return ModelLaneFillTickResult(
-                min_lanes=request.min_lanes,
+                min_lanes=min_lanes,
+                floor_source=floor_source,
+                ceiling_source=ceiling_source,
                 ceiling=ceiling,
                 running=running,
                 room=room,
@@ -255,7 +277,9 @@ class HandlerLaneFillTick:
                 request,
             )
         result = ModelLaneFillTickResult(
-            min_lanes=request.min_lanes,
+            min_lanes=min_lanes,
+            floor_source=floor_source,
+            ceiling_source=ceiling_source,
             ceiling=ceiling,
             running=running,
             room=room,
@@ -269,8 +293,7 @@ class HandlerLaneFillTick:
             placed_lanes=tuple(
                 p.lane for p in launched.placements if p.outcome == "placed"
             ),
-            queue_empty=running + launched.placed < request.min_lanes
-            and plan.pending == 0,
+            queue_empty=running + launched.placed < min_lanes and plan.pending == 0,
             shortfall=late or launched.shortfall,
             **reading,
         )
@@ -310,7 +333,7 @@ class HandlerLaneFillTick:
         floor = self._keep_floor(
             ModelFloorBackfillRequest(
                 count=result.running,
-                floor=min(request.min_lanes, result.ceiling),
+                floor=min(result.min_lanes, result.ceiling),
                 pending=0,
                 refusal=result.refusal.kind.value,
             )

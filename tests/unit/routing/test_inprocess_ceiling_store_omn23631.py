@@ -21,6 +21,8 @@ from omnimarket.handlers.overlay_store.store_bus_snapshot import (
     BusSnapshotOverlayStore,
 )
 from omnimarket.handlers.routing.measured_correct_ceiling import (
+    InputLimitNotDeclaredError,
+    grounded_input_budget,
     local_input_window,
     measured_correct_ceiling,
     required_input_ceiling,
@@ -31,6 +33,10 @@ pytestmark = pytest.mark.unit
 
 _BUDGET = "node_delegation_code_budget_compute"
 _LOADER = "node_overlay_store_load_effect"
+_SETTABLE = (
+    Path(__file__).resolve().parents[3]
+    / "src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml"
+)
 _FIXTURE = next(
     (Path(__file__).resolve().parents[2] / "nodes" / _BUDGET / "fixtures").rglob(
         "overlay.yaml"
@@ -104,6 +110,44 @@ def test_unreadable_store_is_a_typed_refusal_naming_the_store(
 
     assert "onex.snapshot.projection.overlay-store.v1" in str(raised.value)
     assert _BUDGET in str(raised.value)
+
+
+class _NoPackagedBudget:
+    max_grounded_input_tokens = None
+
+
+def test_summarization_delegation_reads_the_local_coder_limit_from_the_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _lane(monkeypatch, tmp_path)
+    _store_holds(monkeypatch, _document(summarization=4000))
+
+    assert (
+        grounded_input_budget("local-coder", "summarization", _NoPackagedBudget())
+        == 4000
+    )
+
+
+def test_unset_summarization_limit_is_a_refusal_naming_the_settings_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _lane(monkeypatch, tmp_path)
+    _store_holds(monkeypatch, _document(code_generation=4000))
+    setting = next(
+        row
+        for row in yaml.safe_load(_SETTABLE.read_text(encoding="utf-8"))[
+            "settable_settings"
+        ]
+        if row["overlay_id"] == _BUDGET
+    )
+
+    with pytest.raises(InputLimitNotDeclaredError) as raised:
+        grounded_input_budget("local-coder", "summarization", _NoPackagedBudget())
+
+    refusal = str(raised.value)
+    assert "delegation.code_budget.input_ceilings.local-coder.summarization" in refusal
+    assert f"onex settings set {_BUDGET} {setting['key']}" in refusal
+    assert "packaged value" not in refusal
 
 
 @pytest.mark.parametrize(
