@@ -151,20 +151,28 @@ def test_refused_binding_holds_merge_of_the_named_pull_request_only() -> None:
     assert _decide(other) == ([HEAD], [])
 
 
+def test_refused_binding_holds_merge_from_a_row_of_an_earlier_tick() -> None:
+    row = ModelLandingLedgerRow(ts=REFUSAL_ROW[:20], rtype="MSG", text=REFUSAL_ROW)
+    facts = HandlerPrLandingLedgerFacts().handle(
+        ModelLandingLedgerRows(now=NOW, rows=(), history_rows=(row,))
+    )
+    assert [v.head_sha for v in facts.binding_verdicts[SHORT]] == [HEAD]
+
+
 @pytest.mark.parametrize(
     "line",
     [
         # Prose that only mentions or quotes a refusal is not a verdict.
-        "2026-12-26T12:30:00Z | MSG | from=a | to=b | a lane wrote: AC7 NOT accepted. "
+        "2026-12-26T12:20:00Z | MSG | from=a | to=b | a lane wrote: AC7 NOT accepted. "
         f"omnimarket#9191 head={HEAD}",
         # A short head names no head.
-        "2026-12-26T12:30:00Z | MSG | from=a | to=b | AC7 NOT accepted. "
+        "2026-12-26T12:20:00Z | MSG | from=a | to=b | AC7 NOT accepted. "
         "omnimarket#9191 head=8e5ea3da",
         # Only MSG and STATUS rows carry verdicts.
-        "2026-12-26T12:30:00Z | FRICTION | lane=a | AC7 NOT accepted. "
+        "2026-12-26T12:20:00Z | FRICTION | lane=a | AC7 NOT accepted. "
         f"omnimarket#9191 head={HEAD}",
         # A typed verdict with no binding says nothing about one.
-        "2026-12-26T12:30:00Z | MSG | from=a | to=b "
+        "2026-12-26T12:20:00Z | MSG | from=a | to=b "
         f"| pr={SHORT} | head={HEAD} | verdict=refused | no",
     ],
 )
