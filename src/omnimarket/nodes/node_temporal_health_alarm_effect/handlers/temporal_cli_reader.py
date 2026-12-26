@@ -5,6 +5,7 @@ closed runs of each declared schedule.
 
 A CLI that is missing, times out or exits non-zero reads as the server not answering; a task queue with no listed
 poller reads as the worker not polling. The newest poll is the latest ``lastAccessTime`` among the listed pollers.
+A task queue whose describe exits non-zero is also named as unread.
 A schedule whose run list cannot be read is named as unread; after one timed-out list the rest are not tried.
 """
 
@@ -174,6 +175,7 @@ def read_facts(
             read_at=read_at,
             server_answers=True,
             worker_polling=False,
+            task_queue_unread=True,
             detail=f"task-queue describe exit={code} {_tail(err or out)}".strip(),
             schedule_runs=schedule_runs,
             unread_schedules=unread,

@@ -28,6 +28,7 @@ class ModelTemporalHealthFacts(BaseModel):
     read_at: datetime
     server_answers: bool
     worker_polling: bool
+    task_queue_unread: bool = False
     newest_poll_at: datetime | None = None
     detail: str = ""
     schedule_runs: tuple[ModelScheduleRuns, ...] = ()
