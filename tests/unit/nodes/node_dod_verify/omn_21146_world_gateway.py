@@ -14,6 +14,10 @@ from __future__ import annotations
 from typing import Any
 
 from omnimarket.handlers.scm.handler_gateway_read_client import GatewayReadError
+from omnimarket.models.model_github_gateway_io import (
+    ModelCommitCheckRollupResult,
+    ModelRollupCheckRun,
+)
 from omnimarket.nodes.node_github_repo_gateway_effect.models.model_gateway_io import (
     EnumGithubGatewayOperation,
     GithubGatewayResult,
@@ -57,6 +61,26 @@ class WorldGateway:
                     ModelCheckRun.model_validate(row)
                     for row in rows
                     if request.check_name in (None, row["name"])
+                ],
+            )
+        if request.operation is EnumGithubGatewayOperation.COMMIT_CHECK_ROLLUP:
+            assert request.head_sha is not None
+            rows = self._check_runs.get((request.repo, request.head_sha)) or []
+            if rows == [{"unreadable": True}]:
+                raise GatewayReadError("gateway commit_check_rollup: HTTP 502")
+            return ModelCommitCheckRollupResult(
+                repo=request.repo,
+                head_sha=request.head_sha,
+                truncated=False,
+                check_runs=[
+                    ModelRollupCheckRun.model_validate(
+                        {
+                            k: v
+                            for k, v in row.items()
+                            if k in ModelRollupCheckRun.model_fields
+                        }
+                    )
+                    for row in rows
                 ],
             )
         if request.operation is EnumGithubGatewayOperation.MERGED_PR:

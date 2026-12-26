@@ -243,25 +243,6 @@ class World:
         monkeypatch.delenv("CONTRACT_REPO_DIR", raising=False)
         monkeypatch.setattr(hd_mod, "_default_local_source", DodEvidenceLocalSource)
 
-        def no_gh(argv: list[str], timeout_s: int) -> tuple[object | None, str]:
-            raise AssertionError(f"unexpected GitHub read: {argv}")
-
-        def check_runs(
-            argv: list[str], timeout_s: int
-        ) -> tuple[list[dict[str, object]] | None, str]:
-            endpoint = argv[3]
-            assert "/check-runs?" in endpoint, argv
-            repo = endpoint.removeprefix("repos/").split("/commits/")[0]
-            sha = endpoint.split("/commits/")[1].split("/")[0]
-            rows = self.check_runs.get((repo, sha))
-            return (
-                (None, "HTTP 502")
-                if rows == [{"unreadable": True}]
-                else (rows or [], "")
-            )
-
-        monkeypatch.setattr(hd_mod, "_gh_json", no_gh)
-        monkeypatch.setattr(hd_mod, "_gh_json_lines", check_runs)
         # OMN-21146: a ``gh`` on PATH that fails on any call and records it,
         # and the GitHub gateway answering from this world. Imported here so
         # this module still imports at a commit without the gateway client.

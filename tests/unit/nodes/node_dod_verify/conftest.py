@@ -32,6 +32,9 @@ from omnimarket.nodes.node_dod_verify.services import merged_pr_facts
 from omnimarket.nodes.node_dod_verify.services.evidence_collector import (
     EvidenceCollector,
 )
+from tests.unit.nodes.node_dod_verify.omn_21146_gh_fixture_gateway import (
+    GhFixtureGateway,
+)
 
 
 class EmptyLocalSource(DodEvidenceLocalSource):
@@ -82,6 +85,11 @@ class EmptyLocalSource(DodEvidenceLocalSource):
 def _no_host_local_source(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         hd_mod, "_default_local_source", EmptyLocalSource, raising=False
+    )
+    # OMN-21146: GitHub is the gateway node; here it answers from the test's
+    # faked ``subprocess.run`` and never starts a real ``gh``.
+    monkeypatch.setattr(
+        hd_mod, "_default_gateway_client", GhFixtureGateway, raising=False
     )
     monkeypatch.setattr(hd_mod, "_REQUIRED_CONTEXTS_CACHE", {}, raising=False)
     monkeypatch.setattr(hd_mod, "_MERGED_CHECKS_GREEN_CACHE", {}, raising=False)

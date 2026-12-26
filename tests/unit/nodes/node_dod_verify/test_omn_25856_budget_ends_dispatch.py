@@ -33,6 +33,9 @@ from omnimarket.nodes.node_dod_verify.services import dispatch_budget
 from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
     dispatch_budget as open_budget,
 )
+from omnimarket.nodes.node_dod_verify.services.dod_github_reads import (
+    DodGithubReads,
+)
 from omnimarket.nodes.node_dod_verify.services.evidence_collector import (
     EvidenceCollector,
 )
@@ -43,19 +46,19 @@ _BUDGET_S = 1.5
 _SLOW_S = 8
 
 
-def test_gh_json_is_cut_at_the_budget() -> None:
+class _SlowGateway:
+    def read(self, request: Any) -> Any:
+        time.sleep(_SLOW_S)
+        raise AssertionError("the read was not cut at the budget")
+
+
+def test_gateway_read_is_cut_at_the_budget() -> None:
+    gateway: Any = _SlowGateway()
     started = time.monotonic()
     with open_budget(_BUDGET_S):
-        data, _detail = gh_effect._gh_json(["sleep", str(_SLOW_S)], 30)
+        data, detail = DodGithubReads(gateway).pr_view("o/r", 1)
     assert data is None
-    assert time.monotonic() - started < _BUDGET_S + 2.0
-
-
-def test_gh_json_lines_is_cut_at_the_budget() -> None:
-    started = time.monotonic()
-    with open_budget(_BUDGET_S):
-        items, _detail = gh_effect._gh_json_lines(["sleep", str(_SLOW_S)], 30)
-    assert items is None
+    assert "dispatch budget" in detail
     assert time.monotonic() - started < _BUDGET_S + 2.0
 
 

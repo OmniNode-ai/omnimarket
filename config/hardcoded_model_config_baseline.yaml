@@ -7913,12 +7913,6 @@ entries:
     content_sha1: 538da40f7387414145c20aba9b379db33ed164e2
   - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
     family: O
-    content_sha1: 6e4f3d35740445f180d5755e4b378dba19679830
-  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
-    family: O
-    content_sha1: 7f3f6b5ab24a4e5a77cf4f3ab1e9304134a31b97
-  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
-    family: O
     content_sha1: e6c0bcef69619d5e6ff543e2fb96abb267fe5a65
   - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
     family: O
