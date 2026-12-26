@@ -13,6 +13,12 @@ interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn28510-own-clock:
+      - label: "AC5"
+        criterion_hash: "46ab6dd9b428bba2650b8c6263c61ee64221e5c2faac246c349fcdd80bb56a00"
+        proposed_by: "lane=bringin2-2015"
+        accepted_by: "lane=accept7-2245"
+        accepted_at: "2026-12-26T22:55:00Z"
     dod-omn28510-slow-ticket:
       - label: AC1
         criterion_hash: 3c9ac238594d606fbcc10abe7567e011fc240e8fee3eec934f27e4ca67e12e49
@@ -116,12 +122,6 @@ dod_evidence:
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC5]
-    ac_bindings:
-      - label: "AC5"
-        criterion_hash: "46ab6dd9b428bba2650b8c6263c61ee64221e5c2faac246c349fcdd80bb56a00"
-        proposed_by: "lane=bringin2-2015"
-        accepted_by: "lane=accept7-2245"
-        accepted_at: "2026-12-26T22:55:00Z"
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_unrun_retry.py -q --no-cov -n 0 -p no:randomly -k another_threads_sleep
