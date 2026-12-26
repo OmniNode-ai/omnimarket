@@ -40,9 +40,11 @@ dod_evidence:
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
       projection writer's insert that skips a redelivery.
     source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
     checks:
       - check_type: command
-        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_projection_criterion_reading/handlers/handler_criterion_reading_writer.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class CriterionReadingProjectionWriter(' > /dev/null"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_projection_criterion_reading/writer_criterion_reading.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'DO NOTHING RETURNING ticket_id' > /dev/null"
         cwd: .
   - id: dod-omn28328-reading-integration-proof
     description: Run the projection tests at the pushed revision on a lab worker. It binds no criterion.
