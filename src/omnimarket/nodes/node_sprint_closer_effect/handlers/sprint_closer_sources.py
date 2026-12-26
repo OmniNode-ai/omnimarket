@@ -87,12 +87,14 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_falsifier
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_reading import (
     containments_of,
+    contract_changed_at,
     lab_reading_labels,
     merged_changes_of,
     merged_states_of,
     read_containments,
     read_criterion_readings,
     readings_owed,
+    second_reading_checks,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_recorded_run import (
     count_answered,
@@ -1048,6 +1050,26 @@ class LiveSprintCloserSources:
             open_prs=open_pr_ids,
             child_count=issue.child_count,
         )
+        if second_reading_checks(evidence):
+            if not lab_reading_labels(falsifiers):
+                readings, readings_error, changes, containments = self._lab_facts(
+                    ticket_id, merged_prs
+                )
+            changed_at = contract_changed_at(
+                ticket_id,
+                contract_ref,
+                [c.evidence_id for c in checks],
+                cast("Path | None", getattr(self.closeout, "home_root", None)),
+                self.overlay,
+            )
+            update = {
+                "readings": readings,
+                "readings_error": readings_error,
+                "merged_changes": changes,
+                "containments": containments,
+                "contract_changed_at": changed_at,
+            }
+            evidence = evidence.model_copy(update=update)
         decide = SprintCloserDecision(plan.actor, last_fingerprint(bodies))
         decision = decide.handle(evidence)
         owed = readings_owed(evidence, decision.eligibility)

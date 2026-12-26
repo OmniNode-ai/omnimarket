@@ -9,7 +9,8 @@ is listed as evidence and the ticket is left with the refusal ``MERGED_NOT_PROVE
 refuses a merge with no runtime proof (OMN-22334). A SEEN RUNNING reading or a ticked box meets nothing either.
 
 A requirement that begins "integrated:" is the exception (OMN-28327): no check answers it and it needs none bound;
-only a lab reading does (``sprint_closer_lab_reading``).
+only a lab reading does (``sprint_closer_lab_reading``). A requirement whose falsifier no bound check can be told to
+answer is also answered by a second worker's reading that judges a passing behaviour check bound to it (OMN-28336).
 
 ``missing`` names each reason a ticket is left.
 """
@@ -22,58 +23,27 @@ from temporalio import workflow
 with workflow.unsafe.imports_passed_through():
     from omnimarket.handlers.runtime_proof_close_rules import MERGED_NOT_PROVEN_RUNNING
 
-from omnimarket.models.criterion_reading.model_recorded_check_run import (
-    EnumRecordedRunReason,
-)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_falsifier import (
     answering_checks,
     describe_targets,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_reading import (
+    LabJudgment,
     judge_lab_readings,
+    judge_second_readings,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_reading import (
+    with_recorded_runs as _with_recorded_runs,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckStatus,
     EnumCloserRefusal,
     EnumCloserVerdict,
     EnumFalsifierKind,
+    EnumLabReadingHold,
     ModelEligibility,
     ModelTicketEvidence,
 )
-
-
-def _with_recorded_runs(ev: ModelTicketEvidence) -> ModelTicketEvidence:
-    """A lab check passes when every label of it has a recorded run that answers, and is otherwise unrun.
-
-    Its detail is then the reason of each label that has none, so it is never reported as failed or passed.
-    """
-    checks = []
-    for check in ev.checks:
-        if not check.lab_commands:
-            checks.append(check)
-            continue
-        labels = check.lab_labels
-        found = {
-            a.label: a for a in ev.recorded_runs if a.evidence_id == check.evidence_id
-        }
-        reasons = dict.fromkeys(
-            found[label].detail if label in found else "no recorded result"
-            for label in labels
-            if label not in found
-            or found[label].reason is not EnumRecordedRunReason.ANSWERED
-        )
-        checks.append(
-            check.model_copy(
-                update={"status": EnumCheckStatus.NOT_RUN, "detail": "; ".join(reasons)}
-                if reasons
-                else {
-                    "status": EnumCheckStatus.PASS,
-                    "detail": "",
-                    "test_commands": check.lab_commands,
-                }
-            )
-        )
-    return ev.model_copy(update={"checks": tuple(checks)})
 
 
 def decide_eligibility(ev: ModelTicketEvidence) -> ModelEligibility:
@@ -86,6 +56,7 @@ def decide_eligibility(ev: ModelTicketEvidence) -> ModelEligibility:
         )
 
     lab = judge_lab_readings(ev)
+    second = judge_second_readings(ev)
     if ev.checks:
         bound: dict[str, list[str]] = {}
         for check in ev.checks:
@@ -118,7 +89,7 @@ def decide_eligibility(ev: ModelTicketEvidence) -> ModelEligibility:
                 missing.append(
                     f"{label} is bound by no dod_verify check in the contract"
                 )
-        answered, unanswered = _falsifiers(ev, bound)
+        answered, unanswered = _falsifiers(ev, bound, second)
         evidence.extend(answered)
         missing.extend(unanswered)
     else:
@@ -144,6 +115,7 @@ def decide_eligibility(ev: ModelTicketEvidence) -> ModelEligibility:
 
     missing.extend(ev.requirement_holds)
     evidence.extend(lab.answers)
+    evidence.extend(second.answers)
     missing.extend(f"{h.label} is open: {h.detail}" for h in lab.holds)
 
     refusal: EnumCloserRefusal | None = None
@@ -168,7 +140,12 @@ def decide_eligibility(ev: ModelTicketEvidence) -> ModelEligibility:
             missing=tuple(missing),
             refusal=refusal,
             lab_answered=lab.answered,
-            lab_holds=lab.holds,
+            lab_holds=tuple(
+                sorted(
+                    (*lab.holds, *second.holds),
+                    key=lambda h: ev.criteria.index(h.label),
+                )
+            ),
         )
     return ModelEligibility(
         ticket_id=ev.ticket_id,
@@ -179,8 +156,16 @@ def decide_eligibility(ev: ModelTicketEvidence) -> ModelEligibility:
     )
 
 
+def _with_hold(reason: str, label: str, second: LabJudgment) -> str:
+    """``reason``, and why no second reading answers the requirement when a source of readings says so."""
+    for hold in second.holds:
+        if hold.label == label and hold.reason is not EnumLabReadingHold.NO_SOURCE:
+            return f"{reason}; {hold.detail}"
+    return reason
+
+
 def _falsifiers(
-    ev: ModelTicketEvidence, bound: dict[str, list[str]]
+    ev: ModelTicketEvidence, bound: dict[str, list[str]], second: LabJudgment
 ) -> tuple[list[str], list[str]]:
     """For each bound criterion: the checks that answer its falsifier, or why it stays open."""
     typed = {f.label: f for f in ev.falsifiers}
@@ -192,20 +177,30 @@ def _falsifiers(
             falsifier is not None and falsifier.kind is EnumFalsifierKind.LAB_READING
         ):
             continue
+        if label in second.answered:
+            continue
         if falsifier is None or falsifier.kind is not EnumFalsifierKind.TEST_RUN:
             reason = (
                 falsifier.reason if falsifier else "its falsifier was not read"
             ) or "its falsifier is not a test run"
             unanswered.append(
-                f"{label} is open: the closer cannot tell that any bound check answers its falsifier: {reason}"
+                _with_hold(
+                    f"{label} is open: the closer cannot tell that any bound check answers its falsifier: {reason}",
+                    label,
+                    second,
+                )
             )
             continue
         ids = answering_checks(falsifier, ev.checks)
         if ids is None:
             where = f" in {falsifier.repository}" if falsifier.repository else ""
             unanswered.append(
-                f"{label} is open: no passing behaviour check bound to it ran "
-                f"{describe_targets(falsifier.targets)}{where}, which its falsifier names"
+                _with_hold(
+                    f"{label} is open: no passing behaviour check bound to it ran "
+                    f"{describe_targets(falsifier.targets)}{where}, which its falsifier names",
+                    label,
+                    second,
+                )
             )
             continue
         answered.append(f"{label} falsifier answered by {', '.join(ids)}")

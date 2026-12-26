@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: MIT
 schema_version: "1.0.0"
 ticket_id: OMN-28336
-title: "The ticket closer reads the usual sentences of the ticket form as a test run"
+title: "The ticket closer reads the usual sentences and accepts a second worker's reading"
 summary: >-
   A falsifier whose test command is followed by one of the usual sentences about that run is read as a test run, and
   words that ask for more than the run shows stay unread. The closed set read before is tried first and is unchanged.
-  The second worker's reading (AC4 to AC8 of the ticket) stays open and is not part of this change.
-delivers: [AC1, AC2, AC3]
+  A requirement the closer cannot read as a test run, or whose named test no passing check covers, is answered by a
+  second worker's reading that names a passing behaviour check bound to it. The lab run of one real ticket (AC8) stays
+  open and is not part of this change.
+delivers: [AC1, AC2, AC3, AC4, AC5, AC6, AC7]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -21,10 +23,21 @@ requirements:
         statement: "AC2: added words that ask for more than the run shows, such as a named case the test must hold, a count of mutation runs or a reading of a system, leave the requirement unread although the sentence before them is accepted"
       - id: AC3
         statement: "AC3: when the added words name the repository of the test, only a check that ran in that repository answers the requirement"
+      - id: AC4
+        statement: "AC4: a requirement whose words the closer cannot read as a test run, or whose named test no passing check covers, is answered by the newest reading of a second worker under the conditions that OMN-28327 sets for a lab reading"
+      - id: AC5
+        statement: "AC5: such a reading counts only when it names a behaviour check that passed in this same run and is bound to that label"
+      - id: AC6
+        statement: "AC6: a reading of an older text, a verdict not met, a revision without a merged change, a reader who started before the last merge or before the last change of the contract file, and anything unread each leave the ticket open with their own reason"
+      - id: AC7
+        statement: "AC7: for a ticket that nothing else stops, the run lists each such requirement with the kind of reading it needs, judge the bound test or read a running system, and with the checks a reading may name"
 evidence_requirements:
   - kind: tests
     description: Run the closer's falsifier tests.
     command: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q -k form_sentence
+  - kind: tests
+    description: Run the closer's second reading tests.
+    command: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q -k "second_reader or owed_kind_listed"
 emergency_bypass:
   enabled: false
   justification: ""
@@ -56,6 +69,51 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_sprint_closer_effect -q -k form_sentence_repository
+        cwd: .
+  - id: dod-omn28336-second-reader-answers
+    description: A second reading answers an unread requirement, newest first.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect -q -k second_reader_answers
+        cwd: .
+  - id: dod-omn28336-second-reader-check
+    description: Only a reading that names a passing bound behaviour check counts.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect -q -k second_reader_check
+        cwd: .
+  - id: dod-omn28336-second-reader-held
+    description: Each held case leaves the ticket open with its own reason.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect -q -k second_reader_held
+        cwd: .
+  - id: dod-omn28336-owed-kind-listed
+    description: The run lists each owed reading with its kind and checks.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect -q -k owed_kind_listed
+        cwd: .
+  - id: dod-omn28336-deploy-second-reading
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      second reading of an unread requirement.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/sprint_closer_lab_reading.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def judge_second_readings(' > /dev/null"
         cwd: .
   - id: dod-omn28336-deploy-head-content
     description: >-
