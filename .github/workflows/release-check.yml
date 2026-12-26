@@ -32,13 +32,6 @@ on:
       ref:
         description: 'Candidate ref to build and check (a tag such as omninode-onex-v0.0.8, or a commit sha).'
         required: true
-  # TEMPORARY (OMN-21261, Amendment 2026-12-24a). GitHub starts a workflow_dispatch workflow only
-  # once its file is on the default branch, so until this file merges, a push to its own branch
-  # runs the check. The trigger test fails while these lines are here. They come out before the
-  # pull request opens.
-  push:
-    branches:
-      - '*/OMN-21261-release-check'
 
 permissions:
   id-token: write
