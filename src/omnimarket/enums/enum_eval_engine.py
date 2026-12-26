@@ -14,6 +14,10 @@ class EnumEvalEngine(StrEnum):
     GLM = "glm"
     CODEX = "codex"
     CLAUDE = "claude"
+    #: An rsd try that no model answered, and one whose model is not known (OMN-28551).
+    #: Neither counts for a model.
+    NO_MODEL = "no_model"
+    UNKNOWN = "unknown"
 
 
 __all__ = ["EnumEvalEngine"]

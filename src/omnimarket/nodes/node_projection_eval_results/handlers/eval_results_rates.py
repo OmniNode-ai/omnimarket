@@ -17,6 +17,7 @@ from collections.abc import Iterable
 
 from omnimarket.enums.enum_eval_unscorable_reason import EnumEvalUnscorableClass
 from omnimarket.handlers.stats_wilson import wilson_interval
+from omnimarket.models.context_roi_trial_fields import RSD_TASK_SET_ID
 from omnimarket.models.delegation.model_size_band import EnumSizeBand
 from omnimarket.nodes.node_projection_eval_results.handlers.eval_results_mapping import (
     is_live_run,
@@ -34,7 +35,11 @@ SAMPLE_MISMATCH = "sample_mismatch"
 
 def first_tries(items: Iterable[ModelEvalItemRow]) -> tuple[ModelEvalItemRow, ...]:
     """Each task's first try (ordinal 1), at its latest outcome: the one stored row of that ordinal."""
-    return tuple(item for item in items if item.try_ordinal == 1)
+    return tuple(
+        item
+        for item in items
+        if item.try_ordinal == 1 and item.task_set_id != RSD_TASK_SET_ID
+    )
 
 
 def _infrastructure_unscorable(item: ModelEvalItemRow) -> bool:

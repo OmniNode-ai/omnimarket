@@ -31,6 +31,7 @@ from omnimarket.enums.enum_projection_noop_reason import (
     EnumProjectionNoopReason,
 )
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.models.context_roi_trial_fields import RSD_TASK_SET_ID
 from omnimarket.models.model_projection_request import ModelProjectionRequest
 from omnimarket.nodes.node_projection_eval_results.handlers.eval_results_deadline import (
     DISPATCH_DEADLINE_S,
@@ -55,6 +56,7 @@ from omnimarket.nodes.node_projection_eval_results.handlers.handler_projection_e
 )
 from omnimarket.nodes.node_projection_eval_results.models.model_eval_projection_io import (
     SOURCE_TOPICS,
+    TOPIC_CODE_TRY,
     TOPIC_SNAPSHOT,
     TOPIC_TICK,
     ModelEvalProjectionRequest,
@@ -90,6 +92,11 @@ _DLQ_REFUSALS = frozenset(
         EnumEvalRefusal.TRACE_DIGEST_MISMATCH,
         EnumEvalRefusal.UNMAPPED_TIER,
         EnumEvalRefusal.UNMAPPED_PROVIDER,
+        EnumEvalRefusal.UNKNOWN_TASK_SET,
+        EnumEvalRefusal.SIZE_NOT_MEASURED,
+        EnumEvalRefusal.CONFLICTING_ANSWER,
+        EnumEvalRefusal.RUN_MISMATCH,
+        EnumEvalRefusal.UNDECIDABLE_ANSWER,
     }
 )
 _TENANT_TABLE = "eval_item_scores"
@@ -113,6 +120,11 @@ def _tenant_stamp_is_usable(stamp: Any) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _only_rsd_tries(payload: dict[str, Any]) -> bool:
+    rows = payload.get("rows") or ()
+    return bool(rows) and all(row.get("task_set_id") == RSD_TASK_SET_ID for row in rows)
 
 
 class EvalResultsProjectionWriter(BaseProjectionRunner):
@@ -335,7 +347,7 @@ class EvalResultsProjectionWriter(BaseProjectionRunner):
                 )
             )
             try:
-                counts = await store.apply(plan, result)
+                counts, conflicts = await store.apply(plan, result)
             except Exception as exc:
                 if not is_not_materialized(exc):
                     raise
@@ -344,7 +356,8 @@ class EvalResultsProjectionWriter(BaseProjectionRunner):
             (topic, meta.partition, meta.offset), None
         )
         routed = 0
-        for refusal in result.refused:
+        refusals = (*result.refused, *conflicts)
+        for refusal in refusals:
             if refusal.reason in _DLQ_REFUSALS:
                 routed += int(
                     await route_to_dlq(
@@ -361,9 +374,18 @@ class EvalResultsProjectionWriter(BaseProjectionRunner):
         outcome: dict[str, Any] = {
             "rows_upserted": sum(counts.values()),
             **{f"{name}_written": n for name, n in counts.items()},
-            "refused": [r.model_dump(mode="json") for r in result.refused],
+            "refused": [r.model_dump(mode="json") for r in refusals],
             "dlq_routed": routed,
         }
+        if (
+            topic == TOPIC_CODE_TRY
+            and not refusals
+            and not outcome["rows_upserted"]
+            and _only_rsd_tries(payload)
+        ):
+            # Zero rows on purpose: each rsd answer is stored already, and rsd has no rate
+            # row to recount, unlike a repeated weekly try.
+            outcome[NOOP_REASON_KEY] = EnumProjectionNoopReason.SKIPPED.value
         if result.rates or result.items or result.run_record is not None:
             outcome["snapshot"] = await self._publish(
                 store, tenant, published_at=self._clock()

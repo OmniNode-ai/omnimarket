@@ -22,7 +22,7 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.enums.enum_proof_class import EnumProofClass
-from omnimarket.models.context_roi_trial_fields import ModelTrialFields
+from omnimarket.models.context_roi_trial_fields import ModelRsdTryFields
 
 
 class EnumFailureStage(StrEnum):
@@ -51,7 +51,7 @@ class EnumFailureStage(StrEnum):
     DOWNSTREAM_GATE = "downstream_gate"
 
 
-class ModelAttemptReductionRow(ModelTrialFields):
+class ModelAttemptReductionRow(ModelRsdTryFields):
     """Per-run row captured by the context-ROI runner.
 
     One row per (task x factor_subset x trial).  Captured live
