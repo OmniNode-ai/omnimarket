@@ -35,6 +35,10 @@ from typing import Final
 from omnimarket.enums.enum_occ_verdict_difference_reason import (
     EnumOccVerdictDifferenceReason,
 )
+from omnimarket.models.test_side_paths import (
+    is_test_record_path,
+    is_test_side_path,
+)
 from omnimarket.nodes.node_dod_verify.models.model_occ_replay import (
     ModelOccReplayRecord,
     ModelOccReplayReport,
@@ -45,9 +49,7 @@ from omnimarket.nodes.node_dod_verify.models.model_occ_verdict_difference import
     OccDifferenceOutcome,
 )
 from omnimarket.nodes.node_dod_verify.services.occ_verdict_difference import (
-    TEST_SIDE_PATTERN,
     classify,
-    is_test_side,
     parse_occ_verdict,
 )
 from omnimarket.occ_content_probe import (
@@ -102,9 +104,9 @@ def is_test_only_diff(paths: Sequence[str], tickets: Sequence[str]) -> bool:
     cited = {f"contracts/{ticket}.yaml" for ticket in tickets}
     has_tests = False
     for path in paths:
-        if is_test_side(path):
+        if is_test_side_path(path):
             has_tests = True
-        elif path not in cited:
+        elif not is_test_record_path(path) and path not in cited:
             return False
     return has_tests
 
@@ -120,8 +122,12 @@ def control_checkout_paths(
 ) -> tuple[list[str], int]:
     """Paths the control copies onto the base tree, and how many are test-side."""
     cited = {f"contracts/{ticket}.yaml" for ticket in tickets}
-    keep = [p for p in changed if p and (is_test_side(p) or p in cited)]
-    return keep, sum(is_test_side(p) for p in keep)
+    keep = [
+        p
+        for p in changed
+        if p and (is_test_side_path(p) or is_test_record_path(p) or p in cited)
+    ]
+    return keep, sum(is_test_side_path(p) for p in keep)
 
 
 def carried_evidence_ids(head_contract: object, base_contract: object) -> set[str]:
@@ -486,11 +492,9 @@ __all__ = [
     "NEGATIVE_CONTROL_LABEL",
     "NOT_COUNTED_OUTCOMES",
     "OCC_WRITER_AUTHORS",
-    "TEST_SIDE_PATTERN",
     "carried_evidence_ids",
     "classify_writer_app_exemption",
     "is_test_only_diff",
-    "is_test_side",
     "must_fail_control_line",
     "render_replay_table",
     "replay_exit_code",
