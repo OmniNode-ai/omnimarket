@@ -168,7 +168,8 @@ dod_evidence:
     description: >-
       The rendered temporal worker unit carries SuccessExitStatus=75 and RestartForceExitStatus=75 from the contract,
       keeps Restart=on-failure for exit 1, and refuses the setting on a oneshot or launchd unit. Written red first: at
-      the merge base the unit declares no such setting. It reads the rendered text, not a running systemd.
+      the merge base the unit declares no such setting. It reads the rendered text, not a running systemd, and it does not
+      cover a worker child process that itself exits 75.
     source: "manual"
     binds_ac: ["AC20"]
     checks:
@@ -184,5 +185,5 @@ dod_evidence:
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
-        check_value: "systemctl --user show onex-temporal-worker.service --property=RestartForceExitStatus | grep -x RestartForceExitStatus=75"
+        check_value: "bash -c 'systemctl --user show onex-temporal-worker.service --property=RestartForceExitStatus | grep -x RestartForceExitStatus=75'"
         cwd: "."
