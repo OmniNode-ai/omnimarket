@@ -1,0 +1,28 @@
+name: node_projection_criterion_reading
+description: "Projection writer for a second worker's lab readings of ticket requirements."
+entry_points:
+  onex.nodes:
+    node_projection_criterion_reading: "omnimarket.nodes.node_projection_criterion_reading"
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+side_effect_class: database_write
+dependencies:
+  - "omnibase_core>=0.39.0"
+tags:
+  - projection
+  - sprint-closer
+  - lab-reading
+  - OMN-28328
+pack: pipeline
+display_name: Criterion Reading Projection
+node_role: reducer
+authors:
+  - OmniNode Platform Team
+license: MIT
+version: "0.1.0"
+omnibase_core_compat: ">=0.39.0,<1.0.0"

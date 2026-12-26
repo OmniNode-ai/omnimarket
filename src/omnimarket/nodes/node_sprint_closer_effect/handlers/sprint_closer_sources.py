@@ -1161,6 +1161,19 @@ def live_sources_from_env(
             window_s=window_s,
         )
 
+    def read_readings() -> Sequence[bytes]:
+        (rows,) = read_every_record(
+            lambda: open_lane_bus(
+                bus="kafka",
+                lane=None if bootstrap else bus_lane,
+                kafka_bootstrap=bootstrap,
+                root=workspace_root(process_environment()),
+            ),
+            (setting("ONEX_SPRINT_CLOSER_CRITERION_READINGS_TOPIC"),),
+            window_s,
+        )
+        return rows
+
     overlay = load_scope_overlay()
     watcher_path = watcher_state_path(home_root)
 
@@ -1203,6 +1216,7 @@ def live_sources_from_env(
             lab_checks_by_record=True,
         ),
         integration_rows=read_rows,
+        criterion_readings=read_readings,
         pr_state=read_pr_state,
         overlay=overlay,
         read_order=TicketReadOrder(state_dir),
