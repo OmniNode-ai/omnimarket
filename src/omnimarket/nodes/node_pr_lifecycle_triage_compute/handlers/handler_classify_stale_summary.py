@@ -3,7 +3,8 @@
 """Whether a head's red is only a CI Summary left red by cancelled or skipped siblings (pure, definition-B).
 
 Stale summary: ``CI Summary`` is red, nothing else failed or is still running, and a sibling was cancelled or
-skipped (omnimarket#3423, #3424, omniclaude#2551 landed 4 to 25 minutes after a failed-jobs rerun). One failed-jobs
+skipped, or passed after the Summary completed (OMN-20497: the Summary graded an input that has since passed)
+(omnimarket#3423, #3424, omniclaude#2551 landed 4 to 25 minutes after a failed-jobs rerun). One failed-jobs
 rerun per head, then one update-branch per head; a skipped matrix row whose name was never expanded
 (omnibase_infra#4576) clears only on a fresh head, so it starts at the update-branch, then the one rerun when that
 left the head unchanged (omnibase_infra#4745, OMN-20413). Update-branches are counted per PR, so new heads cannot loop.
@@ -60,7 +61,7 @@ def _newest_copies(runs: Iterable[Any]) -> dict[str, list[tuple[str, str]]]:
 
 def stale_summary_of(ci: Mapping[str, Any], head: str) -> str | None:
     """``rerun``, ``refresh``, ``refresh_first`` or None: whether this head's red is only a CI Summary left red by
-    cancelled or skipped siblings, read from the watcher record at ``head`` (any other head is never guessed at).
+    cancelled, skipped or since-passed siblings, read from the watcher record at ``head`` (any other head is never guessed at).
     ``refresh_first``: ``INCIDENT_MIN_RUNS`` or more checks were cancelled or had no runner, a provider incident
     the one rerun can itself land inside, so the update-branch goes first and the rerun is kept behind it."""
     if not head or ci.get("sha") != head or ci.get("pending"):
@@ -93,11 +94,25 @@ def stale_summary_of(ci: Mapping[str, Any], head: str) -> str | None:
     stale = [
         n for n, cs in others.items() if any(c in stale_conclusions for _s, c in cs)
     ]
-    if not stale:
+    if not stale and not _passed_after_summary(ci.get("runs") or ()):
         return None
     if any(UNEXPANDED_RE.search(n) for n in stale):
         return "refresh"
     return "refresh_first" if incident else "rerun"
+
+
+def _passed_after_summary(runs: Iterable[Any]) -> bool:
+    """Whether a sibling's copy passed, stamped after the newest CI Summary copy completed."""
+    rows = [r for r in runs if isinstance(r, (list, tuple)) and len(r) > 3]
+    summary_at = max(
+        (str(r[3] or "") for r in rows if SUMMARY_CHECK_RE.match(str(r[0]))),
+        default="",
+    )
+    return bool(summary_at) and any(
+        str(r[2] or "").lower() == "success" and str(r[3] or "") > summary_at
+        for r in rows
+        if not SUMMARY_CHECK_RE.match(str(r[0]))
+    )
 
 
 class HandlerClassifyStaleSummary:

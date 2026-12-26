@@ -107,6 +107,16 @@ def _passed_checks(ci: Mapping[str, object]) -> tuple[str, ...]:
     return tuple(sorted(names))
 
 
+def _run_rows(ci: Mapping[str, object]) -> tuple[tuple[str | None, ...], ...]:
+    """The watcher's run rows, as the stale summary rule reads them."""
+    runs = ci.get("runs")
+    return tuple(
+        tuple(None if value is None else str(value) for value in row)
+        for row in (runs if isinstance(runs, list) else [])
+        if isinstance(row, list)
+    )
+
+
 _LAB_LINE = re.compile(r"^\s*Lab:(?P<rest>.*)$")
 _LAB_HEAD = re.compile(r"\bhead=(?P<sha>[0-9a-f]{40})\b")
 
@@ -318,6 +328,8 @@ def _pr_facts(
         red_class=overlay.unclassified_red_class if red else None,
         red_checks=tuple(str(c) for c in ci.get("red") or ()) if red else (),
         cancelled_checks=tuple(str(c) for c in ci.get("cancelled") or ()),
+        ci_runs=_run_rows(ci) if red else (),
+        ci_pending=tuple(str(c) for c in ci.get("pending") or ()) if red else (),
         required_contexts=None if contexts is None else tuple(contexts),
         passed_checks=_passed_checks(ci),
         merge_state=merge_state,

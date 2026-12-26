@@ -207,6 +207,18 @@ class ModelLandingPrFacts(BaseModel):
             "pending, a stale cancelled copy holds the merge: refresh once."
         ),
     )
+    ci_runs: tuple[tuple[str | None, ...], ...] = Field(
+        default=(),
+        description=(
+            "The watcher's check-run rows [name, status, conclusion, completed_at] on the "
+            "head, older copies included, given for a red head (OMN-20497). Empty is unread: "
+            "no red is then judged a stale summary."
+        ),
+    )
+    ci_pending: tuple[str, ...] = Field(
+        default=(),
+        description="Names the watcher reads as still pending on a red head (OMN-20497).",
+    )
     required_contexts: tuple[str, ...] | None = Field(
         default=None,
         description=(

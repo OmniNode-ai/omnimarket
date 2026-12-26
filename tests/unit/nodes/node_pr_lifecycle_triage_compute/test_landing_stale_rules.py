@@ -181,6 +181,15 @@ def test_a_summary_red_with_nothing_cancelled_or_skipped_is_its_own_red() -> Non
     assert lf.stale_summary_of(_ci(["CI Summary"], rows), HEAD) is None
 
 
+def test_a_summary_whose_input_passed_after_it_completed_is_stale() -> None:
+    later = "2026-10-05T15:09:00Z"
+    rows = [_row("deploy-gate", "success", at=later), _row("CI Summary", "failure")]
+    assert lf.stale_summary_of(_ci(["CI Summary"], rows), HEAD) == "rerun"
+    # negative control: a real red beside it keeps the head the PR's own
+    rows.append(_row("Lint", "failure"))
+    assert lf.stale_summary_of(_ci(["CI Summary", "Lint"], rows), HEAD) is None
+
+
 def test_a_red_that_is_not_the_summary_or_was_read_at_another_head_is_not_stale() -> (
     None
 ):

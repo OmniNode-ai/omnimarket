@@ -39,7 +39,9 @@ drain T3 model-before-build prerequisite), in the order one tick applies them:
    moves (one more diagnosis attempt) or on a RELEASE row. Only a cause whose
    worker returned a decision, approval or credential blocker asks the operator,
    once, and its park ends on the RELEASE row alone.
-8. Product PRs: a shared-red cause PR first (R4), chain roots only (R3), update-branch
+8. Product PRs: a red head that is only a stale summary (the triage node's
+   ``classify_stale_summary``) takes the one rerun, or the one update-branch,
+   before any worker; a shared-red cause PR first (R4), chain roots only (R3), update-branch
    once per head, and a red head once per base head (a typed
    no-new-commits response permits one same-head retry after backoff), a head
    held at BLOCKED only by stale cancelled check copies refreshed once per
@@ -101,6 +103,9 @@ from omnimarket.nodes.node_pr_landing_decision_compute.adapters.lease_table_adap
     LandingLeaseBridge,
     LeaseTableAdapterError,
     landing_from_table,
+)
+from omnimarket.nodes.node_pr_landing_decision_compute.adapters.stale_summary_adapter import (
+    classify_stale_summary,
 )
 from omnimarket.nodes.node_pr_landing_decision_compute.downstream_gate import (
     SKIP_FOR_DOWNSTREAM,
@@ -1427,7 +1432,7 @@ def _cause_candidate(t: _Tick, p: ModelLandingPrFacts) -> bool:
     if _shared_verdict_refs(t, p, t.record_of(p.pr)):
         return False
     return not (
-        p.red_class in RERUNNABLE_RED_CLASSES
+        (p.red_class in RERUNNABLE_RED_CLASSES or _stale_summary(p) is not None)
         and p.head_sha not in t.record_of(p.pr).rerun_heads
     )
 
@@ -1934,6 +1939,17 @@ def _stale_cancelled(p: ModelLandingPrFacts) -> bool:
         and bool(p.cancelled_checks)
         and not p.red_checks
     )
+
+
+def _stale_summary(p: ModelLandingPrFacts) -> str | None:
+    """The ``classify_stale_summary`` verdict for a red head (OMN-20497); None is the PR's own red."""
+    if (
+        p.ci is not EnumLandingCi.RED
+        or p.merge_state is EnumLandingMergeState.CONFLICTING
+        or not p.ci_runs
+    ):
+        return None
+    return classify_stale_summary(p)
 
 
 def _refresh_stale_cancelled(
@@ -2476,9 +2492,15 @@ def _land_or_work(
         return
     if needs_worker and _external_judgement_stands(t, p):
         return  # a worker judged an external blocker at this head and it still stands: no worker
+    stale = _stale_summary(p)
+    # A skipped matrix row never expanded clears only on a new head, and an
+    # incident goes to a new head first; a merge-queue base takes no update.
+    if stale == "refresh" or (stale == "refresh_first" and not p.merge_queue):
+        _refresh_stale_cancelled(t, p, rec)
+        return
     if (
         p.ci is EnumLandingCi.RED
-        and p.red_class in RERUNNABLE_RED_CLASSES
+        and (stale is not None or p.red_class in RERUNNABLE_RED_CLASSES)
         and p.head_sha not in rec.rerun_heads
     ):
         t.put_record(pr, rerun_heads=(*rec.rerun_heads, p.head_sha))

@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-20497"
 title: "A queue commit on dev carries the repo-evidence context that dev's ruleset requires"
 summary: "dev's repo-evidence ruleset requires repo-evidence / dod-verify. Its caller runs on pull_request_target and the reusable it calls refuses any other event, so a merge-queue commit never carries the context and a queue entry would wait until the queue's check timeout. merge-group-pr-scoped-contexts.yml gains one job named for the context that reads the verdict the same context already reached on the queued pull request head, the way its other jobs do, and runs on merge_group only."
-delivers: ["AC5", "AC6"]
+delivers: ["AC8"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -28,6 +28,11 @@ requirements:
     acceptance:
       - id: "AC6"
         statement: "AC6: isolated: no path of either landing controller updates a branch on a merge-queue base that does not conflict with that base -- falsifier: uv run pytest tests/test_landing_no_base_update_omn20497.py -q in the repository of the changed controller fails at the merge base and passes on the change"
+  - id: "req-stale-summary-rerun-not-worker"
+    statement: "A red left only by a stale summary gets the one rerun, not a fix worker."
+    acceptance:
+      - id: "AC8"
+        statement: "AC8: isolated: a head whose only red is an aggregate left red by an input that has since passed or was cancelled gets one rerun and no fix worker, decided by the existing classify_stale_summary operation -- falsifier: uv run pytest tests -q -k stale_summary_gets_rerun_not_worker fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: "tests"
     description: "AC1 and AC2: the workflow files are read and the job name and triggers asserted."
@@ -86,3 +91,10 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-20497 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_strict_plan_compute tests/unit/nodes/node_pr_landing_decision_compute tests/nodes/node_pr_landing_watcher_facts_effect -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn20497-stale-summary-rerun"
+    description: "The landing decision gives a head whose only red is a stale summary one rerun and no fix worker, on the verdict of the triage node's classify_stale_summary."
+    source: "manual"
+    binds_ac: ["AC8"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_landing_stale_summary_omn20497.py -q -p no:randomly --no-cov -n 0 -k stale_summary_gets_rerun_not_worker"
