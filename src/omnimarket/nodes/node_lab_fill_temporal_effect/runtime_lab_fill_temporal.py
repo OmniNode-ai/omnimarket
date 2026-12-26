@@ -87,6 +87,8 @@ def build_plan(
                 registry_root=registry_root,
                 overlay_roots=overlay_roots,
                 uv_dir=str(Path(uv).parent),
+                python=python,
+                activity_timeout_seconds=cfg["activity_timeout_seconds"],
             )
             for key, value in cast(dict[str, object], cfg["step_environment"]).items()
         },

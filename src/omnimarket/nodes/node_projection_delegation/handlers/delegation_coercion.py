@@ -9,6 +9,25 @@ import math
 from decimal import Decimal
 from typing import Any
 
+from omnimarket.nodes.node_event_emit_effect.redaction import scrub_text
+
+#: The ``delegation_events`` columns that hold a run's own text.
+_STORED_TEXT_COLUMNS: tuple[str, ...] = ("prompt_text", "response_text")
+
+
+def _redact_stored_text(row: dict[str, object]) -> dict[str, object]:
+    """The row with each secret span in its prompt and response replaced.
+
+    OMN-20481. The text is kept at its full length; only what the capture
+    redaction contract's secret patterns match is replaced by its marker.
+    """
+    redacted = dict(row)
+    for column in _STORED_TEXT_COLUMNS:
+        value = redacted.get(column)
+        if isinstance(value, str) and value:
+            redacted[column] = scrub_text(value)[0]
+    return redacted
+
 
 def _safe_numeric_str(value: Any) -> str | None:
     if value is None:

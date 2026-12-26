@@ -8,7 +8,9 @@ path against the live migrated ``delegation_events`` schema, using the OMN-15909
 (``_provisioned_runner``), and reads the row back:
 
   R1 the request writes no row; the same tenant's terminal row carries the request's prompt;
-  R2 another tenant's terminal for the same run id gets no prompt (the hold is per tenant).
+  R2 another tenant's terminal for the same run id gets no prompt (the hold is per tenant);
+  R4 (OMN-20481) a prompt and response over 4000 characters are stored whole, with a
+     planted credential replaced.
 
 SKIPS (never ERRORs) without ``INTEGRATION_POSTGRES_*``, like the harness it reuses.
 """
@@ -139,3 +141,36 @@ class TestCloudRunPromptRealPostgres:
             )
             assert row is not None
             assert row["prompt_text"] == "The prompt this terminal carried itself."
+
+    async def test_r4_a_long_text_is_stored_whole_and_redacted(self) -> None:
+        CLOUD_RUN_PROMPTS.clear()
+        planted = "hunter2" + "Zq8vKpX3mN"
+        filler = "a plain line of request text\n" * 200
+        sent = f"{filler}postgresql://svc:{planted}@db.internal/app\n{filler}"
+        expected = sent.replace(
+            f"postgresql://svc:{planted}@", "[REDACTED:url_authority_credentials]"
+        )
+        async with _provisioned_runner() as (base, admin_conn, _schema):
+            runner = HandlerCloudRunPrompt()
+            runner._db = base._db
+            cid = str(uuid4())
+            terminal = _real_delegation_completed_payload(
+                correlation_id=cid, tenant_id=_TENANT
+            )
+            terminal["prompt_text"] = sent
+            terminal["content"] = sent
+            ok = await runner.project_event(
+                runner._topic_delegation_completed,
+                terminal,
+                MessageMeta(partition=0, offset=0, fallback_id=cid),
+            )
+            assert ok is True
+            row = await admin_conn.fetchrow(
+                "SELECT prompt_text, response_text FROM delegation_events "
+                "WHERE correlation_id = $1",
+                cid,
+            )
+            assert row is not None
+            assert row["prompt_text"] == expected
+            assert row["response_text"] == expected
+            assert planted not in row["prompt_text"] + row["response_text"]

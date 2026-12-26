@@ -17,7 +17,6 @@ Related:
 from __future__ import annotations
 
 from datetime import datetime
-from pathlib import Path
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -40,9 +39,11 @@ class ModelBoardReconcileInput(BaseModel):
         ...,
         description="How old activity may be before the reaper considers a claim stale.",
     )
-    ledger_path: Path | None = Field(
-        ...,
-        description="Rolling work ledger to parse CLAIM/TERMINAL rows from; None to skip.",
+    ledger_window_hours: int | None = Field(
+        default=None,
+        ge=1,
+        le=720,
+        description="Hours of work-ledger CLAIM/TERMINAL rows to merge; None to skip.",
     )
     tickets: tuple[ModelBoardFactBundle, ...] = Field(
         ...,

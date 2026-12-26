@@ -25,10 +25,15 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from omnimarket.enums.enum_harness_login_reason import EnumHarnessLoginReason
+from omnimarket.handlers.routing.harness_sign_in import this_host_short_name
 from omnimarket.inference.secret_store_resolver import resolve_api_key_async
+from omnimarket.models.delegation.delegation_attempt_lineage import endpoint_host
 from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
     EnumDelegationHarness,
     ModelDelegationBackendConfig,
+)
+from omnimarket.models.overlay_documents.model_claude_api_credits_overlay import (
+    is_house_claude_ref,
 )
 from omnimarket.models.secret_store.model_secret_resolution_error import (
     SecretStoreRefusedError,
@@ -163,6 +168,11 @@ def _claude_receipt(
     )
 
 
+def _ran_on_this_machine() -> str:
+    """The host of a harness route that declares no endpoint (OMN-23381)."""
+    return f"harness on {this_host_short_name()}"
+
+
 class HandlerHarnessProcessRunner:
     """The process port of the harness call, for the harnesses a backend can declare."""
 
@@ -176,11 +186,15 @@ class HandlerHarnessProcessRunner:
         local_rung: ProtocolLocalRungDispatch | None = None,
         pool: PoolTokenStoreReader | None = None,
         pool_start: Callable[[int], int] | None = None,
+        in_process: bool = False,
     ) -> None:
         # OMN-27099: the secret store's pool of Claude Code logins, read by label at run time, and the draw of the
         # login a call starts at (a random one by default, so calls spread across the pool).
         self._pool = pool
         self._pool_start = pool_start or random.randrange
+        # OMN-28300: a call run in the caller's own process is not the deployed runtime, so the row's
+        # ``runtime_signed_in`` declaration does not speak for it.
+        self._in_process = in_process
         self._local_rung = local_rung
         self._settings = settings
         self._environment = environment
@@ -207,6 +221,55 @@ class HandlerHarnessProcessRunner:
                 wall_seconds=time.monotonic() - started, exit_cause="launch_failed"
             )
         return await self._run_claude(backend, prompt, timeout_seconds)
+
+    async def missing_sign_in(
+        self, backend: ModelDelegationBackendConfig
+    ) -> tuple[EnumHarnessLoginReason, ...]:
+        """Why this process holds no sign-in for ``backend``; empty when it holds one or cannot tell (OMN-28300).
+
+        No harness process is started. A declared key is resolved and the pool is listed; a subscription
+        login cannot be read without a launch, so only the row's declaration speaks for it.
+        """
+        harness = backend.harness
+        if harness not in (
+            EnumDelegationHarness.CLAUDE_GLM,
+            EnumDelegationHarness.CLAUDE,
+        ):
+            return ()
+        row, _name = self._tier_setting(backend.backend_id)
+        if row and row.get("runtime_signed_in") is False and not self._in_process:
+            return (EnumHarnessLoginReason.RUNTIME_DECLARED_SIGNED_OUT,)
+        if harness is EnumDelegationHarness.CLAUDE_GLM:
+            modes = ["api_key"]
+        elif row is None:
+            return ()  # ``run`` refuses the absent row by its name
+        else:
+            modes = [str(item) for item in row["credential_order"]]
+        missing: list[EnumHarnessLoginReason] = []
+        for mode in modes:
+            try:
+                if mode == "api_key":
+                    env, _reason, cause = await self._claude_environment(harness, mode)
+                    if env is not None:
+                        return ()
+                    missing.append(EnumHarnessLoginReason(f"keyed_{cause}"))
+                    continue
+                if mode == "pool":
+                    pool = self._pool or PoolTokenStoreReader()
+                    if not pool.declared():
+                        missing.append(EnumHarnessLoginReason.POOL_STORE_UNDECLARED)
+                        continue
+                    if not await pool.labels():
+                        missing.append(EnumHarnessLoginReason.POOL_EMPTY)
+                        continue
+            except (OSError, ValueError, SecretStoreRefusedError):
+                _LOG.warning(
+                    "claude harness: the %s sign-in of %s could not be checked",
+                    mode,
+                    backend.backend_id,
+                )
+            return ()
+        return tuple(dict.fromkeys(missing))
 
     async def _run_lab_agent(
         self, backend: ModelDelegationBackendConfig, prompt: str, timeout_seconds: float
@@ -245,6 +308,7 @@ class HandlerHarnessProcessRunner:
             wall_seconds=attempt.wall_seconds or (time.monotonic() - started),
             exit_cause=attempt.exit_cause,
             exit_code=attempt.exit_code,
+            host=_ran_on_this_machine(),
         )
 
     def _tier_setting(self, backend_id: str) -> tuple[dict[str, Any] | None, str]:
@@ -300,6 +364,14 @@ class HandlerHarnessProcessRunner:
                 "ref_undeclared",
             )
         for key, ref in secrets.items():
+            if is_house_claude_ref(ref):
+                # OMN-27099: a harness process makes calls whose cost nothing can state before
+                # they are made, so it never holds a key whose credit has a daily limit.
+                return (
+                    None,
+                    f"{key} names a Claude API key whose spend is limited per day",
+                    "ref_undeclared",
+                )
             secret = await resolve_api_key_async(ref, required=True)
             if secret is None:
                 return (
@@ -437,6 +509,9 @@ class HandlerHarnessProcessRunner:
         timeout_seconds: float,
     ) -> ModelHarnessRunReceipt:
         started = time.monotonic()
+        host = (
+            endpoint_host(env.get("ANTHROPIC_BASE_URL", "")) or _ran_on_this_machine()
+        )
         with tempfile.TemporaryDirectory(prefix="harness-call-") as cwd:
             try:
                 process = await asyncio.create_subprocess_exec(
@@ -464,11 +539,14 @@ class HandlerHarnessProcessRunner:
                 if current is not None and current.cancelling():
                     raise
                 return ModelHarnessRunReceipt(
-                    wall_seconds=time.monotonic() - started, exit_cause="timeout"
+                    wall_seconds=time.monotonic() - started,
+                    exit_cause="timeout",
+                    host=host,
                 )
-        return _claude_receipt(
+        receipt = _claude_receipt(
             stdout.decode(errors="replace"), code=process.returncode, started=started
         )
+        return receipt.model_copy(update={"host": host})
 
 
 __all__ = ["HandlerHarnessProcessRunner"]

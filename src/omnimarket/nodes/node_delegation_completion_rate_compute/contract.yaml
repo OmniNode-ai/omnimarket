@@ -19,7 +19,8 @@ description: >
   real, non-shadow rows that ended terminal_ok and passed the quality gate; R_dep counts the ones the deployed lane answered;
   failed_rate is the share of real, non-shadow rows that did not end terminal_ok. WORKING while R_all and R_dep are at or over
   their bounds and failed_rate is at or under its bound. NOT WORKING when any bound is broken, an empty window included. UNKNOWN
-  when the rows could not be read. The reading is carried as one STATUS ledger row that the floor's ledger_shadows rule reads
+  when the rows could not be read. Where the overlay sets a day window, the reading also carries
+  unfinished_share and failures_without_reason over it and reads NOT WORKING when either breaks its bound. The reading is carried as one STATUS ledger row that the floor's ledger_shadows rule reads
   under piece 15. No clock read, no state, no I/O.
 
 handler_routing:
@@ -68,6 +69,11 @@ event_bus:
 externally_produced_topics:
   - topic: onex.cmd.omnimarket.delegation-completion-rate-requested.v1
     producer: "node_delegation_completion_rate_effect, which reads the hour's rows; it calls the handler directly"
+# OMN-23108 AC4: nothing on the bus publishes the command topic yet; the criterion that adds the caller is named here.
+caller_owed:
+  ticket: OMN-23108
+  criterion: AC4
+
 externally_consumed_topics:
   - onex.evt.omnimarket.delegation-completion-rate-read.v1
 

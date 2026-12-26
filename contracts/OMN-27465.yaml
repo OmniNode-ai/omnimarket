@@ -7,7 +7,7 @@ summary: >-
   First slice of the customer-path migration: the shared structured overlay loader gains a customer-path read that takes
   the injected settings store and the caller's contract default and opens no overlay root, and the delegation budget,
   sampling, output budget, input ceiling and step order readers, with their call sites on the delegation request path, use it.
-delivers: ["AC1", "AC2", "AC3"]
+delivers: ["AC3", "AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -21,6 +21,13 @@ requirements:
         statement: "AC1: every customer-path node named above resolves its settings from the injected settings store adapter first and its contract default second, and never opens the overlay clone or an overlay root -- falsifier: uv run pytest tests -q -k customer_path_reads_store_not_clone fails at the merge base and passes on the fix"
       - id: "AC2"
         statement: "AC2: on a machine with no overlay clone and no overlay root, the runtime boots and a delegation request is routed and answered from contract defaults and the store -- falsifier: uv run pytest tests -q -k customer_path_runs_without_overlays_clone"
+  - id: "req-omn27465-no-overlays-clone"
+    statement: >-
+      With no overlay clone and no overlay root, a tenant key is resolved and a delegation request is routed from
+      contract defaults and the store.
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: with no overlay clone and no overlay root, a tenant key is resolved and a delegation request is routed from contract defaults and the store -- falsifier: uv run pytest tests/unit/delegation/test_omn27465_no_overlays_clone.py -q fails at the merge base and passes on the change"
   - id: "req-omn27465-ratchet-shrinks"
     statement: >-
       The overlay root read ratchet ceiling falls by the number of customer-path files moved onto the settings store.
@@ -87,6 +94,32 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/handlers/test_customer_path_delegation_store_omn27465.py tests/ci/test_omn27463_config_ratchets.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27465-no-overlays-clone-route"
+    description: >-
+      With no overlay root declared and no overlay clone, a tenant key resolves and a delegation request is routed
+      without any overlay root search; the routing tier ladder and routing overlay read only a root the process declares,
+      and the secret references are read from the settings store first. The merge base modules search the resolver's
+      roots, so the tests fail there.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_omn27465_no_overlays_clone.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27465-budget-and-tenant-read-no-root"
+    description: >-
+      With no overlay root declared and no overlay clone, the in-process delegation dispatch answers a request with no
+      overlay root search, and the execution budget is read from the settings store's record, else the contract. The
+      execution budget module names no overlay root, and the overlay root read ratchet ceiling is lowered from 752 to 751
+      to match the tree. At the merge base the dispatch searches the resolver's roots, so the tests fail there.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_omn27465_no_overlays_clone.py::test_customer_path_runs_without_overlays_clone_delegation_is_answered -q --no-cov"
         cwd: "."
   - id: "dod-omn27465-integration-proof"
     description: >-

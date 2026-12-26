@@ -1,0 +1,982 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# OMN-28283. Settings records product code reads and no settable_settings row of node_overlay_setting_set_effect declares.
+# This list only shrinks: give the record a row and remove its entry. A new reader is answered with a row, never with an
+# entry here; test_unsettable_record_omn28283.py refuses a longer list and a new name in it. read_by is under src/omnimarket.
+# A record read with store=None reads files only and is not listed.
+readers: [load_store_setting, load_structured_overlay]
+records:
+  - record: agent_inbox_spool
+    read_by: nodes/node_agent_inbox_spool/handlers/handler_agent_inbox_spool.py
+    decides: no-row-yet
+  - record: agent_review_gate_accept
+    read_by: nodes/node_agent_review_gate_accept_effect/overlay.py
+    decides: no-row-yet
+  - record: agent_review_pr_trigger
+    read_by: nodes/node_agent_review_dispatch_orchestrator/handlers/handler_pr_review_trigger.py
+    decides: no-row-yet
+  - record: andon_stop
+    read_by: nodes/node_andon_stop_reducer/overlay.py
+    decides: no-row-yet
+  - record: andon_threshold
+    read_by: nodes/node_andon_threshold_compute/overlay.py
+    decides: no-row-yet
+  - record: arch_graph_bolt
+    read_by: handlers/arch_graph_bolt_host_overlay.py
+    decides: no-row-yet
+  - record: brief_destinations
+    read_by: nodes/node_dispatch_brief_shape_compute/handlers/handler_dispatch_brief_shape.py
+    decides: no-row-yet
+  - record: claim_index
+    read_by: nodes/node_claim_index_compute/handlers/handler_claim_index.py
+    decides: no-row-yet
+  - record: claude_code_hook_adapter
+    read_by: nodes/node_claude_code_hook_adapter_effect/overlay.py
+    decides: the deadline of hook session recovery
+  - record: claude_review_gateway
+    read_by: nodes/node_claude_review_gateway_effect/handlers/handler_claude_review_gateway.py
+    decides: no-row-yet
+  - record: delegation_health
+    read_by: nodes/node_factory_floor_publish_effect/handlers/handler_delegation_report.py
+    decides: no-row-yet
+  - record: delegation_step_order
+    read_by: handlers/delegation_step_order_overlay.py
+    decides: which code engine a delegation step tries first
+  - record: error_normalizer
+    read_by: nodes/node_error_class_normalize_compute/overlay.py
+    decides: no-row-yet
+  - record: factory_bindings
+    read_by: nodes/node_binding_parity_orchestrator/overlay.py
+    decides: no-row-yet
+  - record: fill_priority
+    read_by: nodes/node_idle_slot_fill_effect/overlay.py
+    decides: no-row-yet
+  - record: floor_emission_mirror
+    read_by: handlers/emission_mirror.py
+    decides: no-row-yet
+  - record: gate_store
+    read_by: nodes/node_gate_store_effect/overlay.py
+    decides: no-row-yet
+  - record: host_capacity
+    read_by: handlers/host_capacity_overlay.py
+    decides: no-row-yet
+  - record: host_drift_declaration
+    read_by: nodes/node_silent_failure_alarm_effect/handlers/fold_absence_reader.py
+    decides: no-row-yet
+  - record: host_drift_fleet
+    read_by: nodes/node_host_drift_fleet/handlers/handler_host_drift_fleet.py
+    decides: no-row-yet
+  - record: host_introspection
+    read_by: handlers/host_introspection_overlay.py
+    decides: no-row-yet
+  - record: idle_slot_fill
+    read_by: nodes/node_idle_slot_fill_effect/overlay.py
+    decides: no-row-yet
+  - record: idle_slot_fill_board
+    read_by: nodes/node_idle_slot_fill_effect/overlay.py
+    decides: no-row-yet
+  - record: lab_fill_priority
+    read_by: handlers/lab_fill_priority_overlay.py
+    decides: no-row-yet
+  - record: lab_fill_rank
+    read_by: handlers/lab_fill_priority_overlay.py
+    decides: no-row-yet
+  - record: landing_scope
+    read_by: nodes/node_pr_handoff_orchestrator/landing_scope.py
+    decides: no-row-yet
+  - record: landing_worker_engine
+    read_by: nodes/node_landing_worker_engine_compute/overlay.py
+    decides: no-row-yet
+  - record: lane_brief_pr_gate
+    read_by: nodes/node_lane_brief_pr_gate_compute/overlay.py
+    decides: no-row-yet
+  - record: lane_dispatch
+    read_by: nodes/node_lane_dispatch_effect/overlay.py
+    decides: no-row-yet
+  - record: lane_failure_recovery
+    read_by: nodes/node_lane_failure_recovery_effect/container/container_lane_failure_recovery.py
+    decides: no-row-yet
+  - record: lane_priority
+    read_by: nodes/node_lab_placement_compute/handlers/handler_lab_lane_priority.py
+    decides: no-row-yet
+  - record: lane_retention_verify
+    read_by: nodes/node_lane_failure_recovery_effect/handlers/handler_lane_retention_verify.py
+    decides: no-row-yet
+  - record: launch_validity
+    read_by: nodes/node_launch_validity_compute/overlay.py
+    decides: no-row-yet
+  - record: ledger_rows_loader_hosts
+    read_by: nodes/node_ledger_rows_loader_settings_effect/overlay.py
+    decides: no-row-yet
+  - record: node_agent_review_cloud_rung_effect
+    read_by: nodes/node_agent_review_cloud_rung_effect/handlers/handler_cloud_rung.py
+    decides: no-row-yet
+  - record: node_agent_review_dispatch_orchestrator
+    read_by: nodes/node_agent_review_dispatch_orchestrator/overlay.py
+    decides: no-row-yet
+  - record: node_ask_done_check_effect
+    read_by: nodes/node_ask_done_check_effect/overlay.py
+    decides: no-row-yet
+  - record: node_automatic_fix_install_effect
+    read_by: nodes/node_automatic_fix_install_effect/handler.py
+    decides: no-row-yet
+  - record: node_baseline_cluster_ticket_effect
+    read_by: nodes/node_baseline_cluster_ticket_effect/handlers/handler_baseline_cluster_ticket_bus.py
+    decides: no-row-yet
+  - record: node_branch_deploy_command_effect
+    read_by: nodes/node_branch_deploy_command_effect/overlay.py
+    decides: no-row-yet
+  - record: node_branch_deploy_orchestrator
+    read_by: nodes/node_branch_deploy_orchestrator/overlay.py
+    decides: no-row-yet
+  - record: node_branch_deploy_probe_effect
+    read_by: nodes/node_branch_deploy_probe_effect/overlay.py
+    decides: no-row-yet
+  - record: node_branch_deploy_request_entry
+    read_by: nodes/node_branch_deploy_orchestrator/entry_overlay.py
+    decides: where a branch deploy reads the dev runtime row and how long it waits
+  - record: node_broker_auth_refusal_reading_effect
+    read_by: nodes/node_broker_auth_refusal_reading_effect/overlay.py
+    decides: no-row-yet
+  - record: node_broker_load_reading_effect
+    read_by: nodes/node_broker_load_reading_effect/overlay.py
+    decides: no-row-yet
+  - record: node_broker_topic_delete_effect
+    read_by: nodes/node_broker_topic_delete_effect/overlay.py
+    decides: no-row-yet
+  - record: node_broker_topic_removal_effect
+    read_by: nodes/node_broker_topic_removal_effect/overlay.py
+    decides: no-row-yet
+  - record: node_bus_login_exposure_effect
+    read_by: nodes/node_bus_login_exposure_effect/overlay.py
+    decides: no-row-yet
+  - record: node_c30_claude_code_plugin_probe_effect
+    read_by: nodes/node_c30_claude_code_plugin_probe_effect/handlers/handler_c30_claude_code_plugin_probe.py
+    decides: no-row-yet
+  - record: node_c31_local_dashboard_parity_probe_effect
+    read_by: nodes/node_c31_local_dashboard_parity_probe_effect/handlers/handler_c31_local_dashboard_parity_probe.py
+    decides: no-row-yet
+  - record: node_c32_auth_boundary_probe_effect
+    read_by: nodes/node_c32_auth_boundary_probe_effect/handlers/handler_c32_auth_boundary_probe.py
+    decides: no-row-yet
+  - record: node_canonical_clone_refresh_effect
+    read_by: nodes/node_canonical_clone_refresh_effect/runtime_declared_clone_tick.py
+    decides: no-row-yet
+  - record: node_ci_checkout_effect
+    read_by: nodes/node_ci_checkout_effect/handlers/handler_ci_checkout.py
+    decides: no-row-yet
+  - record: node_ci_red_decision_shadow_effect
+    read_by: nodes/node_ci_red_decision_shadow_effect/handlers/handler_ci_red_decision_shadow.py
+    decides: which model endpoint and adapter judge a failed check, and its confidence threshold
+  - record: node_ci_red_kind_rule_compute
+    read_by: nodes/node_ci_red_kind_rule_compute/handlers/handler_ci_red_kind_rule.py
+    decides: no-row-yet
+  - record: node_ci_red_shadow_report_effect
+    read_by: nodes/node_ci_red_shadow_report_effect/shadow_store.py
+    decides: where shadow records are kept and how a case is linked
+  - record: node_classify_eval_compute
+    read_by: nodes/node_classify_eval_compute/handlers/handler_classify_eval.py
+    decides: no-row-yet
+  - record: node_code_contract_score_effect
+    read_by: nodes/node_code_eval_trial_orchestrator/orchestration/contract_config.py
+    decides: no-row-yet
+  - record: node_code_eval_suite_census_compute
+    read_by: nodes/node_code_eval_suite_census_compute/handlers/handler_code_eval_suite_census.py
+    decides: no-row-yet
+  - record: node_code_eval_trial_orchestrator
+    read_by: nodes/node_code_eval_trial_orchestrator/overlay.py
+    decides: no-row-yet
+  - record: node_code_graph_effect
+    read_by: nodes/node_code_graph_effect/overlay.py
+    decides: no-row-yet
+  - record: node_code_quarantine_effect
+    read_by: nodes/node_code_quarantine_effect/overlay.py
+    decides: no-row-yet
+  - record: node_codex_model_compute
+    read_by: nodes/node_codex_model_compute/handlers/handler_codex_model.py
+    decides: no-row-yet
+  - record: node_commitment_check_runner_effect
+    read_by: nodes/node_commitment_check_runner_effect/runtime_commitment_check.py
+    decides: no-row-yet
+  - record: node_commitment_ledger_compute
+    read_by: handlers/commitment_check_scheduled_tick.py
+    decides: no-row-yet
+  - record: node_compose_project_census_compute
+    read_by: nodes/node_compose_project_census_compute/overlay.py
+    decides: no-row-yet
+  - record: node_consumer_group_guard_effect
+    read_by: nodes/node_consumer_group_guard_effect/guard_schedule.py
+    decides: no-row-yet
+  - record: node_consumer_group_reap_effect
+    read_by: nodes/node_consumer_group_reap_effect/overlay.py
+    decides: no-row-yet
+  - record: node_consumer_group_state_reducer
+    read_by: nodes/node_consumer_group_state_reducer/overlay.py
+    decides: no-row-yet
+  - record: node_contract_topic_reader_compute
+    read_by: nodes/node_contract_topic_reader_compute/overlay.py
+    decides: no-row-yet
+  - record: node_delegated_code_edit_orchestrator
+    read_by: handlers/code_edit_loop_overlay.py
+    decides: no-row-yet
+  - record: node_delegated_code_edit_orchestrator_ports
+    read_by: handlers/code_edit_ports_from_overlay.py
+    decides: no-row-yet
+  - record: node_delegation_arm_compare_compute
+    read_by: nodes/node_delegation_arm_compare_compute/handlers/handler_delegation_arm_compare.py
+    decides: no-row-yet
+  - record: node_delegation_backend_results_effect
+    read_by: nodes/node_delegation_backend_results_effect/runtime_backend_results.py
+    decides: how the delegation results of each backend are read
+  - record: node_delegation_events_defect_scan_compute
+    read_by: nodes/node_delegation_events_defect_scan_effect/overlay.py
+    decides: no-row-yet
+  - record: node_delegation_receipt_verdict_compute
+    read_by: nodes/node_delegation_receipt_verdict_compute/handlers/handler_receipt_verdict.py
+    decides: which task types an installed client is allowed
+  - record: node_deploy_agent_key_check_effect
+    read_by: nodes/node_deploy_agent_key_check_effect/overlay.py
+    decides: no-row-yet
+  - record: node_dev_identity_provision_effect
+    read_by: nodes/node_dev_identity_provision_effect/overlay.py
+    decides: no-row-yet
+  - record: node_dev_keycloak_client_effect
+    read_by: nodes/node_dev_keycloak_client_effect/overlay.py
+    decides: no-row-yet
+  - record: node_dev_merge_redeploy_trigger_effect
+    read_by: nodes/node_dev_merge_redeploy_trigger_effect/__main__.py
+    decides: no-row-yet
+  - record: node_dev_proof_tenant_token_effect
+    read_by: nodes/node_delegation_check_probe_effect/handlers/adapter_gateway.py
+    decides: where the delegation checks find the test tenant's token
+  - record: node_dev_roll_decision_request_effect
+    read_by: nodes/node_dev_roll_decision_request_effect/overlay.py
+    decides: no-row-yet
+  - record: node_dev_roll_failure_capture_effect
+    read_by: nodes/node_dev_roll_failure_capture_effect/overlay.py
+    decides: no-row-yet
+  - record: node_dev_roll_request_compute
+    read_by: nodes/node_dev_roll_request_compute/overlay.py
+    decides: no-row-yet
+  - record: node_dev_roll_verify_compute
+    read_by: nodes/node_dev_roll_verify_compute/overlay.py
+    decides: no-row-yet
+  - record: node_dev_running_revision_compute
+    read_by: nodes/node_dev_running_revision_compute/overlay.py
+    decides: no-row-yet
+  - record: node_dev_running_revision_effect
+    read_by: nodes/node_dev_running_revision_effect/overlay.py
+    decides: no-row-yet
+  - record: node_dev_signed_in_read_effect
+    read_by: nodes/node_dev_signed_in_read_effect/overlay.py
+    decides: no-row-yet
+  - record: node_dropped_work_audit_scheduled_effect
+    read_by: nodes/node_dropped_work_audit_scheduled_effect/runtime_dropped_work_audit.py
+    decides: no-row-yet
+  - record: node_effect_bypass_scan_effect
+    read_by: nodes/node_effect_bypass_scan_effect/overlay.py
+    decides: no-row-yet
+  - record: node_eval_corpus_reader_effect
+    read_by: nodes/node_eval_corpus_reader_effect/overlay.py
+    decides: no-row-yet
+  - record: node_eval_tracking_schedule_compute
+    read_by: nodes/node_eval_tracking_schedule_compute/handlers/handler_eval_tracking_schedule.py
+    decides: no-row-yet
+  - record: node_experiment_result_record_compute
+    read_by: nodes/node_experiment_result_record_compute/overlay.py
+    decides: no-row-yet
+  - record: node_fable_review_gate_compute
+    read_by: nodes/node_fable_review_gate_compute/overlay.py
+    decides: no-row-yet
+  - record: node_factory_floor_effect
+    read_by: nodes/node_factory_floor_effect/handlers/handler_factory_floor_effect.py
+    decides: no-row-yet
+  - record: node_factory_floor_unresolved_effect
+    read_by: nodes/node_factory_floor_unresolved_effect/runtime_factory_floor_unresolved.py
+    decides: no-row-yet
+  - record: node_failure_alarm_router_effect
+    read_by: nodes/node_failure_alarm_router_effect/handler.py
+    decides: no-row-yet
+  - record: node_federation_edge_decision_compute
+    read_by: nodes/node_federation_edge_decision_compute/overlay.py
+    decides: no-row-yet
+  - record: node_floor_compare_effect
+    read_by: nodes/node_floor_compare_effect/handlers/handler_floor_compare.py
+    decides: no-row-yet
+  - record: node_floor_delegation_effect
+    read_by: nodes/node_floor_delegation_effect/handlers/handler_floor_delegation.py
+    decides: no-row-yet
+  - record: node_floor_delegation_history_effect
+    read_by: nodes/node_floor_delegation_history_effect/handlers/handler_floor_delegation_history.py
+    decides: the database, reports and policy of the delegation history
+  - record: node_floor_emissions_publish_effect
+    read_by: nodes/node_floor_emissions_publish_effect/runtime_floor_emissions_publish.py
+    decides: no-row-yet
+  - record: node_floor_fill_owner_count_compute
+    read_by: nodes/node_floor_fill_owner_count_compute/handlers/handler_floor_fill_owner_count.py
+    decides: no-row-yet
+  - record: node_floor_owner_map_publish_effect
+    read_by: nodes/node_floor_owner_map_publish_effect/runtime_floor_owner_map_publish.py
+    decides: no-row-yet
+  - record: node_floor_panel_answer_effect
+    read_by: nodes/node_floor_panel_answer_effect/handlers/handler_floor_panel_answer.py
+    decides: no-row-yet
+  - record: node_floor_projection_read_effect
+    read_by: nodes/node_floor_projection_read_effect/handlers/handler_floor_projection_snapshot_read.py
+    decides: no-row-yet
+  - record: node_floor_simple_compute
+    read_by: nodes/node_floor_simple_effect/handlers/handler_floor_simple_tick.py
+    decides: no-row-yet
+  - record: node_floor_simple_effect
+    read_by: nodes/node_floor_simple_effect/handlers/handler_floor_simple_tick.py
+    decides: no-row-yet
+  - record: node_floor_simple_scheduled_effect
+    read_by: nodes/node_floor_simple_scheduled_effect/handlers/handler_floor_simple_scheduled.py
+    decides: no-row-yet
+  - record: node_floor_task_ticket_effect
+    read_by: nodes/node_floor_task_ticket_effect/handlers/handler_floor_task_ticket_mint_bus.py
+    decides: no-row-yet
+  - record: node_friction_rollup_compute
+    read_by: nodes/node_factory_floor_publish_effect/handlers/handler_friction_rollup_source.py
+    decides: no-row-yet
+  - record: node_gate_store_join_j6
+    read_by: nodes/node_gate_store_effect/overlay_join_j6.py
+    decides: no-row-yet
+  - record: node_gateway_batch_pull_effect
+    read_by: nodes/node_gateway_batch_pull_effect/overlay.py
+    decides: which topics a batch pull may read and how much
+  - record: node_github_git_credential_effect
+    read_by: nodes/node_github_git_credential_effect/handlers/handler_github_git_credential.py
+    decides: no-row-yet
+  - record: node_github_job_log_probe_effect
+    read_by: nodes/node_github_job_log_probe_effect/models.py
+    decides: no-row-yet
+  - record: node_gpu_power_caps_effect
+    read_by: nodes/node_gpu_power_caps_effect/handlers/handler_gpu_power_caps.py
+    decides: no-row-yet
+  - record: node_hook_events_by_correlation_read_effect
+    read_by: nodes/node_hook_events_by_correlation_read_effect/handlers/http_dependencies.py
+    decides: no-row-yet
+  - record: node_hook_spool_reconcile_effect
+    read_by: nodes/node_hook_spool_reconcile_effect/overlay.py
+    decides: no-row-yet
+  - record: node_hook_tool_outcome_compute
+    read_by: nodes/node_hook_tool_outcome_compute/overlay.py
+    decides: no-row-yet
+  - record: node_host_disk_orchestrator
+    read_by: nodes/node_host_disk_orchestrator/handlers/handler_host_disk_low_reported.py
+    decides: no-row-yet
+  - record: node_host_down_reading_effect
+    read_by: nodes/node_host_down_reading_effect/overlay.py
+    decides: no-row-yet
+  - record: node_host_drift_check_effect
+    read_by: nodes/node_host_drift_check_effect/runtime_host_drift_lane_queue.py
+    decides: which host drift items become queue lines, and their bounds
+  - record: node_host_drift_owner_dispatch_effect
+    read_by: nodes/node_host_drift_owner_dispatch_effect/overlay.py
+    decides: no-row-yet
+  - record: node_host_install_file_effect
+    read_by: nodes/node_host_install_file_effect/overlay.py
+    decides: no-row-yet
+  - record: node_host_install_orchestrator
+    read_by: nodes/node_host_install_orchestrator/overlay.py
+    decides: no-row-yet
+  - record: node_host_install_readback_compute
+    read_by: nodes/node_host_install_readback_compute/overlay.py
+    decides: no-row-yet
+  - record: node_host_install_state_reducer
+    read_by: nodes/node_host_install_state_reducer/overlay.py
+    decides: no-row-yet
+  - record: node_host_installer_container_units
+    read_by: nodes/node_host_installer_container_units/handlers/handler_container_units.py
+    decides: no-row-yet
+  - record: node_host_installer_serve_units
+    read_by: nodes/node_host_installer_serve_units/handlers/handler_serve_units.py
+    decides: no-row-yet
+  - record: node_host_job_claim_compute
+    read_by: nodes/node_host_job_claim_compute/overlay.py
+    decides: no-row-yet
+  - record: node_host_local_config_drift_compute
+    read_by: nodes/node_host_local_config_drift_compute/overlay.py
+    decides: no-row-yet
+  - record: node_host_power_effect
+    read_by: nodes/node_host_power_effect/handlers/handler_host_power.py
+    decides: no-row-yet
+  - record: node_host_reconcile_effect
+    read_by: nodes/node_host_reconcile_effect/handlers/adapter_host_reconcile_schedule.py
+    decides: no-row-yet
+  - record: node_host_role_baseline_compute
+    read_by: nodes/node_host_role_baseline_compute/overlay.py
+    decides: no-row-yet
+  - record: node_host_storage_effect
+    read_by: nodes/node_host_storage_effect/handlers/handler_host_storage.py
+    decides: no-row-yet
+  - record: node_host_table_copies_drift_compute
+    read_by: nodes/node_host_table_copies_drift_compute/overlay.py
+    decides: no-row-yet
+  - record: node_host_table_keys_ingest_effect
+    read_by: nodes/node_host_table_keys_ingest_effect/handlers/handler_host_table_keys_ingest.py
+    decides: no-row-yet
+  - record: node_host_thermal_guard_effect
+    read_by: nodes/node_host_thermal_guard_effect/overlay.py
+    decides: no-row-yet
+  - record: node_host_thermal_hold_report_effect
+    read_by: nodes/node_host_thermal_hold_report_effect/overlay.py
+    decides: no-row-yet
+  - record: node_ilo_redfish_effect
+    read_by: nodes/node_host_power_effect/handlers/ilo_port_runtime.py
+    decides: no-row-yet
+  - record: node_install_canary_effect
+    read_by: nodes/node_install_canary_effect/overlay.py
+    decides: which clone and install folder the daily install check uses
+  - record: node_install_only_preserve_effect
+    read_by: nodes/node_install_only_preserve_effect/handler.py
+    decides: no-row-yet
+  - record: node_install_request_effect
+    read_by: nodes/node_install_request_effect/overlay.py
+    decides: no-row-yet
+  - record: node_integration_reading_publish_effect
+    read_by: nodes/node_integration_reading_publish_effect/runtime_integration_reading_publish.py
+    decides: no-row-yet
+  - record: node_item_owner_dispatch_effect
+    read_by: nodes/node_item_owner_dispatch_effect/overlay.py
+    decides: no-row-yet
+  - record: node_job_start_source_effect
+    read_by: nodes/node_job_start_source_effect/overlay.py
+    decides: no-row-yet
+  - record: node_join_j0_effect
+    read_by: nodes/node_join_j0_effect/overlay.py
+    decides: no-row-yet
+  - record: node_join_j16_effect
+    read_by: nodes/node_join_j16_effect/overlay.py
+    decides: no-row-yet
+  - record: node_join_refusal_effect
+    read_by: nodes/node_join_refusal_effect/overlay.py
+    decides: no-row-yet
+  - record: node_lab_alarm_deliver_effect
+    read_by: nodes/node_lab_alarm_deliver_effect/overlay.py
+    decides: no-row-yet
+  - record: node_lab_check_run_effect
+    read_by: nodes/node_lab_check_run_effect/overlay.py
+    decides: no-row-yet
+  - record: node_lab_check_run_join_j7
+    read_by: nodes/node_lab_check_run_effect/overlay_join_j7.py
+    decides: no-row-yet
+  - record: node_lab_fill_launcher_effect
+    read_by: nodes/node_lab_fill_launcher_effect/overlay.py
+    decides: no-row-yet
+  - record: node_lab_fill_selection_compute
+    read_by: handlers/lab_fill_coordination.py
+    decides: no-row-yet
+  - record: node_lab_host_repair_dispatch_effect
+    read_by: nodes/node_lab_host_repair_dispatch_effect/handlers/handler_host_repair_dispatch.py
+    decides: no-row-yet
+  - record: node_lab_proof_judge_compute
+    read_by: nodes/node_lab_proof_judge_compute/overlay.py
+    decides: no-row-yet
+  - record: node_lab_proof_judge_use_effect
+    read_by: nodes/node_lab_proof_judge_use_effect/overlay.py
+    decides: no-row-yet
+  - record: node_lab_run_spill_effect
+    read_by: nodes/node_lab_run_spill_effect/handlers/handler_lab_run_spill.py
+    decides: no-row-yet
+  - record: node_lab_sli_schedule_compute
+    read_by: nodes/node_lab_sli_schedule_compute/handlers/handler_lab_sli_schedule.py
+    decides: no-row-yet
+  - record: node_lab_state_alarm_effect
+    read_by: nodes/node_floor_simple_effect/handlers/handler_floor_simple_tick.py
+    decides: no-row-yet
+  - record: node_lab_test_harness_effect
+    read_by: nodes/node_lab_test_harness_effect/__main__.py
+    decides: no-row-yet
+  - record: node_landing_canary_effect
+    read_by: nodes/node_landing_canary_effect/overlay.py
+    decides: no-row-yet
+  - record: node_landing_decision_venv_effect
+    read_by: nodes/node_landing_decision_venv_effect/handlers/handler_landing_decision_venv.py
+    decides: no-row-yet
+  - record: node_landing_private_reads_effect
+    read_by: nodes/node_landing_private_reads_effect/overlay.py
+    decides: no-row-yet
+  - record: node_landing_stall_expectation_compute
+    read_by: nodes/node_landing_stall_expectation_compute/overlay.py
+    decides: no-row-yet
+  - record: node_lane_census_effect
+    read_by: nodes/node_lane_census_effect/handlers/adapter_lane_census_schedule.py
+    decides: no-row-yet
+  - record: node_lane_closeout_sweep_effect
+    read_by: nodes/node_lane_closeout_sweep_effect/runtime_lane_closeout_sweep.py
+    decides: no-row-yet
+  - record: node_lane_ctx_ledger_dedupe_effect
+    read_by: nodes/node_lane_ctx_ledger_dedupe_effect/__main__.py
+    decides: no-row-yet
+  - record: node_lane_guard_unit_effect
+    read_by: nodes/node_lane_guard_unit_effect/handlers/handler_lane_guard_unit.py
+    decides: no-row-yet
+  - record: node_lane_inbox_wait_effect
+    read_by: nodes/node_lane_inbox_wait_effect/overlay.py
+    decides: no-row-yet
+  - record: node_lane_parent_notice_recovery_effect
+    read_by: nodes/node_lane_parent_notice_recovery_effect/handlers/handler_notice_recovery.py
+    decides: no-row-yet
+  - record: node_lane_reader_provision_effect
+    read_by: nodes/node_lane_reader_provision_effect/handlers/adapter_host_files.py
+    decides: no-row-yet
+  - record: node_lane_toolchain_provision_effect
+    read_by: nodes/node_lane_toolchain_provision_effect/handlers/adapter_host_files.py
+    decides: no-row-yet
+  - record: node_lane_work_event_classify_compute
+    read_by: nodes/node_lane_work_event_classify_compute/handlers/handler_lane_work_event_classify.py
+    decides: no-row-yet
+  - record: node_lane_work_worker_brief_compute
+    read_by: nodes/node_lane_work_worker_brief_compute/handlers/handler_lane_work_worker_brief.py
+    decides: no-row-yet
+  - record: node_lease_receipt_reducer
+    read_by: nodes/node_lease_receipt_reducer/overlay.py
+    decides: no-row-yet
+  - record: node_ledger_hold_verdict_effect
+    read_by: nodes/node_ledger_hold_verdict_effect/overlay.py
+    decides: no-row-yet
+  - record: node_llm_delegation_call_effect
+    read_by: nodes/node_llm_delegation_call_effect/own_machine_settings.py
+    decides: whether the runtime is a user's own machine, and its model endpoint
+  - record: node_local_environment_observe_effect
+    read_by: nodes/node_local_environment_observe_effect/handlers/handler_local_environment_observe.py
+    decides: no-row-yet
+  - record: node_merge_override_alarm_effect
+    read_by: nodes/node_merge_override_alarm_effect/overlay.py
+    decides: no-row-yet
+  - record: node_onboarding_clean_vm_walk_effect
+    read_by: nodes/node_onboarding_clean_vm_walk_effect/handlers/handler_walk_reading.py
+    decides: no-row-yet
+  - record: node_oneoff_register_compute
+    read_by: nodes/node_oneoff_register_compute/overlay.py
+    decides: no-row-yet
+  - record: node_overlay_drift_compute
+    read_by: nodes/node_overlay_drift_compute/overlay.py
+    decides: no-row-yet
+  - record: node_overlay_drift_effect
+    read_by: nodes/node_overlay_drift_effect/overlay.py
+    decides: no-row-yet
+  - record: node_overlay_merge_order_compute
+    read_by: nodes/node_overlay_merge_order_compute/overlay.py
+    decides: no-row-yet
+  - record: node_pause_check_runtime_effect
+    read_by: nodes/node_pause_check_runtime_effect/overlay.py
+    decides: no-row-yet
+  - record: node_pilot_measurement_effect
+    read_by: nodes/node_pilot_measurement_effect/overlay.py
+    decides: no-row-yet
+  - record: node_plan_first_slice_compute
+    read_by: nodes/node_plan_first_slice_compute/overlay.py
+    decides: no-row-yet
+  - record: node_plan_owner_check_effect
+    read_by: nodes/node_plan_owner_check_effect/overlay.py
+    decides: no-row-yet
+  - record: node_plan_review_ladder_compute
+    read_by: nodes/node_plan_review_ladder_compute/overlay.py
+    decides: no-row-yet
+  - record: node_pool_usage_verdict_compute
+    read_by: nodes/node_pool_usage_verdict_compute/overlay.py
+    decides: no-row-yet
+  - record: node_pr_handoff_install_proof_compute
+    read_by: nodes/node_pr_handoff_install_proof_compute/overlay.py
+    decides: no-row-yet
+  - record: node_pr_landing_bus_tick_effect
+    read_by: nodes/node_pr_landing_bus_tick_effect/runtime_bus_tick.py
+    decides: no-row-yet
+  - record: node_pr_landing_decision_compute
+    read_by: nodes/node_pr_landing_decision_compute/overlay.py
+    decides: no-row-yet
+  - record: node_pr_landing_join_j8
+    read_by: nodes/node_pr_landing_decision_compute/runtime_join_j8.py
+    decides: no-row-yet
+  - record: node_pr_landing_liveness_read_effect
+    read_by: nodes/node_pr_landing_liveness_read_effect/overlay.py
+    decides: no-row-yet
+  - record: node_pr_landing_orchestrator
+    read_by: nodes/node_pr_landing_orchestrator/overlay.py
+    decides: no-row-yet
+  - record: node_pr_landing_snapshot_effect
+    read_by: nodes/node_pr_landing_snapshot_effect/runtime_snapshot.py
+    decides: no-row-yet
+  - record: node_pr_landing_tick_orchestrator
+    read_by: nodes/node_pr_landing_tick_orchestrator/handlers/tick_sources.py
+    decides: no-row-yet
+  - record: node_pr_landing_watcher_facts_effect
+    read_by: nodes/node_pr_landing_watcher_facts_effect/runtime_watcher_facts.py
+    decides: no-row-yet
+  - record: node_product_floor_verdict_compute
+    read_by: nodes/node_floor_simple_effect/handlers/handler_floor_simple_tick.py
+    decides: no-row-yet
+  - record: node_projection_delegation_capability_map
+    read_by: handlers/overlay_capability_line.py
+    decides: no-row-yet
+  - record: node_projection_eval_results
+    read_by: nodes/node_projection_eval_results/handlers/handler_eval_results_writer.py
+    decides: no-row-yet
+  - record: node_projection_metering_summary
+    read_by: nodes/node_projection_metering_summary/metering_refresh_coalescer.py
+    decides: no-row-yet
+  - record: node_projection_read_effect
+    read_by: handlers/projection_read_binding_host_overlay.py
+    decides: no-row-yet
+  - record: node_public_consumer_check_compute
+    read_by: nodes/node_public_consumer_check_compute/overlay.py
+    decides: no-row-yet
+  - record: node_pytest_full_suite_host_guard
+    read_by: nodes/node_pytest_full_suite_host_guard/adapters/host_table_reader.py
+    decides: no-row-yet
+  - record: node_reading_writer_effect
+    read_by: nodes/node_reading_writer_effect/overlay.py
+    decides: no-row-yet
+  - record: node_red_main_alarm_effect
+    read_by: nodes/node_red_main_alarm_effect/ports.py
+    decides: no-row-yet
+  - record: node_release_sibling_premise_effect
+    read_by: nodes/node_release_sibling_premise_effect/overlay.py
+    decides: no-row-yet
+  - record: node_remote_lane_close_compute
+    read_by: nodes/node_remote_lane_close_compute/overlay.py
+    decides: no-row-yet
+  - record: node_repo_state_query_effect
+    read_by: nodes/node_repo_state_query_effect/handlers/adapter_repo_state_query_serve.py
+    decides: no-row-yet
+  - record: node_repo_state_watcher_refresh_effect
+    read_by: nodes/node_repo_state_watcher_refresh_effect/handlers/adapter_watcher_refresh.py
+    decides: no-row-yet
+  - record: node_review_gate_context_compute
+    read_by: nodes/node_review_gate_context_compute/overlay.py
+    decides: no-row-yet
+  - record: node_review_gate_context_effect
+    read_by: nodes/node_review_gate_context_effect/overlay.py
+    decides: no-row-yet
+  - record: node_review_gate_context_orchestrator
+    read_by: nodes/node_review_gate_context_orchestrator/overlay.py
+    decides: no-row-yet
+  - record: node_ruling_register_compute
+    read_by: nodes/node_ruling_register_compute/overlay.py
+    decides: no-row-yet
+  - record: node_ruling_register_effect
+    read_by: nodes/node_ruling_register_effect/overlay.py
+    decides: no-row-yet
+  - record: node_runner_group_exposure_effect
+    read_by: nodes/node_runner_group_exposure_effect/overlay.py
+    decides: no-row-yet
+  - record: node_runner_workspace_retention_effect
+    read_by: nodes/node_runner_workspace_retention_effect/handlers/handler_runner_retention.py
+    decides: no-row-yet
+  - record: node_runtime_bus_forward_effect
+    read_by: nodes/node_runtime_bus_forward_effect/overlay.py
+    decides: every setting of forwarding runtime events over HTTPS
+  - record: node_seam_crossing_name_compute
+    read_by: nodes/node_seam_crossing_name_compute/overlay.py
+    decides: no-row-yet
+  - record: node_seam_deadline_probe_effect
+    read_by: nodes/node_seam_deadline_probe_effect/overlay.py
+    decides: no-row-yet
+  - record: node_seam_graph_defects_compute
+    read_by: nodes/node_seam_graph_defects_compute/overlay.py
+    decides: no-row-yet
+  - record: node_secret_reading_join_j4
+    read_by: nodes/node_secret_reading_effect/overlay_join_j4.py
+    decides: no-row-yet
+  - record: node_secret_rotation_readback_effect
+    read_by: nodes/node_secret_rotation_readback_effect/overlay.py
+    decides: no-row-yet
+  - record: node_service_principal_mint_effect
+    read_by: nodes/node_service_principal_mint_effect/runtime_service_principal_mint.py
+    decides: no-row-yet
+  - record: node_session_stall_alarm_effect
+    read_by: nodes/node_session_stall_alarm_effect/overlay.py
+    decides: no-row-yet
+  - record: node_stability_gateway_key_provision_effect
+    read_by: nodes/node_stability_gateway_key_provision_effect/overlay.py
+    decides: which lane and identity database a stability gateway key is made in
+  - record: node_stability_stack_compose_effect
+    read_by: nodes/node_stability_stack_compose_effect/overlay.py
+    decides: no-row-yet
+  - record: node_stability_stack_plan_compute
+    read_by: nodes/node_stability_stack_plan_compute/overlay.py
+    decides: no-row-yet
+  - record: node_start_path_drill_effect
+    read_by: nodes/node_start_path_drill_effect/overlay.py
+    decides: no-row-yet
+  - record: node_stop_drill_effect
+    read_by: nodes/node_stop_drill_effect/overlay.py
+    decides: no-row-yet
+  - record: node_tailnet_https_serve_effect
+    read_by: nodes/node_tailnet_https_serve_effect/overlay.py
+    decides: no-row-yet
+  - record: node_tart_host_admission_compute
+    read_by: nodes/node_tart_host_admission_compute/handlers/handler_host_admission.py
+    decides: no-row-yet
+  - record: node_temp_retention_effect
+    read_by: nodes/node_temp_retention_effect/handlers/handler_temp_retention.py
+    decides: no-row-yet
+  - record: node_tenant_api_key_effect
+    read_by: nodes/node_tenant_api_key_effect/handlers/handler_tenant_api_key_register.py
+    decides: the lane and longest lifetime of a tenant gateway key
+  - record: node_tenant_outbox_flush_effect
+    read_by: nodes/node_tenant_outbox_flush_effect/overlay.py
+    decides: the database, broker lane and batch size of the outbox flush
+  - record: node_tenant_provision_effect
+    read_by: nodes/node_tenant_provision_effect/overlay.py
+    decides: the lane, realms and identity database of tenant provisioning
+  - record: node_test_selector_miss_collect_effect
+    read_by: nodes/node_test_selector_miss_collect_effect/runtime_collect_serve.py
+    decides: no-row-yet
+  - record: node_ticket_closer_scheduled_effect
+    read_by: nodes/node_ticket_closer_scheduled_effect/handlers/handler_ticket_closer_scheduled.py
+    decides: no-row-yet
+  - record: node_topic_never_produced_compute
+    read_by: nodes/node_topic_never_produced_compute/overlay.py
+    decides: no-row-yet
+  - record: node_topic_provision_plan_compute
+    read_by: nodes/node_topic_provision_plan_compute/overlay.py
+    decides: no-row-yet
+  - record: node_topic_reaper_compute
+    read_by: nodes/node_topic_reaper_compute/overlay.py
+    decides: no-row-yet
+  - record: node_transcript_session_scan_effect
+    read_by: nodes/node_transcript_session_scan_effect/overlay.py
+    decides: no-row-yet
+  - record: node_triage_fences_effect
+    read_by: nodes/node_triage_fences_effect/overlay.py
+    decides: no-row-yet
+  - record: node_two_backend_suite_effect
+    read_by: nodes/node_two_backend_suite_effect/overlay.py
+    decides: no-row-yet
+  - record: node_typed_decision_effect
+    read_by: nodes/node_typed_decision_effect/handlers/handler_typed_decision.py
+    decides: no-row-yet
+  - record: node_validator_estate_reading_effect
+    read_by: nodes/node_validator_estate_reading_effect/overlay.py
+    decides: no-row-yet
+  - record: node_validator_verdict_reducer
+    read_by: nodes/node_validator_verdict_reducer/overlay.py
+    decides: no-row-yet
+  - record: node_validator_workflow_orchestrator
+    read_by: nodes/node_validator_workflow_orchestrator/overlay.py
+    decides: no-row-yet
+  - record: node_walk_lifecycle_controls_compute
+    read_by: nodes/node_walk_lifecycle_controls_compute/handlers/handler_lifecycle_controls.py
+    decides: no-row-yet
+  - record: node_work_ledger_copy_effect
+    read_by: nodes/node_work_ledger_copy_effect/overlay.py
+    decides: no-row-yet
+  - record: node_work_ledger_copy_effect_drill
+    read_by: nodes/node_work_ledger_copy_effect/overlay.py
+    decides: no-row-yet
+  - record: node_work_ledger_file_census_effect
+    read_by: nodes/node_work_ledger_file_census_effect/overlay.py
+    decides: no-row-yet
+  - record: node_work_ledger_file_mode_replay_effect
+    read_by: nodes/node_work_ledger_file_mode_replay_effect/handlers/replay_queue.py
+    decides: no-row-yet
+  - record: node_work_ledger_join_j5
+    read_by: nodes/node_work_ledger_append_effect/overlay_join_j5.py
+    decides: no-row-yet
+  - record: node_work_ledger_no_file_readings_effect
+    read_by: nodes/node_work_ledger_no_file_readings_effect/overlay.py
+    decides: no-row-yet
+  - record: node_work_ledger_query_effect
+    read_by: nodes/node_work_ledger_query_effect/handlers/work_ledger_rows_bound.py
+    decides: no-row-yet
+  - record: node_work_ledger_seam_counter_compute
+    read_by: nodes/node_work_ledger_seam_counter_compute/handlers/seam_sources.py
+    decides: no-row-yet
+  - record: node_work_progress_alert_effect
+    read_by: nodes/node_work_progress_alert_effect/overlay.py
+    decides: no-row-yet
+  - record: node_work_progress_compute
+    read_by: nodes/node_work_progress_compute/overlay.py
+    decides: no-row-yet
+  - record: node_work_state_panel_reducer
+    read_by: nodes/node_work_state_panel_reducer/handlers/handler_work_state_panel_reducer.py
+    decides: no-row-yet
+  - record: node_work_state_projection_compute
+    read_by: nodes/node_work_state_projection_effect/runtime_work_state.py
+    decides: no-row-yet
+  - record: node_work_state_projection_scheduled_effect
+    read_by: nodes/node_work_state_projection_scheduled_effect/handlers/handler_work_state_projection_scheduled.py
+    decides: no-row-yet
+  - record: node_workflow_gateway_effect
+    read_by: nodes/node_workflow_gateway_effect/handlers/http_dependencies.py
+    decides: no-row-yet
+  - record: order_advance
+    read_by: nodes/node_order_advance_effect/overlay.py
+    decides: no-row-yet
+  - record: pr_polish_dispatch
+    read_by: nodes/node_pr_lifecycle_fix_effect/handlers/adapter_pr_polish_dispatch.py
+    decides: how many pull request fix workers run at once
+  - record: prepr_runtime_pool
+    read_by: nodes/node_lab_proof_judge_compute/overlay.py
+    decides: no-row-yet
+  - record: prompt_cost_estimate
+    read_by: nodes/node_prompt_cost_estimate_compute/handlers/contract_config.py
+    decides: no-row-yet
+  - record: question_guard
+    read_by: nodes/node_question_guard_compute/overlay.py
+    decides: no-row-yet
+  - record: repos
+    read_by: nodes/node_codex_sandbox_probe_compute/handlers/handler_codex_sandbox_probe.py
+    decides: no-row-yet
+  - record: repos_registry
+    read_by: nodes/node_red_main_alarm_effect/inventory.py
+    decides: no-row-yet
+  - record: review_key_credit_probe
+    read_by: nodes/node_claude_review_gateway_effect/runtime_review_key_credit_probe_tick.py
+    decides: no-row-yet
+  - record: runtime_host_reads
+    read_by: nodes/node_factory_floor_publish_effect/handlers/handler_fleet_observation_source.py
+    decides: no-row-yet
+  - record: standup_retrospective
+    read_by: nodes/node_standup_retrospective_compute/overlay.py
+    decides: no-row-yet
+  - record: start_admission
+    read_by: nodes/node_start_admission_effect/overlay.py
+    decides: no-row-yet
+  - record: start_path_census
+    read_by: nodes/node_start_path_census_compute/overlay.py
+    decides: no-row-yet
+  - record: wip_admission
+    read_by: handlers/wip_admission_overlay.py
+    decides: no-row-yet
+  - record: wip_limits
+    read_by: nodes/node_wip_gate_reducer/overlay.py
+    decides: no-row-yet
+# Calls whose record name the reading cannot resolve, by file and by the expression passed as the name.
+unresolved:
+  - read_by: handlers/bus_login_exposure_scheduled_tick.py
+    argument: exposure_overlay_id
+    decides: no-row-yet
+  - read_by: handlers/c32_scheduled_tick.py
+    argument: probe_overlay_id
+    decides: no-row-yet
+  - read_by: handlers/commitment_check_scheduled_tick.py
+    argument: check_overlay_id
+    decides: no-row-yet
+  - read_by: handlers/defect_scan_scheduled_tick.py
+    argument: scan_compute_overlay_id
+    decides: no-row-yet
+  - read_by: handlers/defect_scan_scheduled_tick.py
+    argument: scan_effect_overlay_id
+    decides: no-row-yet
+  - read_by: handlers/delegation_scenario_settings.py
+    argument: overlay_id
+    decides: no-row-yet
+  - read_by: handlers/demo_probe_overlay.py
+    argument: node_name
+    decides: no-row-yet
+  - read_by: handlers/dropped_work_audit_scheduled_tick.py
+    argument: schedule.rules_overlay_id
+    decides: no-row-yet
+  - read_by: handlers/edge_overlay_identity.py
+    argument: overlay_id
+    decides: no-row-yet
+  - read_by: handlers/floor_fill_scheduled_tick.py
+    argument: fill_overlay_id
+    decides: no-row-yet
+  - read_by: handlers/lab_alarm_scheduled_tick.py
+    argument: alarm_overlay_id
+    decides: no-row-yet
+  - read_by: handlers/landing_canary_scheduled_tick.py
+    argument: canary_overlay_id
+    decides: no-row-yet
+  - read_by: handlers/overlay_drift_scheduled_tick.py
+    argument: drift_overlay_id
+    decides: no-row-yet
+  - read_by: handlers/overlay_keys.py
+    argument: spec.overlay_id
+    decides: no-row-yet
+  - read_by: handlers/schedule_gate.py
+    argument: self._node_name
+    decides: no-row-yet
+  - read_by: models/model_catalog_postgres_pool.py
+    argument: self._overlay_id
+    decides: no-row-yet
+  - read_by: nodes/node_broker_acl_overlay_render_compute/overlay.py
+    argument: scope
+    decides: no-row-yet
+  - read_by: nodes/node_delegation_check_probe_effect/handlers/adapter_gateway.py
+    argument: GATEWAY_OVERLAY_BY_TARGET[target]
+    decides: the gateway address the delegation checks call, per target
+  - read_by: nodes/node_delegation_check_probe_effect/runtime_delegation_check_probe_tick.py
+    argument: overlay_id
+    decides: no-row-yet
+  - read_by: nodes/node_floor_simple_effect/handlers/handler_floor_simple_tick.py
+    argument: ref.overlay_id
+    decides: no-row-yet
+  - read_by: nodes/node_floor_simple_scheduled_effect/handlers/handler_floor_simple_scheduled.py
+    argument: schedule.floor_overlay_id
+    decides: no-row-yet
+  - read_by: nodes/node_friction_rollup_tick_effect/handlers/handler_friction_rollup_tick.py
+    argument: self._settings.class_overlay_id
+    decides: no-row-yet
+  - read_by: nodes/node_gpu_power_caps_effect/handlers/handler_gpu_power_caps.py
+    argument: self._overlay.caps_overlay_id
+    decides: no-row-yet
+  - read_by: nodes/node_host_disk_orchestrator/handlers/handler_host_disk_scheduled.py
+    argument: decision_overlay_id()
+    decides: no-row-yet
+  - read_by: nodes/node_idle_slot_fill_effect/handlers/ruling_live_checks.py
+    argument: str(overlay_id)
+    decides: no-row-yet
+  - read_by: nodes/node_integration_reading_publish_effect/handlers/handler_integration_reading_publish_requested.py
+    argument: spec['overlay_id']
+    decides: no-row-yet
+  - read_by: nodes/node_integration_reading_publish_effect/runtime_integration_reading_publish.py
+    argument: config['overlay_id']
+    decides: no-row-yet
+  - read_by: nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py
+    argument: overlay_id
+    decides: the lane queue fill's parallel limit; the fill's contract names lane_queue_limits, which has a row
+  - read_by: nodes/node_lab_host_key_distribution_effect/handlers/handler_lab_host_public_keys_install.py
+    argument: PUBLIC_KEYS_OVERLAY_ID
+    decides: no-row-yet
+  - read_by: nodes/node_lab_state_alarm_scheduled_effect/handlers/handler_lab_state_alarm_scheduled.py
+    argument: overlay.alarm_overlay_id
+    decides: no-row-yet
+  - read_by: nodes/node_lane_github_budget_effect/handlers/handler_lane_github_budget.py
+    argument: OVERLAY_ID
+    decides: no-row-yet
+  - read_by: nodes/node_machine_grant_role_compute/handlers/handler_machine_grant_role.py
+    argument: overlay_id()
+    decides: no-row-yet
+  - read_by: nodes/node_merged_change_runner_read_workflow/runtime_runner_read.py
+    argument: overlay['overlay_id']
+    decides: no-row-yet
+  - read_by: nodes/node_merged_change_runner_read_workflow/runtime_runner_read.py
+    argument: str(spec['overlay_id'])
+    decides: no-row-yet
+  - read_by: nodes/node_merged_running_count_effect/runtime_merged_running_count.py
+    argument: declared['overlay_id']
+    decides: no-row-yet
+  - read_by: nodes/node_merged_running_count_effect/sources/source_lab_pass_receipts.py
+    argument: declared['overlay_id']
+    decides: no-row-yet
+  - read_by: nodes/node_read_only_principal_effect/handlers/handler_read_only_command_gate.py
+    argument: OVERLAY_ID
+    decides: no-row-yet
+  - read_by: nodes/node_reading_writer_effect/adapters/landing_adapters.py
+    argument: self._route.goal_scope_overlay_id
+    decides: no-row-yet
+  - read_by: nodes/node_schedule_verdict_effect/handlers/handler_schedule_verdict_scheduled.py
+    argument: job_overlay_id
+    decides: no-row-yet
+  - read_by: nodes/node_secret_reading_effect/overlay.py
+    argument: overlay_id(environ)
+    decides: no-row-yet
+  - read_by: nodes/node_secret_store_effect/runtime_secret_store_cli.py
+    argument: setting
+    decides: the stored names of a bus forwarder's logins
+  - read_by: nodes/node_source_read_cache_effect/handlers/cached_source_reader_factory.py
+    argument: overlay_id
+    decides: no-row-yet
+  - read_by: nodes/node_work_state_projection_effect/runtime_work_state.py
+    argument: cfg['overlay_id']
+    decides: no-row-yet
+  - read_by: nodes/node_work_state_projection_effect/runtime_work_state.py
+    argument: rt['overlay_id']
+    decides: no-row-yet

@@ -4,8 +4,8 @@
 
 Large delegations failed on a fixed 240 s cap: every class's ceiling was
 validated against ``le=240`` in code, so no contract or overlay could raise
-one. The contract's ``execution_budgets`` entry is now the base, a site
-overlay at ``<root>/delegation_budgets/overlay.yaml`` may override it per
+one. The contract's ``execution_budgets`` entry is now the base, a site's
+``delegation_budgets`` settings store record may override it per
 class, the bound is 900 s, and the runtime port's wait and the handler's own
 bound follow the largest declared class.
 """
@@ -142,7 +142,9 @@ def test_the_budget_names_the_overlay_it_came_from(overlay_600: Path) -> None:
     resolved = resolve_execution_budget(TASK_CLASS)
 
     assert resolved.budget.task_class_timeout_ceiling_seconds == OVERLAY_CEILING
-    assert resolved.source == f"overlay:{overlay_600}#execution_budgets.{TASK_CLASS}"
+    assert resolved.source == (
+        f"overlay:settings_store:delegation_budgets#execution_budgets.{TASK_CLASS}"
+    )
     # Fields the overlay leaves unset keep the contract's values.
     assert resolved.budget.terminal_delivery_margin_seconds == 60
 

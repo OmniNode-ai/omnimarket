@@ -33,7 +33,6 @@ from omnimarket.codegen.models import (
     ModelCodegenHandlerTestResult,
     ModelCodegenPipelineState,
     ModelCodegenSerializeOutcome,
-    ModelCodegenSpec,
     ModelCodegenTypecheckOutcome,
     ModelCodegenValidationOutcome,
     ModelContractAssemblyRequestSeam,
@@ -44,6 +43,7 @@ from omnimarket.codegen.models import (
     ModelMypyRequestSeam,
     ModelValidatorRequestSeam,
 )
+from omnimarket.models.model_codegen_spec import ModelCodegenSpec
 from omnimarket.nodes.node_hybrid_codegen_orchestrator.handlers.handler_hybrid_codegen_orchestrator import (
     HandlerHybridCodegenOrchestrator,
 )
@@ -74,6 +74,9 @@ def _resolve_topic(model: BaseModel) -> str:
 
 def _spec() -> ModelCodegenSpec:
     return ModelCodegenSpec(
+        inputs={"name": {"type": "str"}},
+        outputs={"greeting": {"type": "str"}},
+        rule="Greet by name.",
         node_name="NodeGreeterCompute",
         namespace="omninode.services.greeter.compute",
         archetype="compute",
@@ -373,6 +376,8 @@ class TestProvenanceStampSeam:
             "metadata.yaml",
             "handlers/__init__.py",
             "handlers/handler_greeter_compute.py",
+            "models/__init__.py",
+            "models/model_greeter_compute.py",
             "tests/__init__.py",
             "tests/test_handler_greeter_compute.py",
         }

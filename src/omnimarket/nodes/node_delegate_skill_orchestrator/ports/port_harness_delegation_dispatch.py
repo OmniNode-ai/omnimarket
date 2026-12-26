@@ -19,11 +19,20 @@ from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from uuid import UUID
 
+from omnibase_core.models.delegation.wire import EnumDelegationTerminalFailureCause
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_core.protocols.runtime.protocol_local_runtime_bus import (
     ProtocolLocalRuntimeUngroupedBus,
 )
 
+from omnimarket.enums.enum_harness_login_reason import EnumHarnessLoginReason
+from omnimarket.enums.enum_harness_rung_refusal import EnumHarnessRungRefusal
+from omnimarket.handlers.routing.harness_sign_in import (
+    choose_harness_host,
+    load_harness_declarations,
+    missing_sign_in_detail,
+    this_host_short_name,
+)
 from omnimarket.models.delegation.delegation_caller_lane import (
     DELEGATION_CALLER_LANE_METADATA_KEY,
 )
@@ -38,6 +47,7 @@ from omnimarket.models.model_harness_backend_call import (
     ModelHarnessAttemptRecord,
     ModelHarnessBackendCallRequest,
     ModelHarnessBackendCallResult,
+    ModelHarnessRungRefusal,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import (
     dispatch_stage,
@@ -52,6 +62,7 @@ from omnimarket.projection.tenant_isolation import (
     HOUSE_TENANT_SLUG,
     HOUSE_TENANT_UUID,
 )
+from omnimarket.protocols.protocol_local_harness import ProtocolLocalHarness
 
 _REQUEST_MESSAGE_TYPE = "omnimarket.delegation-harness-execute"
 
@@ -117,6 +128,7 @@ def _attempt_row(attempt: ModelHarnessAttemptRecord) -> dict[str, object]:
     """One attempt in the terminal's attempt shape; ``failure_class`` is its typed ``exit_cause``."""
     failed = attempt.exit_cause != "completed"
     return {
+        **({} if attempt.host is None else {"host": attempt.host}),
         "tier": attempt.tier,
         "backend_id": attempt.backend_id,
         "model_id": attempt.model_name or "",
@@ -141,6 +153,11 @@ def terminal_from_result(result: ModelHarnessBackendCallResult) -> dict[str, obj
         "attempts": [_attempt_row(a) for a in result.attempts],
     }
     if not result.ok:
+        if not result.attempts:
+            # Nothing ran, so no rung failed: the response model admits a zero count only for this cause (OMN-28300).
+            answer["terminal_failure_cause"] = (
+                EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH.value
+            )
         refusals = "; ".join(
             f"{r.tier}: {', '.join(x.value for x in r.refusals)}"
             for r in result.refused_rungs
@@ -192,6 +209,16 @@ def declares_harness(overlay: ModelDelegationRoutingOverlay, backend_id: str) ->
     return backend is not None and backend.kind is EnumDelegationBackendKind.HARNESS
 
 
+def declares_claude_api(
+    overlay: ModelDelegationRoutingOverlay, backend_id: str
+) -> bool:
+    """True when the routing overlay declares ``backend_id`` a Claude API backend (OMN-27099)."""
+    return (
+        overlay.claude_api is not None
+        and overlay.claude_api.backend(backend_id) is not None
+    )
+
+
 class HarnessDelegationDispatch:
     """Publishes one harness-execute command and awaits the handler's result."""
 
@@ -201,6 +228,7 @@ class HarnessDelegationDispatch:
         event_bus: ProtocolDelegationEventBus,
         config: ModelRuntimeDelegationDispatchConfig,
         overlay: ModelDelegationRoutingOverlay,
+        local_harness: ProtocolLocalHarness | None = None,
     ) -> None:
         topics = config.topics
         if topics.harness_command is None or topics.harness_completed is None:
@@ -212,10 +240,52 @@ class HarnessDelegationDispatch:
         self._command_topic = topics.harness_command
         self._completed_topic = topics.harness_completed
         self._overlay = overlay
+        # OMN-28300: only a client holds one; a runtime has none and never runs a pin "here".
+        self._local_harness = local_harness
 
     def admits(self, backend_id: str | None) -> bool:
-        """True when the overlay declares ``backend_id`` as a harness backend."""
-        return backend_id is not None and declares_harness(self._overlay, backend_id)
+        """True when the overlay declares ``backend_id`` as a harness or a Claude API backend (OMN-27099)."""
+        return backend_id is not None and (
+            declares_harness(self._overlay, backend_id)
+            or declares_claude_api(self._overlay, backend_id)
+        )
+
+    async def _settle_by_sign_in(
+        self, request: ModelHarnessBackendCallRequest, backend_id: str
+    ) -> ModelHarnessBackendCallResult | None:
+        """Run or refuse a pin the sign-in declarations keep off the runtime; ``None`` publishes it (OMN-28300)."""
+        row = load_harness_declarations().tiers.get(backend_id)
+        if row is None:
+            return None
+        where = choose_harness_host(
+            this_host=this_host_short_name(),
+            signed_in_hosts=row.signed_in_hosts,
+            runtime_signed_in=row.runtime_signed_in,
+        )
+        if where == "runtime":
+            return None
+        if where == "here":
+            if self._local_harness is not None:
+                return await self._local_harness.handle(request)
+            if row.runtime_signed_in is not False:
+                return None
+        return ModelHarnessBackendCallResult(
+            request_id=request.request_id,
+            status="refused",
+            ok=False,
+            refused_rungs=(
+                ModelHarnessRungRefusal(
+                    tier="pinned",
+                    backend_id=backend_id,
+                    refusals=(EnumHarnessRungRefusal.NOT_SIGNED_IN,),
+                ),
+            ),
+            detail=missing_sign_in_detail(
+                backend_id,
+                (EnumHarnessLoginReason.RUNTIME_DECLARED_SIGNED_OUT,),
+                row.signed_in_hosts,
+            ),
+        )
 
     async def dispatch(
         self,
@@ -238,6 +308,9 @@ class HarnessDelegationDispatch:
             backend_id=backend_id,
             attribution=attribution,
         )
+        settled = await self._settle_by_sign_in(request, backend_id)
+        if settled is not None:
+            return terminal_from_result(settled)
         if not wait:
             with dispatch_stage("publish"):
                 await self._publish(request)
@@ -335,6 +408,7 @@ class HarnessDelegationDispatch:
 
 __all__ = [
     "HarnessDelegationDispatch",
+    "declares_claude_api",
     "declares_harness",
     "harness_call_request",
     "terminal_from_result",

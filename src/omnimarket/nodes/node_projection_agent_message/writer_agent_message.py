@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 
 class PostgresAgentMessageStore:
-    """The store over the runner's database: a conflict on partition and offset changes nothing."""
+    """The store over the runner's database: a replayed record or a resent message changes nothing."""
 
     def __init__(self, db: Any) -> None:
         self._db = db

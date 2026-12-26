@@ -41,7 +41,6 @@ _TABS = (
     "delegation",
     "dashboard",
     "docker",
-    # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
     "themes",
     "resume",
 )
@@ -122,7 +121,7 @@ async def _held_at(
     loaded = asyncio.Event()
 
     async def load_usage() -> Any:
-        return usage(task_title="Summarise the release notes")
+        return usage()
 
     made = sup.app(load_usage=load_usage)
 

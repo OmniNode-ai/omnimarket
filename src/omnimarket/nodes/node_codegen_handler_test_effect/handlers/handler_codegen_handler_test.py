@@ -99,7 +99,7 @@ def _package_stem(node_name: str) -> str:
 
 
 def _layout(
-    root: Path, stem: str, handler_source: str, test_source: str
+    root: Path, stem: str, handler_source: str, models_source: str, test_source: str
 ) -> tuple[Path, Path]:
     """Write the handler package and the test module; return the test path."""
     package = root / f"node_{stem}"
@@ -108,6 +108,11 @@ def _layout(
     (package / "handlers" / "__init__.py").write_text("", encoding="utf-8")
     (package / "handlers" / f"handler_{stem}.py").write_text(
         handler_source, encoding="utf-8"
+    )
+    (package / "models").mkdir(parents=True, exist_ok=True)
+    (package / "models" / "__init__.py").write_text("", encoding="utf-8")
+    (package / "models" / f"model_{stem}.py").write_text(
+        models_source, encoding="utf-8"
     )
     tests = root / "tests"
     tests.mkdir(parents=True, exist_ok=True)
@@ -207,7 +212,11 @@ def evaluate_handler_test(
     with tempfile.TemporaryDirectory(prefix="codegen_handler_test_") as tmp:
         root = Path(tmp)
         _, test_path = _layout(
-            root, stem, command.state.source_text, spec.handler_test_source
+            root,
+            stem,
+            command.state.source_text,
+            command.state.models_source,
+            spec.handler_test_source,
         )
         real_outcome = _run_pytest(root, test_path)
         if real_outcome != "passed":
@@ -238,7 +247,13 @@ def evaluate_handler_test(
             )
     with tempfile.TemporaryDirectory(prefix="codegen_handler_mutant_") as tmp:
         mutant_root = Path(tmp)
-        _, mutant_test = _layout(mutant_root, stem, mutant, spec.handler_test_source)
+        _, mutant_test = _layout(
+            mutant_root,
+            stem,
+            mutant,
+            command.state.models_source,
+            spec.handler_test_source,
+        )
         mutant_outcome = _run_pytest(mutant_root, mutant_test)
 
     grade = grade_control(

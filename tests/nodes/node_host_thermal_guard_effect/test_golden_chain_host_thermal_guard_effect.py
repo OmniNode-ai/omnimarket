@@ -19,6 +19,7 @@ from omnimarket.nodes.node_host_thermal_guard_effect.adapters import (
     InMemoryLaneCutter,
     InMemoryLedgerAppender,
     InMemorySensors,
+    InMemoryThermalAlarm,
 )
 from omnimarket.nodes.node_host_thermal_guard_effect.handlers import (
     HandlerHostThermalGuard,
@@ -70,6 +71,7 @@ def test_a_hold_and_a_release_over_real_files_leave_the_state_directory_as_the_p
             FileEpisodeStore(tmp_path, overlay.episode_file),
             ledger,
             InMemoryLaneCutter(),
+            InMemoryThermalAlarm(),
             lambda: clock[0],
         ).handle(ModelHostThermalGuardRequest(host="lab-a", overlay=overlay))
 

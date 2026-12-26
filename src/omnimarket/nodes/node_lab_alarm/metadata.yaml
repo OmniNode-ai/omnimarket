@@ -24,6 +24,7 @@ dependencies:
 - aiokafka>=0.13.0
 - confluent-kafka>=2.12.0
 - omnibase-infra>=0.1.0
+- httpx>=0.27.0
 authors:
 - OmniNode Platform Team
 license: MIT

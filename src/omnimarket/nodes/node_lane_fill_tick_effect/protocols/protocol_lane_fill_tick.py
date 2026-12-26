@@ -15,6 +15,10 @@ from omnimarket.models.queue_backfill import (
     ModelQueueBackfillRequest,
     ModelQueueBackfillResult,
 )
+from omnimarket.models.unworked_repair import (
+    ModelUnworkedRepairPlan,
+    ModelUnworkedRepairPlanRequest,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueueLaunch,
     ModelLaneQueueLine,
@@ -101,6 +105,14 @@ class ProtocolOpenChangeDecision(Protocol):
     """Chooses the open pull requests that need a line, in the order of work."""
 
     def handle(self, request: ModelOpenChangePlanRequest) -> ModelOpenChangePlan: ...
+
+
+class ProtocolUnworkedRepairDecision(Protocol):
+    """Chooses the noticed, unworked changes that need a repair line."""
+
+    def handle(
+        self, request: ModelUnworkedRepairPlanRequest
+    ) -> ModelUnworkedRepairPlan: ...
 
 
 class ProtocolOpenChangeStep(Protocol):

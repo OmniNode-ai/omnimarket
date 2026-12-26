@@ -3,12 +3,27 @@
 """Pure lineage stamping for delegation attempt ladders (OMN-20168)."""
 
 from collections.abc import Mapping, Sequence
+from typing import Final
 from urllib.parse import urlparse
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from omnimarket.enums.enum_delegation_attempt_kind import EnumDelegationAttemptKind
+from omnimarket.enums.enum_delegation_failure_class import (
+    EnumDelegationFailureClass,
+)
 
 ATTEMPT_ID_NAMESPACE: UUID = uuid5(NAMESPACE_URL, "omnimarket:delegation-attempt")
+#: What an attempt says when its server did not answer whether it is there. The task is
+#: sent after that answer only.
+NOT_THERE: Final = "failed health probe"
+#: The ends of an attempt before its task is sent: no key, and a server that has the
+#: named model not in its list.
+_NEVER_SENT: Final = frozenset(
+    {
+        EnumDelegationFailureClass.PROVIDER_CREDENTIAL_MISSING.value,
+        EnumDelegationFailureClass.MODEL_ATTRIBUTION_MISMATCH.value,
+    }
+)
 
 
 def attempt_id_for(correlation_id: UUID, attempt_index: int) -> UUID:
@@ -25,6 +40,20 @@ def endpoint_host(endpoint_url: str) -> str | None:
         return host.lower() if host else None
     except (ValueError, TypeError, AttributeError):
         return None
+
+
+def may_have_got_the_text(attempt: Mapping[str, object]) -> bool:
+    """Whether the server of ``attempt`` may have got the task (OMN-26620 AC218). Only an
+    end that is known to come before the sending says no."""
+    if attempt.get("http_status") is not None:
+        return True
+    failure, said = attempt.get("failure_class"), attempt.get("error_message")
+    if failure == EnumDelegationFailureClass.MODEL_UNAVAILABLE.value:
+        return not (isinstance(said, str) and said.endswith(NOT_THERE))
+    if failure == EnumDelegationFailureClass.CONTEXT_TOO_LARGE.value:
+        # Measured here against the model's size, and not sent.
+        return attempt.get("input_tokens_measured") is None
+    return failure not in _NEVER_SENT
 
 
 def _is_config_swap(

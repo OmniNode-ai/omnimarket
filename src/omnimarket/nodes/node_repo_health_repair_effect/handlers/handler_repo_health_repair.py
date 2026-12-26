@@ -170,36 +170,23 @@ class LinearRepairHttpClient:
         return data
 
     def search_issues_by_content_key(self, *, content_key: str) -> str | None:
-        """Search for an existing repair ticket by content key label.
+        """Return the ticket whose description carries the content key, or None.
 
-        Linear does not support label-text search directly via GraphQL in a
-        single query, so we search issues with a title prefix that includes the
-        key.  The title convention is:
-            "[onex-repair] <content_key_prefix> <short description>"
-        We search by the label prefix and return the first match identifier.
+        The create writes the key into the description, so that is the field
+        searched. A failed search raises: read as "not found" it would open a
+        second ticket.
         """
-        label_filter = f"{_CONTENT_KEY_LABEL_PREFIX}{content_key}"
         query = """
-        query SearchByLabel($filter: String!) {
-          issues(
-            first: 1,
-            filter: { labels: { name: { containsIgnoreCase: $filter } } }
-          ) {
+        query SearchByContentKey($needle: String!) {
+          issues(first: 1, filter: { description: { contains: $needle } }) {
             nodes { identifier }
           }
         }
         """
-        try:
-            data = self._post(query, {"filter": label_filter})
-            nodes = data.get("data", {}).get("issues", {}).get("nodes", [])
-            if nodes:
-                return str(nodes[0]["identifier"])
-        except Exception as exc:
-            logger.warning(
-                "Linear search for content_key %s failed: %s — treating as not found",
-                content_key[:16],
-                exc,
-            )
+        data = self._post(query, {"needle": content_key})
+        nodes = data["data"]["issues"]["nodes"]
+        if nodes:
+            return str(nodes[0]["identifier"])
         return None
 
     def create_issue(

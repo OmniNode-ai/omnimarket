@@ -76,10 +76,12 @@ def decode_row(raw: str | bytes) -> ModelPrLandingWorkflowRow:
     if isinstance(payload, dict):
         for key in _ENVELOPE_KEYS:
             payload.pop(key, None)
-        if payload.pop(_RUNTIME_RECOVERY_KEY, None) is not None:
-            # The runtime gave the in-flight effect up; its answer is never
-            # coming, so R4 must not keep the PR waiting on it.
-            payload["effect_in_flight"] = None
+        if _RUNTIME_RECOVERY_KEY in payload:
+            if payload.pop(_RUNTIME_RECOVERY_KEY) == "stale_in_flight_recovery":
+                payload["effect_in_flight"] = None
+            elif isinstance(pending := payload.get("effect_in_flight"), dict):
+                # Keep the owner through reconciliation, never the diagnostic text.
+                pending["recovery_uncertain"] = True
     return ModelPrLandingWorkflowRow.model_validate(payload)
 
 

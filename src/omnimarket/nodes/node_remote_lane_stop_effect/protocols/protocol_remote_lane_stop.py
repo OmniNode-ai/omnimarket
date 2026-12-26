@@ -58,7 +58,7 @@ class ProtocolStopCloud(Protocol):
 class ProtocolStopLedger(Protocol):
     """Reads the rolling ledger and writes one TERMINAL through the ledger writer."""
 
-    def read_text(self, path: str) -> str: ...
+    def read_rows(self, lane: str) -> str: ...
 
     def write_terminal(
         self, command: list[str], path: str, cells: list[tuple[str, str]], text: str

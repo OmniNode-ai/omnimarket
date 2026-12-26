@@ -98,6 +98,7 @@ class SourceDeployedProvenance:
         now: datetime,
         run: Runner = run_process,
         ancestry: Ancestry = commits_reachable,
+        document: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self._overlay = overlay
         self._labels = labels
@@ -106,6 +107,8 @@ class SourceDeployedProvenance:
         self._now = now
         self._run = run
         self._ancestry = ancestry
+        # Where the provenance document comes from; the Docker read over ssh unless the caller has another source.
+        self._read_document = document or self._document
 
     def _ssh(self, script: str) -> bytes:
         """Run ``script`` on the runtime host and return its output; any failure is a ``ValueError``."""
@@ -177,7 +180,7 @@ class SourceDeployedProvenance:
     def read(self, merges: Iterable[tuple[str, int, str]]) -> ModelMrcEvidenceRead:
         """``merges`` are (repository, number, merge sha) of the merged pull requests the count looks at."""
         try:
-            document = self._document()
+            document = self._read_document()
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             return ModelMrcEvidenceRead(
                 unread_cause=f"build provenance unreadable: {type(exc).__name__}: {exc}"[

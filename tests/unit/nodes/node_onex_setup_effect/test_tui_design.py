@@ -58,6 +58,9 @@ def test_the_shipped_design_loads_and_names_every_shortcut_action() -> None:
             "update",  # Amended 2026-12-08 (OMN-25070 amendment 6, AC33): /update after /theme.
             "resume",  # AC32
             "settings",
+            # Amended 2026-12-24 (OMN-26620 AC220, AC226): /privacy after /settings, /feedback after /help.
+            "privacy",
+            "feedback",
             "login",
             "logout",
             "debug",

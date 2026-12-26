@@ -24,6 +24,7 @@ name: skill-mapping-input-coverage-gate
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, dev]
   workflow_dispatch:
 
@@ -36,6 +37,7 @@ env:
 
 jobs:
   skill-mapping-input-coverage-gate:
+    if: ${{ !github.event.pull_request.draft }}
     name: skill-mapping-input-coverage-gate
     runs-on: ubuntu-latest
     timeout-minutes: 10

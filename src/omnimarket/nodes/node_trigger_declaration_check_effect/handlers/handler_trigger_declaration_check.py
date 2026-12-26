@@ -24,15 +24,15 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import ValidationError
 
-from omnimarket.models.model_node_trigger import (
-    INSTALLER_REGISTRY_NODE,
-    ModelRuntimeDispatchTriggers,
-)
-from omnimarket.models.model_smoke_request import (
-    SmokeRequestError,
-    parse_contract_smoke_request,
+from omnimarket.handlers.node_start_reading import (
+    CONTRACT_FILE,
+    NODES_DIR,
+    ReadRepoFile,
+    has_schedule,
+    installer_units,
+    read_node_start,
+    subscribes_to_tick,
 )
 from omnimarket.nodes.node_trigger_declaration_check_effect.models import (
     EnumTriggerFindingReason,
@@ -41,28 +41,9 @@ from omnimarket.nodes.node_trigger_declaration_check_effect.models import (
     ModelTriggerFinding,
 )
 
-NODES_DIR = "src/omnimarket/nodes"
-CONTRACT_FILE = "contract.yaml"
-TICK_TOPIC_MARK = "runtime-tick"
-_TESTS_DIR = "tests"
-
 
 def _mapping(value: object) -> Mapping[str, Any]:
     return value if isinstance(value, dict) else {}
-
-
-def _has_schedule(contract: Mapping[str, Any]) -> bool:
-    if contract.get("schedule"):
-        return True
-    return any(
-        isinstance(block, dict) and block.get("schedule")
-        for block in _mapping(contract.get("config")).values()
-    )
-
-
-def _subscribes_to_tick(subscribe: object) -> bool:
-    topics = subscribe if isinstance(subscribe, list) else []
-    return any(TICK_TOPIC_MARK in str(topic) for topic in topics)
 
 
 def _command_topics_only(subscribe: object) -> bool:
@@ -81,24 +62,16 @@ def _externally_produced(contract: Mapping[str, Any], subscribe: object) -> bool
     return bool(topics) and all(str(topic) in declared for topic in topics)
 
 
-def _caller_problem(root: Path, node: str, path: str) -> str | None:
-    """Why this caller path runs nothing, or None when it is a real caller."""
-    relative = Path(path)
-    own_dir = Path(NODES_DIR) / node
-    if relative.is_absolute() or ".." in relative.parts:
-        return f"{path}: not a path inside the repository"
-    if relative.parts[:1] == (_TESTS_DIR,):
-        return f"{path}: a test runs nothing"
-    if own_dir in (relative, *relative.parents):
-        return f"{path}: the node's own directory is not its caller"
-    target = root / relative
-    try:
-        text = target.read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
-        return f"{path}: no such readable file"
-    if node not in text:
-        return f"{path}: does not name {node}"
-    return None
+def _reader(root: Path) -> ReadRepoFile:
+    """Serve a repository-relative path from the working tree under ``root``."""
+
+    def read(path: str) -> str | None:
+        try:
+            return (root / path).read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            return None
+
+    return read
 
 
 class HandlerTriggerDeclarationCheck:
@@ -107,7 +80,8 @@ class HandlerTriggerDeclarationCheck:
         contracts = (
             self._all_contracts(root) if request.all_nodes else request.contracts
         )
-        units = self._installer_units(root)
+        read = _reader(root)
+        units = installer_units(read)
         findings: list[ModelTriggerFinding] = []
         needing = 0
         for contract_path in contracts:
@@ -131,7 +105,7 @@ class HandlerTriggerDeclarationCheck:
             if not self._needs_trigger(loaded):
                 continue
             needing += 1
-            finding = self._judge(root, node, contract_path, loaded, units)
+            finding = self._judge(read, node, contract_path, loaded, units)
             if finding is not None:
                 findings.append(finding)
         return ModelTriggerCheckResult(
@@ -156,16 +130,6 @@ class HandlerTriggerDeclarationCheck:
         )
 
     @staticmethod
-    def _installer_units(root: Path) -> Mapping[str, Mapping[str, Any]]:
-        path = root / NODES_DIR / INSTALLER_REGISTRY_NODE / CONTRACT_FILE
-        try:
-            loaded = yaml.safe_load(path.read_text("utf-8"))
-        except (OSError, UnicodeError, yaml.YAMLError):
-            return {}
-        units = _mapping(loaded).get("units")
-        return units if isinstance(units, dict) else {}
-
-    @staticmethod
     def _needs_trigger(contract: Mapping[str, Any]) -> bool:
         dispatch = _mapping(contract.get("runtime_dispatch"))
         subscribe = _mapping(contract.get("event_bus")).get("subscribe_topics")
@@ -174,68 +138,40 @@ class HandlerTriggerDeclarationCheck:
             or not subscribe
             or (
                 _command_topics_only(subscribe)
-                and not _subscribes_to_tick(subscribe)
-                and not _has_schedule(contract)
+                and not subscribes_to_tick(subscribe)
+                and not has_schedule(contract)
                 and not _externally_produced(contract, subscribe)
             )
         )
 
     def _judge(
         self,
-        root: Path,
+        read: ReadRepoFile,
         node: str,
         contract_path: str,
         contract: Mapping[str, Any],
         units: Mapping[str, Mapping[str, Any]],
     ) -> ModelTriggerFinding | None:
-        subscribe = _mapping(contract.get("event_bus")).get("subscribe_topics")
-        if _has_schedule(contract) and (
-            _subscribes_to_tick(subscribe) or contract.get("schedule")
+        start = read_node_start(node, contract, units, read)
+        # An on_demand command is accepted here whether or not it names the node; the
+        # contract-surface check asks for the name.
+        if start.holds or (
+            not start.invalid_fields and start.unnamed_command is not None
         ):
             return None
-        try:
-            triggers = ModelRuntimeDispatchTriggers.model_validate(
-                _mapping(contract.get("runtime_dispatch"))
-            )
-        except ValidationError as exc:
-            fields = ", ".join(
-                ".".join(str(part) for part in err["loc"]) for err in exc.errors()
-            )
+        if start.invalid_fields:
             return self._finding(
                 node,
                 contract_path,
                 EnumTriggerFindingReason.INVALID_DECLARATION,
-                f"runtime_dispatch declares a trigger with an invalid field: {fields}",
+                f"runtime_dispatch declares a trigger with an invalid field: {start.invalid_fields}",
             )
-        problems: list[str] = []
-        try:
-            if parse_contract_smoke_request(contract) is not None:
-                return None
-        except SmokeRequestError as exc:
-            problems.append(f"{exc} ({', '.join(exc.fields)})")
-        if triggers.on_demand is not None:
-            return None
-        if triggers.host_unit is not None:
-            if triggers.host_unit.runs_node(units, node):
-                return None
-            problems.append(
-                f"host unit {triggers.host_unit.unit} does not exist, has no schedule or runs no module of {node}"
-            )
-        if triggers.callers:
-            caller_problems = [
-                problem
-                for caller in triggers.callers
-                if (problem := _caller_problem(root, node, caller.path)) is not None
-            ]
-            if not caller_problems:
-                return None
-            problems.extend(caller_problems)
-        if problems:
+        if start.problems:
             return self._finding(
                 node,
                 contract_path,
                 EnumTriggerFindingReason.INVALID_DECLARATION,
-                "; ".join(problems),
+                "; ".join(start.problems),
             )
         return self._finding(
             node,

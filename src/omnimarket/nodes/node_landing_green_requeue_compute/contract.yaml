@@ -14,11 +14,11 @@ lifecycle: experimental
 node_type: "COMPUTE_GENERIC"
 contract_version:
   major: 0
-  minor: 3
+  minor: 4
   patch: 0
 node_version:
   major: 0
-  minor: 3
+  minor: 4
   patch: 0
 description: >
   Which green heads the merge queue dropped the landing pass enqueues again this
@@ -29,7 +29,10 @@ description: >
   head) is decided here too. A drop whose group's first failed test also failed
   another pull request's group of the same repository is not re-admitted, and one
   row names the test and both; a follower, whose test a pull request ahead in
-  the same group already failed, is re-admitted. Pure: the marks are the caller's.
+  the same group already failed, is re-admitted. A head dropped twice on the
+  same first failed test is not re-admitted: one row names the test and both
+  removals, and the result lists it for a fix worker. Pure: the marks are the
+  caller's.
 input_model:
   name: "ModelLandingGreenRequeueRequest"
   module: "omnimarket.nodes.node_landing_green_requeue_compute.models.model_landing_green_requeue"

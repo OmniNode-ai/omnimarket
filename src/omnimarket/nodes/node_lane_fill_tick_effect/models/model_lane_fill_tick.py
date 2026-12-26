@@ -60,6 +60,8 @@ class ModelPassBudget(BaseModel):
     #: The longest one placement was measured to take with a full wave of them running.
     placement_s: int = Field(ge=1)
     margin_s: int = Field(ge=0)
+    #: Kept back from the floor step for the FILL line, the alarms and the waiting report that follow it.
+    closing_s: int = Field(ge=0)
     #: Lines leased for each lane of room, since a refused line places nothing.
     lease_factor: int = Field(ge=1)
 
@@ -84,6 +86,13 @@ class ModelPreviousPass(BaseModel):
     read_at: datetime
     #: The lanes whose missing TERMINAL that pass wrote: it counted them, so their rows do not count again.
     settled: tuple[str, ...] = ()
+
+
+class EnumLaneBoundSource(StrEnum):
+    """Where a floor or ceiling in force came from."""
+
+    STORE = "store"
+    COMMAND_LINE = "command-line"
 
 
 class ModelLaneFillTickRequest(BaseModel):
@@ -113,11 +122,15 @@ class ModelLaneFillTickResult(BaseModel):
     model_config = _FROZEN
 
     min_lanes: int = Field(ge=0)
-    #: The ceiling in force: the smaller of the request's and the settings' ``max_running_lanes``.
+    floor_source: EnumLaneBoundSource = EnumLaneBoundSource.COMMAND_LINE
+    ceiling_source: EnumLaneBoundSource = EnumLaneBoundSource.COMMAND_LINE
+    #: The ceiling in force: the smaller of the store's (else the request's) and the settings' ``max_running_lanes``.
     ceiling: int = Field(ge=0)
     running: int = Field(ge=0)
+    #: The running lanes the floor does not count (the contract's ``floor_count``); the ceiling counts them too.
+    not_workers: int = Field(default=0, ge=0)
     room: int = Field(ge=0)
-    #: The lanes that ended since the previous pass; under the floor the room holds them beside the shortfall.
+    #: The lanes that ended since the previous pass; the room is the floor less the running count, plus these.
     ended: int = Field(default=0, ge=0)
     leased: int = Field(ge=0)
     placed: int = Field(ge=0)
@@ -163,12 +176,15 @@ class ModelLaneFillTickResult(BaseModel):
             f"room={self.room} leased={self.leased} placed={self.placed} pending={self.pending}"
         )
         line += f" live={self.live}"
+        if self.not_workers:
+            line += f" not-workers={self.not_workers}"
         if self.ended:
             line += f" ended={self.ended}"
         if self.placed_lanes:
             line += " lanes=" + ",".join(self.placed_lanes)
         if self.unread_hosts:
             line += " unread=" + ",".join(self.unread_hosts)
+        line += f" floor-source={self.floor_source.value} ceiling-source={self.ceiling_source.value}"
         if self.settled_lanes:
             line += "\nSETTLED " + ",".join(self.settled_lanes)
         if self.queue_empty:

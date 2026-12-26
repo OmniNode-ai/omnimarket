@@ -15,6 +15,7 @@ import json
 import re
 import socket
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from pathlib import Path
@@ -904,12 +905,51 @@ def plan_index(ctx: ModelMorningToolContext, params: BaseModel) -> Result:
 # --- the ledger -------------------------------------------------------------------------
 
 
-def _ledger_files(ctx: ModelMorningToolContext) -> list[Path]:
+#: lane_reports_index reads this many days from the store; older rows come from the archive rolls.
+REPORT_STORE_DAYS = 7
+#: The kinds read from the store for rows the rolls do not yet hold: each names its lane.
+REPORT_GAP_KINDS = ("CLAIM", "TERMINAL", "CLOSEOUT")
+#: How far back that read may start; the rows loader refuses a range older than 365 days.
+REPORT_HISTORY_DAYS = 364
+#: A name the reader overlay's ``moved_readers`` already lists; an unlisted name is refused.
+REPORT_ROWS_READER = "morning-ledger-lane-rows"
+#: How the result names the store among the sources it searched.
+STORE_SOURCE = "work-ledger-store"
+
+
+def _archive_rolls(ctx: ModelMorningToolContext) -> list[Path]:
     archive = ctx.ledger_path.parent / "archive"
-    rolled = (
-        sorted(archive.glob("ROLLING_WORK_LEDGER_*.md")) if archive.is_dir() else []
+    return sorted(archive.glob("ROLLING_WORK_LEDGER_*.md")) if archive.is_dir() else []
+
+
+def _report_rows(
+    ctx: ModelMorningToolContext, rolls: list[Path], now: datetime
+) -> Iterator[tuple[str, int, str]]:
+    """(source, line number, row): archive-roll rows older than the window, then the store's.
+
+    The store answers the last ``REPORT_STORE_DAYS`` days in full. Rolling lags the store, so the
+    rows between the newest rolled row and that window are read from the store too, only the
+    kinds in ``REPORT_GAP_KINDS``. The live ledger file is never opened. A refused store read
+    raises ``LedgerRowsUnreadableError``, so the section is unread and never empty.
+    """
+    floor = now - timedelta(days=REPORT_STORE_DAYS)
+    rolled_to = now - timedelta(days=REPORT_HISTORY_DAYS)
+    for path in rolls:
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            for number, line in enumerate(stream, 1):
+                row = LEDGER_ROW_RE.match(line)
+                stamp = _parse(row.group(1)) if row else None
+                if stamp is None or stamp < floor:
+                    rolled_to = max(rolled_to, stamp or rolled_to)
+                    yield path.name, number, line
+    recent = ctx.rows_reader(REPORT_ROWS_READER, floor)
+    for number, line in enumerate(recent, 1):
+        yield STORE_SOURCE, number, line
+    gap = ctx.rows_reader(
+        REPORT_ROWS_READER, rolled_to, until=floor, kinds=REPORT_GAP_KINDS
     )
-    return [ctx.ledger_path, *rolled]
+    for number, line in enumerate(gap, len(recent) + 1):
+        yield STORE_SOURCE, number, line
 
 
 def _cell(rest: str, key: str) -> str | None:
@@ -926,40 +966,41 @@ def ledger_open_claims(ctx: ModelMorningToolContext, params: BaseModel) -> Resul
     closes: set[str] = set()
     holds: dict[str, dict[str, Any]] = {}
     released: set[str] = set()
-    with ctx.ledger_path.open(encoding="utf-8") as stream:
-        for number, line in enumerate(stream, 1):
-            match = LEDGER_ROW_RE.match(line.rstrip("\n"))
-            if not match:
-                continue
-            stamp, kind, rest = match.groups()
-            lane = _cell(rest, "lane") or _cell(rest, "from")
-            for cited in re.findall(r"closes-claim=([^\s|]+)", rest, re.I):
-                closes.add(cited)
-            if kind == "CLAIM" and lane:
-                claims[(lane, stamp)] = {
-                    "stamp": stamp,
-                    "lane": lane,
-                    "ticket": _cell(rest, "ticket") or _cell(rest, "tickets"),
-                    "line": number,
-                    "text": line.strip()[:300],
-                }
-            elif kind in ("TERMINAL", "CLOSEOUT") and lane:
-                closed_lanes.setdefault(lane, []).append(stamp)
-            elif kind == "HOLD":
-                hold_id = _cell(rest, "id") or stamp
-                holds[hold_id] = {
-                    "stamp": stamp,
-                    "id": hold_id,
-                    "from": _cell(rest, "from"),
-                    "to": _cell(rest, "to"),
-                    "line": number,
-                    "text": line.strip()[:300],
-                }
-            elif kind == "RELEASE":
-                for key in ("re", "id", "releases"):
-                    cited_id = _cell(rest, key)
-                    if cited_id:
-                        released.add(cited_id)
+    for number, line in enumerate(
+        ctx.rows_reader("morning-ledger-open-claims", floor), 1
+    ):
+        match = LEDGER_ROW_RE.match(line.rstrip("\n"))
+        if not match:
+            continue
+        stamp, kind, rest = match.groups()
+        lane = _cell(rest, "lane") or _cell(rest, "from")
+        for cited in re.findall(r"closes-claim=([^\s|]+)", rest, re.I):
+            closes.add(cited)
+        if kind == "CLAIM" and lane:
+            claims[(lane, stamp)] = {
+                "stamp": stamp,
+                "lane": lane,
+                "ticket": _cell(rest, "ticket") or _cell(rest, "tickets"),
+                "line": number,
+                "text": line.strip()[:300],
+            }
+        elif kind in ("TERMINAL", "CLOSEOUT") and lane:
+            closed_lanes.setdefault(lane, []).append(stamp)
+        elif kind == "HOLD":
+            hold_id = _cell(rest, "id") or stamp
+            holds[hold_id] = {
+                "stamp": stamp,
+                "id": hold_id,
+                "from": _cell(rest, "from"),
+                "to": _cell(rest, "to"),
+                "line": number,
+                "text": line.strip()[:300],
+            }
+        elif kind == "RELEASE":
+            for key in ("re", "id", "releases"):
+                cited_id = _cell(rest, key)
+                if cited_id:
+                    released.add(cited_id)
     open_rows: list[dict[str, Any]] = []
     now = _now()
     for (lane, stamp), claim in claims.items():
@@ -998,7 +1039,7 @@ def report_lane(stem: str) -> str:
 
 
 def lane_reports_index(ctx: ModelMorningToolContext, _: BaseModel) -> Result:
-    """UNCLOSED and ORPHANED lane reports, grepped against the live ledger AND every archive."""
+    """UNCLOSED and ORPHANED lane reports, matched against the store's rows and the archive rolls."""
     reports = ctx.place("reports_dir")
     now = time.time()
     found: list[tuple[str, str, float]] = []
@@ -1015,24 +1056,22 @@ def lane_reports_index(ctx: ModelMorningToolContext, _: BaseModel) -> Result:
     terminal: dict[str, tuple[str, int]] = {}
     closeout: dict[str, tuple[str, int]] = {}
     named: set[str] = set()
-    files = _ledger_files(ctx)
-    for path in files:
-        with path.open(encoding="utf-8", errors="replace") as stream:
-            for number, line in enumerate(stream, 1):
-                for token in TOKEN_RE.findall(line):
-                    if token in lanes or token in names:
-                        named.add(token)
-                match = LEDGER_ROW_RE.match(line)
-                kind = match.group(2) if match else None
-                if kind not in ("TERMINAL", "CLOSEOUT"):
-                    if " TERMINAL " not in line and " CLOSEOUT " not in line:
-                        continue
-                    kind = "TERMINAL" if " TERMINAL " in line else "CLOSEOUT"
-                for key in ("lane", "actor"):
-                    for value in re.findall(rf"{key}=([^\s|]+)", line):
-                        if value in lanes:
-                            target = terminal if kind == "TERMINAL" else closeout
-                            target.setdefault(value, (path.name, number))
+    rolls = _archive_rolls(ctx)
+    for source, number, line in _report_rows(ctx, rolls, _now()):
+        for token in TOKEN_RE.findall(line):
+            if token in lanes or token in names:
+                named.add(token)
+        match = LEDGER_ROW_RE.match(line)
+        kind = match.group(2) if match else None
+        if kind not in ("TERMINAL", "CLOSEOUT"):
+            if " TERMINAL " not in line and " CLOSEOUT " not in line:
+                continue
+            kind = "TERMINAL" if " TERMINAL " in line else "CLOSEOUT"
+        for key in ("lane", "actor"):
+            for value in re.findall(rf"{key}=([^\s|]+)", line):
+                if value in lanes:
+                    target = terminal if kind == "TERMINAL" else closeout
+                    target.setdefault(value, (source, number))
     unclosed: list[dict[str, Any]] = []
     orphaned: list[dict[str, Any]] = []
     for name, lane, mtime in found:
@@ -1070,7 +1109,9 @@ def lane_reports_index(ctx: ModelMorningToolContext, _: BaseModel) -> Result:
         "reports_scanned": len(found),
         "lanes_scanned": len(lanes),
         "non_markdown_excluded": excluded,
-        "ledger_files_searched": cast(JsonValue, [p.name for p in files]),
+        "ledger_files_searched": cast(
+            JsonValue, [STORE_SOURCE, *(p.name for p in rolls)]
+        ),
         "unclosed_total": len(unclosed),
         "unclosed": cast(JsonValue, unclosed[:40]),
         "orphaned_total": len(orphaned),
@@ -1079,8 +1120,10 @@ def lane_reports_index(ctx: ModelMorningToolContext, _: BaseModel) -> Result:
         "rule": (
             "lane = the report's basename less its -YYYY-MM-DDTHHMMZ report stamp; UNCLOSED: "
             "written in the last 24 h and the lane has neither a TERMINAL nor a CLOSEOUT row "
-            "in any ledger file; ORPHANED: older than 7 days and no ledger row in any file "
-            "names the lane or the file name."
+            "in the rows searched; ORPHANED: older than 7 days and no row searched names "
+            "the lane or the file name. Searched: the store's rows of the last 7 days, older "
+            "archive-roll rows, and the store's CLAIM, TERMINAL and CLOSEOUT rows newer than "
+            "the rolls."
         ),
     }
 
@@ -1263,8 +1306,8 @@ READ_TOOLS: tuple[MorningTool, ...] = (
     MorningTool(
         "lane_reports_index",
         "Lane reports in the orchestration reports directory, classed UNCLOSED (24 h, no "
-        "TERMINAL and no CLOSEOUT) and ORPHANED (over 7 days, never named) against the live "
-        "ledger and every archive roll, with a positive control row and the excluded count.",
+        "TERMINAL and no CLOSEOUT) and ORPHANED (over 7 days, never named) against the store's "
+        "rows and older archive rolls, with a positive control row and the excluded count.",
         ModelNoInput,
         "read",
         lane_reports_index,

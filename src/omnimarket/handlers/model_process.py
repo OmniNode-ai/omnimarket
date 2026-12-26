@@ -32,8 +32,11 @@ import time
 from collections.abc import Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from importlib.resources import files
 from multiprocessing import forkserver, get_context, reduction, util
 from typing import Any, Final
+
+import yaml
 
 __all__ = [
     "LOADED_AHEAD",
@@ -54,11 +57,14 @@ LOADED_AHEAD: tuple[str, ...] = (
 #: Loaded after those: it notes whether one of them started a second thread.
 _LOADED_LAST: Final = "omnimarket.handlers.model_process_loaded"
 
+_BOUNDS: Final = yaml.safe_load(
+    (files("omnimarket.handlers") / "contract.yaml").read_text(encoding="utf-8")
+)["model_process"]
 #: How long a model call waits for the second process, in seconds. The slowest start
 #: seen on a Mac took about 18 (OMN-14883).
-_LOAD_SECONDS: Final = 60.0
+_LOAD_SECONDS: Final = float(_BOUNDS["load_seconds"])
 #: How long the first copy may take for its system calls, in seconds.
-_COPY_SECONDS: Final = 10.0
+_COPY_SECONDS: Final = float(_BOUNDS["copy_seconds"])
 #: The numbers of a process's two outputs, the answer's and the one for messages.
 _OUTPUTS: Final = (1, 2)
 #: The environment name that keeps Python from looking for code where it is started.
@@ -198,7 +204,7 @@ def _system_calls(answer: Any) -> None:
     if ONE_THREAD:
         urllib.request.getproxies()
         with contextlib.suppress(OSError):  # a name that is not found stops no copy
-            socket.getaddrinfo("localhost", None)
+            socket.getaddrinfo(_BOUNDS["lookup_host"], None)
     answer.send(ONE_THREAD)
 
 
@@ -210,7 +216,7 @@ async def settled() -> None:
         and not second.settled.is_set()
         and time.monotonic() - second.started < _LOAD_SECONDS
     ):
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(_BOUNDS["settle_poll_seconds"])
 
 
 def loaded_context() -> Any:

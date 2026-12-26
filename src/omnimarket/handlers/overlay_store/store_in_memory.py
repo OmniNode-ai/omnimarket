@@ -80,6 +80,13 @@ class InMemoryOverlayStore:
             return self._apply_load(write)
         return self._apply_set(write, write.audit)
 
+    async def adopt_version(self, record: ModelOverlayStoreRecord) -> bool:
+        """Take a record another store holds at a higher revision, under its own number."""
+        if record.revision <= self._revision(record.overlay_id):
+            return False
+        self._records[record.overlay_id] = self._held(record)
+        return True
+
     def _revision(self, overlay_id: str) -> int:
         current = self._records.get(overlay_id)
         return int(str(current.get("revision", 0))) if current is not None else 0

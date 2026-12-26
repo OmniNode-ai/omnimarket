@@ -36,6 +36,7 @@ because the node never reads them, and each reader refuses on its own when its k
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Mapping
 from typing import Literal
 
@@ -50,6 +51,9 @@ from pydantic import (
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.models.bus_binding.model_node_event_bus import ModelNodeEventBus
+from omnimarket.nodes.node_github_repo_write_effect.services.repo_variable import (
+    inline_variable_value,
+)
 
 NODE_NAME = "node_github_repo_write_effect"
 
@@ -415,6 +419,35 @@ class ModelRepoWriteOverlay(BaseModel):
                 raise ValueError("a comment author login is named twice")
             seen.add(login)
         return value
+
+
+class ModelRepoWriteSettableOverlay(ModelRepoWriteOverlay):
+    """The document a set of this node's overlay is validated as (OMN-27928).
+
+    A set publishes the record and an audit row holding the new value, so an inline value
+    carrying a ``refuse_value_marker`` is refused here, before either. It is not part of
+    ``ModelRepoWriteOverlay``: a stored record that already holds one must still load, and
+    the write node refuses that one variable ``secret_refused``.
+    """
+
+    @model_validator(mode="after")
+    def _no_marked_inline_value(self) -> ModelRepoWriteSettableOverlay:
+        variables = self.repo_variables
+        if variables is None:
+            return self
+        markers = tuple(m.lower() for m in variables.refuse_value_markers)
+        for entry in variables.entries:
+            if entry.value is None:
+                continue
+            rendered = inline_variable_value(
+                entry.value, fmt=entry.format, max_chars=sys.maxsize
+            ).lower()
+            if any(marker in rendered for marker in markers):
+                raise ValueError(
+                    "a repository variable value carries a refuse_value_marker, "
+                    f"and a secret can never be allowlisted: {entry.name}"
+                )
+        return self
 
 
 def load_overlay(environ: Mapping[str, str] | None = None) -> ModelRepoWriteOverlay:

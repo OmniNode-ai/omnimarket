@@ -4,9 +4,17 @@
 
 from __future__ import annotations
 
+from importlib.resources import files
 from typing import Literal, Self
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+_BOUNDS = yaml.safe_load(
+    (
+        files("omnimarket.nodes.node_delegation_model_compare_effect") / "contract.yaml"
+    ).read_text(encoding="utf-8")
+)["run_bounds"]
 
 # The comparison goes to the dev lane and to no other: a lane flag that names anything else, or none, is refused here.
 LANE_FLAG = "--lane"
@@ -47,7 +55,7 @@ class ModelModelCompareRequest(BaseModel):
         "--locus",
         "deployed-lane",
     )
-    timeout_seconds: int = Field(default=300, gt=0)
+    timeout_seconds: int = Field(default=_BOUNDS["timeout_seconds"], gt=0)
 
     @model_validator(mode="after")
     def _backends_once_and_dev_lane_only(self) -> Self:

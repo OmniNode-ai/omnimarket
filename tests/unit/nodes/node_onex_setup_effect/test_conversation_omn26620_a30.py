@@ -240,7 +240,8 @@ async def test_ac201_a_follow_up_goes_with_the_answer_before_it(
     async with the_app.run_test(size=(120, 34)) as pilot:
         await settle(pilot, 6)
         prompt = the_app.query_one("#prompt")
-        assert prompt.placeholder == tui_design().prompt_placeholder
+        # Amended 2026-12-24 (AC217): with a model it offers a first task.
+        assert "follow-up" not in prompt.placeholder
         await _answered(pilot, models, FIRST.task)
         assert "+" in prompt.placeholder
         assert "follow-up" in prompt.placeholder
@@ -316,8 +317,7 @@ async def test_ac201_a_follow_up_needs_words(models: _Models, typed: str) -> Non
 async def test_ac201_after_a_refused_follow_up_the_next_task_is_taken(
     models: _Models, cloud: bool
 ) -> None:
-    """T20: tasks start as they do outside of tests, where Textual sets this itself."""
-    asyncio.get_running_loop().set_task_factory(asyncio.eager_task_factory)
+    """T20: a refused one ends in the first step of its task (``tasks_begin_at_once``)."""
     the_app = _app(models)
     async with the_app.run_test(size=(120, 34)) as pilot:
         await settle(pilot, 6)
@@ -567,16 +567,15 @@ async def test_ac201_the_model_that_was_asked_is_named_and_marked(
     ],
 )
 @pytest.mark.parametrize("sent", [False, True])
+@pytest.mark.parametrize("refused", [False, True])
 async def test_ac201_a_task_too_long_for_every_model_can_be_changed(
-    models: _Models, typed: str, why: str, sent: bool
+    models: _Models, typed: str, why: str, sent: bool, refused: bool
 ) -> None:
-    """T21: as far as a model got it (``sent``), it is a failure like any other."""
+    """T21: by the limit in the settings, or by the server's own (``refused``). As far as
+    another model took it (``sent``), it is a failure like any other."""
+    limit = {"http_status": 400} if refused else {"input_token_budget": 300}
     attempts: list[dict[str, object]] = [
-        {
-            "model_id": "house-model:8b",
-            "failure_class": "context_too_large",
-            "input_token_budget": 300,
-        }
+        {"model_id": "house-model:8b", "failure_class": "context_too_large", **limit}
     ]
     if sent:
         attempts.append({"model_id": "their-model", "input_token_budget": None})

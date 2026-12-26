@@ -1,12 +1,11 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 """Cloud work in the onex TUI (OMN-27629 C1-C5): which environment this onex uses,
-the task types the gateway takes, the cloud runs saved on this computer, and the
-onex CLI's own plain cloud lines.
+the task types the gateway takes, where cloud runs are saved, and the onex CLI's own
+plain cloud lines.
 
 The onex TUI sends a cloud task by running ``onex cloud delegate ... --json`` with
-``--output-dir`` set to :func:`cloud_runs_dir`, so the Cloud panel reads the same
-files the onex CLI writes.
+``--output-dir`` set to :func:`cloud_runs_dir`.
 """
 
 from __future__ import annotations
@@ -14,11 +13,11 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-import time
 from pathlib import Path
 from typing import Final
 
 __all__ = [
+    "CLOUD_KEPT_OUT",
     "CLOUD_OWN_LINES",
     "CLOUD_SIGN_IN_FIRST",
     "cloud_blocker",
@@ -26,9 +25,7 @@ __all__ = [
     "cloud_failure_turns_off",
     "cloud_runs_dir",
     "next_task_type",
-    "recent_cloud_runs",
     "run_environment",
-    "runs_today",
     "task_types",
 ]
 
@@ -43,6 +40,8 @@ CLOUD_OWN_LINES: Final[tuple[str, ...]] = (
 )
 #: The words key for "sign in first" (OMN-27629 E1, E2, E4, E9, E10).
 CLOUD_SIGN_IN_FIRST: Final[str] = "cloud_sign_in_first"
+#: The words key for "every task stays on own models" (OMN-26620 AC220).
+CLOUD_KEPT_OUT: Final[str] = "cloud_own_models_only"
 _FIRST_MANUAL_TASK_TYPE: Final[str] = "summarization"
 
 
@@ -161,11 +160,16 @@ def cloud_blocker() -> str | None:
     """Why cloud work cannot start on this computer now, as the onex TUI's words
     key; None when it can (OMN-27629 E1-E5, E10, E16).
 
-    Read from ~/.onex only, never the network. First the onex sign-in for this
+    Read from this computer only, never the network. First the person's own rule that
+    every task stays on models they run (OMN-26620 AC220). Then the onex sign-in for this
     environment: cloud runs for a signed-in account, as GitHub Copilot CLI's
     /delegate and Codex cloud need their own sign-in. Then a cloud key saved for
     this environment's gateway. Anything unreadable counts as not ready.
     """
+    from omnimarket.handlers.model_scope_record import only_own_models
+
+    if only_own_models():
+        return CLOUD_KEPT_OUT
     try:
         from omnimarket.nodes.node_onex_sign_in_effect.cli import signed_in_account
 
@@ -236,52 +240,6 @@ def next_task_type(current: str, types: list[str]) -> str:
     if current not in types:
         return types[0]
     return types[(types.index(current) + 1) % len(types)]
-
-
-def recent_cloud_runs(limit: int = 5, root: Path | None = None) -> list[dict[str, str]]:
-    """The newest cloud runs saved here: time, task type and how it ended."""
-    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
-        tui_design,
-    )
-
-    folder = root or cloud_runs_dir()
-    try:
-        runs = sorted(
-            folder.glob("*/run.json"), key=lambda p: p.stat().st_mtime, reverse=True
-        )
-    except OSError:
-        return []
-    found: list[dict[str, str]] = []
-    for path in runs[:limit]:
-        try:
-            document = json.loads(path.read_text(encoding="utf-8"))
-            when = time.strftime("%H:%M", time.localtime(path.stat().st_mtime))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(document, dict):
-            continue
-        status = str(document.get("terminal_status") or "")
-        found.append(
-            {
-                "time": when,
-                "task_type": str(document.get("task_type") or ""),
-                "status": tui_design().words["resume_ok"]
-                if status == "completed"
-                else (status or "unknown"),
-            }
-        )
-    return found
-
-
-def runs_today(root: Path | None = None) -> int:
-    """How many cloud runs were saved here since midnight, local time."""
-
-    folder = root or cloud_runs_dir()
-    start = time.mktime((*time.localtime()[:3], 0, 0, 0, 0, 0, -1))
-    try:
-        return sum(1 for p in folder.glob("*/run.json") if p.stat().st_mtime >= start)
-    except OSError:
-        return 0
 
 
 #: Gateway failure codes the onex TUI says in its own words, and the words key.

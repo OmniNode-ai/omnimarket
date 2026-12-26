@@ -28,7 +28,7 @@ description: >
   archive sink (client-side encrypted by the injected cipher; a sink that
   leaves the host refuses a plaintext cipher), reads every object back and
   verifies its checksums, count and exact offsets, confirms the source still
-  holds exactly those offsets, and only then deletes exactly those keys in
+  holds exactly those offsets, and only then deletes exactly those keys of that day in
   committed batches. A row that is not in a verified archive object is never
   deleted. Dry run lists what would be pruned and touches nothing.
 

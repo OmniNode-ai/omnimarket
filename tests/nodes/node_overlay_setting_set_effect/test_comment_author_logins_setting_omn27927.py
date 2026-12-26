@@ -27,7 +27,7 @@ pytestmark = pytest.mark.unit
 
 OVERLAY = "node_github_repo_write_effect"
 KEY = "comment_author_logins"
-MODEL = "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteOverlay"
+MODEL = "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteSettableOverlay"
 
 
 def _record() -> dict[str, Any]:

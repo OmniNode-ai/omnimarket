@@ -60,9 +60,14 @@ class EnumRoutingExclusionReason(StrEnum):
     """The tier costs more per 1k tokens than the task class's declared ceiling."""
 
     TIER_INPUT_BOUND_EXCEEDED = "tier_input_bound_exceeded"
-    """The prompt's token upper bound is above every member's input bound in the tier (``LOCAL_MEMBER_INPUT_BOUNDS``)."""
+    """The member's window does not hold the prompt and a useful answer (``input_token_bound``)."""
+    TIER_SERVER_UNREADABLE = "tier_server_unreadable"
+    """No member of the tier was offered the prompt because no member's server answered (``input_token_bound``)."""
 
     # ---- candidate-level --------------------------------------------------
+    BACKEND_NOT_IN_ROUTING_TIERS = "backend_not_in_routing_tiers"
+    """A caller-pinned ``backend_id`` that no routing tier names."""
+
     BACKEND_REQUIRES_EXPLICIT_PIN = "backend_requires_explicit_pin"
     """The backend is declared for explicit caller-pin tests only."""
 

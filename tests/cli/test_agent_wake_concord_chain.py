@@ -59,6 +59,7 @@ def unit_command(turn: list[str]) -> list[str]:
 def answered_in_concord(turn: list[str], workdir: Path) -> list[tuple[str, str]]:
     """Send one message through Concord and run the relay and the waker; what Concord was then sent."""
     relay = Relay(bus_recipient=AGENT_NAME)
+    relay.node.signing_senders = frozenset({RELAY})
     relay.run()
     with tempfile.TemporaryDirectory(dir="/tmp") as short:
         path = f"{short}/turn.sock"

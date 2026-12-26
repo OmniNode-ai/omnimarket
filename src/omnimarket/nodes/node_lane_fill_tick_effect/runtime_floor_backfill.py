@@ -12,6 +12,7 @@ nothing.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import subprocess
 import uuid
@@ -47,6 +48,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LOADED_AT_PREFIX,
+    LaneQueueInputError,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
     ModelFloorBackfillRequest,
@@ -63,6 +65,13 @@ from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_ti
     ProtocolOpenChangeStep,
     ProtocolQueueBackfill,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_history import (
+    JobHistoryReader,
+    ended_jobs,
+    record_read,
+)
+
+_LOG = logging.getLogger(__name__)
 
 ALARM_CONDITION = "lane_fill_under_floor"
 ALARM_SUBJECT = "lab-fill"
@@ -70,6 +79,8 @@ STATE_FILE = "under-floor.json"
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 #: The registry root that holds the clones a site is derived from.
 CLONES_ENV = "OMNI_HOME"
+#: The backfill's skips that the pass names line by line (OMN-28285).
+_NAMED_SKIPS = frozenset({"two-unchanged-jobs", "no-criteria"})
 _TICKET = re.compile(r"(?<![\w-])OMN-\d+")
 _SNAPSHOT_NAME = re.compile(r"linear-\d{4}-\d{2}-\d{2}\.json")
 
@@ -139,6 +150,11 @@ def _watcher_unread(env: Mapping[str, str]) -> str:
 
 
 Bound = Callable[[], float]
+
+
+def log_step(name: str) -> None:
+    """A step run in the pass's own process has no one to tell but the debug log."""
+    _LOG.debug("floor step part %s", name)
 
 
 def read_clone(clone: Path, bound: Bound, *args: str) -> str:
@@ -343,11 +359,13 @@ def floor_keeper(
     *,
     ends: datetime,
     open_changes_step: ProtocolOpenChangeStep | None = None,
+    job_history: JobHistoryReader | None = None,
+    step: Callable[[str], None] = log_step,
 ) -> ProtocolFloorKeeper:
     """The floor step of one pass, which has until ``ends``.
 
     ``open_changes_step`` stores the lines of open red or conflicting pull requests first, at or over the floor too
-    (OMN-28003 AC10).
+    (OMN-28003 AC10). ``step`` is told the name of each part (``FLOOR_STEPS``) as it starts.
     """
     settings = ModelFloorBackfillSettings.model_validate(
         load_packaged_contract_section("node_lane_fill_tick_effect", "floor_backfill")
@@ -359,6 +377,7 @@ def floor_keeper(
         open_skipped: dict[str, int] = {}
         open_unread: tuple[str, ...] = ()
         if open_changes_step is not None and not reading.refusal:
+            step("open-changes")
             until = ends - timedelta(seconds=settings.store_reserve_s)
             if (until - now()).total_seconds() >= settings.derive_min_s:
                 opened, skipped_open, open_unread = open_changes_step(
@@ -400,6 +419,7 @@ def floor_keeper(
                 f"skipped: {max(0, left)}s left, under the {settings.derive_min_s}s "
                 "the derivation needs"
             )
+        step("snapshot")
         try:
             path = newest_snapshot(snapshot_dirs, now(), settings.snapshot_max_age_s)
             if derive:
@@ -411,6 +431,7 @@ def floor_keeper(
         if reading.refusal:
             unread.append(f"fill-pass: refused {reading.refusal}")
         if snapshot is not None:
+            step("queued-tickets")
             try:
                 queued = _queued_tickets(queue)
             except (OSError, ValueError, RuntimeError) as exc:
@@ -418,6 +439,7 @@ def floor_keeper(
                 snapshot = None
         repos: tuple[ModelSiteRepo, ...] = ()
         if snapshot is not None:
+            step("clone-reads")
             repos, unread_repos, cut_at = _site_repos(
                 env, settings, lambda: (derive_until - now()).total_seconds()
             )
@@ -426,6 +448,28 @@ def floor_keeper(
                 snapshot = None
                 deadline = f"skipped: the clone reads ran out of time at {cut_at}"
 
+        jobs: dict[str, Any] = {}
+        if snapshot is not None and job_history is not None:
+            step("job-history")
+            try:
+                jobs = ended_jobs(
+                    job_history(
+                        now() - timedelta(seconds=settings.history_lookback_s),
+                        # The derivation keeps the time it needs, however slow the ledger is.
+                        min(
+                            settings.history_read_max_s,
+                            (derive_until - now()).total_seconds()
+                            - settings.derive_min_s,
+                        ),
+                    ),
+                    queue,
+                    settings.history_one_job_s,
+                )
+            except (LaneQueueInputError, OSError, ValueError, RuntimeError) as exc:
+                # With no history every line is derived, and the pass says why.
+                unread.append(f"job-history: {exc}"[:200])
+
+        step("derive")
         plan = decision.handle(
             ModelFloorPlanRequest(
                 reading=reading,
@@ -436,6 +480,7 @@ def floor_keeper(
                 queued_tickets=queued,
                 unread=tuple(unread),
                 repos=repos,
+                ended_jobs=jobs,
                 out_of_time=lambda: now() >= derive_until,
             )
         )
@@ -444,18 +489,29 @@ def floor_keeper(
 
         skipped: Counter[str] = Counter(plan.skipped)
         accepted: dict[str, str] = {}
+        named: list[str] = []
         open_changes = watcher_open_changes_reader(env)
         try:
             candidates: list[str] = []
             if plan.facts is not None:
                 derived = backfill.handle(plan.facts)
                 skipped.update(each.reason for each in derived.skipped)
+                named = [
+                    f"ticket={each.ticket} reason={each.reason}"
+                    + (f" line={each.row_id}" if each.row_id else "")
+                    for each in derived.skipped
+                    if each.reason in _NAMED_SKIPS
+                ]
                 candidates = [line.tsv for line in derived.lines]
+            step("store")
             for line in candidates:
                 if len(accepted) >= reading.floor - reading.count:
                     break
                 taken, refused = split_lines(
-                    line, require_read_at=True, open_changes=open_changes
+                    line,
+                    require_read_at=True,
+                    open_changes=open_changes,
+                    umbrella_tickets=queue.umbrella_tickets,
                 )
                 if refused:
                     skipped["intake-refused"] += 1
@@ -465,10 +521,19 @@ def floor_keeper(
                 loaded = now().astimezone(UTC).strftime(_STAMP)
                 for lane in accepted:
                     queue.put_document(LOADED_AT_PREFIX + lane, loaded)
+                    cells = accepted[lane].split("\t")
+                    record_read(
+                        queue,
+                        lane,
+                        cells[1],
+                        cells[5].replace("\\n", "\n"),
+                        loaded,
+                    )
         except (OSError, ValueError, RuntimeError, NodeOverlayError) as exc:
             accepted = {}
             unread.append(f"lane-queue: {type(exc).__name__}: {exc}"[:200])
 
+        step("alarm")
         alarm, failure = "", ""
         if plan.alarm_detail:
             attempted = True
@@ -490,6 +555,7 @@ def floor_keeper(
             alarm=alarm,
             alarm_failure=failure,
             deadline=deadline,
+            skipped_lines=tuple(named),
         )
 
     return keep

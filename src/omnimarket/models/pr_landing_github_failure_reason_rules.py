@@ -4,8 +4,9 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
+from omnimarket.enums.enum_pr_landing_withheld_reason import EnumPrLandingWithheldReason
 from omnimarket.events.pr_landing_github.enum_pr_landing_github_failure_reason import (
     EnumPrLandingGithubFailureReason as Reason,
 )
@@ -15,6 +16,11 @@ from omnimarket.events.pr_landing_github.enum_pr_landing_github_mode import (
 from omnimarket.events.pr_landing_github.enum_pr_landing_github_operation import (
     EnumPrLandingGithubOperation,
 )
+
+if TYPE_CHECKING:
+    from omnimarket.events.pr_landing_github.model_github_pr_state_fact import (
+        ModelGithubPrStateFact,
+    )
 
 
 class _FailureFields(Protocol):
@@ -31,7 +37,11 @@ class _FailureFields(Protocol):
     @property
     def http_status(self) -> int | None: ...
     @property
-    def pr_state(self) -> object | None: ...
+    def pr_number(self) -> int: ...
+    @property
+    def detail(self) -> str: ...
+    @property
+    def pr_state(self) -> ModelGithubPrStateFact | None: ...
     @property
     def quota(self) -> object | None: ...
 
@@ -72,3 +82,12 @@ def check_failure_reason_rules(f: _FailureFields) -> None:
         and f.operation is not EnumPrLandingGithubOperation.READ_PR_STATE
     ):
         raise ValueError(f"a {f.operation.value} failure must name its head_sha")
+    if f.reason is Reason.GATE_WITHHELD:
+        # Only the matching policy read can justify returning to polling.
+        state = f.pr_state
+        if state is None or (state.pr_number, state.head_sha) != (
+            f.pr_number,
+            f.head_sha,
+        ):
+            raise ValueError("gate_withheld needs the policy read for this PR and head")
+        EnumPrLandingWithheldReason(f.detail)

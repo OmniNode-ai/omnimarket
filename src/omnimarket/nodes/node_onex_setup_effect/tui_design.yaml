@@ -5,7 +5,7 @@
 # Colour roles (OMN-26620 AC23). Every widget and every line of output uses these
 # by name. The website blue is the accent, used sparingly; cyan is the secondary, for charts
 # and links only. Every text role reads at 4.5:1 or better on background and surface.
-spacing: {panel_vertical: 1, panel_horizontal: 2, row_gap: 1, column_gap: 1}
+spacing: {panel_vertical: 1, panel_horizontal: 2}
 theme:
   name: onex-dark
   dark: true
@@ -50,6 +50,11 @@ wordmark:
 welcome:
   min_width: 100
   min_height: 34
+  # The big logo without the drawing (OMN-26620): on the first screen (AC216), and on
+  # the start screen until the first task, with the prompt under it (AC217).
+  logo_min_width: 60
+  logo_min_height: 22
+  start_logo_min_height: 24
   headline: "Build more. Spend less."
   subline: "The right intelligence, at the right cost."
   brand: "OmniNode Delegation · {version}"
@@ -113,10 +118,11 @@ shortcuts:
   - {path: [delegation], action: delegation, help: Turn delegation on or off for Claude Code.}
   - {path: [dashboard], action: dashboard, help: "Start, open or stop the local dashboard."}
   - {path: [docker], action: docker, help: "Start the full self-hosted stack with Docker."}
-  # Typed only, not listed: opens the Dashboard at its Usage panel (AC48).
-  - {path: [metering], action: metering, help: "See your usage on the Dashboard."}
+  # Typed only, not listed: prints what `onex metering` counts (AC48, AC206).
+  - {path: [metering], action: metering, help: "Print your tasks, tokens and savings."}
   - {path: [resume], action: resume, help: "Go back to a past task and read its answer."}
   - {path: [settings], action: settings, help: "Your account, look and notifications."}
+  - {path: [privacy], action: privacy, help: "See what leaves this computer, and keep it all here."}
   - {path: [theme], action: themes, help: Pick a colour theme with a live preview.}
   # /update runs onex update's own handler (OMN-25070 amendment 6, AC33).
   - {path: [update], action: update, help: "Update onex; settings and login stay."}
@@ -125,6 +131,7 @@ shortcuts:
   - {path: [debug], action: debug, help: "Show or hide the debug drawer: the running task's log lines and steps (also F2)."}
   - {path: [clear], action: clear, help: Clear the output and start afresh.}
   - {path: [help], action: help, help: Show keys and how commands work.}
+  - {path: [feedback], action: feedback, help: "Report a problem or an idea on GitHub."}
   - {path: [quit], action: quit, help: Leave the TUI.}
 
 # Commands the TUI runs inside itself instead of starting a new onex program
@@ -150,12 +157,14 @@ customer_commands:
   - [doctor]
   - [resume]
   - [settings]
+  - [privacy]
   - [theme]
   - [update]
   - [login]
   - [logout]
   - [clear]
   - [help]
+  - [feedback]
   - [quit]
 
 # Typed but not listed: each opens the shortcut it names.
@@ -221,6 +230,7 @@ drawing:
   wide_separator: "  ·  "
 
 prompt_placeholder: Ask onex to delegate a task, or type / for commands, @ for files
+prompt_example: "Try “{example}” (press ↓), or type / for commands, @ for files"
 # Once a task was answered. A new task goes alone, for a provider charges for all that is
 # sent; one that starts with ``mark`` follows the last answer (OMN-26620 AC201).
 prompt_follow_up: Type a new task, or + and a follow-up question
@@ -231,18 +241,30 @@ goes_along:
   mark: "+"
   most: 200000
   earlier: 24000
+# A pasted text of several lines, or of more characters than ``line``, stands in the
+# task as a mark, and the model gets it whole (OMN-26620 AC207). ``again`` tells two
+# texts of one size apart.
+pasted:
+  line: 1000
+  lines: "[pasted {count} lines{again}]"
+  characters: "[pasted {count} characters{again}]"
+  again: " #{number}"
 # What @ lists (OMN-26620 AC202): how many files of a project are looked through,
 # how many of them the menu holds, and its last line when some are below.
 files:
   most: 50000
   offered: 50
   more: "↓ more, type to narrow"
+  example: "Explain @{file}"
+  example_without_file: Write a Python function that checks an email address
 # What the TUI keeps for its next start, each in a small file of its own.
 kept:
   theme: ~/.cache/onex-tui-theme
   status: ~/.cache/onex-tui-status.json
   agents: ~/.config/onex/tui-agents.json
   launches: ~/.cache/onex-tui-launches
+  # The folder of the file that carries a session over a restart (AC233).
+  restart: ~/.onex
 # /help: this sentence, then each command as the / menu shows it, then
 # words.help_keys (each pair is a key and its word).
 help: Type a task and press enter to delegate it, or run one of these commands.
@@ -443,8 +465,6 @@ delegation:
   done_seconds: 2.0
   # A step of a switch not reached yet.
   step_waiting: "·"
-  # The widest model name in Recent tasks; a longer one is cut.
-  recent_model_cells: 28
   title: Agent delegation
   table_title: Your selected models (from /config), in the order delegation tries them
   enable:
@@ -521,30 +541,6 @@ dashboard:
   open: [dashboard, open, --local, --json]
   cloud_title: Cloud dashboard
   cloud_soon: "○ Coming soon"
-  # The week shows tiles from this many rows of window; a shorter one keeps
-  # the figures as words beside the chart, which then fits (2026-12-05).
-  tiles_min_height: 40
-  # The week's tiles draw a figure this large when the tile has room
-  # (2026-12-05). Every character is three rows; its rows are one width.
-  digits:
-    "0": ["█▀█", "█ █", "▀▀▀"]
-    "1": ["▀█ ", " █ ", "▀▀▀"]
-    "2": ["▀▀█", "█▀▀", "▀▀▀"]
-    "3": ["▀▀█", " ▀█", "▀▀▀"]
-    "4": ["█ █", "▀▀█", "  ▀"]
-    "5": ["█▀▀", "▀▀█", "▀▀▀"]
-    "6": ["█▀▀", "█▀█", "▀▀▀"]
-    "7": ["▀▀█", "  █", "  ▀"]
-    "8": ["█▀█", "█▀█", "▀▀▀"]
-    "9": ["█▀█", "▀▀█", "▀▀▀"]
-    # A large S with the stem through the top and the bottom (operator
-    # choice 2026-12-06); the earlier half-block form read as a barred C.
-    "$": ["▄█▄", "▀▄▄", "▀█▀"]
-    ".": [" ", " ", "▀"]
-    ",": [" ", " ", "▘"]
-    "k": ["█  ", "█▄▀", "▀ ▀"]
-    "M": ["█▄ ▄█", "█ ▀ █", "▀   ▀"]
-    " ": ["  ", "  ", "  "]
   stop: [dashboard, stop, --json]
   running: "Running (process {pid}). Press enter, use the Open button, or run onex dashboard open --local to open it."
   not_running: "Not running. {fix}"
@@ -583,7 +579,7 @@ docker:
   logs: [stack, logs]
   reset: [stack, reset, --yes, --json]
   # AC78
-  names: {postgres: Database, redpanda: Event bus}
+  names: {postgres: Database, redpanda: Message server}
   started: "The stack is starting."
   stopped: "The stack is stopped."
   failed: |-
@@ -603,6 +599,8 @@ tabs:
 # Every word the /config, /model and /delegation screens show; {name} parts
 # are filled in. The screens hold no sentence of their own (OMN-23413 AC27).
 words:
+  # Said above the output after a restart that did not keep all of it (AC233).
+  restart_left_out: "Earlier output is not shown after the restart."
   # OMN-26620 amendment 25 (AC167, AC170): the onex CLI's plain failure sentences, said by
   # omnimarket.handlers.cli_failure. Each says what is wrong, then the fix; the raw text goes to
   # ~/.onex/logs/onex.log. One block per command group, each under its own marker line.
@@ -711,19 +709,58 @@ words:
   dashboard_overlay_unreadable: "The dashboard settings file could not be read. Check that it is valid YAML text, then start the dashboard again."
   # a25 words: setup and update
   setup_runtime_failed: "onex setup could not finish its steps. Run onex doctor to see why, then run onex setup again."
-  update_installed_elsewhere: "uv finished, but this onex is still {now}, because the new version went to a different place. Run the installer again: {line}"
-  update_new_install_broken: "onex {target} was installed, but one of its commands cannot start. Run the installer again to repair it: {line}"
-  update_not_a_release: "The version you named is not a release version. Run onex update --to with a version such as 0.0.4, or leave --to out for the latest."
-  update_latest_unread: "Could not read the latest onex version from the package index. Check your connection, then run onex update again. Nothing was changed."
-  update_target_unread: "Could not read onex {target} from the package index. Check the version and your connection, then run onex update again. Nothing was changed."
+  update_new_cannot_start: "onex {target} cannot start on this computer, so onex {now} stays. Run onex update again when a newer version is out."
+  update_launcher_taken: "{path} belongs to another program, so onex {now} stays. Move that file away, then run onex update again."
+  update_cannot_write: "onex could not write to {folder}, so onex {now} stays. Check that the folder is yours and that the disk has room, then run onex update again."
+  update_not_complete: "The new onex could not be put in {folder}, and onex is not complete now. Check that the folder is yours and that the disk has room, then install onex again: {line}"
+  update_another_runs: "Another installation is running on this computer, so onex {now} stays. Wait until it has ended, then run onex update again."
+  update_stopped: "The update was stopped. onex {now} is still installed."
+  update_stopped_late: "onex {now} was already in place when you stopped the update."
+  update_step_reading: "Reading the package list"
+  update_step_downloading: "Downloading"
+  update_step_downloading_large: "Downloading, {done} of {count} large files"
+  update_step_installing: "Installing"
+  update_step_checking: "Checking"
+  update_step_waiting: "Waiting until your running task is done"
+  update_step_ready: "Ready to switch"
+  update_slow_list: "The package index answers slowly from here."
+  update_slow_download: "The download takes a while from here."
+  update_keeps_working: "You can stop at any time: onex {now} keeps working until the new one is ready."
+  update_not_a_release: "The version you named is not a release version. onex {now} still works. Run onex update --to with a version such as 0.0.4, or leave --to out for the latest."
+  update_latest_unread: "Could not read the latest onex version from the package index. Check your connection, then try again. onex {now} still works."
+  # Why a page of the package index did not come (OMN-26620 AC236).
+  update_page_offline: "The package index cannot be reached. Is this computer online? A company network may block it. onex {now} still works."
+  update_page_server: "The package index has trouble right now. Try again in a while: onex {now} still works."
+  update_page_proxy: "Your proxy does not let onex reach the package index. Check the proxy settings of this computer. onex {now} still works."
+  update_page_certificate: "Your network uses a certificate that Python does not know. Set SSL_CERT_FILE to the file with your company's certificate, then try again. onex {now} still works."
+  update_page_certificate_file: "The file with certificates that SSL_CERT_FILE names is missing or holds no certificate. Correct SSL_CERT_FILE or remove it, then try again. onex {now} still works."
+  update_page_refused: "The package index refused to answer. A company network may block it. onex {now} still works."
+  update_target_unread: "Could not read onex {target} from the package index. Check the version and your connection, then try again. onex {now} still works."
   update_install_failed_kept: "uv could not install onex {target}, and onex {now} is still installed. Check your connection, then run onex update again."
-  update_install_failed_gone: "uv could not install onex {target}, and no onex is installed now. Run the installer again: {line}"
+  update_withdrawn: "onex {target} was withdrawn after its release, so onex {now} stays. Update again when a newer version is out."
+  # Why the files of a new version did not arrive (OMN-26620 AC236).
+  update_no_room: "There is not enough room on the disk. The update needs {needed}, and {free} are free. Nothing was changed: onex {now} still works."
+  update_load_offline: "The files of onex {target} cannot be reached. Is this computer online? A company network may block them. onex {now} still works."
+  update_load_server: "The package index has trouble right now. The files of onex {target} did not arrive. Try again in a while: onex {now} still works."
+  update_load_proxy: "Your proxy does not let the files of onex {target} through. Check the proxy settings of this computer. onex {now} still works."
+  update_load_certificate: "Your network uses a certificate that Python does not know. Set SSL_CERT_FILE to the file with your company's certificate, then try again. onex {now} still works."
+  update_load_gone: "A file of onex {target} is no longer there. Try again when a newer version is out: onex {now} still works."
+  update_load_refused: "The package index refused a file of onex {target}. A company network may block it. onex {now} still works."
+  update_load_damaged: "A file of onex {target} arrived damaged twice, so it was not installed. Try again in a while: onex {now} still works."
+  update_load_space: "The disk became full, and nothing was changed. Make room, then try again: what has arrived is kept. onex {now} still works."
+  update_load_folder: "onex cannot write to {folder}. Check that the folder is yours, then try again. onex {now} still works."
+  update_load_list: "The list of files that onex {target} brings cannot be read. Nothing was changed: onex {now} still works."
   update_details_log: "Details: ~/.onex/{log}"
-  update_added_package_unsupported: "The package {package} was added to onex from a local or git source, which an update would lose. Remove it first, then add it again after the update."
-  update_socks_proxy: "onex update cannot use your SOCKS proxy, and nothing was changed. Unset the variable that sets it (ALL_PROXY, all_proxy, HTTPS_PROXY or https_proxy), or update with the installer: {line}"
-  update_uv_too_old: "The uv on your PATH is older than {minimum}. Run the installer to update onex: {line}"
-  update_uv_missing: "uv was not found. Run the installer to update onex: {line}"
-  update_not_ours: "This onex was not installed by the onex installer, so onex update leaves it as it is. Update it the way you installed it, or remove it and run: {line}"
+  update_added_package_unsupported: "The package {package} was added to onex from a local or git source, which an update would lose. onex {now} still works. Remove the package first, then add it again after the update."
+  update_socks_proxy: "onex update cannot use your SOCKS proxy. Nothing was changed: onex {now} still works. Unset the variable that sets it (ALL_PROXY, all_proxy, HTTPS_PROXY or https_proxy), or update with the installer: {line}"
+  update_uv_too_old: "The uv on your PATH is older than {minimum}. onex {now} still works. Run the installer to update onex: {line}"
+  update_uv_missing: "uv was not found. onex {now} still works. Run the installer to update onex: {line}"
+  update_sudo: "Update onex without sudo: with it the files of your onex would belong to root. Nothing was changed: onex {now} still works."
+  update_other_first: "When you type onex, {path} starts, and not {own}, which this command updates. Remove the first one if you no longer need it."
+  update_not_ours: "This onex was not installed by the onex installer, so onex update leaves it as it is, and it still works. Update it the way you installed it, or remove it and run: {line}"
+  # An onex that something else installed keeps its own way to update (OMN-26620 AC237).
+  update_another_way: "This onex still works. It was installed with {tool}, so {tool} has to update it: {line}"
+  update_a_copy: "This onex still works. It runs from a copy of its source in {folder}. Update that copy, and onex is up to date."
   # a25 words: stack stop
   stack_stop_failed: "The stack did not stop. Check that Docker is running, then run onex stack stop again."
   # a25 words: end
@@ -737,7 +774,7 @@ words:
   resume_empty: "No past tasks yet. Run a task here, or use Claude Code with delegation on; each one shows here."
   resume_ok: done
   resume_failed: did not finish
-  resume_saved: "saved ${usd}"
+  resume_saved: "saved {saved}"
   resume_not_measured: saving not measured
   resume_no_answer: No answer was recorded.
   problem_resume: "Could not read your past tasks. Run /doctor."
@@ -772,14 +809,14 @@ words:
   about_config: "keys, and the models they give"
   about_model: the order tasks try
   about_delegation: let Claude Code hand tasks to your models
-  about_dashboard: "what delegation saved you"
+  about_dashboard: "your tasks and savings, in the browser"
   about_docker: "optional: run the whole stack on this computer"
   # AC78 — unconfirmed, amendment 16
   docker_about_title: "What it is"
   docker_about: |-
     You don't need this to delegate.
 
-    Start it to keep task history and events on this computer instead of OmniNode's cloud.
+    It runs a message server and a database on this computer, for teams that host OmniNode themselves. Your tasks work the same without it.
 
     Needs Docker running.
   # AC78
@@ -815,7 +852,7 @@ words:
   stack_status_unavailable: "Docker isn't running or isn't installed, so start Docker or get it at docker.com and try again."
   stack_status_permission: "Docker refused access. Check your permission to use Docker."
   stack_status_unreadable: "The stack could not be read. Run docker compose version to check Docker."
-  stack_reset_warning: "This removes the task history and events kept on this computer. It cannot be undone."
+  stack_reset_warning: "This removes what the stack's database and message server hold. It cannot be undone. Your past tasks in onex stay."
   stack_reset_prompt: "Type reset to remove them"
   stack_reset_kept: "Nothing was removed."
   stack_reset_failed: "The stack's data was not removed. Try again."
@@ -850,13 +887,14 @@ words:
   docker_stop_title: "Stop the stack?"
   quit_busy_title: "Stop it and quit?"
   quit_busy_question: "Work is still running on this page. Quitting stops it."
+  quit_update_question: "An update is still loading. Quitting stops it, and what is here already is kept."
   quit_busy_keep: Keep working
   quit_busy_yes: Stop and quit
   docker_stop_question: "Its services stop until you press s again."
   docker_log_title: "Last start log"
-  # What each service keeps, from docker_about (2026-12-05).
-  docker_use_postgres: "task history"
-  docker_use_redpanda: "events"
+  # Which program each service is (AC223).
+  docker_use_postgres: "PostgreSQL"
+  docker_use_redpanda: "Redpanda"
   docker_engine_ok: "● Docker is running"
   docker_engine_off: "○ Docker isn't running"
   docker_engine_missing: "○ Docker isn't installed"
@@ -977,18 +1015,9 @@ words:
   model_tokens: "{context} tokens"
   model_price: "Price"
   model_your_task: "Your task"
-  model_if_fails: "if it fails"
   model_fallback_order: "Fallback order"
-  model_auto_order: "Auto: delegation picks the model for each task."
   model_arrow: "→"
-  model_down: "▼"
-  model_pipe: "│"
   model_box: "╭╮╰╯─│"
-  model_box_first: "┏┓┗┛━┃"
-  model_seven_days: "Last 7 days"
-  model_seven_days_short: "7 days"
-  model_saved: "{amount} saved"
-  spark_levels: "▁▂▃▄▅▆▇█"
   model_key_local: "{provider} has no key to change."
   # The Models page (OMN-26620 AC73): delegation's real order.
   models_order: "Order"
@@ -1056,8 +1085,6 @@ words:
   model_then_none: "Claude Code does the task."
   switch_knob: "████"
   deleg_claude_code: "Claude Code"
-  deleg_onex: "ONEX"
-  deleg_today: "Today"
   deleg_where: "Where a task goes"
   deleg_is_on: "Delegation is on"
   deleg_is_off: "Delegation is off"
@@ -1075,55 +1102,20 @@ words:
   deleg_step_read: "Checking it worked"
   deleg_space_off: "space turns it off"
   deleg_space_on: "space turns it on"
-  deleg_handled: "handled by your models"
-  deleg_kept: "kept by Claude Code"
-  deleg_saved_unknown: "Saved: Not measured"
-  deleg_bar_filled: "━"
-  deleg_bar_empty: "─"
-  deleg_your_models: "your models"
-  deleg_claude: "Claude Code"
-  deleg_recent: "RECENT TASKS"
-  deleg_recent_short: "RECENT"
-  deleg_no_recent: "No past tasks yet."
   deleg_cut: "…"
-  deleg_ok: "✓"
-  deleg_failed: "✗"
-  deleg_no_saving: "-"
-  deleg_last_resort: "If no model can do it, Claude Code does the task itself."
-  deleg_tasks_handled: "{count} tasks handled"
-  deleg_tasks_handled_one: "{count} task handled"
-  hint_delegation_tasks_on: "space turn off · enter open task · esc back · ? keys"
-  hint_delegation_tasks_off: "space turn on · enter open task · esc back · ? keys"
-  # AC77: measured dashboard figures and recovery actions.
-  dash_models: "By model"
-  dash_best_summary: "Best day {day} {amount}"
-  # OMN-26620 Dashboard review: say why a cost is unmeasured; a refresh measures nothing.
-  dash_incomplete: "Some costs are not measured."
-  dash_incomplete_why: "Some costs are not measured: {reasons}."
-  dash_why_unknown_spend: "{count} tasks ran on a model with no known price"
-  dash_why_unknown_spend_one: "1 task ran on a model with no known price"
-  dash_why_unknown_tokens: "{count} tasks reported no token count"
-  dash_why_unknown_tokens_one: "1 task reported no token count"
-  dash_why_untotalled: "{count} tasks are not totalled yet"
-  dash_why_untotalled_one: "1 task is not totalled yet"
-  dash_usage_stopped: "● Your usage couldn't be read: the local dashboard is stopped. Press s to start it."
-  dash_usage_missing: "● Your usage couldn't be read: no daily figures are available. Press r to refresh."
   dash_status_missing: "Press r to refresh."
   dash_reason_retry: "{reason}. Press r to refresh."
   dash_browser_closed: "The browser couldn't open here. Open the dashboard on the computer where it runs."
   dash_retry: "Could not {action} the dashboard. Press r to refresh."
   dash_action_failed_reason: "onex could not finish that. Press r to refresh, then try again, or run /doctor."
-  hint_dashboard_unknown: "r refresh · esc back · ? keys"
+  hint_dashboard_unknown: "c open cloud · r refresh · esc back · ? keys"
   dash_local: "Local dashboard"
   dash_on_this: "on this computer"
   dash_cloud: "Cloud"
-  # Amendment 23, item 37: Cloud on the local dashboard's line below 30 rows.
-  dash_cloud_line: "Cloud: no runs yet"
   # OMN-27629 C1-C5: cloud work from the onex TUI.
-  dash_cloud_line_runs: "Cloud: {count} today"
-  dash_cloud_none: "No cloud runs yet."
-  dash_cloud_row: "{time}  {task_type}  {status}"
+  dash_cloud_none: "In the browser."
   dash_cloud_open: "Open {host}"
+  page_not_opened: "No browser could be opened here. Open {address} yourself."
   # The status bar always says where the next task runs (operator 2026-12-15).
   mode_local: Local
   mode_cloud: "Cloud{where} · {task_type}"
@@ -1137,6 +1129,8 @@ words:
   cloud_type_local: "The task type is for cloud work: press shift+tab for Cloud, then ctrl+t."
   cloud_open_dashboard: "Open on dashboard: {url}"
   # No terminal commands in the onex TUI (operator 2026-12-15): cloud is set up in Settings.
+  # OMN-26620 AC220: /privacy keeps every task on the person's own models.
+  cloud_own_models_only: "Only your own models may get a task now. Allow cloud models again with /privacy."
   cloud_needs_setup: "Cloud needs an API key: choose Set up cloud in /settings and paste one."
   cloud_other_environment: "Your cloud key is for another environment, not {where}: choose Set up cloud in /settings and paste a key for {where}."
   cloud_unknown_environment: "onex can't tell which cloud to use. Quit onex and start it again."
@@ -1158,48 +1152,29 @@ words:
   cloud_setup_failed: "That key didn't work: check it on your dashboard and try again."
   cloud_setup_done: Cloud is ready. Press shift+tab to send your next task to the cloud.
   card_where: "  ·  {where}"
-  card_where_local: Local
-  card_where_cloud: "Cloud{where}"
+  # Where the text of a finished task went (OMN-26620 AC218).
+  went_nowhere: on this computer
+  went_network: in your network
+  went_to: "sent to {provider}"
+  went_to_two: "sent to {provider} and {other}"
+  went_to_more: "sent to {provider} and {count} more"
+  went_to_cloud: "sent to OmniNode Cloud{where}"
   cloud_failed: "The cloud task did not finish (run {run}). Send it again in a moment."
   cloud_no_provider_key: "Your team has no model provider key on {where} yet, so the cloud has no model to run this task. Add one in the OmniNode app under Provider keys, then send the task again."
   cloud_provider_key_rejected: "The model provider refused your team's provider key on {where}. Add a new one in the OmniNode app under Provider keys, then send the task again."
   cloud_too_long: "This task is too long for OmniNode Cloud. Shorten it, or take a file out of it."
   cloud_could_not_start: "The cloud task could not start. Run /doctor, or press F2 for the log."
-  last_cloud_run: "last run {model}"
-  dash_cloud_about: "The same figures for all your computers, from any browser."
-  dash_week: "Last 7 days"
-  # AC48: the Usage panel, the figures of `onex metering`.
-  usage_totals: "All time: {tasks} tasks · {tokens} tokens · spent {cost} · saved {saved}"
+  # The figures of `onex metering`, as /metering prints them (OMN-26620 AC48).
   usage_all_time: "All time"
   # The setup in a few words at the right of every page's title row (2026-12-05).
   strip_dot: "●"
   strip_delegation_on: "delegation on"
   strip_delegation_off: "delegation off"
-  strip_tasks_today: "{count} tasks today"
-  strip_tasks_today_one: "{count} task today"
-  strip_tasks_failed: "{count} failed"
-  # The Dashboard week's tiles (2026-12-05).
-  tile_tasks: Tasks
-  tile_tokens: Tokens
-  tile_saved: Saved
-  tile_spent: "{amount} spent"
   dash_since_today: "since {time}"
   dash_since: "since {when}"
   dash_address: "Address"
   dash_keys_running: "enter open in browser · s stop"
   dash_keys_stopped: "s start"
-  dash_saved: "{amount} saved"
-  dash_this_week: "this week"
-  dash_tasks: "{count} tasks delegated"
-  dash_tasks_one: "{count} task delegated"
-  dash_tasks_short: "{count} tasks"
-  dash_tasks_short_one: "{count} task"
-  dash_spent: "{amount} spent"
-  dash_best: "Best day"
-  dash_best_day: "{day}  ·  {amount}"
-  dash_modelled: "Saved = what Claude Code would have cost, minus what your models cost."
-  dash_per_day: "Saved per day ($)"
-  chart_block: "█"
   keys_title: Keys
   # Amendment 23, item 35: the window's title names the page it opened on.
   keys_title_page: "Keys · {page}"
@@ -1216,14 +1191,14 @@ words:
   hint_delegation_off: "space turn on · esc back · ? keys"
   # Screen review R1-05: no model, so space has nothing to turn on.
   hint_delegation_no_models: "esc back · ? keys"
-  hint_delegation_tasks_no_models: "enter open task · esc back · ? keys"
-  hint_dashboard_running: "enter open in browser · s stop · r refresh · esc back · ? keys"
-  hint_dashboard_stopped: "s start · r refresh · esc back · ? keys"
+  hint_dashboard_running: "enter open · c open cloud · s stop · esc back · ? keys"
+  hint_dashboard_stopped: "s start · c open cloud · r refresh · esc back · ? keys"
   # Amendment 24 (AC161, operator 2026-12-08): the hint line stays; ctrl+r, l and
   # delete are listed on the ? keys page (AC29 allows five hints).
   hint_docker_stopped: "s start · r refresh · enter show log · esc back · ? keys"
   hint_docker_running: "s stop · r refresh · enter show log · esc back · ? keys"
   hint_settings: "esc back · ? keys"
+  hint_privacy: "enter switch · esc back · ? keys"
   hint_themes: "enter keep · ↑↓ preview · esc back · ? keys"
   hint_resume: "enter open · esc back · ? keys"
   hint_resume_empty: "esc back · ? keys"
@@ -1247,7 +1222,7 @@ words:
   cannot_be_first: "{model} cannot be tried first: {reason}"
   nothing_set_up: "No model is set up yet. Add one on Providers (/config)."
   tab_too_small: "This window is {width}×{height}. The tabs need at least {min_width}×{min_height}: make the window bigger, or press esc to go back."
-  help_keys: "/ commands · @ files · ↑↓ history · tab complete · ctrl+p palette · esc back · ctrl+c quit"
+  help_keys: "/ commands · @ files · ↑↓ history · tab complete · ctrl+p palette · esc back · ctrl+y copy · ctrl+c quit"
   # OMN-26620 AC191: the task waits, in memory only, for the first model
   task_no_model: "No model is set up yet. onex keeps this task and runs it once you add one on Providers (/config)."
   task_kept_new: "No model is set up yet. onex keeps this task in place of the one before and runs it once you add one on Providers (/config)."
@@ -1320,6 +1295,8 @@ words:
   file_home: "onex reads files only in a project folder, so {file} cannot go along. Take it out, or start onex in a project folder."
   file_large: "{file} is too large to send with this task. Take it out, or name a smaller file."
   file_unreadable: "{file} is not a text file onex can read. Take it out, or choose another one."
+  # The same for a pasted text (AC207).
+  pasted_large: "{mark} is too large to send with this task. Take it out, or paste a smaller part."
   # A failed task (OMN-26620 Amendment 23 item 1, AC113): one sentence, the cause
   # and the fix, in the onex CLI's causes; never the provider's text or a code.
   task_failed: "The task did not run: {why} {fix}"
@@ -1331,6 +1308,9 @@ words:
   task_why_missing: "the server does not offer that model."
   task_why_no_model: "no model is set up."
   task_why_quality: "no answer passed its quality check."
+  # The person's own rule left no model (AC220): of /privacy, or for free models only.
+  task_why_own_only: "only your own models may get it, and you have none."
+  task_why_free_only: "only free models may get it, and you have none."
   task_why_every: "every model failed."
   task_why_other: "no model finished it."
   task_why_provider_error: "the provider had an error."
@@ -1349,6 +1329,8 @@ words:
   task_fix_slow: "Run it again, or make a faster model 1st on Models (/model)."
   task_fix_models: "Check its name on Models (/model), then run the task again."
   task_fix_no_model: "Add a provider on Providers (/config), then run the task again."
+  task_fix_own_only: "Add one on Providers (/config), or allow cloud models again with /privacy."
+  task_fix_free_only: "Add one on Providers (/config), then run the task again."
   task_fix_test: "Press t on Models (/model) to see which one to fix, then run the task again."
   signed_in_toast: "Signed in"
   signed_out_toast: "Signed out"
@@ -1397,6 +1379,16 @@ words:
   settings_motion: "Motion         {state}"
   settings_motion_turn_on: "Turn motion on"
   settings_motion_turn_off: "Turn motion off"
+  # What onex does about new versions (AC234). The button goes on to the next of the three.
+  settings_updates: "Updates  {state}"
+  settings_updates_tell: "Told once a day"
+  settings_updates_load: "Load while you work"
+  settings_updates_off: "Off"
+  settings_updates_turn_tell: "Tell me once a day"
+  settings_updates_turn_load: "Load them while I work"
+  settings_updates_turn_off: "Turn updates off"
+  settings_updates_unsaved: "Your choice could not be saved, so nothing has changed. Check that you may write in ~/.onex, then try again."
+  settings_updates_still: "onex no longer looks for new versions by itself. /update still does."
   # Pop-up titles after an action.
   toast_done: Done
   toast_failed: Failed
@@ -1422,15 +1414,11 @@ words:
   problem_refresh: "The change was made, but showing it again failed. Close this tab and open it again."
   problem_metering: "Could not read your usage. Run /doctor."
   problem_themes: "Could not change the theme."
-  metering_reading: "reading your usage…"
   metering_empty: "No usage yet. Your first delegated task shows here."
-  # A23 item 33 (AC145): no tasks yet is calm, not an error.
-  usage_no_tasks: "No tasks yet. Your first delegated task shows here."
   metering_col_model: "Model"
   metering_col_tasks: "Tasks"
   metering_col_tokens: "Tokens"
   metering_col_cost: "Spent"
-  # OMN-26620 AC48 AC77: the one by-model table.
   metering_col_saved: "Saved"
   metering_partial: "* counts only the tasks whose cost was measured."
   metering_note: "Savings are modelled, not billed."
@@ -1660,28 +1648,13 @@ words:
   delegation_first: "Tasks try {model} first."
   delegation_order_unknown: "First model not available."
   hint_delegation_models: "enter open Models · esc back · ? keys"
+  hint_delegation_dashboard: "enter open Dashboard · esc back · ? keys"
   hint_more: "pgdn more"
-  dash_back_up: "pgup back"
   delegation_models_unread: "Could not read saved models. Reopen Providers (/config) and try again."
-  delegation_returned_task: "← Claude Code"
-  delegation_back_to_claude: "back to Claude\u00a0Code"
-  deleg_answer_title: "Answer"
-  deleg_answer_hint: "enter opens it full size"
   delegation_models_link: "Models ▸"
-  delegation_recent_tasks: "Recent tasks"
-  delegation_done: "✓ Done"
-  delegation_failed_task: "✗ Failed"
-  delegation_cost: "Cost"
-  # Amendment 23, D39c: the Recent tasks headings, over their columns.
-  delegation_head_task: "Task"
-  delegation_head_model: "Model"
-  delegation_head_status: "Status"
-  # Amendment 23, item 39: a task whose cost was not recorded.
-  delegation_cost_unknown: "-"
-  delegation_by_models: "{count} by your models"
-  delegation_by_claude: "{count} {outcome}"
-  delegation_spent: "{amount} spent"
-  delegation_spent_unknown: "Spent: Not measured"
+  # OMN-26620 AC205: what was delegated, and what it saved, is on the dashboard.
+  delegation_on_dashboard: "Your tasks and savings are on the dashboard."
+  delegation_dashboard_link: "Dashboard ▸"
   turn_on: "Turn on"
   turn_off: "Turn off"
   # OMN-26688: the Delegation tab's one toggle.
@@ -1722,23 +1695,31 @@ words:
   # OMN-25070: the sign-in, in the header, /settings and a signed-out /dashboard.
   header_signed_out: Not signed in
   # OMN-25070: the first screen while nobody is signed in.
-  gate_title: Welcome to onex
-  gate_about: onex sends your coding work to the model that fits it and shows what it cost.
+  # OMN-26620 AC216: it asks how to start, and local work comes first.
+  gate_title: "How do you want to start?"
+  gate_signing: Sign in to OmniNode
+  gate_about: onex sends each task to the model that fits it and shows what you saved.
   # A23 item 22 (AC134): a browser opens, and a person with no account makes one there.
-  gate_please: "Sign in to use the OmniNode cloud and your dashboard. Your browser opens to finish.\nJust working on this computer? You don't need an account. You can sign in any time with /login."
+  gate_please: "Your work stays on this computer until you add a model or sign in."
   # OMN-27629 (ruling 2026-12-15): sign-in is optional for local work, required for cloud work.
-  gate_local: Continue without signing in
+  gate_local: On this computer
+  gate_local_text: No account needed. Also works without internet.
+  gate_local_text_narrow: No account. Works without internet.
   gate_local_toast: "You're all set to work on this computer. Sign in any time with /login to use the cloud."
   gate_keys: "↑↓ move · enter choose · ctrl+c quit"
   # Why a sign-in failed, each its own sentence (A23 item 22).
-  gate_failed_offline: Could not reach OmniNode. Check your connection, then choose Sign in.
-  gate_failed_cancelled: The sign-in was cancelled. Choose Sign in to try again.
-  gate_failed_expired: The code expired before it was approved. Choose Sign in to get a new one.
-  gate_failed_server: OmniNode could not sign you in just now. Wait a minute, then choose Sign in.
-  gate_failed_timeout: The sign-in took too long. Choose Sign in to try again.
-  gate_sign_in: Sign in
+  gate_failed_offline: Could not reach OmniNode. Check your connection, then choose “{choice}”.
+  gate_failed_cancelled: The sign-in was cancelled. Choose “{choice}” to try again.
+  gate_failed_expired: The code expired before it was approved. Choose “{choice}” to get a new one.
+  gate_failed_server: OmniNode could not sign you in just now. Wait a minute, then choose “{choice}”.
+  gate_failed_timeout: The sign-in took too long. Choose “{choice}” to try again.
+  gate_sign_in: With OmniNode
+  gate_sign_in_text: Sign in for cloud models and your dashboard.
+  gate_sign_in_text_narrow: Cloud models and your dashboard.
+  # From /login or Settings, where the person has started long ago.
+  gate_sign_in_again: Sign in
   gate_exit: Quit
-  gate_failed: The sign-in did not finish. Choose Sign in to try again.
+  gate_failed: The sign-in did not finish. Choose “{choice}” to try again.
   gate_failed_again: The sign-in failed again. Quit onex, then run onex login in your terminal to see why.
   login_failed: The sign-in did not finish. Try /login again.
   login_failed_again: The sign-in failed again. Type /quit, then run onex login in your terminal to see why.
@@ -1756,7 +1737,7 @@ words:
   name_cut: "{shown}…"
   signing_out: Signing out
   signing_out_line: "{frame} {verb}…"
-  gate_cancelled: Sign-in cancelled. Choose Sign in to try again.
+  gate_cancelled: Sign-in cancelled. Choose “{choice}” to try again.
   gate_wait_cancel: esc cancel
   gate_wait_any_device: You can open the link on any device, such as your phone.
   gate_close: Close
@@ -1793,6 +1774,39 @@ words:
   theme_name_terminal: "Terminal"
   settings_theme_button: Change theme
   settings_reading: Reading your sign-in...
+  # /privacy (OMN-26620 AC220): true for every setup, or not said. {places} are names.
+  privacy_title: " What leaves this computer "
+  privacy_tasks_reading: "Tasks  Reading your models…"
+  privacy_tasks_here: "Tasks  Stay on this computer"
+  privacy_tasks_network: "Tasks  Stay in your network"
+  privacy_tasks_out: "Tasks  Can go to {places}"
+  privacy_tasks_no_model: "Tasks  No model is set up yet. Add one on Providers (/config)"
+  privacy_tasks_no_own: "Tasks  Go nowhere now: none of your models may get one"
+  privacy_tasks_unread: "Tasks  Your models could not be read, so onex can't say it. Run /doctor, then open this again"
+  privacy_network: your network
+  privacy_cloud: "OmniNode Cloud{where}"
+  privacy_and: "{some} and {last}"
+  privacy_files: "Files  Only those you name with @, and what a model reads in this project. Never .env files or SSH keys"
+  privacy_keys_kept: "Keys  Stay here, readable only by you. Each goes only to its own provider"
+  privacy_history: "History  Stays here, in {folders}, readable only by you."
+  privacy_history_chosen: "Each task's events are also kept in {folder}."
+  privacy_history_events: "Each task's events also go to your message server {server}."
+  privacy_history_cloud: "OmniNode keeps the tasks sent to its cloud."
+  privacy_updates: "Updates  {asked} Setup asks models.dev for prices. Neither gets a task"
+  privacy_updates_tell: "Once a day onex asks {index} for a newer version."
+  privacy_updates_load: "Once a day onex asks {index} for a newer version and loads it from {files} while you work."
+  privacy_updates_off: "onex asks {index} for a newer version only when you type /update."
+  privacy_only_off: "You can keep every task on models that you run yourself."
+  privacy_only_on: "Only my models is on: no cloud provider gets a task."
+  privacy_only_none: "Only my models is on, but you have no model of your own. Add one on Providers (/config)."
+  privacy_only_free: "Only free models get a task now. You can keep every task on models that you run yourself."
+  privacy_turn_on: Use only my models
+  privacy_turn_off: Allow cloud models again
+  privacy_done_on: "Only your own models get a task now."
+  privacy_done_off: "Cloud models may get your tasks again."
+  privacy_done_free: "Free models may get your tasks again."
+  privacy_done_running: "The running task goes on as it began."
+  privacy_not_kept: "Your choice could not be saved, so nothing has changed. Check that you may write in ~/.omninode, then try again."
   settings_read_failed: Your settings could not be read. Press esc, then open /settings again.
   settings_read_failed_again: Your settings still cannot be read. Press esc, type /quit, then run onex settings in your terminal to see why.
   settings_switch_failed: The environment could not be changed. Choose it again to retry.
@@ -1858,26 +1872,85 @@ words:
   # /update and the daily notice (OMN-25070 amendment 6, AC33): the words of
   # onex update and the installer.
   update_available: "onex {version} is available. Type /update to update."
-  update_installed: "Installed version: onex {version}."
-  # The question reads as the mock-up's terminal line: "Update to onex X? [Y/n]",
-  # Y and n being the two keys (Enter is Y); the answer stays in the output.
-  update_question: "Update to onex {version}? ["
-  update_key_yes: "Y"
-  update_key_no: "/n"
-  update_key_close: "]"
-  update_answered_yes: "Update to onex {version}? [Y/n] y"
-  update_answered_no: "Update to onex {version}? [Y/n] n"
-  update_not_now: "Nothing was changed."
-  update_updating: "Updating onex to version: {version}"
-  # One bar, redrawn in place while uv runs; it only moves forward.
-  update_bar_cell: "■"
-  update_bar_label: " {percent}%"
-  update_done: "Updated to onex {version}. Your settings and login stay."
-  update_current: "Version {version} already installed"
-  update_ahead: "onex {installed} is newer than {target}; nothing was changed."
-  update_restart: "Restart onex to use it."
-  update_restart_now: "[R] Restart now"
-  update_restart_later: "[L] Later"
+  update_loaded_ahead: "onex {version} is loaded. Type /update to switch to it."
+  # The window /update in the centre (OMN-26620 AC231 to AC234).
+  update_title: "Update onex"
+  update_onex: "onex {version}"
+  update_looking: "Looking for a new version…"
+  update_this_is: "This onex is {version}."
+  update_newest: "onex {version} is the newest version."
+  update_ahead: "onex {installed} is newer than {target}, the newest one in the package index."
+  update_looked: "Looked just now."
+  update_released_today: "released today"
+  update_released_yesterday: "released yesterday"
+  update_released_on: "released {day}"
+  update_news: "What is new"
+  update_news_line: "•  {line}"
+  update_size: "{size} to load"
+  update_takes: "about {time} on your connection"
+  update_here: "{size} are here already from the last try."
+  update_all_here: "Already loaded. Switching takes a few seconds."
+  update_stays: "Your settings, keys and login stay."
+  update_ask_ahead: "Press b to have new versions loaded while you work."
+  update_ahead_on: "New versions load while you work. /settings turns it off."
+  # Its four steps. Where uv loads the packages there is no exact list of them.
+  update_phase_list: "Read the exact list of parts"
+  update_phase_index: "Read the package list"
+  update_phase_load: "Load"
+  update_phase_check: "Put together and check"
+  update_phase_switch: "Switch to {version}"
+  update_loaded: "{there} of {everything}"
+  update_speed: "{size}/s"
+  update_left: "{time} left"
+  update_left_about: "about {time} left"
+  update_left_soon: "a few more seconds"
+  update_slow: "Your connection is slow right now ({size} per second)."
+  update_still: "Nothing arrives right now. onex keeps trying."
+  update_still_short: "nothing arrives right now"
+  update_work_on: "You can work on. onex tells you when it is ready."
+  update_keeps: "onex {version} keeps working until the new one is ready."
+  update_stopping: "Stopping…"
+  update_ready: "onex {version} is ready."
+  update_took: "took {time}"
+  update_restart: "Restart to use it. Your page and your tasks come back."
+  update_task_here: "A task is still running. onex can restart when it is done."
+  update_task_elsewhere: "A task is still running in another window. onex can restart when it is done."
+  update_kept: "The {size} that are here already are kept for the next try."
+  update_unknown: "The update ended without a reason that onex knows. onex {version} is still installed. The log in ~/.onex says more."
+  update_button_begin: "Update now"
+  update_button_switch: "Switch now"
+  update_button_later: "Later"
+  update_button_hide: "Work on"
+  update_button_stop: "Stop"
+  update_button_restart: "Restart now"
+  update_button_wait: "Restart when it is done"
+  update_button_again: "Try again"
+  update_button_copy: "Copy the line"
+  update_button_close: "Close"
+  update_keys_looking: "esc close"
+  update_keys_close: "enter close"
+  update_keys_new: "←→ choose · enter · esc later"
+  update_keys_running: "w work on, the update goes on · esc stop"
+  update_keys_ready: "enter restart · esc later"
+  update_keys_wait: "enter choose · esc later"
+  update_keys_again: "enter try again · esc close"
+  update_keys_copy: "enter copy · esc close"
+  # The one line that follows an update while its window is closed.
+  update_line_running: "Updating to onex {version}"
+  update_line_shows: "/update shows it"
+  update_line_ready: "onex {version} is ready"
+  update_line_next: "it opens next time"
+  update_line_restarts: "/update restarts onex"
+  update_line_waits: "onex restarts when your task is done"
+  update_line_trouble: "The update did not work"
+  update_line_why: "/update says why"
+  # What onex says first after the restart.
+  update_done: "This is onex {version} now."
+  # Printed after the TUI has closed: before the restart, and when an update was ready or
+  # still loading.
+  update_switches: "Switching to onex {version}. It opens in a few seconds."
+  update_installed: "onex {version} is installed. It opens the next time."
+  update_task_keeps: "onex {installed} stays for now: a task runs in another window. Type /update again."
   task_cancelled: "cancelled after {seconds}s"
   unreadable_command: "could not read that command: {error}"
   exit_code: "exit {code}"
@@ -1925,15 +1998,35 @@ words:
   run_cost: "${cost}"
   # A zero cost with cost_measured false is unknown, not free (audit S9-1, OMN-24224).
   run_cost_unmeasured: "cost not measured"
-  run_saved: "saved ${saved}"
+  run_saved: "saved {saved}"
   # A finished task in a small window is one line (AC199).
   line_saved: "saved {saved}"
   run_saved_unmeasured: "savings not measured"
   run_id: "run {run}"
-  last_run: "last run {model} ${cost}"
-  last_run_cost: "last run ${cost}"
-  last_run_cost_tight: "last ${cost}"
-  last_run_unmeasured: "last run {model} · cost not measured"
+  # Copying (OMN-26620 AC219): the bottom line after a task, and what is said then.
+  last_copy: "ctrl+y copy"
+  copied: Copied.
+  copied_answer: Copied the answer.
+  copied_perhaps: "Copied, if your terminal allows it."
+  copy_nothing: There is no answer to copy yet.
+  # In the terminal, once onex was quit (AC221).
+  bye_one: "onex: 1 task done"
+  bye: "onex: {count} tasks done"
+  bye_spent: "{cost} spent"
+  bye_failed: "{cost} of it on failed tasks"
+  bye_saved: "{saved} saved"
+  bye_unmeasured: "cost of {count} not measured"
+  bye_again_one: "Open it again with /resume in onex, or see all costs with: onex metering"
+  bye_again: "Open them again with /resume in onex, or see all costs with: onex metering"
+  bye_again_local: "Open your local tasks again with /resume in onex, or see all costs with: onex metering"
+  bye_again_cloud: "Open your cloud tasks again at {address}"
+  bye_costs: "See all costs with: onex metering"
+  # /feedback (AC226). GitHub shows title and body in the form; {used} says what was used.
+  feedback_title: "onex: "
+  feedback_body: "**What happened, or what would you like?**\n\n\n\n{used}\n"
+  feedback_used: "onex {version} · {system} · window {width}x{height}"
+  feedback_opened: "Your browser opens GitHub with your onex version and system filled in. GitHub gets these two and your window's size, and nothing else until you press Submit there."
+  feedback_by_hand: "No browser could be opened here. Write to us at {page} and add this: {used}"
 
 # Compact header on the start screen (OMN-26620 AC2): two rows, one per
 # wordmark row; {version} {model} {folder} are filled in at run time.
@@ -2053,11 +2146,20 @@ keys:
       - ["↑↓", "earlier tasks, or the open menu"]
       - ["tab", "complete a command or a file"]
       - ["alt+↑↓", "move between answers"]
+      - ["ctrl+y", "copy the newest answer"]
       - ["c", "copy the answer you moved to"]
       - ["f2", "show or hide the debug drawer"]
       - ["esc", "close the menu, or stop a task"]
       - ["shift+tab", "local or cloud for the next task"]
       - ["ctrl+t", "the cloud task type"]
+  - title: Update
+    page: update
+    rows:
+      - ["←→", "choose a button"]
+      - ["enter", "press it"]
+      - ["w", "work on, the update goes on"]
+      - ["b", "load new versions while you work"]
+      - ["esc", "stop the update, or close"]
   - title: Providers
     page: config
     rows:
@@ -2084,19 +2186,16 @@ keys:
     page: delegation
     rows:
       - ["space", "turn delegation on or off"]
-      - ["enter", "open the task"]
+      - ["enter", "flip the switch, or open a link"]
       - ["pgdn", "read the rest of a long note"]
       - ["ctrl+s", "apply the switch again"]
   - title: Dashboard
     page: dashboard
     rows:
       - ["enter", "open the dashboard in a browser"]
+      - ["c", "open the cloud dashboard"]
       - ["s", "start or stop the dashboard"]
-      - ["r", "refresh the figures"]
-      - ["pgdn", "scroll down"]
-      - ["pgup", "scroll up"]
-      - ["home", "top of the page"]
-      - ["end", "bottom of the page"]
+      - ["r", "read its state again"]
   - title: Docker
     page: docker
     rows:
@@ -2111,6 +2210,12 @@ keys:
     rows:
       - ["tab", "move between buttons"]
       - ["enter", "press the button"]
+  - title: What leaves this computer
+    page: privacy
+    rows:
+      - ["enter", "press the button"]
+      - ["pgdn", "scroll down"]
+      - ["pgup", "scroll up"]
   - title: Resume
     page: resume
     rows:
@@ -2270,6 +2375,10 @@ icons:
       nerd: "\uf007"
       fallback: "≣"
       ascii: "s"
+    cmd_privacy:
+      nerd: "\uf023"
+      fallback: "▣"
+      ascii: "p"
     cmd_theme:
       nerd: "\uf1fc"
       fallback: "◐"
@@ -2294,6 +2403,10 @@ icons:
       nerd: "\uf059"
       fallback: "?"
       ascii: "?"
+    cmd_feedback:
+      nerd: "\uf075"
+      fallback: "✎"
+      ascii: "f"
     cmd_quit:
       nerd: "\uf011"
       fallback: "✕"
@@ -2347,7 +2460,7 @@ palette:
   more: "↓ {count} more"
   themes_title: Themes
   themes_help: Pick a colour theme
-  icon_commands: [config, model, delegation, dashboard, docker, doctor, resume, settings, theme, update, login, logout, clear, help, quit]
+  icon_commands: [config, model, delegation, dashboard, docker, doctor, resume, settings, privacy, theme, update, login, logout, clear, help, feedback, quit]
   hints:
     config: providers, keys and models
     model: pick the model to try first
@@ -2357,12 +2470,14 @@ palette:
     doctor: check your setup
     resume: go back to a past task
     settings: account, look and notifications
+    privacy: what leaves this computer
     theme: pick a colour theme
     update: update onex
     login: sign in to OmniNode
     logout: sign out of OmniNode
     clear: clear the screen
     help: keys and how commands work
+    feedback: report a problem or an idea
     quit: leave onex
 
 # /doctor page (OMN-26620 pages worker).
@@ -2445,12 +2560,15 @@ doctor_page:
     - Delegation gateway
     - Delegation API key
     - Delegation quota
+  # The optional checks with nothing to say: their number alone (AC222).
+  unused_one: "1 more check is for a part you do not use. See it: onex\u00a0doctor\u00a0--verbose"
+  unused: "{count} more checks are for parts you do not use. See them: onex\u00a0doctor\u00a0--verbose"
   # Said only once a model is set up: before that it can only need attention.
   wait_for_model:
     - Delegation identity
   model_check: Delegation local model
 
-# The figures of the Usage panel (OMN-26620 AC48).
+# A figure of `onex metering` that was not measured (OMN-26620 AC48).
 metering_page:
   unmeasured: "Not measured"
 
@@ -2473,11 +2591,34 @@ messages:
 
 # Release notes, newest first (OMN-26768 Amendment B9). The docs Changelog page is
 # built from these through onex_docs.json, so write the entry for a new version
-# before releasing it: test_onex_changelog_omn26768 fails without one. Name keys
+# before releasing it: test_onex_changelog_omn26768 fails without one. Up to three short
+# lines of news are what /update shows about the version before it is installed. Name keys
 # and commands as [[key:ctrl+k]] and [[cmd:/resume]]; the page shows them as keys
 # and code, and the test checks onex has them. Older entries name commands onex no
 # longer has in plain words, never as markers.
 changelog:
+  - version: "0.0.10"
+    summary: Updates that load only what changed and never take your working onex away.
+    news:
+      - "An installer with a menu and clear steps"
+      - "/update opens one window with every step"
+      - "Updates load only the parts that changed"
+    changes:
+      - "An update or a repeated install prepares the new onex beside the one you have, checks that it starts, and only then changes over. Stop it at any time: your onex still works."
+      - "An update loads only the parts that changed, and shows the megabytes, the speed and the time left. A load that was stopped goes on where it stopped."
+      - "[[cmd:/update]] opens one window that does the whole update. [[key:esc]] stops it, and Work on hides it while you go on. Afterwards onex opens again on the same page, with your answers and the text you typed."
+      - "The installer asks with arrow keys what you want, names each step, and offers to start onex. With -y, or in a script, it asks nothing."
+      - "While a task runs you see its real steps, the model that answers, the time and the tokens. The onex TUI starts about 40% faster."
+      - "Start a task with + to follow up on the last answer, and type @ to choose a file of your project to send along."
+      - "A new first screen and a new start screen. You can work on this computer without an account."
+      - "The result says where your text went, and [[cmd:/privacy]] shows what leaves this computer. One switch there keeps every task on models that you run yourself."
+      - "Pasted text keeps its lines, the up key also brings back tasks of earlier days, one [[key:esc]] cancels a task, and [[key:ctrl+y]] copies the newest answer."
+      - "cat notes.txt | onex \"summarize\" - sends the text along with the task. Without the - onex never reads it."
+      - "A task that is too long for your models is named as that, and your text goes back into the prompt."
+      - "onex completion sets up the Tab key for onex commands in zsh, bash and fish."
+      - "When you quit, onex prints how many tasks were done, what they cost and what was saved."
+      - "The Delegation and Dashboard pages have no numbers any more: the dashboard in your browser has them, and onex metering prints them."
+      - "onex now installs omnimarket 0.4.363, with OmniDash 1.1.21 as the local dashboard."
   - version: "0.0.9"
     summary: Your own model servers are found by themselves, and your files stay private.
     changes:

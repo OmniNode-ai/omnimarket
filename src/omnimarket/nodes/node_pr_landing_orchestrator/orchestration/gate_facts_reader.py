@@ -9,12 +9,12 @@ node_projection_lab_proof_receipts writes every pr-head lab proof receipt into
 ``lab_proof_receipts``. The relations and the DSN's environment variable are
 declared in the contract's ``landing_gate_facts.source`` block.
 
-Read-only and per decision: one connection, four reads, closed again. Every
+Read-only and per decision: one connection, three reads, closed again. Every
 failure is an UNKNOWN fact with the error redacted (the DSN never appears),
 never an empty answer, so the decision fails closed on it.
 
 The ``LAB PROOF PASS`` readback rows are parsed by
-node_pr_landing_ledger_facts_compute's handler (its ``lab_passes``), the parse
+node_pr_landing_ledger_facts_compute's pure function (its ``lab_passes``), the parse
 the landing controller's own ledger facts use.
 """
 
@@ -30,8 +30,8 @@ from omnimarket.models.landing_ledger_row import (
     ModelLandingLedgerRow,
     ModelLandingLedgerRows,
 )
-from omnimarket.nodes.node_pr_landing_ledger_facts_compute.handlers.handler_pr_landing_ledger_facts import (
-    HandlerPrLandingLedgerFacts,
+from omnimarket.nodes.node_pr_landing_ledger_facts_compute import (
+    derive_ledger_facts,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_facts import (
     EnumPrLandingFactState,
@@ -51,7 +51,6 @@ class ProtocolGateFactsConnection(Protocol):
     """The part of an asyncpg connection the reader uses."""
 
     async def fetch(self, query: str, *args: object) -> list[Any]: ...
-    async def fetchval(self, query: str, *args: object) -> Any: ...
     async def close(self) -> None: ...
 
 
@@ -162,18 +161,6 @@ class ProjectionGateFactsReader:
         # The relation names are refused when PrLandingGateFactsConfig is built
         # unless they are schema.table identifiers; values are bound.
         repo = repository.split("/", 1)[1] if "/" in repository else repository
-        # Every open HOLD entity: few dozen rows; the scope is decided in
-        # gate_facts.holds_in_force, not in SQL.
-        hold_rows = await connection.fetch(
-            f"SELECT s.entity_key, s.repo, s.pr, s.scope_surface, s.until_at,"
-            f" r.raw_row FROM {config.hold_state_relation} s"
-            f" LEFT JOIN {config.ledger_rows_relation} r"
-            " ON r.row_id = s.opened_row_id"
-            " WHERE s.kind = 'hold' AND s.is_open"
-        )
-        newest = await connection.fetchval(
-            f"SELECT max(projected_at) FROM {config.ledger_rows_relation}"
-        )
         receipts = await connection.fetch(
             "SELECT receipt_key, head_sha, result, verifier_token"
             f" FROM {config.lab_proof_receipts_relation}"
@@ -186,6 +173,23 @@ class ProjectionGateFactsReader:
             " WHERE row_type = 'RELEASE' AND raw_row LIKE $1",
             f"%{_READBACK_MARK}%{repo}#{pr_number} head %",
         )
+        # Read last, in one statement. A concurrent HOLD must not refresh
+        # the watermark for an older snapshot of the open holds. The aggregate
+        # returns one row even for an empty ledger (NULL newest). With no open
+        # holds the LEFT JOIN has a NULL entity_key, otherwise a non-null key.
+        hold_rows = await connection.fetch(
+            "SELECT w.newest, s.entity_key, s.repo, s.pr, s.scope_surface,"
+            " s.until_at, r.raw_row FROM (SELECT max(projected_at) AS newest"
+            f" FROM {config.ledger_rows_relation}) w"
+            f" LEFT JOIN {config.hold_state_relation} s"
+            " ON s.kind = 'hold' AND s.is_open"
+            f" LEFT JOIN {config.ledger_rows_relation} r"
+            " ON r.row_id = s.opened_row_id"
+        )
+        if not hold_rows:
+            msg = "missing ledger snapshot"
+            raise ValueError(msg)
+        newest = _get(hold_rows[0], "newest")
         holds = tuple(
             ModelPrLandingLedgerHold(
                 hold_id=str(_get(r, "entity_key")).removeprefix(_HOLD_PREFIX),
@@ -196,6 +200,7 @@ class ProjectionGateFactsReader:
                 raw_row=_first_line(_get(r, "raw_row")),
             )
             for r in hold_rows
+            if _get(r, "entity_key") is not None
         )
         passes = [
             ModelPrLandingLabPass(
@@ -233,7 +238,7 @@ def _readback_passes(
         )
         for r in rows
     )
-    facts = HandlerPrLandingLedgerFacts().handle(
+    facts = derive_ledger_facts(
         ModelLandingLedgerRows(now=now, rows=(), history_rows=parsed)
     )
     key = f"{repo}#{pr_number}"

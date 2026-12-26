@@ -73,10 +73,12 @@ def row(
 
 
 class FakeStore:
-    """event_ledger in memory, keyed on (topic, partition, kafka_offset)."""
+    """event_ledger in memory; another day may hold a row at the same position."""
 
     def __init__(self, rows: list[ModelDeadLetterRow]) -> None:
-        self.rows = {(r.topic, r.partition, r.kafka_offset): r for r in rows}
+        self.rows = {
+            (r.topic, r.partition, self._day(r), r.kafka_offset): r for r in rows
+        }
         self.read_days: list[dt.date] = []
         self.deleted: list[int] = []
         self.delete_calls = 0
@@ -139,13 +141,15 @@ class FakeStore:
             if first_offset <= r.kafka_offset <= last_offset
         ]
 
-    def delete_offsets(self, *, topic: str, partition: int, offsets: list[int]) -> int:
+    def delete_offsets(
+        self, *, topic: str, partition: int, day: dt.date, offsets: list[int]
+    ) -> int:
         self.delete_calls += 1
         n = 0
         for o in offsets:
             if self.drop_on_delete == o:
                 continue
-            if self.rows.pop((topic, partition, o), None) is not None:
+            if self.rows.pop((topic, partition, day, o), None) is not None:
                 n += 1
                 self.deleted.append(o)
         return n
@@ -216,7 +220,7 @@ def test_archives_then_prunes_only_whole_days_older_than_retention() -> None:
     assert result.cutoff_day == dt.date(2026, 8, 26)
     assert sorted(store.deleted) == [10, 11, 12, 20]
     # rows on the cutoff day and a non-dead-letter topic are never touched
-    assert {k[2] for k in store.rows} == {30, 31, 40}
+    assert {r.kafka_offset for r in store.rows.values()} == {30, 31, 40}
     assert NEW not in store.read_days
     assert result.rows_pruned == 4
     assert all(d.status == EnumDeadLetterDayStatus.PRUNED for d in result.days)
@@ -225,7 +229,7 @@ def test_archives_then_prunes_only_whole_days_older_than_retention() -> None:
 def test_each_object_round_trips_byte_exact_with_a_manifest() -> None:
     store = seed()
     sink = MemorySink()
-    original = {o: store.rows[(DLQ, 0, o)] for o in (10, 11, 12)}
+    original = {o: store.rows[(DLQ, 0, OLD, o)] for o in (10, 11, 12)}
     handler(store, sink).handle(ModelDeadLetterPruneRequest())
 
     manifests = [n for n in sink.objects if n.endswith(".manifest.json")]
@@ -257,6 +261,14 @@ def test_non_utf8_values_survive_the_archive() -> None:
 
 
 # --- never prune an unverified row -------------------------------------------
+
+
+def test_a_newer_row_at_an_archived_position_is_kept() -> None:
+    """A broker that lost its log issues offset 10 a second time (OMN-19998)."""
+    store = FakeStore([row(10, OLD), row(10, NEW, value=b"newer")])
+    result = handler(store).handle(ModelDeadLetterPruneRequest())
+    assert result.verdict == EnumDeadLetterPruneVerdict.PRUNED
+    assert [r.value_bytes() for r in store.rows.values()] == [b"newer"]
 
 
 def test_dry_run_reads_nothing_writes_nothing_deletes_nothing() -> None:

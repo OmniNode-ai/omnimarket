@@ -52,8 +52,10 @@ from omnibase_core.models.governance.model_dod_eval_outcome_reducer import (
 
 from omnimarket.enums.enum_dod_verify_status import EnumDodVerifyStatus
 from omnimarket.nodes.node_projection_dod_verdict.models import (
+    EnumDodCriterionRefusal,
     EnumDodEvalOutcome,
     EnumDodEvalRefusal,
+    ModelDodCriterionRow,
     ModelDodEvalVerdict,
     ModelDodVerdictProjectionRequest,
     ModelDodVerdictProjectionResult,
@@ -163,7 +165,31 @@ class HandlerProjectionDodVerdict:
             contract_repo_path=event.contract_repo_path,
         )
 
-        return ModelDodVerdictProjectionResult(row=row, verdict=verdict)
+        # OMN-28271: the criterion rows come only from results the event
+        # names. An event without them stores none, under a typed reason.
+        criterion_rows = tuple(
+            ModelDodCriterionRow(
+                ticket_id=event.ticket_id,
+                criterion_label=result.criterion_label,
+                verdict=result.verdict,
+                evidence_id=result.evidence_id,
+                correlation_id=event.correlation_id,
+                contract_revision=event.contract_revision,
+                contract_commit_sha=event.contract_commit_sha,
+                criteria_revision=event.criteria_revision,
+                completed_at=event.completed_at,
+            )
+            for result in event.criterion_results
+        )
+
+        return ModelDodVerdictProjectionResult(
+            row=row,
+            verdict=verdict,
+            criterion_rows=criterion_rows,
+            criterion_refusal=(
+                None if criterion_rows else EnumDodCriterionRefusal.NO_CRITERION_RESULTS
+            ),
+        )
 
 
 __all__ = [

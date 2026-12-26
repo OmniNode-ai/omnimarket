@@ -32,10 +32,22 @@ from typing import Any, TextIO, cast
 
 import click
 
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
+)
+from omnimarket.handlers.delegate_in_this_process import in_this_process
 from omnimarket.handlers.onex_launcher import onex_argv
 from omnimarket.handlers.run_progress import LISTENER, RunProgress, from_line
 from omnimarket.handlers.task_context import ON_STDIN, TaskContext
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
+
+_DRAIN_SECONDS = float(
+    packaged_contract_value(
+        "omnimarket.nodes.node_onex_setup_effect",
+        "tui_bounds",
+        "progress_drain_seconds",
+    )
+)
 
 # OMN-26611 (2026-12-13, option A): the reads the TUI starts while it starts
 # up stay separate onex runs, so a quit during start-up ends them (OMN-26620);
@@ -64,11 +76,12 @@ _ROUTE_LOCK = threading.Lock()
 
 
 class _RouteState:
-    """How many in-process commands run, and the streams to put back after."""
+    """How many in-process commands run, the streams to put back after, and those that
+    stand in for them meanwhile."""
 
     users = 0
-    out: TextIO | None = None
-    err: TextIO | None = None
+    before: tuple[TextIO, TextIO] | None = None
+    during: tuple[TextIO, TextIO] | None = None
 
 
 class _Routed:
@@ -97,20 +110,30 @@ class _Routed:
         return getattr(self._target(), name)
 
 
+def route_commands() -> None:
+    """From now on, what an in-process command says goes to its capture alone. The TUI
+    calls this before it takes the terminal: a read that outlasts it would otherwise
+    write into the terminal that it gave back (OMN-26620 AC221)."""
+    sys.stdout = cast(TextIO, _Routed("out", sys.stdout))
+    sys.stderr = cast(TextIO, _Routed("err", sys.stderr))
+
+
 def _route_in() -> None:
     with _ROUTE_LOCK:
         if _RouteState.users == 0:
-            _RouteState.out, _RouteState.err = sys.stdout, sys.stderr
-            sys.stdout = cast(TextIO, _Routed("out", sys.stdout))
-            sys.stderr = cast(TextIO, _Routed("err", sys.stderr))
+            _RouteState.before = sys.stdout, sys.stderr
+            route_commands()
+            _RouteState.during = sys.stdout, sys.stderr
         _RouteState.users += 1
 
 
 def _route_out() -> None:
     with _ROUTE_LOCK:
         _RouteState.users -= 1
-        if _RouteState.users == 0 and _RouteState.out and _RouteState.err:
-            sys.stdout, sys.stderr = _RouteState.out, _RouteState.err
+        # Not once the TUI is gone: these streams went with it.
+        in_place = (sys.stdout, sys.stderr) == _RouteState.during
+        if _RouteState.users == 0 and _RouteState.before and in_place:
+            sys.stdout, sys.stderr = _RouteState.before
 
 
 def _exit_code(code: object) -> int:
@@ -304,7 +327,7 @@ async def _listening(
         try:
             yield its
             # Its last lines; a program it left behind can hold the pipe open.
-            await asyncio.wait({ear}, timeout=0.5)
+            await asyncio.wait({ear}, timeout=_DRAIN_SECONDS)
         finally:
             ear.cancel()
             transport.close()
@@ -390,6 +413,8 @@ class HandlerOnexCommand:
                 stderr=stderr,
                 start_new_session=True,
                 env=_env()
+                # Esc ends the run's process group, so the run stays in it.
+                | (in_this_process() if argv[:1] == ("delegate",) else {})
                 | ({} if tells is None else {LISTENER: str(tells.fileno())})
                 | ({ON_STDIN: "1"} if isinstance(stdin, TaskContext) else {}),
                 pass_fds=() if tells is None else (tells.fileno(),),

@@ -440,7 +440,13 @@ def test_remote_lane_stop_lab_command(
         env["PYTHONPATH"] = os.pathsep.join(sys.path)
         if entry_point == "command":
             stopped = subprocess.run(
-                [sys.executable, "-m", "omnimarket.nodes.node_remote_lane_stop_effect"],
+                [
+                    sys.executable,
+                    "-m",
+                    "tests.helpers.run_with_file_rows",
+                    "omnimarket.nodes.node_remote_lane_stop_effect",
+                    str(ledger),
+                ],
                 input=request.model_dump_json(),
                 capture_output=True,
                 text=True,

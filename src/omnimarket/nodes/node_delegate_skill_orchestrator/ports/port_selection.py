@@ -97,7 +97,15 @@ def select_delegation_dispatch_port(
                 else None
             ),
         )
-    return RuntimeDelegationDispatchPort(event_bus=event_bus)
+    # OMN-28300: a client on a declared signed-in host runs a harness pin itself.
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_delegation import (
+        HandlerHarnessDelegation,
+    )
+
+    return RuntimeDelegationDispatchPort(
+        event_bus=event_bus,
+        local_harness=HandlerHarnessDelegation(in_process=True),
+    )
 
 
 def select_delegation_idempotency_port() -> ProtocolDelegationIdempotencyPort:

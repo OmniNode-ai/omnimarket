@@ -50,7 +50,13 @@ _TRANSPORT_DOCUMENT = "transport"
 # OMN-26620 AC196: an answer that is read while the model writes it. It is told at most
 # ten times a second, and a long one less often: all of it is drawn again each time.
 #: The shortest time between two reports, in seconds.
-_EVERY_SECONDS: Final = 0.1
+_EVERY_SECONDS: Final = float(
+    packaged_contract_value(
+        "omnimarket.nodes.node_llm_delegation_call_effect",
+        "transport",
+        "report_every_seconds",
+    )
+)
 #: How many letters may be told in a second, all reports together.
 _LETTERS_A_SECOND: Final = 20_000
 #: The statuses a server answers a request it cannot take with. 500 is llama.cpp's for

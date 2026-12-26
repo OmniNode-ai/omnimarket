@@ -45,9 +45,10 @@ import re
 import subprocess
 import sys
 import time
-import urllib.error
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol, cast, runtime_checkable
 from uuid import UUID
@@ -56,7 +57,6 @@ import yaml
 from omnibase_infra.adapters.project_tracker.linear_graphql_project_tracker_adapter import (
     AdapterLinearGraphQLProjectTracker,
 )
-from omnibase_infra.errors import InfraRateLimitedError
 from omnibase_infra.handlers.done_write_receipt_guard import DoneWriteRefusedError
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -72,11 +72,29 @@ from omnimarket.handlers.handler_lane_write_identity import (
     ModelLaneWriteIdentity,
     assert_linear_principal_is_actor,
 )
+from omnimarket.handlers.ticket.ticket_snapshot_query import (
+    HISTORY_PAGE_QUERY,
+    SNAPSHOT_QUERY,
+    ProtocolLinearPoster,
+    history_page,
+    is_rate_limit,
+    post_query,
+    retry_at_of,
+    snapshot_from,
+)
 from omnimarket.handlers.ticket_guard_locator import (
     TicketGuardUnavailableError,
     locate_ticket_guard,
 )
-from omnimarket.handlers.ticket_read_batch_bound import read_batch_concurrency
+from omnimarket.handlers.ticket_read_batch_bound import (
+    comment_page_limit,
+    read_batch_concurrency,
+    read_copy_max_age_ceiling,
+)
+from omnimarket.handlers.ticket_read_copies import (
+    SHARED_TICKET_READ_COPIES,
+    TicketReadCopies,
+)
 from omnimarket.handlers.ticket_write_admission import admitted_assignees
 from omnimarket.inference.secret_store_resolver import resolve_api_key_loop_safe
 from omnimarket.models.model_ticket_io import (
@@ -85,12 +103,15 @@ from omnimarket.models.model_ticket_io import (
     ModelCreateTicketResult,
     ModelTicketBatchEntry,
     ModelTicketChild,
+    ModelTicketCommentEntry,
     ModelTicketSearchEntry,
     ModelTicketStateTransition,
 )
+from omnimarket.models.model_ticket_snapshot import ModelTicketSnapshot
 from omnimarket.models.secret_store.model_secret_resolution_error import (
     SecretResolutionError,
 )
+from omnimarket.models.ticket_rate_limit import TicketRateLimitedError
 from omnimarket.nodes.contract_topics import contract_secret_ref
 from omnimarket.nodes.node_create_ticket.handlers.core_ticket_criteria import (
     edit_criterion,
@@ -149,6 +170,7 @@ def _contract_linear_graphql_url(contract_path: Path) -> str:
 
 _LINEAR_GRAPHQL_URL = _contract_linear_graphql_url(_CONTRACT_PATH)
 
+
 _TEAM_QUERY = """
 query GetTeamByName($name: String!) {
   teams(filter: { name: { eq: $name } }) {
@@ -191,23 +213,21 @@ query SearchIssues($term: String!, $first: Int!, $filter: IssueFilter) {
 }
 """
 
+_COMMENTS_SINCE_QUERY = """
+query CommentsSince($since: DateTimeOrDuration!, $after: String) {
+  comments(first: 100, after: $after, filter: { createdAt: { gt: $since } }) {
+    pageInfo { hasNextPage endCursor }
+    nodes { id body createdAt issue { identifier } }
+  }
+}
+"""
+
 _ISSUE_CHAIN_QUERY = """
 query GetIssueChain($identifier: String!) {
   issue(id: $identifier) {
     identifier
     parent { identifier }
     project { id name }
-  }
-}
-"""
-
-_ISSUE_STATE_HISTORY_QUERY = """
-query GetIssueStateHistory($identifier: String!, $after: String) {
-  issue(id: $identifier) {
-    history(first: 100, after: $after) {
-      pageInfo { hasNextPage endCursor }
-      nodes { createdAt actor { id } fromState { name type } toState { name type } }
-    }
   }
 }
 """
@@ -539,6 +559,13 @@ def search_filter(
     return out
 
 
+class TicketCommentListerProtocol(Protocol):
+    """Lists the comments created after an instant."""
+
+    def comments_since(self, since: str) -> tuple[list[ModelTicketCommentEntry], bool]:
+        """Return the comments and whether every page was read."""
+
+
 class TicketHistoryReaderProtocol(Protocol):
     """Reads one ticket's state transitions, oldest first."""
 
@@ -650,12 +677,25 @@ class LinearTicketClientProtocol(Protocol):
 
 _RATE_LIMITED = "rate_limited"
 
+_WRITE_OPERATIONS = frozenset(
+    {
+        EnumTicketOperation.CREATE,
+        EnumTicketOperation.COMMENT,
+        EnumTicketOperation.TRANSITION,
+        EnumTicketOperation.APPEND_CRITERIA,
+        EnumTicketOperation.REPLACE_CRITERION,
+        EnumTicketOperation.REMOVE_CRITERION,
+        EnumTicketOperation.CLEAR_PROJECT,
+        EnumTicketOperation.REPAIR_PROJECT,
+    }
+)
 
-def _is_rate_limit(exc: Exception) -> bool:
-    """A rate-limit answer, from the adapter or from the HTTP gateway's urllib transport."""
-    if isinstance(exc, urllib.error.HTTPError):
-        return exc.code == 429
-    return isinstance(exc, InfraRateLimitedError)
+
+@dataclass
+class _BatchStop:
+    """Set by a read_batch's first rate-limit answer: it sends nothing more."""
+
+    hit: bool = False
 
 
 class _LinearGraphQLError(RuntimeError):
@@ -895,6 +935,28 @@ class LinearTicketHttpGateway:
             for node in nodes[:limit]
         ]
 
+    def comments_since(self, since: str) -> tuple[list[ModelTicketCommentEntry], bool]:
+        """``(comments created after since, False when pages were left unread)``."""
+        found: list[ModelTicketCommentEntry] = []
+        after: str | None = None
+        for _ in range(comment_page_limit(_CONTRACT_PATH)):
+            data = self._post(_COMMENTS_SINCE_QUERY, {"since": since, "after": after})
+            # A missing connection is an unread window, never an empty one.
+            page = data["data"]["comments"]
+            found.extend(
+                ModelTicketCommentEntry(
+                    comment_id=str(node["id"]),
+                    ticket_id=str((node.get("issue") or {}).get("identifier") or ""),
+                    first_line=str(node.get("body") or "").split("\n", 1)[0][:300],
+                    created_at=str(node["createdAt"]),
+                )
+                for node in page["nodes"]
+            )
+            if not page["pageInfo"]["hasNextPage"]:
+                return found, True
+            after = str(page["pageInfo"]["endCursor"])
+        return found, False
+
     def read_chain(self, ticket_id: str) -> tuple[str, str, str]:
         """``(parent identifier, project id, project name)`` of ``ticket_id``, each empty when none.
 
@@ -946,34 +1008,17 @@ class LinearTicketHttpGateway:
         after: str | None = None
         while True:
             data = self._post(
-                _ISSUE_STATE_HISTORY_QUERY, {"identifier": ticket_id, "after": after}
+                HISTORY_PAGE_QUERY, {"identifier": ticket_id, "after": after}
             )
             issue = (data.get("data") or {}).get("issue")
-            history = issue.get("history") if isinstance(issue, dict) else None
-            if not isinstance(history, dict):
-                raise LookupError(f"{ticket_id} has no readable history")
-            for node in history["nodes"]:
-                before, moved_to = node["fromState"], node["toState"]
-                if before is None and moved_to is None:
-                    continue
-                if before is None or moved_to is None:
-                    raise LookupError(f"{ticket_id} has a transition with one state")
-                transitions.append(
-                    ModelTicketStateTransition(
-                        from_state=before["name"],
-                        from_type=before["type"],
-                        to_state=moved_to["name"],
-                        to_type=moved_to["type"],
-                        at=node["createdAt"],
-                        actor_id=str((node.get("actor") or {}).get("id") or ""),
-                    )
-                )
-            page = history["pageInfo"]
-            if not page["hasNextPage"]:
+            found, after = history_page(
+                issue.get("history") if isinstance(issue, dict) else None,
+                ticket_id,
+                after,
+            )
+            transitions += found
+            if after is None:
                 return sorted(transitions, key=lambda t: t.at)
-            if not page["endCursor"] or page["endCursor"] == after:
-                raise RuntimeError(f"{ticket_id} history cursor did not advance")
-            after = str(page["endCursor"])
 
     def resolve_state_id(self, ticket_id: str, state: str) -> str:
         """Return the id of workflow state ``state`` on ``ticket_id``'s own team."""
@@ -1044,7 +1089,9 @@ class HandlerCreateTicket:
         *,
         lane_id: str | None = None,
         require_description_stamp: bool = False,
+        read_copies: TicketReadCopies | None = None,
     ) -> None:
+        self._copies = read_copies or SHARED_TICKET_READ_COPIES
         self._lane_id = lane_id
         self._require_description_stamp = require_description_stamp
         self._injectable_lane_intake_policy = lane_intake_policy
@@ -1081,6 +1128,13 @@ class HandlerCreateTicket:
             self._injectable_client, "search_issues"
         ):
             return cast(TicketSearcherProtocol, self._injectable_client)
+        return LinearTicketHttpGateway(self._linear_api_key())
+
+    def _get_comment_lister(self) -> TicketCommentListerProtocol:
+        if self._injectable_client is not None and hasattr(
+            self._injectable_client, "comments_since"
+        ):
+            return cast(TicketCommentListerProtocol, self._injectable_client)
         return LinearTicketHttpGateway(self._linear_api_key())
 
     def _get_chain_reader(self) -> TicketChainReaderProtocol:
@@ -1182,17 +1236,44 @@ class HandlerCreateTicket:
         assert_linear_principal_is_actor(identity, surface=surface, principal=resolve())
 
     def handle(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
-        """Process one create, read or comment request."""
-        if request.operation is EnumTicketOperation.READ:
-            return self._read(request)
+        """Process one create, read or comment request.
+
+        Until the time a rate limit named, nothing is sent: a read answers from a kept copy or
+        refuses, and every other operation refuses (OMN-27938).
+        """
         if request.operation is EnumTicketOperation.READ_BATCH:
             return self._read_batch(request)
+        writes = request.operation in _WRITE_OPERATIONS and not request.dry_run
+        dry_write = request.operation in _WRITE_OPERATIONS and request.dry_run
+        if request.operation is not EnumTicketOperation.READ and not dry_write:
+            blocked = self._copies.blocked_until()
+            if blocked is not None:
+                raise TicketRateLimitedError(blocked)
+        if writes:
+            self._drop_copies(request)
+        try:
+            return self._dispatch(request)
+        except TicketRateLimitedError:
+            raise
+        except Exception as exc:
+            if is_rate_limit(exc):
+                raise self._note_rate_limit(exc) from exc
+            raise
+        finally:
+            if writes:
+                self._drop_copies(request)
+
+    def _dispatch(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
+        if request.operation is EnumTicketOperation.READ:
+            return self._read(request)
         if request.operation is EnumTicketOperation.COMMENT:
             return self._comment(request)
         if request.operation is EnumTicketOperation.LIST_OPEN:
             return self._list_open(request)
         if request.operation is EnumTicketOperation.SEARCH:
             return self._search(request)
+        if request.operation is EnumTicketOperation.LIST_COMMENTS:
+            return self._list_comments(request)
         if request.operation is EnumTicketOperation.TRANSITION:
             return self._transition(request)
         if request.operation is EnumTicketOperation.APPEND_CRITERIA:
@@ -1208,6 +1289,20 @@ class HandlerCreateTicket:
         ):
             return self._project_operation(request)
         return self._create(request)
+
+    def _drop_copies(self, request: ModelCreateTicketRequest) -> None:
+        """A write through the node drops the copy; one naming no ticket drops them all."""
+        if request.ticket_id:
+            self._copies.drop(request.ticket_id)
+        else:
+            self._copies.drop_all()
+
+    def _note_rate_limit(self, exc: BaseException) -> TicketRateLimitedError:
+        """Block until the time the answer named, and return the typed refusal."""
+        retry_at = retry_at_of(exc, self._copies.now())
+        if retry_at is not None:
+            self._copies.block_until(retry_at)
+        return TicketRateLimitedError(retry_at)
 
     def _project_operation(
         self, request: ModelCreateTicketRequest
@@ -1570,41 +1665,246 @@ class HandlerCreateTicket:
 
     def _read(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
         ticket_id = str(request.ticket_id)
-        tracker = self._get_tracker()
+        max_age_s = self._allowed_age(request)
+        hit = self._copies.get(ticket_id, max_age_s, full=True)
+        if hit is None or hit[0].history_next is not None:
+            tracker = self._get_tracker()
 
-        async def _get() -> Any:
-            try:
-                return await tracker.get_issue(ticket_id)
-            finally:
-                await tracker.close()
+            async def _get() -> tuple[ModelTicketSnapshot, float]:
+                try:
+                    return await self._snapshot(
+                        tracker, request, ticket_id, max_age_s, full=True
+                    )
+                finally:
+                    await tracker.close()
 
-        issue = _run_coroutine(_get)
-        chain = self._chain_of(str(issue.identifier))
-        history, history_unread_reason = self._history_of(str(issue.identifier))
-        relations = self._relations_of(str(issue.identifier))
+            hit = _run_coroutine(_get)
+        snapshot, age_s = hit
+        asked_age = request.max_age_s > 0
         return ModelCreateTicketResult(
             status="read",
             operation=EnumTicketOperation.READ,
-            ticket_id=str(issue.identifier),
+            ticket_id=snapshot.ticket_id,
+            ticket_url=snapshot.ticket_url,
+            title=snapshot.title,
+            team=request.team,
+            ticket_status=snapshot.ticket_status,
+            assignee=snapshot.assignee,
+            chain_read=snapshot.chain_read,
+            parent_id=snapshot.parent_id,
+            project_id=snapshot.project_id,
+            project_name=snapshot.project_name,
+            relations_read=snapshot.children is not None,
+            children=snapshot.children,
+            attachment_urls=snapshot.attachment_urls,
+            writer_id=snapshot.writer_id,
+            state_history_read=snapshot.history is not None,
+            state_history=snapshot.history,
+            state_history_unread_reason=snapshot.history_unread_reason,
+            description_body=snapshot.description,
+            description_sha256_before=_sha256(snapshot.description),
+            description_sha256_after=_sha256(snapshot.description),
+            read_at=snapshot.read_at if asked_age else None,
+            age_s=age_s if asked_age else None,
+        )
+
+    def _allowed_age(self, request: ModelCreateTicketRequest) -> float:
+        """The caller's max_age_s under the store's ceiling; 0 reads live."""
+        if request.max_age_s <= 0:
+            return 0.0
+        return min(request.max_age_s, float(read_copy_max_age_ceiling()))
+
+    async def _snapshot(
+        self,
+        tracker: TicketTrackerProtocol,
+        request: ModelCreateTicketRequest,
+        ticket_id: str,
+        max_age_s: float,
+        *,
+        full: bool,
+        stop: _BatchStop | None = None,
+        chain_reader: TicketChainReaderProtocol | None = None,
+        chain_setup_failure: str = "",
+    ) -> tuple[ModelTicketSnapshot, float]:
+        """``(ticket, age)`` from a young enough copy, a read in flight, or Linear."""
+        hit = self._copies.get(ticket_id, max_age_s, full=full)
+        if hit is not None and not (full and hit[0].history_next):
+            return hit
+        blocked = self._copies.blocked_until()
+        if blocked is not None:
+            raise TicketRateLimitedError(blocked)
+        limit_s = None if full else request.read_timeout_s
+
+        async def _fetch() -> ModelTicketSnapshot:
+            try:
+                if self._reads_in_one_query(tracker):
+                    now = self._copies.now()
+                    data = await asyncio.wait_for(
+                        post_query(
+                            cast(ProtocolLinearPoster, tracker),
+                            SNAPSHOT_QUERY,
+                            {"id": ticket_id},
+                            now,
+                        ),
+                        timeout=limit_s,
+                    )
+                    found = snapshot_from(data, ticket_id, now)
+                    if self._injectable_principal_resolver is None:
+                        return found
+                    return found.model_copy(update={"writer_id": self._writer_id()})
+                return await self._snapshot_from_readers(
+                    tracker,
+                    request,
+                    ticket_id,
+                    full=full,
+                    stop=stop,
+                    chain_reader=chain_reader,
+                    chain_setup_failure=chain_setup_failure,
+                )
+            except TicketRateLimitedError as exc:
+                raise self._note_rate_limit(exc) from exc
+            except Exception as exc:
+                if is_rate_limit(exc):
+                    raise self._note_rate_limit(exc) from exc
+                raise
+
+        if hit is not None:
+            snapshot = hit[0]
+        else:
+            flight, leads = self._copies.begin(ticket_id)
+            if leads:
+                try:
+                    snapshot = await _fetch()
+                except Exception as exc:
+                    self._copies.finish(ticket_id, flight, error=exc)
+                    raise
+                except BaseException:
+                    self._copies.finish(ticket_id, flight)
+                    raise
+                # A chain a rate limit cut short is not a copy to keep.
+                self._copies.finish(ticket_id, flight, snapshot)
+                if snapshot.chain_unread_reason == _RATE_LIMITED:
+                    self._copies.drop(ticket_id)
+            else:
+                snapshot = await asyncio.wait_for(
+                    asyncio.wrap_future(flight), timeout=limit_s
+                )
+                if full and not snapshot.full:
+                    snapshot = await _fetch()
+        if full and snapshot.history_next is not None:
+            since = self._copies.generation()
+            snapshot = await self._with_whole_history(tracker, ticket_id, snapshot)
+            self._copies.keep(ticket_id, snapshot, since=since)
+        age_s = (self._copies.now() - snapshot.read_at).total_seconds()
+        return snapshot, max(age_s, 0.0)
+
+    def _reads_in_one_query(self, tracker: TicketTrackerProtocol) -> bool:
+        """True for the live adapter; an injected chain reader keeps the separate reads."""
+        return isinstance(tracker, ProtocolLinearPoster) and not hasattr(
+            self._injectable_client, "read_chain"
+        )
+
+    async def _with_whole_history(
+        self,
+        tracker: TicketTrackerProtocol,
+        ticket_id: str,
+        snapshot: ModelTicketSnapshot,
+    ) -> ModelTicketSnapshot:
+        """The further history pages, one request each."""
+        transitions = list(snapshot.history or [])
+        after = snapshot.history_next
+        try:
+            while after is not None:
+                data = await post_query(
+                    cast(ProtocolLinearPoster, tracker),
+                    HISTORY_PAGE_QUERY,
+                    {"identifier": snapshot.ticket_id, "after": after},
+                    self._copies.now(),
+                )
+                found, after = history_page(
+                    (data.get("issue") or {}).get("history"), ticket_id, after
+                )
+                transitions += found
+        except Exception as exc:
+            if is_rate_limit(exc):
+                self._note_rate_limit(exc)
+            return snapshot.model_copy(
+                update={
+                    "history": None,
+                    "history_next": None,
+                    "history_unread_reason": type(exc).__name__,
+                    # An unread history answers no later read.
+                    "full": False,
+                }
+            )
+        return snapshot.model_copy(
+            update={
+                "history": sorted(transitions, key=lambda t: t.at),
+                "history_next": None,
+            }
+        )
+
+    async def _snapshot_from_readers(
+        self,
+        tracker: TicketTrackerProtocol,
+        request: ModelCreateTicketRequest,
+        ticket_id: str,
+        *,
+        full: bool,
+        stop: _BatchStop | None,
+        chain_reader: TicketChainReaderProtocol | None,
+        chain_setup_failure: str,
+    ) -> ModelTicketSnapshot:
+        """The same snapshot over injected readers, which answer one part each."""
+        read_at = self._copies.now()
+        limit_s = None if full else request.read_timeout_s
+        issue = await asyncio.wait_for(tracker.get_issue(ticket_id), timeout=limit_s)
+        identifier = ticket_id if not full else str(issue.identifier)
+        chain: tuple[str, str, str] | None = None
+        chain_failure = ""
+        if full:
+            chain = self._chain_of(identifier)
+        elif chain_reader is None:
+            chain_failure = chain_setup_failure
+        elif stop is not None and stop.hit:
+            chain_failure = _RATE_LIMITED
+        else:
+            try:
+                chain = await asyncio.wait_for(
+                    asyncio.to_thread(chain_reader.read_chain, ticket_id),
+                    timeout=limit_s,
+                )
+            except TimeoutError:
+                chain_failure = "timeout"
+            except Exception as exc:
+                if is_rate_limit(exc):
+                    self._note_rate_limit(exc)
+                    if stop is not None:
+                        stop.hit = True
+                    chain_failure = _RATE_LIMITED
+                else:
+                    chain_failure = type(exc).__name__
+        history, history_unread = self._history_of(identifier) if full else (None, "")
+        relations = self._relations_of(identifier) if full else None
+        return ModelTicketSnapshot(
+            ticket_id=identifier,
             ticket_url=str(issue.url or ""),
             title=str(issue.title),
-            team=request.team,
+            description=str(getattr(issue, "description", "") or ""),
             ticket_status=str(issue.state),
             assignee=str(getattr(issue, "assignee", "") or ""),
             chain_read=chain is not None,
+            chain_unread_reason=chain_failure,
             parent_id=chain[0] if chain else "",
             project_id=chain[1] if chain else "",
             project_name=chain[2] if chain else "",
-            relations_read=relations is not None,
             children=relations[0] if relations else None,
             attachment_urls=relations[1] if relations else None,
-            writer_id=self._writer_id(),
-            state_history_read=history is not None,
-            state_history=history,
-            state_history_unread_reason=history_unread_reason,
-            description_body=str(issue.description or ""),
-            description_sha256_before=_sha256(str(issue.description or "")),
-            description_sha256_after=_sha256(str(issue.description or "")),
+            history=history,
+            history_unread_reason=history_unread,
+            writer_id=self._writer_id() if full else "",
+            read_at=read_at,
+            full=full,
         )
 
     def _chain_of(self, ticket_id: str) -> tuple[str, str, str] | None:
@@ -1624,6 +1924,8 @@ class HandlerCreateTicket:
         try:
             return self._get_history_reader().read_state_history(ticket_id), ""
         except Exception as exc:
+            if is_rate_limit(exc):
+                self._note_rate_limit(exc)
             # The type name alone: exception text can carry adapter headers.
             return None, type(exc).__name__
 
@@ -1633,80 +1935,72 @@ class HandlerCreateTicket:
         Each ticket's parent and project are read beside its status (OMN-28009); a chain that could not be
         read leaves the ticket read with ``chain_read`` False and the exception's type name.
 
-        The first rate-limit answer ends the batch's Linear calls: a ticket not yet read is marked
-        unread with ``rate_limited``, a chain not yet read likewise. At most
+        The first rate-limit answer ends the batch's Linear calls: a ticket with no young enough copy
+        is marked unread with ``rate_limited``, a chain not yet read likewise. At most
         ``read_batch_concurrency`` tickets are read at once, so only those are already in flight then.
         """
         bound = read_batch_concurrency(_CONTRACT_PATH)
+        max_age_s = self._allowed_age(request)
         tracker = self._get_tracker()
         ids = list(dict.fromkeys(request.ticket_ids))
-        rate_limited = False
+        stop = _BatchStop()
         chain_reader: TicketChainReaderProtocol | None = None
         chain_setup_failure = ""
-        try:
-            chain_reader = self._get_chain_reader()
-        except Exception as exc:
-            chain_setup_failure = type(exc).__name__
-
-        async def _chain(
-            ticket_id: str,
-        ) -> tuple[tuple[str, str, str] | None, str]:
-            nonlocal rate_limited
-            if chain_reader is None:
-                return None, chain_setup_failure
-            if rate_limited:
-                return None, _RATE_LIMITED
+        if not self._reads_in_one_query(tracker):
             try:
-                found = await asyncio.wait_for(
-                    asyncio.to_thread(chain_reader.read_chain, ticket_id),
-                    timeout=request.read_timeout_s,
-                )
-            except TimeoutError:
-                return None, "timeout"
+                chain_reader = self._get_chain_reader()
             except Exception as exc:
-                if _is_rate_limit(exc):
-                    rate_limited = True
-                    return None, _RATE_LIMITED
-                return None, type(exc).__name__
-            return found, ""
+                chain_setup_failure = type(exc).__name__
+
+        def _unread(
+            ticket_id: str, reason: str, retry_at: datetime | None = None
+        ) -> ModelTicketBatchEntry:
+            return ModelTicketBatchEntry(
+                ticket_id=ticket_id,
+                read=False,
+                unread_reason=reason,
+                retry_at=retry_at,
+            )
 
         async def _one(ticket_id: str) -> ModelTicketBatchEntry:
-            nonlocal rate_limited
-            if rate_limited:
-                return ModelTicketBatchEntry(
-                    ticket_id=ticket_id, read=False, unread_reason=_RATE_LIMITED
-                )
+            if stop.hit and self._copies.get(ticket_id, max_age_s, full=False) is None:
+                return _unread(ticket_id, _RATE_LIMITED, self._copies.blocked_until())
             try:
-                issue = await asyncio.wait_for(
-                    tracker.get_issue(ticket_id), timeout=request.read_timeout_s
+                snapshot, age_s = await self._snapshot(
+                    tracker,
+                    request,
+                    ticket_id,
+                    max_age_s,
+                    full=False,
+                    stop=stop,
+                    chain_reader=chain_reader,
+                    chain_setup_failure=chain_setup_failure,
                 )
             except TimeoutError:
-                return ModelTicketBatchEntry(
-                    ticket_id=ticket_id, read=False, unread_reason="timeout"
-                )
+                return _unread(ticket_id, "timeout")
+            except TicketRateLimitedError as exc:
+                stop.hit = True
+                return _unread(ticket_id, _RATE_LIMITED, exc.retry_at)
             except Exception as exc:
-                if _is_rate_limit(exc):
-                    rate_limited = True
-                    return ModelTicketBatchEntry(
-                        ticket_id=ticket_id, read=False, unread_reason=_RATE_LIMITED
-                    )
                 # The type name alone: exception text can carry adapter headers.
-                return ModelTicketBatchEntry(
-                    ticket_id=ticket_id, read=False, unread_reason=type(exc).__name__
-                )
-            chain, chain_failure = await _chain(ticket_id)
+                return _unread(ticket_id, type(exc).__name__)
+            asked_age = request.max_age_s > 0
+            chain_limited = snapshot.chain_unread_reason == _RATE_LIMITED
             return ModelTicketBatchEntry(
                 ticket_id=ticket_id,
                 read=True,
-                ticket_status=str(issue.state),
-                assignee=str(getattr(issue, "assignee", "") or ""),
-                title=str(issue.title),
-                ticket_url=str(issue.url or ""),
-                chain_read=chain is not None,
-                chain_unread_reason=chain_failure,
-                parent_id=chain[0] if chain else "",
-                project_id=chain[1] if chain else "",
-                project_name=chain[2] if chain else "",
+                ticket_status=snapshot.ticket_status,
+                assignee=snapshot.assignee,
+                title=snapshot.title,
+                ticket_url=snapshot.ticket_url,
+                chain_read=snapshot.chain_read,
+                chain_unread_reason=snapshot.chain_unread_reason,
+                parent_id=snapshot.parent_id,
+                project_id=snapshot.project_id,
+                project_name=snapshot.project_name,
+                read_at=snapshot.read_at if asked_age else None,
+                age_s=age_s if asked_age else None,
+                retry_at=self._copies.blocked_until() if chain_limited else None,
             )
 
         async def _all() -> list[ModelTicketBatchEntry]:
@@ -1753,6 +2047,22 @@ class HandlerCreateTicket:
             operation=EnumTicketOperation.SEARCH,
             team=request.team,
             matches=matches,
+        )
+
+    def _list_comments(
+        self, request: ModelCreateTicketRequest
+    ) -> ModelCreateTicketResult:
+        """Every comment created after the request's since (OMN-28386)."""
+        assert request.since is not None  # the request model requires it
+        comments, complete = self._get_comment_lister().comments_since(
+            request.since.isoformat()
+        )
+        return ModelCreateTicketResult(
+            status="listed",
+            operation=EnumTicketOperation.LIST_COMMENTS,
+            team=request.team,
+            comments=comments,
+            comments_complete=complete,
         )
 
     def _post_comment(self, ticket_id: str, body: str) -> Any:

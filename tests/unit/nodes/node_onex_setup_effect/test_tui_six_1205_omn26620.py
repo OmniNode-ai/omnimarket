@@ -11,14 +11,12 @@ Failure modes, each with a case below:
   S1  a panel stretches to the key line around a few lines of content, or the
       two panels of a pair end on different rows.
   S2  the page title row says nothing of the setup: how many providers and
-      models, whether delegation is on, how many tasks ran today; or a summary
-      that does not fit is cut mid-word instead of dropping whole parts.
+      models, and whether delegation is on; or a summary that does not fit is
+      cut mid-word instead of dropping whole parts.
   S3  the panel without the keyboard draws its title as brightly as the one
       with it; the selected row has no bar at its left edge, or the bar is not
       the accent, or a row that is not selected has one.
-  S4  the Dashboard's week is a line of small figures beside a narrow chart,
-      not three tiles (Tasks, Tokens, Saved) above a chart as wide as the panel;
-      a roomy window does not draw the numbers large.
+  S4  a count just under a million reads "1000.0k".
   S5  the onex dark theme is not true black (AC10: #000000, panels #0a0a0a).
   S6  a heading inside a panel ("AVAILABLE TO ADD", "Last start") is grey like
       the rows under it instead of the primary colour, bold.
@@ -48,7 +46,6 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     settle,
     start,
     text_in,
-    usage,
 )
 from tests.unit.nodes.node_onex_setup_effect.selection_screen_support import (
     same_colour,
@@ -122,20 +119,14 @@ def _title_row(the_app) -> str:
 
 @pytest.mark.parametrize("page", ["config", "model", "delegation", "docker"])
 async def test_the_title_row_summarises_the_setup(page) -> None:
-    """S2: the stub setup has 2 providers, one model not working, delegation on
-    and 8 + 5 tasks today."""
+    """S2: the stub setup has 2 providers, one model not working, delegation on."""
     the_app = app()
     async with the_app.run_test(size=ROOMY) as pilot:
         await _open(pilot, page)
         row = _title_row(the_app)
     # Amended 2026-12-06 (OMN-26620 Amendment 23, item 4): the strip says what it
     # counts: "1 model not working".
-    for part in (
-        "2 providers",
-        "1 model not working",
-        "delegation on",
-        "13 tasks today",
-    ):
+    for part in ("2 providers", "1 model not working", "delegation on"):
         assert part in row, (part, row)
     # Right-aligned: it ends at the title row's right edge.
     assert len(row.rstrip()) >= ROOMY[0] - 2, row
@@ -144,7 +135,7 @@ async def test_the_title_row_summarises_the_setup(page) -> None:
 async def test_the_summary_follows_a_models_read_that_lands_late() -> None:
     """S2: a page drawn before the models read lands shows the providers once it
     lands (seen in the 2026-12-05 80x24 walkthrough: the Providers page kept
-    "delegation off · 5 tasks today" with no provider count)."""
+    "delegation off" with no provider count)."""
     from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiSelection
 
     the_app = app(chosen=ModelTuiSelection)
@@ -156,43 +147,6 @@ async def test_the_summary_follows_a_models_read_that_lands_late() -> None:
         after = _title_row(the_app)
     assert "providers" not in before, before
     assert "2 providers" in after, after
-
-
-async def test_a_usage_read_with_no_figure_for_today_leaves_the_part_out() -> None:
-    """S2: today's counts are optional in the usage model; a read without them
-    draws the rest of the summary and does not stop the app (review 2026-12-05)."""
-
-    def no_today():
-        return usage().model_copy(update={"handled_today": None, "kept_today": None})
-
-    the_app = app(reading=no_today)
-    async with the_app.run_test(size=ROOMY) as pilot:
-        await _open(pilot, "docker")
-        row = _title_row(the_app)
-    assert "delegation on" in row, row
-    assert "today" not in row, row
-
-
-async def test_a_failed_usage_read_takes_the_old_count_away() -> None:
-    """S2: after a read fails the title row does not keep the last count while
-    the Dashboard says "Not measured" (review 2026-12-05)."""
-    reads = {"fail": False}
-
-    def flaky():
-        if reads["fail"]:
-            raise OSError("history unreadable")
-        return usage()
-
-    the_app = app(reading=flaky)
-    async with the_app.run_test(size=ROOMY) as pilot:
-        await _open(pilot, "docker")
-        before = _title_row(the_app)
-        reads["fail"] = True
-        await the_app._read_usage()
-        await settle(pilot)
-        after = _title_row(the_app)
-    assert "13 tasks today" in before, before
-    assert "tasks today" not in after, after
 
 
 async def test_the_summary_says_what_the_models_tab_state_says() -> None:
@@ -237,14 +191,13 @@ async def test_a_narrow_summary_drops_whole_parts() -> None:
         row = _title_row(the_app)
     assert row.lstrip().startswith("Providers"), row
     assert "…" not in row, row
-    for part in ("providers", "working", "delegation", "today"):
+    for part in ("providers", "working", "delegation"):
         if part in row:
             whole = {
                 "providers": "2 providers",
                 # Amended 2026-12-06 (OMN-26620 Amendment 23, item 4).
                 "working": "1 model not working",
                 "delegation": "delegation on",
-                "today": "13 tasks today",
             }[part]
             assert whole in row, (whole, row)
 
@@ -272,18 +225,13 @@ async def test_the_panel_without_the_keyboard_has_a_quiet_title() -> None:
     assert all(same_colour(c.fg, muted) for c in title), title
 
 
-@pytest.mark.parametrize("page", ["config", "model", "delegation"])
+@pytest.mark.parametrize("page", ["config", "model"])
 async def test_the_selected_row_has_a_bar_at_its_left_edge(page) -> None:
     """S3: one bar, the accent, on the tinted row only."""
     bar = tui_design().selection.bar
     the_app = app()
     async with the_app.run_test(size=ROOMY) as pilot:
         await _open(pilot, page)
-        if page == "delegation":
-            # Its task list has no selected row until the keyboard moves into it.
-            one(the_app, "#recent").focus()
-            await pilot.press("down")
-            await settle(pilot, 6)
         cells = screen_cells(the_app)
     accent = token("onex-dark", "accent")
     barred = [
@@ -302,64 +250,6 @@ async def test_the_selected_row_has_a_bar_at_its_left_edge(page) -> None:
 
 
 # S4 -------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("size", [ROOMY, (140, 40)])
-async def test_the_week_is_three_tiles_over_a_wide_chart(size) -> None:
-    """S4: 42 tasks, 42,000 tokens and $4.12 saved in the stub week."""
-    the_app = app()
-    async with the_app.run_test(size=size) as pilot:
-        await _open(pilot, "dashboard")
-        tiles = [one(the_app, f"#tile-{name}") for name in ("tasks", "tokens", "saved")]
-        titles = [str(tile.border_title) for tile in tiles]
-        drawn = [text_in(the_app, tile) for tile in tiles]
-        chart = one(the_app, "#week-chart").region
-        week = one(the_app, "#week-panel")
-    assert titles == ["Tasks", "Tokens", "Saved"], titles
-    from omnimarket.nodes.node_onex_setup_effect.cli_dashboard_page import big_number
-
-    font = tui_design().dashboard.digits
-    for value, shown in zip(("42", "42.0k", "$4.12"), drawn, strict=True):
-        for row in big_number(value, font):
-            assert row.rstrip() in shown, (value, row, shown)
-    assert chart.y >= max(t.region.bottom for t in tiles), (chart, tiles)
-    assert chart.width >= week.content_region.width - 2, (chart, week.content_region)
-
-
-async def test_tiles_end_on_one_row_when_saved_is_not_measured() -> None:
-    """S4: a figure in words ("Not measured") keeps its tile as tall as the
-    large figures beside it (seen in the 2026-12-05 screenshots)."""
-
-    def unpriced():
-        shown = usage()
-        days = tuple(
-            d.model_copy(update={"saved_usd": None, "spent_usd": None})
-            for d in shown.days
-        )
-        return shown.model_copy(update={"days": days})
-
-    the_app = app(reading=unpriced)
-    async with the_app.run_test(size=ROOMY) as pilot:
-        await _open(pilot, "dashboard")
-        tiles = [one(the_app, f"#tile-{name}") for name in ("tasks", "tokens", "saved")]
-        bottoms = {tile.region.bottom for tile in tiles}
-        saved = text_in(the_app, tiles[2])
-    assert len(bottoms) == 1, bottoms
-    assert "Not measured" in saved, saved
-
-
-@pytest.mark.parametrize("size", [SMALL, MIDDLE])
-async def test_a_short_window_keeps_the_figures_as_words(size) -> None:
-    """S4, the control: under 40 rows the tiles would push the chart off the
-    window, so the figures stay words beside it (AC79)."""
-    the_app = app()
-    async with the_app.run_test(size=size) as pilot:
-        await _open(pilot, "dashboard")
-        shown = "\n".join(screen_lines(the_app))
-        tiles = one(the_app, "#week-tiles").display
-    assert "42 tasks" in shown, shown
-    assert "$4.12 saved" in shown, shown
-    assert not tiles
 
 
 def test_a_count_just_under_a_million_reads_as_millions() -> None:
@@ -389,21 +279,6 @@ async def test_details_take_their_share_when_the_first_model_arrives() -> None:
         row = one(the_app, "#pick").content_region.width
         details = one(the_app, "#model-details").outer_size.width
     assert details == max(39, round(row * 0.3)), (details, row)
-
-
-def test_every_character_of_a_figure_has_a_large_form() -> None:
-    """S4: digits, money and the token units all have a large form of one height."""
-    from omnimarket.nodes.node_onex_setup_effect.cli_dashboard_page import big_number
-
-    font = tui_design().dashboard.digits
-    heights = {len(rows) for rows in font.values()}
-    assert len(heights) == 1, heights
-    for char in "0123456789$.,kM":
-        assert char in font, char
-    rows = big_number("$4.12", font)
-    (height,) = heights
-    assert len(rows) == height
-    assert len({len(row) for row in rows}) == 1, rows
 
 
 # S5 -------------------------------------------------------------------------

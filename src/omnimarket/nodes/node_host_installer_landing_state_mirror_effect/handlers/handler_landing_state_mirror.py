@@ -26,8 +26,11 @@ import hashlib
 import shlex
 import subprocess
 from collections.abc import Callable, Sequence
+from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+import yaml
 
 from omnimarket.nodes.node_host_installer_landing_state_mirror_effect.models.model_landing_state_mirror import (
     ModelLandingStateMirrorRequest,
@@ -44,7 +47,13 @@ RUNNER_PROTOCOL: type[Any] = ProtocolLandingStateRunner
 APPEND_FILES = ("ticks.jsonl", "decisions.jsonl", "cost.jsonl")
 REPLACE_FILES = ("state.json",)
 REVISION_FILE = "installed-revision.json"
-ANCHOR_BYTES = 4096
+_BOUNDS = yaml.safe_load(
+    (
+        files("omnimarket.nodes.node_host_installer_landing_state_mirror_effect")
+        / "contract.yaml"
+    ).read_text(encoding="utf-8")
+)["pull_bounds"]
+ANCHOR_BYTES: int = _BOUNDS["anchor_bytes"]
 SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
 
 # The one ssh read. Arguments: the directory, then ``name size`` pairs of the local append files. It prints

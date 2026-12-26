@@ -2,16 +2,12 @@
 # SPDX-License-Identifier: MIT
 """One orchestrator leg: stored row plus one message to next row plus emissions.
 
-This is the whole decision half of node_pr_landing_orchestrator (OMN-19829),
-written against revision 1 of plan 5.1 (public knowledge-base,
-plans/2026-09-27-pr-landing-state-machine-revision.md). The transitions
-themselves are the reducer's (T6); this module owns everything the revision
-assigns to the orchestrator:
+Under plan 5.1 revision 1 (OMN-19829, public knowledge-base,
+plans/2026-09-27-pr-landing-state-machine-revision.md), the reducer owns
+transitions (T6). The orchestrator owns:
 
-* section 6: every autobind prompt and every reconciliation tick issues a
-  conditional ``read_pr_state``, and its answer becomes observations keyed by
-  the per-PR read sequence (:mod:`.snapshot`). A stale or duplicate answer is
-  dropped whole;
+* section 6: prompts and ticks request conditional PR reads. Only the
+  outstanding reply becomes observations keyed by the per-PR read sequence;
 * OBSERVED's evaluation, issued at once whenever a step leaves the row there;
 * the in-row outbox (F6, F8, F9) and one GitHub effect in flight per PR (R4),
   with every arm or enqueue carrying its expected head (the intent's head) and
@@ -30,11 +26,8 @@ assigns to the orchestrator:
   per-key ``seq``; agent-needed once per (head, reason); one merged or closed
   terminal per (PR, episode) (P4, F9, F10).
 
-The function is deterministic but for one read: time comes only from the
-message, ids are derived from the row and the message, the in-process nodes it
-calls are pure, and the gate facts port is read only for a green head, its
-answer recorded on the transition as the withheld reason. The handler wraps it
-in the ``state_io`` compare-and-set with retry.
+Time and ids come from the message and row. The green-head gate is the only
+external read. The handler wraps the leg in a retrying ``state_io`` CAS.
 """
 
 from __future__ import annotations
@@ -43,7 +36,7 @@ import logging
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid5
 
 from pydantic import BaseModel
@@ -64,11 +57,20 @@ from omnimarket.events.pr_landing_companion import (
     EnumPrLandingCompanionOp,
     EnumPrLandingCompanionOutcomeKind,
 )
+from omnimarket.events.pr_landing_github.enum_pr_landing_github_failure_reason import (
+    EnumPrLandingGithubFailureReason,
+)
 from omnimarket.events.pr_landing_github.enum_pr_landing_github_mode import (
     EnumPrLandingGithubMode,
 )
 from omnimarket.events.pr_landing_github.enum_pr_landing_github_operation import (
     EnumPrLandingGithubOperation,
+)
+from omnimarket.events.pr_landing_github.model_github_check_run_fact import (
+    run_id_from_details_url,
+)
+from omnimarket.events.pr_landing_github.model_github_pr_state_fact import (
+    ModelGithubPrStateFact,
 )
 from omnimarket.events.pr_landing_github.model_pr_landing_github_request import (
     ModelPrLandingGithubRequest,
@@ -82,11 +84,13 @@ from omnimarket.events.pr_state import EnumPrState
 from omnimarket.events.topics import (
     PR_LANDING_COMPANION_OUTCOME_TOPIC_V1,
     PR_LANDING_GITHUB_COMPLETED_TOPIC_V1,
+    PR_LANDING_GITHUB_FAILED_TOPIC_V1,
     PR_MERGED_TOPIC_V1,
 )
 from omnimarket.models.pr_landing_github.model_landing_frozen_triple import (
     ModelLandingFrozenTriple,
 )
+from omnimarket.models.pr_landing_github_failure_reason_rules import NO_REQUEST_REASONS
 from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
 from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_arm_method import (
     EnumPrLandingArmMethod,
@@ -161,9 +165,9 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.goal_admission 
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.outbox import (
     PR_LANDING_NAMESPACE,
-    add_intents,
     companion_command_id,
     effect_correlation_id,
+    is_product_arm,
     next_sendable,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.ports import (
@@ -175,6 +179,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.ports import (
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.snapshot import (
     snapshot_observations,
+    ticket_ids_in,
 )
 
 # Per-state completion bounds, from the contract's state_machine timeout_ms
@@ -216,6 +221,7 @@ _READ_OPERATIONS = frozenset(
         EnumPrLandingGithubOperation.READ_PR_STATE,
     }
 )
+_PRE_SEND_REFUSALS = NO_REQUEST_REASONS | {EnumPrLandingGithubFailureReason.QUOTA_FLOOR}
 # GitHub mergeable_state values under which a green head is not yet ready.
 _MERGE_STATES_NOT_SETTLED = frozenset({"unknown", "blocked", "unstable"})
 # GitHub's mergeable_state for a PR that conflicts with its base (OMN-20750).
@@ -246,6 +252,12 @@ class PrLandingGateFactsConfig:
     hold_state_relation: str
     ledger_rows_relation: str
     lab_proof_receipts_relation: str
+
+    def requires_lab_proof(self, repository: str) -> bool:
+        """GitHub identifies a repository independently of owner and name casing."""
+        return any(
+            repo.casefold() == repository.casefold() for repo in self.lab_proof_repos
+        )
 
     def __post_init__(self) -> None:
         for name in (
@@ -358,6 +370,24 @@ _LANDING_WRITE_KINDS = frozenset(
 )
 
 
+def _retire_work(
+    row: ModelPrLandingWorkflowRow, landing: ModelPrLandingState
+) -> ModelPrLandingWorkflowRow:
+    """Only a PR refresh can cross CLOSED to confirm a reopen. MERGED is final."""
+    closed = landing.state is EnumPrLandingState.CLOSED
+    flight = row.effect_in_flight
+    read_pr = EnumPrLandingIntentKind.GITHUB_READ_PR_STATE
+    if flight and flight.intent.kind is not read_pr:
+        flight = None
+    return row.model_copy(
+        update={
+            "landing": landing.model_copy(update={"outbox": ()}),
+            "pending_read": closed and row.pending_read,
+            "effect_in_flight": flight if closed else None,
+        }
+    )
+
+
 class _Leg:
     """Mutable working state of one leg. Never escapes :func:`run_leg`."""
 
@@ -383,14 +413,10 @@ class _Leg:
         *,
         withheld_reason: str | None = None,
     ) -> bool:
-        """Reduce one observation; returns True when a transition was taken.
+        """Return whether the reducer took a transition.
 
-        The reducer owns the row it returns: ``seq``, the state-entry
-        generation, ``armed`` and the in-row outbox with F6 applied. The
-        orchestrator publishes the transition and then drains the entries that
-        are not GitHub effects (agent-needed events and companion commands)
-        in the same write, so only GitHub effects wait for the one-in-flight
-        rule (R4).
+        Drain local intents in the transition write. Only GitHub effects
+        wait for the single outstanding request (R4).
         """
         before = self.row.landing
         output = await call_reducer(
@@ -504,15 +530,12 @@ class _Leg:
         landing = self.row.landing
         if landing is None or verdict is not EnumHeadCheckVerdict.GREEN:
             return None
-        if landing.draft or landing.held:
-            return None
-        decision = await self.ports.arm_gate.handle(
-            ModelArmGateRequest(
-                candidate=self._arm_candidate(landing),
-                policy=self.config.arm_policy,
-            )
-        )
-        if decision.decision is not EnumArmDecision.ARM:
+        if not await _arm_allowed(
+            landing,
+            self.row.merge_state_status or landing.merge_state,
+            self.config,
+            self.ports.arm_gate,
+        ):
             return None
         return self.config.arm_method(landing.repository)
 
@@ -524,6 +547,11 @@ class _Leg:
         """
         landing = self.row.landing
         gate = self.config.gate_facts
+        if not self.row.tickets_match_admission:
+            return ModelPrLandingGateDecision(
+                withheld=EnumPrLandingWithheldReason.MUTATION_NOT_AUTHORIZED,
+                detail="PR tickets do not match the admitted tickets",
+            )
         if gate is None or landing is None or landing.draft or landing.held:
             return ModelPrLandingGateDecision()
         port = self.ports.gate_facts
@@ -532,10 +560,14 @@ class _Leg:
                 withheld=EnumPrLandingWithheldReason.LEDGER_HOLDS_UNKNOWN,
                 detail="no gate facts reader is wired",
             )
+        read = (landing.repository, landing.pr_number, head_sha, self.now)
         try:
-            facts = await port.read(
-                landing.repository, landing.pr_number, head_sha, self.now
-            )
+            facts = await port.read(*read)
+            if not facts.matches_read(*read):
+                return ModelPrLandingGateDecision(
+                    withheld=EnumPrLandingWithheldReason.LEDGER_HOLDS_UNKNOWN,
+                    detail="gate facts do not match this read",
+                )
         except Exception as exc:  # fail closed on any reader failure
             return ModelPrLandingGateDecision(
                 withheld=EnumPrLandingWithheldReason.LEDGER_HOLDS_UNKNOWN,
@@ -544,27 +576,8 @@ class _Leg:
         return decide_gate(
             facts,
             now=self.now,
-            lab_proof_required=landing.repository in gate.lab_proof_repos,
+            lab_proof_required=gate.requires_lab_proof(landing.repository),
             ledger_freshness_bound=gate.ledger_freshness_bound,
-        )
-
-    def _arm_candidate(self, state: ModelPrLandingState) -> ModelArmCandidate:
-        companion_ok = (
-            state.companion.status is EnumPrLandingCompanionStatus.MERGED
-            or (
-                state.companion.status is EnumPrLandingCompanionStatus.NONE
-                and not self.config.companion_required(state.repository)
-            )
-        )
-        merge_state = self.row.merge_state_status or state.merge_state
-        return ModelArmCandidate(
-            repo=state.repository,
-            pr_number=state.pr_number,
-            is_draft=state.draft,
-            merge_state_status=merge_state.upper() if merge_state else None,
-            # Only called for a GREEN verdict of the head-check classifier.
-            head_check_verdict=EnumHeadCheckVerdict.GREEN,
-            occ_companion_verified=companion_ok,
         )
 
     # ------------------------------------------------------------------ events
@@ -606,38 +619,21 @@ class _Leg:
     ) -> None:
         if after.state not in _TERMINAL:
             return
-        entered = (
-            before is None
-            or before.state is not after.state
-            or (before.episode != after.episode)
-        )
-        if not entered or after.episode in self.row.terminal_episodes:
+        self.row = _retire_work(self.row, after)
+        if before and before.state is after.state and before.episode == after.episode:
+            return
+        if after.episode in self.row.terminal_episodes:
             return
         self.row = self.row.model_copy(
             update={"terminal_episodes": (*self.row.terminal_episodes, after.episode)}
         )
+        fields = after.model_dump(
+            include={"repository", "pr_number", "head_sha", "seq", "episode"}
+        )
         if after.state is EnumPrLandingState.MERGED:
-            self.emitted.append(
-                ModelPrLandingMerged(
-                    repository=after.repository,
-                    pr_number=after.pr_number,
-                    head_sha=after.head_sha,
-                    seq=after.seq,
-                    episode=after.episode,
-                    merged_at=at,
-                )
-            )
+            self.emitted.append(ModelPrLandingMerged(**fields, merged_at=at))
         else:
-            self.emitted.append(
-                ModelPrLandingClosed(
-                    repository=after.repository,
-                    pr_number=after.pr_number,
-                    head_sha=after.head_sha,
-                    seq=after.seq,
-                    episode=after.episode,
-                    closed_at=at,
-                )
-            )
+            self.emitted.append(ModelPrLandingClosed(**fields, closed_at=at))
 
     def companion_command(self, intent: ModelPrLandingIntent, at: datetime) -> None:
         """A companion intent goes to the producer as the autobind command with an op."""
@@ -681,7 +677,9 @@ class _Leg:
             return
         if (self.row.merge_state_status or "").lower() != _MERGE_STATE_CONFLICTED:
             return
-        if not (self.row.github_armed or landing.armed is not None):
+        # The reducer reserves an arm before dispatch. Only the PR
+        # observation can confirm that GitHub has armed this dirty head.
+        if not self.row.github_armed:
             return
         if landing.draft or landing.held:
             return
@@ -718,16 +716,73 @@ class _Leg:
     def want_read(self) -> None:
         self.row = self.row.model_copy(update={"pending_read": True})
 
-    def dispatch(self) -> None:
-        """Send at most one GitHub effect, and only when none is in flight (R4)."""
+    def _align_check_head(
+        self, landing: ModelPrLandingState, *, restore_poll: bool
+    ) -> None:
+        """Keep one current poll, even when a legacy row retained earlier heads."""
+        head = landing.head_sha
         row = self.row
-        if row.effect_in_flight is not None:
+        kind = EnumPrLandingIntentKind.GITHUB_READ_HEAD_CHECKS
+        queued: list[ModelPrLandingIntent] = []
+        has_poll = False
+        for intent in landing.outbox:
+            if intent.kind is kind and intent.target_pr is None:
+                if has_poll or not head or intent.head_sha != head:
+                    continue
+                has_poll = True
+            queued.append(intent)
+        if (
+            restore_poll
+            and head
+            and not queued
+            and landing.state is EnumPrLandingState.CHECKS_PENDING
+        ):
+            queued.append(
+                ModelPrLandingIntent(
+                    kind=kind,
+                    repository=landing.repository,
+                    pr_number=landing.pr_number,
+                    head_sha=head,
+                )
+            )
+        if tuple(queued) != landing.outbox:
+            row = row.model_copy(
+                update={"landing": landing.model_copy(update={"outbox": tuple(queued)})}
+            )
+        if row.head_checks_head_sha != head:
+            # Unbound legacy data cannot authorize a conditional read or a re-run.
+            # Preserve its deadline: a read may have completed on this head.
+            row = row.model_copy(
+                update={
+                    "head_checks_read_at": row.head_checks_read_at
+                    if row.head_checks_head_sha is None
+                    else None,
+                    "head_checks_head_sha": None,
+                    "head_checks_etag": None,
+                    "check_runs": (),
+                }
+            )
+        self.row = row
+
+    def dispatch(
+        self, *, restore_poll: bool = False, read_detail: str | None = None
+    ) -> None:
+        """Send at most one GitHub effect, and only when none is in flight (R4)."""
+        # Preserve the latest prompt time both when queuing and when sending.
+        # Reconciliation has already checked expiry at the tick's own time.
+        if self.row.pending_read:
+            self.now = max(self.now, self.row.updated_at)
+        if self.row.effect_in_flight is not None:
             return
+        if self.row.landing is not None:
+            self._align_check_head(self.row.landing, restore_poll=restore_poll)
+        row = self.row
         landing = row.landing
         if row.pending_read:
             read_id = row.reads_issued + 1
             intent = ModelPrLandingIntent(
                 kind=EnumPrLandingIntentKind.GITHUB_READ_PR_STATE,
+                detail=read_detail,
                 repository=row.repository,
                 pr_number=row.pr_number,
                 head_sha=landing.head_sha if landing is not None else None,
@@ -805,18 +860,24 @@ class _Leg:
             return ()
         return frozen.moved_members(row.base_ref, row.base_sha, landing.head_sha)
 
-    def _send(self, intent: ModelPrLandingIntent, *, read_id: int | None) -> None:
+    def refuse_moved(self, intent: ModelPrLandingIntent) -> bool:
+        """Name a moved frozen member on the row and in the log."""
         moved = self._moved_members(intent)
-        if moved:
+        if not moved:
+            return False
+        refusal = f"frozen triple moved: {', '.join(moved)}"
+        _log.warning(
+            "pr-landing %s %s refused: %s",
+            self.row.landing_key,
+            intent.kind.value,
+            refusal,
+        )
+        self.row = self.row.model_copy(update={"write_refusal": refusal})
+        return True
+
+    def _send(self, intent: ModelPrLandingIntent, *, read_id: int | None) -> None:
+        if self.refuse_moved(intent):
             # Never sent; like a failed arm, the row is left to its bound.
-            refusal = f"frozen triple moved: {', '.join(moved)}"
-            _log.warning(
-                "pr-landing %s %s refused: %s",
-                self.row.landing_key,
-                intent.kind.value,
-                refusal,
-            )
-            self.row = self.row.model_copy(update={"write_refusal": refusal})
             return
         row = self.row
         number = row.dispatches + 1
@@ -861,7 +922,10 @@ class _Leg:
             or (landing.head_sha if landing is not None else None),
         }
         if operation is EnumPrLandingGithubOperation.READ_PR_STATE:
-            fields["etag"] = row.pr_state_etag
+            # A legacy ETag alone cannot recover the tickets its response named.
+            fields["etag"] = (
+                row.pr_state_etag if row.observed_ticket_ids is not None else None
+            )
         elif operation is EnumPrLandingGithubOperation.READ_HEAD_CHECKS:
             fields["etag"] = row.head_checks_etag
             # The base's required contexts decide which checks block (OMN-20866).
@@ -950,6 +1014,14 @@ async def run_leg(
     ports: PrLandingOrchestratorPorts,
 ) -> PrLandingStepResult:
     """Apply one consumed message to the stored row."""
+    if row and row.landing and row.landing.state in _TERMINAL:
+        # Older persisted rows can still hold work from the previous episode.
+        clean = _retire_work(row, row.landing)
+        if row.landing.state is EnumPrLandingState.MERGED:
+            return PrLandingStepResult(
+                row=clean if clean != row else None, dropped_reason="terminal row"
+            )
+        row = clean
     if isinstance(message, ModelPrLandingAutobindPrompt):
         return await _on_prompt(row, message, config=config, ports=ports)
     if isinstance(message, ModelPrLandingObservedPrompt):
@@ -974,16 +1046,14 @@ async def run_leg(
 def _finish(
     leg: _Leg, original: ModelPrLandingWorkflowRow | None
 ) -> PrLandingStepResult:
+    # Coalesced prompts share a read, but its time governs the next poll.
+    newer_prompt = leg.row.pending_read and leg.now > leg.row.updated_at
+    if leg.row == original and not leg.emitted and not newer_prompt:
+        return PrLandingStepResult(row=None, dropped_reason="nothing changed")
     # Never moved back: an effect's answer is timed at its send, and how old a
     # goal judgment is counts from the newest time the row has seen (OMN-20866).
     at = leg.now if original is None else max(leg.now, original.updated_at)
     row = leg.row.model_copy(update={"updated_at": at})
-    if (
-        original is not None
-        and row.model_copy(update={"updated_at": original.updated_at}) == original
-        and not leg.emitted
-    ):
-        return PrLandingStepResult(row=None, dropped_reason="nothing changed")
     return PrLandingStepResult(row=row, emitted=tuple(leg.emitted))
 
 
@@ -1023,25 +1093,20 @@ async def _on_observed(
             row=None, dropped_reason="first sight of a PR that is not open"
         )
     landing = row.landing if row is not None else None
-    if landing is not None and (
-        landing.state is EnumPrLandingState.MERGED
-        or (
-            landing.state is EnumPrLandingState.CLOSED
-            and message.state is not EnumPrState.OPEN
-        )
+    if (
+        landing
+        and landing.state is EnumPrLandingState.CLOSED
+        and message.state is not EnumPrState.OPEN
     ):
-        # A closed row reads again only when the watcher sees it open (G5).
         return PrLandingStepResult(row=None, dropped_reason="terminal row")
-    now = message.observed_at
-    if row is not None and now < row.updated_at:
-        # An older observation redelivered: the row has seen later input.
-        now = row.updated_at
-    start = (
-        row if row is not None else _new_row(message.repository, message.pr_number, now)
-    )
-    leg = _Leg(start, now=now, config=config, ports=ports)
+    if row and message.repeats_read(row.effect_in_flight):
+        return PrLandingStepResult(
+            row=None, dropped_reason="watcher read already active"
+        )
+    start = row or _new_row(message.repository, message.pr_number, message.observed_at)
+    leg = _Leg(start, now=message.observed_at, config=config, ports=ports)
     leg.want_read()
-    leg.dispatch()
+    leg.dispatch(read_detail=message.read_detail)
     return _finish(leg, row)
 
 
@@ -1082,36 +1147,6 @@ async def _on_reconcile(
     leg = _Leg(row, now=message.requested_at, config=config, ports=ports)
     await leg.expire_bound()
     landing = leg.row.landing
-    if landing is not None and landing.state is EnumPrLandingState.CHECKS_PENDING:
-        queued = any(
-            i.kind is EnumPrLandingIntentKind.GITHUB_READ_HEAD_CHECKS
-            for i in landing.outbox
-        )
-        in_flight = leg.row.effect_in_flight
-        reading = in_flight is not None and (
-            in_flight.intent.kind is EnumPrLandingIntentKind.GITHUB_READ_HEAD_CHECKS
-        )
-        if not queued and not reading and landing.head_sha is not None:
-            # "verdict pending: read again after the poll interval" (row 33).
-            leg.row = leg.row.model_copy(
-                update={
-                    "landing": landing.model_copy(
-                        update={
-                            "outbox": add_intents(
-                                landing.outbox,
-                                (
-                                    ModelPrLandingIntent(
-                                        kind=EnumPrLandingIntentKind.GITHUB_READ_HEAD_CHECKS,
-                                        repository=landing.repository,
-                                        pr_number=landing.pr_number,
-                                        head_sha=landing.head_sha,
-                                    ),
-                                ),
-                            )
-                        }
-                    )
-                }
-            )
     if (
         config.verify_open_companions_on_tick
         and landing is not None
@@ -1130,7 +1165,7 @@ async def _on_reconcile(
             message.requested_at,
         )
     leg.want_read()
-    leg.dispatch()
+    leg.dispatch(restore_poll=True)
     return _finish(leg, row)
 
 
@@ -1141,10 +1176,10 @@ async def _on_merged(
     config: PrLandingOrchestratorConfig,
     ports: PrLandingOrchestratorPorts,
 ) -> PrLandingStepResult:
-    if row.landing is None:
-        return PrLandingStepResult(
-            row=None, dropped_reason="merged before first snapshot"
-        )
+    # An authoritative merge can retire the first PR read before its reply.
+    flight = row.effect_in_flight
+    if row.landing is None and (flight is None or flight.read_id is None):
+        return PrLandingStepResult(row=None, dropped_reason="no active landing")
     merged_at = datetime.fromisoformat(message.merged_at)
     leg = _Leg(row, now=merged_at, config=config, ports=ports)
     await leg.apply_and_evaluate(
@@ -1231,34 +1266,112 @@ def _answered_command_id(row: ModelPrLandingWorkflowRow, correlation_id: UUID) -
     return str(correlation_id)
 
 
-def _answers_in_flight(
-    row: ModelPrLandingWorkflowRow, correlation_id: UUID
+def match_in_flight(
+    row: ModelPrLandingWorkflowRow,
+    message: ModelPrLandingGithubRequest
+    | ModelPrLandingGithubCompletedIngress
+    | ModelPrLandingGithubFailedIngress,
 ) -> ModelPrLandingInFlight | None:
+    """Match a command or its reply against the outstanding dispatch."""
     in_flight = row.effect_in_flight
-    if in_flight is None or in_flight.correlation_id != correlation_id:
+    if in_flight is None or in_flight.correlation_id != message.correlation_id:
+        return None
+    intent = in_flight.intent
+    head = intent.head_sha or (row.landing.head_sha if row.landing else None)
+    if (
+        message.repository != row.repository
+        or message.pr_number != row.pr_number
+        or message.operation is not _OPERATION_BY_KIND.get(intent.kind)
+        or message.head_sha != head
+    ):
+        return None
+    if (
+        not isinstance(message, ModelPrLandingGithubRequest)
+        and message.pr_state is not None
+        and message.pr_state.pr_number != row.pr_number
+    ):
         return None
     return in_flight
+
+
+async def _arm_allowed(
+    state: ModelPrLandingState,
+    merge_state: str | None,
+    config: PrLandingOrchestratorConfig,
+    arm_gate: ProtocolPrLandingArmGate,
+) -> bool:
+    """Use the same gate on a green verdict and on a serialized READY dispatch."""
+    if state.draft or state.held:
+        return False
+    companion_ok = state.companion.status is EnumPrLandingCompanionStatus.MERGED or (
+        state.companion.status is EnumPrLandingCompanionStatus.NONE
+        and not config.companion_required(state.repository)
+    )
+    candidate = ModelArmCandidate(
+        repo=state.repository,
+        pr_number=state.pr_number,
+        is_draft=state.draft,
+        merge_state_status=merge_state.upper() if merge_state else None,
+        # Only called for a GREEN verdict of the head-check classifier.
+        head_check_verdict=EnumHeadCheckVerdict.GREEN,
+        occ_companion_verified=companion_ok,
+    )
+    decision = await arm_gate.handle(
+        ModelArmGateRequest(candidate=candidate, policy=config.arm_policy)
+    )
+    return decision.decision is EnumArmDecision.ARM
+
+
+async def owns_mutation(
+    row: ModelPrLandingWorkflowRow,
+    command: ModelPrLandingGithubRequest,
+    policy_read: ModelGithubPrStateFact,
+    *,
+    config: PrLandingOrchestratorConfig,
+    arm_gate: ProtocolPrLandingArmGate,
+) -> bool:
+    """A previously sent product arm still belongs to this READY workflow."""
+    landing = row.landing
+    outstanding = match_in_flight(row, command)
+    return (
+        landing is not None
+        and landing.state is EnumPrLandingState.READY
+        and landing.head_sha == command.head_sha
+        and row.pr_node_id == command.pr_node_id
+        and row.tickets_match_admission
+        and ticket_ids_in(policy_read.title) == landing.ticket_ids
+        and row.base_ref == policy_read.base_ref
+        and policy_read.base_sha is not None
+        and row.base_sha == policy_read.base_sha
+        and row.merge_state_status == policy_read.mergeable_state
+        # _request leaves the merge method to the typed contract's default.
+        and command.merge_method
+        == ModelPrLandingGithubRequest.model_fields["merge_method"].default
+        and outstanding is not None
+        and not outstanding.recovery_uncertain
+        and is_product_arm(outstanding.intent)
+        # A matching snapshot alone cannot authorize an older READY command.
+        and await _arm_allowed(landing, policy_read.mergeable_state, config, arm_gate)
+    )
 
 
 def _check_run_refs(
     message: ModelPrLandingGithubCompletedIngress,
 ) -> tuple[ModelPrLandingCheckRunRef, ...]:
-    """Each check name's newest run id, parsed from its Actions details URL."""
-    newest: dict[str, tuple[int, int]] = {}
-    for fact in message.check_runs:
-        url = fact.details_url or ""
-        marker = "/actions/runs/"
-        if marker not in url:
-            continue
-        tail = url.split(marker, 1)[1].split("/", 1)[0]
-        if not tail.isdigit():
-            continue
-        seen = newest.get(fact.name)
-        if seen is None or fact.check_run_id > seen[0]:
-            newest[fact.name] = (fact.check_run_id, int(tail))
+    """Use the classifier's start-time and job-id order before resolving a rerun."""
+    # A newer copy without an Actions link must not redirect to an older job.
+    no_start = datetime.min.replace(tzinfo=UTC)
+    newest = {
+        fact.name: fact
+        for fact in sorted(
+            message.check_runs,
+            key=lambda item: (item.started_at or no_start, item.check_run_id),
+        )
+    }
     return tuple(
         ModelPrLandingCheckRunRef(check=name, run_id=run_id)
-        for name, (_check_run_id, run_id) in sorted(newest.items())
+        for name, fact in sorted(newest.items())
+        if (run_id := run_id_from_details_url(fact.details_url))
     )
 
 
@@ -1269,7 +1382,7 @@ async def _on_github_completed(
     config: PrLandingOrchestratorConfig,
     ports: PrLandingOrchestratorPorts,
 ) -> PrLandingStepResult:
-    in_flight = _answers_in_flight(row, message.correlation_id)
+    in_flight = match_in_flight(row, message)
     if in_flight is None:
         return PrLandingStepResult(
             row=None, dropped_reason="not the effect in flight (duplicate or stale)"
@@ -1283,10 +1396,17 @@ async def _on_github_completed(
         ports=ports,
     )
     operation = message.operation
+    restore_poll = False
     if operation is EnumPrLandingGithubOperation.READ_PR_STATE:
         await _apply_snapshot(leg, message, in_flight)
+        # A watcher read also recovers pending rows saved without a poll.
+        restore_poll = leg.row.reads_answered > row.reads_answered
     elif operation is EnumPrLandingGithubOperation.READ_HEAD_CHECKS:
-        await _apply_head_checks(leg, message)
+        # A legacy dispatch can match the slot while naming a retired head.
+        current = row.landing is not None and row.landing.head_sha == message.head_sha
+        if current:
+            await _apply_head_checks(leg, message)
+        restore_poll = not current or message.not_modified
     elif (
         operation
         in (
@@ -1307,7 +1427,7 @@ async def _on_github_completed(
                 source_event_id=str(message.correlation_id),
             )
         )
-    leg.dispatch()
+    leg.dispatch(restore_poll=restore_poll)
     return _finish(leg, row)
 
 
@@ -1324,9 +1444,22 @@ async def _apply_snapshot(
     )
     fact = message.pr_state
     if fact is None:  # 304: unchanged since the last read, nothing newer to apply
+        if not leg.row.tickets_match_admission:
+            await _recheck_waiting_arm(leg, message.correlation_id, base_changed=False)
         return
+    authorized_base = (leg.row.base_ref, leg.row.base_sha)
+    tickets = ticket_ids_in(fact.title)
+    # A check-runs ETag covers neither target, PR mergeability nor ticket edits.
+    base_changed = authorized_base != (fact.base_ref, fact.base_sha)
+    refresh_checks = (
+        base_changed
+        or leg.row.merge_state_status != fact.mergeable_state
+        or leg.row.observed_ticket_ids != tickets
+    )
     leg.row = leg.row.model_copy(
         update={
+            "observed_ticket_ids": tickets,
+            "head_checks_etag": None if refresh_checks else leg.row.head_checks_etag,
             "pr_node_id": fact.pr_node_id,
             "base_ref": fact.base_ref,
             "merge_state_status": fact.mergeable_state,
@@ -1344,7 +1477,7 @@ async def _apply_snapshot(
     )
     for observation in observations:
         await leg.apply_and_evaluate(observation)
-    # READY and ARMED are entered only on a green head, and a push leaves both.
+    await _recheck_waiting_arm(leg, message.correlation_id, base_changed=base_changed)
     landing = leg.row.landing
     leg.conflict_request(
         green=landing is not None
@@ -1352,23 +1485,60 @@ async def _apply_snapshot(
     )
 
 
+async def _recheck_waiting_arm(
+    leg: _Leg, correlation: UUID, *, base_changed: bool
+) -> None:
+    # A read can overtake a queued decision. Never rebind its green verdict
+    # to a new target by overwriting the workflow row before dispatch.
+    landing = leg.row.landing
+    if (
+        landing is not None
+        and landing.state is EnumPrLandingState.READY
+        and any(is_product_arm(entry) for entry in landing.outbox)
+        and (
+            not leg.row.tickets_match_admission
+            or leg.row.base_sha is None
+            or base_changed
+            # READY holds a green check verdict, but the newer snapshot can
+            # invalidate the arm gate's other inputs without either SHA moving.
+            or await leg.arm_method_for(EnumHeadCheckVerdict.GREEN) != landing.armed
+        )
+    ):
+        for entry in landing.outbox:
+            leg.refuse_moved(entry)
+        await _withhold_arm(
+            leg,
+            PR_LANDING_GITHUB_COMPLETED_TOPIC_V1,
+            correlation,
+            EnumPrLandingWithheldReason.MUTATION_NOT_AUTHORIZED.value,
+        )
+
+
 async def _apply_head_checks(
     leg: _Leg, message: ModelPrLandingGithubCompletedIngress
 ) -> None:
     leg.row = leg.row.model_copy(
-        update={"head_checks_etag": message.etag, "head_checks_read_at": leg.now}
+        update={
+            "head_checks_head_sha": leg.row.head_checks_head_sha
+            if message.not_modified
+            else message.head_sha,
+            "head_checks_etag": message.etag,
+            "head_checks_read_at": leg.now,
+        }
     )
     if message.not_modified or message.head_sha is None:
-        return  # unchanged: still pending; the tick reads again after the interval
+        return  # No new verdict to classify.
     leg.row = leg.row.model_copy(update={"check_runs": _check_run_refs(message)})
     verdict = await leg.ports.classifier.classify(message, leg.row)
-    if (
-        verdict.verdict is EnumHeadCheckVerdict.GREEN
-        and (leg.row.merge_state_status or "").lower() in _MERGE_STATES_NOT_SETTLED
+    if verdict.verdict is EnumHeadCheckVerdict.GREEN and (
+        (leg.row.merge_state_status or "").lower() in _MERGE_STATES_NOT_SETTLED
+        or (
+            leg.row.base_ref is not None
+            and leg.row.base_ref not in leg.config.served_base_refs
+        )
     ):
-        # Every blocking check passed, but GitHub has not computed the PR's
-        # mergeability yet, or still reports it blocked (a required context not
-        # posted yet): the head is still pending, read again after the interval.
+        # A retarget can leave the PR pending on an unserved base without a
+        # push. Wait for a served, settled snapshot before reading arm evidence.
         verdict = verdict.model_copy(update={"verdict": EnumHeadCheckVerdict.PENDING})
     withheld_reason: str | None = None
     if verdict.verdict is EnumHeadCheckVerdict.GREEN:
@@ -1421,6 +1591,30 @@ async def _apply_head_checks(
     leg.conflict_request(green=verdict.verdict is EnumHeadCheckVerdict.GREEN)
 
 
+async def _withhold_arm(leg: _Leg, topic: str, correlation: UUID, reason: str) -> None:
+    row = leg.row
+    if row.landing is None:
+        return
+    moved = await leg.apply(
+        ModelPrLandingObservation(
+            repository=row.repository,
+            pr_number=row.pr_number,
+            landing_key=row.landing_key,
+            head_sha=row.landing.head_sha,
+            kind=EnumPrLandingObservationKind.GATE_WITHHELD,
+            observed_at=leg.now,
+            source_topic=topic,
+            source_event_id=str(correlation),
+        ),
+        withheld_reason=reason,
+    )
+    if moved:
+        # A release or new proof need not change GitHub's ETags.
+        leg.row = leg.row.model_copy(
+            update={"pr_state_etag": None, "head_checks_etag": None}
+        )
+
+
 async def _on_github_failed(
     row: ModelPrLandingWorkflowRow,
     message: ModelPrLandingGithubFailedIngress,
@@ -1428,19 +1622,47 @@ async def _on_github_failed(
     config: PrLandingOrchestratorConfig,
     ports: PrLandingOrchestratorPorts,
 ) -> PrLandingStepResult:
-    in_flight = _answers_in_flight(row, message.correlation_id)
+    in_flight = match_in_flight(row, message)
     if in_flight is None:
         return PrLandingStepResult(
             row=None, dropped_reason="not the effect in flight (duplicate or stale)"
         )
-    # A failed effect frees the PR. Nothing is retried here: a failed read is
-    # re-read by the next tick, and a failed arm leaves the row to its bound.
+    product_arm = is_product_arm(in_flight.intent)
+    reason: str | None = None
+    if message.reason is EnumPrLandingGithubFailureReason.GATE_WITHHELD:
+        reason = message.detail
+    elif product_arm and message.reason is EnumPrLandingGithubFailureReason.BASE_MOVED:
+        # The effect compared the frozen base before any write (OMN-28008).
+        reason = EnumPrLandingWithheldReason.MUTATION_NOT_AUTHORIZED.value
+    elif product_arm and message.reason in _PRE_SEND_REFUSALS:
+        if message.pr_state is not None:
+            return PrLandingStepResult(
+                row=None, dropped_reason="unexpected policy read"
+            )
+        reason = EnumPrLandingWithheldReason.MUTATION_NOT_AUTHORIZED.value
+    # A pre-send refusal cannot settle an earlier uncertain write.
+    if reason is not None and (
+        not product_arm
+        or in_flight.recovery_uncertain
+        or row.landing is None
+        or row.landing.head_sha != message.head_sha
+        or reason not in EnumPrLandingWithheldReason
+    ):
+        return PrLandingStepResult(row=None, dropped_reason="not the current arm")
     leg = _Leg(
         row.model_copy(update={"effect_in_flight": None}),
         now=in_flight.sent_at,
         config=config,
         ports=ports,
     )
+    if reason is not None:
+        await _withhold_arm(
+            leg, PR_LANDING_GITHUB_FAILED_TOPIC_V1, message.correlation_id, reason
+        )
+        # Honor a queued watcher refresh, otherwise wait for the normal poll.
+        if leg.row.pending_read:
+            leg.dispatch()
+        return _finish(leg, row)
     leg.dispatch()
     return _finish(leg, row)
 
@@ -1453,5 +1675,7 @@ __all__: list[str] = [
     "PrLandingOrchestratorConfig",
     "PrLandingOrchestratorPorts",
     "PrLandingStepResult",
+    "match_in_flight",
+    "owns_mutation",
     "run_leg",
 ]

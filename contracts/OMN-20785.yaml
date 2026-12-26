@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-20785"
+title: "omnimarket's hostile reviewer runs gated with its standing rules"
+summary: >-
+  The repository ships a standing rules file, a pre-commit hook and a CI step that run omniintelligence's validate-rules on
+  it, and the hostile reviewer workflow runs gated with it. The workflow's own trigger is manual dispatch only, so the
+  absent-file run and the replay are not delivered here.
+delivers: ["AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-standing-rules-schema-gate"
+    statement: >-
+      The pre-commit hook and the CI step refuse a standing rules file that fails the schema.
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: the pre-commit hook and the CI job refuse a rules file that fails the schema -- falsifier: `pre-commit run validate-review-rules --files .onex/review/standing_rules.yaml` exits non-zero on a planted invalid entry"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn20785-rules-schema-gate"
+    description: >-
+      The hook's released validator, at the hook's pins, passes on the shipped rules file and exits 1 naming the bad field on
+      a planted invalid entry, and the wiring test pins the hook's command, pins and file and the CI step that runs the hook.
+      The checks call the validator through uv because building the hook's pre-commit environment on a cold runner exceeds
+      the per-check budget; the hook itself runs in the lint-group-5 CI job.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_hostile_reviewer_standing_rules_omn20785.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+      - check_type: "command"
+        check_value: "uv run --no-project --python 3.12 --with omninode-intelligence==0.25.7 --with 'tiktoken>=0.7.0' python -m omniintelligence.review_pairing.cli_review validate-rules --rules-file .onex/review/standing_rules.yaml"
+        cwd: "."
+      - check_type: "command"
+        check_value: >-
+          f="$(mktemp)"; cp .onex/review/standing_rules.yaml "$f" && printf '  - id: Planted Invalid\n    text: planted\n' >> "$f" || exit 1;
+          out="$(uv run --no-project --python 3.12 --with omninode-intelligence==0.25.7 --with 'tiktoken>=0.7.0' python -m omniintelligence.review_pairing.cli_review validate-rules --rules-file "$f")";
+          rc=$?; rm -f "$f"; test "$rc" -eq 1 && printf '%s' "$out" | grep -q 'String should match pattern'
+        cwd: "."

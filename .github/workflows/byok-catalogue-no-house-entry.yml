@@ -32,7 +32,7 @@ name: BYOK Catalogue No House Entry
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, dev]
 
 # OMN-19643: cancel only superseded pull request runs.
@@ -49,6 +49,7 @@ env:
 
 jobs:
   byok-catalogue-no-house-entry:
+    if: ${{ !github.event.pull_request.draft }}
     name: BYOK Catalogue No House Entry
     runs-on: ubuntu-latest
     steps:

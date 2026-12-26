@@ -130,7 +130,8 @@ broker_acl_grants:
 descriptor:
   node_archetype: effect
   purity: impure
-  idempotent: true
+  # The finding is stored after the Slack command is published; a failure in between publishes it again.
+  idempotent: false
   timeout_ms: 30000
   runtime_profiles:
     - effects

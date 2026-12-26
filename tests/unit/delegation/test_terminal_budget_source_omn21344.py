@@ -101,7 +101,9 @@ async def test_a_run_under_an_overlay_names_the_overlay_on_its_terminal(
     assert isinstance(terminal, ModelDelegateSkillCompleted), terminal.error_message
     assert terminal.budget_evidence is not None
     assert terminal.budget_evidence.task_class_timeout_ceiling_seconds == 600
-    expected = f"overlay:{overlay_600}#execution_budgets.{TASK_CLASS}"
+    expected = (
+        f"overlay:settings_store:delegation_budgets#execution_budgets.{TASK_CLASS}"
+    )
     assert terminal.budget_source == expected
     assert terminal.model_dump(mode="json")["budget_source"] == expected
 

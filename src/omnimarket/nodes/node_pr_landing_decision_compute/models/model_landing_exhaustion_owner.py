@@ -27,3 +27,4 @@ class ModelLandingExhaustionConfig(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     exhaustion_owner: ModelLandingExhaustionOwner
+    unworked_red_seconds: int = Field(..., ge=1)

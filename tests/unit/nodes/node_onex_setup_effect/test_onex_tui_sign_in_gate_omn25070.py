@@ -46,6 +46,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from omnimarket.nodes.node_onex_sign_in_effect import cli as sign_in_cli
+from tests.unit.nodes.node_onex_setup_effect.dplus_support import choose, mark
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _log_text
 
 pytestmark = pytest.mark.unit
@@ -130,8 +131,8 @@ def _said(app: OnexTui) -> str:
     return str(app.screen.query_one("#gate-said").render())
 
 
-async def _choose(pilot: Pilot[int], downs: int) -> None:
-    await pilot.press(*["down"] * downs, "enter")
+async def _choose(pilot: Pilot[int], app: OnexTui, way: str) -> None:
+    await choose(pilot, app, way)
     await pilot.pause(0.3)
 
 
@@ -175,9 +176,9 @@ async def test_g2_a_sign_in_that_stored_nothing_stays(disk: _Disk, code: int) ->
     app = _app(_Onex(disk, code, None))
     async with app.run_test() as pilot:
         await pilot.pause(0.3)
-        await _choose(pilot, 0)
+        await _choose(pilot, app, "sign-in")
         assert isinstance(app.screen, SignInScreen)
-        assert tui_design().words["gate_failed"] in _said(app)
+        assert "The sign-in did not finish. Choose “With OmniNode”" in _said(app)
         assert app.screen.query_one("#gate-choices", OptionList).display
 
 
@@ -187,7 +188,7 @@ async def test_g2_g8_cancel_stays_and_the_code_is_shown(disk: _Disk) -> None:
     app = _app(onex)
     async with app.run_test() as pilot:
         await pilot.pause(0.3)
-        await _choose(pilot, 0)
+        await _choose(pilot, app, "sign-in")
         assert LINK in _said(app)
         assert "enter code WDJB-MJHT" in _said(app)
         assert "Waiting" in _said(app)
@@ -196,7 +197,7 @@ async def test_g2_g8_cancel_stays_and_the_code_is_shown(disk: _Disk) -> None:
         await pilot.press("escape")
         await pilot.pause(0.3)
         assert isinstance(app.screen, SignInScreen)
-        assert tui_design().words["gate_cancelled"] in _said(app)
+        assert "Sign-in cancelled. Choose “With OmniNode” to try again." in _said(app)
 
 
 async def test_g3_a_slow_read_and_an_old_saved_state_stay_closed(disk: _Disk) -> None:
@@ -221,14 +222,14 @@ async def test_g4_g7_g9_it_signs_in_once_and_logout_waits_for_enter(
         await pilot.pause(0.5)
         assert onex.calls == []
         assert tui_design().words["gate_please"] in _said(app)
-        await _choose(pilot, 0)
+        await _choose(pilot, app, "sign-in")
         assert onex.calls == [LOGIN]
         assert not app.gated()
         await app._shortcut("logout")
         await pilot.pause(0.5)
         assert isinstance(app.screen, SignInScreen)
         assert onex.calls == [LOGIN, ("logout",)]
-        await _choose(pilot, 0)
+        await _choose(pilot, app, "sign-in")
         assert onex.calls == [LOGIN, ("logout",), LOGIN]
         assert not app.gated()
 
@@ -322,7 +323,7 @@ async def test_g5_continue_without_signing_in_opens_onex_and_is_remembered(
     async with app.run_test() as pilot:
         await pilot.pause()
         assert isinstance(app.screen, SignInScreen)
-        await _choose(pilot, 1)
+        await _choose(pilot, app, "local")
         for _ in range(600):  # a busy computer closes it a little later
             if not isinstance(app.screen, SignInScreen):
                 break
@@ -360,7 +361,7 @@ async def test_g6_every_choice_and_the_code_fit_80x24(disk: _Disk) -> None:
         assert box.option_count == 3  # OMN-27629: Continue without signing in
         assert box.region.height >= 3
         assert box.region.bottom < 24
-        await _choose(pilot, 0)
+        await _choose(pilot, app, "sign-in")
         said = app.screen.query_one("#gate-said")
         assert "Waiting" in _said(app)
         assert said.region.height >= 3
@@ -400,7 +401,7 @@ async def test_g13_signing_in_again_then_cancelling_keeps_the_sign_in(
         await pilot.pause(0.4)
         await app._shortcut("login")
         await pilot.pause(0.3)
-        await _choose(pilot, 0)
+        await _choose(pilot, app, "again")
         assert onex.calls == [AGAIN]
         assert LINK in _said(app)
         app.sync_gate()
@@ -422,7 +423,7 @@ async def test_g14_signing_in_again_that_works_closes_the_screen(disk: _Disk) ->
         await pilot.pause(0.4)
         await app._shortcut("login")
         await pilot.pause(0.3)
-        await _choose(pilot, 0)
+        await _choose(pilot, app, "again")
         await pilot.pause(0.5)
         assert onex.calls == [AGAIN]
         assert disk.email == "other@example.test"
@@ -439,8 +440,9 @@ async def test_g15_the_pointer_is_on_the_choice_enter_takes(disk: _Disk) -> None
         await pilot.pause(0.3)
         # AC25 (D+) replaced the AC20 marker: the tinted row is the highlight.
         assert _rows(app, "#gate-choices") == [
-            "  Sign in",
-            "  Continue without signing in",
+            # OMN-26620 AC216: work on this computer comes first.
+            "  On this computer   No account needed. Also works without internet.",
+            "  With OmniNode      Sign in for cloud models and your dashboard.",
             "  Quit",
         ]
         assert app.screen.query_one("#gate-choices", OptionList).highlighted == 0
@@ -480,17 +482,17 @@ async def test_g18_a_failure_gives_a_next_step_without_raw_output(disk: _Disk) -
     app = _app(onex)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await _choose(pilot, 0)
+        await _choose(pilot, app, "sign-in")
         await app.workers.wait_for_complete()
         await pilot.pause()
         said = _said(app)
         assert "the code [b]expired[/b]." not in said
-        assert "Choose Sign in to try again" in said
+        assert "Choose “With OmniNode” to try again" in said
         assert "Traceback" not in said
         box = app.screen.query_one("#gate-choices")
         assert box.display
         assert box.region.bottom <= 24
-        assert box.region.height == 3  # OMN-27629: three choices
+        assert box.region.height == 5  # three choices in their frame (AC216)
 
 
 async def test_g19_a_sign_out_in_another_window_shows_the_sign_in(
@@ -671,6 +673,7 @@ async def test_g30_enter_and_esc_typed_at_once_leave_the_choices(disk: _Disk) ->
     app = _app(onex)
     async with app.run_test(size=(100, 30)) as pilot:
         await pilot.pause(0.3)
+        mark(app, "sign-in")
         for key in ("enter", "escape"):
             app.post_message(events.Key(key, None))
         await pilot.pause(0.05)
@@ -744,7 +747,7 @@ async def test_g21_the_name_shows_as_soon_as_the_sign_in_is_stored(disk: _Disk) 
             raise AssertionError
 
         app._load_status = never
-        await _choose(pilot, 0)
+        await _choose(pilot, app, "sign-in")
         for _ in range(20):
             await pilot.pause(0.02)
         assert not app.gated()
@@ -831,7 +834,7 @@ async def test_g26_a_long_or_coloured_reason_stays_plain_and_fits(disk: _Disk) -
     app = _app(onex)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await _choose(pilot, 0)
+        await _choose(pilot, app, "sign-in")
         await app.workers.wait_for_complete()
         await pilot.pause()
         assert "\x1b" not in _said(app)

@@ -7,7 +7,7 @@ summary: >-
   Adds two pure functions to the queue intake module, row_verdict and batch_verdicts, that return every refusal of a
   queue line at once (site, criteria, public-repository lab names, launching-machine paths, a 24 hour park) and exactly
   one verdict per row of a batch. The fill scripts that call them are a separate step: AC4 of the ticket, the integration, is not listed and stays open. A second step adds declare_row_site and declare_or_park, a producer's site declaration and its needs-site park.
-delivers: ["AC1", "AC2", "AC3"]
+delivers: ["AC1", "AC2", "AC3", "AC9"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -22,6 +22,8 @@ requirements:
         statement: "AC2: a continuing-pull-request row declares fix-site from a file the pull request changes and a ticket-criteria block copied from the live ticket; a ticket row declares it from the first path its own text names that exists at the base -- falsifier: uv run pytest tests -q -k fill_line_site_declared in omnimarket, failing when the fix-site cell is absent or names a path absent at its base"
       - id: "AC3"
         statement: "AC3: a row whose site cannot be resolved is not written to the queue; it is parked once with reason needs-site and counted on the FILL line, and is not rebuilt in the next 24 hours -- falsifier: uv run pytest tests -q -k fill_line_site_parked in omnimarket, failing unless a fill over a ticket with no resolvable site writes zero queue lines and one park row, and a second fill writes zero again"
+      - id: "AC9"
+        statement: "AC9: isolated: the tests that are red on the dev head pass again -- falsifier: uv run pytest tests/test_dev_head_splits_green_omn27720.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -77,4 +79,48 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_producer_row.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27720-floor-declared-site-at-base"
+    description: >-
+      The in-repo floor fill (node_lane_fill_tick_effect) writes a fix-site a ticket declares only when the path is at
+      the base the pass read. A declared path absent there gives way to a named path that is present, and with none the
+      ticket is counted needs-site and no line is stored; a site at a repository or base the pass did not read is kept.
+      At the merge base the absent path is written into the stored line and two of the three tests fail.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_fill_tick_effect/test_floor_backfill_derives_site_omn28116.py -k fill_line_site -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27720-backfill-unsited-lines"
+    description: >-
+      The queue backfill compute writes a readiness, sprint or ruling line only with the ticket's fix site, its quoted
+      criteria and a proves line, and each such line passes row_verdict. A ticket with no site writes no line and is
+      named as a NEEDS-SITE skip. At the merge base those three sources write a line with no fix-site. The fill scripts
+      outside this repository are not exercised.
+    source: "manual"
+    binds_ac: ["AC1", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_queue_backfill_compute.py -k fill_line_site -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27720-dev-head-splits-tests"
+    description: >-
+      The code graph parses YAML with the shared libyaml loader, and the open-budget prove-running pass completes when
+      its closing write takes 25 s. At the merge base both tests fail.
+    source: "manual"
+    binds_ac: ["AC9"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_dev_head_splits_green_omn27720.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27720-splits-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the AC9 tests run through the lab work unit (local Done gate only, binds no
+      criterion).
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27720 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_dev_head_splits_green_omn27720.py -q --no-cov -p no:randomly"
         cwd: "."

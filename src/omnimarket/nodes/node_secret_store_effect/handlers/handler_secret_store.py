@@ -126,14 +126,17 @@ _RENDERED_OVERLAY_ID = "node_secret_store_effect"
 
 
 def _rendered_references() -> Mapping[str, str]:
-    """The references the store-rendered overlay holds, or none when no root renders one.
+    """The references the settings store holds, or none when it holds no record of them.
+
+    The customer-path read (OMN-27465): the declared store first; a process that declares none reads the rendered
+    overlay under a root its own input names. No overlay clone and no root the resolver adds is searched.
 
     Raises:
         NodeOverlayError: the rendered overlay is present and invalid; the message names fields, never a value.
     """
     try:
         document = load_structured_overlay(
-            _RENDERED_OVERLAY_ID, ModelSecretStoreReferencesOverlay
+            _RENDERED_OVERLAY_ID, ModelSecretStoreReferencesOverlay, files=False
         )
     except NodeOverlayNotFoundError:
         return {}

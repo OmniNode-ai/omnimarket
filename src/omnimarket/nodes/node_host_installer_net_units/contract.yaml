@@ -17,7 +17,8 @@ description: >-
   outside the slice systemd reads for it is stopped, the processes it left are moved out of its old cgroup, and it is
   started, because a restart alone keeps a cgroup that still holds processes. A systemd unit may also
   declare drop-in files beside its unit file: the kind's `dropin_roots`, `dropin_dir_suffix` and `dropin_suffix`
-  allow exactly the files inside that unit's own `<service>.d` directory. A payload that is rendered
+  allow exactly the files inside that unit's own `<service>.d` directory. A `service-dropin` unit declares only such
+  files, for a service a package installed, and never restarts or stops it. A payload that is rendered
   from the host takes the interface that carries the lowest-metric IPv4 default route. Any host that is not Linux is
   refused with a typed reason.
 input_model:
@@ -57,6 +58,18 @@ unit_kinds:
     dropin_suffix: .conf
     destination_roots: [/usr/local/sbin/, /etc/systemd/system/]
     needs_service: true
+  # A drop-in of a service whose unit file a package installs (OMN-28167): a lab host's network client exited 0 on a
+  # socket error and `Restart=on-failure` left it down, so its drop-in restarts it after any exit. Only files in the
+  # service's own `<service>.d` directory are allowed. The client carries the host's connections, so it is never
+  # enabled, restarted, disabled or stopped: after a change systemd is reloaded, and it is started only when it is
+  # enabled and down.
+  service-dropin:
+    destination_roots: []
+    dropin_roots: [/etc/systemd/system/]
+    dropin_dir_suffix: .d
+    dropin_suffix: .conf
+    needs_service: true
+    keeps_running: true
   sshd-dropin:
     destination_roots: [/etc/ssh/sshd_config.d/]
     destination_suffix: .conf
@@ -113,6 +126,24 @@ render:
   secret:
     placeholder_pattern: "__SECRET_[A-Z0-9_]+__"
     value_pattern: "^[A-Za-z0-9._~+/=-]+$"
+# When a host on battery stops itself (OMN-28167). A UPS raises its own low-battery flag while it is full and on mains,
+# because a busy graphics card takes its runtime estimate under the unit's default; the monitor then reads the next short
+# mains dip as "on battery and empty" and stops the host at once. So the driver ignores that flag (`ignorelb`, ups.conf(5))
+# and judges by the host's own two limits. They are operating limits: only the settings store holds them (`nut_ups_limits`),
+# and a host with none there is refused. The lines are added to the one UPS section of `destination`, after its pin is checked.
+nut_low_battery:
+  destination: /etc/nut/ups.conf
+  lines:
+    - "    ignorelb"
+    - "    override.battery.charge.low = {charge_low_percent}"
+    - "    override.battery.runtime.low = {runtime_low_seconds}"
+# A GPU's power limit (OMN-28167) is an operating limit: only the settings store holds it (`gpu_power_limits`, by host and
+# card name). The units file names each card with a `name_prefix` value; the pin of the file is checked first, then the
+# matching `watts_prefix` value is taken from the store, whatever number the file carries. A card with none there is refused.
+power_limits:
+  destination: /etc/systemd/system/gpu-power-caps.service
+  name_prefix: GPU_NAME_
+  watts_prefix: WATTS_
 # A unit that declares `serving: true` keeps a model server up. Its rendered unit file must restart on any exit while the
 # unit is enabled (an engine that exits 0 after an out-of-memory error is not restarted by `on-failure`), so a `Restart=`
 # line outside `restart_policies` is refused before anything is written. The GPU fraction is computed from the measured

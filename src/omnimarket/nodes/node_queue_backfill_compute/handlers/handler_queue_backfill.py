@@ -5,8 +5,12 @@
 Pure: the effect reads the sources and hands the facts over. Order: beta readiness reds
 (goal rank first), stalled or dropped tracker rows with no open PR, open sprint tickets, unmechanized rulings with a pending ticket, and
 exception classes seen twice with no mechanize lane. A Done or Canceled ticket, a
-collaborator's ticket, an umbrella and any ticket a live CLAIM holds are skipped. An
-unread source prints a typed unread line and never QUEUE-EMPTY.
+collaborator's ticket, an umbrella and any ticket a live CLAIM holds are skipped. So is a
+line whose newest two ended jobs changed nothing on the same criterion text, and a line
+that would quote no criterion (OMN-28285). A code line from any source is written only with a
+declared fix site and a provable label, else it is skipped as NEEDS-SITE or needs-proves, because
+the queue door refuses it (OMN-27720). An unread source prints a typed unread line and
+never QUEUE-EMPTY.
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ from __future__ import annotations
 import re
 from collections.abc import Collection
 
+from omnimarket.models.queue_backfill import criteria_fingerprint
 from omnimarket.nodes.node_queue_backfill_compute.models.model_queue_backfill import (
     ModelQueueBackfillRequest,
     ModelQueueBackfillResult,
@@ -56,6 +61,25 @@ def _brief(request: ModelQueueBackfillRequest, text: str) -> list[str]:
     return [*read, text]
 
 
+def _unchanged(fact: ModelTicketFact, lane: str) -> bool:
+    """The newest two ended jobs under ``lane`` changed nothing and read this criterion text."""
+    newest = sorted(
+        (j for j in fact.ended_jobs if j.lane == lane),
+        key=lambda j: j.ended_at,
+        reverse=True,
+    )[:2]
+    now = criteria_fingerprint(fact.criteria)
+    return (
+        len(newest) == 2
+        and bool(now)
+        and all(j.changed_nothing and j.criteria_fingerprint == now for j in newest)
+    )
+
+
+def _quotes(fact: ModelTicketFact) -> bool:
+    return any(_clean(c) for c in fact.criteria)
+
+
 def _site_brief(
     request: ModelQueueBackfillRequest, text: str, fact: ModelTicketFact
 ) -> list[str]:
@@ -94,7 +118,7 @@ class HandlerQueueBackfill:
         queued = set(request.queued_tickets)
         seen: set[str] = set()
 
-        def admit(fact: ModelTicketFact, row_id: str = "") -> bool:
+        def admit(fact: ModelTicketFact, lane: str, row_id: str = "") -> bool:
             reason = None
             state = fact.state.strip().lower()
             if state in CLOSED_STATES:
@@ -105,10 +129,14 @@ class HandlerQueueBackfill:
                 reason = "umbrella"
             elif fact.id in claimed:
                 reason = "live-claim"
+            elif _unchanged(fact, lane):
+                reason = "two-unchanged-jobs"
             elif fact.id in queued:
                 reason = "already-queued"
             elif fact.id in seen:
                 reason = "duplicate"
+            elif not _quotes(fact):
+                reason = "no-criteria"
             if reason is not None:
                 skipped.append(
                     ModelSkipped(ticket=fact.id, reason=reason, row_id=row_id)
@@ -117,31 +145,44 @@ class HandlerQueueBackfill:
             seen.add(fact.id)
             return True
 
+        def add(fact: ModelTicketFact, source: str, text: str) -> None:
+            """Append the code line of ``fact``, or name why the door would refuse it (OMN-27720)."""
+            if not proves_line(fact.criteria, fact.unprovable):
+                reason = "needs-proves"
+            elif not fact.fix_site.strip():
+                reason = "NEEDS-SITE"
+            else:
+                lines.append(
+                    ModelQueueLine(
+                        lane=_lane(source, fact.id),
+                        source=source,
+                        ticket=fact.id,
+                        text=text,
+                        repo=fact.repo.strip() or "-",
+                        brief=_site_brief(request, text, fact),
+                    )
+                )
+                return
+            skipped.append(ModelSkipped(ticket=fact.id, reason=reason))
+
         for red in sorted(
             request.readiness_reds,
             key=lambda r: (r.goal_rank, r.criterion, r.environment),
         ):
             where = f"beta readiness red {red.criterion} in {red.environment}"
             if red.ticket is None:
-                lines.append(
-                    ModelQueueLine(
-                        lane=_lane("readiness", f"{red.criterion}-{red.environment}"),
-                        source="readiness",
+                skipped.append(
+                    ModelSkipped(
                         ticket=NO_TICKET,
-                        text=f"{where}: needs-ticket, the orchestrator maps it to an open ticket",
+                        reason="no-criteria",
+                        row_id=_lane("readiness", f"{red.criterion}-{red.environment}"),
                     )
                 )
-            elif admit(red.ticket):
-                lines.append(
-                    ModelQueueLine(
-                        lane=_lane("readiness", red.ticket.id),
-                        source="readiness",
-                        ticket=red.ticket.id,
-                        text=_clean(
-                            f"{where}: turn it green under {red.ticket.id} {red.ticket.title}"
-                        ),
-                    )
+            elif admit(red.ticket, _lane("readiness", red.ticket.id)):
+                text = _clean(
+                    f"{where}: turn it green under {red.ticket.id} {red.ticket.title}"
                 )
+                add(red.ticket, "readiness", text)
 
         printed: list[str] = []
         printed_rows: set[str] = set()
@@ -170,6 +211,8 @@ class HandlerQueueBackfill:
                 continue
             # A claimed or queued ticket is reported as such, whatever its fact holds.
             hold = "live-claim" if row.ticket.id in claimed else None
+            if hold is None and _unchanged(row.ticket, _lane("tracker", row.ticket.id)):
+                hold = "two-unchanged-jobs"
             hold = hold or ("already-queued" if row.ticket.id in queued else None)
             if hold is not None:
                 skipped.append(
@@ -212,7 +255,7 @@ class HandlerQueueBackfill:
                     )
                 )
                 continue
-            if admit(row.ticket, row.row_id):
+            if admit(row.ticket, _lane("tracker", row.ticket.id), row.row_id):
                 text = _clean(
                     f"tracker row {row.row_id} reads {row.label.strip().upper()} "
                     f"with no owner and no queue line: {row.next_step}"
@@ -233,28 +276,14 @@ class HandlerQueueBackfill:
                 )
 
         for t in request.sprint_tickets:
-            if admit(t):
-                text = _clean(f"open sprint ticket {t.id}: {t.title}")
-                # A ticket that declares its site and an unmet criterion gives a line the runner takes (OMN-28003).
-                declared = bool(
-                    t.fix_site.strip() and proves_line(t.criteria, t.unprovable)
-                )
-                lines.append(
-                    ModelQueueLine(
-                        lane=_lane("sprint", t.id),
-                        source="sprint",
-                        ticket=t.id,
-                        text=text,
-                        repo=(t.repo.strip() or "-") if declared else "-",
-                        brief=_site_brief(request, text, t) if declared else [],
-                    )
-                )
+            if admit(t, _lane("sprint", t.id)):
+                add(t, "sprint", _clean(f"open sprint ticket {t.id}: {t.title}"))
 
         for r in request.rulings:
             if r.pending_ticket is None:
                 skipped.append(ModelSkipped(ticket=r.ts, reason="no-pending-ticket"))
                 continue
-            if not admit(r.pending_ticket):
+            if not admit(r.pending_ticket, _lane("ruling", r.pending_ticket.id)):
                 continue
             if r.merged_pr:
                 what = (
@@ -263,27 +292,19 @@ class HandlerQueueBackfill:
                 )
             else:
                 what = "build the mechanism and link it with a CORRECTION row carrying mechanism="
-            lines.append(
-                ModelQueueLine(
-                    lane=_lane("ruling", r.pending_ticket.id),
-                    source="ruling",
-                    ticket=r.pending_ticket.id,
-                    text=_clean(
-                        f"unmechanized ruling {r.ts} under {r.pending_ticket.id}: {what}"
-                    ),
-                )
+            text = _clean(
+                f"unmechanized ruling {r.ts} under {r.pending_ticket.id}: {what}"
             )
+            add(r.pending_ticket, "ruling", text)
 
         for c in request.exception_classes:
+            # A class has no ticket, so a line for it could quote no criterion.
             if c.seen >= 2 and not c.has_mechanize_lane:
-                lines.append(
-                    ModelQueueLine(
-                        lane=_lane("exception", c.name),
-                        source="exception",
+                skipped.append(
+                    ModelSkipped(
                         ticket=NO_TICKET,
-                        text=_clean(
-                            f"exception class {c.name} seen {c.seen} times with no mechanize lane: build one"
-                        ),
+                        reason="no-criteria",
+                        row_id=_lane("exception", c.name),
                     )
                 )
 
@@ -294,12 +315,6 @@ class HandlerQueueBackfill:
             else:
                 unread.append(f"SOURCE-UNREAD source={u.source} reason={u.reason}")
 
-        lines = [
-            line
-            if line.brief
-            else line.model_copy(update={"brief": _brief(request, line.text)})
-            for line in lines
-        ]
         empty = "QUEUE-EMPTY" if not lines and not unread else None
         return ModelQueueBackfillResult(
             lines=lines,

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Read an ``onex metering --json`` answer for the Dashboard's Usage panel
-(OMN-26620 AC48)."""
+"""Read an ``onex metering --json`` answer, and draw it as the table that /metering
+prints in the onex TUI (OMN-26620 AC48, AC206)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,14 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from rich.console import Console, ConsoleOptions, RenderResult
+from rich.table import Table
+from rich.text import Text
+
+from omnimarket.handlers.shown_values import shown_money
 from omnimarket.nodes.node_onex_setup_effect.cli_dashboard_page import compact_tokens
+from omnimarket.nodes.node_onex_setup_effect.cli_shell import say
+from omnimarket.nodes.node_onex_setup_effect.cli_theme import style
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
 )
@@ -79,8 +86,16 @@ def _money(value: Any, unmeasured: str) -> str:
         dec = Decimal(str(value))
     except (InvalidOperation, ValueError):
         return unmeasured
-    # A true zero that was measured stays a number; null/unmeasured handled above.
-    return f"${dec.quantize(Decimal('0.01')):,}"
+    # Four places, as `onex metering` and the line under a finished task have them: a
+    # small task costs less than a cent. A true zero that was measured stays a number;
+    # null/unmeasured handled above.
+    return shown_money(dec)
+
+
+def _marked(amount: str, tasks: int, measured: Any, unmeasured: str) -> str:
+    """``amount``, with a mark when it covers only some of the ``tasks``."""
+    in_part = isinstance(measured, int) and 0 < measured < tasks
+    return f"{amount}*" if in_part and amount != unmeasured else amount
 
 
 def _task_count(payload: Mapping[str, Any], summary: Mapping[str, Any]) -> int:
@@ -120,8 +135,8 @@ def _summary_mapping(payload: Mapping[str, Any]) -> Mapping[str, Any]:
 
 @dataclass(frozen=True)
 class MeteringSummary:
-    """What the By model panel shows: the totals as words, and one row per model:
-    name, tasks, tokens, cost and savings."""
+    """What /metering prints: the totals, and one row per model: name, tasks,
+    tokens, cost and savings."""
 
     period: str
     tasks: int
@@ -161,8 +176,6 @@ def parse_metering(payload: Any) -> MeteringSummary | None:
         except (TypeError, ValueError):
             tokens = 0
         measured = row.get("runs_measured")
-        # A money figure that covers only some of the model's runs is marked.
-        mark = "*" if isinstance(measured, int) and 0 < measured < runs else ""
         spent = _money(row.get("spend_usd", row.get("cost")), unmeasured)
         saved = _money(row.get("savings_usd"), unmeasured)
         rows.append(
@@ -170,15 +183,68 @@ def parse_metering(payload: Any) -> MeteringSummary | None:
                 str(row.get("model", "")).strip(),
                 runs,
                 _compact_tokens(tokens),
-                spent + mark if spent != unmeasured else spent,
-                saved + mark if saved != unmeasured else saved,
+                _marked(spent, runs, measured, unmeasured),
+                _marked(saved, runs, measured, unmeasured),
             )
         )
+    tasks = _task_count(report, summary)
+    measured = report.get("runs_measured", summary.get("runs_measured"))
+    spent = _money(report.get("spend_usd", summary.get("spend_usd")), unmeasured)
+    saved = _money(report.get("savings_usd", summary.get("savings_usd")), unmeasured)
     return MeteringSummary(
         period=_period(report, summary),
-        tasks=_task_count(report, summary),
+        tasks=tasks,
         tokens=_compact_tokens(tokens_total),
-        cost=_money(report.get("spend_usd", summary.get("spend_usd")), unmeasured),
-        saved=_money(report.get("savings_usd", summary.get("savings_usd")), unmeasured),
+        cost=_marked(spent, tasks, measured, unmeasured),
+        saved=_marked(saved, tasks, measured, unmeasured),
         models=tuple(rows),
     )
+
+
+class MeteringTable:
+    """One row a model and one for all time, in the colours of the theme in use."""
+
+    def __init__(self, found: MeteringSummary) -> None:
+        self._rows = [
+            *((name, f"{runs:,}", *rest) for name, runs, *rest in found.models),
+            (
+                say("usage_all_time"),
+                f"{found.tasks:,}",
+                found.tokens,
+                found.cost,
+                found.saved,
+            ),
+        ]
+        self._note = say("metering_note")
+        if any("*" in cell for row in self._rows for cell in row[3:]):
+            self._note = f"{say('metering_partial')}\n{self._note}"
+
+    @property
+    def plain(self) -> str:
+        """What copying gives: a line a row, the figures after two spaces."""
+        return "\n".join([*("  ".join(row) for row in self._rows), self._note])
+
+    def __rich_console__(
+        self, console: Console, options: ConsoleOptions
+    ) -> RenderResult:
+        table = Table(
+            box=None,
+            pad_edge=False,
+            padding=(0, 2, 0, 0),
+            header_style=style("muted", "bold"),
+        )
+        # A long model name folds onto its own line; nothing is cut (AC79).
+        table.add_column(say("metering_col_model"), overflow="fold")
+        for head in ("tasks", "tokens", "cost", "saved"):
+            table.add_column(say(f"metering_col_{head}"), justify="right", no_wrap=True)
+        for at, (name, tasks, tokens, cost, saved) in enumerate(self._rows, 1):
+            total = at == len(self._rows)
+            table.add_row(
+                Text(name, style("foreground", "bold")),
+                Text(tasks, style("foreground", *(("bold",) if total else ()))),
+                Text(tokens, style("info")),
+                Text(cost, style("foreground" if cost[:1] == "$" else "muted")),
+                Text(saved, style("success" if saved[:1] == "$" else "muted")),
+            )
+        yield table
+        yield Text(self._note, style("muted"))

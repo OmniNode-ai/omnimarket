@@ -86,6 +86,13 @@ exception_settlement:
   # OMN-27122: a machine that holds no identity for its lane is one failing health item, once per machine, naming this
   # command (the host installer's dev host unit); it is never one exception row per call.
   provisioning_command: onex-host-install-units dev-host-config --install
+  # OMN-27505: a row of these classes carries this ticket, this repo and the configured exception runner, so a
+  # class's second occurrence starts its repair lane. A row with no ticket would be recorded no-ticket.
+  repair_lane_classes:
+    - bus-binding-outage
+    - bus-binding-outbox-refused
+  repair_lane_ticket: OMN-27505
+  repair_lane_repo: omnimarket
 
 # OMN-21959: a ledger guard's refusal of a replayed append is settled in code by the replay that finds it
 # when its cause is gone; only a case the guard actor cannot settle reaches the exception queue. The actor's

@@ -8,6 +8,10 @@ The unit passes ``--omni-home`` and ``--state-dir`` and declares ``ONEX_LEDGER_B
 the tick's receipt, with the mirror's lag behind the record, so the unit's installer can tell a ticking unit from a
 silent one. Exit 0: the mirror holds every row the record held at the read. Exit 1: the read failed or the page
 bound ended the tick; the next tick resumes. Exit 3: the unit supplies no read command.
+
+With ``ONEX_LEDGER_MIRROR_SEED_FROM`` naming the mirror directory a timer on the same machine keeps, a tick with no mirror of
+its own copies its window from there and reads nothing from the bus; a copy older than the contract's ``delivery.max_seconds``,
+or no copy, is read from the bus as before (OMN-19998).
 """
 
 from __future__ import annotations
@@ -22,12 +26,20 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from omnimarket.handlers.handler_packaged_contract_loader import (
+    load_packaged_contract_section,
+)
 from omnimarket.nodes.node_work_ledger_host_mirror_effect.handlers.adapter_bus_read import (
     BusLedgerRowsReader,
 )
 from omnimarket.nodes.node_work_ledger_host_mirror_effect.handlers.handler_work_ledger_host_mirror import (
+    HandlerHostMirrorSeed,
     HandlerPinnedRulingsMirror,
     HandlerWorkLedgerHostMirror,
+)
+from omnimarket.nodes.node_work_ledger_host_mirror_effect.models.model_host_mirror_seed import (
+    EnumHostMirrorSeedStatus,
+    ModelHostMirrorSeedRequest,
 )
 from omnimarket.nodes.node_work_ledger_host_mirror_effect.models.model_host_mirror_settings import (
     ModelHostMirrorSettings,
@@ -89,6 +101,14 @@ PINNED_ROLL = "archive/pinned-rulings-split.md"
 # on a saturated host on 2026-12-14) with the pages before it kept.
 
 
+def _seed_max_age_seconds() -> int:
+    """How old a kept mirror's newest row may be: the contract's own bound on how far a host's mirror trails the record."""
+    delivery = load_packaged_contract_section(NODE_NAME, "delivery")
+    if not isinstance(delivery, dict):
+        raise ValueError(f"{NODE_NAME} declares no delivery block")
+    return int(delivery["max_seconds"])
+
+
 def _write_atomically(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     held = path.with_suffix(path.suffix + ".tmp")
@@ -137,9 +157,32 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 3
     settings = ModelHostMirrorSettings()
+    seeder = HandlerHostMirrorSeed()
 
     def mirror_stream(stream: Stream) -> ModelHostMirrorResult:
         state_path = args.state_dir / f"{stream.name}-state.json"
+        mirror_path = args.registry_root / MIRROR_DIRECTORY / f"{stream.name}.md"
+        window_seconds = args.window_seconds or stream.window_seconds
+        seed_note = ""
+        if settings.seed_from is not None and not state_path.exists():
+            seed = seeder.handle(
+                ModelHostMirrorSeedRequest(
+                    source_path=settings.seed_from / f"{stream.name}.md",
+                    mirror_path=mirror_path,
+                    window_seconds=window_seconds,
+                    max_age_seconds=_seed_max_age_seconds(),
+                )
+            )
+            if seed.status is EnumHostMirrorSeedStatus.SEEDED:
+                return ModelHostMirrorResult(
+                    status=EnumHostMirrorStatus.MIRRORED,
+                    rows_appended=seed.rows_written,
+                    pages=0,
+                    mirror_path=str(mirror_path),
+                    mirror_newest_row_ts=seed.newest_row_ts,
+                    detail=seed.detail,
+                )
+            seed_note = f"; read the bus because {seed.detail}"
         handler = HandlerWorkLedgerHostMirror(
             BusLedgerRowsReader(
                 command,
@@ -151,13 +194,14 @@ def main(argv: list[str] | None = None) -> int:
                 else settings.snapshot_page_size,
             )
         )
-        return handler.handle(
+        result = handler.handle(
             ModelHostMirrorRequest(
-                mirror_path=args.registry_root / MIRROR_DIRECTORY / f"{stream.name}.md",
+                mirror_path=mirror_path,
                 state_path=state_path,
-                window_seconds=args.window_seconds or stream.window_seconds,
+                window_seconds=window_seconds,
             )
         )
+        return result.model_copy(update={"detail": result.detail + seed_note})
 
     # The streams read at the same time (OMN-28047): each owns its own mirror file, state file and read, so a tick takes the
     # longest single read and not the sum, and the unit's run limit is one read bound plus the start allowance.

@@ -19,6 +19,8 @@ being overwritten; and (opt-in, real network) a clean install, reinstall or
 upgrade that leaves anything but onex on PATH, or an
 ``onex update`` that does not move a real install, loses a setting or leaves
 the older dashboard serving.
+
+Amended 2026-12-25 (OMN-26620 AC235): the last lines are "To start:  onex" and the address of the docs.
 """
 
 from __future__ import annotations
@@ -421,10 +423,7 @@ case "$1 ${2:-}" in
     "--version ") echo "uv 0.13.8" ;;
     "tool dir") echo "$UV_TOOL_BIN_DIR" ;;
     "tool list") ;;
-    "tool install")
-        printf '#!/bin/sh\necho installed-onex\n' > "$UV_TOOL_BIN_DIR/onex"
-        chmod +x "$UV_TOOL_BIN_DIR/onex"
-        ;;
+    "tool install") echo ran > "$HOME/install-ran" ;;
     *) exit 2 ;;
 esac
 """,
@@ -452,13 +451,13 @@ esac
         assert result.returncode == 1, result.stderr
         assert str(foreign / "onex") in result.stderr
         assert "would hide the one installed here" in result.stderr
-        assert not (bin_dir / "onex").exists()
+        assert not (home / "install-ran").exists()
     else:
         # The stand-in uv has no tool environment, so the installer's last
         # checks fail; what matters is that it got past the PATH check and ran
-        # the install, which is when the stand-in writes onex.
+        # the install.
         assert "would hide the one installed here" not in result.stderr, result.stderr
-        assert (bin_dir / "onex").is_file(), result.stderr
+        assert (home / "install-ran").is_file(), result.stderr
 
 
 @pytest.mark.e2e
@@ -539,7 +538,8 @@ def test_install_reinstall_and_upgrade_for_real(tmp_path: Path) -> None:
         args=("--version", newer),
     )
     assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
-    assert f"Updated to onex {newer}" in upgraded.stdout
+    assert f"Installed version: onex {current}." in upgraded.stdout
+    assert f"onex {newer} is installed. It took" in upgraded.stdout
     assert f"omninode-onex=={newer}" in (home / ".onex" / "install.log").read_text()
     assert {p.name for p in bin_dir.iterdir()} == {"onex"}
 
@@ -784,5 +784,5 @@ def test_the_last_line_sends_the_customer_to_the_docs() -> None:
         for line in SCRIPT_TEXT.splitlines()
         if "For more information visit" in line
     ]
-    assert last == ['    out "For more information visit $DOCS_URL"'], last
-    assert "# Sign in and start" in SCRIPT_TEXT
+    assert last == ['    tell "For more information visit $DOCS_URL"'], last
+    assert "To start:  onex" in SCRIPT_TEXT

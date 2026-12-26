@@ -77,7 +77,8 @@ def test_the_node_gives_the_controllers_verdicts_on_a_recorded_head(
     rows_only = {k: v for k, v in ci.items() if k != "cancelled"}
     assert list(lf.cancelled_of(rows_only, red)) == want["cancelled_of_from_rows"]
     assert lf.stale_summary_of(ci, sha) == want["stale_summary_of"]
+    # The corpus verdicts were taken under the controller's earlier two-hour bound.
     assert (
-        lf.pending_required_of(ci, sha, None, now=_DOC["now"])
+        lf.pending_required_of(ci, sha, None, now=_DOC["now"], bound_minutes=120)
         == want["pending_required_of_unread"]
     )

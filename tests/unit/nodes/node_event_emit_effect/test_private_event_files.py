@@ -109,7 +109,15 @@ def _rights(path: Path) -> int:
 
 
 def _files(folder: Path) -> list[Path]:
-    return sorted(path for path in folder.rglob("*") if path.is_file())
+    """Every file but the count of the events, which holds nothing of a task."""
+    files = sorted(path for path in folder.rglob("*") if path.is_file())
+    return [path for path in files if path.name != _COUNT]
+
+
+#: Beside older files onex keeps one of its own: the tier of each (OMN-26620 AC215).
+_NOTE = 1
+#: And how many events there are.
+_COUNT = "counted"
 
 
 def _older(folder: Path, name: str, text: str = "{}") -> Path:
@@ -133,6 +141,8 @@ def test_rights_are_the_owners_only(folder: Path, mask: int) -> None:
     files = _files(folder)
     assert len(files) == 2
     assert {_rights(path) for path in files} == {0o600}
+    assert _rights(folder / _COUNT) == 0o600
+    assert _ANSWER not in (folder / _COUNT).read_text(encoding="utf-8")
     assert [
         json.loads(path.read_text(encoding="utf-8"))["event_type"] for path in files
     ] == ["session.started", "session.started"]
@@ -167,7 +177,8 @@ def test_rights_hold_from_a_files_first_moment(
     monkeypatch.setattr(os, "open", opened)
     _store()
     (event,) = _files(folder)
-    assert made.get(event.stat().st_ino) == 0o600
+    for path in (event, folder / _COUNT):
+        assert made.get(path.stat().st_ino) == 0o600
 
 
 def test_rights_of_a_record_that_is_set_aside(folder: Path) -> None:
@@ -226,7 +237,7 @@ def test_older_files_are_closed_and_none_is_lost(folder: Path) -> None:
     _store()
 
     now = _files(folder)
-    assert len(now) == len(older) + 1
+    assert len(now) == len(older) + 1 + _NOTE
     assert {path: path.read_bytes() for path in older} == before
     assert [path.name for path in now if _rights(path) & _OTHERS] == []
     folders = [folder, folder / "quarantine", folder / "publish-backoff"]
@@ -239,7 +250,7 @@ def test_older_files_added_to_a_folder_already_closed(folder: Path) -> None:
     added = _older(folder, "00000000000000000001_a.json")
     assert (_rights(folder), _rights(added)) == (0o700, 0o644)
     _store()
-    assert [_rights(path) for path in _files(folder)] == [0o600] * 3
+    assert [_rights(path) for path in _files(folder)] == [0o600] * (3 + _NOTE)
 
 
 def test_older_files_keep_what_their_owner_may_do(folder: Path) -> None:
@@ -271,7 +282,7 @@ def test_older_files_taken_by_another_onex_meanwhile(
     left = [path for path in older if str(path) not in taken]
     assert len(taken) == 1
     assert [_rights(path) for path in left] == [0o600] * 4
-    assert len(_files(folder)) == 5
+    assert len(_files(folder)) == 5 + _NOTE
 
 
 # ----------------------------------- AC3: never another account's, nor a link
@@ -350,7 +361,8 @@ def test_by_hand_a_folder_stays_as_it_is(
         HandlerEventEmitEffect().handle(request)
     assert _rights(chosen) == 0o777
     assert _rights(older) == 0o644
-    assert [_rights(path) for path in _files(chosen)] == [0o644, 0o644]
+    assert [_rights(path) for path in _files(chosen)] == [0o644] * (2 + _NOTE)
+    assert _rights(chosen / _COUNT) == 0o600
 
 
 __all__: list[str] = ["pytestmark"]

@@ -31,6 +31,13 @@ handler:
   class: HandlerClaudeAccountLimit
   input_model: omnimarket.nodes.node_lane_placement_recovery_effect.models.model_claude_account_limit.ModelClaudeAccountLimitRequest
   output_model: omnimarket.nodes.node_lane_placement_recovery_effect.models.model_claude_account_limit.ModelClaudeAccountLimitResult
+# HandlerOpenPrOverlap is called in process by the lane-brief check, which passes it the watcher state,
+# the ledger readers, the overlay and the limits, so the node declares no handler_routing for it (OMN-27766).
+in_process_handlers:
+  open_pr_overlap:
+    handler:
+      module: omnimarket.nodes.node_lane_placement_recovery_effect.handlers.handler_open_pr_overlap
+      class: HandlerOpenPrOverlap
 runtime_dispatch:
   external_trigger: Direct Python invocation by the host placement caller with supplied runtime ports.
   on_demand:

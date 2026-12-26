@@ -68,6 +68,11 @@ DELEGATION_SAVINGS_VIEW_STEPS = (
         "sqlite/delegation_savings_view_free_runs_zero.sql",
         "priced a run on a free model or a free route with no cost at 0",
     ),
+    (
+        "omn27474_delegation_savings_free_model_zero",
+        "sqlite/delegation_savings_view_free_model_zero.sql",
+        "priced a run on a ':free' model id with a stored zero and tokens at 0 on any route",
+    ),
 )
 
 

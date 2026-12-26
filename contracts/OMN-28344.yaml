@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28344
+title: "Three projection handlers refuse every record the runtime hands them, and a dead delegation projection is removed"
+summary: >-
+  The capability map writer, the deployment evidence reducer and the evidence dashboard reducer build their models
+  from the record without the runtime's injected keys. The ticket's other five criteria stay open and are not listed here.
+delivers: [AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28344-projection-keys
+    statement: Projection handlers accept what the runtime hands them.
+    acceptance:
+      - id: AC3
+        statement: "AC3: the capability map writer, the deployment evidence reducer and the evidence dashboard reducer accept a record that carries every key in RUNTIME_INJECTED_KEYS and write what the bare record writes"
+evidence_requirements:
+  - kind: tests
+    description: Run the injected-key tests of the three handlers.
+    command: uv run --frozen pytest tests/ci/test_projection_handlers_runtime_keys.py -q --no-cov -n 0 -p no:randomly -k runtime_keys
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28344-runtime-keys
+    description: Each of the three handlers writes the same rows beside every injected key as for the bare record.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_projection_handlers_runtime_keys.py -q --no-cov -n 0 -p no:randomly -k runtime_keys
+        cwd: .
+  - id: dod-omn28344-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head's capability
+      map writer reads the record without the injected keys.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_projection_delegation_capability_map/handlers/handler_delegation_capability_map_writer.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'request.record_payload()' > /dev/null"
+        cwd: .
+  - id: dod-omn28344-integration-proof
+    description: Run the injected-key tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28344 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_projection_handlers_runtime_keys.py -q --no-cov -n 0 -p no:randomly -k runtime_keys'
+        cwd: .

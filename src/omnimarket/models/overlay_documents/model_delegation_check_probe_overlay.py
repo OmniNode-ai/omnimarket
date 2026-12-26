@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.models.bus_binding.model_node_event_bus import ModelNodeEventBus
 
@@ -49,6 +49,16 @@ class ModelFallThroughSettings(BaseModel):
     # The provider model id the customer's key runs: `onex secret set` refuses a provider key with none chosen (BYOK_MODEL_NOT_CHOSEN).
     # Declared in the deployment's overlay, never in a source file of the checks; absent, the leg reads PRECONDITION-ABSENT.
     model: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._:/-]+$")
+    # Where the lab keeps the one key behind ``secret_ref``: a folder and a key name of the store the test tenant's token is
+    # read from (names, never a value). Declared together or not at all.
+    store_folder: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_-]+$")
+    store_key: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]*$")
+
+    @model_validator(mode="after")
+    def _store_reference_is_whole(self) -> ModelFallThroughSettings:
+        if (self.store_folder is None) != (self.store_key is None):
+            raise ValueError("store_folder and store_key are declared together")
+        return self
 
 
 class ModelDelegationCheckProbeOverlay(BaseModel):

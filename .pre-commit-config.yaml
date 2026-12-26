@@ -226,20 +226,23 @@ repos:
       - id: check-public-runner-placement
         args: [--repo, omnimarket, --visibility, public]
         require_serial: true
-  # OMN-26651, OMN-28038: the hard-coded model and parameter guard (check-hardcoded-model-config-compute)
-  # over the staged lines, ratcheted against config/hardcoded_model_config_baseline.yaml, which only
-  # shrinks. The rev is the omnibase_core commit the repository's lock names, whose judged families are
-  # M, E, E-LAN, T and N (model ids, inference endpoints, lab-subnet and private addresses, tier aliases,
-  # engine names) and the operational-literal families O, G, F, P, S, H and B (a timeout, retry or chunk
-  # number, a first-party URL, a filesystem location, a repository list, a ruling stamp bound as a value,
-  # a lab host list, a budget or cap constant). Rulings 2026-12-21T12:03:22Z: a limit, timeout, interval,
-  # threshold, URL, host, port or model name lives only as a contract default; code reads it and holds no
-  # default of its own. Every finding of those families that the repository held when it adopted them sits
-  # in the baseline, and a move into a contract default removes its entry. CI twin: job
-  # hardcoded-model-config in .github/workflows/ci.yml, whose core_ref is the commit this tag names; keep
-  # them equal (tests/ci/test_omn26651_hardcoded_model_config_wiring.py).
+  # OMN-26651, OMN-28038, OMN-28228: the hard-coded model and parameter guard
+  # (check-hardcoded-model-config-compute) over the staged lines, ratcheted against
+  # config/hardcoded_model_config_baseline.yaml, which only shrinks. The judged families are
+  # M, E, E-LAN, T and N (model ids, inference endpoints, lab-subnet and private addresses, tier
+  # aliases, engine names), the operational-literal families O, G, F, P, S, H and B (a limit,
+  # timeout, interval, threshold or port number, a first-party URL, a filesystem location, a
+  # repository list, a ruling stamp bound as a value, a lab host list, a budget or cap constant),
+  # A (a generic loopback, any-address or container-gateway host) and K (a pod resource quantity
+  # in a manifest). Rulings 2026-12-21T12:03:22Z: such a value lives only as a contract default;
+  # code reads it and holds no default of its own. Every finding the repository held when it
+  # adopted a rule sits in the baseline, and a move into a contract default removes its entry.
+  # The rev is newer than the repository's library lock: it carries the rules and the faster scan
+  # of the hook only. CI twin: job hardcoded-model-config in .github/workflows/ci.yml, whose
+  # core_ref is the commit this tag names; keep them equal
+  # (tests/ci/test_omn26651_hardcoded_model_config_wiring.py).
   - repo: https://github.com/OmniNode-ai/omnibase_core
-    rev: dev-20261221092308-c0b38edbe005
+    rev: dev-20261223200620-204a6183e6b5
     hooks:
       - id: check-hardcoded-model-config-compute
         require_serial: true
@@ -352,13 +355,14 @@ repos:
   #
   # The canonical-file-shape hook runs the node_canonical_file_shape_check_compute entry
   # (hook id unchanged), pinned to an omnibase_core dev-merge tag. Its own block below.
+  # It runs at the commit stage, at the revision and rules of the CI job, so a new
+  # suppression comment is refused before the push.
   - repo: https://github.com/OmniNode-ai/omnibase_core
     rev: dev-20261102220633-94e1a6ca2a62
     hooks:
       - id: canonical-file-shape
         args: [--rules, file-shape]
         require_serial: true
-        stages: [manual]
   - repo: https://github.com/OmniNode-ai/omnibase_core
     rev: 031148215620031436cba30619bbae67c0bb38ad # pragma: allowlist secret
     hooks:
@@ -673,6 +677,21 @@ repos:
         pass_filenames: true
         stages: [pre-commit]
 
+      # OMN-20785: the hostile reviewer runs only with these standing rules, so a
+      # rules file that fails the schema is refused before it lands. The checker is
+      # omniintelligence's `validate-rules`, installed from its release; tiktoken is
+      # listed because that release imports it without declaring it. CI twin: the
+      # "Standing review rules file" step of the lint-group-5 job in ci.yml.
+      - id: validate-review-rules
+        name: Standing review rules file validates (OMN-20785)
+        language: python
+        language_version: python3.12
+        additional_dependencies: ['omninode-intelligence==0.25.7', 'tiktoken>=0.7.0']
+        entry: python -m omniintelligence.review_pairing.cli_review validate-rules --rules-file
+        files: ^\.onex/review/standing_rules\.yaml$
+        require_serial: true
+        stages: [pre-commit]
+
       # OMN-10580: Leaked-literals gate — blocks hardcoded LAN IPs, personal
       # paths, private model IDs from being committed. Add an inline annotation
       # to exempt a legitimate occurrence (see knowledge-base-internal:reference/omnimarket-leaked-literals-gate.md).
@@ -730,7 +749,7 @@ repos:
       - id: node-chain-scenarios
         name: Node chain scenario tests (OMN-28227)
         language: system
-        entry: bash -c 'env -u PYTHONPATH uv run --frozen pytest tests/chains/scenarios/test_generated_scenario_tests.py tests/chains/scenarios/test_node_scenario_coverage.py src/omnimarket/nodes/*/tests/test_chain_scenarios.py --deselect=src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py -q -n 0 -p no:randomly --no-cov'
+        entry: bash -c 'env -u PYTHONPATH uv run --frozen pytest tests/chains/scenarios/test_generated_scenario_tests.py tests/chains/scenarios/test_node_scenario_coverage.py src/omnimarket/nodes/*/tests/test_chain_scenarios.py -q -n 0 -p no:randomly --no-cov'
         files: ^(\.github/workflows/ci\.yml|\.pre-commit-config\.yaml|src/omnimarket/(handlers/chain_scenarios/.*|nodes/.+/(contract\.yaml|chain_scenario_receipts\.json|tests/test_chain_scenarios\.py))|tests/chains/scenarios/(test_generated_scenario_tests\.py|test_node_scenario_coverage\.py|node_scenario_tests_not_run\.yaml))$
         pass_filenames: false
         stages: [pre-commit]
@@ -843,6 +862,7 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # before-writing: a new test file goes into the durations record in the same commit; the hook prints the record command
       - id: test-duration-record-check
         name: Added test files are in the durations record (OMN-23560)
         language: system
@@ -884,6 +904,7 @@ repos:
       # (or anything but FOUND). Scoped to change contracts; contracts with no
       # `provisioning:` cell pass without a read. The refusal controls run in CI with
       # the tests/handlers shard.
+      # before-writing: a ticket contract that declares provisioning: lists only {key, read_command} entries, and each read command answers FOUND on its first line
       - id: provisioning-ratchet
         name: Declared store keys are provisioned on the target (OMN-27465)
         language: system
@@ -1712,11 +1733,15 @@ repos:
 
       # OMN-26424: a staged change that ADDS a read of a setting (an environment variable, a workflow `vars.` variable, an image build
       # argument) that no overlay declares is refused. Reads the declared_settings register under the overlay roots of this host
-      # (ONEX_SKILL_OVERLAY_ROOTS); a staged diff that adds no read passes without them. A merge commit is judged against the merged-in branch, so only this change counts and not what that branch brought. SYNC with ci.yml job undeclared-read-check.
+      # (ONEX_SKILL_OVERLAY_ROOTS); a staged diff that adds no read passes without them. A merge commit is judged
+      # against the merged-in branch, so only this change counts and not what that branch brought. SYNC with ci.yml job undeclared-read-check.
+      # OMN-28096: when the checkout holds the settings export the CI job downloads (.declared-settings-export/, never committed;
+      # the declared-settings-register artifact of the private settings repository), that file alone is the register, as in CI: a stale or
+      # altered export is INDETERMINATE, never a fall back to the file register.
       - id: undeclared-read-check
         name: Undeclared read check (OMN-26424)
         language: system
-        entry: bash -c 'base=HEAD; test -f "$(git rev-parse --git-path MERGE_HEAD)" && base=MERGE_HEAD; git diff --cached -U0 --no-color --no-renames "$base" | uv run python -m omnimarket.nodes.node_undeclared_read_check_compute.runtime_undeclared_read_check --overlays-root "${ONEX_SKILL_OVERLAY_ROOTS:-}"'
+        entry: bash -c 'base=HEAD; test -f "$(git rev-parse --git-path MERGE_HEAD)" && base=MERGE_HEAD; export_file=.declared-settings-export/declared_settings.export.json; register=(); test -f "$export_file" && register=(--register-file "$export_file"); git diff --cached -U0 --no-color --no-renames "$base" | uv run python -m omnimarket.nodes.node_undeclared_read_check_compute.runtime_undeclared_read_check --overlays-root "${ONEX_SKILL_OVERLAY_ROOTS:-}" "${register[@]}"'
         files: ^(src/|scripts/|docker/|\.github/workflows/|Dockerfile)
         pass_filenames: false
         require_serial: true
@@ -1750,6 +1775,7 @@ repos:
       # profile or a publish topic with nothing consuming it and no lab_proof_surface is refused here, before the landing lab
       # proof spends a slot to refuse it. Scoped to the node directories the staged files touch, so no baseline exists.
       # SYNC with ci.yml step "Contract lab surface gate (changed nodes)".
+      # before-writing: every command topic of a node folder you touch needs a caller, also one that had none before your change; add the caller, or declare caller_owed with the criterion that will add it
       - id: contract-lab-surface
         name: Contract lab surface (OMN-28118)
         language: system
@@ -2084,6 +2110,7 @@ repos:
 
       # OMN-17427: every ticket contract loads as omnibase_core's ModelTicketContract.
       # SYNC with ci.yml "Contract Compliance Check" and contract-validation.yml.
+      # before-writing: the ticket contract loads as omnibase_core ModelTicketContract: a dod_evidence id is at most 50 characters, and delivers names only criteria a dod_evidence item binds
       - id: ticket-contract-schema
         name: Ticket contracts load as omnibase_core ModelTicketContract (OMN-17427)
         language: system
@@ -2160,6 +2187,7 @@ repos:
       # OMN-20032: a new or changed dod_evidence item must bind a criterion the contract
       # lists. Check-only against HEAD. SYNC with the ci.yml lint step
       # "dod_evidence items bind a listed criterion (OMN-20032)".
+      # before-writing: a new or changed dod_evidence item binds a criterion label the contract lists; an item scoped local_done_gate binds none, and an item whose checks are all commands may bind none; at least one new or changed item binds one and runs hosted
       - id: dod-evidence-binds-listed-criterion
         name: dod_evidence items bind a listed criterion (OMN-20032)
         language: system
@@ -2413,6 +2441,7 @@ repos:
         pass_filenames: false
         stages: [pre-push]
 
+      # before-writing: a change under src/, docker/ or deploy/, or to a Dockerfile, owes its ticket contract one dod_evidence item whose id holds integration-proof, scoped local_done_gate, with a command on a live surface that does not start with uv run; that item carries no binds_ac
       - id: ticket-contract-prerequisite
         name: Ticket contract at pushed head (OMN-20864)
         language: system
@@ -2775,6 +2804,19 @@ repos:
         pass_filenames: false
         stages: [manual]
 
+      # OMN-28278: a command topic that no contract reads is refused unless it is on the
+      # shrink-only list. Here it judges the planted cases and the listed entries only:
+      # without the other packages a new unread topic cannot be told from one they read,
+      # so that refusal comes from the `contract-topic-graph` job in ci.yml, which runs
+      # the same file with every package checked out.
+      - id: command-topic-without-reader
+        name: Command topics with no reader only shrink
+        language: system
+        entry: bash -c 'env -u PYTHONPATH -u CONTRACT_GRAPH_CHECKOUT_ROOT uv run --frozen pytest tests/validators/test_contract_topic_graph.py -q -k command_topic_without_reader --no-cov -p no:randomly'
+        files: ^(src/omnimarket/nodes/.*/contract\.yaml|tests/validators/(test_contract_topic_graph\.py|command_topics_without_reader(_ceiling)?\.yaml))$
+        pass_filenames: false
+        stages: [pre-commit]
+
       # OMN-13624 (WS-C SEA Phase 7.1): generated-node golden-chain gate.
       # Executes the two canonical self-extension loop proofs when generation
       # node source or the golden-chain test files themselves change.
@@ -2940,6 +2982,7 @@ repos:
 
       # OMN-27154: no new lab machinery or lab host name in this public repository.
       # Judges what the working tree adds against origin/dev; no network. CI: ci.yml 'Lab boundary gate (OMN-27154)'.
+      # before-writing: added lines name no private host, address, account, credential or repository, and code in a node folder reads settings from the injected settings store, never from the process environment
       - id: lab-boundary
         name: "Lab boundary: no private value in added lines (SYNC ci.yml)"
         entry: uv run python -m omnimarket.nodes.node_public_boundary_check_compute --base-ref origin/dev

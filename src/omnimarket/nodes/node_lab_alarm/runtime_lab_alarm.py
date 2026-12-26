@@ -17,11 +17,13 @@
                             and the alarms are delivered.
 ``dev-tag-heartbeat-probe``  the same read, keeping no streak and delivering nothing.
 
+``delegation-consumer-live``       read the broker's groups; alarm when no live member consumes the delegate-skill
+                                  topic. ``delegation-chain-canary`` runs it too, in the same tick.
 ``delegation-chain-canary``        read the canary workflow's newest completed run; a breach alarms once its streak of
                                    breaching runs reaches the persistence bound, and the alarms are delivered.
 ``delegation-chain-canary-probe``  the same read, keeping no streak and delivering nothing.
 
-``work-ledger-projection-stale``        compare the ledger file's newest row with the projection's; a breach alarms once its
+``work-ledger-projection-stale``        read the age of the newest stored row from the live source; a breach (old, none, or unreadable) alarms once its
                                         streak of breaching runs reaches the persistence bound, and the alarms are delivered.
 ``work-ledger-projection-stale-probe``  the same read, keeping no streak and delivering nothing.
 
@@ -60,7 +62,6 @@ from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.nodes.node_lab_alarm.adapters.bus_adapters import (
     BusProjectionNewest,
     GatewayCanaryRunSource,
-    ledger_newest_reader,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.inmemory_adapters import (
     InMemoryCanaryRunSource,
@@ -70,7 +71,6 @@ from omnimarket.nodes.node_lab_alarm.adapters.inmemory_adapters import (
     InMemoryHeartbeatSource,
     InMemoryHeldState,
     InMemoryLag,
-    InMemoryLedgerNewest,
     InMemoryListenerProbe,
     InMemoryManifest,
     InMemoryProjectionNewest,
@@ -208,6 +208,7 @@ from omnimarket.nodes.node_lab_alarm.runtime_lab_alarm_conditions import (
     add_condition_parsers,
     journal_exit,
     run_condition_verb,
+    run_delegation_consumer_live,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import (
     load_overlay as load_delivery_overlay,
@@ -807,7 +808,6 @@ def _inmemory_projection_handler(
 ) -> HandlerWorkLedgerProjectionStale:
     return HandlerWorkLedgerProjectionStale(
         settings=settings,
-        ledger=InMemoryLedgerNewest(error="no fixture ledger"),
         projection=InMemoryProjectionNewest(error="no fixture projection"),
         streaks=InMemoryGrowthStreaks(),
         delivery=_delivery_for(overlay),
@@ -822,7 +822,6 @@ def _runtime_projection_handler(
 ) -> HandlerWorkLedgerProjectionStale:
     return HandlerWorkLedgerProjectionStale(
         settings=settings,
-        ledger=ledger_newest_reader(overlay.bus.lane, settings, clock),
         projection=BusProjectionNewest(overlay.bus.lane, settings.timeout_seconds),
         streaks=FileGrowthStreaks(Path(settings.persistence.streak_path)),
         delivery=_delivery_for(overlay),
@@ -898,6 +897,23 @@ def run_work_ledger_projection_stale(
     if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
         return _PROJECTION_EXIT[EnumWorkLedgerProjectionStaleOutcome.ALARM]
     return _PROJECTION_EXIT[result.outcome]
+
+
+def _delegation_consumer_tick(canary_verb: str, overlay: ModelLabAlarmOverlay) -> int:
+    """The delegation-consumer-live condition, run by the canary's own schedule (OMN-27589)."""
+    verb = "delegation-consumer-live"
+    if canary_verb.endswith("-probe"):
+        verb += "-probe"
+    return journal_exit(
+        verb, run_delegation_consumer_live(verb, overlay=overlay), overlay=overlay
+    )
+
+
+def _tick_exit(first: int, second: int) -> int:
+    """One exit for a tick of two conditions: an alarm of either wins, else the first that is not OK."""
+    if 2 in (first, second):
+        return 2
+    return first or second
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -991,13 +1007,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.verb in CONDITION_VERBS:
         return run_condition_verb(args.verb, args.fault, overlay=overlay)
     if args.verb.startswith("delegation-chain-canary"):
-        return journal_exit(
+        canary_exit = journal_exit(
             args.verb,
             run_delegation_chain_canary(
                 args.verb, EnumDelegationChainCanaryFault(args.fault), overlay=overlay
             ),
             overlay=overlay,
         )
+        return _tick_exit(canary_exit, _delegation_consumer_tick(args.verb, overlay))
     if args.verb.startswith("work-ledger-projection-stale"):
         return journal_exit(
             args.verb,

@@ -154,7 +154,8 @@ async def test_tab_shows_each_services_state_and_refreshes_after_start_and_stop(
         shown = str(app.screen.query_one("#docker-services").render())
         for row in (
             "Database  ● Ready",
-            "Event bus  ○ Starting",
+            # Amended 2026-12-24 (OMN-26620 AC223): the services as the page names them; the history is not kept there.
+            "Message server  ○ Starting",
             "Worker  ○ Stopped",
         ):
             name, state = row.split("  ", 1)

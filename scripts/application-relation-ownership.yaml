@@ -399,6 +399,15 @@ db_io:
       migration: src/omnimarket/nodes/node_gate_store_effect/migrations/0000_create_gate_store.sql
       access: read_write
       role: gate_store_steps
+    # OMN-27099: the one-row state of node_claude_review_budget_admission_effect. The node opens its
+    # own connection from the DSN variable its contract names; declared here for the same OMN-15361
+    # SQL gate reason as the gate store above. Created directly in omninode_internal.
+    - name: claude_review_budget_authority
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_claude_review_budget_admission_effect/migrations/0000_create_claude_review_budget_authority.sql
+      access: read_write
+      role: claude_review_budget_authority
     # OMN-23776: the three relations of node_ticket_hand_edit_alarm_effect. The node opens its
     # own connection from the overlay's DSN variable, so its contract declares no db_io
     # projection binding (the topology grants no table to it); declared here for the same
@@ -509,6 +518,14 @@ db_io:
       migration: src/omnimarket/nodes/node_projection_dod_verdict/migrations/0000_create_dod_verify_runs.sql
       access: read_write
       role: dod_verify_runs_projection_table
+    # OMN-28271: one row per acceptance criterion per verification run, keyed
+    # on the run's three columns plus the criterion. No sequence of its own.
+    - name: dod_verify_criterion_verdicts
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_projection_dod_verdict/migrations/0005_create_dod_verify_criterion_verdicts.sql
+      access: read_write
+      role: dod_verify_criterion_verdicts_projection_table
     # OMN-18999 (surface 2 of 4 under OMN-18946): register this repository as
     # the CATALOG owner of the physical relation `prod_promotion_gate_decisions`
     # -- one durable row per prod-promotion-gate evaluation, keyed on the
@@ -1299,6 +1316,18 @@ db_io:
       migration: docker/migrations/forward/116_create_branch_deploy_state.sql
       access: read_write
       role: branch_deploy_orchestrator_state
+    - name: lab_fill_workflow_state
+      database_ref: application
+      schema: public
+      migration: docker/migrations/forward/121_create_rsd_workflow_state_tables.sql
+      access: read_write
+      role: lab_fill_orchestrator_state
+    - name: function_generation_workflow_state
+      database_ref: application
+      schema: public
+      migration: docker/migrations/forward/121_create_rsd_workflow_state_tables.sql
+      access: read_write
+      role: function_generation_orchestrator_state
     # OMN-26495: the overlay store, one row per overlay id and digest, created by
     # node_projection_overlay_store's own node-owned migration 0000. Migration 0002
     # (operator_paths) alters it, and the OMN-15361 SQL ownership gate on the
@@ -1331,6 +1360,237 @@ db_io:
       migration: src/omnimarket/nodes/node_projection_agent_message/migrations/0000_create_agent_messages.sql
       access: read_write
       role: agent_message_projection_table
+    # Tables their node contracts declare and this list had not named. Each entry is
+    # the contract's own declaration; tests/contracts/test_contract_tables_have_an_owner.py
+    # refuses the next one that is missing.
+    - name: agent_actions
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_agent_actions/migrations/0000_create_agent_observability_tables.sql
+      access: write
+      role: agent_actions
+    - name: agent_detection_failures
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_agent_actions/migrations/0000_create_agent_observability_tables.sql
+      access: write
+      role: agent_detection_failures
+    - name: agent_execution_logs
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_agent_actions/migrations/0000_create_agent_observability_tables.sql
+      access: write
+      role: agent_execution_logs
+    - name: agent_routing_decisions
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_routing_decision/migrations/0021_create_agent_routing_decisions.sql
+      access: read_write
+      role: routing_decisions
+    - name: agent_status_events
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_agent_actions/migrations/0000_create_agent_observability_tables.sql
+      access: write
+      role: agent_status_events
+    - name: agent_transformation_events
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_agent_actions/migrations/0000_create_agent_observability_tables.sql
+      access: write
+      role: agent_transformation_events
+    - name: capability_scores
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_canary_score_reducer/migrations/0001_create_capability_scores.sql
+      access: write
+      role: capability_scores
+    - name: context_roi_scores
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_context_roi/migrations/001_create_context_roi_scores.sql
+      access: read_write
+      role: scores
+    - name: delegation_budget_applied_events
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_delegation/migrations/0056_delegation_budget_applied_events.sql
+      access: write
+      role: budget_applied_events
+    - name: delegation_budget_state
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_delegation/migrations/0019_delegation_budget_state.sql
+      access: read_write
+      role: budget_state
+    - name: delegation_judge_verdict_events
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_delegation/migrations/0016_delegation_judge_verdict_events.sql
+      access: write
+      role: judge_verdict_events
+    - name: dep_health_findings
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_dep_health/migrations/001_create_dep_health_findings.sql
+      access: write
+      role: findings
+    - name: done_items
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_projection_done_items/migrations/0000_create_done_items.sql
+      access: read_write
+      role: done_items
+    - name: eval_item_scores
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_eval_results/migrations/0000_create_eval_results_tables.sql
+      access: read_write
+      role: eval_item_scores
+    - name: eval_item_traces
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_eval_results/migrations/0000_create_eval_results_tables.sql
+      access: read_write
+      role: eval_item_traces
+    - name: eval_run_closes
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_eval_results/migrations/0000_create_eval_results_tables.sql
+      access: read_write
+      role: eval_run_closes
+    - name: eval_run_rates
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_eval_results/migrations/0000_create_eval_results_tables.sql
+      access: read_write
+      role: eval_run_rates
+    - name: experiment_arm_results
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_experiment_result/migrations/0000_create_experiment_arm_results.sql
+      access: read_write
+      role: experiment_arm_results
+    - name: floor_integration_pass
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_projection_floor_integration/migrations/0002_create_floor_integration_pass.sql
+      access: read_write
+      role: floor_integration_pass
+    - name: floor_integration_rows
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_projection_floor_integration/migrations/0000_create_floor_integration_rows.sql
+      access: read_write
+      role: floor_integration_rows
+    - name: instruction_eval_aggregate_snapshots
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_instruction_eval/migrations/0001_create_instruction_eval_aggregate_snapshots.sql
+      access: write
+      role: instruction_eval_aggregate
+    - name: llm_cost_aggregates
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_cost_summary/migrations/0001_create_llm_cost_aggregates.sql
+      access: write
+      role: cost_summary
+    - name: merge_override_open_findings
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_merge_override_alarm_effect/migrations/0001_create_merge_override_tables.sql
+      access: write
+      role: merge_override_open_findings
+    - name: merge_override_pending
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_merge_override_alarm_effect/migrations/0001_create_merge_override_tables.sql
+      access: read_write
+      role: merge_override_pending
+    - name: merge_override_receipts
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_merge_override_alarm_effect/migrations/0001_create_merge_override_tables.sql
+      access: read_write
+      role: merge_override_receipts
+    - name: merge_override_verdicts
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_merge_override_alarm_effect/migrations/0001_create_merge_override_tables.sql
+      access: read_write
+      role: merge_override_verdicts
+    - name: nightly_loop_configs
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_nightly_loop_controller/migrations/001_create_nightly_loop_tables.sql
+      access: read
+      role: config
+    - name: overlay_store_audit
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_projection_overlay_store/migrations/0003_overlay_store_revision_provenance_audit.sql
+      access: write
+      role: overlay_store_audit
+    - name: overlay_store_provenance
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_projection_overlay_store/migrations/0003_overlay_store_revision_provenance_audit.sql
+      access: write
+      role: overlay_store_provenance
+    - name: overlay_store_revision
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_projection_overlay_store/migrations/0003_overlay_store_revision_provenance_audit.sql
+      access: write
+      role: overlay_store_revision
+    - name: overlay_store_write
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_projection_overlay_store/migrations/0003_overlay_store_revision_provenance_audit.sql
+      access: write
+      role: overlay_store_write
+    - name: pattern_learning_artifacts
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_pattern_learning/migrations/0000_create_pattern_learning_artifacts.sql
+      access: read_write
+      role: artifacts
+    - name: pr_merged_events
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_pr_merged_projection/migrations/0001_create_pr_merged_events.sql
+      access: write
+      role: pr_merged_events
+    - name: router_performance_metrics
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_agent_actions/migrations/0000_create_agent_observability_tables.sql
+      access: write
+      role: router_performance_metrics
+    - name: skill_execution_snapshots
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_skill_executions/migrations/0001_create_skill_execution_snapshots.sql
+      access: write
+      role: skill_executions_aggregate
+    - name: tenant_inference_credentials
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_tenant_credentials/migrations/0000_create_tenant_inference_credentials.sql
+      access: read_write
+      role: credentials
+    - name: view_seam_readings
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_view_seam_reading_reducer/migrations/0001_create_view_seam_readings.sql
+      access: write
+      role: view_seam_readings
+    - name: work_ledger_seq_conflicts
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_projection_work_ledger/migrations/0009_work_ledger_seq_unique.sql
+      access: write
+      role: work_ledger_seq_conflicts
 
 database_objects:
   # OMN-23888: the trigger helper migration 114 creates for code_eval_trial_state.
@@ -1359,6 +1619,22 @@ database_objects:
   # The gate treats a function a migration creates, and one a trigger names, as
   # an application target needing exactly one owner; a table row does not cover it.
   - name: refresh_work_state_panel_state_updated_at
+    kind: function
+    database_ref: application
+    schema: public
+    domain: OMNINODE_INTERNAL
+    owner_declaration: service:omnimarket_projection_migration_runner
+    function_signature: ()
+    writers: []
+  - name: refresh_lab_fill_workflow_state_updated_at
+    kind: function
+    database_ref: application
+    schema: public
+    domain: OMNINODE_INTERNAL
+    owner_declaration: service:omnimarket_projection_migration_runner
+    function_signature: ()
+    writers: []
+  - name: refresh_function_generation_workflow_state_updated_at
     kind: function
     database_ref: application
     schema: public

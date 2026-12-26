@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: concord_row_publish_effect
+version: "0.1.0"
+description: "Publishes each work and message row of a Concord store once, with its full text."
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_concord_row_publish_effect: omnimarket.nodes.node_concord_row_publish_effect
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: true
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_write
+dependencies:
+  - "omnibase_core>=0.39.0"
+  - "omnibase_infra"
+  - "omnibase-spi>=0.23.15,<0.24.0"
+  - "pyyaml>=6.0"
+  - "pydantic>=2.0"
+tags: [effect, concord, capture]
+pack: "operator_tooling"
+display_name: "Effect: Concord Row Publisher"
+node_role: "effect"
+license: "MIT"

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -14,6 +15,9 @@ from omnimarket.events.pr_arm_gate import (
     EnumArmDecision,
     ModelArmGateDecision,
     ModelArmGateRequest,
+)
+from omnimarket.nodes.node_pr_landing_github_effect.handlers.pending_command import (
+    LoadLanding,
 )
 from omnimarket.nodes.node_pr_landing_github_effect.models import (
     EnumPrLandingGithubMode,
@@ -43,6 +47,10 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingre
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_workflow_row import (
     ModelPrLandingWorkflowRow,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
+    InMemoryPrLandingRowStore,
+    encode_row,
 )
 from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.enum_head_check_verdict import (
     EnumHeadCheckVerdict,
@@ -282,6 +290,31 @@ class FixedGateFacts:
             else (),
             unknown_detail=self.unreadable,
         )
+
+
+def landing_reader(store: InMemoryPrLandingRowStore) -> LoadLanding:
+    async def load(key: str) -> tuple[str, int] | None:
+        row, version = await store.load(key)
+        return (encode_row(row), version) if row is not None else None
+
+    return load
+
+
+def pending_command(
+    expected: ModelPrLandingGithubRequest,
+) -> Callable[[ModelPrLandingGithubRequest, ModelGithubPrStateFact], Awaitable[bool]]:
+    """One exact outstanding request for isolated GitHub transport fixtures."""
+
+    async def matches(
+        command: ModelPrLandingGithubRequest, policy_read: ModelGithubPrStateFact
+    ) -> bool:
+        return (
+            command == expected
+            and policy_read.base_ref == "dev"
+            and policy_read.base_sha == "a" * 40
+        )
+
+    return matches
 
 
 def passing_gate_facts(*heads: str) -> FixedGateFacts:

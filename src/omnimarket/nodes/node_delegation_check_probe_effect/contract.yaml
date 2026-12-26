@@ -98,6 +98,10 @@ fall_through:
   checks: [C13, C14]
   secret_ref: llm.openrouter.api_key
   key_env: ONEX_CHECK_FALLTHROUGH_KEY
+  # OMN-28022: the lab's one OpenRouter key, read by reference from the store the test tenant's token is read from. A machine
+  # that cannot read it resolves secret_ref as before.
+  store_folder: /lab-provider-keys
+  store_key: OPENROUTER_API_KEY
 # The tick publishes the run record on the result topic under the runtime's broker login.
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"

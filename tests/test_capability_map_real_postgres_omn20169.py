@@ -25,6 +25,7 @@ from omnimarket.nodes.node_projection_delegation_capability_map.handlers import 
 from omnimarket.nodes.node_projection_delegation_capability_map.lab_run import (
     build_map_run,
 )
+from omnimarket.projection.handler_shim import RUNTIME_INJECTED_KEYS
 from tests.node_overlay_support import CAPABILITY_MAP_OVERLAY, install_node_overlay
 
 _MIGRATIONS = (
@@ -190,6 +191,31 @@ async def test_capability_cells_round_trip_and_ordering_on_real_postgres() -> No
             )
             == newer
         )
+
+
+@pytest.mark.integration
+async def test_a_run_beside_the_runtime_keys_writes_its_cell_on_real_postgres() -> None:
+    """OMN-28344: the delivery the runtime hands the writer lands its cell."""
+    tenant = uuid4()
+    values: dict[str, object] = {
+        "_db": object(),
+        "_event_type": "omnimarket.runtime-keys",
+        "_topic": "onex.evt.omnimarket.runtime-keys.v1",  # onex-topic-allow: test value
+        "_partition": 3,
+        "_offset": 42,
+        "_envelope_id": uuid4(),
+        "_envelope_timestamp": _OBSERVED,
+        "_tenant_id": str(tenant),
+    }
+    delivery = _payload(tenant) | {key: values[key] for key in RUNTIME_INJECTED_KEYS}
+    async with _migrated_writer() as (writer, reader):
+        result = await asyncio.to_thread(writer.handle, delivery)
+        assert result["rows_upserted"] == 1
+        rows = await reader.execute(
+            "SELECT map_run_id FROM public.delegation_capability_cells",
+            tenant=str(tenant),
+        )
+        assert rows == [{"map_run_id": delivery["map_run_id"]}]
 
 
 @pytest.mark.integration

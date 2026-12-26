@@ -174,13 +174,16 @@ def _without_retired_host_table_root(env: Mapping[str, str]) -> Mapping[str, str
 
 def resolve_lab_hosts_table(
     environ: Mapping[str, str] | None = None,
+    *,
+    files: bool = True,
 ) -> ModelLabHostsTable:
     """The whole lab host table: the pinned file, else the overlay roots the caller declared.
 
     Hosts come with the table's ``unit_needs`` (what units of named repositories need of a host), which
     are not overlay keys. The table is read from the overlays repository through ``ONEX_SKILL_OVERLAY_ROOTS``
     only: the config owner's copy (retired) is neither searched nor served when a shell lists it. A broken
-    selected source refuses; no host values are packaged.
+    selected source refuses; no host values are packaged. ``files=False`` is the customer-path read (OMN-27465):
+    the pinned file, else the settings store, else a root the process itself declares; no other root is opened.
     Raises :class:`NodeOverlayError` when no source supplies a valid table."""
     env = os.environ if environ is None else environ
     spec = overlay_key_spec("lab_hosts.hosts")
@@ -197,6 +200,7 @@ def resolve_lab_hosts_table(
         OVERLAY_DOCUMENT_MODELS[spec.overlay_id],
         _without_retired_host_table_root(env),
         missing_message=missing_message,
+        files=files,
     )
     if not isinstance(document, ModelLabHostsTable):
         raise NodeOverlayError(

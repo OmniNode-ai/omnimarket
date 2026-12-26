@@ -37,6 +37,50 @@ from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_ti
 READING_FILE = "floor-reading.json"
 RESULT_FILE = "floor-result.json"
 FAILED_REFUSAL = "backfill-failed"
+STEP_FILE = "floor-step"
+#: The step's parts in the order it runs them; some are skipped by a pass that derives nothing.
+FLOOR_STEPS = (
+    "open-changes",
+    "snapshot",
+    "queued-tickets",
+    "clone-reads",
+    "job-history",
+    "derive",
+    "store",
+    "alarm",
+)
+
+
+class FloorStepClock:
+    """Name the part under way in ``path`` and write each finished part's seconds to stderr."""
+
+    def __init__(self, path: Path, now: Callable[[], datetime]) -> None:
+        self._path, self._now = path, now
+        self._running: tuple[str, datetime] | None = None
+
+    def __call__(self, name: str) -> None:
+        self.close()
+        self._running = (name, self._now())
+        self._path.write_text(name, encoding="utf-8")
+
+    def close(self) -> None:
+        if self._running is None:
+            return
+        name, since = self._running
+        seconds = (self._now() - since).total_seconds()
+        sys.stderr.write(f"STAGE backfill-step name={name} seconds={seconds:.1f}\n")
+        sys.stderr.flush()
+        self._running = None
+
+
+def _unfinished(path: Path) -> str:
+    """Which part a failed step was in and which it never reached; empty when it named none."""
+    try:
+        name = path.read_text(encoding="utf-8").strip()
+        rest = FLOOR_STEPS[FLOOR_STEPS.index(name) :]
+    except (OSError, ValueError):
+        return ""
+    return f" in {name}; not finished: {', '.join(rest)}"
 
 
 class ModelFloorProcessSettings(BaseModel):
@@ -68,12 +112,14 @@ def isolated_floor_keeper(
     A refused pass derives nothing and reads no clone, so it stays in this process.
     """
     reading_file, result_file = work_dir / READING_FILE, work_dir / RESULT_FILE
+    step_file = work_dir / STEP_FILE
 
     def keep(reading: ModelFloorBackfillRequest, /) -> ModelFloorBackfillResult:
         if reading.refusal:
             return fallback(reading)
         reading_file.write_text(reading.model_dump_json(), encoding="utf-8")
         result_file.unlink(missing_ok=True)
+        step_file.unlink(missing_ok=True)
         argv = [
             sys.executable,
             "-m",
@@ -105,6 +151,7 @@ def isolated_floor_keeper(
             why = "the step's process ran out of time"
         except (OSError, ValueError) as exc:
             why = f"{type(exc).__name__}: {exc}"[:200]
+        why += _unfinished(step_file)
         kept = fallback(reading.model_copy(update={"refusal": FAILED_REFUSAL}))
         return kept.model_copy(update={"unread": (f"backfill: {why}", *kept.unread)})
 

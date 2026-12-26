@@ -300,6 +300,7 @@ def test_not_judged_expected_rungs_with_no_lanes_running() -> None:
     assert verdict.verdict is Verdict.OK
     assert verdict.not_judged == (
         "agent calls: the caller read no hook events",
+        "model failure share: not judged, the caller read no attempt records",
         "expected rungs: no lanes running",
     )
 

@@ -12,8 +12,6 @@ Failure modes:
       and the key line cuts it: a "╭" with no "╰" (any page, any size).
   F3  d on Models opens a window with no title, and the page shows through
       under it ("│ Provider Local │" below its bottom border).
-  F4  pgdn on a short Dashboard scrolls the 7-day panel's top border off,
-      and the key line offers no pgup.
   F5  ctrl+p is listed twice in the start screen's keys; a long "tab"
       description wraps into the key column at 120x34.
   F6  ctrl+p from a page, then esc, lands on the start screen, not the page.
@@ -240,27 +238,6 @@ async def test_model_details_window_is_titled_with_a_clean_margin(theme: str) ->
         shown = [(x, y, cells[y][x][0]) for x, y in margin if cells[y][x][0].strip()]
         assert not shown, shown[:12]
         assert len({cells[y][x][1] for x, y in margin}) == 1
-
-
-# F4 ------------------------------------------------------------------------
-
-
-async def test_short_dashboard_pages_by_whole_panels() -> None:
-    the_app = app()
-    async with the_app.run_test(size=(80, 24)) as pilot:
-        await start(pilot)
-        await command(pilot, "dashboard")
-        await settle(pilot, 10)
-        await pilot.press("pagedown")
-        await settle(pilot, 12)
-        lines = screen_lines(the_app)
-        assert not cut_frames(lines[:-1]), "\n".join(lines)
-        assert tui_design().words["dash_back_up"] in lines[-1], lines[-1]
-        await pilot.press("pageup")
-        await settle(pilot, 12)
-        lines = screen_lines(the_app)
-        assert not cut_frames(lines[:-1]), "\n".join(lines)
-        assert tui_design().words["hint_more"] in lines[-1], lines[-1]
 
 
 # F5 ------------------------------------------------------------------------

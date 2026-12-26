@@ -24,6 +24,9 @@ class ModelRegistryUnitsRequest(BaseModel):
     # A held unit is one an operator stopped on purpose (OMN-27660): an install writes its files and reloads the manager
     # but never enables or restarts its timer while the timer is stopped, so a drift run leaves the hold in place.
     held: bool = False
+    # A hand-installed systemd user unit this install replaces (its name without a suffix): the install disables its timer
+    # and keeps its files, records the name, and an uninstall or a rollback of this install enables it again.
+    retire_unit: str = Field(default="", pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9_.-]*)?$")
     # When a branch install of this unit stops being protected from the host reconcile (ISO 8601, UTC); empty
     # records no branch install. The reconcile reads it back from the install record.
     branch_install_expires_at: str = ""
@@ -149,6 +152,8 @@ class ModelRegistryUnitsRequest(BaseModel):
         default="",
         pattern=r"^(?:secret://onex/(?:[A-Za-z0-9][A-Za-z0-9_.-]*/)*[A-Za-z0-9][A-Za-z0-9_.-]*)?$",
     )
+    # The host file of the agent wake unit (OMN-28238): the agent hosts, how each is reached and what it runs.
+    agent_hosts_file: str = Field(default="", pattern=r"^(?:/[^\s]+)?$")
     # Set only with mode "dry-run": the verb the dry run was asked about; the handler returns its plan and touches nothing.
     plan_verb: Literal["kickstart", "uninstall", "rollback"] | None = None
 

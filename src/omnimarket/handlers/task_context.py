@@ -4,10 +4,11 @@
 
 A follow-up such as "make it shorter" says nothing without the task before it. The onex TUI
 gives the run of a follow-up the tasks answered before it, and any run the files the person
-chose, on the run's standard input: every account on the computer can list a program's
-arguments, and a file would stay behind. ``onex delegate`` typed in a terminal is given
-nothing. Earlier answers go to a model the person runs, or back to the provider that gave
-all of them, and to no other.
+chose and the text they pasted (AC207), on the run's standard input: every account on the
+computer can list a program's arguments, and a file would stay behind. A task typed in a
+terminal gets the text piped in with it when its line asks for that (``piped_text``, AC208).
+Earlier answers go to a model the person runs, or back to the provider that gave all of
+them, and to no other.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import sys
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
+from threading import Event
 from typing import Final
 from urllib.parse import urlsplit
 
@@ -29,12 +31,17 @@ __all__ = [
     "STAYS",
     "ChosenFile",
     "Exchange",
+    "Passage",
     "TaskContext",
+    "add",
     "connect",
     "fitting",
     "given",
+    "say_too_long",
     "server_in",
+    "was_too_long",
     "with_context",
+    "with_texts",
 ]
 
 #: Set for a run whose standard input holds a ``TaskContext``.
@@ -64,18 +71,28 @@ class ChosenFile:
 
 
 @dataclass(frozen=True)
+class Passage:
+    """Text that belongs to the task: pasted where ``mark`` stands in the task's words, or
+    piped in with it."""
+
+    text: str
+    mark: str = ""
+
+
+@dataclass(frozen=True)
 class TaskContext:
-    """The tasks answered before this one, oldest first, and the files chosen for it.
+    """The tasks answered before this one, oldest first, and what came with this one.
 
     ``answered_at`` is the server that gave all of those answers (``server_in``); it is
     empty when more than one did."""
 
     earlier: tuple[Exchange, ...] = ()
     files: tuple[ChosenFile, ...] = ()
+    texts: tuple[Passage, ...] = ()
     answered_at: str = ""
 
     def __bool__(self) -> bool:
-        return bool(self.earlier or self.files)
+        return bool(self.earlier or self.files or self.texts)
 
     def to_text(self) -> str:
         return json.dumps(asdict(self))
@@ -96,11 +113,16 @@ def _from_text(text: bytes) -> TaskContext:
         context = TaskContext(
             tuple(Exchange(**one) for one in said.get("earlier", ())),
             tuple(ChosenFile(**one) for one in said.get("files", ())),
+            tuple(Passage(**one) for one in said.get("texts", ())),
             said.get("answered_at", ""),
         )
     except (AttributeError, TypeError, ValueError):
         return TaskContext()
-    parts: list[Exchange | ChosenFile] = [*context.earlier, *context.files]
+    parts: list[Exchange | ChosenFile | Passage] = [
+        *context.earlier,
+        *context.files,
+        *context.texts,
+    ]
     words = [context.answered_at]
     words += [value for part in parts for value in asdict(part).values()]
     return context if all(isinstance(word, str) for word in words) else TaskContext()
@@ -108,16 +130,39 @@ def _from_text(text: bytes) -> TaskContext:
 
 #: What this run was given with its task.
 _given: ContextVar[TaskContext | None] = ContextVar("task_context", default=None)
+#: Set once no model of this run takes a task that long.
+_refused: ContextVar[Event | None] = ContextVar("task_too_long", default=None)
 
 
 def connect() -> None:
     """Take what this run was given; the programs it starts are not told of it."""
-    told = os.environ.pop(ON_STDIN, "")
+    told = bool(os.environ.pop(ON_STDIN, ""))
     _given.set(_from_text(sys.stdin.buffer.read()) if told and sys.stdin else None)
+    _refused.set(Event())
+
+
+def say_too_long() -> None:
+    """Tell whoever started this run that its task was too long for every model."""
+    if (refused := _refused.get()) is not None:
+        refused.set()
+
+
+def was_too_long() -> bool:
+    """Whether the task of this run was too long for every model."""
+    refused = _refused.get()
+    return refused is not None and refused.is_set()
+
+
+def add(text: str) -> None:
+    """Give this run ``text`` too, which was piped in with its task."""
+    now = given()
+    _given.set(replace(now, texts=(*now.texts, Passage(text))))
 
 
 def given() -> TaskContext:
     """What this run was given with its task."""
+    if ON_STDIN in os.environ:  # started from a source folder: no launcher took it
+        connect()
     return _given.get() or TaskContext()
 
 
@@ -128,8 +173,20 @@ def _block(text: str) -> str:
     return f"{marks}\n{text}\n{marks}"
 
 
+def _said(passage: Passage) -> str:
+    place = f"pasted into the task at {passage.mark}" if passage.mark else "piped in"
+    return f"The text {place}:\n{_block(passage.text)}"
+
+
+def with_texts(task: str, context: TaskContext) -> str:
+    """An answered ``task`` for the one after it: its words, and the text that is part of
+    them."""
+    return "\n\n".join([task, *map(_said, context.texts)])
+
+
 def with_context(task: str, context: TaskContext) -> str:
-    """The words the model gets: the files, the tasks before this one, and the task last."""
+    """The words the model gets: the files, the tasks before this one, the text that came
+    with it, and the task last."""
     parts = [
         f"A file of the project, {file.path}:\n{_block(file.text)}"
         for file in context.files
@@ -138,6 +195,7 @@ def with_context(task: str, context: TaskContext) -> str:
         f"An earlier task:\n{one.task}\nThe answer it got:\n{_block(one.answer)}"
         for one in context.earlier
     ]
+    parts += map(_said, context.texts)
     return "\n\n".join([*parts, f"The task now:\n{task}"]) if parts else task
 
 
@@ -153,20 +211,23 @@ def fitting(
     length: Callable[[str], int] = _bytes,
 ) -> TaskContext:
     """As much of ``context`` as goes with ``task`` in ``most`` of what ``length`` counts:
-    the files first, then the task just before it, whole or not at all, and older ones
-    while all fit in ``earlier``."""
+    the pasted texts and the files first, then the task just before it, whole or not at all,
+    and older ones while all fit in ``earlier``."""
 
-    def size(files: list[ChosenFile], tasks: list[Exchange]) -> int:
-        return length(with_context(task, TaskContext(tuple(tasks), tuple(files))))
+    def size(some: TaskContext) -> int:
+        return length(with_context(task, some))
 
-    files: list[ChosenFile] = []
+    kept = TaskContext(answered_at=context.answered_at)
+    for text in context.texts:
+        if size(more := replace(kept, texts=(*kept.texts, text))) <= most:
+            kept = more
     for file in context.files:
-        if size([*files, file], []) <= most:
-            files.append(file)
-    kept: list[Exchange] = []
+        if size(more := replace(kept, files=(*kept.files, file))) <= most:
+            kept = more
     for one in reversed(context.earlier):
-        more = [one, *kept]
-        if size(files, more) > most or (kept and size([], more) > earlier):
+        more = replace(kept, earlier=(one, *kept.earlier))
+        older = size(TaskContext(earlier=more.earlier)) if kept.earlier else 0
+        if size(more) > most or older > earlier:
             break
         kept = more
-    return replace(context, earlier=tuple(kept), files=tuple(files))
+    return kept

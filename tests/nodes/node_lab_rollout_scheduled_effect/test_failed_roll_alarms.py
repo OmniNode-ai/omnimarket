@@ -222,5 +222,5 @@ def test_failed_roll_alarms_from_the_host_tick_keeps_state_beside_the_hold(
             state_dir=state_dir,
             command_timeout_s=30,
         )
-    assert out.read_text(encoding="utf-8").count("lab-dev") == 1
+    assert out.read_text(encoding="utf-8").count("in namespace lab-dev") == 1
     assert (state_dir / "failed-roll-alarm.json").is_file()

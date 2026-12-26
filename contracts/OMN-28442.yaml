@@ -1,0 +1,138 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-28442
+title: The ticket closer calls a finished ticket unfinished in the runtime because a lab check cannot run there
+summary: 'A lab check is not started by the closer. Lab hosts already publish a request and a receipt per unit; the
+  closer answers the check from the newest pair with the same repository and command words or says there is none. AC5 to
+  AC8 are open on the ticket and this change does not deliver them. AC6 is integrated: no check of this contract
+  answers it.'
+delivers: [AC1, AC2, AC3, AC4]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched:
+- events
+- topics
+context:
+  ac_binding_provenance:
+    dod-omn28442-second-reader-cases:
+    - label: AC2
+      criterion_hash: e572d460231e4e50365ab1890117bf4c6bfa02d4306762b54a5b4099243e4944
+      proposed_by: lane=q-rsd-closerjoin-1300
+      accepted_by: lane=closerreader-1445
+      accepted_at: '2026-12-26T15:12:44Z'
+requirements:
+- id: req-omn28442-recorded-lab-run
+  statement: A lab check is answered by the recorded run of it.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a recorded run of a lab check carries the ticket, the requirement label, the check''s evidence
+      id, the command as the ticket''s contract states it, the full merged revision, the host, start, end, exit
+      code and the lane that produced it, and a record that lacks one of them is refused with the field''s name'
+  - id: AC2
+    statement: 'AC2: a recorded run answers its check only when a lab host ran exactly the command words of the contract
+      as merged on the base branch, its exit code is 0, the revision it ran is on the base branch or has the same tree
+      as a merged change of the ticket, that revision contains every merged change of the ticket, and the run is no older
+      than the limit; a check answers a requirement only when another lane than the one that proposed the binding accepted
+      it; each other case holds the ticket with its own reason'
+  - id: AC3
+    statement: 'AC3: without a record the closer says "no recorded result" for the check, neither failed nor passed,
+      and starts no process for a lab check'
+  - id: AC4
+    statement: 'AC4: the greatest age of a recorded run is read from the settings store, and an unread limit holds
+      the ticket and names the setting'
+evidence_requirements:
+- kind: tests
+  description: Run the recorded-run tests.
+  command: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_recorded_lab_run.py -q --no-cov -n
+    0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28442-record-fields
+  description: A record that lacks a field is refused with the field's name.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_recorded_lab_run.py -q --no-cov
+      -n 0 -p no:randomly -k record_names_every_field
+    cwd: .
+- id: dod-omn28442-answers-or-why
+  description: A record answers its check or the ticket is held with that case's reason.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_recorded_lab_run.py -q --no-cov
+      -n 0 -p no:randomly -k run_answers_or_names_why_not
+    cwd: .
+- id: dod-omn28442-absent-record
+  description: Without a record the closer says no recorded result and starts no process.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_recorded_lab_run.py -q --no-cov
+      -n 0 -p no:randomly -k absent_record_is_not_a_failure
+    cwd: .
+- id: dod-omn28442-age-setting
+  description: The greatest age is read from the settings store; unread holds and names it.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_recorded_lab_run.py -q --no-cov
+      -n 0 -p no:randomly -k age_limit_is_a_setting
+    cwd: .
+- id: dod-omn28442-real-callers
+  description: The closer's own verifier call asks for no lab check to be started. No second worker has checked this item.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_recorded_lab_run.py -q --no-cov
+      -n 0 -p no:randomly -k "starts_no_lab_check"
+    cwd: .
+- id: dod-omn28442-second-reader-cases
+  description: The newest end decides, another repository's files do not count as merged, and one answered label does
+    not verify the check. A second reader accepted this binding.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_recorded_lab_run.py -q --no-cov
+      -n 0 -p no:randomly -k "by_the_run_that_ended_last or by_no_other_repositorys_files or unless_every_label"
+    cwd: .
+- id: dod-omn28442-deploy-head-content
+  description: 'Deploy-gate evidence, read from the pushed head on GitHub: the head carries the recorded-run decision.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/sprint_closer_recorded_run.py?ref=$(git
+      rev-parse HEAD) --jq .content | base64 -d | grep 'def answer_recorded_run(' > /dev/null
+    cwd: .
+- id: dod-omn28442-integration-proof
+  description: Run the recorded-run tests at the pushed revision on a lab worker. It binds no criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha
+      "$(git rev-parse HEAD)" --lane dod-integration-proof-28442 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv
+      run --frozen pytest tests/nodes/node_sprint_closer_effect/test_recorded_lab_run.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

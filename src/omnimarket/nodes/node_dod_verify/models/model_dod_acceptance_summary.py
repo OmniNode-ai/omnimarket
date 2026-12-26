@@ -57,6 +57,14 @@ class ModelDodAcceptanceSummary(BaseModel):
         ),
     )
 
+    declared_criteria: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "OMN-28271: every declared acceptance criterion id, in contract "
+            "order, whether or not a check binds it."
+        ),
+    )
+
     @property
     def basis(self) -> EnumDodAcceptanceBasis:
         """The typed answer to what the acceptance evidence was written from."""

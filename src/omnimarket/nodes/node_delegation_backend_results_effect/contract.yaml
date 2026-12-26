@@ -58,6 +58,12 @@ event_bus:
 settings:
   overlay_id: node_delegation_backend_results_effect
 
+# Bounds (OMN-28228); the code holds no default of its own.
+read_bounds:
+  ssh_connect_timeout_seconds: 10
+  read_timeout_seconds: 90
+  window_hours: 24
+
 metadata:
   ticket: OMN-27910
   transport_type: inmemory

@@ -6,11 +6,11 @@ runtime_profiles: [main]
 node_version: {major: 1, minor: 0, patch: 0}
 
 description: >
-  CI watch WorkflowPackage. Polls GitHub Actions for a PR's CI status,
-  classifies the terminal state (passed, failed, fixed, unfixable), and
-  emits a completion event with failure details. When auto_fix=true,
-  dispatches a fixer worker on failures and re-polls after each cycle up
-  to max_fix_cycles times.
+  CI watch WorkflowPackage. Reads a PR's GitHub Actions CI status,
+  classifies the terminal state (passed, failed, error, retriggered), and
+  emits a completion event with failure details. No repair is sent today:
+  with auto_fix=true, failed checks end the run at once as failed, with an
+  auto_fix_status that starts repair_not_sent.
 
 handler:
   module: omnimarket.nodes.node_ci_watch.handlers.handler_ci_watch
@@ -51,12 +51,16 @@ inputs:
     default: 60
   auto_fix:
     type: bool
-    description: "When true, dispatch a fixer worker on failures and re-poll"
+    description: >
+      Asks for a repair. No repair is sent today: failed checks end the run
+      as failed with a repair_not_sent status.
     required: false
     default: false
   max_fix_cycles:
     type: int
-    description: "Max auto-fix attempts before escalating (default 3)"
+    description: >
+      Accepted for callers that send it (default 3). Unused: no repair is
+      sent today.
     required: false
     default: 3
   dry_run:
@@ -106,7 +110,7 @@ outputs:
     description: "Human-readable auto-fix outcome summary"
   cycles:
     type: list
-    description: "Per-cycle fix attempt records (cycle_number, checks before/after, dispatch status)"
+    description: "Fix attempt records. Always empty: no repair is sent today"
 
 terminal_event: onex.evt.omnimarket.ci-watch-completed.v1
 
@@ -122,6 +126,10 @@ metadata:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.ci-watch-start.v1
+  # The ci_watch skill of the plugin starts it with this command; no file of this repository sends the topic.
+  on_demand:
+    command: onex run-node node_ci_watch --input '<request json>' --timeout <seconds>
+    owner: OmniNode Platform Team
 
 # OMN-18013 -- explicit SINK declaration (contract topic graph closure).
 # No node contract subscribes to these; they leave the ONEX node graph here.

@@ -25,11 +25,13 @@ from omnimarket.models.bus_binding import (
     ModelBusBindingSettlementPolicy,
 )
 from omnimarket.nodes.node_exception_queue_effect.container.container_exception_queue_effect import (
+    create_handler_exception_cli,
     create_handler_exception_emit,
     create_handler_exception_queue,
     create_handler_exception_resolve,
 )
 from omnimarket.nodes.node_exception_queue_effect.models import (
+    ModelExceptionCliRequest,
     ModelExceptionEmitRequest,
     ModelExceptionQueueRequest,
     ModelExceptionResolveRequest,
@@ -43,6 +45,7 @@ ALARM_CLASS = "bus-binding-degraded"
 OUTAGE_CLASS = "bus-binding-outage"
 REFUSED_CLASS = "bus-binding-outbox-refused"
 SOURCE = "omnimarket.handlers.bus_binding"
+_EMIT_LINE = re.compile(r"EXCEPTION-QUEUE (?P<status>\S+) id=(?P<id>\S*) ")
 
 
 def state_path(state_dir: Path, lane: str) -> Path:
@@ -104,6 +107,38 @@ def observe(state_dir: Path, decision: ModelBusBindingDecision) -> None:
     _write_record(state_dir, decision.lane, record)
 
 
+def emit_row(state_dir: Path, row: ModelExceptionRow, *, now: str) -> str:
+    """Emit one row of the binding and return ``status:id``.
+
+    A class the contract gives a repair lane carries its ticket and repo and goes through the queue's emit
+    command, which starts that lane through the runner the queue is configured with (OMN-27505).
+    """
+    queue_dir = state_dir / "exception-queue"
+    policy = settlement_policy()
+    if row.cls not in policy.repair_lane_classes:
+        result = create_handler_exception_emit().handle(
+            ModelExceptionEmitRequest(state_dir=queue_dir, row=row, now=now)
+        )
+        return f"{result.status}:{result.id}"
+    flags = {
+        "state-dir": str(queue_dir),
+        "now": now,
+        "class": row.cls,
+        "key": row.key,
+        "source": row.source,
+        "evidence": row.evidence,
+        "tried": row.tried,
+        "proposed-fix": row.proposed_fix,
+        "ticket": policy.repair_lane_ticket,
+        "repo": policy.repair_lane_repo,
+    }
+    argv = ["emit", *(f"--{name}={value}" for name, value in flags.items())]
+    cli = create_handler_exception_cli(emit=create_handler_exception_emit())
+    done = cli.handle(ModelExceptionCliRequest(argv=argv))
+    answered = _EMIT_LINE.match(done.out)
+    return f"{answered['status']}:{answered['id']}" if answered else "refused:"
+
+
 def raise_alarm(
     state_dir: Path,
     decision: ModelBusBindingDecision,
@@ -117,26 +152,23 @@ def raise_alarm(
         if overdue
         else f"durable bus health read failed: {decision.reason}"
     )
-    result = create_handler_exception_emit().handle(
-        ModelExceptionEmitRequest(
-            state_dir=state_dir / "exception-queue",
-            row=ModelExceptionRow(
-                cls=OUTAGE_CLASS if overdue else ALARM_CLASS,
-                key=f"lane={decision.lane}",
-                source=SOURCE,
-                evidence=evidence,
-                tried="fell back to the in-memory event bus; ledger appends queue to the local outbox",
-                proposed_fix=(
-                    "investigate the prolonged durable binding outage; automatic recovery remains enabled"
-                    if overdue
-                    else "automatic recovery: retry the durable health read and replay the local outbox"
-                ),
-                decision=False,
+    return emit_row(
+        state_dir,
+        ModelExceptionRow(
+            cls=OUTAGE_CLASS if overdue else ALARM_CLASS,
+            key=f"lane={decision.lane}",
+            source=SOURCE,
+            evidence=evidence,
+            tried="fell back to the in-memory event bus; ledger appends queue to the local outbox",
+            proposed_fix=(
+                "investigate the prolonged durable binding outage; automatic recovery remains enabled"
+                if overdue
+                else "automatic recovery: retry the durable health read and replay the local outbox"
             ),
-            now=decision.observed_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        )
+            decision=False,
+        ),
+        now=decision.observed_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
-    return f"{result.status}:{result.id}"
 
 
 NO_IDENTITY = "holds no identity"
@@ -197,6 +229,7 @@ def settlement_policy() -> ModelBusBindingSettlementPolicy:
         {
             **raw,
             "settle_on_healthy_read": tuple(raw.get("settle_on_healthy_read") or ()),
+            "repair_lane_classes": tuple(raw.get("repair_lane_classes") or ()),
         }
     )
 
@@ -379,13 +412,7 @@ def report_refused_to_writers(
                 body["settled"] = settled.how
                 _write_text_atomically(path, json.dumps(body, sort_keys=True))
                 continue
-            create_handler_exception_emit().handle(
-                ModelExceptionEmitRequest(
-                    state_dir=state_dir / "exception-queue",
-                    row=row,
-                    now=observed_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                )
-            )
+            emit_row(state_dir, row, now=observed_at.strftime("%Y-%m-%dT%H:%M:%SZ"))
             _write_text_atomically(path, json.dumps(body, sort_keys=True))
             count += 1
     _settle_open_guard_cases(state_dir, observed_at, guard)

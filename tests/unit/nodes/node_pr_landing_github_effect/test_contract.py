@@ -173,9 +173,10 @@ def test_contract_version_is_bumped_for_the_wiring() -> None:
     1.4.0 (OMN-23777): the mutations are sent as the writer App.
     1.5.0 (OMN-27675): close, comment, retarget and three re-run operations.
     1.6.0 (OMN-28008): an arm or enqueue refuses a moved frozen base.
+    1.7.0 (OMN-20866): the final gate can withhold a pending mutation.
     """
     contract = _load(_CONTRACT)
-    assert contract["contract_version"] == {"major": 1, "minor": 6, "patch": 0}
+    assert contract["contract_version"] == {"major": 1, "minor": 7, "patch": 0}
 
 
 def test_contract_models_resolve_to_the_seam_models() -> None:
@@ -211,6 +212,21 @@ def test_every_result_carries_a_quota_reading_field() -> None:
 
 def test_contract_is_scoped_to_the_dev_lane() -> None:
     assert _load(_CONTRACT)["runtime_lanes"] == ["compose-dev"]
+
+
+def test_effect_declares_the_current_landing_gate_inputs() -> None:
+    """A separate effect host must know what the final authority check reads."""
+    policy = _load(_NODES / "node_pr_landing_orchestrator" / "contract.yaml")
+    dependencies = _load(_CONTRACT).get("env_dependencies", {})
+    assert policy["state_io"]["database"] == "omnibase_infra"
+    assert dependencies["OMNIBASE_INFRA_DB_URL"]["required"] is True
+    assert "default" not in dependencies["OMNIBASE_INFRA_DB_URL"]
+    dsn = policy["landing_gate_facts"]["source"]["dsn_env"]
+    assert dsn in dependencies
+    assert dependencies[dsn]["required"] is True
+    assert "default" not in dependencies[dsn]
+    for name in re.findall(r"\${env\.([A-Z_]+):", str(policy["landing_config"])):
+        assert dependencies[name]["required"] is False
 
 
 # --- wired ------------------------------------------------------------------

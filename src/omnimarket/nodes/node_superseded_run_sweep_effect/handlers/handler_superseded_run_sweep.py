@@ -19,8 +19,15 @@ import hashlib
 import json
 import time
 from collections.abc import Callable
+from importlib.resources import files
 from typing import TYPE_CHECKING, Any
 
+import yaml
+
+from omnimarket.models.superseded_run.model_superseded_run_sweep_shadow import (
+    ModelSupersededRunSweepShadowRecord,
+    ModelSupersededRunSweepShadowRow,
+)
 from omnimarket.nodes.node_superseded_run_sweep_effect.models import (
     ModelSupersededRunSweepStepRequest,
     ModelSupersededRunSweepStepResult,
@@ -49,7 +56,11 @@ KIND_CANCEL = "superseded_run_cancel"
 KEY_MEMO = "superseded-sweep"
 KEY_RESULT = "superseded-sweep-result"
 KEY_PID = "superseded-sweep-pid"
-MIN_RUN_S = 5.0
+MIN_RUN_S: float = yaml.safe_load(
+    (
+        files("omnimarket.nodes.node_superseded_run_sweep_effect") / "contract.yaml"
+    ).read_text(encoding="utf-8")
+)["sweep_step_bounds"]["min_run_s"]
 
 
 class HandlerSupersededRunSweep:
@@ -145,6 +156,24 @@ class HandlerSupersededRunSweep:
         )
         return result
 
+    async def shadow(
+        self, request: ModelSupersededRunSweepStepRequest
+    ) -> ModelSupersededRunSweepShadowRecord:
+        """One dry-run sweep, answered as the tick's shadow record (OMN-27690)."""
+        result = await self.sweep(request.model_copy(update={"dry_run": True}))
+        return ModelSupersededRunSweepShadowRecord(
+            tick=request.tick,
+            step_key="",
+            status="ran",
+            repositories=len(request.heads),
+            rows=tuple(
+                ModelSupersededRunSweepShadowRow(
+                    kind=o.kind, outcome=o.outcome, subject=o.subject
+                )
+                for o in result.outcomes
+            ),
+        )
+
     async def sweep(
         self, request: ModelSupersededRunSweepStepRequest
     ) -> ModelSupersededRunSweepStepResult:
@@ -218,7 +247,11 @@ class HandlerSupersededRunSweep:
                     break
                 slug = queue.pop(0)
                 timeout = min(request.run_timeout_s, max(left, MIN_RUN_S))
-                running[asyncio.ensure_future(self._runner().run(slug, timeout))] = (
+                running[
+                    asyncio.ensure_future(
+                        self._runner().run(slug, timeout, dry_run=request.dry_run)
+                    )
+                ] = (
                     slug,
                     timeout,
                 )

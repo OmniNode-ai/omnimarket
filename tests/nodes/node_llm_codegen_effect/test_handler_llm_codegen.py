@@ -20,19 +20,27 @@ import pytest
 
 from omnimarket.codegen.models import (
     ModelCodegenPipelineState,
-    ModelCodegenSpec,
     ModelLlmGenerateCommand,
 )
 from omnimarket.inference.bridge_config_loader import resolve_bifrost_backend
 from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
     ModelDelegationBackendConfig,
 )
+from omnimarket.models.model_codegen_spec import ModelCodegenSpec
+from omnimarket.nodes.node_hybrid_codegen_orchestrator.handlers.program_structure import (
+    render_decision_frame,
+)
 from omnimarket.nodes.node_llm_codegen_effect.handlers import handler_llm_codegen
 from omnimarket.nodes.node_llm_codegen_effect.handlers.handler_llm_codegen import (
     HandlerLlmCodegen,
-    _build_prompt,
     _strip_code_fences,
     build_lab_inference_adapter,
+)
+
+_ANSWER = (
+    "def decide(request: ModelNodeGreeterComputeRequest)"
+    " -> ModelNodeGreeterComputeResult:\n"
+    "    return ModelNodeGreeterComputeResult(greeting=request.name)\n"
 )
 
 
@@ -61,47 +69,49 @@ class _StubInference:
 
 def _command() -> ModelLlmGenerateCommand:
     spec = ModelCodegenSpec(
+        inputs={"name": {"type": "str"}},
+        outputs={"greeting": {"type": "str"}},
+        rule="Greet by name.",
         node_name="NodeGreeterCompute",
         namespace="omninode.services.greeter.compute",
         archetype="compute",
         base_class="NodeCompute",
         handler_method="handle",
     )
-    return ModelLlmGenerateCommand(state=ModelCodegenPipelineState(spec=spec))
+    return ModelLlmGenerateCommand(
+        state=ModelCodegenPipelineState(spec=spec), frame=render_decision_frame(spec)
+    )
 
 
 @pytest.mark.asyncio
 class TestGenerate:
-    async def test_bare_response_is_recorded_on_state(self) -> None:
-        stub = _StubInference("class NodeGreeterCompute:\n    pass\n")
-        result = await HandlerLlmCodegen(stub).handle(_command())
-        assert result.state.source_text == "class NodeGreeterCompute:\n    pass\n"
+    async def test_bare_response_is_joined_into_the_module(self) -> None:
+        result = await HandlerLlmCodegen(_StubInference(_ANSWER)).handle(_command())
+        assert result.refusals == ()
+        assert "return ModelNodeGreeterComputeResult(" in result.state.source_text
         # the spec is threaded through unchanged.
         assert result.state.spec.node_name == "NodeGreeterCompute"
 
     async def test_fenced_response_is_unwrapped(self) -> None:
-        response = "sure:\n```python\nx = 1\n```\ntrailing prose\n"
+        response = f"sure:\n```python\n{_ANSWER}```\ntrailing prose\n"
         result = await HandlerLlmCodegen(_StubInference(response)).handle(_command())
-        assert result.state.source_text == "x = 1\n"
+        assert result.refusals == ()
+        assert "trailing prose" not in result.state.source_text
 
-    async def test_prompt_carries_structural_fields(self) -> None:
-        stub = _StubInference("x = 1\n")
+    async def test_prompt_carries_signature_models_and_rule(self) -> None:
+        stub = _StubInference(_ANSWER)
         await HandlerLlmCodegen(stub).handle(_command())
         _model_key, user_prompt = stub.calls[0]
-        assert "NodeGreeterCompute" in user_prompt
-        assert "NodeCompute" in user_prompt
-        assert "handle" in user_prompt
+        assert "def decide(request: ModelNodeGreeterComputeRequest)" in user_prompt
+        assert "class ModelNodeGreeterComputeResult(BaseModel):" in user_prompt
+        assert "Greet by name." in user_prompt
 
-    async def test_system_prompt_states_what_the_type_check_gate_requires(
-        self,
-    ) -> None:
-        """The factory type-checks the module alone: an import outside the standard
-        library or an unannotated function is rejected, so the model is told."""
-        stub = _StubInference("x = 1\n")
+    async def test_system_prompt_asks_for_the_function_only(self) -> None:
+        stub = _StubInference(_ANSWER)
         await HandlerLlmCodegen(stub).handle(_command())
+        assert "Write only this function" in stub.system_prompts[0]
         assert "standard library" in stub.system_prompts[0]
-        assert "annotate" in stub.system_prompts[0]
-        assert "declares no methods" in stub.system_prompts[0]
+        assert "Annotate" in stub.system_prompts[0]
 
 
 @pytest.mark.unit
@@ -111,15 +121,6 @@ class TestHelpers:
 
     def test_strip_code_fences_without_fence_returns_stripped(self) -> None:
         assert _strip_code_fences("  code here  ") == "code here\n"
-
-    def test_build_prompt_includes_optional_hint(self) -> None:
-        spec = ModelCodegenSpec(
-            node_name="NodeX",
-            namespace="ns",
-            archetype="effect",
-            prompt_hint="use httpx",
-        )
-        assert "use httpx" in _build_prompt(spec)
 
 
 class _LabModelServer:
@@ -161,7 +162,7 @@ class _LabModelServer:
 
 @pytest.fixture
 def lab_model() -> Iterator[_LabModelServer]:
-    with _LabModelServer("```python\nx = 1\n```\n") as server:
+    with _LabModelServer(f"```python\n{_ANSWER}```\n") as server:
         yield server
 
 
@@ -203,7 +204,8 @@ class TestDefaultAdapterReachesTheLabModel:
 
         result = await HandlerLlmCodegen().handle(_command())
 
-        assert result.state.source_text == "x = 1\n"
+        assert result.refusals == ()
+        assert "request.name" in result.state.source_text
         assert len(lab_model.requests) == 1
         path, body = lab_model.requests[0]
         assert path == "/v1/chat/completions"

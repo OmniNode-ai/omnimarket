@@ -33,6 +33,14 @@ handler:
   module: "omnimarket.nodes.node_code_finding_round_effect.handlers.handler_code_finding_round"
   class: "HandlerCodeFindingRound"
   input_model: "omnimarket.nodes.node_code_finding_round_effect.models.model_code_finding_round.ModelCodeFindingRoundRequested"
+# Bounds of one round and of its two readings (OMN-28228); the code holds no default of its own.
+round_bounds:
+  max_uses: 5
+  lab_host_names: [localhost]
+judging_bounds:
+  quote_window_lines: 3
+  min_quote_chars: 6
+  max_line_chars: 240
 descriptor:
   node_archetype: effect
   purity: effectful

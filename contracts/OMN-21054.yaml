@@ -4,6 +4,7 @@ ticket_id: "OMN-21054"
 title: "The hostile reviewer start command carries an inline diff and resolves its lab routes from the bifrost contract"
 summary: >-
   ModelHostileReviewerStartCommand takes an optional diff_content field, the orchestrator reviews that text with no GitHub or file read, a diff_content that is blank or combined with pr_number or file_path ends as a FAILED completed event, and with HOSTILE_REVIEWER_MODEL_CONFIGS_JSON unset each requested route key resolves against the bifrost delegation contract backends. The live one-command bus run on the dev lane is not covered by this contract's tests and is reported in the pull request.
+delivers: ["AC2", "AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -50,6 +51,22 @@ dod_evidence:
         check_value: "uv run pytest tests/test_hostile_reviewer_inline_diff.py -q -n 0 -k 'failed or fails_loudly'"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC3"]
+  - id: "dod-omn21054-ac3-unparseable-reply"
+    description: "A model call that raises, a reply with no JSON array, and a reply whose array holds no usable finding each end as exactly one FAILED completed event with the reason, through the in-memory bus adapter. The array cases ended as a clean done result before this change. Not a dev lane bus run."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_hostile_reviewer_inline_diff.py -q -n 0 -k failed_model_reply"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC3"]
+  - id: "dod-omn21054-integration-proof"
+    description: "On a lab host, at the pushed sha, the inline diff test file passes, the in-memory bus cases included. It binds no acceptance criterion; the dev lane bus run is not claimed."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-21054 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_hostile_reviewer_inline_diff.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn21054-deploy-probe"
     description: "Deploy probe: the start command model read from GitHub at the checked-out commit declares diff_content. A head without it fails the probe."
     source: "manual"

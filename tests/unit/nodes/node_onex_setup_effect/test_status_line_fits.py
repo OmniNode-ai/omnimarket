@@ -3,7 +3,9 @@
 mid-part, because the last run was added whether it fitted or not.
 
   S1  a part of the status line is cut instead of shortened or left out.
-  S2  a paused Claude Code hook crowds the measured cost off the home bar.
+  S2  a paused Claude Code hook crowds what the bar says after a task off it.
+      Amended 2026-12-24 (OMN-26620 AC219): that is the key that copies the answer.
+      The task's own line has the model and the cost, and stays on the screen.
 """
 
 from __future__ import annotations
@@ -51,7 +53,7 @@ async def test_the_last_run_shows_whole_shortened_or_not_at_all(width: int) -> N
 
 @pytest.mark.parametrize("first", ["Qwen3.8-27B", None], ids=["named-first", "auto"])
 async def test_paused_home_bar_keeps_last_cost_at_80_columns(first: str | None) -> None:
-    """S2. The measured zero belongs to the run that just answered hello."""
+    """S2. The measured zero stands on the line of the task that just ended."""
 
     async def status() -> ModelTuiStatus:
         return ModelTuiStatus(
@@ -65,10 +67,12 @@ async def test_paused_home_bar_keeps_last_cost_at_80_columns(first: str | None) 
         await settle(pilot)
         await pilot.press(*"hello", "enter")
         await settle(pilot)
-        bar = screen_lines(app)[-1]
+        *shown, bar = screen_lines(app)
         assert (f"{first} first" if first else "Auto · 2 models") in bar
         assert "Claude Code delegation on · paused" in bar
-        assert "$0.0000" in bar
+        assert "ctrl+y copy" in bar
+        (task,) = (line for line in shown if "✓ Done" in line)
+        assert "$0.0000" in task
 
 
 @pytest.mark.parametrize(

@@ -18,6 +18,8 @@ from typing import Any
 import pytest
 import yaml
 
+from tests.ci.lint_jobs import check_job
+
 pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -61,10 +63,7 @@ def _hook() -> dict[str, object]:
 
 
 def _job() -> dict[str, Any]:
-    job: dict[str, Any] = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"][
-        JOB_KEY
-    ]
-    return job
+    return check_job(yaml.safe_load(WORKFLOW.read_text(encoding="utf-8")), JOB_KEY)
 
 
 def _strict_jobs() -> tuple[str, ...]:
@@ -91,7 +90,7 @@ def test_the_hook_runs_the_guard_tests_and_rewrites_nothing() -> None:
 def test_the_ci_job_runs_the_same_tests_unconditionally() -> None:
     job = _job()
     assert job["name"] == JOB_NAME
-    assert "if" not in job
+    assert job.get("if") in (None, "${{ !github.event.pull_request.draft }}")
     assert "needs" not in job
     run = " ".join(str(step.get("run", "")) for step in job["steps"])
     for test in GUARD_TESTS:

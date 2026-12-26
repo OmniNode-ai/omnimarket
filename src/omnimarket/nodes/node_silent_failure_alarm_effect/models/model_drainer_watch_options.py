@@ -5,7 +5,11 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from omnimarket.models.model_contract_section_layering import (
+    lay_contract_section_under,
+)
 
 DRAINER_LABEL = "ai.omninode.hook-emit-drainer"
 
@@ -25,8 +29,16 @@ class ModelDrainerWatchOptions(BaseModel):
     supervisor: Literal["auto", "launchd", "systemd"] = "auto"
     label: str = DRAINER_LABEL
     uid: int | None = None
-    probe_timeout_seconds: int = Field(default=30, gt=0)
-    repair_timeout_seconds: int = Field(default=600, gt=0)
+    probe_timeout_seconds: int = Field(gt=0)
+    repair_timeout_seconds: int = Field(gt=0)
     # How long after a reinstall the tick waits for the job to report running.
-    settle_seconds: int = Field(default=10, ge=0)
-    stale_minutes: int = Field(default=15, gt=0)
+    settle_seconds: int = Field(ge=0)
+    stale_minutes: int = Field(gt=0)
+
+    @model_validator(mode="before")
+    @classmethod
+    def contract_option_defaults(cls, data: object) -> object:
+        """A bound the configuration does not name is the node contract's ``drainer_option_defaults``."""
+        return lay_contract_section_under(
+            "node_silent_failure_alarm_effect", "drainer_option_defaults", data
+        )

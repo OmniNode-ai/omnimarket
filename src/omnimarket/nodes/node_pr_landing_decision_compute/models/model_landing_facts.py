@@ -78,6 +78,7 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_stat
 )
 from omnimarket.nodes.node_pr_landing_decision_compute.overlay import (
     load_exhaustion_owner,
+    load_unworked_red_seconds,
 )
 
 FIXER_HOLD_ALL = "all"
@@ -235,9 +236,11 @@ class ModelLandingPrFacts(BaseModel):
     merge_queue: bool = Field(
         default=False,
         description=(
-            "The PR's base lands through a GitHub merge queue, which builds each "
-            "entry on the latest base: a behind head is queued as it is, never "
-            "updated first unless it is red (OMN-19998)."
+            "The PR's base lands through a GitHub merge queue (a repository fact, "
+            "whether or not this PR is queued now), which builds each entry on the "
+            "latest base: a behind head is queued as it is and the branch is never "
+            "updated; only a conflict or the head's own red is worked (OMN-19998, "
+            "OMN-20497)."
         ),
     )
     suspensions: tuple[EnumLandingSuspension, ...] = ()
@@ -645,6 +648,14 @@ class ModelLandingPolicy(BaseModel):
         description=(
             "A shared-red cause PR whose head reads DIRTY (CONFLICTING) for longer than "
             "this raises one operator MSG for that head."
+        ),
+    )
+    unworked_red_seconds: int = Field(
+        default_factory=load_unworked_red_seconds,
+        ge=1,
+        description=(
+            "OMN-28126: past this long red and unworked, a PR is given its worker ahead "
+            "of the base update; the default is the node contract's."
         ),
     )
     update_retry_seconds: int = Field(

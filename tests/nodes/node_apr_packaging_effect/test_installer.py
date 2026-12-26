@@ -1,6 +1,11 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Offline install acceptance for an APR wheel through the official renderer."""
+"""Offline install acceptance for an APR wheel through the official renderer.
+
+Amended 2026-12-25 (OMN-26620 AC228): the installer carries shared modules of
+``omnimarket/handlers`` as text, so the test wheel holds them for the renderer. Its log
+names the version of the package; what the new onex answers stands on a line of its own.
+"""
 
 from __future__ import annotations
 
@@ -228,6 +233,7 @@ class SlimInstallerIntegrationTests(unittest.TestCase):
         src = Path(__file__).resolve().parents[3] / "src"
         members = [src / member for member in MARKET_PACKAGE_FILES]
         members.extend((src / RENDERER_NODE).rglob("*.py"))
+        members.extend((src / "omnimarket/handlers").glob("*.py"))
         files = {
             member.relative_to(src).as_posix(): member.read_bytes()
             for member in members
@@ -320,7 +326,9 @@ class SlimInstallerIntegrationTests(unittest.TestCase):
         result = self._run_installer(case_root)
         assert result.returncode == 0, result.stderr
         install_log = (case_root / "home/.onex/install.log").read_text()
-        assert "Installed: onex prototype fixture" in install_log, install_log
+        # The new onex answered beside the installed one, before it took its place.
+        assert "\nonex prototype fixture\n" in install_log, install_log
+        assert f"\nInstalled: onex {MARKET_VERSION} (" in install_log, install_log
 
         tool_bin = case_root / "tool-bin"
         assert (tool_bin / "onex").is_file()

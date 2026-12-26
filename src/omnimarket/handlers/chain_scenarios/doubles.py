@@ -13,7 +13,15 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
+from omnimarket.events.model_ledger_row_event import work_ledger_row_id
+from omnimarket.handlers.work_ledger_judge_acceptance import (
+    InMemoryJudgeAcceptanceStore,
+)
+from omnimarket.models.work_ledger_append.model_work_ledger_judge_acceptance import (
+    ModelWorkLedgerJudgeAcceptance,
+)
 from omnimarket.nodes.node_event_emit_effect.handlers.handler_event_emit_effect import (
     HandlerEventEmitEffect,
 )
@@ -154,6 +162,27 @@ def unavailable_emitter(ctx: BindingContext) -> UnavailableEmitter:
     return UnavailableEmitter(ctx)
 
 
+#: The row the emit node's scenarios state, and the sequence the judge gave it.
+_JUDGED_ROW = (
+    "2026-09-28T10:00:00Z | CLAIM | lane=alpha | ticket=OMN-1 | "
+    "est ~1 lane-hours; displaces x; (OMN-1) | work"
+)
+_JUDGED_SEQ = 190464
+
+
+def judged_row_acceptances(_ctx: BindingContext) -> InMemoryJudgeAcceptanceStore:
+    """The judge's record holding one acceptance: the scenarios' own row."""
+    store = InMemoryJudgeAcceptanceStore()
+    store.record(
+        ModelWorkLedgerJudgeAcceptance(
+            row_id=work_ledger_row_id(_JUDGED_ROW),
+            ledger_seq=_JUDGED_SEQ,
+            request_id=UUID(int=_JUDGED_SEQ),
+        )
+    )
+    return store
+
+
 def recording_ledger_db(ctx: BindingContext) -> RecordingLedgerDb:
     return RecordingLedgerDb(ctx)
 
@@ -163,6 +192,7 @@ __all__ = [
     "RecordingLedgerDb",
     "SpoolEmitter",
     "UnavailableEmitter",
+    "judged_row_acceptances",
     "recording_ledger_db",
     "spool_emitter",
     "unavailable_emitter",

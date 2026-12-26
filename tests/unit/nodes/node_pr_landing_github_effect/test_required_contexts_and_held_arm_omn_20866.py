@@ -10,9 +10,11 @@ without sending the mutation again, so a second arm path changes nothing.
 
 from __future__ import annotations
 
+from pathlib import Path
 from uuid import UUID
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from omnimarket.events.pr_landing_github.model_github_check_run_fact import (
@@ -20,6 +22,9 @@ from omnimarket.events.pr_landing_github.model_github_check_run_fact import (
     required_contexts_from_rules_body,
 )
 from omnimarket.github_landing.github_landing_requests import LANDING_POLICY_QUERY
+from omnimarket.nodes.node_pr_landing_github_effect.handlers import (
+    handler_pr_landing_github,
+)
 from omnimarket.nodes.node_pr_landing_github_effect.handlers.handler_pr_landing_github import (
     HandlerPrLandingGithubEffect,
 )
@@ -78,6 +83,29 @@ async def test_a_head_check_read_without_a_base_reads_no_contexts() -> None:
     transport.assert_drained()
     assert isinstance(result, ModelPrLandingGithubCompleted)
     assert result.required_contexts is None
+    # The recorded jobs have start times. Old v1 consumers reject extra fields.
+    assert result.check_runs
+    assert all(
+        "started_at" not in run for run in result.model_dump(mode="json")["check_runs"]
+    )
+
+
+async def test_check_start_publication_uses_the_effect_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    contract = yaml.safe_load(handler_pr_landing_github._CONTRACT_PATH.read_text())
+    contract["check_run_evidence"]["publish_started_at"] = True
+    path = tmp_path / "contract.yaml"
+    path.write_text(yaml.safe_dump(contract))
+    monkeypatch.setattr(handler_pr_landing_github, "_CONTRACT_PATH", path)
+    name = "read_head_checks_200"
+    transport = FakeGithubLandingTransport.for_scenario(name)
+    result = await HandlerPrLandingGithubEffect(transport).handle(_command(name))
+    transport.assert_drained()
+    assert isinstance(result, ModelPrLandingGithubCompleted)
+    payload = result.model_dump(mode="json")
+    assert payload["check_runs"]
+    assert all(run.get("started_at") for run in payload["check_runs"])
 
 
 async def test_an_arm_already_in_place_sends_no_mutation() -> None:

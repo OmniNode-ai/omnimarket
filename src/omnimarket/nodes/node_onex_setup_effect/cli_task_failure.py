@@ -23,6 +23,8 @@ Say = Callable[..., str]
 
 # The onex CLI's own words for the same causes (delegate_plain_failure.py).
 _NO_MODEL = re.compile(r"no local model is declared|no_provider_key|no model is")
+#: The person's rule left no model, "local" or "free" (OMN-26620 AC220).
+_RULE = re.compile(r"model_scope_leaves_no_model: your rule is (local|free)")
 _EMPTY = re.compile(r"^empty_response|returned no answer")
 _QUALITY = re.compile(r"quality")
 _UNREACHED = re.compile(
@@ -75,6 +77,11 @@ def task_failure(raw: str, model: str, say: Say) -> str:
         return say("task_failed", why=why, fix=fix)
     if not text or _EMPTY.search(low):
         return say("task_no_answer", model=model or say("task_the_model"))
+    if rule := _RULE.search(low):
+        only = "own_only" if rule[1] == "local" else "free_only"
+        return say(
+            "task_failed", why=say(f"task_why_{only}"), fix=say(f"task_fix_{only}")
+        )
     if _NO_MODEL.search(low):
         return say(
             "task_failed", why=say("task_why_no_model"), fix=say("task_fix_no_model")

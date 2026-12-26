@@ -13,6 +13,9 @@ Failure modes this catches:
   R5  a large window lost the card, or a window made larger or smaller keeps the old
       drawing.
   R6  copying the line gives less than copying the card.
+
+Amended 2026-12-24 (OMN-26620 AC218): the line always says where the text went, so the
+tokens are left out at 80 columns.
 """
 
 from __future__ import annotations
@@ -35,9 +38,11 @@ _RUN: dict[str, object] = {
     "total_tokens": 285,
     "seconds": 12.4,
     "cost": 0.0,
-    "where": "Local",
+    "where": "on this computer",
 }
 _COPIED = "house-model:8b\nrun 83ce12bd"
+#: What is left out where there is no room, the last first.
+_MORE = ("saved $0.0006", "285 tokens", "run 83ce12bd")
 
 
 async def _finished(
@@ -69,11 +74,16 @@ async def test_ac199_a_small_window_shows_one_line() -> None:
     async with app.run_test(size=SMALL) as pilot:
         await sup.settle(pilot)
         block = await _finished(pilot, app)
+        always = ("✓ Done", "house-model:8b", "12.4 s", "$0.0000", "on this computer")
         (line,) = _rows(app, block)
-        for fact in ("✓ Done", "house-model:8b", "12.4 s", "$0.0000", "285 tokens"):
+        for fact in (*always, *_MORE[:1]):
             assert fact in line, (fact, line)
-        assert "saved $0.0006" in line, line
         assert not set("╭╮╰╯│─") & set(line), line
+        await pilot.resize_terminal(110, 24)
+        await sup.settle(pilot)
+        (line,) = _rows(app, block)
+        for fact in (*always, *_MORE):
+            assert fact in line, (fact, line)
 
 
 async def test_ac199_an_unmeasured_cost_claims_nothing_on_the_line() -> None:
@@ -93,9 +103,12 @@ async def test_ac199_a_long_model_name_keeps_the_time_and_the_cost() -> None:
     app = sup.app(_Runner([]))
     async with app.run_test(size=SMALL) as pilot:
         await sup.settle(pilot)
-        block = await _finished(pilot, app, model="a-provider/" + "long-name-" * 20)
+        block = await _finished(
+            pilot, app, model="a-provider/" + "long-name-" * 20 + "8bit"
+        )
         (line,) = _rows(app, block)
-        for fact in ("✓ Done", "a-provider/long-name", "…", "12.4 s", "$0.0000"):
+        # Amended 2026-12-24 (OMN-26620 AC218): cut in its middle, it keeps both ends.
+        for fact in ("✓ Done · a-provider/", "…", "8bit · 12.4 s", "$0.0000"):
             assert fact in line, (fact, line)
 
 

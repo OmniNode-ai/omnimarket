@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27892"
+title: "Typed delegation credential failures reach the caller through the error sanitizer"
+summary: >-
+  A refused backend pin reached the caller as the redaction marker, because its message held the words the error sanitizer treats as
+  sensitive. The refusal now leads with backend_pin_refused and names the backend and the exclusion reason; the full ladder report goes
+  to the log. AC1 and AC2 are delivered in omnibase_infra and AC3 is not run here.
+delivers: ["AC4"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27892-pin-refusal-reaches-caller"
+    statement: >-
+      A refused backend pin reaches the caller with its typed code, the backend name and the exclusion reason, and a value is still redacted.
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: a refused choice of backend reaches the caller with its typed code, the backend name and the exclusion reason after the error sanitizer, and a message that carries a secret value is still redacted -- falsifier: uv run pytest tests/unit/delegation/test_pinned_backend_refusal_reaches_caller_omn27892.py -q fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27892-pin-refusal"
+    description: "The real pin refusal passes both sanitizer entry points with code, backend name and reason, and a value in the name is redacted."
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_pinned_backend_refusal_reaches_caller_omn27892.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27892-deploy-head-content"
+    description: >-
+      Deploy-gate evidence: the routing reducer's refusal text changes and no topic, migration or image is added. Runs the
+      reducer's pin refusal over the checked-out head's shipped routing configs.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_pinned_backend_refusal_reaches_caller_omn27892.py::test_refused_pin_reaches_the_caller_with_code_name_and_reason -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27892-integration-proof"
+    description: "On a lab host, at the pushed sha, the pin refusal cases pass over the shipped routing configs."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27892 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_pinned_backend_refusal_reaches_caller_omn27892.py -q --no-cov -p no:randomly"
+        cwd: "."

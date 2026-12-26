@@ -4,14 +4,14 @@
   "receipts": [
     {
       "case_name": "golden_claim_row_is_taken_in",
-      "case_hash": "6326125091004bec04fdfc7788ebcf87bdced42a057abfb4df251831ce3c9d9e",
+      "case_hash": "e06ca84467d6e62c82fad4f66b43290c2d8c7c401cb3a038ba9ba283bc0c7fd0",
       "injected_break": "DROP_TERMINAL_PUBLISH",
       "outcome": "red",
       "failed_assertion": "SILENCE"
     },
     {
       "case_name": "golden_claim_row_is_taken_in",
-      "case_hash": "6326125091004bec04fdfc7788ebcf87bdced42a057abfb4df251831ce3c9d9e",
+      "case_hash": "e06ca84467d6e62c82fad4f66b43290c2d8c7c401cb3a038ba9ba283bc0c7fd0",
       "injected_break": "WRONG_CORRELATION_ID",
       "outcome": "red",
       "failed_assertion": "CORRELATION"
@@ -31,15 +31,29 @@
       "failed_assertion": "CORRELATION"
     },
     {
+      "case_name": "error_row_the_judge_did_not_accept_is_refused",
+      "case_hash": "c3e5a1b18dc07fac8e8aeb5a434d12c19d2cf803f40c4ebb9e72530e8d27f871",
+      "injected_break": "DROP_TERMINAL_PUBLISH",
+      "outcome": "red",
+      "failed_assertion": "SILENCE"
+    },
+    {
+      "case_name": "error_row_the_judge_did_not_accept_is_refused",
+      "case_hash": "c3e5a1b18dc07fac8e8aeb5a434d12c19d2cf803f40c4ebb9e72530e8d27f871",
+      "injected_break": "WRONG_CORRELATION_ID",
+      "outcome": "red",
+      "failed_assertion": "CORRELATION"
+    },
+    {
       "case_name": "error_spool_is_down",
-      "case_hash": "173bf35150f45ae2a5b2343a23be4269ba9002a7cbe09ea57a63ad689817133e",
+      "case_hash": "0fc622b3cd2c721b988ebdc1e966aed449d99c206c774b03539b82b7c6cdfafb",
       "injected_break": "DROP_TERMINAL_PUBLISH",
       "outcome": "red",
       "failed_assertion": "SILENCE"
     },
     {
       "case_name": "error_spool_is_down",
-      "case_hash": "173bf35150f45ae2a5b2343a23be4269ba9002a7cbe09ea57a63ad689817133e",
+      "case_hash": "0fc622b3cd2c721b988ebdc1e966aed449d99c206c774b03539b82b7c6cdfafb",
       "injected_break": "WRONG_CORRELATION_ID",
       "outcome": "red",
       "failed_assertion": "CORRELATION"

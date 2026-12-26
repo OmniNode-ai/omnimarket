@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28444
+title: "Ownership of the lab fill and function-writing state tables is declared before the migration that creates them"
+summary: >-
+  The application relation ownership manifest declares lab_fill_workflow_state, function_generation_workflow_state and
+  the updated_at trigger function of each. The migration that creates them is a change of another repository, whose SQL
+  ownership check refuses it without these four entries. This change delivers that part of AC1 only. The migration
+  itself, the runtime role grant (AC2) and the lab restart proof (AC3) are not proven by any check here.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28444-ownership
+    statement: The two new state tables and their trigger functions have exactly one declared owner.
+    acceptance:
+      - id: AC1
+        statement: "AC1: one forward migration creates `lab_fill_workflow_state` and `function_generation_workflow_state` with the columns, version counter, indexes and update trigger the runtime's state_io writer needs, and running it twice changes nothing"
+evidence_requirements:
+  - kind: tests
+    description: Run the ownership declaration tests.
+    command: uv run --frozen pytest tests/test_omn28444_rsd_workflow_state_ownership_declared.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28444-ownership-declared
+    description: >-
+      Each of the two tables and two trigger functions is declared exactly once. This is the ownership precondition of the
+      AC1 migration, not a test of the migration.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_omn28444_rsd_workflow_state_ownership_declared.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

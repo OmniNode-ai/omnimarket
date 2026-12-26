@@ -9,7 +9,7 @@ summary: >-
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [public_api]
-delivers: [AC5]
+delivers: [AC6]
 requirements:
   - id: req-omn27963-declared-dev-readiness-address
     statement: The dev readiness host and port are declared, never typed in a scenario contract.
@@ -18,6 +18,11 @@ requirements:
         statement: 'AC5: the r8 and r9 scenario contracts type no dev readiness port; host and port are read together from the host install declaration or the settings store, and a run with either missing fails naming it -- falsifier: uv run pytest tests/triggers -q -k dev_readiness_address_declared fails at the merge base and passes on the change'
       # AC1 is not listed: its text names a port that another lane's runtime serves; the ticket owner retires or
       # replaces it. AC2, AC3 and AC4 are not proven by this change and stay open on the ticket.
+  - id: req-omn27963-installed-unit-missing-input
+    statement: An installed unit that lacks a required input is refused by name before its next scheduled run.
+    acceptance:
+      - id: AC6
+        statement: 'AC6: an installed host unit that lacks one of its contract''s required environment inputs is refused by name before its next scheduled run: the installer status mode fails naming the input, and the host reconcile exits non-zero naming the unit and the input -- falsifier: uv run pytest tests/nodes/node_host_installer_registry_units/test_installed_unit_missing_input_omn27963.py tests/test_host_reconcile_missing_unit_input_omn27963.py -q fails at the merge base and passes on the change'
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -53,4 +58,26 @@ dod_evidence:
       - check_type: command
         check_value: >-
           env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27963 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/triggers/test_dev_readiness_address_declared.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27963-unit-missing-input
+    description: >-
+      The installer status mode and the host reconcile tick are tested against an installed unit that lacks a required
+      input and one that holds it. This does not assert that any host holds a unit with a missing input.
+    source: manual
+    binds_ac: [AC6]
+    # AC6 binding proposed by landing-L70303 and accepted by landing-L70387 at 2026-12-25T02:38:07Z, criterion hash
+    # db4a4711d911cbf295146c4211bf343615847992dd3dcbb43a1451598c32ff86.
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_installed_unit_missing_input_omn27963.py tests/test_host_reconcile_missing_unit_input_omn27963.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27963-unit-missing-input-integration-proof
+    description: >-
+      The same tests run on a lab host at the head under check. This does not read a running schedule.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27963 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_installed_unit_missing_input_omn27963.py tests/test_host_reconcile_missing_unit_input_omn27963.py -q --no-cov -n 0 -p no:randomly
         cwd: .

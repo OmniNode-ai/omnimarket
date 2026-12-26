@@ -18,7 +18,18 @@ description: >
   writer. A record whose tenant the registry still cannot resolve is skipped and
   stays on the dead-letter topic; a dead letter written before source
   coordinates were recorded is skipped with its own reason. Dry run reads and
-  resolves tenants and projects nothing.
+  resolves tenants and projects nothing. With from_quarantine it streams the
+  quarantine topic instead and replays each record into the projection that
+  refused it: it only counts unless write is set, it reports the rows each
+  projection holds under the records' keys before and after, and it counts and
+  names every record it cannot read or has no writer for.
+
+lab_proof_surface:
+  runs_by: command
+  reason: "An operator runs one redrive on demand; the node subscribes to no topic, so no runtime attaches it."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, and its broker readers run against a real broker"
+    host_classes: [lab]
 
 handler:
   module: omnimarket.nodes.node_projection_dlq_redrive_effect.handlers.handler_projection_dlq_redrive
@@ -38,7 +49,7 @@ handler_routing:
 input_model:
   name: ModelProjectionDlqRedriveRequest
   module: omnimarket.nodes.node_projection_dlq_redrive_effect.models
-  description: Correlation ids to redrive (empty means every dead letter), optional dead-letter topic, dry run.
+  description: Correlation ids to redrive (empty means every dead letter), optional dead-letter topic, dry run; or a quarantine replay and whether it writes.
 
 output_model:
   name: ModelProjectionDlqRedriveResult
@@ -55,6 +66,28 @@ descriptor:
 config:
   projection_dlq_redrive:
     dlq_topic: onex.dlq.omnimarket.projection-delegation-malformed.v1
+    # OMN-28425: a from_quarantine replay. The writer of each source topic;
+    # a record of any other topic is counted by that topic and left alone.
+    quarantine_topic: onex.dlq.omnibase-infra.quarantine.v1
+    quarantine_writers:
+      # node: the projection that writes the topic; its contract names the fold,
+      # the writer and the tables. key: the columns (and SQL types) that identify
+      # one record in count_tables; request_field and row_field say where the
+      # fold takes the event and returns the row.
+      onex.evt.omnimarket.dod-verify-completed.v1:
+        node: node_projection_dod_verdict
+        request_field: event
+        row_field: row
+        key: {ticket_id: text, correlation_id: uuid, completed_at: timestamptz}
+        count_tables: [dod_verify_runs, dod_verify_criterion_verdicts]
+      onex.evt.omniintelligence.llm-call-completed.v1:
+        node: node_projection_usage_by_model_day
+        key: {call_id: text}
+        tenant_field: tenant_id
+        count_tables: [usage_by_model_day_calls]
+    quarantine_batch_size: 200
+    quarantine_named_limit: 500
+    quarantine_reason_limit: 300
 
 event_bus:
   subscribe_topics: []
@@ -66,6 +99,10 @@ runtime_dispatch:
   terminal_events:
     success: onex.evt.omnimarket.projection-dlq-redrive-completed.v1
     failure: onex.evt.omnimarket.projection-dlq-redrive-failed.v1
+  # An operator runs one redrive by hand; no schedule and no subscription starts it.
+  on_demand:
+    command: uv run onex node node_projection_dlq_redrive_effect --input <request.json> --output receipt
+    owner: OmniNode Platform Team
 
 # The broker grants the node's topics need (OMN-24005 coverage gate): the runtime login reads the request and writes
 # the completed and failed answers.

@@ -7,7 +7,7 @@ summary: >-
   node_rsd_read_first_effect runs the falsifier command of each delivered criterion on a clean worktree at the default
   branch head and answers NOTHING-CHANGED only when every one runs tests and passes. AC4 is a reading of a version 2 job
   on a lab host after the launch text that calls the command has merged.
-delivers: ["AC1", "AC2", "AC3"]
+delivers: ["AC8"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -25,6 +25,18 @@ requirements:
       - id: "AC3"
         statement: >-
           AC3: the run stops at a time limit that is a setting with a contract default and a settings-store override, and then answers PROCEED naming the limit -- falsifier: `uv run pytest tests/nodes/node_rsd_read_first_effect/test_read_first.py -q -k time_limit` fails at the merge base and passes on the change
+      - id: "AC5"
+        statement: >-
+          AC5: a falsifier that starts with pytest, python -m pytest or uv run --frozen pytest, with or without an env -u PYTHONPATH prefix and with or without backticks, is cut to its command and run with an allowed runner; recorded falsifier lines of live tickets prove each spelling, and a line that names no test or holds a second command stays PROCEED -- falsifier: `uv run pytest tests/nodes/node_rsd_read_first_effect/test_read_first.py -q -k spelling` fails at the merge base and passes on the change
+      - id: "AC6"
+        statement: >-
+          AC6: a passing command counts only when it can prove the criterion: one that selects a whole file or folder counts only when a merged contract of the ticket binds that criterion or a merged commit that names the ticket changed what it selects, and a line that places its test in another repository than the job works in stays PROCEED -- falsifier: `uv run pytest tests/nodes/node_rsd_read_first_effect/test_read_first.py -q -k can_prove` fails at the merge base and passes on the change
+      - id: "AC7"
+        statement: >-
+          AC7: a pass counts as finished only when the ticket's contract on the default branch binds the requirement, live, with the quoted words, whatever the command selects; a commit of the ticket, a filter that matches a test another ticket wrote, the same label with other words, or a contract that binds only other requirements sends the job on to work, and the answer names which of these it found -- falsifier: `uv run pytest tests/nodes/node_rsd_read_first_effect/test_read_first.py -q -k only_bound_counts` fails at the merge base, where a filtered command that matches an older test and a whole file that a commit changed for another requirement of the same ticket are both called finished
+      - id: "AC8"
+        statement: >-
+          AC8: a line that asks for more than its quoted test sends the job to work: words in front of the quoted command other than the repository it runs in, or a second quoted test command, leave the line unread and the answer names which of the two it found -- falsifier: `uv run pytest tests/nodes/node_rsd_read_first_effect/test_read_first.py -q -k asks_for_more` fails at the merge base
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -57,6 +69,47 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_rsd_read_first_effect/test_read_first.py -q --no-cov -p no:randomly -k time_limit"
+        cwd: "."
+  - id: "dod-omn28203-spelling"
+    description: >-
+      Recorded falsifier lines and every spelling of the runner give the same command; a line in doubt is not read.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_rsd_read_first_effect/test_read_first.py -q -k spelling"
+        cwd: "."
+  - id: "dod-omn28203-can-prove"
+    description: >-
+      A whole file or folder counts only with a contract binding or a commit of the ticket; another repository's line is not run.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_rsd_read_first_effect/test_read_first.py -q -k can_prove"
+        cwd: "."
+  - id: "dod-omn28203-only-bound-counts"
+    description: >-
+      A pass counts only with a live contract binding of the quoted words; otherwise the reason names what was found.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_rsd_read_first_effect/test_read_first.py -q -k only_bound_counts"
+        cwd: "."
+  - id: "dod-omn28203-asks-for-more"
+    description: >-
+      Words in front of the quoted command other than its repository, or a second quoted test command, leave the line
+      unread and the reason names which.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC8"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_rsd_read_first_effect/test_read_first.py -q -k asks_for_more"
         cwd: "."
   - id: "dod-omn28203-integration-proof"
     description: >-

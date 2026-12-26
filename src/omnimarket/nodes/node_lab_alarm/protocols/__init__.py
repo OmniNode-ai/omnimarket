@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -12,9 +12,24 @@ from omnimarket.models.lab_alarm_delivery import (
     ModelLabAlarmDeliveryRequest,
     ModelLabAlarmDeliveryResult,
 )
+from omnimarket.models.model_host_down import (
+    ModelHostDownReading,
+    ModelHostDownRequest,
+)
 from omnimarket.models.model_repo_write_io import ModelRepoWriteRunner
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby import (
+    ModelDbPrimaryReading,
+    ModelDbStandbySettings,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_chain_canary import (
     ModelCanaryRun,
+)
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_consumer_live import (
+    ModelTopicConsumers,
+)
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_queue_wait import (
+    ModelDelegationPickupPage,
+    ModelDelegationReceiptReading,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_effects_held import (
     ModelEffectsGroupReading,
@@ -26,6 +41,9 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_house_route_drift im
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_idle_runner import (
     ModelQueuedJobsReading,
+)
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_node_unreachable import (
+    ModelKubeletRead,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale import (
     ModelDevImageReadings,
@@ -95,6 +113,34 @@ class ProtocolGrowthStreakStore(Protocol):
 class ProtocolRunRecordStore(Protocol):
     def append(self, record: Mapping[str, Any]) -> None:
         """Add one finished run to the record the floor reads, or raise RunRecordUnwritableError."""
+
+
+class TopicConsumersUnreadableError(Exception):
+    """The broker's consumer groups could not be read whole."""
+
+
+class ProtocolTopicConsumerReader(Protocol):
+    def read(self, topic: str, owner: str) -> ModelTopicConsumers:
+        """How many groups are listed, and the owner's groups on the topic with their members, or raise TopicConsumersUnreadableError."""
+        ...
+
+
+class DelegationReceiptsUnreadableError(Exception):
+    """The delegation runs directory could not be listed; the message names it and the cause's type."""
+
+
+class ProtocolDelegationReceiptSource(Protocol):
+    def recent(self, since: float) -> Sequence[ModelDelegationReceiptReading]:
+        """The receipts modified at or after ``since`` (epoch seconds), or raise DelegationReceiptsUnreadableError."""
+
+
+class DelegationPickupUnreadableError(Exception):
+    """The delegation runs of the window could not be read; the message names only the kind of failure."""
+
+
+class ProtocolDelegationPickupSource(Protocol):
+    def read(self, since: datetime) -> ModelDelegationPickupPage:
+        """The newest delegation runs of every machine, back to ``since`` where one page reaches, or raise."""
 
 
 class EffectsGroupReadError(Exception):
@@ -223,18 +269,32 @@ class ProtocolCanaryRunSource(Protocol):
         ...
 
 
-class LedgerUnreadableError(Exception):
-    """The ledger file could not be read, or its tail holds no canonical row."""
+class ProtocolLabHostRow(Protocol):
+    """One row of the lab host table, as far as the host-down condition reads it."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def target(self) -> str: ...
+
+    @property
+    def available(self) -> bool: ...
+
+
+class ProtocolLabHostTable(Protocol):
+    @property
+    def hosts(self) -> Sequence[ProtocolLabHostRow]: ...
+
+
+class ProtocolHostDownCompute(Protocol):
+    def handle(self, request: ModelHostDownRequest) -> ModelHostDownReading:
+        """Each observed host's state under the down rule."""
+        ...
 
 
 class ProjectionUnreadableError(Exception):
     """The projection's newest row could not be read."""
-
-
-class ProtocolLedgerNewestReader(Protocol):
-    def newest(self) -> tuple[datetime, str]:
-        """The timestamp and row type of the ledger's newest canonical row; raises LedgerUnreadableError."""
-        ...
 
 
 class ProtocolProjectionNewestReader(Protocol):
@@ -319,6 +379,22 @@ class ProtocolK3sDatastoreReader(Protocol):
         ...
 
 
+class NodeKubeletUnreadableError(Exception):
+    """The node list or a kubelet read could not be made; the message names the cause."""
+
+
+class ProtocolNodeKubeletReader(Protocol):
+    def read_nodes(self, kubectl_command: Sequence[str], timeout: float) -> str:
+        """``kubectl get nodes -o json``, or raise NodeKubeletUnreadableError."""
+        ...
+
+    def read_kubelet_health(
+        self, kubectl_command: Sequence[str], node: str, timeout: float
+    ) -> ModelKubeletRead:
+        """One node's kubelet health path through the API server, or raise NodeKubeletUnreadableError."""
+        ...
+
+
 class HouseRouteRowsUnreadableError(Exception):
     """The house routing rows could not be read, or the answer is not a list of rows."""
 
@@ -347,6 +423,20 @@ class ProtocolServedModelReader(Protocol):
     def read(self, base_url: str, timeout: float) -> tuple[str, ...]:
         """The model ids served at ``base_url``, or raise ServedModelsUnreadableError."""
         ...
+
+
+class DbStandbyUnreadableError(RuntimeError):
+    """The db-standby settings or the primary could not be read."""
+
+
+class ProtocolDbStandbySettingsSource(Protocol):
+    def read(self) -> ModelDbStandbySettings:
+        """The login and limits; raise DbStandbyUnreadableError when they cannot be read."""
+
+
+class ProtocolDbPrimaryReader(Protocol):
+    def read(self, settings: ModelDbStandbySettings) -> ModelDbPrimaryReading:
+        """One reading of the primary; raise DbStandbyUnreadableError when it cannot be read."""
 
 
 class ProtocolAlarmDelivery(Protocol):
@@ -423,6 +513,7 @@ __all__ = [
     "CanaryRunsUnreadableError",
     "CensusUnreadableError",
     "ContainerUnreadableError",
+    "DbStandbyUnreadableError",
     "DevImageSourceUnreadableError",
     "EffectsGroupReadError",
     "GroupNeverCommittedError",
@@ -434,11 +525,11 @@ __all__ = [
     "JobsUnreadableError",
     "K3sDatastoreUnreadableError",
     "LaneDispatchError",
-    "LedgerUnreadableError",
     "ListenerRefusedError",
     "ListenerUnresolvableError",
     "ManifestUnreachableError",
     "ManifestUnreadableError",
+    "NodeKubeletUnreadableError",
     "OpenPrsUnreadableError",
     "ProjectionUnreadableError",
     "ProtocolAlarmDelivery",
@@ -446,6 +537,8 @@ __all__ = [
     "ProtocolCaptureQueueDepth",
     "ProtocolCensusSource",
     "ProtocolContainerRestartReader",
+    "ProtocolDbPrimaryReader",
+    "ProtocolDbStandbySettingsSource",
     "ProtocolDeliveredShaSource",
     "ProtocolDevImageSource",
     "ProtocolDigestStore",
@@ -455,16 +548,19 @@ __all__ = [
     "ProtocolHandoffRowReader",
     "ProtocolHeartbeatSource",
     "ProtocolHeldStateStore",
+    "ProtocolHostDownCompute",
     "ProtocolHouseRouteRowReader",
     "ProtocolHygieneLastRunSource",
     "ProtocolJobReader",
     "ProtocolK3sDatastoreReader",
+    "ProtocolLabHostRow",
+    "ProtocolLabHostTable",
     "ProtocolLabPassReceiptSource",
     "ProtocolLaneDispatcher",
-    "ProtocolLedgerNewestReader",
     "ProtocolListenerProbe",
     "ProtocolManifestCache",
     "ProtocolManifestSource",
+    "ProtocolNodeKubeletReader",
     "ProtocolOpenPrReader",
     "ProtocolProjectionNewestReader",
     "ProtocolQueuedJobReader",
@@ -475,6 +571,7 @@ __all__ = [
     "ProtocolRunnerReader",
     "ProtocolSampleStore",
     "ProtocolServedModelReader",
+    "ProtocolTopicConsumerReader",
     "ProtocolUnitStateSource",
     "QueuedJobsUnreadableError",
     "ReceiptAbsentError",
@@ -487,5 +584,6 @@ __all__ = [
     "RunnersUnreadableError",
     "ServedModelsUnreadableError",
     "ShaUnresolvedError",
+    "TopicConsumersUnreadableError",
     "UnitStateUnreadableError",
 ]

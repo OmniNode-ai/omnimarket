@@ -14,7 +14,12 @@ description: >
   class, and mean wall time per line. A request with no lines, a class short of its size, a set below
   the minimum, no tasks, no answers, an answer for an unknown task or a repeated answer ends as a typed
   failure and never a result. Class words in a task's text cells are masked from the overlay's list and
-  counted. No clock, no model call.
+  counted. Operation score_judgements takes rows (a yes or no label and the test code shown), one
+  record per model call and the arms (each backend with its expected served model, and the pairs that
+  must both say yes) and answers pass, fail or no_result per arm and per pair. It reads the settings
+  record judgement_trial_bar (max_wrong_accept_upper_bound, max_right_not_accepted and
+  max_no_vote_share are shares from 0 to 1, max_refused_pairs_accepted a count of rows) and refuses
+  without it; this contract holds no value of it. No clock, no model call.
 
 handler_routing:
   routing_strategy: operation_match
@@ -41,7 +46,7 @@ inputs:
   operation:
     type: str
     required: true
-    description: build_set or score_answers.
+    description: build_set, score_answers or score_judgements.
   suite_id:
     type: str
     required: true
@@ -58,6 +63,18 @@ inputs:
     type: tuple
     required: false
     description: One raw reply per engine, input variant and task (score_answers).
+  rows:
+    type: tuple
+    required: false
+    description: The labelled rows with the test code that was shown (score_judgements).
+  calls:
+    type: tuple
+    required: false
+    description: One record per model call (score_judgements).
+  arms:
+    type: object
+    required: false
+    description: The backends with their expected served models, and the pairs (score_judgements).
 
 outputs:
   suite_id:
@@ -80,6 +97,8 @@ outputs:
     type: int
   scores:
     type: tuple
+  judgement:
+    type: object
 
 terminal_event: onex.evt.omnimarket.classify-eval-completed.v1
 
@@ -90,7 +109,7 @@ event_bus:
     - onex.evt.omnimarket.classify-eval-completed.v1
 
 published_events:
-  - event_type: ClassifyEvalCompleted
+  - event_type: ModelClassifyEvalResult
     topic: onex.evt.omnimarket.classify-eval-completed.v1
     description: >
       The labelled set built from a ledger copy with its per-class counts, or the per-engine and
@@ -99,8 +118,17 @@ published_events:
 metadata:
   transport_type: kafka
 
+# OMN-28118: nothing in this repository publishes the command topic yet. AC6 of OMN-28343 (the scored result of the run on
+# a lab host) is the criterion that needs that caller.
+caller_owed:
+  ticket: OMN-28343
+  criterion: AC6
+
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.classify-eval-requested.v1
+  on_demand:
+    command: onex node node_classify_eval_compute --input <request.json> --output receipt
+    owner: OmniNode Platform Team
 
 # Sink declaration (contract topic graph closure): the terminal event leaves the node graph here.
 externally_consumed_topics:

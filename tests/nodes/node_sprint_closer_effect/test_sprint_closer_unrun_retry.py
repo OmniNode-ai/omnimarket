@@ -25,6 +25,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelCheckResult,
     ModelSprintCloserPlan,
 )
+from tests.nodes.node_sprint_closer_effect.closer_seam import AllowingCloseout
 
 pytestmark = pytest.mark.unit
 
@@ -139,7 +140,11 @@ class _Dod:
 def _sources(dod: _Dod) -> tuple[LiveSprintCloserSources, _Linear]:
     linear = _Linear()
     return (
-        LiveSprintCloserSources(linear=cast(Any, linear), dod=cast(Any, dod)),
+        LiveSprintCloserSources(
+            linear=cast(Any, linear),
+            dod=cast(Any, dod),
+            closeout=AllowingCloseout(),
+        ),
         linear,
     )
 

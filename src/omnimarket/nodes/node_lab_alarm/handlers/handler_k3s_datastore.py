@@ -46,7 +46,9 @@ CONTRACT = resources.files("omnimarket.nodes.node_lab_alarm") / "contract.yaml"
 
 CONDITION = "k3s_datastore"
 
-_DETAIL_LIMIT = 300
+_DETAIL_LIMIT: int = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))[
+    "k3s_datastore_bounds"
+]["detail_limit"]
 _PASS = re.compile(r"COMPACT compacted from (\d+) to (\d+)")
 #: One committed batch. The pass line above is logged only when a whole pass ends, which a catch-up takes long over.
 _BATCH = re.compile(
@@ -239,10 +241,7 @@ class HandlerK3sDatastore:
             return self._with_delivery_failure(
                 result, (), f"delivery-unavailable:{type(exc).__name__}"
             )
-        entries = tuple(
-            f"{d.key} channel={d.channel.value} ledger={d.ledger.value}"
-            for d in reply.deliveries
-        )
+        entries = tuple(d.line() for d in reply.deliveries)
         if reply.outcome is EnumDeliveryOutcome.FAILED:
             return self._with_delivery_failure(
                 result, entries, f"delivery-failed:{reply.failure}"

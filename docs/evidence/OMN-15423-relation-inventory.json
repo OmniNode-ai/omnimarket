@@ -49,6 +49,20 @@
       "authoritative_sources": [],
       "current_database": "omnidash_analytics",
       "kind": "table",
+      "name": "function_generation_workflow_state",
+      "reason": "no authoritative CREATE TABLE migration found"
+    },
+    {
+      "authoritative_sources": [],
+      "current_database": "omnidash_analytics",
+      "kind": "table",
+      "name": "lab_fill_workflow_state",
+      "reason": "no authoritative CREATE TABLE migration found"
+    },
+    {
+      "authoritative_sources": [],
+      "current_database": "omnidash_analytics",
+      "kind": "table",
       "name": "nightly_loop_configs",
       "reason": "no authoritative CREATE TABLE migration found"
     },
@@ -139,7 +153,7 @@
     "extension": 1,
     "function": 16,
     "sequence": 45,
-    "table": 169,
+    "table": 173,
     "view": 13
   },
   "relations": [
@@ -1066,7 +1080,8 @@
     },
     {
       "accessor_nodes": [
-        "node_canary_score_reducer"
+        "node_canary_score_reducer",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_canary_score_reducer/migrations/0001_create_capability_scores.sql",
@@ -1077,6 +1092,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_canary_score_reducer/contract.yaml"
       ],
       "current_schema": [
@@ -1106,7 +1122,8 @@
       "readers": [],
       "target_schema": "public",
       "writers": [
-        "node_canary_score_reducer"
+        "node_canary_score_reducer",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -1207,6 +1224,7 @@
     },
     {
       "accessor_nodes": [
+        "node_capture_arrival_compare_effect",
         "node_capture_silence_watch_effect",
         "node_context_compaction_orchestrator",
         "node_projection_claude_hook_events",
@@ -1222,6 +1240,7 @@
       "constraints": [],
       "contract_sources": [
         "scripts/application-relation-ownership.yaml",
+        "src/omnimarket/nodes/node_capture_arrival_compare_effect/contract.yaml",
         "src/omnimarket/nodes/node_capture_silence_watch_effect/contract.yaml",
         "src/omnimarket/nodes/node_context_compaction_orchestrator/contract.yaml",
         "src/omnimarket/nodes/node_projection_claude_hook_events/contract.yaml",
@@ -1627,7 +1646,8 @@
     },
     {
       "accessor_nodes": [
-        "node_projection_dep_health"
+        "node_projection_dep_health",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_dep_health/migrations/001_create_dep_health_findings.sql"
@@ -1637,6 +1657,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_dep_health/contract.yaml"
       ],
       "current_schema": [
@@ -1666,7 +1687,8 @@
       "readers": [],
       "target_schema": "public",
       "writers": [
-        "node_projection_dep_health"
+        "node_projection_dep_health",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -2467,7 +2489,8 @@
     },
     {
       "accessor_nodes": [
-        "node_pr_merged_projection"
+        "node_pr_merged_projection",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_pr_merged_projection/migrations/0001_create_pr_merged_events.sql"
@@ -2477,6 +2500,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_pr_merged_projection/contract.yaml"
       ],
       "current_schema": [
@@ -2506,7 +2530,8 @@
       "readers": [],
       "target_schema": "omninode_internal",
       "writers": [
-        "node_pr_merged_projection"
+        "node_pr_merged_projection",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -2887,7 +2912,8 @@
     },
     {
       "accessor_nodes": [
-        "node_projection_agent_actions"
+        "node_projection_agent_actions",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_agent_actions/migrations/0000_create_agent_observability_tables.sql"
@@ -2897,6 +2923,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_agent_actions/contract.yaml"
       ],
       "current_schema": [
@@ -2931,12 +2958,14 @@
       ],
       "target_schema": "public",
       "writers": [
-        "node_projection_agent_actions"
+        "node_projection_agent_actions",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
       "accessor_nodes": [
-        "node_projection_agent_actions"
+        "node_projection_agent_actions",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_agent_actions/migrations/0000_create_agent_observability_tables.sql"
@@ -2946,6 +2975,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_agent_actions/contract.yaml"
       ],
       "current_schema": [
@@ -2976,12 +3006,14 @@
       "readers": [],
       "target_schema": "public",
       "writers": [
-        "node_projection_agent_actions"
+        "node_projection_agent_actions",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
       "accessor_nodes": [
-        "node_projection_agent_actions"
+        "node_projection_agent_actions",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_agent_actions/migrations/0000_create_agent_observability_tables.sql"
@@ -2991,6 +3023,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_agent_actions/contract.yaml"
       ],
       "current_schema": [
@@ -3021,7 +3054,8 @@
       "readers": [],
       "target_schema": "public",
       "writers": [
-        "node_projection_agent_actions"
+        "node_projection_agent_actions",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -3062,11 +3096,13 @@
       "indexes": [
         "idx_agent_messages_projected_at",
         "idx_agent_messages_sent_at",
-        "idx_agent_messages_thread"
+        "idx_agent_messages_thread",
+        "uq_agent_messages_sender_message_id"
       ],
       "internal_tenant_column_transform": null,
       "keys": [
-        "PRIMARY KEY (source_partition, source_offset)"
+        "PRIMARY KEY (source_partition, source_offset)",
+        "UNIQUE INDEX uq_agent_messages_sender_message_id"
       ],
       "kind": "table",
       "migration_root": "src/omnimarket/nodes",
@@ -3077,6 +3113,7 @@
       "producer": "node_projection_agent_message",
       "readers": [
         "node_concord_bridge_effect",
+        "node_concord_row_publish_effect",
         "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
@@ -3087,7 +3124,8 @@
     },
     {
       "accessor_nodes": [
-        "node_projection_routing_decision"
+        "node_projection_routing_decision",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_routing_decision/migrations/0021_create_agent_routing_decisions.sql"
@@ -3097,6 +3135,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_routing_decision/contract.yaml"
       ],
       "current_schema": [
@@ -3132,16 +3171,19 @@
         "node_database_sweep",
         "node_projection_routing_decision",
         "node_retention_cleanup",
-        "node_session_orchestrator"
+        "node_session_orchestrator",
+        "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
       "writers": [
-        "node_projection_routing_decision"
+        "node_projection_routing_decision",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
       "accessor_nodes": [
-        "node_projection_agent_actions"
+        "node_projection_agent_actions",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_agent_actions/migrations/0000_create_agent_observability_tables.sql"
@@ -3151,6 +3193,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_agent_actions/contract.yaml"
       ],
       "current_schema": [
@@ -3182,12 +3225,14 @@
       "readers": [],
       "target_schema": "public",
       "writers": [
-        "node_projection_agent_actions"
+        "node_projection_agent_actions",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
       "accessor_nodes": [
-        "node_projection_agent_actions"
+        "node_projection_agent_actions",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_agent_actions/migrations/0000_create_agent_observability_tables.sql"
@@ -3197,6 +3242,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_agent_actions/contract.yaml"
       ],
       "current_schema": [
@@ -3227,7 +3273,8 @@
       "readers": [],
       "target_schema": "public",
       "writers": [
-        "node_projection_agent_actions"
+        "node_projection_agent_actions",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -3959,7 +4006,8 @@
     },
     {
       "accessor_nodes": [
-        "node_canary_score_reducer"
+        "node_canary_score_reducer",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_canary_score_reducer/migrations/0001_create_capability_scores.sql",
@@ -3970,6 +4018,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_canary_score_reducer/contract.yaml"
       ],
       "current_schema": [
@@ -4009,7 +4058,8 @@
       ],
       "target_schema": "public",
       "writers": [
-        "node_canary_score_reducer"
+        "node_canary_score_reducer",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -4218,6 +4268,7 @@
     },
     {
       "accessor_nodes": [
+        "node_capture_arrival_compare_effect",
         "node_capture_silence_watch_effect",
         "node_context_compaction_orchestrator",
         "node_projection_claude_hook_events",
@@ -4236,6 +4287,7 @@
       ],
       "contract_sources": [
         "scripts/application-relation-ownership.yaml",
+        "src/omnimarket/nodes/node_capture_arrival_compare_effect/contract.yaml",
         "src/omnimarket/nodes/node_capture_silence_watch_effect/contract.yaml",
         "src/omnimarket/nodes/node_context_compaction_orchestrator/contract.yaml",
         "src/omnimarket/nodes/node_projection_claude_hook_events/contract.yaml",
@@ -4288,6 +4340,7 @@
       "producer": "node_projection_claude_hook_events",
       "readers": [
         "node_beacon_trace_capture_effect",
+        "node_capture_arrival_compare_effect",
         "node_capture_silence_watch_effect",
         "node_context_compaction_orchestrator",
         "node_hook_install_silence_alert_effect",
@@ -4299,6 +4352,58 @@
       "target_schema": "omninode_internal",
       "writers": [
         "node_projection_claude_hook_events",
+        "service:omnimarket_projection_migration_runner"
+      ]
+    },
+    {
+      "accessor_nodes": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "authoritative_sources": [
+        "src/omnimarket/nodes/node_claude_review_budget_admission_effect/migrations/0000_create_claude_review_budget_authority.sql"
+      ],
+      "blocked_reasons": [],
+      "classification_evidence": "contract.yaml -> db_io.db_tables schema",
+      "classification_status": "classified",
+      "constraints": [],
+      "contract_sources": [
+        "scripts/application-relation-ownership.yaml"
+      ],
+      "current_schema": [
+        "omninode_internal"
+      ],
+      "dependencies": [],
+      "dependent_objects": [],
+      "domain": "OMNINODE_INTERNAL",
+      "dsn_consumers": [
+        "OMNIDASH_ANALYTICS_DB_URL"
+      ],
+      "foreign_keys": [],
+      "grants": [
+        "SELECT, INSERT, UPDATE TO omninode_runtime"
+      ],
+      "indexes": [],
+      "internal_tenant_column_transform": {
+        "key_fk_index_partition_dependencies": [],
+        "runtime_collision_scan": "not_applicable",
+        "source_occurrences": [],
+        "status": "not_applicable_no_source_tenant_id"
+      },
+      "keys": [
+        "PRIMARY KEY (singleton)"
+      ],
+      "kind": "table",
+      "migration_root": "src/omnimarket/nodes",
+      "migration_stream": "node:node_claude_review_budget_admission_effect",
+      "name": "claude_review_budget_authority",
+      "owner_declaration": "node_claude_review_budget_admission_effect",
+      "partitioning": [],
+      "producer": "node_claude_review_budget_admission_effect",
+      "readers": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "target_schema": "omninode_internal",
+      "writers": [
         "service:omnimarket_projection_migration_runner"
       ]
     },
@@ -4581,7 +4686,8 @@
     },
     {
       "accessor_nodes": [
-        "node_projection_context_roi"
+        "node_projection_context_roi",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_context_roi/migrations/001_create_context_roi_scores.sql"
@@ -4591,6 +4697,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_context_roi/contract.yaml"
       ],
       "current_schema": [
@@ -4629,11 +4736,13 @@
         "node_delegate_skill_orchestrator",
         "node_delegation_routing_reducer",
         "node_generation_consumer",
-        "node_projection_context_roi"
+        "node_projection_context_roi",
+        "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
       "writers": [
-        "node_projection_context_roi"
+        "node_projection_context_roi",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -4817,7 +4926,8 @@
     },
     {
       "accessor_nodes": [
-        "node_projection_delegation"
+        "node_projection_delegation",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_delegation/migrations/0056_delegation_budget_applied_events.sql"
@@ -4827,6 +4937,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_delegation/contract.yaml"
       ],
       "current_schema": [
@@ -4858,7 +4969,8 @@
       "readers": [],
       "target_schema": "public",
       "writers": [
-        "node_projection_delegation"
+        "node_projection_delegation",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -4927,7 +5039,8 @@
     },
     {
       "accessor_nodes": [
-        "node_projection_delegation"
+        "node_projection_delegation",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_delegation/migrations/0019_delegation_budget_state.sql"
@@ -4937,6 +5050,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_delegation/contract.yaml"
       ],
       "current_schema": [
@@ -4968,11 +5082,13 @@
       "partitioning": [],
       "producer": "node_projection_delegation",
       "readers": [
-        "node_projection_delegation"
+        "node_projection_delegation",
+        "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
       "writers": [
-        "node_projection_delegation"
+        "node_projection_delegation",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -5340,6 +5456,7 @@
         "node_delegate_skill_orchestrator",
         "node_delegation_backend_results_effect",
         "node_delegation_check_probe_effect",
+        "node_delegation_check_transition_effect",
         "node_delegation_completion_rate_compute",
         "node_delegation_completion_rate_effect",
         "node_delegation_dod_verify_request_compute",
@@ -5437,7 +5554,8 @@
     },
     {
       "accessor_nodes": [
-        "node_projection_delegation"
+        "node_projection_delegation",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_delegation/migrations/0016_delegation_judge_verdict_events.sql"
@@ -5447,6 +5565,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_delegation/contract.yaml"
       ],
       "current_schema": [
@@ -5482,7 +5601,8 @@
       "readers": [],
       "target_schema": "public",
       "writers": [
-        "node_projection_delegation"
+        "node_projection_delegation",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -5829,7 +5949,8 @@
     },
     {
       "accessor_nodes": [
-        "node_projection_dep_health"
+        "node_projection_dep_health",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_dep_health/migrations/001_create_dep_health_findings.sql"
@@ -5839,6 +5960,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_dep_health/contract.yaml"
       ],
       "current_schema": [
@@ -5878,7 +6000,8 @@
       "readers": [],
       "target_schema": "public",
       "writers": [
-        "node_projection_dep_health"
+        "node_projection_dep_health",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -6000,6 +6123,63 @@
         "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
+        "src/omnimarket/nodes/node_projection_dod_verdict/migrations/0005_create_dod_verify_criterion_verdicts.sql"
+      ],
+      "blocked_reasons": [],
+      "classification_evidence": "contract.yaml -> db_io.db_tables schema",
+      "classification_status": "classified",
+      "constraints": [],
+      "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
+        "src/omnimarket/nodes/node_projection_dod_verdict/contract.yaml"
+      ],
+      "current_schema": [
+        "omninode_internal"
+      ],
+      "dependencies": [],
+      "dependent_objects": [],
+      "domain": "OMNINODE_INTERNAL",
+      "dsn_consumers": [
+        "OMNIDASH_ANALYTICS_DB_URL"
+      ],
+      "foreign_keys": [],
+      "grants": [
+        "SELECT, INSERT, UPDATE TO omninode_runtime"
+      ],
+      "indexes": [
+        "idx_dod_verify_criterion_verdicts_ticket_time"
+      ],
+      "internal_tenant_column_transform": {
+        "key_fk_index_partition_dependencies": [],
+        "runtime_collision_scan": "not_applicable",
+        "source_occurrences": [],
+        "status": "not_applicable_no_source_tenant_id"
+      },
+      "keys": [
+        "PRIMARY KEY (ticket_id, correlation_id, completed_at, criterion_label)"
+      ],
+      "kind": "table",
+      "migration_root": "src/omnimarket/nodes",
+      "migration_stream": "node:node_projection_dod_verdict",
+      "name": "dod_verify_criterion_verdicts",
+      "owner_declaration": "node_projection_dod_verdict",
+      "partitioning": [],
+      "producer": "node_projection_dod_verdict",
+      "readers": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "target_schema": "omninode_internal",
+      "writers": [
+        "node_projection_dod_verdict",
+        "service:omnimarket_projection_migration_runner"
+      ]
+    },
+    {
+      "accessor_nodes": [
+        "node_projection_dod_verdict",
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_dod_verdict/migrations/0000_create_dod_verify_runs.sql"
       ],
       "blocked_reasons": [],
@@ -6062,7 +6242,8 @@
     {
       "accessor_nodes": [
         "node_projection_done_items",
-        "node_projection_freshness_alert_effect"
+        "node_projection_freshness_alert_effect",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_done_items/migrations/0000_create_done_items.sql"
@@ -6072,6 +6253,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_done_items/contract.yaml",
         "src/omnimarket/nodes/node_projection_freshness_alert_effect/contract.yaml"
       ],
@@ -6110,16 +6292,19 @@
       "readers": [
         "node_done_items_compute",
         "node_projection_done_items",
-        "node_projection_freshness_alert_effect"
+        "node_projection_freshness_alert_effect",
+        "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "omninode_internal",
       "writers": [
-        "node_projection_done_items"
+        "node_projection_done_items",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
       "accessor_nodes": [
-        "node_projection_eval_results"
+        "node_projection_eval_results",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_eval_results/migrations/0000_create_eval_results_tables.sql"
@@ -6129,6 +6314,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_eval_results/contract.yaml"
       ],
       "current_schema": [
@@ -6159,16 +6345,19 @@
       "partitioning": [],
       "producer": "node_projection_eval_results",
       "readers": [
-        "node_projection_eval_results"
+        "node_projection_eval_results",
+        "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
       "writers": [
-        "node_projection_eval_results"
+        "node_projection_eval_results",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
       "accessor_nodes": [
-        "node_projection_eval_results"
+        "node_projection_eval_results",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_eval_results/migrations/0000_create_eval_results_tables.sql"
@@ -6178,6 +6367,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_eval_results/contract.yaml"
       ],
       "current_schema": [
@@ -6208,16 +6398,19 @@
       "partitioning": [],
       "producer": "node_projection_eval_results",
       "readers": [
-        "node_projection_eval_results"
+        "node_projection_eval_results",
+        "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
       "writers": [
-        "node_projection_eval_results"
+        "node_projection_eval_results",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
       "accessor_nodes": [
-        "node_projection_eval_results"
+        "node_projection_eval_results",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_eval_results/migrations/0000_create_eval_results_tables.sql"
@@ -6227,6 +6420,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_eval_results/contract.yaml"
       ],
       "current_schema": [
@@ -6255,16 +6449,19 @@
       "partitioning": [],
       "producer": "node_projection_eval_results",
       "readers": [
-        "node_projection_eval_results"
+        "node_projection_eval_results",
+        "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
       "writers": [
-        "node_projection_eval_results"
+        "node_projection_eval_results",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
       "accessor_nodes": [
-        "node_projection_eval_results"
+        "node_projection_eval_results",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_eval_results/migrations/0000_create_eval_results_tables.sql"
@@ -6274,6 +6471,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_eval_results/contract.yaml"
       ],
       "current_schema": [
@@ -6302,11 +6500,13 @@
       "partitioning": [],
       "producer": "node_projection_eval_results",
       "readers": [
-        "node_projection_eval_results"
+        "node_projection_eval_results",
+        "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
       "writers": [
-        "node_projection_eval_results"
+        "node_projection_eval_results",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -6547,7 +6747,8 @@
     },
     {
       "accessor_nodes": [
-        "node_projection_experiment_result"
+        "node_projection_experiment_result",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_experiment_result/migrations/0000_create_experiment_arm_results.sql"
@@ -6559,6 +6760,7 @@
         "experiment_arm_results_correct_check"
       ],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_experiment_result/contract.yaml"
       ],
       "current_schema": [
@@ -6590,16 +6792,19 @@
       "partitioning": [],
       "producer": "node_projection_experiment_result",
       "readers": [
-        "node_projection_experiment_result"
+        "node_projection_experiment_result",
+        "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
       "writers": [
-        "node_projection_experiment_result"
+        "node_projection_experiment_result",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
       "accessor_nodes": [
-        "node_projection_floor_integration"
+        "node_projection_floor_integration",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_floor_integration/migrations/0002_create_floor_integration_pass.sql"
@@ -6609,6 +6814,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_floor_integration/contract.yaml"
       ],
       "current_schema": [
@@ -6642,16 +6848,19 @@
       "partitioning": [],
       "producer": "node_projection_floor_integration",
       "readers": [
-        "node_projection_floor_integration"
+        "node_projection_floor_integration",
+        "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "omninode_internal",
       "writers": [
-        "node_projection_floor_integration"
+        "node_projection_floor_integration",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
       "accessor_nodes": [
-        "node_projection_floor_integration"
+        "node_projection_floor_integration",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_floor_integration/migrations/0000_create_floor_integration_rows.sql"
@@ -6661,6 +6870,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_floor_integration/contract.yaml"
       ],
       "current_schema": [
@@ -6698,11 +6908,56 @@
       "readers": [
         "node_lab_fill_effect",
         "node_projection_floor_integration",
-        "node_sprint_closer_effect"
+        "node_sprint_closer_effect",
+        "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "omninode_internal",
       "writers": [
-        "node_projection_floor_integration"
+        "node_projection_floor_integration",
+        "service:omnimarket_projection_migration_runner"
+      ]
+    },
+    {
+      "accessor_nodes": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "authoritative_sources": [],
+      "blocked_reasons": [
+        "no authoritative CREATE TABLE migration found"
+      ],
+      "classification_evidence": "contract.yaml -> db_io.db_tables schema",
+      "classification_status": "blocked",
+      "constraints": [],
+      "contract_sources": [
+        "scripts/application-relation-ownership.yaml"
+      ],
+      "current_schema": [
+        "public"
+      ],
+      "dependencies": [],
+      "dependent_objects": [],
+      "domain": "TENANT",
+      "dsn_consumers": [
+        "OMNIDASH_ANALYTICS_DB_URL"
+      ],
+      "foreign_keys": [],
+      "grants": [],
+      "indexes": [],
+      "internal_tenant_column_transform": null,
+      "keys": [],
+      "kind": "table",
+      "migration_root": "src/omnimarket/nodes",
+      "migration_stream": null,
+      "name": "function_generation_workflow_state",
+      "owner_declaration": null,
+      "partitioning": [],
+      "producer": null,
+      "readers": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "target_schema": "public",
+      "writers": [
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -7412,7 +7667,8 @@
     },
     {
       "accessor_nodes": [
-        "node_projection_instruction_eval"
+        "node_projection_instruction_eval",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_instruction_eval/migrations/0001_create_instruction_eval_aggregate_snapshots.sql"
@@ -7427,6 +7683,7 @@
         "uq_instruction_eval_aggregate_model_task_mode"
       ],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_instruction_eval/contract.yaml"
       ],
       "current_schema": [
@@ -7463,7 +7720,8 @@
       "readers": [],
       "target_schema": "public",
       "writers": [
-        "node_projection_instruction_eval"
+        "node_projection_instruction_eval",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -7586,6 +7844,49 @@
       "target_schema": "omninode_internal",
       "writers": [
         "node_projection_lab_container_memory",
+        "service:omnimarket_projection_migration_runner"
+      ]
+    },
+    {
+      "accessor_nodes": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "authoritative_sources": [],
+      "blocked_reasons": [
+        "no authoritative CREATE TABLE migration found"
+      ],
+      "classification_evidence": "contract.yaml -> db_io.db_tables schema",
+      "classification_status": "blocked",
+      "constraints": [],
+      "contract_sources": [
+        "scripts/application-relation-ownership.yaml"
+      ],
+      "current_schema": [
+        "public"
+      ],
+      "dependencies": [],
+      "dependent_objects": [],
+      "domain": "TENANT",
+      "dsn_consumers": [
+        "OMNIDASH_ANALYTICS_DB_URL"
+      ],
+      "foreign_keys": [],
+      "grants": [],
+      "indexes": [],
+      "internal_tenant_column_transform": null,
+      "keys": [],
+      "kind": "table",
+      "migration_root": "src/omnimarket/nodes",
+      "migration_stream": null,
+      "name": "lab_fill_workflow_state",
+      "owner_declaration": null,
+      "partitioning": [],
+      "producer": null,
+      "readers": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "target_schema": "public",
+      "writers": [
         "service:omnimarket_projection_migration_runner"
       ]
     },
@@ -8104,7 +8405,8 @@
     },
     {
       "accessor_nodes": [
-        "node_projection_cost_summary"
+        "node_projection_cost_summary",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_cost_summary/migrations/0001_create_llm_cost_aggregates.sql"
@@ -8120,6 +8422,7 @@
         "valid_estimated_coverage_pct"
       ],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_cost_summary/contract.yaml"
       ],
       "current_schema": [
@@ -8167,7 +8470,8 @@
       ],
       "target_schema": "public",
       "writers": [
-        "node_projection_cost_summary"
+        "node_projection_cost_summary",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -8597,7 +8901,8 @@
     },
     {
       "accessor_nodes": [
-        "node_merge_override_alarm_effect"
+        "node_merge_override_alarm_effect",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_merge_override_alarm_effect/migrations/0001_create_merge_override_tables.sql"
@@ -8607,6 +8912,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_merge_override_alarm_effect/contract.yaml"
       ],
       "current_schema": [
@@ -8640,12 +8946,14 @@
       "readers": [],
       "target_schema": "omninode_internal",
       "writers": [
-        "node_merge_override_alarm_effect"
+        "node_merge_override_alarm_effect",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
       "accessor_nodes": [
-        "node_merge_override_alarm_effect"
+        "node_merge_override_alarm_effect",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_merge_override_alarm_effect/migrations/0001_create_merge_override_tables.sql"
@@ -8655,6 +8963,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_merge_override_alarm_effect/contract.yaml"
       ],
       "current_schema": [
@@ -8688,16 +8997,19 @@
       "partitioning": [],
       "producer": "node_merge_override_alarm_effect",
       "readers": [
-        "node_merge_override_alarm_effect"
+        "node_merge_override_alarm_effect",
+        "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "omninode_internal",
       "writers": [
-        "node_merge_override_alarm_effect"
+        "node_merge_override_alarm_effect",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
       "accessor_nodes": [
-        "node_merge_override_alarm_effect"
+        "node_merge_override_alarm_effect",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_merge_override_alarm_effect/migrations/0001_create_merge_override_tables.sql"
@@ -8707,6 +9019,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_merge_override_alarm_effect/contract.yaml"
       ],
       "current_schema": [
@@ -8738,16 +9051,19 @@
       "partitioning": [],
       "producer": "node_merge_override_alarm_effect",
       "readers": [
-        "node_merge_override_alarm_effect"
+        "node_merge_override_alarm_effect",
+        "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "omninode_internal",
       "writers": [
-        "node_merge_override_alarm_effect"
+        "node_merge_override_alarm_effect",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
       "accessor_nodes": [
-        "node_merge_override_alarm_effect"
+        "node_merge_override_alarm_effect",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_merge_override_alarm_effect/migrations/0001_create_merge_override_tables.sql"
@@ -8757,6 +9073,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_merge_override_alarm_effect/contract.yaml"
       ],
       "current_schema": [
@@ -8788,11 +9105,13 @@
       "partitioning": [],
       "producer": "node_merge_override_alarm_effect",
       "readers": [
-        "node_merge_override_alarm_effect"
+        "node_merge_override_alarm_effect",
+        "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "omninode_internal",
       "writers": [
-        "node_merge_override_alarm_effect"
+        "node_merge_override_alarm_effect",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -8916,7 +9235,8 @@
     },
     {
       "accessor_nodes": [
-        "node_nightly_loop_controller"
+        "node_nightly_loop_controller",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [],
       "blocked_reasons": [
@@ -8926,6 +9246,7 @@
       "classification_status": "blocked",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_nightly_loop_controller/contract.yaml"
       ],
       "current_schema": [
@@ -8955,7 +9276,8 @@
       "partitioning": [],
       "producer": null,
       "readers": [
-        "node_nightly_loop_controller"
+        "node_nightly_loop_controller",
+        "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "omninode_internal",
       "writers": []
@@ -9323,12 +9645,14 @@
         "node_code_finding_round_effect",
         "node_commitment_check_scheduled_effect",
         "node_concord_bridge_effect",
+        "node_concord_row_publish_effect",
         "node_convergence_orchestrator",
         "node_daily_line_scheduled_effect",
         "node_delegate_skill_orchestrator",
         "node_delegation_backend_results_effect",
         "node_delegation_check_probe_effect",
         "node_delegation_check_regression_effect",
+        "node_delegation_check_transition_effect",
         "node_delegation_completion_rate_effect",
         "node_delegation_events_defect_scan_effect",
         "node_delegation_events_defect_scan_scheduled_effect",
@@ -9359,12 +9683,15 @@
         "node_host_drift_check_effect",
         "node_host_drift_orchestrator",
         "node_host_hygiene_orchestrator",
+        "node_host_installer_net_units",
         "node_host_introspection_announce_effect",
         "node_host_observability_install_effect",
         "node_host_table_keys_ingest_effect",
         "node_host_table_keys_read_effect",
         "node_install_canary_effect",
         "node_item_owner_dispatch_effect",
+        "node_lab_alarm",
+        "node_lab_alarm_deliver_effect",
         "node_lab_alarm_scheduled_effect",
         "node_lab_copy_lease_effect",
         "node_lab_disk_watermark_effect",
@@ -9374,6 +9701,7 @@
         "node_lab_state_alarm_scheduled_effect",
         "node_lab_test_harness_schedule_compute",
         "node_landing_canary_scheduled_effect",
+        "node_landing_ready_limit_effect",
         "node_landing_temporal_workflow",
         "node_lane_fill_tick_effect",
         "node_lane_result_sweep_scheduled_effect",
@@ -9393,6 +9721,8 @@
         "node_pr_landing_snapshot_effect",
         "node_pr_landing_tick_orchestrator",
         "node_pr_lifecycle_fix_effect",
+        "node_pr_polish",
+        "node_projection_delegation",
         "node_prove_running_workflow",
         "node_queue_status_readings_effect",
         "node_receipt_gate_pin_advance_effect",
@@ -9432,7 +9762,8 @@
     },
     {
       "accessor_nodes": [
-        "node_projection_overlay_store"
+        "node_projection_overlay_store",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_overlay_store/migrations/0003_overlay_store_revision_provenance_audit.sql"
@@ -9442,6 +9773,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_overlay_store/contract.yaml"
       ],
       "current_schema": [
@@ -9477,12 +9809,14 @@
       "readers": [],
       "target_schema": "omninode_internal",
       "writers": [
-        "node_projection_overlay_store"
+        "node_projection_overlay_store",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
       "accessor_nodes": [
-        "node_projection_overlay_store"
+        "node_projection_overlay_store",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_overlay_store/migrations/0003_overlay_store_revision_provenance_audit.sql"
@@ -9492,6 +9826,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_overlay_store/contract.yaml"
       ],
       "current_schema": [
@@ -9525,12 +9860,14 @@
       "readers": [],
       "target_schema": "omninode_internal",
       "writers": [
-        "node_projection_overlay_store"
+        "node_projection_overlay_store",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
       "accessor_nodes": [
-        "node_projection_overlay_store"
+        "node_projection_overlay_store",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_overlay_store/migrations/0003_overlay_store_revision_provenance_audit.sql"
@@ -9540,6 +9877,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_overlay_store/contract.yaml"
       ],
       "current_schema": [
@@ -9573,12 +9911,14 @@
       "readers": [],
       "target_schema": "omninode_internal",
       "writers": [
-        "node_projection_overlay_store"
+        "node_projection_overlay_store",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
       "accessor_nodes": [
-        "node_projection_overlay_store"
+        "node_projection_overlay_store",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_overlay_store/migrations/0003_overlay_store_revision_provenance_audit.sql"
@@ -9588,6 +9928,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_overlay_store/contract.yaml"
       ],
       "current_schema": [
@@ -9621,7 +9962,8 @@
       "readers": [],
       "target_schema": "omninode_internal",
       "writers": [
-        "node_projection_overlay_store"
+        "node_projection_overlay_store",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -9752,7 +10094,8 @@
     },
     {
       "accessor_nodes": [
-        "node_projection_pattern_learning"
+        "node_projection_pattern_learning",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_pattern_learning/migrations/0000_create_pattern_learning_artifacts.sql"
@@ -9765,6 +10108,7 @@
         "uq_pattern_learning_pattern_id"
       ],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_pattern_learning/contract.yaml"
       ],
       "current_schema": [
@@ -9804,11 +10148,13 @@
       "readers": [
         "node_data_flow_sweep",
         "node_projection_pattern_learning",
-        "node_session_orchestrator"
+        "node_session_orchestrator",
+        "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
       "writers": [
-        "node_projection_pattern_learning"
+        "node_projection_pattern_learning",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -10010,7 +10356,8 @@
     },
     {
       "accessor_nodes": [
-        "node_pr_merged_projection"
+        "node_pr_merged_projection",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_pr_merged_projection/migrations/0001_create_pr_merged_events.sql"
@@ -10020,6 +10367,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_pr_merged_projection/contract.yaml"
       ],
       "current_schema": [
@@ -10064,7 +10412,8 @@
       ],
       "target_schema": "omninode_internal",
       "writers": [
-        "node_pr_merged_projection"
+        "node_pr_merged_projection",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -10122,6 +10471,7 @@
         "node_github_webhook_ingress_effect",
         "node_lab_fill_temporal_effect",
         "node_lab_job_check_effect",
+        "node_landing_ready_limit_effect",
         "node_lane_fill_tick_effect",
         "node_legacy_worktree_audit_effect",
         "node_linear_triage",
@@ -10779,7 +11129,8 @@
     },
     {
       "accessor_nodes": [
-        "node_projection_agent_actions"
+        "node_projection_agent_actions",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_agent_actions/migrations/0000_create_agent_observability_tables.sql"
@@ -10789,6 +11140,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_agent_actions/contract.yaml"
       ],
       "current_schema": [
@@ -10819,7 +11171,8 @@
       "readers": [],
       "target_schema": "public",
       "writers": [
-        "node_projection_agent_actions"
+        "node_projection_agent_actions",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -11525,7 +11878,8 @@
     },
     {
       "accessor_nodes": [
-        "node_projection_skill_executions"
+        "node_projection_skill_executions",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_skill_executions/migrations/0001_create_skill_execution_snapshots.sql"
@@ -11542,6 +11896,7 @@
         "uq_skill_exec_skill_repo_window_minute"
       ],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_skill_executions/contract.yaml"
       ],
       "current_schema": [
@@ -11579,7 +11934,8 @@
       "readers": [],
       "target_schema": "public",
       "writers": [
-        "node_projection_skill_executions"
+        "node_projection_skill_executions",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -11697,7 +12053,8 @@
     },
     {
       "accessor_nodes": [
-        "node_projection_tenant_credentials"
+        "node_projection_tenant_credentials",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_tenant_credentials/migrations/0000_create_tenant_inference_credentials.sql"
@@ -11707,6 +12064,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_tenant_credentials/contract.yaml"
       ],
       "current_schema": [
@@ -11740,11 +12098,13 @@
         "node_inference_credentials",
         "node_local_secret_store_effect",
         "node_projection_tenant_credentials",
-        "node_tenant_provision_effect"
+        "node_tenant_provision_effect",
+        "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
       "writers": [
-        "node_projection_tenant_credentials"
+        "node_projection_tenant_credentials",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -12161,6 +12521,7 @@
         "node_build_loop_orchestrator",
         "node_delegation_check_probe_effect",
         "node_generation_consumer",
+        "node_jarvis_turn_capture_effect",
         "node_projection_delegation",
         "node_projection_eval_results",
         "node_projection_goal_trace",
@@ -12291,7 +12652,8 @@
     },
     {
       "accessor_nodes": [
-        "node_view_seam_reading_reducer"
+        "node_view_seam_reading_reducer",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_view_seam_reading_reducer/migrations/0001_create_view_seam_readings.sql"
@@ -12301,6 +12663,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_view_seam_reading_reducer/contract.yaml"
       ],
       "current_schema": [
@@ -12335,7 +12698,8 @@
       ],
       "target_schema": "public",
       "writers": [
-        "node_view_seam_reading_reducer"
+        "node_view_seam_reading_reducer",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -12628,7 +12992,8 @@
     },
     {
       "accessor_nodes": [
-        "node_projection_work_ledger"
+        "node_projection_work_ledger",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_work_ledger/migrations/0009_work_ledger_seq_unique.sql"
@@ -12638,6 +13003,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_work_ledger/contract.yaml"
       ],
       "current_schema": [
@@ -12675,7 +13041,8 @@
       ],
       "target_schema": "omninode_internal",
       "writers": [
-        "node_projection_work_ledger"
+        "node_projection_work_ledger",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
@@ -13169,7 +13536,8 @@
         "src/omnimarket/nodes/node_projection_savings/migrations/098_delegation_savings_measured_population.sql",
         "src/omnimarket/nodes/node_projection_savings/migrations/101_delegation_savings_unpriced_single_pass.sql",
         "src/omnimarket/nodes/node_projection_savings/migrations/102_delegation_savings_unpriced_matches_refresh.sql",
-        "src/omnimarket/nodes/node_projection_savings/migrations/103_delegation_savings_free_runs_zero.sql"
+        "src/omnimarket/nodes/node_projection_savings/migrations/103_delegation_savings_free_runs_zero.sql",
+        "src/omnimarket/nodes/node_projection_savings/migrations/104_delegation_savings_free_model_zero.sql"
       ],
       "blocked_reasons": [],
       "classification_evidence": "owning node migration plus referenced table domains",
@@ -13432,8 +13800,8 @@
     "parity_status": "blocked",
     "physical_database": "omnidash_analytics",
     "reason": "the retained census contains counts but not a complete object-name export; repository migrations therefore cannot prove name-for-name live parity without a fresh authorized catalog read",
-    "source_created_tables": 154,
-    "source_declared_tables": 169
+    "source_created_tables": 156,
+    "source_declared_tables": 173
   },
   "runtime_evidence": {
     "dsn_key_provenance": {
@@ -13449,7 +13817,7 @@
       "status": "blocked"
     },
     "live_catalog_parity": {
-      "reason": "repository sources contain 154 CREATE TABLE objects while the retained live census reports 86 base tables; exact overlap and the at-least-0-table gap require an authorized catalog read",
+      "reason": "repository sources contain 156 CREATE TABLE objects while the retained live census reports 86 base tables; exact overlap and the at-least-0-table gap require an authorized catalog read",
       "status": "blocked"
     }
   },

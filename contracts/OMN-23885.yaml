@@ -7,7 +7,7 @@ interface_change: true
 interfaces_touched:
 - public_api
 delivers:
-- AC3
+- AC7
 requirements:
 - id: req-omn23885-overlay-window
   statement: The local rungs' input window and the local backends' dispatch budget are read from the code budget overlay, with no packaged value.
@@ -29,6 +29,29 @@ requirements:
   acceptance:
   - id: AC4
     statement: 'AC4: integrated: on a lab host one reasoning or prose request above 8,192 input tokens is attempted on the local reasoning route and one code request above 8,169 tokens on the first local machine -- falsifier: the two delegation receipts read on the lab host name the local backend and no context-too-large skip'
+- id: req-omn23885-server-stated-window
+  statement: The size of prompt a local model server is offered comes from that server or the settings store, with no table of server names.
+  acceptance:
+  - id: AC5
+    statement: 'AC5: the size of prompt each local model server may be offered comes from that server (its stated window and its own token count) or from the settings store, no table of server names is left in input_token_bound.py, and a 70,000 character code prompt is offered to every local server whose window holds it -- falsifier: uv run pytest tests/unit/routing/test_local_input_limits_overlay.py -q -k large_prompt_offered_to_every_fitting_server fails at the merge base'
+- id: req-omn23885-unset-limit-names-settings-key
+  statement: A summarization delegation to the local coder reads its input limit from the settings store, and a missing one is refused naming the settings key.
+  acceptance:
+  - id: AC6
+    statement: 'AC6: a summarization delegation to the local coder reads its input limit from the settings store and a missing one names the settings key in its refusal -- falsifier: a unit test with the key unset reads the packaged-value text at the merge base'
+- id: req-omn23885-small-window-server
+  statement: A local model server with a small window is offered every prompt it can answer usefully, and is never asked for more than its window holds.
+  acceptance:
+  - id: AC7
+    statement: 'AC7: a local model server whose stated window does not hold the backend''s whole output limit is offered every prompt that leaves a useful answer, is asked for no more output than its window leaves, and a prompt that does not fit is refused with the window, the prompt size and what to do -- falsifier: uv run pytest tests/nodes/node_delegation_routing_reducer/test_small_window_server_omn23885.py -q fails at the merge base'
+context:
+  ac_binding_provenance:
+    dod-omn23885-ac7-small-window:
+    - label: AC7
+      criterion_hash: 'sha256:98156c9e2a91fe141a1f1a79477bf439f6a4fc5cf4dd9eb0871cbee42afa23ad'
+      proposed_by: lane=devroll-1022
+      accepted_by: lane=q-accept9208window-1345
+      accepted_at: '2026-12-26T14:04:47Z'
 evidence_requirements:
 - kind: tests
   description: The local input limit tests build the routing ladder from the packaged contract and an in-memory overlay root; no endpoint is called.
@@ -98,4 +121,47 @@ dod_evidence:
       out="$(uv run pytest "$f" --no-cov -v -k "refusal or not_a_default or unnamed or required_ceiling")" || exit 1
       printf '%s\n' "$out" | grep -E 'test_backend_the_overlay_does_not_name_is_a_refusal_naming_its_key.* PASSED' &&
       printf '%s\n' "$out" | grep -E 'test_dispatch_budget_is_the_overlay_ceiling_and_unnamed_class_is_refused.* PASSED'
+    cwd: .
+- id: dod-omn23885-ac5-server-window
+  description: AC5 a 70,000 character code prompt is offered to each server whose stated window holds it, an unreadable server is skipped with a logged reason, and no packaged server table is left.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/routing/test_local_input_limits_overlay.py -q --no-cov --tb=line -k large_prompt_offered_to_every_fitting_server
+    cwd: .
+  - check_type: command
+    check_value: |-
+      ! grep -nE 'LOCAL_MEMBER_(WINDOWS|OUTPUT_RESERVES|INPUT_BOUNDS)|"local-[a-z]' src/omnimarket/handlers/routing/input_token_bound.py
+    cwd: .
+- id: dod-omn23885-later-rungs
+  description: AC5 companion. A code prompt whose ladder offers no later rung keeps no time in reserve for one.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_omn23885_reserve_only_for_offered_rungs.py -q --no-cov --tb=line
+    cwd: .
+- id: dod-omn23885-ac6
+  description: AC6 the delegation's budget read for local-coder summarization returns the settings record's value, and with the key unset the refusal names the key and the settings set command.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/routing/test_inprocess_ceiling_store_omn23631.py -q --no-cov --tb=line -k summarization
+    cwd: .
+- id: dod-omn23885-ac7-small-window
+  description: AC7 at the measured windows (40960 with 65536, 9216 and 9300 with 8192) the local server is chosen for a short prompt at every place that chooses one, the decision asks for no more than the window leaves, a window that holds max_tokens keeps the whole of it for the answer, so no prompt gets a cut one there, a prompt that does not fit is refused in plain words, and an attempt under the output floor is not sent.
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_routing_reducer/test_small_window_server_omn23885.py -q --no-cov --tb=line
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_output_budget_follows_window_omn26640.py -q --no-cov --tb=line -k under_the_floor
     cwd: .

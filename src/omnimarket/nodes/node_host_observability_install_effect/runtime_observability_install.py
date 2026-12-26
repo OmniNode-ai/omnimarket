@@ -23,6 +23,9 @@ from omnimarket.nodes.node_host_observability_install_effect.models.model_observ
 from omnimarket.nodes.node_host_observability_install_effect.node import (
     NodeHostObservabilityInstallEffect,
 )
+from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver_route import (
+    HandlerLabAlarmDeliverRoute,
+)
 
 
 def _schedule(arguments: Sequence[str]) -> int:
@@ -38,15 +41,20 @@ def _schedule(arguments: Sequence[str]) -> int:
         help="the workspace config root that holds the lane declaration the bus opener reads; unset, the registry root",
     )
     parser.add_argument("--path-env", default=os.environ.get("PATH", ""))
+    parser.add_argument(
+        "--settings-env-file",
+        default="",
+        help="a host file declaring what a run reads its settings through; the unit loads it, the installer never reads it",
+    )
     args = parser.parse_args(list(arguments))
     scheduler = ReadbackScheduler(schedule=load_schedule(), home=Path.home())
     if args.verb == "uninstall":
         result = scheduler.uninstall()
     elif args.verb == "status":
         result = scheduler.status()
-    elif not (args.host and args.omni_root and args.overlay):
+    elif not (args.host and args.omni_root and args.overlay and args.settings_env_file):
         sys.stderr.write(
-            "INDETERMINATE: install needs --host, --omni-root and --overlay\n"
+            "INDETERMINATE: install needs --host, --omni-root, --overlay and --settings-env-file\n"
         )
         return 3
     else:
@@ -58,6 +66,7 @@ def _schedule(arguments: Sequence[str]) -> int:
             overlay_env=OVERLAY_ENV,
             path_env=args.path_env,
             workspace_root=Path(args.workspace_root) if args.workspace_root else None,
+            settings_env_file=Path(args.settings_env_file).resolve(),
             dry_run=args.verb == "dry-run",
         )
     sys.stdout.write(result.stdout)
@@ -87,7 +96,11 @@ def main(argv: Sequence[str]) -> int:
             hosts_file=args.hosts,
             publish=args.publish,
         )
-        result = NodeHostObservabilityInstallEffect().handle(request)
+        # The stall alarm goes through the lab alarm delivery, built here at the entry point from its own overlay.
+        node = NodeHostObservabilityInstallEffect(
+            deliver=HandlerLabAlarmDeliverRoute().handle
+        )
+        result = node.handle(request)
     except (ValidationError, OSError) as exc:
         sys.stderr.write(f"INDETERMINATE: {type(exc).__name__}: {exc}\n")
         return 3

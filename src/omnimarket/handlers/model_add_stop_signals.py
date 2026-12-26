@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Stops that end an add as Ctrl-C does, so its put-back runs (OMN-26620 AC52)."""
+"""Stops that end an add or an update as Ctrl-C does, so its put-back runs (OMN-26620 AC52,
+AC228)."""
 
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ def stops_put_back() -> Iterator[None]:
     OMN-26620 Amendment 23 fixer f10, item 3: an add stopped during its test (a
     ``timeout``, a closed terminal) kept the untested key. The first stop raises
     ``KeyboardInterrupt``; later ones are ignored until the old key is back.
+    A signal that is ignored stays so: ``nohup`` asks for that.
     Only the main thread can take signals; elsewhere nothing changes.
     """
     if threading.current_thread() is not threading.main_thread():
@@ -35,8 +37,9 @@ def stops_put_back() -> Iterator[None]:
         raise KeyboardInterrupt
 
     before = {each: signal.getsignal(each) for each in _STOP_SIGNALS}
-    for each in _STOP_SIGNALS:
-        signal.signal(each, stop)
+    for each, handler in before.items():
+        if handler is not signal.SIG_IGN:
+            signal.signal(each, stop)
     try:
         yield
     finally:

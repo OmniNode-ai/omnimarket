@@ -164,9 +164,11 @@ def test_the_setting_set_contract_declares_the_write_nodes_repo_variables() -> N
     ]
     assert [(s["key"], s["path"]) for s in declared] == [
         ("repo_variables", "repo_variables"),
+        ("pr_label.allowed_labels", "pr_label/allowed_labels"),
         ("comment_author_logins", "comment_author_logins"),
+        ("lab_parity", "lab_parity"),
     ]
     assert declared[0]["document_model"] == (
-        "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteOverlay"
+        "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteSettableOverlay"
     )
     assert not declared[0].get("whole_document")

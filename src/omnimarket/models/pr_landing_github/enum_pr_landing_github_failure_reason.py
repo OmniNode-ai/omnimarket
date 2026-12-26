@@ -17,6 +17,8 @@ class EnumPrLandingGithubFailureReason(StrEnum):
     ``DRAFT``, ``HELD``, ``PR_NOT_OPEN`` and ``MERGE_QUEUE_REQUIRED`` are
     refusals an arm or enqueue makes after its own read, before any mutation.
     A head that moved past the expected head is ``HEAD_MOVED``.
+    Only ``GATE_WITHHELD`` says the ledger or proof gate stopped an otherwise
+    eligible write.
     """
 
     QUOTA_FLOOR = "quota_floor"
@@ -34,6 +36,8 @@ class EnumPrLandingGithubFailureReason(StrEnum):
     TRANSPORT_ERROR = "transport_error"
     DRAFT = "draft"
     HELD = "held"
+    # The ledger or proof gate stopped the operation before a mutation.
+    GATE_WITHHELD = "gate_withheld"
     PR_NOT_OPEN = "pr_not_open"
     # The base the command was decided on moved, or cannot be read (OMN-28008).
     BASE_MOVED = "base_moved"

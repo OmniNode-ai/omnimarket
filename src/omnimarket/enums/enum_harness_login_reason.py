@@ -34,6 +34,7 @@ class EnumHarnessLoginReason(StrEnum):
     POOL_STORE_UNDECLARED = "pool_store_undeclared"
     POOL_ROUTE_UNDECLARED = "pool_route_undeclared"
     POOL_ENV_REJECTED = "pool_env_rejected"
+    RUNTIME_DECLARED_SIGNED_OUT = "runtime_declared_signed_out"
 
 
 __all__: list[str] = ["EnumHarnessLoginReason"]

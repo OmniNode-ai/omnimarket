@@ -21,6 +21,7 @@ from omnimarket.models.model_criteria_drift import (
     ModelCriteriaAmendment,
     ModelCriterionDrift,
 )
+from omnimarket.models.model_dod_criterion_result import ModelDodCriterionResult
 from omnimarket.models.model_local_done_gate_receipt import ModelLocalDoneGateReceipt
 
 # The opening of a check message that a local Done gate phase bound ended, and the phase that reads the ticket;
@@ -207,9 +208,17 @@ class EnumEvidenceUnverifiableCause(StrEnum):
     # still refuses. Remedy: install the distribution into the verifier's
     # environment.
     VERIFIER_ENVIRONMENT = "verifier_environment"
+    # OMN-28460. A declared external tool the check needs is not on the search
+    # path the check would have used, so nothing was learned about the product.
+    # Set only after this process looks the tool up itself, never from the
+    # command's output. Still blocks Done. The message names the tool.
+    TOOL_NOT_AVAILABLE = "tool_not_available"
     # The gateway returned no usable check-run listing for the deciding head.
     # Set from the read result, never from a check's output. Still blocks Done.
     CHECK_RUN_READ_FAILED = "check_run_read_failed"
+    #: OMN-28325. The durable gate's read of the ticket failed, so nothing was
+    #: learned about the ticket's requirements. Not a finding against the work.
+    TICKET_UNAVAILABLE = "ticket_unavailable"
 
 
 class EnumProductCloneFreshness(StrEnum):
@@ -530,6 +539,11 @@ class ModelEvidenceCheckResult(BaseModel):
         exclude_if=lambda value: not value,
         description="The commands of the item's passing test and command checks.",
     )
+    lab_commands: tuple[str, ...] = Field(
+        default=(),
+        exclude_if=lambda value: not value,
+        description="The lab commands this run did not start, for a caller that reads their recorded runs.",
+    )
 
     @model_validator(mode="after")
     def _cause_requires_skipped(self) -> Self:
@@ -702,6 +716,10 @@ class ModelDodVerifyState(BaseModel):
     acceptance_refused_retirements: tuple[str, ...] = Field(default=())
     # OMN-20070: declared criteria no evidence item binds through binds_ac.
     acceptance_unbound_criteria: tuple[str, ...] = Field(default=())
+    # OMN-28271: one result per declared criterion; omitted when none is named.
+    criterion_results: tuple[ModelDodCriterionResult, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
     # OMN-20858: the revision of the live ticket's criteria this verdict was
     # computed against, so the Done transition can re-check it and a reader can
     # tell which text a verdict judged. None when no ticket was read (a contract

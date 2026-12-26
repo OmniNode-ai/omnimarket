@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28288
+title: "The omninode-onex release runs the customer no-outside-call check on the built wheel before uploading it"
+summary: >-
+  The release job installs the built wheel in a clean ubuntu:24.04 container, traces one unconfigured onex delegate
+  and refuses the upload on a connect off the machine or a name lookup. AC3, the first release run, stays open.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28288-release-gate
+    statement: The release refuses to upload a wheel whose unconfigured delegate calls or looks up outside the machine.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the release job runs the C13 zero-provider grading on an unconfigured delegate from the built wheel before the only upload step, and the upload runs only when it passes"
+      - id: AC2
+        statement: "AC2: a candidate that makes a host lookup is refused and one that only reads its own account record passes"
+evidence_requirements:
+  - kind: tests
+    description: Run the release gate order and verdict tests.
+    command: uv run --frozen pytest tests/ci/test_release_zero_provider_order_omn28288.py tests/nodes/node_delegation_check_probe_effect/test_release_zero_provider_omn28288.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28288-gate-before-upload
+    description: The order check passes on the workflow and fails when the step is absent, after the upload or continues on error.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_release_zero_provider_order_omn28288.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28288-lookup-verdicts
+    description: The recorded getaddrinfo trace is refused and the recorded getpwuid trace passes.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_release_zero_provider_omn28288.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28288-integration-proof
+    description: Run the release gate tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28288 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_release_zero_provider_order_omn28288.py tests/nodes/node_delegation_check_probe_effect/test_release_zero_provider_omn28288.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

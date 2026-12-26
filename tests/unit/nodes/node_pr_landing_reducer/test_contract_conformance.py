@@ -200,7 +200,8 @@ class TestAc1TransitionTable:
         # fact in place) have both a non-terminal and a CLOSED half.
         assert not set(drops) & (set(edges) | set(closed))
         assert set(edges) & set(closed) == {"13", "16"}
-        assert set(edges) | set(drops) | set(closed) == _PLAN_ROWS
+        # The action-time gate is an extension of the frozen plan.
+        assert set(edges) | set(drops) | set(closed) == _PLAN_ROWS | {"OMN-20866"}
 
     def test_every_row_names_the_revision_change_it_comes_from(self) -> None:
         fixture = _fixture()

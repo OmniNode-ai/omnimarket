@@ -9,6 +9,7 @@ carried one duration for all of it.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -80,6 +81,11 @@ class _Transaction:
         self.conn.land()
         self.conn.statement("committed", "COMMIT reply")
 
+    async def rollback(self) -> None:
+        self.conn.statement("rollback", "ROLLBACK")
+        self.conn.pending = []
+        self.conn.release()
+
 
 class _Connection:
     def __init__(self, db: _Database) -> None:
@@ -123,6 +129,19 @@ class _Connection:
             self.holds_lock = True
 
     async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+        if "regexp_matches" in sql:
+            self.statement("lookup", sql)
+            after = 0 if "max(ledger_seq)" in sql else int(args[1])
+            return [
+                {"ledger_seq": s, "request_ids": re.findall(r" \| req=(\S+)", r)}
+                for s, r in self.db.rows
+                if s > after
+            ][: args[2]]
+        if "ANY($2::bigint[])" in sql:
+            self.statement("lookup", sql)
+            return [
+                {"ledger_seq": s, "raw_row": r} for s, r in self.db.rows if s in args[1]
+            ]
         if "raw_row LIKE $3" in sql:
             self.statement("lookup", sql)
             needle = str(args[2]).strip("%")
@@ -240,7 +259,39 @@ def test_nothing_of_one_rows_transaction_reaches_the_next(db: _Database) -> None
     assert answer.status is EnumWorkLedgerAppendStatus.ACCEPTED
     assert [s for s, _ in db.rows] == [1]
     assert len(db.opened) == 2
-    assert all(conn.closed and not conn.holds_lock for conn in db.opened)
+    assert db.opened[0].closed
+    assert not any(conn.holds_lock for conn in db.opened)
+
+
+def test_the_next_append_logs_in_no_second_time_and_a_step_that_lands_nothing_frees_the_lock(
+    db: _Database,
+) -> None:
+    """OMN-28167: a login for each command was 40% of the serve's time on a lab host."""
+    serve = _serve(db)
+    request = _request()
+
+    assert _append(serve, request).status is EnumWorkLedgerAppendStatus.ACCEPTED
+    assert _append(serve, request).status is EnumWorkLedgerAppendStatus.DUPLICATE
+    assert not db.opened[0].holds_lock
+    assert _append(serve, _request()).status is EnumWorkLedgerAppendStatus.ACCEPTED
+
+    assert [s for s, _ in db.rows] == [1, 2]
+    assert len(db.opened) == 1
+
+
+def test_a_connection_the_server_dropped_between_two_appends_is_opened_again(
+    db: _Database,
+) -> None:
+    serve = _serve(db)
+    _append(serve, _request())
+    db.faults = [("begin", "drop")]
+
+    assert _append(serve, _request()).status is EnumWorkLedgerAppendStatus.ACCEPTED
+
+    db.opened[-1].end()
+    assert _append(serve, _request()).status is EnumWorkLedgerAppendStatus.ACCEPTED
+    assert [s for s, _ in db.rows] == [1, 2, 3]
+    assert len(db.opened) == 3
 
 
 def test_the_held_reads_see_each_committed_row_whatever_the_database_default(

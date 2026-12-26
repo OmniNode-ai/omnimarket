@@ -34,8 +34,8 @@ from omnibase_infra.runtime.auto_wiring.handler_wiring import wire_from_manifest
 from omnibase_infra.runtime.auto_wiring.models import ModelAutoWiringManifest
 from omnibase_infra.runtime.message_dispatch_engine import MessageDispatchEngine
 
-from omnimarket.codegen.models import ModelCodegenSpec
 from omnimarket.inference.adapter_inference_bridge import ModelInferenceAdapter
+from omnimarket.models.model_codegen_spec import ModelCodegenSpec
 from omnimarket.nodes.node_llm_codegen_effect.handlers import handler_llm_codegen
 
 pytestmark = pytest.mark.unit
@@ -82,40 +82,18 @@ T_PROBED = (
 
 # Self-contained sources: the real type check runs on the text alone, so a base
 # class imported from a package would be judged on that package's own generics.
-_GOOD_SOURCE = """\
-class NodeCompute:
-    \"\"\"Minimal base class for the generated node.\"\"\"
+_SIGNATURE = (
+    "def decide(request: ModelUpperCaseTextRequest) -> ModelUpperCaseTextResult:\n"
+)
+_GOOD_SOURCE = (
+    _SIGNATURE + "    return ModelUpperCaseTextResult(greeting=request.name.upper())\n"
+)
 
+# A stub body: the real validator rejects it.
+_STUB_SOURCE = _SIGNATURE + "    ...\n"
 
-class UpperCaseText(NodeCompute):
-    \"\"\"Upper-case a string.\"\"\"
-
-    def handle(self, text: str) -> str:
-        return text.upper()
-"""
-
-# Parses, defines the class and the method, but the body is a stub: the real
-# validator rejects it.
-_STUB_SOURCE = """\
-class NodeCompute:
-    pass
-
-
-class UpperCaseText(NodeCompute):
-    def handle(self, text: str) -> str:
-        ...
-"""
-
-# Passes validation (parses, class, method, real body) and fails the real type check.
-_TYPE_ERROR_SOURCE = """\
-class NodeCompute:
-    pass
-
-
-class UpperCaseText(NodeCompute):
-    def handle(self, text: str) -> str:
-        return 123
-"""
+# A real body that fails the real type check.
+_TYPE_ERROR_SOURCE = _SIGNATURE + "    return 123\n"
 
 
 class _FixedInference(ModelInferenceAdapter):
@@ -141,22 +119,28 @@ _HANDLER_TEST_SOURCE = """\
 from node_upper_case_text.handlers.handler_upper_case_text import (
     UpperCaseText,
 )
+from node_upper_case_text.models.model_upper_case_text import (
+    ModelUpperCaseTextRequest,
+)
 
 
 def test_handle_upper_cases():
-    assert UpperCaseText().handle("hi") == "HI"
+    request = ModelUpperCaseTextRequest(name="hi")
+    assert UpperCaseText().handle(request).greeting == "HI"
 """
 
 
 def _spec(target_root: Path, correlation_id: str) -> ModelCodegenSpec:
     return ModelCodegenSpec(
+        inputs={"name": {"type": "str"}},
+        outputs={"greeting": {"type": "str"}},
+        rule="Greet by name.",
         node_name="UpperCaseText",
         namespace="demo.fictional.textutils",
         archetype="compute",
         base_class="NodeCompute",
         handler_method="handle",
         description="Upper-cases an input string.",
-        prompt_hint="Return the input text upper-cased.",
         target_root=str(target_root),
         correlation_id=correlation_id,
         handler_test_source=_HANDLER_TEST_SOURCE,
@@ -271,13 +255,15 @@ async def test_start_command_reaches_completed_with_files_on_disk(
         "omnimarket/nodes/node_upper_case_text/metadata.yaml",
         "omnimarket/nodes/node_upper_case_text/handlers/__init__.py",
         "omnimarket/nodes/node_upper_case_text/handlers/handler_upper_case_text.py",
+        "omnimarket/nodes/node_upper_case_text/models/__init__.py",
+        "omnimarket/nodes/node_upper_case_text/models/model_upper_case_text.py",
         "omnimarket/nodes/node_upper_case_text/tests/__init__.py",
         "omnimarket/nodes/node_upper_case_text/tests/test_handler_upper_case_text.py",
         "omnimarket/nodes/node_upper_case_text/.rsd_provenance.json",
     }
     assert all(p.is_file() and target in p.parents for p in written)
     handler = pkg / "handlers" / "handler_upper_case_text.py"
-    assert handler.read_text() == _GOOD_SOURCE
+    assert "return ModelUpperCaseTextResult(" in handler.read_text()
 
 
 async def test_every_hop_publishes_exactly_once(
@@ -383,7 +369,10 @@ async def test_generated_package_loads_through_contract_loader(
             "import sys; sys.path.insert(0, sys.argv[1]); "
             "import importlib; m = importlib.import_module(sys.argv[2]); "
             "assert hasattr(m, 'UpperCaseText'); "
-            "c = m.UpperCaseText(); assert c.handle('hi') == 'HI'",
+            "r = importlib.import_module("
+            "'omnimarket.nodes.node_upper_case_text.models.model_upper_case_text'); "
+            "out = m.UpperCaseText().handle(r.ModelUpperCaseTextRequest(name='hi')); "
+            "assert out.greeting == 'HI'",
             str(target),
             "omnimarket.nodes.node_upper_case_text.handlers.handler_upper_case_text",
         ],

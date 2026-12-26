@@ -8,13 +8,13 @@ summary: "The onex Textual TUI shows a header of at most four lines, task cards,
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC13, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172, AC180, AC181, AC182, AC185, AC186, AC187, AC188, AC189, AC190, AC191, AC192, AC193, AC194, AC195, AC196, AC197, AC198, AC199, AC200, AC201, AC202, AC203]
+delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC13, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172, AC180, AC181, AC182, AC185, AC186, AC187, AC188, AC189, AC190, AC191, AC192, AC193, AC194, AC195, AC196, AC197, AC198, AC199, AC200, AC201, AC202, AC203, AC205, AC206, AC207, AC208, AC209, AC210, AC211, AC212, AC213, AC214, AC215, AC216, AC217, AC218, AC219, AC220, AC221, AC222, AC223, AC224, AC225, AC226, AC227, AC228, AC229, AC230, AC231, AC232, AC233, AC234, AC235, AC236, AC237, AC238]
 requirements:
 - id: req-omn26620-tui-refresh
   statement: "The onex TUI header, task cards, footer, themes, icons and status seeding are driven by tui_design.yaml with no new literal in code."
   acceptance:
   - id: AC2
-    statement: 'AC2: the start screen header is at most four lines and the full tips show only on the first launch; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_header.py::test_header_no_taller_than_four_lines'
+    statement: 'AC2: the first screen shows a big onex logo, four setup cards, three outcomes, a next step, and a prompt. At 80x24 each card is one line, and at 80x24 and 140x40 nothing is cut; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py -k ac2_the_start'
   - id: AC3
     statement: 'AC3: each delegated task shows as a card with a coloured state bar and one facts line; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_task_card.py::test_task_card_renders'
   - id: AC4
@@ -29,6 +29,14 @@ requirements:
     statement: 'AC8: no new colour, word or glyph is written in code, with a planted-word positive control; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_literal_scan.py::test_literal_scan_positive_control'
   - id: AC13
     statement: 'AC13: any code copied from an open-source project is MIT, Apache-2.0 or BSD licensed, keeps its licence header, and is listed with its source, licence and commit in THIRD_PARTY_NOTICES; Falsifier: a test fails when a copied file has no notice line, no licence header, or a licence other than these three'
+  - id: AC11
+    statement: 'AC11: a running task shows a braille spinner whose frames and ASCII fallback come from tui_design.yaml, and the fallback is used when the terminal cannot draw braille; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py -k ac11'
+  - id: AC12
+    statement: 'AC12: the Config, Model, Delegation and Dashboard tabs, /doctor, /metering, and palette show their agreed parts whole at 80x24 and 140x40. The words "every command" do not appear; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py -k ac12'
+  - id: AC14
+    statement: 'AC14: the provider list on the Config tab comes from a data file, not code. Providers already set up appear first, then the others A to Z, and search narrows while typing. Adding a provider needs one data entry and no code change; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py -k ac14'
+  - id: AC17
+    statement: 'AC17: the model list on Config shows Context, In $/1M, and Out $/1M with muted column names. Esc leaves no lone "/", a bare exit quits, dashboard start shows its state, /doctor rows and columns are right, and the status line is never cut; Falsifier: tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py and tests/unit/nodes/node_onex_setup_effect/test_e2e_findings.py'
 - id: req-omn26620-docker-stack
   statement: 'onex stack keeps its data, starts, restarts, shows logs, resets and fails in one plain sentence, and every direct Docker engine call lives in node_docker_engine_effect.'
   acceptance:
@@ -65,7 +73,7 @@ requirements:
   - id: AC186
     statement: 'AC186: when the terminal window is closed on any page, or while a task runs, onex and every run it started stop within 10 s; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_window_closed_omn26620_a30.py -k ac186'
   - id: AC188
-    statement: 'AC188: the number of tasks today counts only tasks that reached a model; a failed answer from a model still counts; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_tasks_today_omn26620_a30.py -k ac188'
+    statement: 'AC188: the number of tasks today counts only tasks that reached a model; a failed answer from a model still counts; since AC206 no page shows this number; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py -k ac188'
   - id: AC189
     statement: 'AC189: a model written in the settings file is listed by onex models list, the Models page and the check of the onex TUI, marked as kept in the settings file, and the TUI sends it a task; Falsifier: tests/unit/cli/test_hand_written_model_omn26620_a30.py -k ac189'
 - id: req-omn26620-easier-first-steps
@@ -112,6 +120,80 @@ requirements:
     statement: 'AC202: typing "@" lists the project''s files and adds the chosen one to the task; files that OMN-28180 treats as secret, and anything outside the project, are never listed; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_choose_file_omn26620_a30.py tests/unit/nodes/node_onex_setup_effect/test_project_files_omn26620_a30.py -k ac202'
   - id: AC203
     statement: 'AC203: no source file of the onex TUI is longer than 3,000 lines and every screen reads as before; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_split_omn26620_a30.py -k ac203'
+- id: req-omn26620-pages-without-numbers
+  statement: 'Tasks and savings are on the web dashboard; the two TUI pages hold the switches and the ways to it.'
+  acceptance:
+  - id: AC205
+    statement: 'AC205: the Delegation page shows the switch, its state, the model tried first and a link to the dashboard, with no numbers and no task list; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py -k ac205'
+  - id: AC206
+    statement: 'AC206: the Dashboard page shows only the state, start, stop and open for the local dashboard and the link to the cloud one; the task count leaves the top line, and /metering prints the numbers; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py -k ac206'
+- id: req-omn26620-easier-and-clearer
+  statement: 'The onex CLI and TUI say where a task goes, lose nothing that was typed or pasted, and are ready with one own model.'
+  acceptance:
+  - id: AC207
+    statement: 'AC207: when you paste several lines, onex keeps all of them and shows them as [pasted 5 lines]. The whole pasted text goes to the model along with the task; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/e2e/test_paste_into_onex_omn26620_a32.py -k ac207'
+  - id: AC208
+    statement: 'AC208: text that is fed into onex goes along with the task only when it is asked for with a `-` at the end, inside the size limit. Without the `-` the input is never read and nothing changes; Falsifier: tests/unit/cli/test_piped_sign_omn26620_a32.py tests/e2e/test_piped_text_omn26620_a32.py -k ac208'
+  - id: AC209
+    statement: 'AC209: when only one model is set up, a task gets the whole time limit. Time is kept back only when another model could take over; Falsifier: tests/unit/cli/test_one_model_omn26620_a32.py -k ac209'
+  - id: AC210
+    statement: 'AC210: one press of Esc cancels the running task, even when an older note is still on the screen; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py -k ac210'
+  - id: AC211
+    statement: 'AC211: if the only model cannot be reached, the next task asks it again immediately; Falsifier: tests/unit/cli/test_one_model_omn26620_a32.py -k ac211'
+  - id: AC212
+    statement: 'AC212: the "Add Local Provider" window fits a terminal of 80x24 with its message, and the only model of a server is already marked; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_local_window_fits_omn26620_a32.py -k ac212'
+  - id: AC213
+    statement: 'AC213: the key c on the Dashboard page opens the cloud dashboard; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_open_cloud_dashboard_omn26620_a32.py -k ac213'
+  - id: AC214
+    statement: 'AC214: onex models list and onex metering print the local date and time, and a loss is written as -$0.1970. --json stays as it is; Falsifier: tests/unit/cli/test_dates_and_money_omn26620_a32.py -k ac214'
+  - id: AC215
+    statement: 'AC215: storing one event doesn''t read the events stored before, so it takes the same time however many there are; Falsifier: tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k ac215'
+  - id: AC216
+    statement: 'AC216: the first screen shows the big logo in every window from 60x22, with three choices. The first choice is to work on this computer, which needs no account; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_first_screen_omn26620_a32.py -k ac216'
+  - id: AC217
+    statement: 'AC217: from 60x24, the big logo stays on the start screen until the first task. The prompt offers a task for a project file: the down key puts it in and Enter sends it. At 80x24, the four setup cards are four lines, and the three outcomes stay; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_start_screen_omn26620_a32.py -k ac217'
+  - id: AC218
+    statement: 'AC218: the result line says where the text went: on this computer, in your network, or to the named provider; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/e2e/test_where_the_text_went_omn26620_a32.py -k ac218'
+  - id: AC219
+    statement: 'AC219: the code in an answer stands on the background of the onex TUI, and ctrl+y copies the newest answer, in the Terminal on macOS as well; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py -k ac219'
+  - id: AC220
+    statement: 'AC220: the /privacy page reads the real setup and shows where tasks go, which files are read, and where keys and history are kept. One switch keeps every task on your own models; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/e2e/test_only_own_models_omn26620_a32.py -k ac220'
+  - id: AC221
+    statement: 'AC221: when you quit, onex prints the number of tasks completed, what they cost, what was saved, and how to reopen them. A cost that was not measured is said; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/e2e/test_come_back_omn26620_a32.py -k ac221'
+  - id: AC222
+    statement: 'AC222: the doctor page shows the checks for parts that are not used as one line. Without an account, the doctor page asks nothing of the OmniNode cloud. A failed check is always shown; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/e2e/test_doctor_asks_nobody_omn26620_a32.py -k ac222'
+  - id: AC223
+    statement: 'AC223: the Docker page describes the stack as a message server and a database on this computer. Tasks work the same without it; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py -k ac223'
+  - id: AC224
+    statement: 'AC224: onex models --help lists seven everyday commands in whole sentences with examples, and all others with --all; Falsifier: tests/unit/cli/test_models_help_omn26620_a32.py -k ac224'
+  - id: AC225
+    statement: 'AC225: onex completion prints a script for zsh, bash or fish, so that Tab finishes onex commands without starting onex; Falsifier: tests/unit/cli/test_completion_omn26620_a32.py -k ac225'
+  - id: AC226
+    statement: 'AC226: /feedback opens a new issue on GitHub with the onex version and the system filled in. onex sends nothing itself, and no task, path or key is in it; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py -k ac226'
+  - id: AC227
+    statement: 'AC227: the up key also brings back the last 50 tasks of earlier days; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/e2e/test_come_back_omn26620_a32.py -k ac227'
+  - id: AC228
+    statement: 'AC228: an update or a repeated install never takes away the working onex before the new one is complete. Stopped or failed at any moment, onex --version still answers, and onex says which version is installed. The bar names the step and the time, and after a minute onex says why it takes long and that it can be stopped; Falsifier: tests/e2e/test_onex_update_keeps_onex_omn26620_e2e.py tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py tests/nodes/node_onex_update_effect tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py -k ac228'
+  - id: AC229
+    statement: 'AC229: each onex release brings the exact list of its parts for macOS on Apple Silicon and for Linux on x86_64 and arm64: name, version, address, size and sha256. An installation and an update take exactly these files and read no other page of the package index than that of onex. A file that does not match its sha256 is never installed; Falsifier: tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py -k ac229'
+  - id: AC230
+    statement: 'AC230: an update loads only the parts that differ from the installed ones. A load that was stopped or lost its connection goes on where it stopped, also in the middle of a file; Falsifier: tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py -k ac230'
+  - id: AC231
+    statement: 'AC231: while parts are loaded, the installer, onex update and /update show how many megabytes are there, how many there are in all, the speed and the time left. The numbers come from the bytes that have arrived; Falsifier: tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_numbers_omn26620_a34_e2e.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py tests/unit/nodes/node_onex_setup_effect/test_update_window_omn26620_a34.py -k ac231'
+  - id: AC232
+    statement: 'AC232: /update opens one window in the centre that does everything: the new version with its size and what is new, the steps while it runs, the end with the restart, and one plain sentence for each case that can go wrong. It says that the installed onex still works. Work on hides the window to one line while the update goes on, and a second /update shows it again. Typed text stays, and no key of the window lands in it; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_update_window_omn26620_a34.py -k ac232'
+  - id: AC233
+    statement: 'AC233: onex changes its files only when no task runs, neither in this window nor in another one. Until then it only loads and checks. Then it restarts on the same page, with the earlier answers and the typed text; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_update_window_omn26620_a34.py tests/e2e/test_task_keeps_its_files_omn26620_a34_e2e.py tests/e2e/test_update_in_a_terminal_omn26620_a34_e2e.py -k ac233'
+  - id: AC234
+    statement: 'AC234: onex loads new versions while it is open only after the person has allowed it, slowly enough not to disturb, and /update then has nothing left to load. The settings turn this off, or turn every look for a new version off, and /privacy says which address is asked and when; Falsifier: tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/unit/nodes/node_onex_setup_effect/test_updates_while_you_work_omn26620_a34.py tests/e2e/test_updates_while_you_work_omn26620_a34_e2e.py -k ac234'
+  - id: AC235
+    statement: 'AC235: in a terminal the install line opens a small menu for the arrow keys: install, change what is changed on this computer, or quit. It shows each step with size, speed and time, and offers to start onex at the end. The same line updates, repairs or removes an installed onex. In a script, in CI, without a terminal or with -y it asks nothing, prints plain lines, and its exit code says whether it worked; Falsifier: tests/e2e/test_onex_installer_menu_omn26620_a34.py -k ac235'
+  - id: AC236
+    statement: 'AC236: before anything is loaded, the installer and the update look for what would stop them and say it in one plain sentence with the way out: too little space with the numbers, a folder that cannot be written, sudo, a system that is not supported, the same or a newer onex, another onex that comes first in PATH, a second installation that runs, no internet, a company proxy or its certificate; Falsifier: tests/e2e/test_onex_installer_menu_omn26620_a34.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py -k ac236'
+  - id: AC237
+    statement: 'AC237: where the exact list cannot be used (an older onex without one, an own package index, packages the person added, a system that is too old for a part), onex installs the way it did before and claims no numbers it does not know. An onex that pip, pipx or a developer copy brought is not changed, and onex shows the line that updates it; Falsifier: tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/unit/nodes/node_onex_setup_effect/test_update_window_omn26620_a34.py -k ac237'
+  - id: AC238
+    statement: 'AC238: the release run writes the list by itself, checks it for all three systems, installs onex by it and updates the release before to the new one. If one of these fails, nothing is released; Falsifier: tests/ci/test_onex_parts_list_omn26620_a34.py -k ac238'
 evidence_requirements:
 - kind: tests
   description: The twelve OMN-26620 test files pass.
@@ -127,6 +209,114 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn26620-open-ac2
+  description: 'AC2: the start screen shows the logo, four cards, three outcomes, the next step and the whole prompt at 80x24 and 140x40, on the first start and later. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when a fault was planted on purpose. It runs in one command with the tests of what is new.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac11
+  description: 'AC11: the letters of the terminal decide which signs the running line uses. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when a fault was planted on purpose. It runs in one command with the tests of what is new.'
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac12
+  description: 'AC12: each page shows its agreed parts whole at 80x24 and 140x40. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when a fault was planted on purpose. It runs in one command with the tests of what is new.'
+  source: manual
+  binds_ac:
+  - AC12
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac14
+  description: 'AC14: one entry in the data adds a provider to the list, in its place, and the search finds it. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when a fault was planted on purpose. It runs in one command with the tests of what is new.'
+  source: manual
+  binds_ac:
+  - AC14
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac17
+  description: 'AC17: one pass through the TUI in a real terminal repeats each finding of the first pass. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when a column title was changed on purpose. It runs in one command with the tests of what is new.'
+  source: manual
+  binds_ac:
+  - AC17
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac164
+  description: 'AC164: each sentence about Docker says what to do. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when a fault was planted on purpose. It runs in one command with the tests of what is new.'
+  source: manual
+  binds_ac:
+  - AC164
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac207
+  description: 'AC207: a task for the cloud takes the whole pasted text along. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when a fault was planted on purpose. It runs in one command with the tests of what is new.'
+  source: manual
+  binds_ac:
+  - AC207
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac215
+  description: 'AC215: the events in the folder are counted in one small file, so storing one more does not list the folder, and what an older onex adds or takes is still counted.'
+  source: manual
+  binds_ac:
+  - AC215
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_the_folder_is_not_listed_again tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_what_an_older_onex_adds_and_takes_is_counted tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_an_event_that_was_sent_makes_room tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_a_damaged_count_is_made_again tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_an_event_is_stored_where_no_count_can_be_kept tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_programs_that_store_at_the_same_time_all_count tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_what_others_can_read_is_still_closed tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_an_event_is_stored_though_its_count_cannot_be_written tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_an_event_waits_while_another_program_counts tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_what_is_added_while_the_folder_is_counted_is_not_forgotten tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_a_full_disk_is_no_error_when_the_count_is_closed tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_an_event_that_was_sent_does_not_bring_the_listing_back tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_what_is_added_while_an_event_is_written_is_not_forgotten tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_an_event_is_not_moved_while_another_program_counts -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac231
+  description: 'AC231: the speed and the time left are those of the server that sends the bytes. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when the speed was doubled on purpose. It runs in one command with the tests of what is new.'
+  source: manual
+  binds_ac:
+  - AC231
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac232
+  description: 'AC232: every refusal of an update says that the installed onex still works.'
+  source: manual
+  binds_ac:
+  - AC232
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac236
+  description: 'AC236: no internet, a proxy, an unknown certificate and an index that answers with an error are each named before anything is loaded.'
+  source: manual
+  binds_ac:
+  - AC236
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac238
+  description: 'AC238: the step that publishes a release has no way round the checks before it. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when a fault was planted on purpose. It runs in one command with the tests of what is new.'
+  source: manual
+  binds_ac:
+  - AC238
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn26620-deploy-onex-003-on-pypi
   description: 'Deploy: onex 0.0.3, built from this change, is published on PyPI as omninode-onex 0.0.3; before the release the probe is red.'
   source: manual
@@ -134,6 +324,16 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: curl -fsS -m 20 https://pypi.org/pypi/omninode-onex/0.0.3/json | python3 -c "import json,sys; assert json.load(sys.stdin)['info']['version'] == '0.0.3'"
+    cwd: .
+- id: dod-omn26620-onex-010-pin
+  description: 'AC230: the customer package omninode-onex is 0.0.10 and pins omnimarket 0.4.363 or later, the first release that loads only the parts that differ. The test fails at the merge base, which pins 0.4.361, and passes at the head.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC230
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -k onex_010_code -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26620-onex-009-pin
   description: 'AC187: the customer package omninode-onex is 0.0.9 and pins omnimarket 0.4.361 or later, the first release whose help page passes the release check. The test fails at the merge base, which pins 0.4.357, and passes at the head.'
@@ -470,13 +670,13 @@ dod_evidence:
     cwd: .
 
 - id: dod-omn26620-ac188
-  description: 'AC188: the number of tasks today counts only tasks that reached a model; a failed answer from a model still counts.'
+  description: 'AC188: the number of tasks today counts only tasks that reached a model; a failed answer from a model still counts. Since AC206 no page shows this number.'
   source: manual
   binds_ac:
   - AC188
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_tasks_today_omn26620_a30.py -k ac188 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py tests/unit/nodes/node_onex_setup_effect/test_first_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_start_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_local_window_fits_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_open_cloud_dashboard_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_kept_task_omn26620_a30.py -k 'the_top_line_counts_no_tasks or delegation_shows_the_switch or the_dashboard_link_opens or the_dashboard_page_shows_its_state or the_cloud_dashboard_is_a_link or metering_prints_the_numbers or the_task_runs_once_after or leaving_without_a_model or a_task_typed_before_the_setup or a_task_refused_before_the_setup or a_second_task_takes or the_window_and_its_message_fit or the_only_model_of_a_server or c_opens_the_address or logo_and_three_ways or the_logo_stays_until or setup_outcomes_and_prompt or the_down_key_puts_in or the_file_of_the_offered_task or without_a_file_to_name' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac189
@@ -515,7 +715,7 @@ dod_evidence:
   - AC191
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_kept_task_omn26620_a30.py -k ac191 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py tests/unit/nodes/node_onex_setup_effect/test_first_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_start_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_local_window_fits_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_open_cloud_dashboard_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_kept_task_omn26620_a30.py -k 'the_top_line_counts_no_tasks or delegation_shows_the_switch or the_dashboard_link_opens or the_dashboard_page_shows_its_state or the_cloud_dashboard_is_a_link or metering_prints_the_numbers or the_task_runs_once_after or leaving_without_a_model or a_task_typed_before_the_setup or a_task_refused_before_the_setup or a_second_task_takes or the_window_and_its_message_fit or the_only_model_of_a_server or c_opens_the_address or logo_and_three_ways or the_logo_stays_until or setup_outcomes_and_prompt or the_down_key_puts_in or the_file_of_the_offered_task or without_a_file_to_name' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac192
@@ -535,7 +735,7 @@ dod_evidence:
   - AC193
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py -k ac193 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/cli/test_one_model_omn26620_a32.py tests/unit/cli/test_dates_and_money_omn26620_a32.py tests/unit/cli/test_models_help_omn26620_a32.py tests/unit/cli/test_completion_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k 'ac193 or ac194 or ac208 or the_only_model_gets_the_whole_time or with_two_models or a_model_the_person_left_out or may_not_get_a_follow_up or ac211 or ac214 or storing_one_event_opens_none or an_older_onex_are_opened_once or the_limits_still_hold or the_limits_in_bytes or ac220 or ac224 or ac225' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac194
@@ -545,7 +745,7 @@ dod_evidence:
   - AC194
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py -k ac194 -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/cli/test_one_model_omn26620_a32.py tests/unit/cli/test_dates_and_money_omn26620_a32.py tests/unit/cli/test_models_help_omn26620_a32.py tests/unit/cli/test_completion_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k 'ac193 or ac194 or ac208 or the_only_model_gets_the_whole_time or with_two_models or a_model_the_person_left_out or may_not_get_a_follow_up or ac211 or ac214 or storing_one_event_opens_none or an_older_onex_are_opened_once or the_limits_still_hold or the_limits_in_bytes or ac220 or ac224 or ac225' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac195
@@ -625,7 +825,10 @@ dod_evidence:
   - AC201
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/e2e/test_follow_up_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py -k ac201 -q -n 4 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or models_written_by_hand or the_tasks_are_counted_after or a_task_of_the_cloud_is_found or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_system_is_named or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_follow_up_omn26620_a30.py tests/e2e/test_paste_into_onex_omn26620_a32.py tests/e2e/test_piped_text_omn26620_a32.py tests/e2e/test_only_own_models_omn26620_a32.py tests/e2e/test_onex_update_keeps_onex_omn26620_e2e.py tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py tests/unit/nodes/node_onex_setup_effect/test_tui_sign_in_typed_update_omn25070.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'the_model_gets_the_task_before or five_pasted_lines_reach or a_file_goes_along_with or too_much_text_is_refused or bytes_that_are_no_text or after_the_switch_no_provider or a_stopped_update_leaves or a_stopped_install_leaves or a_new_version_that_cannot_start or onex_answers_all_the_time or a_full_disk_leaves or cannot_go_wholly or the_only_whole_onex or in_the_middle_of_the_swap or a_message_names_the_onex or command_and_installer_name_the_step or the_bar_moves_with_what_arrives or a_long_wait_is_explained or an_update_that_runs_at_the_same_time or esc_and_ctrl_c_stop_the_update or the_tui_names_the_step or the_first_screen_says_why' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac202
@@ -656,4 +859,380 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/test_dependency_security_pins_omn17427.py tests/unit/handlers/test_model_process_omn26620_a30.py -k 'alembic or a_project_file_is_not_run' -q -n 0 --no-cov -p no:randomly -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac205
+  description: 'AC205: the Delegation page shows the switch, its state, the model tried first and a link to the dashboard, with no numbers and no task list.'
+  source: manual
+  binds_ac:
+  - AC205
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py tests/unit/nodes/node_onex_setup_effect/test_first_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_start_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_local_window_fits_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_open_cloud_dashboard_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_kept_task_omn26620_a30.py -k 'the_top_line_counts_no_tasks or delegation_shows_the_switch or the_dashboard_link_opens or the_dashboard_page_shows_its_state or the_cloud_dashboard_is_a_link or metering_prints_the_numbers or the_task_runs_once_after or leaving_without_a_model or a_task_typed_before_the_setup or a_task_refused_before_the_setup or a_second_task_takes or the_window_and_its_message_fit or the_only_model_of_a_server or c_opens_the_address or logo_and_three_ways or the_logo_stays_until or setup_outcomes_and_prompt or the_down_key_puts_in or the_file_of_the_offered_task or without_a_file_to_name' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac206
+  description: 'AC206: the Dashboard page shows only the state, start, stop and open for the local dashboard and the link to the cloud one; the task count leaves the top line, and /metering prints the numbers.'
+  source: manual
+  binds_ac:
+  - AC206
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py tests/unit/nodes/node_onex_setup_effect/test_first_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_start_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_local_window_fits_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_open_cloud_dashboard_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_kept_task_omn26620_a30.py -k 'the_top_line_counts_no_tasks or delegation_shows_the_switch or the_dashboard_link_opens or the_dashboard_page_shows_its_state or the_cloud_dashboard_is_a_link or metering_prints_the_numbers or the_task_runs_once_after or leaving_without_a_model or a_task_typed_before_the_setup or a_task_refused_before_the_setup or a_second_task_takes or the_window_and_its_message_fit or the_only_model_of_a_server or c_opens_the_address or logo_and_three_ways or the_logo_stays_until or setup_outcomes_and_prompt or the_down_key_puts_in or the_file_of_the_offered_task or without_a_file_to_name' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac207
+  description: 'AC207: when you paste several lines, onex keeps all of them and shows them as [pasted 5 lines]. The whole pasted text goes to the model along with the task.'
+  source: manual
+  binds_ac:
+  - AC207
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or models_written_by_hand or the_tasks_are_counted_after or a_task_of_the_cloud_is_found or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_system_is_named or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_follow_up_omn26620_a30.py tests/e2e/test_paste_into_onex_omn26620_a32.py tests/e2e/test_piped_text_omn26620_a32.py tests/e2e/test_only_own_models_omn26620_a32.py tests/e2e/test_onex_update_keeps_onex_omn26620_e2e.py tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py tests/unit/nodes/node_onex_setup_effect/test_tui_sign_in_typed_update_omn25070.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'the_model_gets_the_task_before or five_pasted_lines_reach or a_file_goes_along_with or too_much_text_is_refused or bytes_that_are_no_text or after_the_switch_no_provider or a_stopped_update_leaves or a_stopped_install_leaves or a_new_version_that_cannot_start or onex_answers_all_the_time or a_full_disk_leaves or cannot_go_wholly or the_only_whole_onex or in_the_middle_of_the_swap or a_message_names_the_onex or command_and_installer_name_the_step or the_bar_moves_with_what_arrives or a_long_wait_is_explained or an_update_that_runs_at_the_same_time or esc_and_ctrl_c_stop_the_update or the_tui_names_the_step or the_first_screen_says_why' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac208
+  description: 'AC208: text that is fed into onex goes along with the task only when it is asked for with a `-` at the end, inside the size limit. Without the `-` the input is never read and nothing changes.'
+  source: manual
+  binds_ac:
+  - AC208
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/cli/test_one_model_omn26620_a32.py tests/unit/cli/test_dates_and_money_omn26620_a32.py tests/unit/cli/test_models_help_omn26620_a32.py tests/unit/cli/test_completion_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k 'ac193 or ac194 or ac208 or the_only_model_gets_the_whole_time or with_two_models or a_model_the_person_left_out or may_not_get_a_follow_up or ac211 or ac214 or storing_one_event_opens_none or an_older_onex_are_opened_once or the_limits_still_hold or the_limits_in_bytes or ac220 or ac224 or ac225' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_follow_up_omn26620_a30.py tests/e2e/test_paste_into_onex_omn26620_a32.py tests/e2e/test_piped_text_omn26620_a32.py tests/e2e/test_only_own_models_omn26620_a32.py tests/e2e/test_onex_update_keeps_onex_omn26620_e2e.py tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py tests/unit/nodes/node_onex_setup_effect/test_tui_sign_in_typed_update_omn25070.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'the_model_gets_the_task_before or five_pasted_lines_reach or a_file_goes_along_with or too_much_text_is_refused or bytes_that_are_no_text or after_the_switch_no_provider or a_stopped_update_leaves or a_stopped_install_leaves or a_new_version_that_cannot_start or onex_answers_all_the_time or a_full_disk_leaves or cannot_go_wholly or the_only_whole_onex or in_the_middle_of_the_swap or a_message_names_the_onex or command_and_installer_name_the_step or the_bar_moves_with_what_arrives or a_long_wait_is_explained or an_update_that_runs_at_the_same_time or esc_and_ctrl_c_stop_the_update or the_tui_names_the_step or the_first_screen_says_why' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac209
+  description: 'AC209: when only one model is set up, a task gets the whole time limit. Time is kept back only when another model could take over.'
+  source: manual
+  binds_ac:
+  - AC209
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/cli/test_one_model_omn26620_a32.py tests/unit/cli/test_dates_and_money_omn26620_a32.py tests/unit/cli/test_models_help_omn26620_a32.py tests/unit/cli/test_completion_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k 'ac193 or ac194 or ac208 or the_only_model_gets_the_whole_time or with_two_models or a_model_the_person_left_out or may_not_get_a_follow_up or ac211 or ac214 or storing_one_event_opens_none or an_older_onex_are_opened_once or the_limits_still_hold or the_limits_in_bytes or ac220 or ac224 or ac225' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac210
+  description: 'AC210: one press of Esc cancels the running task, even when an older note is still on the screen.'
+  source: manual
+  binds_ac:
+  - AC210
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or models_written_by_hand or the_tasks_are_counted_after or a_task_of_the_cloud_is_found or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_system_is_named or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac211
+  description: 'AC211: if the only model cannot be reached, the next task asks it again immediately.'
+  source: manual
+  binds_ac:
+  - AC211
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/cli/test_one_model_omn26620_a32.py tests/unit/cli/test_dates_and_money_omn26620_a32.py tests/unit/cli/test_models_help_omn26620_a32.py tests/unit/cli/test_completion_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k 'ac193 or ac194 or ac208 or the_only_model_gets_the_whole_time or with_two_models or a_model_the_person_left_out or may_not_get_a_follow_up or ac211 or ac214 or storing_one_event_opens_none or an_older_onex_are_opened_once or the_limits_still_hold or the_limits_in_bytes or ac220 or ac224 or ac225' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac212
+  description: 'AC212: the "Add Local Provider" window fits a terminal of 80x24 with its message, and the only model of a server is already marked.'
+  source: manual
+  binds_ac:
+  - AC212
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py tests/unit/nodes/node_onex_setup_effect/test_first_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_start_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_local_window_fits_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_open_cloud_dashboard_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_kept_task_omn26620_a30.py -k 'the_top_line_counts_no_tasks or delegation_shows_the_switch or the_dashboard_link_opens or the_dashboard_page_shows_its_state or the_cloud_dashboard_is_a_link or metering_prints_the_numbers or the_task_runs_once_after or leaving_without_a_model or a_task_typed_before_the_setup or a_task_refused_before_the_setup or a_second_task_takes or the_window_and_its_message_fit or the_only_model_of_a_server or c_opens_the_address or logo_and_three_ways or the_logo_stays_until or setup_outcomes_and_prompt or the_down_key_puts_in or the_file_of_the_offered_task or without_a_file_to_name' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac213
+  description: 'AC213: the key c on the Dashboard page opens the cloud dashboard.'
+  source: manual
+  binds_ac:
+  - AC213
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py tests/unit/nodes/node_onex_setup_effect/test_first_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_start_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_local_window_fits_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_open_cloud_dashboard_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_kept_task_omn26620_a30.py -k 'the_top_line_counts_no_tasks or delegation_shows_the_switch or the_dashboard_link_opens or the_dashboard_page_shows_its_state or the_cloud_dashboard_is_a_link or metering_prints_the_numbers or the_task_runs_once_after or leaving_without_a_model or a_task_typed_before_the_setup or a_task_refused_before_the_setup or a_second_task_takes or the_window_and_its_message_fit or the_only_model_of_a_server or c_opens_the_address or logo_and_three_ways or the_logo_stays_until or setup_outcomes_and_prompt or the_down_key_puts_in or the_file_of_the_offered_task or without_a_file_to_name' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac214
+  description: 'AC214: onex models list and onex metering print the local date and time, and a loss is written as -$0.1970. --json stays as it is.'
+  source: manual
+  binds_ac:
+  - AC214
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/cli/test_one_model_omn26620_a32.py tests/unit/cli/test_dates_and_money_omn26620_a32.py tests/unit/cli/test_models_help_omn26620_a32.py tests/unit/cli/test_completion_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k 'ac193 or ac194 or ac208 or the_only_model_gets_the_whole_time or with_two_models or a_model_the_person_left_out or may_not_get_a_follow_up or ac211 or ac214 or storing_one_event_opens_none or an_older_onex_are_opened_once or the_limits_still_hold or the_limits_in_bytes or ac220 or ac224 or ac225' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac215
+  description: 'AC215: storing one event doesn''t read the events stored before, so it takes the same time however many there are.'
+  source: manual
+  binds_ac:
+  - AC215
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/cli/test_one_model_omn26620_a32.py tests/unit/cli/test_dates_and_money_omn26620_a32.py tests/unit/cli/test_models_help_omn26620_a32.py tests/unit/cli/test_completion_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k 'ac193 or ac194 or ac208 or the_only_model_gets_the_whole_time or with_two_models or a_model_the_person_left_out or may_not_get_a_follow_up or ac211 or ac214 or storing_one_event_opens_none or an_older_onex_are_opened_once or the_limits_still_hold or the_limits_in_bytes or ac220 or ac224 or ac225' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac216
+  description: 'AC216: the first screen shows the big logo in every window from 60x22, with three choices. The first choice is to work on this computer, which needs no account.'
+  source: manual
+  binds_ac:
+  - AC216
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py tests/unit/nodes/node_onex_setup_effect/test_first_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_start_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_local_window_fits_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_open_cloud_dashboard_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_kept_task_omn26620_a30.py -k 'the_top_line_counts_no_tasks or delegation_shows_the_switch or the_dashboard_link_opens or the_dashboard_page_shows_its_state or the_cloud_dashboard_is_a_link or metering_prints_the_numbers or the_task_runs_once_after or leaving_without_a_model or a_task_typed_before_the_setup or a_task_refused_before_the_setup or a_second_task_takes or the_window_and_its_message_fit or the_only_model_of_a_server or c_opens_the_address or logo_and_three_ways or the_logo_stays_until or setup_outcomes_and_prompt or the_down_key_puts_in or the_file_of_the_offered_task or without_a_file_to_name' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac217
+  description: 'AC217: from 60x24, the big logo stays on the start screen until the first task. The prompt offers a task for a project file: the down key puts it in and Enter sends it. At 80x24, the four setup cards are four lines, and the three outcomes stay.'
+  source: manual
+  binds_ac:
+  - AC217
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pages_without_numbers_omn26620_a31.py tests/unit/nodes/node_onex_setup_effect/test_first_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_start_screen_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_local_window_fits_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_open_cloud_dashboard_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_kept_task_omn26620_a30.py -k 'the_top_line_counts_no_tasks or delegation_shows_the_switch or the_dashboard_link_opens or the_dashboard_page_shows_its_state or the_cloud_dashboard_is_a_link or metering_prints_the_numbers or the_task_runs_once_after or leaving_without_a_model or a_task_typed_before_the_setup or a_task_refused_before_the_setup or a_second_task_takes or the_window_and_its_message_fit or the_only_model_of_a_server or c_opens_the_address or logo_and_three_ways or the_logo_stays_until or setup_outcomes_and_prompt or the_down_key_puts_in or the_file_of_the_offered_task or without_a_file_to_name' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac218
+  description: 'AC218: the result line says where the text went: on this computer, in your network, or to the named provider.'
+  source: manual
+  binds_ac:
+  - AC218
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or models_written_by_hand or the_tasks_are_counted_after or a_task_of_the_cloud_is_found or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_system_is_named or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac219
+  description: 'AC219: the code in an answer stands on the background of the onex TUI, and ctrl+y copies the newest answer, in the Terminal on macOS as well.'
+  source: manual
+  binds_ac:
+  - AC219
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or models_written_by_hand or the_tasks_are_counted_after or a_task_of_the_cloud_is_found or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_system_is_named or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac220
+  description: 'AC220: the /privacy page reads the real setup and shows where tasks go, which files are read, and where keys and history are kept. One switch keeps every task on your own models.'
+  source: manual
+  binds_ac:
+  - AC220
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or models_written_by_hand or the_tasks_are_counted_after or a_task_of_the_cloud_is_found or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_system_is_named or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/cli/test_one_model_omn26620_a32.py tests/unit/cli/test_dates_and_money_omn26620_a32.py tests/unit/cli/test_models_help_omn26620_a32.py tests/unit/cli/test_completion_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k 'ac193 or ac194 or ac208 or the_only_model_gets_the_whole_time or with_two_models or a_model_the_person_left_out or may_not_get_a_follow_up or ac211 or ac214 or storing_one_event_opens_none or an_older_onex_are_opened_once or the_limits_still_hold or the_limits_in_bytes or ac220 or ac224 or ac225' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_follow_up_omn26620_a30.py tests/e2e/test_paste_into_onex_omn26620_a32.py tests/e2e/test_piped_text_omn26620_a32.py tests/e2e/test_only_own_models_omn26620_a32.py tests/e2e/test_onex_update_keeps_onex_omn26620_e2e.py tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py tests/unit/nodes/node_onex_setup_effect/test_tui_sign_in_typed_update_omn25070.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'the_model_gets_the_task_before or five_pasted_lines_reach or a_file_goes_along_with or too_much_text_is_refused or bytes_that_are_no_text or after_the_switch_no_provider or a_stopped_update_leaves or a_stopped_install_leaves or a_new_version_that_cannot_start or onex_answers_all_the_time or a_full_disk_leaves or cannot_go_wholly or the_only_whole_onex or in_the_middle_of_the_swap or a_message_names_the_onex or command_and_installer_name_the_step or the_bar_moves_with_what_arrives or a_long_wait_is_explained or an_update_that_runs_at_the_same_time or esc_and_ctrl_c_stop_the_update or the_tui_names_the_step or the_first_screen_says_why' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac221
+  description: 'AC221: when you quit, onex prints the number of tasks completed, what they cost, what was saved, and how to reopen them. A cost that was not measured is said.'
+  source: manual
+  binds_ac:
+  - AC221
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or models_written_by_hand or the_tasks_are_counted_after or a_task_of_the_cloud_is_found or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_system_is_named or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac222
+  description: 'AC222: the doctor page shows the checks for parts that are not used as one line. Without an account, the doctor page asks nothing of the OmniNode cloud. A failed check is always shown.'
+  source: manual
+  binds_ac:
+  - AC222
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or models_written_by_hand or the_tasks_are_counted_after or a_task_of_the_cloud_is_found or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_system_is_named or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac223
+  description: 'AC223: the Docker page describes the stack as a message server and a database on this computer. Tasks work the same without it.'
+  source: manual
+  binds_ac:
+  - AC223
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or models_written_by_hand or the_tasks_are_counted_after or a_task_of_the_cloud_is_found or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_system_is_named or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac224
+  description: 'AC224: onex models --help lists seven everyday commands in whole sentences with examples, and all others with --all.'
+  source: manual
+  binds_ac:
+  - AC224
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/cli/test_one_model_omn26620_a32.py tests/unit/cli/test_dates_and_money_omn26620_a32.py tests/unit/cli/test_models_help_omn26620_a32.py tests/unit/cli/test_completion_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k 'ac193 or ac194 or ac208 or the_only_model_gets_the_whole_time or with_two_models or a_model_the_person_left_out or may_not_get_a_follow_up or ac211 or ac214 or storing_one_event_opens_none or an_older_onex_are_opened_once or the_limits_still_hold or the_limits_in_bytes or ac220 or ac224 or ac225' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac225
+  description: 'AC225: onex completion prints a script for zsh, bash or fish, so that Tab finishes onex commands without starting onex.'
+  source: manual
+  binds_ac:
+  - AC225
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/cli/test_front_door_omn26620_a30.py tests/unit/cli/test_piped_sign_omn26620_a32.py tests/unit/cli/test_one_model_omn26620_a32.py tests/unit/cli/test_dates_and_money_omn26620_a32.py tests/unit/cli/test_models_help_omn26620_a32.py tests/unit/cli/test_completion_omn26620_a32.py tests/unit/cli/test_only_own_models_omn26620_a32.py tests/unit/inference/test_too_long_for_the_model_omn26620_a32.py tests/unit/delegation/test_end_of_ladder.py tests/unit/nodes/node_event_emit_effect/test_many_events_omn26620_a32.py -k 'ac193 or ac194 or ac208 or the_only_model_gets_the_whole_time or with_two_models or a_model_the_person_left_out or may_not_get_a_follow_up or ac211 or ac214 or storing_one_event_opens_none or an_older_onex_are_opened_once or the_limits_still_hold or the_limits_in_bytes or ac220 or ac224 or ac225' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac226
+  description: 'AC226: /feedback opens a new issue on GitHub with the onex version and the system filled in. onex sends nothing itself, and no task, path or key is in it.'
+  source: manual
+  binds_ac:
+  - AC226
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or models_written_by_hand or the_tasks_are_counted_after or a_task_of_the_cloud_is_found or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_system_is_named or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac227
+  description: 'AC227: the up key also brings back the last 50 tasks of earlier days.'
+  source: manual
+  binds_ac:
+  - AC227
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_pasted_text_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_esc_cancels_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_where_the_text_went_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_copy_answer_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_doctor_unused_parts_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_goodbye_line_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py tests/unit/nodes/node_onex_setup_effect/test_conversation_omn26620_a30.py tests/unit/handlers/test_task_context_omn26620_a30.py tests/unit/nodes/node_delegate_skill_orchestrator/test_follow_up_next_provider_omn26620_a30.py -k 'a_new_task_goes_alone or a_follow_up_goes_with_the_answer or clear_starts_afresh or after_a_refused_follow_up or here_and_the_cloud_hear_nothing or a_task_too_long_for_every_model or the_task_before_it_and_its_answer or the_oldest_are_left_out_first or an_answer_that_is_too_long or who_may_get_the_earlier_answers or the_provider_that_answered_gets or none_of_several_providers or a_part_of_a_task_goes or what_goes_along_counts or five_lines_stand_as_one_mark or two_texts_have_two_names or is_taken_out_with_one_key or one_esc_cancels_the_running_task or an_address_says_where_it_is or the_result_line_says_where or code_stands_on_the_background or ctrl_y_copies_the_newest or the_copy_program_of_the_system or pbcopy_is_told or the_window_names_every_place or every_place_of_a_past_task or one_press_keeps_every_task or someone_signed_in_reads or the_whole_window_is_on or models_written_by_hand or the_tasks_are_counted_after or a_task_of_the_cloud_is_found or parts_nobody_uses_are_one_line or a_part_that_fails_or_works or without_an_account_the_cloud or the_docker_page_says_what or the_page_holds_the_version or the_system_is_named or the_issue_is_written_where or up_walks_from_today or the_first_press_after or without_a_history_today' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac228
+  description: 'AC228: an update or a repeated install never takes away the working onex before the new one is complete. Stopped or failed at any moment, onex --version still answers, and onex says which version is installed. The bar names the step and the time, and after a minute onex says why it takes long and that it can be stopped.'
+  source: manual
+  binds_ac:
+  - AC228
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_follow_up_omn26620_a30.py tests/e2e/test_paste_into_onex_omn26620_a32.py tests/e2e/test_piped_text_omn26620_a32.py tests/e2e/test_only_own_models_omn26620_a32.py tests/e2e/test_onex_update_keeps_onex_omn26620_e2e.py tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py tests/unit/nodes/node_onex_setup_effect/test_tui_sign_in_typed_update_omn25070.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'the_model_gets_the_task_before or five_pasted_lines_reach or a_file_goes_along_with or too_much_text_is_refused or bytes_that_are_no_text or after_the_switch_no_provider or a_stopped_update_leaves or a_stopped_install_leaves or a_new_version_that_cannot_start or onex_answers_all_the_time or a_full_disk_leaves or cannot_go_wholly or the_only_whole_onex or in_the_middle_of_the_swap or a_message_names_the_onex or command_and_installer_name_the_step or the_bar_moves_with_what_arrives or a_long_wait_is_explained or an_update_that_runs_at_the_same_time or esc_and_ctrl_c_stop_the_update or the_tui_names_the_step or the_first_screen_says_why' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac229
+  description: 'AC229: each onex release brings the exact list of its parts for macOS on Apple Silicon and for Linux on x86_64 and arm64: name, version, address, size and sha256. An installation and an update take exactly these files and read no other page of the package index than that of onex. A file that does not match its sha256 is never installed.'
+  source: manual
+  binds_ac:
+  - AC229
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/e2e/test_onex_update_numbers_omn26620_a34_e2e.py tests/ci/test_onex_parts_list_omn26620_a34.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'an_update_reads_no_page_but or a_damaged_part_is_never or a_file_that_stays_wrong or a_file_that_was_damaged_on_the_disk or the_list_names_the_right_files or a_load_goes_on_in_the_middle or a_connection_that_ends_or_falls or a_stopped_update_goes_on or the_numbers_come_from_the_bytes or a_terminal_shows_how_much and not [50] and not [100] or a_quiet_load_keeps_to_its_speed or loading_ahead_is_slow or too_little_room_is_said or a_folder_that_cannot_be_written_is_said or another_installation_is_said_before or sudo_is_said_before or another_onex_that_comes_first or no_internet_is_said or a_proxy_that_does_not_answer or a_certificate_that_nobody_knows or without_the_list_onex_updates or another_way_to_install_is_named or where_the_list_cannot_be_used or a_good_release_is_installed or a_release_that_does_not_work and not longer or the_release_workflow_writes_checks or a_wrong_list_is_refused or the_built_package_must_hold' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_onex_installer_menu_omn26620_a34.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py -k 'an_installation_takes_exactly or a_damaged_part_is_never or an_update_loads_only_the_parts or a_stopped_load_goes_on and not whole or the_numbers_are_those_of_the_bytes or the_speed_and_the_time_left or nothing_is_asked_where_nobody or without_a_terminal_the_lines or the_first_screen_changes_nothing or install_then_start_onex or an_older_onex_is_offered or the_same_onex_is_removed_only or repair_loads_the_same_version or a_newer_onex_is_not_replaced or sudo_is_refused_before or a_system_that_is_not_supported or another_onex_first_in_path or a_folder_that_cannot_be_written_is_seen or no_way_to_the_index or a_certificate_that_is_not_known or too_little_space_is_said_before_anything or a_first_installation_says_that or without_the_list_onex_installs' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac230
+  description: 'AC230: an update loads only the parts that differ from the installed ones. A load that was stopped or lost its connection goes on where it stopped, also in the middle of a file.'
+  source: manual
+  binds_ac:
+  - AC230
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/e2e/test_onex_update_numbers_omn26620_a34_e2e.py tests/ci/test_onex_parts_list_omn26620_a34.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'an_update_reads_no_page_but or a_damaged_part_is_never or a_file_that_stays_wrong or a_file_that_was_damaged_on_the_disk or the_list_names_the_right_files or a_load_goes_on_in_the_middle or a_connection_that_ends_or_falls or a_stopped_update_goes_on or the_numbers_come_from_the_bytes or a_terminal_shows_how_much and not [50] and not [100] or a_quiet_load_keeps_to_its_speed or loading_ahead_is_slow or too_little_room_is_said or a_folder_that_cannot_be_written_is_said or another_installation_is_said_before or sudo_is_said_before or another_onex_that_comes_first or no_internet_is_said or a_proxy_that_does_not_answer or a_certificate_that_nobody_knows or without_the_list_onex_updates or another_way_to_install_is_named or where_the_list_cannot_be_used or a_good_release_is_installed or a_release_that_does_not_work and not longer or the_release_workflow_writes_checks or a_wrong_list_is_refused or the_built_package_must_hold' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_onex_installer_menu_omn26620_a34.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py -k 'an_installation_takes_exactly or a_damaged_part_is_never or an_update_loads_only_the_parts or a_stopped_load_goes_on and not whole or the_numbers_are_those_of_the_bytes or the_speed_and_the_time_left or nothing_is_asked_where_nobody or without_a_terminal_the_lines or the_first_screen_changes_nothing or install_then_start_onex or an_older_onex_is_offered or the_same_onex_is_removed_only or repair_loads_the_same_version or a_newer_onex_is_not_replaced or sudo_is_refused_before or a_system_that_is_not_supported or another_onex_first_in_path or a_folder_that_cannot_be_written_is_seen or no_way_to_the_index or a_certificate_that_is_not_known or too_little_space_is_said_before_anything or a_first_installation_says_that or without_the_list_onex_installs' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac231
+  description: 'AC231: while parts are loaded, the installer, onex update and /update show how many megabytes are there, how many there are in all, the speed and the time left. The numbers come from the bytes that have arrived.'
+  source: manual
+  binds_ac:
+  - AC231
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/e2e/test_onex_update_numbers_omn26620_a34_e2e.py tests/ci/test_onex_parts_list_omn26620_a34.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'an_update_reads_no_page_but or a_damaged_part_is_never or a_file_that_stays_wrong or a_file_that_was_damaged_on_the_disk or the_list_names_the_right_files or a_load_goes_on_in_the_middle or a_connection_that_ends_or_falls or a_stopped_update_goes_on or the_numbers_come_from_the_bytes or a_terminal_shows_how_much and not [50] and not [100] or a_quiet_load_keeps_to_its_speed or loading_ahead_is_slow or too_little_room_is_said or a_folder_that_cannot_be_written_is_said or another_installation_is_said_before or sudo_is_said_before or another_onex_that_comes_first or no_internet_is_said or a_proxy_that_does_not_answer or a_certificate_that_nobody_knows or without_the_list_onex_updates or another_way_to_install_is_named or where_the_list_cannot_be_used or a_good_release_is_installed or a_release_that_does_not_work and not longer or the_release_workflow_writes_checks or a_wrong_list_is_refused or the_built_package_must_hold' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_onex_installer_menu_omn26620_a34.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py -k 'an_installation_takes_exactly or a_damaged_part_is_never or an_update_loads_only_the_parts or a_stopped_load_goes_on and not whole or the_numbers_are_those_of_the_bytes or the_speed_and_the_time_left or nothing_is_asked_where_nobody or without_a_terminal_the_lines or the_first_screen_changes_nothing or install_then_start_onex or an_older_onex_is_offered or the_same_onex_is_removed_only or repair_loads_the_same_version or a_newer_onex_is_not_replaced or sudo_is_refused_before or a_system_that_is_not_supported or another_onex_first_in_path or a_folder_that_cannot_be_written_is_seen or no_way_to_the_index or a_certificate_that_is_not_known or too_little_space_is_said_before_anything or a_first_installation_says_that or without_the_list_onex_installs' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_update_window_omn26620_a34.py tests/unit/nodes/node_onex_setup_effect/test_updates_while_you_work_omn26620_a34.py tests/e2e/test_updates_while_you_work_omn26620_a34_e2e.py tests/e2e/test_task_keeps_its_files_omn26620_a34_e2e.py tests/e2e/test_update_in_a_terminal_omn26620_a34_e2e.py -k 'every_step_of_an_update_is_whole and not 100x30 and not 130x38 or what_goes_wrong_is_said or every_sentence_of_what_goes_wrong or work_on_hides_the_window or a_second_update_shows or a_typed_task_stays or a_time_is_told_only or the_restart_waits_for_the_running or no_file_is_changed_under or an_update_sees_a_task or an_update_lets_the_task_end or after_the_restart_the_page or the_new_onex_takes_over or nothing_is_loaded_before_a_person or once_allowed_the_switch or the_settings_offer_all_three and not size0 and not size2 or turned_off_nothing_is_asked or privacy_says_which_address or the_line_for_pip and not escape or a_copy_of_the_source' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac232
+  description: 'AC232: /update opens one window in the centre that does everything: the new version with its size and what is new, the steps while it runs, the end with the restart, and one plain sentence for each case that can go wrong. It says that the installed onex still works. Work on hides the window to one line while the update goes on, and a second /update shows it again. Typed text stays, and no key of the window lands in it.'
+  source: manual
+  binds_ac:
+  - AC232
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_update_window_omn26620_a34.py tests/unit/nodes/node_onex_setup_effect/test_updates_while_you_work_omn26620_a34.py tests/e2e/test_updates_while_you_work_omn26620_a34_e2e.py tests/e2e/test_task_keeps_its_files_omn26620_a34_e2e.py tests/e2e/test_update_in_a_terminal_omn26620_a34_e2e.py -k 'every_step_of_an_update_is_whole and not 100x30 and not 130x38 or what_goes_wrong_is_said or every_sentence_of_what_goes_wrong or work_on_hides_the_window or a_second_update_shows or a_typed_task_stays or a_time_is_told_only or the_restart_waits_for_the_running or no_file_is_changed_under or an_update_sees_a_task or an_update_lets_the_task_end or after_the_restart_the_page or the_new_onex_takes_over or nothing_is_loaded_before_a_person or once_allowed_the_switch or the_settings_offer_all_three and not size0 and not size2 or turned_off_nothing_is_asked or privacy_says_which_address or the_line_for_pip and not escape or a_copy_of_the_source' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac233
+  description: 'AC233: onex changes its files only when no task runs, neither in this window nor in another one. Until then it only loads and checks. Then it restarts on the same page, with the earlier answers and the typed text.'
+  source: manual
+  binds_ac:
+  - AC233
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_update_window_omn26620_a34.py tests/unit/nodes/node_onex_setup_effect/test_updates_while_you_work_omn26620_a34.py tests/e2e/test_updates_while_you_work_omn26620_a34_e2e.py tests/e2e/test_task_keeps_its_files_omn26620_a34_e2e.py tests/e2e/test_update_in_a_terminal_omn26620_a34_e2e.py -k 'every_step_of_an_update_is_whole and not 100x30 and not 130x38 or what_goes_wrong_is_said or every_sentence_of_what_goes_wrong or work_on_hides_the_window or a_second_update_shows or a_typed_task_stays or a_time_is_told_only or the_restart_waits_for_the_running or no_file_is_changed_under or an_update_sees_a_task or an_update_lets_the_task_end or after_the_restart_the_page or the_new_onex_takes_over or nothing_is_loaded_before_a_person or once_allowed_the_switch or the_settings_offer_all_three and not size0 and not size2 or turned_off_nothing_is_asked or privacy_says_which_address or the_line_for_pip and not escape or a_copy_of_the_source' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac234
+  description: 'AC234: onex loads new versions while it is open only after the person has allowed it, slowly enough not to disturb, and /update then has nothing left to load. The settings turn this off, or turn every look for a new version off, and /privacy says which address is asked and when.'
+  source: manual
+  binds_ac:
+  - AC234
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/e2e/test_onex_update_numbers_omn26620_a34_e2e.py tests/ci/test_onex_parts_list_omn26620_a34.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'an_update_reads_no_page_but or a_damaged_part_is_never or a_file_that_stays_wrong or a_file_that_was_damaged_on_the_disk or the_list_names_the_right_files or a_load_goes_on_in_the_middle or a_connection_that_ends_or_falls or a_stopped_update_goes_on or the_numbers_come_from_the_bytes or a_terminal_shows_how_much and not [50] and not [100] or a_quiet_load_keeps_to_its_speed or loading_ahead_is_slow or too_little_room_is_said or a_folder_that_cannot_be_written_is_said or another_installation_is_said_before or sudo_is_said_before or another_onex_that_comes_first or no_internet_is_said or a_proxy_that_does_not_answer or a_certificate_that_nobody_knows or without_the_list_onex_updates or another_way_to_install_is_named or where_the_list_cannot_be_used or a_good_release_is_installed or a_release_that_does_not_work and not longer or the_release_workflow_writes_checks or a_wrong_list_is_refused or the_built_package_must_hold' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_update_window_omn26620_a34.py tests/unit/nodes/node_onex_setup_effect/test_updates_while_you_work_omn26620_a34.py tests/e2e/test_updates_while_you_work_omn26620_a34_e2e.py tests/e2e/test_task_keeps_its_files_omn26620_a34_e2e.py tests/e2e/test_update_in_a_terminal_omn26620_a34_e2e.py -k 'every_step_of_an_update_is_whole and not 100x30 and not 130x38 or what_goes_wrong_is_said or every_sentence_of_what_goes_wrong or work_on_hides_the_window or a_second_update_shows or a_typed_task_stays or a_time_is_told_only or the_restart_waits_for_the_running or no_file_is_changed_under or an_update_sees_a_task or an_update_lets_the_task_end or after_the_restart_the_page or the_new_onex_takes_over or nothing_is_loaded_before_a_person or once_allowed_the_switch or the_settings_offer_all_three and not size0 and not size2 or turned_off_nothing_is_asked or privacy_says_which_address or the_line_for_pip and not escape or a_copy_of_the_source' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac235
+  description: 'AC235: in a terminal the install line opens a small menu for the arrow keys: install, change what is changed on this computer, or quit. It shows each step with size, speed and time, and offers to start onex at the end. The same line updates, repairs or removes an installed onex. In a script, in CI, without a terminal or with -y it asks nothing, prints plain lines, and its exit code says whether it worked.'
+  source: manual
+  binds_ac:
+  - AC235
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_onex_installer_menu_omn26620_a34.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py -k 'an_installation_takes_exactly or a_damaged_part_is_never or an_update_loads_only_the_parts or a_stopped_load_goes_on and not whole or the_numbers_are_those_of_the_bytes or the_speed_and_the_time_left or nothing_is_asked_where_nobody or without_a_terminal_the_lines or the_first_screen_changes_nothing or install_then_start_onex or an_older_onex_is_offered or the_same_onex_is_removed_only or repair_loads_the_same_version or a_newer_onex_is_not_replaced or sudo_is_refused_before or a_system_that_is_not_supported or another_onex_first_in_path or a_folder_that_cannot_be_written_is_seen or no_way_to_the_index or a_certificate_that_is_not_known or too_little_space_is_said_before_anything or a_first_installation_says_that or without_the_list_onex_installs' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac236
+  description: 'AC236: before anything is loaded, the installer and the update look for what would stop them and say it in one plain sentence with the way out: too little space with the numbers, a folder that cannot be written, sudo, a system that is not supported, the same or a newer onex, another onex that comes first in PATH, a second installation that runs, no internet, a company proxy or its certificate.'
+  source: manual
+  binds_ac:
+  - AC236
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/e2e/test_onex_update_numbers_omn26620_a34_e2e.py tests/ci/test_onex_parts_list_omn26620_a34.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'an_update_reads_no_page_but or a_damaged_part_is_never or a_file_that_stays_wrong or a_file_that_was_damaged_on_the_disk or the_list_names_the_right_files or a_load_goes_on_in_the_middle or a_connection_that_ends_or_falls or a_stopped_update_goes_on or the_numbers_come_from_the_bytes or a_terminal_shows_how_much and not [50] and not [100] or a_quiet_load_keeps_to_its_speed or loading_ahead_is_slow or too_little_room_is_said or a_folder_that_cannot_be_written_is_said or another_installation_is_said_before or sudo_is_said_before or another_onex_that_comes_first or no_internet_is_said or a_proxy_that_does_not_answer or a_certificate_that_nobody_knows or without_the_list_onex_updates or another_way_to_install_is_named or where_the_list_cannot_be_used or a_good_release_is_installed or a_release_that_does_not_work and not longer or the_release_workflow_writes_checks or a_wrong_list_is_refused or the_built_package_must_hold' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_onex_installer_menu_omn26620_a34.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py -k 'an_installation_takes_exactly or a_damaged_part_is_never or an_update_loads_only_the_parts or a_stopped_load_goes_on and not whole or the_numbers_are_those_of_the_bytes or the_speed_and_the_time_left or nothing_is_asked_where_nobody or without_a_terminal_the_lines or the_first_screen_changes_nothing or install_then_start_onex or an_older_onex_is_offered or the_same_onex_is_removed_only or repair_loads_the_same_version or a_newer_onex_is_not_replaced or sudo_is_refused_before or a_system_that_is_not_supported or another_onex_first_in_path or a_folder_that_cannot_be_written_is_seen or no_way_to_the_index or a_certificate_that_is_not_known or too_little_space_is_said_before_anything or a_first_installation_says_that or without_the_list_onex_installs' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac237
+  description: 'AC237: where the exact list cannot be used (an older onex without one, an own package index, packages the person added, a system that is too old for a part), onex installs the way it did before and claims no numbers it does not know. An onex that pip, pipx or a developer copy brought is not changed, and onex shows the line that updates it.'
+  source: manual
+  binds_ac:
+  - AC237
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/e2e/test_onex_update_numbers_omn26620_a34_e2e.py tests/ci/test_onex_parts_list_omn26620_a34.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'an_update_reads_no_page_but or a_damaged_part_is_never or a_file_that_stays_wrong or a_file_that_was_damaged_on_the_disk or the_list_names_the_right_files or a_load_goes_on_in_the_middle or a_connection_that_ends_or_falls or a_stopped_update_goes_on or the_numbers_come_from_the_bytes or a_terminal_shows_how_much and not [50] and not [100] or a_quiet_load_keeps_to_its_speed or loading_ahead_is_slow or too_little_room_is_said or a_folder_that_cannot_be_written_is_said or another_installation_is_said_before or sudo_is_said_before or another_onex_that_comes_first or no_internet_is_said or a_proxy_that_does_not_answer or a_certificate_that_nobody_knows or without_the_list_onex_updates or another_way_to_install_is_named or where_the_list_cannot_be_used or a_good_release_is_installed or a_release_that_does_not_work and not longer or the_release_workflow_writes_checks or a_wrong_list_is_refused or the_built_package_must_hold' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_onex_installer_menu_omn26620_a34.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py -k 'an_installation_takes_exactly or a_damaged_part_is_never or an_update_loads_only_the_parts or a_stopped_load_goes_on and not whole or the_numbers_are_those_of_the_bytes or the_speed_and_the_time_left or nothing_is_asked_where_nobody or without_a_terminal_the_lines or the_first_screen_changes_nothing or install_then_start_onex or an_older_onex_is_offered or the_same_onex_is_removed_only or repair_loads_the_same_version or a_newer_onex_is_not_replaced or sudo_is_refused_before or a_system_that_is_not_supported or another_onex_first_in_path or a_folder_that_cannot_be_written_is_seen or no_way_to_the_index or a_certificate_that_is_not_known or too_little_space_is_said_before_anything or a_first_installation_says_that or without_the_list_onex_installs' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_update_window_omn26620_a34.py tests/unit/nodes/node_onex_setup_effect/test_updates_while_you_work_omn26620_a34.py tests/e2e/test_updates_while_you_work_omn26620_a34_e2e.py tests/e2e/test_task_keeps_its_files_omn26620_a34_e2e.py tests/e2e/test_update_in_a_terminal_omn26620_a34_e2e.py -k 'every_step_of_an_update_is_whole and not 100x30 and not 130x38 or what_goes_wrong_is_said or every_sentence_of_what_goes_wrong or work_on_hides_the_window or a_second_update_shows or a_typed_task_stays or a_time_is_told_only or the_restart_waits_for_the_running or no_file_is_changed_under or an_update_sees_a_task or an_update_lets_the_task_end or after_the_restart_the_page or the_new_onex_takes_over or nothing_is_loaded_before_a_person or once_allowed_the_switch or the_settings_offer_all_three and not size0 and not size2 or turned_off_nothing_is_asked or privacy_says_which_address or the_line_for_pip and not escape or a_copy_of_the_source' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac238
+  description: 'AC238: the release run writes the list by itself, checks it for all three systems, installs onex by it and updates the release before to the new one. If one of these fails, nothing is released.'
+  source: manual
+  binds_ac:
+  - AC238
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/e2e/test_onex_update_numbers_omn26620_a34_e2e.py tests/ci/test_onex_parts_list_omn26620_a34.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'an_update_reads_no_page_but or a_damaged_part_is_never or a_file_that_stays_wrong or a_file_that_was_damaged_on_the_disk or the_list_names_the_right_files or a_load_goes_on_in_the_middle or a_connection_that_ends_or_falls or a_stopped_update_goes_on or the_numbers_come_from_the_bytes or a_terminal_shows_how_much and not [50] and not [100] or a_quiet_load_keeps_to_its_speed or loading_ahead_is_slow or too_little_room_is_said or a_folder_that_cannot_be_written_is_said or another_installation_is_said_before or sudo_is_said_before or another_onex_that_comes_first or no_internet_is_said or a_proxy_that_does_not_answer or a_certificate_that_nobody_knows or without_the_list_onex_updates or another_way_to_install_is_named or where_the_list_cannot_be_used or a_good_release_is_installed or a_release_that_does_not_work and not longer or the_release_workflow_writes_checks or a_wrong_list_is_refused or the_built_package_must_hold' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .

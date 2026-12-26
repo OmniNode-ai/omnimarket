@@ -33,3 +33,10 @@ def load_exhaustion_owner(
     return ModelLandingExhaustionConfig.model_validate(
         load_packaged_contract_section(NODE_NAME, "config")
     ).exhaustion_owner
+
+
+def load_unworked_red_seconds() -> int:
+    """The contract's bound on how long a red head is updated instead of worked."""
+    return ModelLandingExhaustionConfig.model_validate(
+        load_packaged_contract_section(NODE_NAME, "config")
+    ).unworked_red_seconds

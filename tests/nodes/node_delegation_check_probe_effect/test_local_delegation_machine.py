@@ -44,6 +44,9 @@ from omnimarket.nodes.node_delegation_check_probe_effect.handlers.adapter_local_
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.gateway_checks import (
     GatewayRunSettings,
 )
+from omnimarket.nodes.node_delegation_check_probe_effect.handlers.grade_customer_guide import (
+    ONEX_CLIENT_PIN,
+)
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.grade_delegation_checks import (
     grade_c13,
     grade_c14,
@@ -427,7 +430,16 @@ def test_the_walk_runs_under_the_installed_isolated_interpreter_with_the_custome
     _c14(host)
     walk = [a for a in host.argvs if a[1:3] == ["-I", "-c"] and a[3] == ROUTING_DRIVER]
     assert len(walk) == 1
-    assert walk[0][0].endswith("/tool/omnibase-core/bin/python")
+    assert walk[0][0].endswith("/tool/omninode-onex/bin/python")
+
+
+def test_the_install_is_the_customer_launcher_package_which_is_what_links_onex() -> (
+    None
+):
+    host = ScriptedHost()
+    _c14(host)
+    (install,) = [a for a in host.argvs if a[1:3] == ["tool", "install"]]
+    assert install[3:] == [f"omninode-onex=={ONEX_CLIENT_PIN}"]
 
 
 def test_an_unbindable_tier_the_walk_found_fails_row2_with_the_finding_named() -> None:

@@ -28,6 +28,9 @@ handler_routing:
         name: HandlerClaudeReviewBudgetReducer
         module: omnimarket.nodes.node_claude_review_budget_reducer.handlers.handler_review_budget_reducer
 runtime_dispatch:
+  # OMN-27099: run in-process, before each call on the operator's Claude API keys.
+  callers:
+    - path: src/omnimarket/nodes/node_claude_review_budget_admission_effect/handlers/handler_review_budget_admission.py
   command_topic: onex.cmd.omnimarket.claude-review-budget-reduce-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.claude-review-budget-reduce-completed.v1

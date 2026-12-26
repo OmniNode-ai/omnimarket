@@ -21,6 +21,7 @@ on:
   push:
     branches: [main, 'hotfix/**']
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, dev]
 
 # OMN-19643: cancel only superseded pull request runs.
@@ -42,6 +43,7 @@ env:
 
 jobs:
   dependency-scan:
+    if: ${{ !github.event.pull_request.draft }}
     name: Dependency Security Scan
     runs-on: ubuntu-latest
     steps:
@@ -99,6 +101,7 @@ jobs:
           path: safety-report.json
 
   secret-scan:
+    if: ${{ !github.event.pull_request.draft }}
     name: Secret Scanning
     runs-on: ubuntu-latest
     steps:
@@ -163,6 +166,7 @@ jobs:
             --only-verified --exclude-detectors=lob
 
   codeql:
+    if: ${{ !github.event.pull_request.draft }}
     name: CodeQL Security Analysis
     runs-on: ubuntu-latest
     permissions:

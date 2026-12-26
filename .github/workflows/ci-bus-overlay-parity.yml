@@ -68,6 +68,7 @@ name: CI Bus Overlay Parity
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, dev]
   push:
     branches: [dev]
@@ -86,6 +87,7 @@ env:
 
 jobs:
   ci-bus-overlay-parity:
+    if: ${{ !github.event.pull_request.draft }}
     name: ci-bus-overlay-parity
     runs-on: >-
       ${{

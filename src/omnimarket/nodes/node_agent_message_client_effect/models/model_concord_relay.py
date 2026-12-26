@@ -10,14 +10,29 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Final
+from typing import Final, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.model_contract_section_layering import (
+    lay_contract_section_under,
+)
+
+_BOUNDS = cast(
+    "dict[str, int]",
+    lay_contract_section_under(
+        "node_agent_message_client_effect", "concord_relay_bounds", {}
+    ),
+)
+
 #: Concord drops a pull receiver that has not drained for this long, so a pass must come sooner.
-CONCORD_PULL_LEASE_SECONDS: Final[int] = 90
+CONCORD_PULL_LEASE_SECONDS: Final[int] = _BOUNDS["pull_lease_seconds"]
 #: The posted message (quoted text plus header) must fit Concord's 16384-character content bound.
-MAX_POSTED_TEXT_CHARS: Final[int] = 5000
+MAX_POSTED_TEXT_CHARS: Final[int] = _BOUNDS["max_posted_text_chars"]
+#: The most topic messages one pass reads, the client read's own upper bound.
+CONCORD_READ_LIMIT: Final[int] = _BOUNDS["read_limit"]
+#: The window the per-direction message rate is counted over.
+CONCORD_RATE_WINDOW_HOURS: Final[int] = _BOUNDS["rate_window_hours"]
 
 
 class ModelConcordRelayConfig(BaseModel):
@@ -141,6 +156,8 @@ class ModelConcordRelayRequest(BaseModel):
 
 __all__: list[str] = [
     "CONCORD_PULL_LEASE_SECONDS",
+    "CONCORD_RATE_WINDOW_HOURS",
+    "CONCORD_READ_LIMIT",
     "MAX_POSTED_TEXT_CHARS",
     "EnumConcordRelayDirection",
     "EnumConcordRelayRefusal",

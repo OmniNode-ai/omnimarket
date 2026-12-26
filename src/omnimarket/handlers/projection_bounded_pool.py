@@ -7,17 +7,24 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from importlib.resources import files
 from typing import Any, Protocol
 
-POOL_MAX_SIZE = 4
+import yaml
+
+_BOUNDS = yaml.safe_load(
+    (files("omnimarket.handlers") / "contract.yaml").read_text(encoding="utf-8")
+)["projection_connection_pool"]
+
+POOL_MAX_SIZE: int = _BOUNDS["pool_max_size"]
 #: The longest one read holds a pooled connection, above the command timeout so
 #: a statement that times out and is cancelled normally ends on its own
 #: (OMN-28235).
-_HELD_LIMIT_SECONDS = 20.0
+_HELD_LIMIT_SECONDS: float = _BOUNDS["held_limit_seconds"]
 #: How long past that the rollback of a read ended at its bound may take.
-_ROLLBACK_LIMIT_SECONDS = 2.0
+_ROLLBACK_LIMIT_SECONDS: float = _BOUNDS["rollback_limit_seconds"]
 #: The longest a read waits for a free pooled connection (OMN-28235).
-_QUEUE_LIMIT_SECONDS = 30.0
+_QUEUE_LIMIT_SECONDS: float = _BOUNDS["queue_limit_seconds"]
 
 
 class ProtocolConnectionPool(Protocol):

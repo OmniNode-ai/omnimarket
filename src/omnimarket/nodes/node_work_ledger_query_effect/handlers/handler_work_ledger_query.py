@@ -114,6 +114,7 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_window_
     DIGEST_KINDS,
     PAUSE_KINDS,
     digest_lines,
+    pause_rows,
     repo_rows,
 )
 
@@ -1068,8 +1069,13 @@ class HandlerWorkLedgerQuery:
             newest_ts, newest_projected = self._reader.freshness(until=until)
             if request.query is EnumWorkLedgerQueryKind.REPO_ROWS:
                 assert request.repo is not None
-                held = reader.read_rows_matching(
-                    since=since, until=until, kinds=PAUSE_KINDS, contains=None
+                held = pause_rows(
+                    reader.read_rows_matching(
+                        since=None, until=until, kinds=PAUSE_KINDS, contains=None
+                    ),
+                    since=since,
+                    now=until,
+                    stale_after=self._hold_stale_after,
                 )
                 named = reader.read_rows_matching(
                     since=since, until=until, kinds=(), contains=None, term=request.repo

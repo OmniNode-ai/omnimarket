@@ -16,6 +16,9 @@ from pathlib import Path
 from typing import Any
 
 from omnimarket.config.service_endpoints import service_endpoint_url
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
+)
 
 from ..models.model_codex_landing import (
     HookClass,
@@ -43,7 +46,13 @@ _HOOK_USAGE_ERROR_RE = re.compile(
     r".*unrecogni[sz]ed option|.*unknown option)"
 )
 # A run ends at this many times one hook's limit, so hooks that fail in turn cannot loop for ever.
-_RUN_ROUNDS_PER_HOOK_LIMIT = 2
+_RUN_ROUNDS_PER_HOOK_LIMIT = int(
+    packaged_contract_value(
+        "omnimarket.nodes.node_codex_landing_compute",
+        "hook_round_bounds",
+        "run_rounds_per_hook_limit",
+    )
+)
 _LAB_FIELD_RE = re.compile(r"(?<!\S)(host|lane|command|observed|head|installed)=")
 _INSTALLED_CELL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*:[0-9a-f]{7,40}")
 

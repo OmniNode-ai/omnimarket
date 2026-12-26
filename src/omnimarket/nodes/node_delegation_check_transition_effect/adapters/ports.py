@@ -31,6 +31,9 @@ from omnimarket.nodes.node_delegation_check_transition_effect.adapters.inmemory_
 from omnimarket.nodes.node_delegation_check_transition_effect.adapters.ledger_rows import (
     resolve_row_source,
 )
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.model_failure_source import (
+    StoreModelFailureSource,
+)
 from omnimarket.nodes.node_delegation_check_transition_effect.adapters.state_files import (
     FileDevBuildStore,
     FileSeenStore,
@@ -43,6 +46,7 @@ from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regre
 from omnimarket.nodes.node_delegation_check_transition_effect.protocols import (
     ProtocolChangeSource,
     ProtocolLiveClaims,
+    ProtocolModelFailureSource,
     ProtocolProbeRunSource,
     ProtocolRegressionPublisher,
     ProtocolSeenStore,
@@ -67,6 +71,7 @@ class RegressionPorts:
     claims: ProtocolLiveClaims
     seen: ProtocolSeenStore
     publisher: ProtocolRegressionPublisher
+    model_failures: ProtocolModelFailureSource | None = None
 
 
 def _state_file(relpath: str, registry_root: Path, state_root: Path | None) -> Path:
@@ -118,4 +123,5 @@ def open_ports(
             claims=LedgerClaimHolders(rows, now),
             seen=seen,
             publisher=publisher,
+            model_failures=None if replay else StoreModelFailureSource(),
         )

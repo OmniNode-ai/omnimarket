@@ -2,12 +2,20 @@
 # SPDX-License-Identifier: MIT
 """Map a delegation terminal to one canonical append request."""
 
+import re
 from datetime import UTC
 from typing import Literal
 from urllib.parse import quote
 from uuid import NAMESPACE_URL, uuid5
 
+from omnibase_core.enums.enum_delegation_terminal_failure_cause import (
+    EnumDelegationTerminalFailureCause,
+)
+
 from omnimarket.models.delegation.delegation_caller_lane import caller_lane_refusal
+from omnimarket.models.delegation.delegation_failed_check_names import (
+    failed_check_names,
+)
 from omnimarket.models.delegation.delegation_ticket_id import ticket_id_refusal
 from omnimarket.models.delegation.wire.model_delegate_skill_response import (
     resolve_terminal_failure_cause,
@@ -18,6 +26,12 @@ from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection 
 from omnimarket.models.work_ledger_append import ModelWorkLedgerAppendRequest
 from omnimarket.nodes.node_work_ledger_delegation_mirror.models.model_delegation_ledger_reason import (
     ModelDelegationLedgerReason,
+)
+
+_LEADING_CODE = re.compile(r"([a-z][a-z0-9]*(?:_[a-z0-9]+)+):")
+# The inference effect's own words for a call stopped at its limit.
+_PROVIDER_LIMIT = re.compile(
+    r"provider call timed out after [0-9.]+s against a resolved timeout of ([0-9]+(?:\.[0-9]+)?)s"
 )
 
 
@@ -72,6 +86,12 @@ class HandlerWorkLedgerDelegationMirror:
                     "last_attempt_failure_class="
                     + quote(last.failure_class, safe="-_.:/")
                 )
+        if code := self._refusal_code(request):
+            cells.append("refusal_code=" + quote(code, safe="-_."))
+        if names := self._failed_checks(request):
+            cells.append("failed_checks=" + quote(",".join(names), safe="-_.:,"))
+        if reason.reason == EnumDelegationTerminalFailureCause.TIMEOUT.value:
+            cells.extend(self._time_limit(request))
         cells.append("Delegation terminal observed")
         return ModelWorkLedgerAppendRequest(
             request_id=request_id,
@@ -80,6 +100,62 @@ class HandlerWorkLedgerDelegationMirror:
             requesting_host="delegation-bus",
             requested_at=request.emitted_at,
         )
+
+    @staticmethod
+    def _refusal_code(
+        request: ModelDelegateSkillTerminalProjection,
+    ) -> str | None:
+        """The code of a refusal before dispatch; never any of its prose."""
+        if (
+            request.terminal_failure_cause
+            is not EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+        ):
+            return None
+        if request.terminal_failure_reason:
+            return request.terminal_failure_reason
+        if request.budget_refusal is not None:
+            return request.budget_refusal.reason.value
+        # The handler's refusals open their message with the code and a colon.
+        leading = _LEADING_CODE.match(request.error_message)
+        return leading.group(1) if leading else "unreported"
+
+    @staticmethod
+    def _time_limit(request: ModelDelegateSkillTerminalProjection) -> list[str]:
+        """The limit that ended a timed-out run: the provider call's, else the request's.
+
+        A provider timeout ends the run as ``failed``, and only the message of the
+        last attempt (or of the run) holds the call's own limit. Its number is read, no other word.
+        """
+        last = request.attempts[-1] if request.attempts else request
+        if limit := _PROVIDER_LIMIT.search(last.error_message):
+            return [f"provider_time_limit_seconds={float(limit.group(1)):g}"]
+        if request.budget_evidence is not None:
+            return [
+                "time_limit_seconds="
+                f"{request.budget_evidence.execution_timeout_seconds}"
+            ]
+        return []
+
+    @staticmethod
+    def _failed_checks(
+        request: ModelDelegateSkillTerminalProjection,
+    ) -> tuple[str, ...]:
+        if request.status == "completed" or request.quality_gate_passed:
+            return ()
+        # The terminal's own evaluations decide first, then the last attempt
+        # the gate refused, then the terminal's reason categories.
+        names = failed_check_names(rule_evaluations=request.rule_evaluations)
+        if names:
+            return names
+        for attempt in reversed(request.attempts):
+            record = attempt.gate_record
+            if record is not None and not record.passed:
+                return failed_check_names(
+                    rule_evaluations=record.checks_evaluated,
+                    check_names=record.checks_failed,
+                    failure_reasons=record.failure_reasons,
+                )
+        return failed_check_names(failure_reasons=request.quality_gates_failed)
 
     @staticmethod
     def _reason(

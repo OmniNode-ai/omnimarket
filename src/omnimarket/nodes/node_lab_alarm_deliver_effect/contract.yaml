@@ -17,12 +17,16 @@ description: >
   Delivers what one lab alarm condition read in one run. A subject that ENTERS the alarm state is posted once to
   the alert channel (through the alert-channel library's alarm function, the path the liveness watchdog sends
   over) and appended once to the rolling ledger as a FRICTION row (through the ledger host's bus append, the path
-  the pin-friction effect writes over). A subject already in an episode is not delivered again; an episode ends
+  the pin-friction effect writes over). A subject already in an episode is delivered again only past the overlay's
+  repeat_interval_minutes, to the channel and its owner route, naming how long it has been open; with no interval
+  it is not. An episode ends
   only when its condition reads OK, and an INDETERMINATE read neither ends nor starts one. An OK request
   can carry a recovery notice, which is sent through the same channel before its episode is cleared. A ledger row that could
   not be written is kept and retried on every later request until it lands; a subject that clears and re-raises
   inside the overlay's dedupe window appends no second row. A channel or ledger step that fails is a typed failure
-  of the run, never a silent skip. A request that does not write (a probe or a drill) delivers nothing and keeps
+  of the run, never a silent skip. A post the channel does not take, for want of a destination or by a refusal, also
+  goes over the overlay's fallback_route (OMN-28167): one MSG row per episode to the declared lane, retried until it
+  lands, while the run stays failed; with no fallback_route the failure says none is declared. A request that does not write (a probe or a drill) delivers nothing and keeps
   nothing. Every destination, window and cell is the overlay's; the backend (in-memory recorders or the alert
   channel and the ledger bus) comes from the overlay. A lab_wide_placement_outage request carries the pool's
   placement attempts, and the delivery derives the outcome itself: no successful placement inside the overlay's
@@ -54,7 +58,8 @@ descriptor:
   node_archetype: effect
   runtime_profiles: [main, effects]
   purity: impure
-  idempotent: true
+  # The posted mark is a state file saved after the post; a failure in between posts the alarm again.
+  idempotent: false
   side_effects: [alert-channel-post, ledger-append, state-file-write, five-whys-lane-start]
   timeout_ms: 240000
 
@@ -74,6 +79,7 @@ runtime_dispatch:
   # The routed lab alarm builds this node's channel, ledger and handler and runs the delivery in process.
   callers:
     - path: src/omnimarket/nodes/node_lab_alarm/adapters/routed_delivery_adapters.py
+    - path: src/omnimarket/nodes/node_host_thermal_guard_effect/adapters/adapter_alarm.py
 
 topics:
   delivery_requested: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
@@ -105,6 +111,15 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-alarm-delivery-completed.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-alarm-delivery-completed.v1, operation: DESCRIBE}
 
+# The lab dev roll alarms whose owner node_alarm_owner_responder_compute answers (OMN-28302): each episode names
+# that lane in its alarm and writes one MSG row to it, with no owner route needed in the overlay. The two bounds
+# are the responder's policy. The repeat interval is the overlay's repeat_interval_minutes.
+config:
+  responder_owners:
+    conditions: [onex_dev_image_stale]
+    owner_required_after_hours: 1
+    redispatch_after_hours: 24
+
 overlay:
   node: node_lab_alarm_deliver_effect
   roots_env: ONEX_SKILL_OVERLAY_ROOTS
@@ -130,6 +145,22 @@ delivery_binding:
     name: HandlerLabAlarmDeliver
     module: omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver
 
+# The delivery probe (OMN-26619): one test alarm through the running member, refused unless its completed event
+# reads channel and ledger delivered in time. The lab roll calls it after a roll; the bus lane and the time are the
+# overlay's delivery_probe block.
+probe_binding:
+  handler:
+    name: HandlerLabAlarmDeliveryProbe
+    module: omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_delivery_probe
+  input_model: omnimarket.models.lab_alarm_delivery.ModelDeliveryProbeRequest
+  output_model: omnimarket.models.lab_alarm_delivery.ModelDeliveryProbeResult
+
 metadata:
   ticket: OMN-23906
   transport_type: kafka
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run can post the same alarm message to Slack again: the post has no key and the posted mark is saved once, at the end."

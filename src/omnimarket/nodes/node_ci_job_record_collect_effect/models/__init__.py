@@ -4,7 +4,16 @@
 
 from __future__ import annotations
 
+from importlib.resources import files
+
+import yaml
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+
+_DEFAULTS = yaml.safe_load(
+    (
+        files("omnimarket.nodes.node_ci_job_record_collect_effect") / "contract.yaml"
+    ).read_text(encoding="utf-8")
+)["settings"]["defaults"]
 
 
 class ModelCiJobCollectRequest(BaseModel):
@@ -14,9 +23,9 @@ class ModelCiJobCollectRequest(BaseModel):
     #: Read and judge, but write nothing and send nothing.
     probe: bool = False
     #: A job cut longer ago than this is stored and not alarmed, so a first tick does not post history.
-    alarm_max_age_hours: int = Field(default=24, ge=1)
+    alarm_max_age_hours: int = Field(default=_DEFAULTS["alarm_max_age_hours"], ge=1)
     #: The bound on each docker or git read.
-    read_timeout_seconds: float = Field(default=60, gt=0)
+    read_timeout_seconds: float = Field(default=_DEFAULTS["read_timeout_seconds"], gt=0)
 
 
 class ModelDeclaredLimit(BaseModel):

@@ -55,6 +55,8 @@ runtime_dispatch:
   command_topic: onex.cmd.omnimarket.alarm-owner-responder-requested.v1
   callers:
     - path: src/omnimarket/nodes/node_host_drift_owner_dispatch_effect/handlers/handler_host_drift_owner_dispatch.py
+    - path: src/omnimarket/nodes/node_lab_alarm_deliver_effect/adapters/owner_adapters.py
+    - path: src/omnimarket/nodes/node_lab_rollout_scheduled_effect/container/container_lab_rollout_scheduled.py
 
 # No publisher names the command topic yet (OMN-28118). AC5 (the dev-runtime request on the dev broker) needs that
 # caller; the host drift dispatch node (the declared caller above) runs this handler in one process and does not publish

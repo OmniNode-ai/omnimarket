@@ -124,10 +124,10 @@ from pathlib import Path
 
 import asyncpg
 from asyncpg.exceptions import (
+    CheckViolationError,
     DataError,
     InsufficientPrivilegeError,
     NotNullViolationError,
-    PostgresError,
 )
 from pydantic import ValidationError
 
@@ -217,36 +217,27 @@ def schema_error_from(
 
 
 # Exception types that are always SCHEMA: the database lacks a column or table
-# this code needs. Both are PostgresError subclasses (also in _RECOVERABLE_TYPES
-# below); classify_projection_error() checks SCHEMA before RECOVERABLE so the
-# specific class wins without touching PostgresError's default for every other
-# server error.
+# this code needs. Both are PostgresError subclasses, and every other server
+# error stays RECOVERABLE; classify_projection_error() names these as SCHEMA.
 _SCHEMA_TYPES: tuple[type[BaseException], ...] = (
     asyncpg.exceptions.UndefinedColumnError,
     asyncpg.exceptions.UndefinedTableError,
 )
 
-# Exception types that are always RECOVERABLE: an infra/transport/server signal,
-# not a property of the event. ``PostgresError`` is the base of every server-side
-# SQL error (the OperationalError-equivalent server errors, connection errors)
-# and asyncpg ``InterfaceError`` covers pool/driver
-# state. ``OSError`` (and its ``ConnectionError`` / ``TimeoutError`` subclasses)
-# covers socket-level broker/DB failures.
-_RECOVERABLE_TYPES: tuple[type[BaseException], ...] = (
-    PostgresError,
-    asyncpg.InterfaceError,
-    OSError,
-    TimeoutError,
-)
-
 # Exception types that are always POISON: the event payload is bad.
 #
+# OMN-27474: ``CheckViolationError`` is POISON for the same reason as
+# ``NotNullViolationError``: the row an event builds breaks the table's own
+# rule, and the same event builds the same row. Read as RECOVERABLE it held
+# the savings writer's one consumer on a single delegation terminal until the
+# process exited, so no topic of that writer advanced.
+#
 # DataError/NotNullViolationError/InsufficientPrivilegeError are ALL
-# subclasses of PostgresError (also in _RECOVERABLE_TYPES above) --
-# classify_projection_error() checks POISON first, so the more specific
-# classification wins for these without touching PostgresError's own
-# RECOVERABLE default for every other server error (connection loss, server
-# shutdown, undefined column, etc.).
+# subclasses of PostgresError -- classify_projection_error() checks POISON
+# first, so the more specific classification wins for these without touching
+# the RECOVERABLE default for every other server error (connection loss, server
+# shutdown, etc.).
+#
 # The three TENANT-IDENTITY refusals (OMN-17985) are listed EXPLICITLY by type,
 # never as a bare ``ValueError``. All three subclass it, and widening to that
 # base would quarantine every unrecognised value fault -- the opposite of this
@@ -271,6 +262,7 @@ _POISON_TYPES: tuple[type[BaseException], ...] = (
     PoisonEventError,
     DataError,
     NotNullViolationError,
+    CheckViolationError,
     InsufficientPrivilegeError,
     TenantRegistryResolutionError,
     UnmappedTenantIdentityError,
@@ -291,8 +283,9 @@ def classify_projection_error(exc: BaseException) -> ProjectionErrorClass:
         return ProjectionErrorClass.POISON
     if isinstance(exc, _SCHEMA_TYPES):
         return ProjectionErrorClass.SCHEMA
-    if isinstance(exc, _RECOVERABLE_TYPES):
-        return ProjectionErrorClass.RECOVERABLE
+    # Everything else is RECOVERABLE: server errors (``PostgresError``), driver
+    # and pool state (``asyncpg.InterfaceError``), broker and database socket
+    # failures (``OSError``, ``TimeoutError``) and anything unrecognised.
     return ProjectionErrorClass.RECOVERABLE
 
 

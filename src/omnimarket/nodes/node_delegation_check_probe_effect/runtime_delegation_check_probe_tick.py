@@ -244,6 +244,15 @@ def check_line(result: ModelDelegationCheckResult) -> str:
     )
 
 
+def missing_lines(result: ModelDelegationCheckResult) -> list[str]:
+    """One journal line per part a check could not be read without: the check reads red and the part is named (OMN-28022)."""
+    return [
+        f"check={result.check_id} result=red missing={p.name} reason={' '.join(p.detail.split())}"
+        for p in result.preconditions
+        if not p.present
+    ]
+
+
 def _write_atomically(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     held = path.with_suffix(path.suffix + ".tmp")
@@ -332,7 +341,19 @@ def _fall_through_key(
 
 
 def _resolve_secret(secret_ref: str) -> str | None:
-    """The OpenRouter tier's own read on dev: the canonical secret store by reference, no fallback (never a new secret)."""
+    """The key by reference, never a new secret: the lab store entry the contract declares for this ref, else the ref."""
+    declared = contract_fall_through()
+    if (
+        declared is not None
+        and declared.secret_ref == secret_ref
+        and declared.store_folder is not None
+        and declared.store_key is not None
+    ):
+        value = DevTenantCredential().declared_secret(
+            declared.store_folder, declared.store_key
+        )
+        if value:
+            return value
     resolved = resolve_api_key_loop_safe(secret_ref, required=False)
     return resolved.get_secret_value() if resolved else None
 
@@ -538,7 +559,7 @@ def main(
     }
     _write_atomically(evidence_path, json.dumps(readings, sort_keys=True) + "\n")
     for r in results:
-        sys.stdout.write(check_line(r) + "\n")
+        sys.stdout.write("\n".join([check_line(r), *missing_lines(r)]) + "\n")
         if not r.emitted:
             sys.stderr.write(
                 f"{NODE}: check={r.check_id} NOT PUBLISHED correlation_id={r.correlation_id}\n"

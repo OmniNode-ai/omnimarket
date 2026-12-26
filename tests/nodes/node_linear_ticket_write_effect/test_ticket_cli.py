@@ -212,8 +212,10 @@ def test_default_wait_covers_the_done_gate_verifier_run(
     result = CliRunner().invoke(
         ticket_cli.ticket_group, [operation, *args, "--lane", "lane-a"]
     )
+    # A transition with no terminal is sent once more (OMN-26927), at the same wait.
+    sends = 2 if operation == "transition" else 1
     assert result.exit_code == 75
-    assert waits == [expected]
+    assert waits == [expected] * sends
     explicit = CliRunner().invoke(
         ticket_cli.ticket_group,
         [operation, *args, "--lane", "lane-a", "--timeout-s", "7"],

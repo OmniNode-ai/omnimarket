@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Model the settings store validates the lab-fill unit's settable work sources through (OMN-27693).
 
-Two keys are settable: ``work_sources.integration_rows`` (the floor_integration_rows snapshot topic, its age bound and
+Three keys are settable: ``operator_id`` (whose assigned tickets the fill may work), ``work_sources.integration_rows`` (the floor_integration_rows snapshot topic, its age bound and
 read window) and the removal of ``work_sources.integration_ledger`` (set to null). The tick lays both over the overlay
 file's ``work_sources``; the unit's other facts stay in the file. No value is a secret.
 
@@ -55,6 +55,9 @@ class ModelLabFillSettingsOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     schema_version: int = Field(default=1, ge=1)
+    # Who the fill works for, in the form the ticket read answers an assignee (OMN-19998). Not a secret, and the deployment's
+    # own, so no code or contract holds one.
+    operator_id: str | None = Field(default=None, min_length=1)
     work_sources: ModelLabFillWorkSourcesSetting = Field(
         default_factory=ModelLabFillWorkSourcesSetting
     )
@@ -64,7 +67,8 @@ class ModelLabFillSettingsOverlay(BaseModel):
     def _a_whole_overlay_is_read_as_its_settable_keys(cls, data: object) -> object:
         if not isinstance(data, dict) or set(data) <= set(cls.model_fields):
             return data
-        whole = ModelLabFillTickOverlay.model_validate(data).work_sources
+        document = ModelLabFillTickOverlay.model_validate(data)
+        whole = document.work_sources
         settable: dict[str, object] = {}
         if whole is not None:
             if "integration_rows" in whole.model_fields_set:
@@ -74,7 +78,10 @@ class ModelLabFillSettingsOverlay(BaseModel):
                 and whole.integration_ledger is None
             ):
                 settable["integration_ledger"] = None
-        return {"work_sources": settable}
+        return {
+            "work_sources": settable,
+            "operator_id": document.operator_id or None,
+        }
 
 
 __all__: list[str] = [

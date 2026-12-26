@@ -1,0 +1,32 @@
+{
+  "version": "1",
+  "pip_version": "26.3.1",
+  "install": [
+    {
+      "download_info": {
+        "url": "https://files.pythonhosted.org/packages/57/94/240e58611bfb744bcb75404f85135294428bdc1b662c5f31092f0755b14b/omninode_onex-0.0.8-py3-none-any.whl",
+        "archive_info": {
+          "hashes": {
+            "sha256": "c28c14a35c64909b184d1763efe2200f6f6adfaaa34066688de3cbe0427c40b0"
+          },
+          "hash": "sha256=c28c14a35c64909b184d1763efe2200f6f6adfaaa34066688de3cbe0427c40b0"
+        }
+      },
+      "metadata": {
+        "name": "omninode-onex",
+        "version": "0.0.8"
+      }
+    }
+  ],
+  "environment": {
+    "implementation_name": "cpython",
+    "implementation_version": "3.12.14",
+    "os_name": "posix",
+    "platform_machine": "x86_64",
+    "platform_system": "Linux",
+    "python_full_version": "3.12.14",
+    "platform_python_implementation": "CPython",
+    "python_version": "3.12",
+    "sys_platform": "linux"
+  }
+}

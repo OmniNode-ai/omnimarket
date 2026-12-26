@@ -247,10 +247,7 @@ class HandlerIdleRunnerWaitingJob:
         except (ValueError, OSError) as exc:
             failure = f"delivery-unavailable:{type(exc).__name__}"
         else:
-            entries = tuple(
-                f"{d.key} channel={d.channel.value} ledger={d.ledger.value}"
-                for d in reply.deliveries
-            )
+            entries = tuple(d.line() for d in reply.deliveries)
             if reply.outcome is not EnumDeliveryOutcome.FAILED:
                 return result.model_copy(update={"delivery": entries})
             failure = f"delivery-failed:{reply.failure}"

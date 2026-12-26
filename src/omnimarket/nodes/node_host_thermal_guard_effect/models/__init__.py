@@ -5,6 +5,7 @@
 from .model_host_thermal_guard import (
     EnumGuardAction,
     EnumGuardError,
+    ModelCardProcess,
     ModelHoldRecord,
     ModelHostThermalGuardRequest,
     ModelHostThermalGuardResult,
@@ -14,6 +15,7 @@ from .model_host_thermal_guard import (
 __all__ = [
     "EnumGuardAction",
     "EnumGuardError",
+    "ModelCardProcess",
     "ModelHoldRecord",
     "ModelHostThermalGuardRequest",
     "ModelHostThermalGuardResult",

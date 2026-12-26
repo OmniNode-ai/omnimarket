@@ -1,0 +1,68 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-28096"
+title: "The omnimarket runtime image names the exact omnimarket commit it installs, and a build without that commit fails"
+summary: "The omnimarket layer replaces omnimarket in the infra base but never updated /app/build-provenance.json, so an image on a release-mode base named no omnimarket commit (the cloud build) and one on a workspace base named the base's staged commit. Dockerfile.runtime now writes per_repo_vcs_provenance.siblings.omnimarket from the build's commit and stops the build without one. This contract covers the omnimarket side of the ticket."
+delivers: [AC6, AC7]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28096-image-names-omnimarket-commit"
+    statement: |-
+      The built image carries the exact omnimarket commit where the runtime readers look for it, and a build that names none fails.
+    acceptance:
+      - id: "AC6"
+        statement: |-
+          AC6: the step of Dockerfile.runtime that writes the record puts the build's 40-hex omnimarket commit under per_repo_vcs_provenance.siblings.omnimarket of /app/build-provenance.json over a release base and over a workspace base, and the image label names the same commit -- falsifier: uv run pytest tests/unit/docker/test_runtime_image_omnimarket_commit_omn28096.py -q fails at the merge base and passes on the change
+      - id: "AC7"
+        statement: |-
+          AC7: the step stops the build when no 40-hex omnimarket commit is named, when the only name given is not the commit the base staged, and when the base carries no manifest -- falsifier: uv run pytest tests/unit/docker/test_runtime_image_omnimarket_commit_omn28096.py -q -k fails_without exits non-zero on the change
+evidence_requirements:
+  - kind: "tests"
+    description: "AC6 and AC7: the step is run against release and workspace manifests, with and without a commit."
+    command: "uv run pytest tests/unit/docker/test_runtime_image_omnimarket_commit_omn28096.py -q -n 0 --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28096-ac6-commit-recorded"
+    description: "AC6: the record and the label name the build's omnimarket commit."
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/docker/test_runtime_image_omnimarket_commit_omn28096.py -q -n 0 --no-cov"
+        cwd: "."
+  - id: "dod-omn28096-ac7-build-fails-without-commit"
+    description: "AC7: the step exits non-zero without a commit and leaves the base record as it was."
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/docker/test_runtime_image_omnimarket_commit_omn28096.py -q -n 0 --no-cov -k fails_without"
+        cwd: "."
+  - id: dod-omn28096-integration-proof
+    description: >-
+      The layer is built on a lab host, at the head under check, on a release-mode infra runtime base taken from the lab
+      registry, and the omnimarket commit is read back from the built image; a second build that names no commit fails.
+      ONEX_LAB_BASE_IMAGE is the reference of that base as the placed host can pull it.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: >-
+          onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28096
+          --kind build -- bash -c "set -eu;
+          base=${ONEX_LAB_BASE_IMAGE:?};
+          docker build -q -f Dockerfile.runtime --build-arg INFRA_RUNTIME_IMAGE=\$base
+          --build-arg OMNIMARKET_VCS_REF=$(git rev-parse HEAD) --build-arg OMNIMARKET_SOURCE_DIRTY=false
+          -t omn28096-proof:head .;
+          docker run --rm --entrypoint /app/.venv/bin/python omn28096-proof:head -c 'import json, sys;
+          r = json.load(open(\"/app/build-provenance.json\"))[\"per_repo_vcs_provenance\"][\"siblings\"][\"omnimarket\"];
+          print(r); sys.exit(r[\"vcs_ref\"] != sys.argv[1] or r[\"vcs_dirty\"] is not False)' $(git rev-parse HEAD);
+          docker image inspect -f '{{index .Config.Labels \"com.omninode.omnimarket_vcs_ref\"}}' omn28096-proof:head;
+          if docker build -f Dockerfile.runtime --build-arg INFRA_RUNTIME_IMAGE=\$base . > no-commit.log 2>&1;
+          then echo BUILT-WITHOUT-COMMIT; exit 1; fi;
+          grep -m1 'the build names no omnimarket commit' no-commit.log"
+        cwd: .

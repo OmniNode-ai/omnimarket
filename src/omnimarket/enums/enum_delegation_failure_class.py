@@ -78,4 +78,9 @@ class EnumDelegationFailureClass(StrEnum):
     # that outlasted its one retry), or none had a value. One pass, no loop;
     # adding credit or a key is the operator's act, so it is never retried.
     CREDENTIALS_EXHAUSTED = "credentials_exhausted"
+    # OMN-18925: a model wrote a tool call although the request declared no
+    # tools, and its server answered HTTP 500 that the output does not match the
+    # expected tool format. The inference effect asks the same model once more,
+    # without tools, before it reports this.
+    UNEXPECTED_TOOL_FORMAT = "unexpected_tool_format"
     UNKNOWN = "unknown"

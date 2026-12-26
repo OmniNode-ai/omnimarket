@@ -419,6 +419,23 @@ def lane_chain_tenant_ids() -> frozenset[str]:
     return frozenset(part.strip() for part in raw.split(",") if part.strip())
 
 
+def declared_lane_tenant() -> str:
+    """The tenant declared for this lane: the runtime's own, else its one lane-chain tenant."""
+    from omnimarket.config.settings import get_settings
+
+    configured = get_settings().onex_tenant_id.strip()
+    if configured:
+        return configured
+    declared = lane_chain_tenant_ids()
+    if len(declared) == 1:
+        return next(iter(declared))
+    raise ValueError(
+        "delegation request not published: ONEX_TENANT_ID is unset and "
+        f"ONEX_LANE_CHAIN_TENANT_IDS declares {len(declared)} tenants, not one; "
+        "the delegation projection refuses a terminal with no tenant"
+    )
+
+
 def is_customer_attributed(tenant_id: str | None) -> bool:
     """Return whether this delegation belongs to a CUSTOMER rather than to us.
 

@@ -17,13 +17,20 @@ import json
 import subprocess
 import sys
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.host_store_environment import host_store_environment
+from omnimarket.handlers.ledger_append_via_node import (
+    HOST_BUS_APPEND_COMMAND_ENV,
+    append_row_via_bus,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect import (
+    runtime_lab_rollout_status,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_alert_channel import (
     AlertChannelSender,
 )
@@ -32,6 +39,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rol
     FileFailedRollAlarm,
     FilePinAlarm,
     FileRollHold,
+    FileRollWait,
     ModelCommandResult,
     RollLockBusyError,
     roll_lock,
@@ -52,6 +60,8 @@ EXIT_UNREADABLE = 3
 #: The state-directory files a scheduled run and a branch deploy share (OMN-27589).
 ROLL_LOCK_FILE = "roll.lock"
 BRANCH_PIN_FILE = "branch-pin.json"
+#: A recorded roll hold: the namespace takes no roll until the newest build holds its commit or it expires.
+ROLL_WAIT_FILE = "roll-hold.json"
 #: The build this namespace last passed its check on, which another namespace's update may follow (OMN-28156).
 PROVEN_BUILD_FILE = "proven-build.json"
 #: Every scheduled tick writes this into the state directory it uses. A branch deploy or release refuses a directory
@@ -107,6 +117,26 @@ class SubprocessCommandPort:
         )
 
 
+def owner_row_writer(
+    environ: Mapping[str, str],
+) -> Callable[[str, uuid.UUID], tuple[bool, str]]:
+    """The failed-roll owner row's append, over the bus command the unit declares; with none, nothing is sent."""
+
+    def append(row: str, request_id: uuid.UUID) -> tuple[bool, str]:
+        command_env = runtime_lab_rollout_status.COMMAND_ENV
+        if command_env not in environ and HOST_BUS_APPEND_COMMAND_ENV not in environ:
+            return False, "the unit declares no ledger bus append command"
+        return append_row_via_bus(
+            row,
+            lane=runtime_lab_rollout_status.LANE,
+            request_id=request_id,
+            command_env=command_env,
+            environ=environ,
+        )
+
+    return append
+
+
 def run_once(
     *,
     environ: Mapping[str, str],
@@ -140,6 +170,7 @@ def run_once(
         clock=lambda: datetime.now(UTC),
         hold=FileRollHold(state_dir / "held-roll.json"),
         pin=FileBranchPin(state_dir / BRANCH_PIN_FILE),
+        wait=FileRollWait(state_dir / ROLL_WAIT_FILE),
         pin_alarm=FilePinAlarm(state_dir / "pin-alarm.json"),
         proven=FileProvenBuild(state_dir / PROVEN_BUILD_FILE),
         registry_root=registry_root,
@@ -154,6 +185,7 @@ def run_once(
             timeout_s=alert_timeout_s,
         ),
         alarm_gate_file=state_dir / "alarm-post-gate.json",
+        alarm_owner_row=owner_row_writer(environ),
         follows=(
             FileProvenBuild(state_dir.parent / followed / PROVEN_BUILD_FILE)
             if followed

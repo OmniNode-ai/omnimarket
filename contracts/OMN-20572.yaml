@@ -3,6 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-20572"
 title: "A completed delegation is sent to the acceptance judge"
 summary: "Adds node_delegation_acceptance_judge_request_compute, a pure compute node that maps a completed delegate-skill event to one acceptance-judge request. AC1 is bound to its wiring test. AC2 is a dev-202 bus readback and is not bound."
+delivers: ["AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -10,10 +11,12 @@ requirements:
   - id: "req-completed-delegation-reaches-the-judge"
     statement: "A completed delegation produces exactly one acceptance-judge request. The criterion below is transcribed from the ticket body; its id is the label the binding item claims through binds_ac. AC2 is not bound here: it reads the dev-202 redpanda, which this repository's hosted check cannot reach."
     acceptance:
+      - id: "AC9"
+        statement: "AC9: added by the check fix for pull request 8904, not a criterion of the ticket body: the pinned reader download in the delegation health check caller test waits out a transient HTTP 5xx -- falsifier: uv run pytest tests/ci/test_delegation_health_check_caller_omn19451.py -q -k test_download in omnimarket"
       - id: "AC1"
         statement: "AC1: a pure compute node subscribed to onex.evt.omnimarket.delegate-skill-completed.v1 publishes exactly one request on onex.cmd.omnimarket.delegation-acceptance-judge-requested.v1 for a completed payload and none for a payload that is not complete -- falsifier: uv run pytest tests/nodes/node_delegation_acceptance_judge_request_compute/test_wiring.py -q in omnimarket"
       - id: "AC3"
-        statement: "AC3: the judge request node decodes the delegate-skill-completed payloads as published, including the publish-time keys actual_score, required_bar, causation_id, emitted_at, schema_version and entity_id, instead of refusing them -- falsifier: uv run pytest tests/nodes/node_delegation_acceptance_judge_request_compute/test_published_terminal.py -q in omnimarket"
+        statement: "AC3: one completed delegation reaches the acceptance judge in a bus test that loads both nodes from their contracts, with the same correlation id -- falsifier: uv run pytest tests/nodes/node_delegation_acceptance_judge_request_compute/test_omn20572_request_reaches_judge.py -q fails at the merge base and passes on the change"
       - id: "AC4"
         statement: "AC4: a judge request whose every item is a liveness probe renders no batches and reports the probe ids as excluded with status passed, instead of raising and dead-lettering the request -- falsifier: uv run pytest tests/nodes/node_delegation_acceptance_judge_compute/test_render.py tests/nodes/node_delegation_acceptance_judge_request_compute/test_published_terminal.py -q -k 'probe_only_corpus or liveness_probe_terminal' in omnimarket"
 evidence_requirements:
@@ -25,6 +28,14 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn20572-pinned-reader-download-retry"
+    description: "The pinned reader download in the delegation health check caller test waits out HTTP 500, 502, 503 and 504 as it already did 429, and still fails at once on 404. The server-error cases fail on the code without the retry."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_delegation_health_check_caller_omn19451.py -q -k test_download"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC9"]
   - id: "dod-omn20572-ac1-judge-request-wiring"
     description: "AC1 hosted probe. The wiring test proves one request for a completed payload and none for an incomplete one. It passes at the head and fails at the merge base, where the node does not exist."
     source: "manual"
@@ -41,6 +52,21 @@ dod_evidence:
         check_value: "uv run pytest tests/nodes/node_delegation_acceptance_judge_request_compute/test_published_terminal.py -q"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC3"]
+  - id: "dod-omn20572-ac3-request-reaches-judge"
+    description: "AC3 hosted probe. The bus test wires the request node and the judge node from their contract files with wire_from_manifest, publishes one completed terminal and reads the judge command and the judge result with the same correlation id. The test file does not exist at the merge base, so the command fails there; the node code is unchanged by this pull request. With the judge subscribed to another command topic the test fails with a timeout."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegation_acceptance_judge_request_compute/test_omn20572_request_reaches_judge.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC3"]
+    supersedes_ac_binding:
+      - item: "dod-omn20572-ac3-published-terminal-decode"
+        label: "AC3"
+        reason_kind: "no_longer_applicable"
+        reason: "The label AC3 now names the ticket's bus-test criterion. The published-terminal decode was a contract-only criterion under that label; its test stays in the tree."
+        retired_by: "q-gpjudge20572-1935b"
+        retired_at: "2026-12-24T21:42:08Z"
   - id: "dod-omn20572-ac4-probe-only-render"
     description: "AC4 hosted probe. A probe-only render and a recorded liveness-probe terminal driven through the request and judge nodes both come back with no batches and the probe id excluded. Both tests pass at the head and fail at the merge base, where render_batches raises 'every item is a probe: nothing to judge'."
     source: "manual"

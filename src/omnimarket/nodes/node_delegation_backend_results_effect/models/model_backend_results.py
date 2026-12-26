@@ -4,9 +4,18 @@
 
 from __future__ import annotations
 
+from importlib.resources import files
 from typing import Annotated
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+_BOUNDS = yaml.safe_load(
+    (
+        files("omnimarket.nodes.node_delegation_backend_results_effect")
+        / "contract.yaml"
+    ).read_text(encoding="utf-8")
+)["read_bounds"]
 
 DataSourceName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")]
 
@@ -24,8 +33,10 @@ class ModelBackendResultsSettings(BaseModel):
     ssh_host_env: str = Field(min_length=1)
     remote_shell: tuple[str, ...] = Field(min_length=1)
     remote_command: tuple[str, ...] = Field(min_length=1)
-    ssh_connect_timeout_seconds: int = Field(default=10, gt=0)
-    read_timeout_seconds: int = Field(default=90, gt=0)
+    ssh_connect_timeout_seconds: int = Field(
+        default=_BOUNDS["ssh_connect_timeout_seconds"], gt=0
+    )
+    read_timeout_seconds: int = Field(default=_BOUNDS["read_timeout_seconds"], gt=0)
 
 
 class ModelBackendResultsRequest(BaseModel):
@@ -33,7 +44,7 @@ class ModelBackendResultsRequest(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    window_hours: int = Field(default=24, ge=1, le=24 * 90)
+    window_hours: int = Field(default=_BOUNDS["window_hours"], ge=1, le=24 * 90)
     data_sources: tuple[DataSourceName, ...] = Field(default=("real",), min_length=1)
 
 
