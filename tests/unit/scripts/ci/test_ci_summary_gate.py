@@ -4,7 +4,7 @@
 
 These pin the DEFAULT-DENY / FAIL-CLOSED verdict policy that lets ``omnimarket``
 drop the ``needs``-gated ``ci-summary`` (which went absent under fleet
-saturation and wedged PRs forever) for a NO-``needs`` poller that always renders
+saturation and wedged PRs forever) for a poller that always renders
 a terminal state.
 
 The load-bearing G2 proof is
@@ -1246,9 +1246,8 @@ def test_no_asserted_external_workflow_has_a_pull_request_paths_filter() -> None
 # otherwise -- still fails CI Summary closed". So the relaxation must be
 # CONDITIONAL, never a move into SKIPPABLE_GATE_JOBS.
 #
-# `ci-summary` is a NO-`needs` poller (that property is what stopped it going
-# absent under fleet saturation, OMN-14127) and job OUTPUTS are absent from the
-# actions/runs/{id}/jobs payload it reads, so it cannot consume
+# `ci-summary` takes its verdict from the actions/runs/{id}/jobs payload, which
+# carries no job OUTPUTS, so it does not consume
 # `needs.zone-filter.outputs.docs_only` the way omnibase_core's `quality-gate`
 # does (OMN-16625). Instead a tiny in-run marker job carries the bit: the
 # poller derives docs_only from a job it can already see, and only a marker
@@ -1528,16 +1527,16 @@ def test_docs_only_tier_jobs_are_zone_filter_gated_in_ci_yml() -> None:
         assert "zone-filter" in needs_list, f"{key} needs: {needs_list}"
 
 
-def test_ci_summary_job_still_has_no_needs() -> None:
-    """OMN-14127's load-bearing property must survive this change.
+def test_ci_summary_reads_no_needs_result_or_output() -> None:
+    """`needs` may order the poller's start and must decide nothing (OMN-27865).
 
-    A `needs`-gated poller gets no check-run until its needs terminalize, which
-    is exactly how the pre-OMN-14127 gate went ABSENT under fleet saturation and
-    wedged PRs BLOCKED with 0 failing / 0 pending. The marker-job design exists
-    precisely so this stays true.
+    The verdict comes from the jobs list, where the marker job carries the
+    docs-only bit. A `needs.*` expression in the job would be a second authority.
     """
 
-    assert not _ci_jobs()["ci-summary"].get("needs")
+    assert "needs." not in json.dumps(
+        {k: v for k, v in _ci_jobs()["ci-summary"].items() if k != "needs"}
+    )
 
 
 def test_draft_gate_still_fails_closed_without_marker() -> None:
