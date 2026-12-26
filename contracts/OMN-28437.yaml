@@ -10,6 +10,14 @@ delivers: [AC1, AC2, AC3, AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28437-parked-reason:
+      - label: AC4
+        criterion_hash: "sha256:afe5fe2aefa2ca5d2c67cea4c5a6dcb2a4ac1e4b4db2e304d48ef290643441ad"
+        proposed_by: lane=q-rsd-rereadcommit-0925
+        accepted_by: lane=q-fwread9187-1654b
+        accepted_at: "2026-12-26T23:49:32Z"
 requirements:
   - id: req-omn28437-reread
     statement: A held pull request is read again without a new event about it.
@@ -63,12 +71,6 @@ dod_evidence:
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC4]
-    ac_bindings:
-      - label: AC4
-        criterion_hash: "sha256:afe5fe2aefa2ca5d2c67cea4c5a6dcb2a4ac1e4b4db2e304d48ef290643441ad"
-        proposed_by: lane=q-rsd-rereadcommit-0925
-        accepted_by: lane=q-fwread9187-1654b
-        accepted_at: "2026-12-26T23:49:32Z"
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/chains/test_pr_landing_held_is_read_again.py -q --no-cov -n 0 -p no:randomly -k parked_names_its_reason
