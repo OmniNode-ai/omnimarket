@@ -30,6 +30,12 @@ runtime_dispatch:
   on_demand:
     command: uv run python -m omnimarket.nodes.node_linear_snapshot_effect
     owner: OmniNode Platform Team
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The linear-snapshot-systemd unit and the plans-today command run the node's own modules; it subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host"
+    host_classes: [lab]
 descriptor:
   node_archetype: effect
   purity: effectful
