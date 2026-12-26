@@ -252,25 +252,51 @@ def _judge(
     return None, {}
 
 
+_HELD_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def _open_chain(folder: Path) -> list[int]:
+    """A handle on every folder from the filesystem root down to ``folder``, none opened through a link (OSError)."""
+    held = [os.open(folder.anchor, _HELD_FLAGS)]
+    try:
+        for part in folder.parts[1:]:
+            held.append(os.open(part, _HELD_FLAGS, dir_fd=held[-1]))
+    except OSError:
+        for fd in held:
+            os.close(fd)
+        raise
+    return held
+
+
 @contextmanager
-def _pinned(folders: list[Path]) -> Iterator[dict[Path, Path]]:
-    """Open each folder, never through a link (OSError), and give a path to it that no later swap of its name can move."""
-    opened: dict[Path, int] = {}
+def _pinned(folders: list[Path]) -> Iterator[dict[Path, list[int]]]:
+    """Hold the whole path of each folder; a later swap of any name on it cannot move what the handles reach."""
+    chains: dict[Path, list[int]] = {}
     try:
         for folder in folders:
-            opened[folder] = os.open(
-                folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-            )
-        yield {folder: Path(f"/proc/self/fd/{fd}") for folder, fd in opened.items()}
+            chains[folder] = _open_chain(folder.absolute())
+        yield chains
     finally:
-        for fd in opened.values():
-            os.close(fd)
+        for chain in chains.values():
+            for fd in chain:
+                os.close(fd)
 
 
-def _is_same(folder: Path, pinned: Path) -> bool:
-    """Whether the name still leads, without a link, to the folder that was opened."""
-    now, held = folder.lstat(), pinned.stat()
-    return (now.st_dev, now.st_ino) == (held.st_dev, held.st_ino)
+def _held(chain: list[int]) -> Path:
+    """A path to the folder a chain ends at, through its handle and not through its name."""
+    return Path(f"/proc/self/fd/{chain[-1]}")
+
+
+def _still_named(folder: Path, chain: list[int]) -> bool:
+    """Whether every name on the path still leads, without a link, to the folder that was opened."""
+    try:
+        with _pinned([folder]) as again:
+            now = [os.fstat(fd) for fd in again[folder]]
+    except OSError:
+        return False
+    return [(i.st_dev, i.st_ino) for i in now] == [
+        (i.st_dev, i.st_ino) for i in (os.fstat(fd) for fd in chain)
+    ]
 
 
 def trim_runs(
@@ -362,40 +388,48 @@ def trim_runs(
             guard_copy=bool(emptied),
             git_seconds=git_seconds,
         )
-        if reason is None:
-            reason, record = judge()
         if reason is not None:
             out.keep(age.name, keep_path, reason)
             continue
-        read = {
-            folder: [size_of(path) for path in paths]
-            for folder, paths in ((copy, emptied), (context, dropped))
-            if paths
-        }
-        if any(size is None for found in read.values() for size in found):
-            out.keep(age.name, keep_path, "scan_budget")
-            out.errors.append(f"{keep_path}: size read did not finish; run kept")
-            continue
-        sizes = {
-            folder: sum(size or 0 for size in found) for folder, found in read.items()
-        }
-        items = [
-            ModelRetentionItem(
-                class_name=age.name,
-                path=str(folder),
-                bytes=size,
-                action="trim",
-                finished_by="marker",
-            )
-            for folder, size in sizes.items()
-        ]
-        if dry_run:
-            trimmed += 1
-            for item in items:
-                out.propose(item)
-            continue
         try:
+            # Held from before the first survey: a folder swapped later is told apart from the one surveyed.
             with _pinned([context, *([copy] if emptied else [])]) as pinned:
+                reason, record = judge()
+                if reason is not None:
+                    out.keep(age.name, keep_path, reason)
+                    continue
+                read = {
+                    folder: [
+                        size_of(_held(pinned[folder]) / path.name) for path in paths
+                    ]
+                    for folder, paths in ((copy, emptied), (context, dropped))
+                    if paths
+                }
+                if any(size is None for found in read.values() for size in found):
+                    out.keep(age.name, keep_path, "scan_budget")
+                    out.errors.append(
+                        f"{keep_path}: size read did not finish; run kept"
+                    )
+                    continue
+                sizes = {
+                    folder: sum(size or 0 for size in found)
+                    for folder, found in read.items()
+                }
+                items = [
+                    ModelRetentionItem(
+                        class_name=age.name,
+                        path=str(folder),
+                        bytes=size,
+                        action="trim",
+                        finished_by="marker",
+                    )
+                    for folder, size in sizes.items()
+                ]
+                if dry_run:
+                    trimmed += 1
+                    for item in items:
+                        out.propose(item)
+                    continue
                 # Judged again: the survey, git and the size read take long enough for the run to change.
                 seen = held_now()
                 if seen is None:
@@ -404,8 +438,7 @@ def trim_runs(
                     out.keep(age.name, keep_path, "held_by_process")
                     continue
                 if judge() != (None, record) or not all(
-                    _is_same(folder, held_folder)
-                    for folder, held_folder in pinned.items()
+                    _still_named(folder, chain) for folder, chain in pinned.items()
                 ):
                     out.keep(age.name, keep_path, "changed_under_pass")
                     continue
@@ -414,7 +447,7 @@ def trim_runs(
                     out.propose(item)
                 # The record is written first: it says what the copy was, even if the removal stops half way.
                 _write_record(
-                    pinned[context] / RECORD_NAME,
+                    _held(pinned[context]) / RECORD_NAME,
                     json.dumps(
                         {
                             "consent": trim.consent,
@@ -427,7 +460,7 @@ def trim_runs(
                     + "\n",
                 )
                 for path in (*emptied, *dropped):
-                    remove(pinned[path.parent] / path.name, uid)
+                    remove(_held(pinned[path.parent]) / path.name, uid)
         except OSError as exc:
             out.errors.append(f"{keep_path}: {describe_error(exc)}")
             continue

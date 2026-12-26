@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -633,3 +634,53 @@ def test_a_process_that_starts_after_the_survey_keeps_the_whole_run(
 
     assert reasons(result)[RUN] == "held_by_process"
     assert_whole(root, RUN)
+
+
+# The trim refuses a swapped parent: every folder on the way to a run, not the run's own name alone (AC17).
+# Only folders under tmp_path can be renamed here; the levels above it are opened by the same walk.
+NESTED = Path("outer") / "inner" / "runs"
+LEVELS = [
+    Path("outer"),
+    Path("outer") / "inner",
+    NESTED,
+    NESTED / RUN,
+    NESTED / f"{RUN}.ctx",
+]
+
+
+def swap_in_twin(tmp_path: Path, level: Path, made: list[str]) -> Callable[[], None]:
+    """Move the folder at ``level`` away and put a link to a twin holding the same names in its place."""
+
+    def swap() -> None:
+        shutil.copytree(tmp_path / level, tmp_path / "twin", symlinks=True)
+        made.extend(contents(tmp_path / "twin"))
+        (tmp_path / level).rename(tmp_path / "moved")
+        (tmp_path / level).symlink_to(tmp_path / "twin")
+
+    return swap
+
+
+@pytest.mark.parametrize("step", ["tree_bytes", "_remove"])
+@pytest.mark.parametrize("level", LEVELS, ids=str)
+def test_trim_refuses_a_swapped_parent(
+    tmp_path: Path,
+    clone: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    level: Path,
+    step: str,
+) -> None:
+    root = tmp_path / NESTED
+    root.parent.mkdir(parents=True)
+    lane_run(root, clone, RUN)
+    original = contents(tmp_path / level)
+    twin: list[str] = []
+    during(monkeypatch, step, swap_in_twin(tmp_path, level, twin))
+
+    result = pass_over(tmp_path, root)
+
+    assert twin
+    assert contents(tmp_path / "twin") == twin
+    # Swapped before any removal: the run that was moved away is left whole too.
+    if step == "tree_bytes":
+        assert contents(tmp_path / "moved") == original
+        assert result.items == ()
