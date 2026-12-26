@@ -18,7 +18,7 @@ description: >-
   comment naming what is missing, written again only when that changes. The rule lives
   once, in handler_sprint_closer_eligibility.decide_eligibility. A live run writes only for a ticket the stored approval
   names in full, read again before every write; without it the outcome says why and nothing is written. On Temporal the run is one workflow: one activity
-  lists the tickets, then one activity per ticket, read in batches within a run budget; a schedule starts it every 2 hours and a SEEN RUNNING mark starts
+  lists the tickets, then one activity per ticket, read in places that each take the next ticket when free, within a run budget; a schedule starts it every 2 hours and a SEEN RUNNING mark starts
   one run per change. At its end the run asks node_closer_run_verdict_compute whether it is completed, degraded or
   failed, carries the answer in its result, and ends the workflow as failed when the answer is failed.
 input_model:
@@ -109,6 +109,19 @@ sprint_closer:
   actor: "sprint-closer-workflow (no model)"
   activity_timeout_seconds: 1200
   activity_max_attempts: 3
+  # Time limits of a ticket read, held only in the settings store: this names the record, the keys, their types and
+  # units. A value that is not stored refuses the run and names the key.
+  stored_limits:
+    overlay_id: node_sprint_closer_effect
+    keys:
+      activity_heartbeat_timeout_seconds:
+        type: integer
+        unit: seconds
+        meaning: A ticket read silent this long is taken as cut by an ended worker and is started again.
+      activity_heartbeat_interval_seconds:
+        type: number
+        unit: seconds
+        meaning: How often a running ticket read sends its heartbeat; under the timeout.
   # Where the host keeps its copies of the settings store's records; the exclusion list is read from its copy there when
   # the process declares no store. How old a copy may be is its stale_after_s in the host's keep list record.
   store_snapshot_root: ~/.local/state/onex/overlay-store
@@ -133,7 +146,8 @@ env_dependencies:
       and no record or no answer is unread. The greatest age of a recorded run of a lab check (recorded_run_max_age_s,
       whole seconds) is the store's sprint_closer_recorded_run record; unread, every lab check is held. With none declared, the host's copy of the record under
       sprint_closer.store_snapshot_root is read; no copy, a damaged copy, a copy the host's keep list gives no bound, or
-      one last refreshed longer ago than that bound is unread. An unread list holds every Done.
+      one last refreshed longer ago than that bound is unread. An unread list holds every Done. The stored_limits
+      record is read the same way, and unread it refuses the run.
       The live write approval is the store's sprint_closer_live_approval record (approved_ticket_ids, a list of whole
       ticket ids, no unit). It is read anew before every write of a live run, strictly and never from a host's copy or a
       clone. A declared store is asked alone, and its failure never falls through. Only with none declared is the lane's
@@ -194,7 +208,7 @@ env_dependencies:
     required: false
     default: "4320"
     description: >-
-      Read by the worker. Seconds after which a run starts no new batch: two thirds of the 6480 s execution timeout of the 2-hour
+      Read by the worker. Seconds after which a run starts no new ticket: two thirds of the 6480 s execution timeout of the 2-hour
       schedule. The tickets not reached are named in the result and read in the next run, after any unread ticket.
 
 # The closer reads the requests and the receipts of the lab runs.

@@ -30,7 +30,10 @@ from omnimarket.handlers.overlay_store.customer_path_settings import (
     declared_store_from_inputs,
     load_store_setting,
 )
-from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    NodeOverlayError,
+    NodeOverlayNotFoundError,
+)
 from omnimarket.handlers.overlay_store.snapshot_document import (
     StoreSnapshotUnusableError,
     read_fresh_snapshot_overlay,
@@ -68,6 +71,7 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     ModelCloseoutRuling,
     ModelSprintCloserExclusions,
+    ModelSprintCloserLimits,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.contract_candidate_source import (
     GitCloneMergeReader,
@@ -81,6 +85,8 @@ if TYPE_CHECKING:
     from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 EXCLUSION_SETTING_ID = "sprint_closer_exclusions"
+LIMITS_SETTING_ID = "node_sprint_closer_effect"
+_LIMIT_KEYS = ", ".join(ModelSprintCloserLimits.model_fields)
 VERDICT_FILE = "closer-done-verdicts.json"
 _HELD = "closeout decision"
 
@@ -144,6 +150,43 @@ def read_exclusions(
     except (NodeOverlayError, StoreSnapshotUnusableError):
         return None
     return None if held is None else held.excluded_ticket_ids
+
+
+def read_ticket_read_limits(
+    store: ProtocolOverlayStore | None = None,
+    *,
+    now: datetime | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> ModelSprintCloserLimits:
+    """The stored time limits of a ticket read; a value that cannot be read refuses and names the keys.
+
+    Read the way the exclusion list is read. No file and no code holds a value.
+    """
+    needs = f"the run needs {_LIMIT_KEYS} of the {LIMITS_SETTING_ID} record"
+    try:
+        chosen = store
+        if chosen is None:
+            chosen = declared_store_from_inputs(LIMITS_SETTING_ID, environ)
+        if chosen is not None:
+            return load_store_setting(
+                LIMITS_SETTING_ID, ModelSprintCloserLimits, store=chosen
+            )
+        held = read_fresh_snapshot_overlay(
+            LIMITS_SETTING_ID,
+            ModelSprintCloserLimits,
+            _store_snapshot_root(),
+            now=datetime.now(UTC) if now is None else now,
+        )
+    except (NodeOverlayError, StoreSnapshotUnusableError) as exc:
+        raise NodeOverlayError(
+            f"{needs}: {exc}", overlay_id=LIMITS_SETTING_ID
+        ) from None
+    if held is None:
+        raise NodeOverlayNotFoundError(
+            f"{needs}: no store is declared and the host holds no copy of it",
+            overlay_id=LIMITS_SETTING_ID,
+        )
+    return held
 
 
 class DoneVerdictStore:

@@ -400,6 +400,7 @@ class HandlerAgentMessage:
                         detail=exc.detail,
                         sender=message.sender,
                         message_id=message.message_id,
+                        thread=message.thread,
                     )
                 )
                 continue

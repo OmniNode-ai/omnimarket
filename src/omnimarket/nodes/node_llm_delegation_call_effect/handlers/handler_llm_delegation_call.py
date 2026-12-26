@@ -131,6 +131,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     anthropic_messages,
     transport,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.claude_credit_guard import (
+    ClaudeCreditGuard,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.credential_failover import (
     run_across_credentials,
 )
@@ -682,6 +685,10 @@ class HandlerLlmDelegationCall:
     HTTP call and emits exactly one terminal event.
     """
 
+    def __init__(self, *, credit_guard: ClaudeCreditGuard | None = None) -> None:
+        # OMN-27099: every call on the operator's own Claude keys passes this guard.
+        self._credit_guard = credit_guard or ClaudeCreditGuard()
+
     def _observe_quota(
         self,
         request: ModelLlmDelegationCallRequest,
@@ -894,8 +901,11 @@ class HandlerLlmDelegationCall:
         """
         if request.credential_refs:
             # OMN-27099: ordered keys for one backend, tried inside this request.
+            ordered = self._credit_guard.on_declared_accounts(request)
+            if isinstance(ordered, ModelLlmDelegationCallResult):
+                return ordered
             return run_across_credentials(
-                request,
+                ordered,
                 lambda slot_request: self._execute_call_attempts(
                     slot_request, endpoint_url, event_publisher
                 ),
@@ -1126,6 +1136,18 @@ class HandlerLlmDelegationCall:
         )
 
     def _execute_call_once(
+        self,
+        request: ModelLlmDelegationCallRequest,
+        endpoint_url: str,
+        event_publisher: Any,
+    ) -> ModelLlmDelegationCallResult:
+        """One provider call, behind the spend limit of the operator's Claude keys (OMN-27099)."""
+        return self._credit_guard.run(
+            request,
+            lambda: self._send_call_once(request, endpoint_url, event_publisher),
+        )
+
+    def _send_call_once(
         self,
         request: ModelLlmDelegationCallRequest,
         endpoint_url: str,

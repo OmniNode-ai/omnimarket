@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-23381
 title: The served floor shows delegations per hour by route and the local share
 summary: node_floor_delegation_effect gains a routes stage that reads delegation_events per hour (local, GLM, other) from the lab database over ssh in a read only transaction, and the delegation tracker the floor serves carries a routes block with the per-hour rows, the last hour, the local share, the read time, the declared maximum age and a state of fresh, stale or unread. This contract binds the evidence for the routes reading (AC3).
+delivers:
+- AC5
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -11,10 +13,18 @@ requirements:
   acceptance:
   - id: AC3
     statement: 'AC3: the served floor shows, per hour, delegations by route (local, GLM, other) and the local share -- falsifier: the floor JSON has no such reading or it is older than its declared max age'
+- id: req-omn23381-row-names-who-answered
+  statement: A delegation terminal projects a row that names the model, backend, host and caller lane the terminal carries, or says that no model was reached.
+  acceptance:
+  - id: AC5
+    statement: 'AC5: a delegation terminal of every kind projects a row that names model, backend, host and caller lane, or says that no model was reached -- falsifier: uv run pytest tests/unit/nodes/node_projection_delegation/test_omn23381_row_names_who_answered.py -q fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The routes stage and routes block tests of node_floor_delegation_effect
   command: uv run --frozen pytest tests/nodes/node_floor_delegation_effect/test_delegation_routes.py -q --no-cov -p no:randomly
+- kind: tests
+  description: The row-names-who-answered tests of node_projection_delegation
+  command: uv run --frozen pytest tests/unit/nodes/node_projection_delegation/test_omn23381_row_names_who_answered.py -q --no-cov -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
@@ -39,4 +49,13 @@ dod_evidence:
     cwd: .
   - check_type: command
     check_value: 'sh -c ''curl -fsS "${ONEX_FLOOR_SIMPLE_URL%/*}/delegation-tracker.json" | python3 -c "import json,sys; r=json.load(sys.stdin)[\"routes\"]; assert r[\"state\"] in (\"fresh\",\"stale\",\"unread\") and r[\"max_age_min\"]==90, r; assert r[\"state\"]!=\"fresh\" or (r[\"hours\"] and r[\"last_hour\"] is not None), r; assert r[\"state\"]==\"fresh\" or r[\"local_share\"] is None, r"'''
+    cwd: .
+- id: dod-omn23381-row-names-who-answered
+  description: Projects one terminal of each kind and reads the row. A harness call refused before any model answered reads no model reached for its host, a canonical terminal keeps its caller lane, and a failure that may have reached a model claims nothing. The tests are absent at the merge base, so the command fails there.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_projection_delegation/test_omn23381_row_names_who_answered.py -q --no-cov -p no:randomly
     cwd: .
