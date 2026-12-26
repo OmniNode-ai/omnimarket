@@ -13,6 +13,7 @@ name: KB Doc Gate
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [dev]
 
 # OMN-19643: cancel only superseded pull request runs.
@@ -23,6 +24,7 @@ concurrency:
 
 jobs:
   kb-doc-gate:
+    if: ${{ !github.event.pull_request.draft }}
     # Pinned by immutable SHA, not @main: omniclaude main is release-synced and
     # carries neither this reusable workflow nor scripts/kb_doc_gate.py
     # (verified: `git cat-file -e origin/main:scripts/kb_doc_gate.py` fails).

@@ -7,7 +7,7 @@ summary: >-
   A new node, node_pr_landing_queue_plan_compute, plans the queue jump of a declared cause fix, the dequeue of the peers of a
   red base and the base's gate clock. The green requeue node moves into omnimarket as node_landing_green_requeue_compute. Both
   are steps of the landing workflow contract with their own command topics, and the act inventory reads their rows as ported.
-delivers: ["AC9"]
+delivers: ["AC10"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -26,6 +26,12 @@ requirements:
         statement: "AC8: the requeue decision does not re-admit a head the merge queue dropped when the first failed test of the dropping group also failed the group of another pull request of the same repository; it records one row naming the test and both pull requests -- falsifier: uv run pytest tests/unit/nodes/node_landing_green_requeue_compute/test_requeue_shared_failure.py -q --no-cov fails at the merge base and passes on the change"
       - id: "AC9"
         statement: "AC9: a dropped head whose group's first failed test was already failed by a pull request ahead of it in the same group is re-admitted; only the first pull request of the chain that fails the test is held -- falsifier: uv run pytest tests/unit/nodes/node_landing_green_requeue_compute -q -k follower fails at the merge base and passes on the change"
+      - id: "AC12"
+        statement: "AC12: a head the merge queue dropped twice on the same first failed test is not re-admitted; one row names the test and both removals, and the head goes to a fix worker -- falsifier: uv run pytest tests/unit/nodes/node_landing_green_requeue_compute -q --no-cov -k repeat_failure fails at the merge base and passes on the change"
+      - id: "AC10"
+        statement: "AC10: the landing controller's live read fills the first failed test of a dropped merge group and the pull requests ahead in that group, so the node's refusal acts on a real drop -- falsifier: a reader test built from a recorded dropped group fails at the merge base and passes on the change"
+      - id: "AC13"
+        statement: "AC13: the landing workflow in omnimarket reads a dropped merge group itself: node_landing_queue_drop_read_effect, the step ahead of green_requeue, fills queue_failed_test and queue_group_ahead of a dropped head in the shape the requeue node takes -- falsifier: uv run pytest tests/test_landing_queue_failed_test_omn27679.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -83,6 +89,29 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_landing_green_requeue_compute -q --no-cov -p no:randomly -k follower"
+        cwd: "."
+  - id: "dod-omn27679-repeat-failure"
+    description: >-
+      Runs the repeat failure cases built from four recorded drops of one head on one test: from the second drop the head
+      is not re-admitted, one row names the test and both removals, and the result lists it for a fix worker. A follower
+      that inherits the failure is still re-admitted. At the merge base the result has no fix_worker field and the cases
+      fail.
+    source: "manual"
+    binds_ac: ["AC12"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_landing_green_requeue_compute -q --no-cov -p no:randomly -k repeat_failure"
+        cwd: "."
+  - id: "dod-omn27679-queue-drop-read"
+    description: >-
+      Runs the reader over two recorded merge groups, one built on the other: it fills the first failed test and the pull
+      requests ahead, and the requeue node then refuses the first of the chain and re-admits the follower. A log with no
+      failed test line and an unreadable run list fill nothing. The reader does not exist at the merge base.
+    source: "manual"
+    binds_ac: ["AC10", "AC13"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_landing_queue_failed_test_omn27679.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn27679-integration-proof-lab"
     description: >-

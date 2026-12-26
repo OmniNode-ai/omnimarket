@@ -1,0 +1,7 @@
+{
+  "sanitization": "Authored, not recorded: the recorded call inputs are fingerprints, so a delegate call is one Bash tool_use whose command runs onex delegate, with its result, to append to the recorded claude events.",
+  "events": [
+    {"type": "assistant", "message": {"id": "msg_delegate_1", "content": [{"type": "tool_use", "id": "toolu_delegate_1", "name": "Bash", "input": {"command": "\"$OMNI_HOME/omnibase_infra/scripts/onex\" delegate \"Draft the test\" --task-type test --bus kafka --lane dev --json"}}]}},
+    {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_delegate_1", "is_error": false}]}}
+  ]
+}

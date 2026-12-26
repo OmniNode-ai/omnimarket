@@ -10,7 +10,7 @@ and the worktree cell guard (OMN-20148). Whether the row can be appended again i
 * every row the refusal lost is already in the ledger (replayed by hand with its own stamp), or the lane's CLAIM
   is already closed by a TERMINAL: the lost row is superseded, nothing is appended;
 * the cause has since been made good (the lane has a FRICTION row, the removed tree is gone, the cell names the
-  CLAIM's worktree): the refused rows are appended again, unchanged, as a new request;
+  CLAIM's worktree): the refused rows are appended again as a new request, carrying that request's own req= cell;
 * anything else needs a fact only the lane has (a cost, which of two worktrees was used): the case stays open
   with that fact named. Code never invents it.
 
@@ -33,12 +33,10 @@ from omnimarket.models.bus_binding.model_guard_refusal import (
     ModelGuardResolution,
 )
 from omnimarket.nodes.node_exception_queue_effect.container.container_exception_queue_effect import (
-    create_handler_exception_emit,
     create_handler_exception_queue,
     create_handler_exception_resolve,
 )
 from omnimarket.nodes.node_exception_queue_effect.models import (
-    ModelExceptionEmitRequest,
     ModelExceptionQueueRequest,
     ModelExceptionResolveRequest,
     ModelExceptionRow,
@@ -126,7 +124,7 @@ def _again(ports: GuardPorts, body: str, held: str) -> tuple[bool, str]:
     if ports.append(body):
         return (
             True,
-            f"{held}; appended the refused rows again, unchanged, as a new request",
+            f"{held}; appended the refused rows again as a new request",
         )
     return False, f"{held}, but the ledger refused the append again"
 
@@ -248,28 +246,26 @@ def settle_guard_case(
         return ModelGuardResolution(
             lane=refusal.lane, key=key, resolved=False, how=how, emitted=""
         )
-    emitted = create_handler_exception_emit().handle(
-        ModelExceptionEmitRequest(
-            state_dir=queue_dir,
-            row=ModelExceptionRow(
-                cls=recovery.REFUSED_CLASS,
-                key=key,
-                source=recovery.SOURCE,
-                evidence=str(row.get("evidence", "")),
-                tried=how,
-                proposed_fix=str(row.get("proposed_fix", ""))
-                or "correct the row and append it again; the refused request is final",
-                decision=False,
-            ),
-            now=_stamp(now),
-        )
+    emitted = recovery.emit_row(
+        state_dir,
+        ModelExceptionRow(
+            cls=recovery.REFUSED_CLASS,
+            key=key,
+            source=recovery.SOURCE,
+            evidence=str(row.get("evidence", "")),
+            tried=how,
+            proposed_fix=str(row.get("proposed_fix", ""))
+            or "correct the row and append it again; the refused request is final",
+            decision=False,
+        ),
+        now=_stamp(now),
     )
     return ModelGuardResolution(
         lane=refusal.lane,
         key=key,
         resolved=False,
         how=how,
-        emitted=f"{emitted.status}:{emitted.id}",
+        emitted=emitted,
     )
 
 

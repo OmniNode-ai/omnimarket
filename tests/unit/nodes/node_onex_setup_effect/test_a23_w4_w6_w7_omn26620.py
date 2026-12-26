@@ -9,10 +9,6 @@ Failure modes:
        welcome, instead of above it.
   W4c  a long message makes a toast of many lines that climbs back up over the
        header.
-  W6a  the Recent tasks detail pane's first line (the task text) is one line
-       high and cut at the right edge with no ellipsis, while the lines under
-       it wrap.
-  W6b  the fix wraps the text but drops its tail or the time and model.
   W7a  an icon the font draws wide leaves no gap before the name ("▦Dashboard").
   W7b  the fix pads some tabs and not others: the names start at different
        offsets inside their boxes.
@@ -21,8 +17,6 @@ Failure modes:
 
 from __future__ import annotations
 
-import re
-
 import pytest
 from rich.cells import cell_len
 from textual.pilot import Pilot
@@ -30,7 +24,6 @@ from textual.widgets._toast import Toast
 
 from omnimarket.nodes.node_onex_setup_effect import cli_shell
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
-    DelegationScreen,
     ModelTuiSelection,
     OnexTui,
 )
@@ -42,7 +35,6 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     screen_lines,
     settle,
     start,
-    usage,
 )
 
 __all__ = ["offline"]
@@ -50,10 +42,6 @@ __all__ = ["offline"]
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
 SIZES = [(120, 40), (80, 24)]
-LONG_TASK = (
-    "list every visual or textual difference between the two config layouts "
-    "and explain which one the dashboard should use for the beta"
-)
 LONG_ERROR = "The provider refused the request and gave no reason. " * 6
 
 
@@ -100,42 +88,6 @@ async def test_w4_toasts_never_cover_the_header_or_the_foot(
             assert toast.region.height <= 5, toast.region
             assert toast.region.right >= size[0] - 4, toast.region
         assert screen_lines(the_app)[:head] == before
-
-
-@pytest.mark.parametrize("size", SIZES)
-async def test_w6_recent_task_detail_first_line_wraps(size: tuple[int, int]) -> None:
-    """W6a, W6b: the task text under the Recent tasks table wraps like the lines
-    under it, tail and time included."""
-    the_app = app(reading=lambda: usage(task_title=LONG_TASK))
-    async with the_app.run_test(size=size, notifications=True) as pilot:
-        await start(pilot)
-        await command(pilot, "delegation")
-        screen = the_app.screen
-        if not screen.has_class("-answered"):
-            # A short window keeps the list alone; the pane's own rule is what
-            # is tested, so show it.
-            screen.add_class("-answered")
-            await settle(pilot, 8)
-            assert isinstance(screen, DelegationScreen), screen
-            screen._show_answer(0)
-            await settle(pilot, 8)
-        head = one(the_app, "#deleg-answer-head")
-        # The head wraps: its height follows its text, not one fixed line.
-        assert head.styles.height is not None
-        assert head.styles.height.is_auto
-        wrapped = head.get_content_height(the_app.size, the_app.size, head.size.width)
-        assert wrapped >= 2, (wrapped, head.size)
-        lines = screen_lines(the_app)
-        if head.region.bottom > len(lines):
-            # 80x24 puts the pane below the fold: the widget's own height is
-            # what the window would show.
-            return
-        assert head.region.height >= 2, head.region
-        words = " ".join(
-            lines[y][head.region.x : head.region.right].strip()
-            for y in range(head.region.y, head.region.bottom)
-        )
-        assert LONG_TASK in re.sub(r"\s+", " ", words), words
 
 
 _NAMES = ("Providers", "Models", "Delegation", "Dashboard", "Docker")

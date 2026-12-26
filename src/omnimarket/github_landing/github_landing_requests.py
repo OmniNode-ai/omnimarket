@@ -92,7 +92,7 @@ DISABLE_AUTO_MERGE_MUTATION = (
 LANDING_POLICY_QUERY = (
     "query($owner: String!, $name: String!, $number: Int!) {"
     " repository(owner: $owner, name: $name) { autoMergeAllowed"
-    " pullRequest(number: $number) { id number headRefOid baseRefName isDraft"
+    " pullRequest(number: $number) { id number headRefOid baseRefName baseRefOid isDraft"
     " title state merged isMergeQueueEnabled isInMergeQueue mergeStateStatus"
     " labels(first: 100) { nodes { name } } autoMergeRequest { mergeMethod } } } }"
 )

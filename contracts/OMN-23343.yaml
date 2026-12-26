@@ -6,7 +6,6 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 delivers:
-- AC1
 - AC2
 requirements:
 - id: req-omn23343-manifest-verifier

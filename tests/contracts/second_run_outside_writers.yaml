@@ -1,0 +1,119 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# OMN-28323. Effect nodes that read from the bus, say a second run is safe, and hold a secret or call a write function.
+# harmless: the line that makes a second run leave the outside service as the first left it. reads: the matched call
+# writes nothing outside. not_checked: nobody has judged the node; test_second_run_word.py freezes those names, and
+# the set only shrinks. A judged node that is not harmless is not listed: it says descriptor.idempotent: false.
+# file is under the node's folder; code is the text of the line in that file.
+
+entries:
+- node: node_alert_channel_liveness_effect
+  file: handlers/slack_channel_prober.py
+  line: 155
+  code: response = client.get(
+  verdict: reads
+  why: The only Slack calls are GET probes; the post method is named in text only.
+- node: node_antipattern_index_effect
+  file: handlers/handler_antipattern_index_effect.py
+  line: 376
+  code: response = await client.post(
+  verdict: reads
+  why: Asks the embedding endpoint for a vector; it writes to no outside service.
+- node: node_branch_protection_audit_effect
+  not_checked: true
+- node: node_capture_silence_watch_effect
+  not_checked: true
+- node: node_ci_red_decision_shadow_effect
+  file: handlers/handler_ci_red_decision_shadow.py
+  line: 155
+  code: response = client.post(overlay.endpoint_url, json=body)
+  verdict: reads
+  why: Asks a model endpoint for probabilities; it writes to no outside service.
+- node: node_deep_dive_report_effect
+  not_checked: true
+- node: node_dev_signed_in_read_effect
+  file: handlers/handler_dev_signed_in_read.py
+  line: 293
+  code: method="POST",
+  verdict: reads
+  why: Asks the identity server for a token to read with.
+- node: node_dod_criteria_check_effect
+  not_checked: true
+- node: node_e2e_bridge_effect
+  not_checked: true
+- node: node_floor_task_ticket_effect
+  file: handlers/handler_floor_task_ticket_mint.py
+  line: 107
+  code: self._store.search_by_floor_key,
+  verdict: harmless
+  why: Searches Linear for the Floor key line before creating and creates nothing when the search fails; the line
+    is in the description the ticket is created with.
+- node: node_github_diff_effect
+  not_checked: true
+- node: node_github_repo_gateway_effect
+  file: read_operations.py
+  line: 906
+  code: method="GET",
+  verdict: reads
+  why: Sends GET requests; the command the scan matched is named in a docstring only.
+- node: node_github_schedule_observer_effect
+  not_checked: true
+- node: node_handshake_policy_gate_effect
+  not_checked: true
+- node: node_job_log_filler_effect
+  not_checked: true
+- node: node_lab_receipt_check_effect
+  not_checked: true
+- node: node_lab_sli_alert_effect
+  not_checked: true
+- node: node_lane_gh_read_guard_effect
+  file: handlers/handler_lane_github_read_guard.py
+  line: 564
+  code: '"Writes (gh pr create|edit|comment|review|merge, workflow run, run rerun, api "'
+  verdict: reads
+  why: The match is the text of a refusal message; the node runs no command.
+- node: node_merge_override_alarm_effect
+  not_checked: true
+- node: node_merge_sweep_auto_merge_arm_effect
+  file: handlers/handler_auto_merge_arm.py
+  line: 178
+  code: enable_auto_merge_request(pr_node_id, "SQUASH", expected_head_sha=None)
+  verdict: harmless
+  why: Turns auto-merge on, a value that is already there on a second run; it adds no comment and makes no merge
+    call.
+- node: node_onex_setup_effect
+  file: handlers/handler_setup_dashboard.py
+  line: 293
+  code: answer = client.post(
+  verdict: reads
+  why: Asks the dashboard on the same machine for a one-time open code.
+- node: node_prod_promotion_grant_resolver_effect
+  not_checked: true
+- node: node_projection_freshness_alert_effect
+  not_checked: true
+- node: node_receipt_gate_pin_advance_effect
+  not_checked: true
+- node: node_superseded_run_cancel_effect
+  file: handlers/handler_superseded_run_cancel.py
+  line: 245
+  code: response = await transport.send(cancel_run_request(repo, run_id))
+  verdict: harmless
+  why: Cancels by run id out of a fresh list of live runs; a run already cancelled stays cancelled.
+- node: node_superseded_run_sweep_effect
+  not_checked: true
+- node: node_swarm_fleet_discovery_effect
+  file: handlers/handler_swarm_fleet_discovery.py
+  line: 95
+  code: resp = await client.get(url, headers=headers)
+  verdict: reads
+  why: Lists models with a GET; it writes to no outside service.
+- node: node_trajectory_evaluation_effect
+  not_checked: true
+- node: node_typed_decision_effect
+  file: handlers/handler_typed_decision.py
+  line: 268
+  code: response = client.post(
+  verdict: reads
+  why: Asks a model endpoint for a decision; it writes to no outside service.
+- node: node_work_progress_alert_effect
+  not_checked: true
