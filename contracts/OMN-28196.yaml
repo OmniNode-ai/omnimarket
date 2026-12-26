@@ -67,6 +67,18 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_open_change_delivers_corrected_omn28196.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn28196-state-from-ticket"
+    description: >-
+      Both doors take the state of every label from one read of the ticket, never from the job line's quote: a label the line
+      does not quote is kept, a stale quote neither adds a ticked label nor drops an open one, and an unread ticket keeps the
+      typed and head labels, holds back an appended one and says scope unresolved. The cases fail on the code at the merge base.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_proves_declare.py -q --no-cov -p no:randomly -k 'state_is_the_tickets or unread_ticket or reads_the_ticket_once'"
+        cwd: "."
   - id: "dod-omn28196-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the queue intake tests pass. It binds no acceptance criterion; AC3 is read on the placer's image

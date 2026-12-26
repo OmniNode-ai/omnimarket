@@ -731,8 +731,9 @@ def delivers_line(brief: str) -> str:
     return f"proves: {', '.join(wanted)}"
 
 
-#: The labels the pull request's head declares, written into a stored brief by the load and by nothing else: it keeps
-#: them out of the one-lane refusal when the plan step parses the line again (OMN-26961).
+#: A continued line's corrected list (the head's open labels and the author's), written into a stored brief by the
+#: two doors and by nothing else: it keeps them out of the one-lane refusal when the plan step parses the line again
+#: (OMN-26961, OMN-28196).
 _HEAD_DELIVERS_LINE = re.compile(r"(?m)^head-delivers:[ \t]*(.*)$")
 #: Any line a submitted brief writes under a key the doors write; each is dropped, so a line cannot exempt itself.
 _HEAD_DELIVERS_WRITTEN = re.compile(
@@ -1209,14 +1210,19 @@ def corrected_list(
 
 
 def _label_status(criteria: Collection[str]) -> dict[str, str]:
-    """Each labelled criterion of ``criteria`` as ``open`` or ``closed``.
+    """Each labelled criterion of ``criteria`` as ``open`` or ``closed``; a checkbox line outranks a bare label line.
 
     An open criterion stays on a continued job's list whether or not one lane can show it (OMN-28196 AC4).
     """
     out: dict[str, str] = {}
+    boxed: set[str] = set()
     for raw in criteria:
         text = _norm(raw)
         if match := _QUOTE_LABEL.match(text):
+            if _BOXED.match(text):
+                boxed.add(match[1])
+            elif match[1] in boxed:
+                continue
             out[match[1]] = "closed" if _TICKED.match(text) else "open"
     return out
 
@@ -1238,31 +1244,34 @@ def correct_delivers(
 ) -> ScopeCorrection:
     """The one rule of both doors for a continued line: correct its list from the head, never refuse a difference.
 
-    An ``appends-criterion:`` label joins only when ``read_criteria`` shows it on the ticket. An unread head keeps
-    the typed labels and says the scope is unresolved.
+    The state of every label comes from one ``read_criteria`` of the ticket, never from the line's quote. An
+    ``appends-criterion:`` label joins only when that read shows it. An unread head keeps the typed labels; an unread
+    ticket keeps the typed labels and the head's. Both say the scope is unresolved.
     """
     brief = without_head_delivers(brief)
-    status = _label_status(_quoted(ticket, brief))
-    unread = found.unread or (
-        "" if status else f"the line quotes no criteria of {ticket}"
-    )
     revision = [f"head-revision: {found.revision}"] if found.revision else []
-    if unread:
+    if found.unread:
         said = (
-            f"scope-unresolved: {unread}; read `delivers:` of the head again before any proof is claimed, "
+            f"scope-unresolved: {found.unread}; read `delivers:` of the head again before any proof is claimed, "
             "and never take the list from this job's own change"
         )
         return ScopeCorrection(
-            "\n".join([brief.rstrip("\n"), *revision, said]), unread=unread
+            "\n".join([brief.rstrip("\n"), *revision, said]), unread=found.unread
         )
-    appends = tuple(label.upper() for label in _APPENDS.findall(_own_lines(brief)))
-    if appends:
-        back = _label_status(read_criteria() or ())
-        for label in appends:
-            status.pop(label, None)
-            if label in back:
-                status[label] = back[label]
     typed = delivers_of(brief)
+    appends = tuple(label.upper() for label in _APPENDS.findall(_own_lines(brief)))
+    criteria = read_criteria()
+    status = _label_status(criteria or ())
+    unread = ""
+    if not status:
+        unread = (
+            f"the ticket {ticket} cannot be read"
+            if criteria is None
+            else f"the ticket {ticket} shows no labelled criteria"
+        )
+        status = {
+            label: "open" for label in (*typed, *found.labels) if label not in appends
+        }
     result = corrected_list(typed, found.labels, appends, status)
     cell = ", ".join(result.labels)
     parts: list[str] = []
@@ -1284,7 +1293,11 @@ def correct_delivers(
     lines += revision
     if note:
         lines.append(f"delivers-corrected: {note}")
-    return ScopeCorrection("\n".join(lines), note=note)
+    if unread:
+        lines.append(
+            f"scope-unresolved: {unread}; read the criteria of {ticket} again before any proof is claimed"
+        )
+    return ScopeCorrection("\n".join(lines), note=note, unread=unread)
 
 
 def row_verdict(
@@ -1478,6 +1491,7 @@ PARK_REASON_DELIVERS_NONE = "contract-delivers-none"
 SCOPE_UNDECLARED = "SCOPE-UNDECLARED"
 _CLOSED_STATES = frozenset({"done", "duplicate"})
 _TICKED = re.compile(r"^[-*][ \t]*\[[xX]\]")
+_BOXED = re.compile(r"^[-*][ \t]*\[.\]")
 
 
 class ProvesDecision(NamedTuple):

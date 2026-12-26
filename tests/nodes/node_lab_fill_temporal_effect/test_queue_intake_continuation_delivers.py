@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,20 @@ QUOTE = (
     "> - [ ] AC3: the overlay names it -- falsifier: pytest tests/a.py",
     "> - [ ] AC4: integrated: the lab shows it -- falsifier: read the receipt",
 )
+
+
+# Stands for ``onex ticket read``: it logs the ticket asked for and answers ``ticket.txt``, or nothing without it.
+_TICKET_COMMAND = """\
+import json, pathlib, sys
+here = pathlib.Path(__file__).parent
+with (here / "ticket-reads.log").open("a") as log:
+    log.write(sys.argv[1] + "\\n")
+body = here / "ticket.txt"
+if not body.exists():
+    sys.exit(1)
+result = {"ticket_status": "Backlog", "description_body": body.read_text()}
+print(json.dumps({"payload": {"result": result}}))
+"""
 
 
 def _git(clone: Path, *argv: str) -> str:
@@ -74,6 +89,20 @@ class _Door:
         _git(self.clone, "init", "-q")
         self._commit("README.md", "base\n")
         _git(self.clone, "update-ref", "refs/remotes/origin/dev", "HEAD")
+        (root / "ticket_read.py").write_text(_TICKET_COMMAND, encoding="utf-8")
+        self.ticket(*(line.removeprefix("> ") for line in QUOTE[1:]))
+
+    def ticket(self, *criteria: str) -> None:
+        """What the ticket reads as; with no line it cannot be read."""
+        body = self.root / "ticket.txt"
+        if criteria:
+            body.write_text("\n".join(criteria), encoding="utf-8")
+        else:
+            body.unlink(missing_ok=True)
+
+    def ticket_reads(self) -> list[str]:
+        log = self.root / "ticket-reads.log"
+        return log.read_text().split() if log.exists() else []
 
     def _commit(self, path: str, text: str) -> str:
         target = self.clone / path
@@ -102,7 +131,10 @@ class _Door:
         code = fill.run_verb(
             parser.parse_args(argv),
             store=self.store,
-            environ={"ONEX_PR_WATCHER_STATE": str(self.state)},
+            environ={
+                "ONEX_PR_WATCHER_STATE": str(self.state),
+                "ONEX_TICKET_READ_COMMAND": f"{sys.executable} {self.root / 'ticket_read.py'}",
+            },
         )
         out = self.capsys.readouterr().out
         return code, json.loads(out) if out else {}
@@ -142,7 +174,7 @@ def test_the_head_list_joins_the_line_s_proves(
 ) -> None:
     door.head("delivers: [AC3, AC4, AC9]\n")
     code, answer = door.load(_line(*said))
-    # AC4 is integrated: and open, so it joins; AC9 is in no quote, so it does not; neither refuses the line.
+    # AC4 is integrated: and open, so it joins; AC9 is not on the ticket, so it does not; neither refuses the line.
     assert code == 0, answer
     assert door.delivers() == ["AC2", "AC3", "AC4"]
     assert _proves(door.brief()) == ["AC2, AC3, AC4"]

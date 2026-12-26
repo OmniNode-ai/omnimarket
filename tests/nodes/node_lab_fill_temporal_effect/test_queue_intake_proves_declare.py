@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -15,6 +16,7 @@ import pytest
 from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import queue_intake
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines import (
     TicketFacts,
 )
@@ -469,6 +471,7 @@ def test_delivers_corrected_list_with_no_open_criterion_is_still_refused(
     door: _Door,
 ) -> None:
     door.head("delivers: [AC1]\n")
+    door.ticket("- [x] AC1: the door refuses -- falsifier: pytest tests/a.py")
     brief = _line(proves="AC1").replace("- [ ] AC2: the door", "- [x] AC1: the door")
     code, answer = door.load(brief)
     assert code == fill.EXIT_LINE_REFUSED, answer
@@ -508,3 +511,210 @@ def test_delivers_corrected_keeps_an_open_label_no_code_job_can_prove(
     )
     assert code == 0, answer
     assert door.delivers() == ["AC4"]
+
+
+# The state of a label is what the ticket says, never what the job line quotes (OMN-28196 AC4).
+_OPEN_1 = "- [ ] AC1: the wait polls -- falsifier: pytest tests/a.py"
+_TICKED_1 = "- [x] AC1: the wait polls -- falsifier: pytest tests/a.py"
+_OPEN_2 = "- [ ] AC2: the round runs once -- falsifier: pytest tests/a.py"
+_TICKED_2 = "- [x] AC2: the round runs once -- falsifier: pytest tests/a.py"
+
+
+@dataclass(frozen=True)
+class Stale:
+    ticket: tuple[str, ...]
+    quote: tuple[str, ...]
+    head: tuple[str, ...]
+    typed: str
+    want: list[str]
+
+
+STALE = {
+    "head-label-the-line-does-not-quote": Stale(
+        (_OPEN_1, _OPEN_2), (_OPEN_1,), ("AC1", "AC2"), "AC1", ["AC1", "AC2"]
+    ),
+    "typed-label-the-line-does-not-quote": Stale(
+        (_OPEN_1, _OPEN_2), (_OPEN_1,), ("AC1",), "AC1, AC2", ["AC1", "AC2"]
+    ),
+    "quote-shows-a-ticked-label-as-open": Stale(
+        (_TICKED_1, _OPEN_2), (_OPEN_1, _OPEN_2), ("AC1", "AC2"), "AC2", ["AC2"]
+    ),
+    "quote-shows-an-open-label-as-ticked": Stale(
+        (_OPEN_1, _OPEN_2), (_OPEN_1, _TICKED_2), ("AC1",), "AC1, AC2", ["AC1", "AC2"]
+    ),
+}
+
+
+def _load_stale(
+    case: Stale,
+    door: _Door,
+    monkeypatch: pytest.MonkeyPatch,
+    ticket: TicketFacts | None,
+    head: HeadDelivers,
+) -> tuple[dict[str, Any], list[str]]:
+    """``queue-load`` of one stale line; the answer and every ticket the load read."""
+    reads: list[str] = []
+
+    def read(name: str) -> TicketFacts | None:
+        reads.append(name)
+        return ticket
+
+    monkeypatch.setattr(fill, "_ticket_reader", lambda *_: functools.cache(read))
+    monkeypatch.setattr(fill, "head_delivers_reader", lambda *_: lambda *_: head)
+    brief = "\n".join(
+        [
+            "kind: code",
+            "Read at: 2026-12-14T19:00:00Z",
+            "ticket-criteria: OMN-1",
+            *(f"> {c}" for c in case.quote),
+            f"continues-pr={PR}",
+            f"proves: {case.typed}",
+        ]
+    ).replace("\n", "\\n")
+    code, answer = door.load(f"q-a\tOMN-1\tomnimarket\tlab\t{PR}\t{brief}\tsonnet\n")
+    assert code == 0, answer
+    return answer, reads
+
+
+@pytest.mark.parametrize("name", STALE)
+def test_delivers_corrected_state_is_the_tickets_not_the_quotes(
+    name: str, door: _Door, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = STALE[name]
+    _, reads = _load_stale(
+        case,
+        door,
+        monkeypatch,
+        TicketFacts("Backlog", "\n".join(case.ticket)),
+        HeadDelivers(case.head),
+    )
+    assert door.delivers() == case.want
+    assert _claim(door.brief()) == case.want
+    assert reads == ["OMN-1"]
+
+
+def test_delivers_corrected_an_evidence_line_does_not_reopen_a_ticked_label(
+    door: _Door,
+) -> None:
+    door.head("delivers: [AC1, AC2]\n")
+    door.ticket(_TICKED_1, _OPEN_2, "AC1: met, read on the lab")
+    code, answer = door.load(_line(proves="AC2"))
+    assert code == 0, answer
+    assert door.delivers() == ["AC2"]
+
+
+def test_delivers_corrected_reads_the_ticket_once_for_a_line(door: _Door) -> None:
+    """The head's, the typed and the appended labels share one run of the ticket read command."""
+    door.head("delivers: [AC2]\n")
+    said = (
+        "appends-criterion: AC3",
+        "first step: onex ticket append-criteria OMN-1 --label AC3",
+    )
+    code, answer = door.load(_line(*said))
+    assert code == 0, answer
+    assert door.delivers() == ["AC2", "AC3"]
+    assert door.ticket_reads() == ["OMN-1"]
+
+
+def test_delivers_corrected_unread_ticket_keeps_typed_and_head_labels_at_queue_load(
+    door: _Door,
+) -> None:
+    door.head("delivers: [AC3]\n")
+    door.ticket()
+    code, answer = door.load(_line(proves="AC2"))
+    assert code == 0, answer
+    assert door.delivers() == ["AC2", "AC3"]
+    assert _claim(door.brief()) == ["AC2", "AC3"]
+    assert "scope-unresolved: the ticket OMN-1 cannot be read" in door.brief()
+    assert "is not a criterion" not in door.brief()
+    assert answer["head_delivers_unread"] == [
+        {"lane": "q-a", "reason": "the ticket OMN-1 cannot be read"}
+    ]
+    assert answer["delivers_corrected"] == {"q-a": "AC2 -> AC2, AC3; added AC3"}
+
+
+def test_delivers_corrected_ticket_without_labelled_criteria_is_unresolved(
+    door: _Door,
+) -> None:
+    door.head("delivers: [AC3]\n")
+    door.ticket("no criteria are written here")
+    code, answer = door.load(_line(proves="AC2"))
+    assert code == 0, answer
+    assert door.delivers() == ["AC2", "AC3"]
+    assert "shows no labelled criteria" in door.brief()
+
+
+def test_delivers_corrected_unread_head_is_named_in_the_queue_load_answer(
+    door: _Door,
+) -> None:
+    door.watch("0" * 40)
+    code, answer = door.load(_line(proves="AC2"))
+    assert code == 0, answer
+    assert door.delivers() == ["AC2"]
+    (unread,) = answer["head_delivers_unread"]
+    assert unread["lane"] == "q-a"
+    assert "cannot be read" in unread["reason"]
+
+
+def test_delivers_corrected_unread_head_is_printed_at_the_producer(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _producer(CASES["unread-contract"])
+    said = capsys.readouterr().err
+    assert (
+        "lane-queue DELIVERS pkg#7 on OMN-1: head abc of pkg#7 cannot be read" in said
+    )
+
+
+def test_delivers_corrected_unread_ticket_at_the_producer_door(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The producer is handed the criteria it read; with no labelled one it keeps typed and head labels."""
+    scope = queue_intake.correct_delivers(
+        TICKET,
+        "kind: code\nproves: AC2",
+        HeadDelivers(("AC3",)),
+        lambda: None,
+    )
+    assert _claim(scope.brief) == ["AC2", "AC3"]
+    assert scope.unread == "the ticket OMN-1 cannot be read"
+
+
+def test_delivers_corrected_producer_takes_state_from_the_criteria_it_read() -> None:
+    """A quote in the job text behind the producer's own cannot change a label's state."""
+    stale = "\n".join(["ticket-criteria: OMN-1", f"> {_OPEN_1}", f"> {_TICKED_2}"])
+    row = build_producer_row(
+        TICKET,
+        "pkg",
+        PR,
+        f"kind: code\n{stale}\ncontinues-pr={PR}\nproves: AC2",
+        ticket_title="Ticket title",
+        ticket_text="src/pkg/app.py",
+        ticket_state="Backlog",
+        live_criteria=[_TICKED_1, _OPEN_2],
+        pr_files=["src/pkg/app.py"],
+        pr_title="AC2: change the thing",
+        contract=None,
+        tree_for=_tree,
+        public_repos=frozenset(),
+        parked={},
+        now=NOW,
+        head_delivers=lambda *_: HeadDelivers(("AC1", "AC2")),
+    )
+    assert row.status == "write", row.refusals
+    assert _claim(row.brief) == ["AC2"]
+
+
+def test_delivers_corrected_unread_ticket_holds_back_an_appended_label(
+    door: _Door,
+) -> None:
+    door.head("delivers: [AC3]\n")
+    door.ticket()
+    said = (
+        "appends-criterion: AC5",
+        "first step: onex ticket append-criteria OMN-1 --label AC5",
+    )
+    code, answer = door.load(_line(*said, proves="AC2, AC5"))
+    assert code == 0, answer
+    assert door.delivers() == ["AC2", "AC3"]
+    assert "missing AC5 (not read back from OMN-1)" in door.brief()
