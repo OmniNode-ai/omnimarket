@@ -1587,7 +1587,7 @@ jobs:
       # It is not the integration-guard job: that job already runs 313-509 s and
       # would become the slowest job of the run once the shards drop below it.
       - name: Collect the whole tree once (OMN-19684)
-        run: uv run pytest tests/ --collect-only -q -m "not kafka and not release_proof and not tui_pilot" -p no:cacheprovider > collected.txt
+        run: uv run pytest src/omnimarket/nodes/*/tests/ tests/ --collect-only -q -m "not kafka and not release_proof and not tui_pilot" -p no:cacheprovider > collected.txt || { tail -n 40 collected.txt; exit 1; }
       - name: Prove the shard plans partition the collected files (OMN-19684)
         run: python3 scripts/ci/merge_test_durations.py verify --splits 12 --collected collected.txt
 
