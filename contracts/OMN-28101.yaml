@@ -1,7 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-28101
 title: The landing snapshot cutover waits out an open controller tick for a declared bound
-summary: The cutover pass ended controller_tick_open whenever it read between the old controller's facts write and its tick-log row. It now reads again every poll interval up to a bound the overlay declares, and ends controller_tick_open only when the bound is spent or a newer tick has started.
+summary: The cutover pass ended controller_tick_open whenever it read between the old controller's facts write and its tick-log row. It now reads again every poll interval up to a bound the overlay declares, and ends controller_tick_open only when the bound is spent or a newer tick has started. Measured later, the open window is longer than the lab Job's limit, so an overlay may instead name a finished-tick copy the controller publishes, which the pass reads without waiting.
 delivers:
 - AC1
 - AC2
@@ -47,6 +47,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_pr_landing_snapshot_effect -q --no-cov -p no:randomly -k tick_open
+    cwd: .
+- id: dod-omn28101-finished-copy
+  description: With a finished-tick copy named, an open tick does not hold the pass; without one, a tick still open at the bound ends controller_tick_open as before. This item does not show that the wait default follows the measured open window.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_pr_landing_snapshot_effect -q --no-cov -p no:randomly -k 'tick_open or finished_copy'
     cwd: .
 - id: dod-omn28101-integration-proof
   description: The pushed head, run on a lab host, passes the carry tests. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.

@@ -37,8 +37,9 @@ external_gate_hours: 1.0
 # of megabytes, a pass needs the newest tick and that tick's decisions
 controller_tail_bytes: 4194304
 controller_max_age_seconds: 900
-# OMN-28101: the controller writes its facts file when a tick starts and its tick-log row when the tick finishes; a pass that lands
-# between the two reads again every poll interval, up to the wait bound, before it ends controller_tick_open. Measured: the facts
-# file preceded the row by 33 s and by 53 s; 75 s keeps the pass inside the lab Job's 110 s limit.
+# OMN-28101: the controller writes its facts file during a tick and its tick-log row when the tick finishes. Measured over 146 ticks on
+# 2026-12-26 that window was 111 s at the median and 302 s at the 90th percentile, longer than any wait this pass can have, so the
+# wait below only catches short windows. Once the controller publishes a finished-tick copy of its facts, name it here as
+# controller_finished_facts_path; the pass then reads the copy and never waits.
 controller_tick_open_wait_seconds: 75
 controller_tick_open_poll_seconds: 5
