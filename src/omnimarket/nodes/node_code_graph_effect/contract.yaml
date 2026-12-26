@@ -34,6 +34,8 @@ description: >
   compare_selection operation (OMN-26273) asks REACH of the graph for a merged pull request's changed files and
   compares its test files with the parse selection, in a worker terminated at the overlay's lookup deadline, with
   a separate fallback deadline for the file store; selection_verdict writes the two-part verdict over the rows.
+  The contract_list operation (OMN-28527) lists every node contract of one declared repository at one named
+  commit from the commit's tree and objects, and says partial or unread when it could not read all of them.
   Its handlers
   question answers one row per operation of each contract's handler_routing: the handler class and module, the
   input and output model, the topics, the declared failure causes and examples, read through the contract graph
@@ -58,6 +60,12 @@ handler_routing:
         module: omnimarket.nodes.node_code_graph_effect.handlers.handler_code_graph_requested
       input_model: omnimarket.models.model_code_graph.ModelCodeGraphCommand
       output_model: omnimarket.models.model_code_graph.ModelCodeGraphResult
+    - operation: contract_list
+      handler:
+        name: HandlerContractList
+        module: omnimarket.nodes.node_code_graph_effect.handlers.code_graph_contract_list
+      input_model: omnimarket.models.model_contract_list.ModelContractListRequest
+      output_model: omnimarket.models.model_contract_list.ModelContractList
     - operation: code_graph_shadow
       handler:
         name: HandlerCodeGraphShadowRequested

@@ -31,6 +31,9 @@ from omnimarket.models.function_generation.model_contract import (
     ModelDoneCheck,
     ModelGenerationContract,
 )
+from omnimarket.models.function_generation.model_look_first import (
+    ModelSearchReceipt,
+)
 from omnimarket.models.overlay_documents.model_function_generation_overlay import (
     ModelFunctionGenerationOverlay,
 )
@@ -79,6 +82,10 @@ class ModelGenerationRunRequest(BaseModel):
     correlation_id: UUID
     emitted_at: datetime
     contract: ModelGenerationContract
+    searches: tuple[ModelSearchReceipt, ...] = Field(
+        default=(),
+        description="The stored output of each part's search; the contract's receipt must equal it.",
+    )
 
 
 class ModelCheckResult(BaseModel):

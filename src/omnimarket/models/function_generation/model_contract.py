@@ -275,6 +275,34 @@ class ModelFunctionSpec(ModelLevelSpec):
         return "\n".join(lines)
 
 
+def part_request_digest(part: ModelPartSpec) -> str:
+    document = {
+        "part": part.name,
+        "requirements": [
+            [r.number, r.text]
+            for r in sorted(part.level.requirements, key=lambda r: r.number)
+        ],
+        "functions": [
+            {
+                "name": f.name,
+                "parameters": [[p.name, p.type] for p in f.parameters],
+                "result": f.result,
+                "errors": list(f.errors),
+                "requirements": [
+                    [r.number, r.text]
+                    for r in sorted(f.requirements, key=lambda r: r.number)
+                ],
+            }
+            for f in sorted(part.functions, key=lambda f: f.name)
+        ],
+    }
+    return hashlib.sha256(
+        json.dumps(
+            document, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
+    ).hexdigest()
+
+
 class ModelPartSpec(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -285,6 +313,10 @@ class ModelPartSpec(BaseModel):
         default=None,
         description="Reuse, compose, extend or new; a run without one is refused.",
     )
+
+    def request_digest(self) -> str:
+        """The digest of what was asked for: name, numbered requirements, interface and declared errors."""
+        return part_request_digest(self)
 
 
 class ModelGenerationContract(BaseModel):

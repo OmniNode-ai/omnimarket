@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import copy
 import sys
 from datetime import UTC, datetime
 from enum import Enum
@@ -22,6 +23,11 @@ from omnimarket.models.function_generation import (
     ModelGenerationRunRequest,
     ModelTestRunCompleted,
     ModelTestRunRequest,
+)
+from omnimarket.models.function_generation.model_look_first import (
+    EnumSearchState,
+    ModelSearchCandidate,
+    ModelSearchReceipt,
 )
 
 RUN_ID = UUID("00000000-0000-4000-8000-000000028423")
@@ -111,6 +117,49 @@ def _function(
         "done": done,
         "wrong_body": wrong,
     }
+
+
+def searched(
+    data: dict[str, object],
+) -> tuple[ModelGenerationContract, tuple[ModelSearchReceipt, ...]]:
+    """The contract with a receipt for each decided part, and the stored outputs.
+
+    A part states the nodes its search showed under ``found``; the receipt is built from them.
+    A part without ``found`` keeps the receipt it already has, and gives no stored output.
+    """
+    data = copy.deepcopy(data)
+    looks = [
+        (part, part["look_first"])
+        for part in data["parts"]
+        if "found" in (part.get("look_first") or {})
+    ]
+    founds = [look.pop("found", []) for _, look in looks]
+    plain = ModelGenerationContract.model_validate(data)
+    specs = {part.name: part for part in plain.parts}
+    receipts = []
+    for (part, look), found in zip(looks, founds, strict=True):
+        receipt = ModelSearchReceipt(
+            part=part["name"],
+            part_digest=specs[part["name"]].request_digest(),
+            repository="omnimarket",
+            commit="a" * 40,
+            list_digest="c" * 64,
+            scope="src/*/nodes/*/contract.yaml",
+            policy_version="word-overlap-1",
+            k=5,
+            state=EnumSearchState.COMPLETE if found else EnumSearchState.COMPLETE_ZERO,
+            candidates=tuple(
+                ModelSearchCandidate(
+                    node=node,
+                    rank=i + 1,
+                    source=f"src/omnimarket/nodes/{node}/contract.yaml",
+                )
+                for i, node in enumerate(found)
+            ),
+        )
+        receipts.append(receipt)
+        look["receipt"] = receipt.model_dump(mode="json")
+    return ModelGenerationContract.model_validate(data), tuple(receipts)
 
 
 def contract_data() -> dict[str, object]:
@@ -242,13 +291,21 @@ def contract_data() -> dict[str, object]:
         "parts": [
             {
                 "name": "pricing",
-                "look_first": {"decision": "new", "found": []},
+                "look_first": {
+                    "decision": "new",
+                    "found": [],
+                    "zero_reason": "The shop rules are new.",
+                },
                 "functions": [line_total, discounted, cart_total],
                 "level": part_level,
             },
             {
                 "name": "printing",
-                "look_first": {"decision": "new", "found": []},
+                "look_first": {
+                    "decision": "new",
+                    "found": [],
+                    "zero_reason": "The shop rules are new.",
+                },
                 "functions": [receipt],
                 "level": {
                     "requirements": [
@@ -296,12 +353,15 @@ def contract_data() -> dict[str, object]:
 
 
 def contract() -> ModelGenerationContract:
-    return ModelGenerationContract.model_validate(contract_data())
+    return searched(contract_data())[0]
 
 
 def run_request() -> ModelGenerationRunRequest:
     return ModelGenerationRunRequest(
-        correlation_id=RUN_ID, emitted_at=AT, contract=contract()
+        correlation_id=RUN_ID,
+        emitted_at=AT,
+        contract=contract(),
+        searches=searched(contract_data())[1],
     )
 
 

@@ -19,7 +19,6 @@ from omnimarket.models.delegation.wire.model_delegation_request import (
 from omnimarket.models.function_generation import (
     EnumGenerationLevel,
     EnumRunOutcome,
-    ModelGenerationContract,
     ModelGenerationEnded,
     ModelGenerationReduceInput,
     ModelGenerationReduceOutput,
@@ -42,6 +41,7 @@ from tests.nodes.node_function_generation_reducer.generation_fixtures import (
     contract_data,
     run_request,
     run_tests,
+    searched,
     verdict,
 )
 
@@ -251,7 +251,7 @@ def test_contract_without_done_is_refused_so_no_level_is_skipped(fault: str) -> 
     else:
         line["done"][0]["expected"] = {"type": "int", "value": {"a": 1}}
     with pytest.raises(ValidationError):
-        ModelGenerationContract.model_validate(data)
+        searched(data)[0]
 
 
 def test_stuck_is_named_after_the_stored_limit_of_tries_without_progress() -> None:
@@ -353,8 +353,9 @@ def _limits_for_run() -> ModelFunctionGenerationOverlay:
 
 
 def _start(data: dict[str, Any]) -> ModelGenerationReduceOutput:
+    contract, searches = searched(data)
     request = run_request().model_copy(
-        update={"contract": ModelGenerationContract.model_validate(data)}
+        update={"contract": contract, "searches": searches}
     )
     return HandlerFunctionGenerationReducer().handle(
         ModelGenerationReduceInput(
@@ -403,7 +404,7 @@ def test_import_lines_that_import_are_written_into_every_module() -> None:
 )
 def test_a_line_that_is_not_one_import_is_refused(line: str) -> None:
     with pytest.raises(ValidationError):
-        ModelGenerationContract.model_validate({**contract_data(), "imports": [line]})
+        searched({**contract_data(), "imports": [line]})[0]
 
 
 def _tick(seconds: int) -> ModelRuntimeTick:
@@ -518,7 +519,7 @@ def test_stated_calls_must_be_written_and_match_the_signature(fault: str) -> Non
     else:
         check["calls"][0]["arguments"][0]["name"] = "cost"
     with pytest.raises(ValidationError):
-        ModelGenerationContract.model_validate(data)
+        searched(data)[0]
 
 
 _RECORDS = (
@@ -556,7 +557,11 @@ def _record_data(
         "parts": [
             {
                 "name": "one",
-                "look_first": {"decision": "new", "found": []},
+                "look_first": {
+                    "decision": "new",
+                    "found": [],
+                    "zero_reason": "No node prices an item.",
+                },
                 "functions": [
                     {
                         "name": "priced",
@@ -647,21 +652,21 @@ def test_record_types_a_type_no_import_brings_in_is_refused(name: str) -> None:
     data = _record_data()
     data["parts"][0]["functions"][0]["parameters"][0]["type"] = name
     with pytest.raises(ValidationError):
-        ModelGenerationContract.model_validate(data)
+        searched(data)[0]
 
 
 def test_record_types_a_result_type_left_out_of_the_imports_is_refused() -> None:
     data = _record_data()
     data["imports"] = [f"{_RECORDS} Item, Kind"]
     with pytest.raises(ValidationError, match="no import line brings in"):
-        ModelGenerationContract.model_validate(data)
+        searched(data)[0]
 
 
 def test_record_types_an_expected_value_of_another_type_is_refused() -> None:
     data = _record_data()
     data["parts"][0]["functions"][0]["result"] = "int"
     with pytest.raises(ValidationError):
-        ModelGenerationContract.model_validate(data)
+        searched(data)[0]
 
 
 @pytest.mark.parametrize("kept", [0, 1], ids=["empty", "partial"])

@@ -145,6 +145,16 @@ class GitRepoSource:
             .strip()
         )
 
+    def blob_paths(self, repo: str, commit: str) -> frozenset[str]:
+        """Every file path of the commit's tree, whatever its size; no clone or commit raises."""
+        clone = self._root / repo
+        if not (clone / ".git").exists():
+            raise RepoNotClonedError(f"no-clone:{repo}")
+        listing = self._git(clone, "ls-tree", "-r", "-z", "--name-only", commit)
+        return frozenset(
+            name.decode("utf-8", "replace") for name in listing.split(b"\0") if name
+        )
+
     def changed_paths(self, repo: str, base_ref: str, head_ref: str) -> frozenset[str]:
         """The paths the head changes since its merge base with ``base_ref``."""
         clone = self._root / repo

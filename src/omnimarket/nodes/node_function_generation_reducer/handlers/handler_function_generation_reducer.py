@@ -800,7 +800,7 @@ class HandlerFunctionGenerationReducer:
                 limits=limits,
             )
         )
-        if refusal := look_first_refusal(message.contract):
+        if refusal := look_first_refusal(message.contract, message.searches):
             run.close(
                 EnumRunOutcome.REFUSED,
                 level=EnumGenerationLevel.PART,
