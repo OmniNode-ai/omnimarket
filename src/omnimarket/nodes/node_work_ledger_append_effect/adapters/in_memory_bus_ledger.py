@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from uuid import UUID
 
@@ -71,6 +71,15 @@ class InMemoryBusLedgerStore:
             if landed_seq == seq:
                 return hashlib.sha256(line.strip().encode("utf-8")).hexdigest()
         return None
+
+    def lane_rows(self, lanes: Sequence[str]) -> str:
+        cells = tuple(f" | lane={lane} | " for lane in lanes)
+        return "".join(
+            f"{line}\n"
+            for line in self.text().splitlines()
+            if " | CLAIM | " in line or " | TERMINAL | " in line
+            if any(cell in f"{line} | " for cell in cells)
+        )
 
     def holds_cell(self, cell: str) -> bool:
         return any(f" | {cell} | " in f"{line} | " for line in self.text().splitlines())
