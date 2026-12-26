@@ -43,6 +43,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_shell import (
     HintLine,
     PageHead,
     TabBar,
+    set_button_words,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import style as _style
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
@@ -1440,8 +1441,9 @@ class KeyScreen(ModalScreen[str | None]):
                 colour = "success" if word in ("key_valid", "url_valid") else "warning"
                 mark.update(Text(_say(word), style=_style(colour)))
             if not self._change:
-                self.query_one("#ks-save", Button).label = _say(
-                    "add_choose_models" if self._passed else "add_test_button"
+                set_button_words(
+                    self.query_one("#ks-save", Button),
+                    _say("add_choose_models" if self._passed else "add_test_button"),
                 )
             problem = word in ("add_refused", "add_not_tested")
             for examples in self.query("#ks-examples"):

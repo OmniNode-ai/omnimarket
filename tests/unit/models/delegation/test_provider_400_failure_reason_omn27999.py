@@ -65,6 +65,16 @@ def test_provider_400_terminal_reason_has_secrets_removed() -> None:
 
 
 @pytest.mark.unit
-def test_attempt_without_provider_body_keeps_the_bare_reason() -> None:
+def test_attempt_without_provider_body_names_the_attempts_own_words() -> None:
     terminal = delegate_skill_terminal_from_response(_failed("endpoint down"))
-    assert terminal.error_message == ""
+    assert terminal.error_message == (
+        "delegation ended as provider_error; its last attempt reported: endpoint down"
+    )
+
+
+@pytest.mark.unit
+def test_an_attempts_own_words_have_secrets_removed() -> None:
+    key = "sk-" + "ant-api03-" + "A" * 24
+    terminal = delegate_skill_terminal_from_response(_failed(f"refused key {key}"))
+    assert "refused key" in terminal.error_message
+    assert key not in terminal.error_message

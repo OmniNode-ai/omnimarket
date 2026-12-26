@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from omnimarket.handlers import delegation_caller_bound_reader
 from omnimarket.handlers.delegation_caller_bound_reader import (
     read_caller_runs_in_flight,
+    read_caller_wait_seconds,
 )
 from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.handlers.overlay_store.overlay_errors import (
@@ -91,10 +92,12 @@ def test_model_refuses(document: dict[str, object]) -> None:
         ModelDelegateCallerBoundOverlay.model_validate(document)
 
 
-def test_model_has_one_required_field() -> None:
+def test_only_the_number_of_runs_is_required() -> None:
     fields = ModelDelegateCallerBoundOverlay.model_fields
-    assert list(fields) == ["runs_in_flight"]
-    assert fields["runs_in_flight"].is_required()
+    assert {name: field.is_required() for name, field in fields.items()} == {
+        "runs_in_flight": True,
+        "wait_seconds": False,
+    }
 
 
 async def test_the_store_accepts_the_number_on_an_empty_store() -> None:
@@ -170,6 +173,16 @@ def test_a_host_that_declares_no_store_kind_reads_what_settings_get_reads(
     assert read_caller_runs_in_flight(environ) == 2
     assert store.asked == [OVERLAY]
     assert _warnings(caplog) == []
+
+
+def test_a_host_that_declares_no_store_kind_reads_the_stored_waiting_time(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    store = _Store({"document": {"runs_in_flight": 2, "wait_seconds": 40}})
+    environ = _lane_host(monkeypatch, tmp_path, store)
+    assert read_caller_wait_seconds(environ) == 40
+    assert store.asked == [OVERLAY]
 
 
 def test_a_lane_host_whose_store_does_not_answer_says_so_and_bounds_to_one(

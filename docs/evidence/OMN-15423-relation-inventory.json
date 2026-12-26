@@ -49,6 +49,20 @@
       "authoritative_sources": [],
       "current_database": "omnidash_analytics",
       "kind": "table",
+      "name": "function_generation_workflow_state",
+      "reason": "no authoritative CREATE TABLE migration found"
+    },
+    {
+      "authoritative_sources": [],
+      "current_database": "omnidash_analytics",
+      "kind": "table",
+      "name": "lab_fill_workflow_state",
+      "reason": "no authoritative CREATE TABLE migration found"
+    },
+    {
+      "authoritative_sources": [],
+      "current_database": "omnidash_analytics",
+      "kind": "table",
       "name": "nightly_loop_configs",
       "reason": "no authoritative CREATE TABLE migration found"
     },
@@ -139,7 +153,7 @@
     "extension": 1,
     "function": 16,
     "sequence": 45,
-    "table": 170,
+    "table": 172,
     "view": 13
   },
   "relations": [
@@ -3099,6 +3113,7 @@
       "producer": "node_projection_agent_message",
       "readers": [
         "node_concord_bridge_effect",
+        "node_concord_row_publish_effect",
         "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
@@ -6852,6 +6867,49 @@
     },
     {
       "accessor_nodes": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "authoritative_sources": [],
+      "blocked_reasons": [
+        "no authoritative CREATE TABLE migration found"
+      ],
+      "classification_evidence": "contract.yaml -> db_io.db_tables schema",
+      "classification_status": "blocked",
+      "constraints": [],
+      "contract_sources": [
+        "scripts/application-relation-ownership.yaml"
+      ],
+      "current_schema": [
+        "public"
+      ],
+      "dependencies": [],
+      "dependent_objects": [],
+      "domain": "TENANT",
+      "dsn_consumers": [
+        "OMNIDASH_ANALYTICS_DB_URL"
+      ],
+      "foreign_keys": [],
+      "grants": [],
+      "indexes": [],
+      "internal_tenant_column_transform": null,
+      "keys": [],
+      "kind": "table",
+      "migration_root": "src/omnimarket/nodes",
+      "migration_stream": null,
+      "name": "function_generation_workflow_state",
+      "owner_declaration": null,
+      "partitioning": [],
+      "producer": null,
+      "readers": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "target_schema": "public",
+      "writers": [
+        "service:omnimarket_projection_migration_runner"
+      ]
+    },
+    {
+      "accessor_nodes": [
         "node_omnigate_projection",
         "service:omnimarket_projection_migration_runner"
       ],
@@ -7734,6 +7792,49 @@
       "target_schema": "omninode_internal",
       "writers": [
         "node_projection_lab_container_memory",
+        "service:omnimarket_projection_migration_runner"
+      ]
+    },
+    {
+      "accessor_nodes": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "authoritative_sources": [],
+      "blocked_reasons": [
+        "no authoritative CREATE TABLE migration found"
+      ],
+      "classification_evidence": "contract.yaml -> db_io.db_tables schema",
+      "classification_status": "blocked",
+      "constraints": [],
+      "contract_sources": [
+        "scripts/application-relation-ownership.yaml"
+      ],
+      "current_schema": [
+        "public"
+      ],
+      "dependencies": [],
+      "dependent_objects": [],
+      "domain": "TENANT",
+      "dsn_consumers": [
+        "OMNIDASH_ANALYTICS_DB_URL"
+      ],
+      "foreign_keys": [],
+      "grants": [],
+      "indexes": [],
+      "internal_tenant_column_transform": null,
+      "keys": [],
+      "kind": "table",
+      "migration_root": "src/omnimarket/nodes",
+      "migration_stream": null,
+      "name": "lab_fill_workflow_state",
+      "owner_declaration": null,
+      "partitioning": [],
+      "producer": null,
+      "readers": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "target_schema": "public",
+      "writers": [
         "service:omnimarket_projection_migration_runner"
       ]
     },
@@ -9492,6 +9593,7 @@
         "node_code_finding_round_effect",
         "node_commitment_check_scheduled_effect",
         "node_concord_bridge_effect",
+        "node_concord_row_publish_effect",
         "node_convergence_orchestrator",
         "node_daily_line_scheduled_effect",
         "node_delegate_skill_orchestrator",
@@ -9547,6 +9649,7 @@
         "node_lab_state_alarm_scheduled_effect",
         "node_lab_test_harness_schedule_compute",
         "node_landing_canary_scheduled_effect",
+        "node_landing_ready_limit_effect",
         "node_landing_temporal_workflow",
         "node_lane_fill_tick_effect",
         "node_lane_result_sweep_scheduled_effect",
@@ -10316,6 +10419,7 @@
         "node_github_webhook_ingress_effect",
         "node_lab_fill_temporal_effect",
         "node_lab_job_check_effect",
+        "node_landing_ready_limit_effect",
         "node_lane_fill_tick_effect",
         "node_legacy_worktree_audit_effect",
         "node_linear_triage",
@@ -13380,7 +13484,8 @@
         "src/omnimarket/nodes/node_projection_savings/migrations/098_delegation_savings_measured_population.sql",
         "src/omnimarket/nodes/node_projection_savings/migrations/101_delegation_savings_unpriced_single_pass.sql",
         "src/omnimarket/nodes/node_projection_savings/migrations/102_delegation_savings_unpriced_matches_refresh.sql",
-        "src/omnimarket/nodes/node_projection_savings/migrations/103_delegation_savings_free_runs_zero.sql"
+        "src/omnimarket/nodes/node_projection_savings/migrations/103_delegation_savings_free_runs_zero.sql",
+        "src/omnimarket/nodes/node_projection_savings/migrations/104_delegation_savings_free_model_zero.sql"
       ],
       "blocked_reasons": [],
       "classification_evidence": "owning node migration plus referenced table domains",
@@ -13644,7 +13749,7 @@
     "physical_database": "omnidash_analytics",
     "reason": "the retained census contains counts but not a complete object-name export; repository migrations therefore cannot prove name-for-name live parity without a fresh authorized catalog read",
     "source_created_tables": 155,
-    "source_declared_tables": 170
+    "source_declared_tables": 172
   },
   "runtime_evidence": {
     "dsn_key_provenance": {

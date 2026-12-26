@@ -63,6 +63,10 @@
     ]
   },
   "runtime_dispatch": {
+    "on_demand": {
+      "command": "a lane runner process calls HandlerLaneQueueArgv().handle in process with a queued run's recorded inputs",
+      "owner": "OmniNode Platform Team"
+    },
     "command_topic": "onex.cmd.omnimarket.lane-queue-argv-requested.v1"
   },
   "descriptor": {
@@ -88,5 +92,9 @@
   ],
   "runtime_profiles": [
     "main"
-  ]
+  ],
+  "caller_owed": {
+    "ticket": "OMN-21414",
+    "criterion": "AC5"
+  }
 }
