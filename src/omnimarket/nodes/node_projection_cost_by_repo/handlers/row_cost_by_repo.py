@@ -28,6 +28,7 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from omnimarket.projection.envelope import envelope_event_timestamp
 from omnimarket.projection.runner import safe_parse_date
 
 # Honest sentinel for the absent-repo case. NOT a fabricated repo name.
@@ -137,7 +138,13 @@ def _snapshot_timestamp_minute(
         "event_timestamp",
         "timestamp_iso",
     ) or _first_present(result, "timestamp", "emitted_at", "timestamp_iso")
-    dt = safe_parse_date(raw) if raw is not None else datetime.now(UTC)
+    # OMN-28335: the envelope time holds a record in one minute when it is delivered
+    # again; the clock is read only when the record carries neither time.
+    dt = (
+        safe_parse_date(raw)
+        if raw is not None
+        else envelope_event_timestamp(data) or datetime.now(UTC)
+    )
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
     return dt.astimezone(UTC).replace(second=0, microsecond=0)

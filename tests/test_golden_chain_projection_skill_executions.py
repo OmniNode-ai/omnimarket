@@ -20,6 +20,7 @@ in production.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import re
 from typing import Any
 
@@ -81,8 +82,10 @@ class _FakeUpsertDB:
             success,
             failed,
             partial,
+            record_id,
             tenant_id,
         ) = params
+        assert record_id
         key = (skill_name, repo_id, window, minute)
         row = self.rows.get(key)
         if row is None:
@@ -118,10 +121,15 @@ def _runner_with_fake_db() -> tuple[SkillExecutionsProjectionRunner, _FakeUpsert
     return runner, db
 
 
+_OFFSETS = itertools.count()
+
+
 def _project(
     runner: SkillExecutionsProjectionRunner, topic: str, data: dict[str, Any]
 ) -> None:
-    meta = MessageMeta(partition=0, offset=0, fallback_id=str(data.get("event_id", "")))
+    # One offset per delivered record: two records never share an identity.
+    offset = next(_OFFSETS)
+    meta = MessageMeta(partition=0, offset=offset, fallback_id=f"0:{offset}")
     ok = asyncio.run(runner.project_event(topic, data, meta))
     assert ok is True
 
