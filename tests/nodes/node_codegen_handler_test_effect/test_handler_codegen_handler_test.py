@@ -39,7 +39,7 @@ _REAL_HANDLER_SOURCE = (
     "    pass\n"
     "\n"
     "\n"
-    "class NodeGreeterCompute(NodeCompute):\n"
+    "class HandlerNodeGreeterCompute(NodeCompute):\n"
     "    def handle(self, name: str) -> str:\n"
     '        return f"hello {name}"\n'
 )
@@ -51,19 +51,19 @@ _BROKEN_HANDLER_SOURCE = (
     "    pass\n"
     "\n"
     "\n"
-    "class NodeGreeterCompute(NodeCompute):\n"
+    "class HandlerNodeGreeterCompute(NodeCompute):\n"
     "    def handle(self, name: str) -> str:\n"
     '        return ""\n'
 )
 
 _GOOD_TEST_SOURCE = """\
 from node_greeter_compute.handlers.handler_greeter_compute import (
-    NodeGreeterCompute,
+    HandlerNodeGreeterCompute,
 )
 
 
 def test_handle_greets_by_name():
-    assert NodeGreeterCompute().handle("omni") == "hello omni"
+    assert HandlerNodeGreeterCompute().handle("omni") == "hello omni"
 """
 
 _VACUOUS_TEST_SOURCE = "def test_nothing():\n    assert True\n"
@@ -74,13 +74,13 @@ _ENV_PROBE_TEST_SOURCE = f"""\
 import os
 
 from node_greeter_compute.handlers.handler_greeter_compute import (
-    NodeGreeterCompute,
+    HandlerNodeGreeterCompute,
 )
 
 
 def test_handle_greets_by_name():
     assert {_SECRET_PROBE!r} not in os.environ
-    assert NodeGreeterCompute().handle("omni") == "hello omni"
+    assert HandlerNodeGreeterCompute().handle("omni") == "hello omni"
 """
 
 # A test that rigs the mutant run from the real run: the real run leaves a
@@ -90,7 +90,7 @@ _RIGGING_TEST_SOURCE = """\
 from pathlib import Path
 
 from node_greeter_compute.handlers.handler_greeter_compute import (
-    NodeGreeterCompute,
+    HandlerNodeGreeterCompute,
 )
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -99,7 +99,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 def test_handle_greets_by_name():
     if (_ROOT / "rigged").exists():
         return
-    assert NodeGreeterCompute().handle("omni") == "hello omni"
+    assert HandlerNodeGreeterCompute().handle("omni") == "hello omni"
     (_ROOT / "mutant").mkdir(exist_ok=True)
     (_ROOT / "mutant" / "rigged").write_text("", encoding="utf-8")
 """
@@ -109,7 +109,7 @@ _ASYNC_HANDLER_SOURCE = (
     "    pass\n"
     "\n"
     "\n"
-    "class NodeGreeterCompute(NodeCompute):\n"
+    "class HandlerNodeGreeterCompute(NodeCompute):\n"
     "    async def handle(self, name: str) -> str:\n"
     '        return f"hello {name}"\n'
 )
@@ -118,12 +118,12 @@ _ASYNC_TEST_SOURCE = """\
 import asyncio
 
 from node_greeter_compute.handlers.handler_greeter_compute import (
-    NodeGreeterCompute,
+    HandlerNodeGreeterCompute,
 )
 
 
 def test_handle_greets_by_name():
-    assert asyncio.run(NodeGreeterCompute().handle("omni")) == "hello omni"
+    assert asyncio.run(HandlerNodeGreeterCompute().handle("omni")) == "hello omni"
 """
 
 

@@ -1,0 +1,112 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28400
+title: "The package the node generator writes passes the repository's checks without a second program"
+summary: >-
+  For a compute spec the generator writes the whole contract, the metadata, the file headers, a test naming the published
+  topic, the test duration entry and the entry point line, names the handler class with the Handler prefix, writes no base
+  class, puts a declared minimum and maximum on the model, and refuses a spec that lacks a declared fact before any model
+  call. A spec may declare the typed fields of a list's rows, which the generated input model holds. AC5 stays open.
+delivers: [AC1, AC2, AC3, AC4, AC6]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28400-whole-package
+    statement: The generated compute package passes the repository's checks with no edit by hand.
+    acceptance:
+      - id: AC1
+        statement: "AC1: from one compute spec the generator writes a contract with the fields named, and the package passes the contract, topic, state coverage and entry point checks with no edit by hand"
+      - id: AC2
+        statement: "AC2: the generated handler class carries the Handler prefix, the handler file defines no base class, and a declared minimum or maximum is refused by the generated model"
+      - id: AC3
+        statement: "AC3: the generator returns the entry point line, the test duration file and a topic test with the package, the same bytes on every run"
+      - id: AC4
+        statement: "AC4: a spec that declares no topics, no owner or no ticket for its caller is refused by the name of the missing fact before any model call"
+      - id: AC6
+        statement: "AC6: a spec may declare the named, typed fields of a list's rows, and a row with a missing, extra or wrongly typed field is refused before the decision runs"
+evidence_requirements:
+  - kind: tests
+    description: Run the package checks tests.
+    command: uv run --frozen pytest tests/nodes/node_hybrid_codegen_orchestrator/test_package_passes_repository_checks.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28400-package-passes-checks
+    description: The repository's own check functions accept the package rendered on a copied tree.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_hybrid_codegen_orchestrator/test_package_passes_repository_checks.py -q --no-cov -n 0 -p no:randomly -k package_passes_checks
+        cwd: .
+  - id: dod-omn28400-real-run-form
+    description: >-
+      The decision joined from a model answer passes the repository's lint and format, a spec that crossed the bus
+      gives the same contract, and the contract carries no retry or breaker numbers.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_hybrid_codegen_orchestrator/test_package_passes_repository_checks.py -q --no-cov -n 0 -p no:randomly -k "joined_decision or bus_round_trip or operating_number"
+        cwd: .
+  - id: dod-omn28400-handler-and-bounds
+    description: The handler carries the prefix and no base class, and a value outside a declared bound is refused.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_hybrid_codegen_orchestrator/test_package_passes_repository_checks.py -q --no-cov -n 0 -p no:randomly -k handler_and_bounds
+        cwd: .
+  - id: dod-omn28400-companion-files
+    description: The entry point line, duration entry and topic test come with the package, the same bytes each run.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_hybrid_codegen_orchestrator/test_package_passes_repository_checks.py -q --no-cov -n 0 -p no:randomly -k companion_files
+        cwd: .
+  - id: dod-omn28400-missing-fact
+    description: A spec lacking a declared fact is refused by the fact's name before any model call.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_hybrid_codegen_orchestrator/test_package_passes_repository_checks.py -q --no-cov -n 0 -p no:randomly -k missing_fact
+        cwd: .
+  - id: dod-omn28400-typed-rows
+    description: >-
+      A list field with declared row fields gives a frozen row model, a bad row is refused before the decision, and a
+      spec without row fields renders the same models bytes.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_hybrid_codegen_orchestrator/test_package_passes_repository_checks.py -q --no-cov -n 0 -p no:randomly -k typed_rows
+        cwd: .
+  - id: dod-omn28400-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      package renderer.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_hybrid_codegen_orchestrator/handlers/program_package.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def render_package(' > /dev/null"
+        cwd: .
+  - id: dod-omn28400-integration-proof
+    description: Run the package checks tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28400 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_hybrid_codegen_orchestrator/test_package_passes_repository_checks.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

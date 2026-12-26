@@ -117,7 +117,7 @@ class _FixedInference(ModelInferenceAdapter):
 
 _HANDLER_TEST_SOURCE = """\
 from node_upper_case_text.handlers.handler_upper_case_text import (
-    UpperCaseText,
+    HandlerUpperCaseText,
 )
 from node_upper_case_text.models.model_upper_case_text import (
     ModelUpperCaseTextRequest,
@@ -126,7 +126,7 @@ from node_upper_case_text.models.model_upper_case_text import (
 
 def test_handle_upper_cases():
     request = ModelUpperCaseTextRequest(name="hi")
-    assert UpperCaseText().handle(request).greeting == "HI"
+    assert HandlerUpperCaseText().handle(request).greeting == "HI"
 """
 
 
@@ -138,6 +138,11 @@ def _spec(target_root: Path, correlation_id: str) -> ModelCodegenSpec:
         node_name="UpperCaseText",
         namespace="demo.fictional.textutils",
         archetype="compute",
+        command_topic="onex.cmd.omnimarket.sample-requested.v1",
+        terminal_topic="onex.evt.omnimarket.sample-completed.v1",
+        owner="OmniNode Platform Team",
+        caller_ticket="OMN-28400",
+        caller_criterion="AC5",
         base_class="NodeCompute",
         handler_method="handle",
         description="Upper-cases an input string.",
@@ -244,12 +249,10 @@ async def test_start_command_reaches_completed_with_files_on_disk(
     assert completed["status"] == "completed", completed
     written = [Path(str(p)) for p in cast("list[object]", completed["written_paths"])]
     # OMN-21152: the canonical node package layout — six files under
-    # <target>/omnimarket/nodes/node_upper_case_text/ plus the package-root
-    # __init__ files that make the tree a drop-in for a checkout's src/ tree.
+    # <target>/omnimarket/nodes/node_upper_case_text/ and the files that live
+    # outside the package; no package root, which is the target's own.
     pkg = target / "omnimarket" / "nodes" / "node_upper_case_text"
     assert {p.relative_to(target).as_posix() for p in written} == {
-        "omnimarket/__init__.py",
-        "omnimarket/nodes/__init__.py",
         "omnimarket/nodes/node_upper_case_text/__init__.py",
         "omnimarket/nodes/node_upper_case_text/contract.yaml",
         "omnimarket/nodes/node_upper_case_text/metadata.yaml",
@@ -260,6 +263,11 @@ async def test_start_command_reaches_completed_with_files_on_disk(
         "omnimarket/nodes/node_upper_case_text/tests/__init__.py",
         "omnimarket/nodes/node_upper_case_text/tests/test_handler_upper_case_text.py",
         "omnimarket/nodes/node_upper_case_text/.rsd_provenance.json",
+        "repository/tests/nodes/node_upper_case_text/__init__.py",
+        "repository/tests/nodes/node_upper_case_text/test_upper_case_text.py",
+        "repository/config/test_file_durations.d/"
+        "tests__nodes__node_upper_case_text__test_upper_case_text.json",
+        "repository/pyproject.toml.entry-point",
     }
     assert all(p.is_file() and target in p.parents for p in written)
     handler = pkg / "handlers" / "handler_upper_case_text.py"
@@ -347,6 +355,10 @@ async def test_generated_package_loads_through_contract_loader(
     assert run.arrived, "factory run did not complete; loader test has no tree"
 
     pkg_dir = target / "omnimarket" / "nodes" / "node_upper_case_text"
+    # The package roots are the target's own, never the factory's: a scratch
+    # target has none, so the loader probe writes them here.
+    for root in (target / "omnimarket", target / "omnimarket" / "nodes"):
+        (root / "__init__.py").write_text("", encoding="utf-8")
     manifest = discover_contracts_from_paths([pkg_dir / "contract.yaml"])
     assert not manifest.errors, manifest.errors
     assert len(manifest.contracts) == 1
@@ -355,7 +367,7 @@ async def test_generated_package_loads_through_contract_loader(
     assert contract.node_type == "compute"
     routing = contract.handler_routing
     assert routing is not None
-    assert routing.handlers[0].handler.name == "UpperCaseText"
+    assert routing.handlers[0].handler.name == "HandlerUpperCaseText"
     assert (
         routing.handlers[0].handler.module
         == "omnimarket.nodes.node_upper_case_text.handlers.handler_upper_case_text"
@@ -368,10 +380,10 @@ async def test_generated_package_loads_through_contract_loader(
             "-c",
             "import sys; sys.path.insert(0, sys.argv[1]); "
             "import importlib; m = importlib.import_module(sys.argv[2]); "
-            "assert hasattr(m, 'UpperCaseText'); "
+            "assert hasattr(m, 'HandlerUpperCaseText'); "
             "r = importlib.import_module("
             "'omnimarket.nodes.node_upper_case_text.models.model_upper_case_text'); "
-            "out = m.UpperCaseText().handle(r.ModelUpperCaseTextRequest(name='hi')); "
+            "out = m.HandlerUpperCaseText().handle(r.ModelUpperCaseTextRequest(name='hi')); "
             "assert out.greeting == 'HI'",
             str(target),
             "omnimarket.nodes.node_upper_case_text.handlers.handler_upper_case_text",

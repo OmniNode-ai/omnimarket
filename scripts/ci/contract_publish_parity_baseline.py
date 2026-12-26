@@ -59,7 +59,6 @@ PARITY_DEBT: tuple[str, ...] = (
     "node_friction_triage_orchestrator",
     "node_github_diff_effect",
     "node_github_review_effect",
-    "node_hybrid_codegen_orchestrator",
     "node_integration_sweep_orchestrator",
     "node_intelligence_reducer",
     "node_intent_storage_effect",
