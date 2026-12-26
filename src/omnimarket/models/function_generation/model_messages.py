@@ -166,6 +166,7 @@ class ModelGateState(BaseModel):
     item: str
     status: EnumGateStatus = EnumGateStatus.OPEN
     passing: frozenset[str] = frozenset()
+    seen: frozenset[frozenset[str]] = frozenset()
     tries: int = 0
     asked: dict[str, int] = Field(default_factory=dict)
     failed_answers: tuple[ModelFailedAnswer, ...] = ()

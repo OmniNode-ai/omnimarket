@@ -8,9 +8,18 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 
 
-def keeps_answer(before: frozenset[str], after: frozenset[str]) -> bool:
-    """Progress: more required tests pass than before."""
-    return len(after) > len(before)
+def keeps_answer(
+    before: frozenset[str],
+    after: frozenset[str],
+    asked: str | None,
+    seen: frozenset[frozenset[str]],
+) -> bool:
+    """Progress: more tests pass, or as many with the asked one among them in a set not seen before."""
+    if len(after) > len(before):
+        return True
+    if len(after) == len(before) and asked in after and after not in seen:
+        return True
+    return False
 
 
 def choose_failing_test(failing: Sequence[str], asked: Mapping[str, int]) -> str:

@@ -19,7 +19,8 @@ requirements:
       - id: AC1
         statement: "AC1: one delegation command per function, and an answer that arrives twice or late changes nothing"
       - id: AC2
-        statement: "AC2: an answer is kept only on progress, one function is asked again with the failing test, and the run works only when every test passes"
+        statement: >-
+          AC2: after each test verdict the reducer keeps an answer only when more required tests pass than before, or when as many pass, the test it was asked to repair is among them and this set of passing tests was not seen before in the run, asks again for one function with the failing test and its error, and closes the run as works only when every required test passes -- falsifier: `uv run pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q -k keeps_only_progress` fails at the merge base
       - id: AC3
         statement: "AC3: the try limit is read from the settings store, an unread value refuses the run, and a stuck run names the function and the test"
       - id: AC4

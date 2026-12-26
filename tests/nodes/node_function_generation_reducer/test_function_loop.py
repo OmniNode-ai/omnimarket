@@ -153,16 +153,27 @@ def test_keeps_only_progress_and_closes_works_only_when_every_test_passes() -> N
     assert not run.ended()
 
 
-def test_keeps_only_progress_drops_an_equal_count_that_passes_the_asked_test() -> None:
+def test_keeps_only_progress_takes_an_equal_count_that_passes_the_asked_test() -> None:
     run, tasks = start()
     out = judged(run, tasks["discounted"], "return 150")
     assert run.state is not None
     assert run.state.gates["function:discounted"].passing == {"disc_none"}
-    judged(run, run.tasks(out)["discounted"], "return 135")
+    out = judged(run, run.tasks(out)["discounted"], "return 135")
     gate = run.state.gates["function:discounted"]
-    assert gate.passing == {"disc_none"}
+    assert gate.passing == {"disc_ten"}
+    assert gate.tries == 0
+    assert run.state.bodies["discounted"] == "return 135"
+
+
+def test_keeps_only_progress_drops_an_equal_count_whose_set_was_seen() -> None:
+    run, tasks = start()
+    out = judged(run, tasks["discounted"], "return 150")
+    out = judged(run, run.tasks(out)["discounted"], "return 135")
+    judged(run, run.tasks(out)["discounted"], "return 150")
+    assert run.state is not None
+    gate = run.state.gates["function:discounted"]
+    assert gate.passing == {"disc_ten"}
     assert gate.tries == 1
-    assert run.state.bodies.get("discounted") != "return 135"
 
 
 def _complete(run: Run, tasks: dict[str, ModelDelegationRequest]) -> None:
