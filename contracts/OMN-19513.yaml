@@ -3,6 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-19513"
 title: "Hook capture crosses the emit seam raw: no redaction and no hashing for hook.event and content.captured"
 summary: "Operator RULING 2026-10-15T04:24:42Z: captured content goes on the bus raw. The emit registry routes hook.event and content.captured with passthrough instead of redact_capture, and the claude_hook_events projection's wire model accepts a content reference that carries the raw value (field, value, length, content_record_id) and refuses the former digest shape. The projection's table schema is unchanged; storing text columns is a follow-up."
+delivers: ["AC17", "AC99"]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
@@ -83,6 +84,13 @@ requirements:
     acceptance:
       - id: "AC14"
         statement: "AC14: the writer declares onex_projection_single_loop_database, and twelve records admitted through the runtime's per-handler admission rule reach the writer as one batch insert; both tests fail against the merge-base writer, which the rule admits one message at a time -- falsifier: uv run pytest tests/test_omn19513_claude_hook_events_runtime_admission.py -q --no-cov"
+  - id: "req-alarm-attributes-by-declared-name"
+    statement: "A lab host reached by address alone is named by the lab_hosts setting hosts.{name}.hostnames, and the silent-failure alarm attributes its hook events by that name."
+    acceptance:
+      - id: "AC17"
+        statement: "AC17: the silent-failure alarm attributes a lab host's hook events by a declared machine name, so a host reached by address alone reads quiet only when it is silent -- falsifier: a focused test with an address-only host declaration and fresh rows from that machine still raises a quiet-host episode"
+      - id: "AC99"
+        statement: "AC99: isolated: the silent-failure alarm reads a host declared by address alone as quiet only when it is silent, using the declared machine name -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_host_names_from_settings_store_omn19513.py -q fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: "tests"
     description: "AC1 and AC2: registry passthrough and the raw-value wire model, plus the projection and emit-effect suites over the converted fixtures."
@@ -287,3 +295,22 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-19513 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn19513_claude_hook_events_runtime_admission.py tests/test_omn19513_claude_hook_events_batch.py -q --no-cov"
         cwd: "."
+  - id: "dod-omn19513-ac17-alarm-declared-host-name"
+    description: "AC17: a host reached by address alone, named only in the settings store, is not read quiet while its events arrive and is read quiet with no name. Host ids and names in the test are synthetic. Deploy probe: the checked-out set node declares the hosts.{name}.hostnames key and it resolves to that host's row."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_host_names_from_settings_store_omn19513.py -q --no-cov"
+      - check_type: "command"
+        check_value: |-
+          env PYTHONDONTWRITEBYTECODE=1 uv run python - <<'PROBE'
+          from pathlib import Path
+          import yaml
+          from omnimarket.nodes.node_overlay_setting_set_effect.handlers import load_settable_settings
+          contract = yaml.safe_load(Path("src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml").read_text())
+          paths = [p for s in load_settable_settings(contract) if s.overlay_id == "lab_hosts" and (p := s.resolve("hosts.h1.hostnames"))]
+          assert paths == ["hosts/[name=h1]/hostnames"]
+          print("OMN19513-HOSTNAMES-SETTING-OK")
+          PROBE
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC17", "AC99"]

@@ -100,11 +100,15 @@ def judge(
 def count_day(
     overlay: ModelDelegationRateOverlay, rows: list[ModelDelegationEventFact]
 ) -> tuple[float | None, tuple[str, ...]]:
-    """``unfinished_share`` and the ids of the unfinished rows with no typed cause, oldest first."""
+    """``unfinished_share`` and the ids of the unfinished rows with no typed cause or no words, oldest first."""
     real = real_rows(overlay, rows)
     unfinished = [r for r in real if r.terminal_ok is not True]
     silent = sorted(
-        (r for r in unfinished if not (r.failure_cause or "").strip()),
+        (
+            r
+            for r in unfinished
+            if not (r.failure_cause or "").strip() or r.says_why is False
+        ),
         key=lambda r: r.event_time,
     )
     share = len(unfinished) / len(real) if real else None

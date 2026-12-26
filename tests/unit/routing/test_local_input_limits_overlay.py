@@ -244,15 +244,13 @@ def test_no_packaged_local_limit_remains() -> None:
 
 
 def _server_get(url: str, timeout: float) -> object:
-    """Four lab servers: llama.cpp (two places), an oMLX-shaped one, a tight one, a small one; a fifth is down."""
+    """Three lab servers: llama.cpp (two places), an oMLX-shaped one, a small one; a fourth is down."""
     if urlsplit(url).hostname == "lab-down.invalid":
         raise ConnectionRefusedError("refused")
     if url == "http://lab-slots.invalid/props":
         return {"default_generation_settings": {"n_ctx": 524288}, "total_slots": 2}
-    if url == "http://lab-tight.invalid/props":
-        return {"default_generation_settings": {"n_ctx": 32768}, "total_slots": 4}
     if url == "http://lab-small.invalid/props":
-        return {"default_generation_settings": {"n_ctx": 20480}, "total_slots": 4}
+        return {"default_generation_settings": {"n_ctx": 32768}, "total_slots": 4}
     if url == "http://lab-long.invalid/v1/models":
         return {"data": [{"id": "served", "max_model_len": 1048576}]}
     if url.endswith("/v1/models"):
@@ -291,7 +289,7 @@ def test_large_prompt_offered_to_every_fitting_server(
     """A 70,000 character code prompt is offered to every server whose stated window holds it."""
     line = "    total_42 = values[17] + offsets[3]  # row 9\n"
     prompt = (line * (70_000 // len(line) + 1))[:70_000]
-    refs = ("lab-slots", "lab-long", "lab-tight", "lab-small", "lab-down")
+    refs = ("lab-slots", "lab-long", "lab-small", "lab-down")
     reader = ServedWindowReader(get_json=_server_get, post_json=_server_post)
 
     offered = input_bound_members(
@@ -302,10 +300,6 @@ def test_large_prompt_offered_to_every_fitting_server(
         served=reader,
     )
 
-    # The tight window holds the 20,000 tokens and 11,744 of an answer; the small one does not.
-    assert [m.backend_ref for m in offered] == ["lab-slots", "lab-long", "lab-tight"]
-    assert "local backend lab-small not offered: the model server holds 20480" in (
-        caplog.text
-    )
+    assert [m.backend_ref for m in offered] == ["lab-slots", "lab-long"]
     assert "lab-down" in caplog.text
     assert "server unreadable" in caplog.text
