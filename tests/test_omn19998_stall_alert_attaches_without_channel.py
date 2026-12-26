@@ -217,3 +217,61 @@ def test_a_failed_publish_logs_once_per_key_and_once_when_it_clears(
     assert len(published) == 3
     assert len(lines("publishing again")) == 1
     assert len(lines("NOT published")) == 2
+
+
+def _stalled_trigger(topic: str) -> ModelConsumerFlowStallAlertTrigger:
+    return ModelConsumerFlowStallAlertTrigger.model_validate(
+        {
+            "rows_upserted": 1,
+            "flow_rows": [
+                {
+                    "consumer_group": "group",
+                    "topic": topic,
+                    "window_start": _EPOCH.isoformat(),
+                    "window_end": (_EPOCH + _WINDOW).isoformat(),
+                    "flow_state": "STALLED",
+                    "messages_in": 397,
+                    "messages_out": 0,
+                    "messages_dlq": 16,
+                    "handler_errors": 0,
+                }
+            ],
+            "projected": True,
+        }
+    )
+
+
+@pytest.mark.unit
+def test_a_failed_publish_logs_once_per_key_and_another_topic_leaves_it_standing(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """OMN-28167: success on a second topic does not clear the first one's failure."""
+    channel: list[SecretStr | None] = [None]
+    monkeypatch.setattr(
+        HANDLER_MODULE + ".resolve_api_key_loop_safe",
+        lambda *_a, **_kw: channel[0],
+    )
+    policy = load_stall_alert_policy(CONTRACT_PATH)
+    handler = HandlerConsumerFlowStallAlert(
+        event_publisher=lambda _topic, _payload: None,
+        window_reader=_Reader(_stalled_history(_EPOCH, policy.confirm_windows)),
+    )
+    caplog.set_level(logging.INFO, logger=HANDLER_MODULE)
+
+    def recovery_lines() -> list[str]:
+        return [
+            r.getMessage()
+            for r in caplog.records
+            if r.name == HANDLER_MODULE and "publishing again" in r.getMessage()
+        ]
+
+    assert handler.handle(_stalled_trigger("first")).alerts_undelivered == 1
+
+    channel[0] = SecretStr("C-test")
+    assert handler.handle(_stalled_trigger("second")).alerts_undelivered == 0
+    assert recovery_lines() == []
+
+    for _ in range(2):
+        assert handler.handle(_stalled_trigger("first")).alerts_undelivered == 0
+    assert len(recovery_lines()) == 1
+    assert "consumer_group=group topic=first " in recovery_lines()[0]
