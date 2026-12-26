@@ -426,7 +426,13 @@ def install_pipx(base: Path, wheel_dir: Path) -> tuple[str, str]:
         pip_args = (
             f"--no-index --find-links {wheel_dir} --find-links {pip_wheel_dir(base)}"
         )
-        env = {"PIPX_HOME": str(base / "pipx-home"), "PIPX_BIN_DIR": str(pipx_bin)}
+        env = {
+            "PIPX_HOME": str(base / "pipx-home"),
+            "PIPX_BIN_DIR": str(pipx_bin),
+            # This is the pip install of pipx. A newer pipx would pick uv and
+            # refuse the older uv CI pins ("pipx needs uv>=0.9.17").
+            "PIPX_DEFAULT_BACKEND": "pip",
+        }
         _run(
             [
                 "pipx",
