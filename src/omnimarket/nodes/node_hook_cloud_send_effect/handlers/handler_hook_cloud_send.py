@@ -22,7 +22,9 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from omnimarket.models.hook_cloud_send.model_hook_cloud_send import (
@@ -41,6 +43,11 @@ from omnimarket.nodes.node_gateway_batch_ingest_effect.event_identity import (
 from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_cloud_spool import (
     CloudSpool,
 )
+from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_ingest_https import (
+    IngestTokenUnavailableError,
+)
+
+logger = logging.getLogger(__name__)
 
 # {"records":[ ... ]} around the comma-joined records.
 _BATCH_OVERHEAD = len(b'{"records":[]}')
@@ -72,7 +79,7 @@ def wire_record(topic: str, key: str, raw: bytes) -> dict[str, str]:
 
 
 class HandlerHookCloudSend:
-    """Drains the cloud spool to the door, one batch per call."""
+    """Drains the cloud spool to the door: per call, up to ``concurrent_posts`` batches posted together."""
 
     def __init__(
         self,
@@ -117,11 +124,49 @@ class HandlerHookCloudSend:
                 kept=self._spool.depth(),
                 detail="route via-lab names no door for what the spool took before the switch",
             )
-        batch, keys, parked = self._batch(topic, settings)
-        if not batch:
+        groups, parked = self._batches(topic, settings)
+        if not groups:
             return ModelHookCloudSendOutcome(
                 state=EnumHookCloudSendState.IDLE, parked=parked
             )
+        total = sum(len(batch) for batch, _ in groups)
+        try:
+            token = self._token.token(token_ref)
+        except IngestTokenUnavailableError as exc:
+            # The message names the secret id, the exit status or the missing field, never a value.
+            detail = f"no token: {exc}"
+            logger.warning("%s (ref kind %s)", detail, token_ref.partition(":")[0])
+            return self._kept_all(total, parked, None, detail)
+        except (OSError, RuntimeError) as exc:
+            return self._kept_all(
+                total, parked, None, f"no answer: {type(exc).__name__}"
+            )
+        if len(groups) == 1:
+            outcomes = [self._post_group(endpoint, token, settings, *groups[0])]
+        else:
+            # The door publishes a batch's records one after another, so a batch's time grows with its size
+            # while its concurrent siblings cost nothing extra (measured 2026-12-21: 8 posts of 25 records in
+            # 6.7 s, 1 post of 50 in 19 s). Posts in flight stay at or under the door's per-pod cap of 8.
+            with ThreadPoolExecutor(max_workers=len(groups)) as pool:
+                outcomes = list(
+                    pool.map(
+                        lambda group: self._post_group(
+                            endpoint, token, settings, *group
+                        ),
+                        groups,
+                    )
+                )
+        return self._merged(outcomes, parked)
+
+    def _post_group(
+        self,
+        endpoint: str,
+        token: str,
+        settings: ModelHookCloudCaptureOverlay,
+        batch: list[tuple[Path, dict[str, str]]],
+        keys: list[str],
+    ) -> ModelHookCloudSendOutcome:
+        """Post one batch and settle its records by the door's answer; ``parked`` counts the door's refusals."""
         body = (
             b'{"records":['
             + b",".join(json.dumps(r, sort_keys=True).encode() for _, r in batch)
@@ -129,20 +174,16 @@ class HandlerHookCloudSend:
         )
         try:
             reply = self._transport.post(
-                endpoint,
-                self._token.token(token_ref),
-                body,
-                settings.request_timeout_seconds,
+                endpoint, token, body, settings.request_timeout_seconds
             )
         except (OSError, RuntimeError) as exc:
-            return self._kept(batch, parked, None, f"no answer: {type(exc).__name__}")
+            return self._kept(batch, 0, None, f"no answer: {type(exc).__name__}")
         if reply.status == 202:
             for path, _ in batch:
                 self._spool.remove(path)
             return ModelHookCloudSendOutcome(
                 state=EnumHookCloudSendState.SENT,
                 sent=len(batch),
-                parked=parked,
                 status=202,
                 sent_keys=tuple(keys),
             )
@@ -153,7 +194,6 @@ class HandlerHookCloudSend:
             return ModelHookCloudSendOutcome(
                 state=EnumHookCloudSendState.PARTIAL,
                 sent=done,
-                parked=parked,
                 kept=len(batch) - done,
                 status=503,
                 detail=json.dumps(reply.body, sort_keys=True)[:400],
@@ -163,11 +203,51 @@ class HandlerHookCloudSend:
         if reply.status == 422 and isinstance(index, int) and 0 <= index < len(batch):
             reason = str(reply.body.get("error", "refused"))
             self._spool.park(batch[index][0], f"door 422 {reason}")
-            return self._kept(batch, parked + 1, 422, reason, kept_less=1)
+            return self._kept(batch, 1, 422, reason, kept_less=1)
         if reply.status in (401, 403):
             self._token.invalidate()
         detail = json.dumps(reply.body, sort_keys=True)[:400]
-        return self._kept(batch, parked, reply.status, detail)
+        return self._kept(batch, 0, reply.status, detail)
+
+    @staticmethod
+    def _merged(
+        outcomes: list[ModelHookCloudSendOutcome], parked: int
+    ) -> ModelHookCloudSendOutcome:
+        """One outcome for a cycle's posts: SENT when every post was, PARTIAL when some records left, else RETRY."""
+        if len(outcomes) == 1:
+            return outcomes[0].model_copy(
+                update={"parked": outcomes[0].parked + parked}
+            )
+        sent = sum(o.sent for o in outcomes)
+        refused = next(
+            (o for o in outcomes if o.state is not EnumHookCloudSendState.SENT), None
+        )
+        if refused is None:
+            state = EnumHookCloudSendState.SENT
+        elif sent > 0:
+            state = EnumHookCloudSendState.PARTIAL
+        else:
+            state = EnumHookCloudSendState.RETRY
+        return ModelHookCloudSendOutcome(
+            state=state,
+            sent=sent,
+            parked=parked + sum(o.parked for o in outcomes),
+            kept=sum(o.kept for o in outcomes),
+            status=202 if refused is None else refused.status,
+            detail="" if refused is None else refused.detail,
+            sent_keys=tuple(key for o in outcomes for key in o.sent_keys),
+        )
+
+    def _kept_all(
+        self, count: int, parked: int, status: int | None, detail: str
+    ) -> ModelHookCloudSendOutcome:
+        return ModelHookCloudSendOutcome(
+            state=EnumHookCloudSendState.RETRY,
+            parked=parked,
+            kept=count,
+            status=status,
+            detail=detail,
+        )
 
     def _kept(
         self,
@@ -186,15 +266,19 @@ class HandlerHookCloudSend:
             detail=detail,
         )
 
-    def _batch(
+    def _batches(
         self, topic: str, settings: ModelHookCloudCaptureOverlay
-    ) -> tuple[list[tuple[Path, dict[str, str]]], list[str], int]:
-        """The oldest records that fit the count and byte bounds; unreadable or oversized ones are parked."""
+    ) -> tuple[list[tuple[list[tuple[Path, dict[str, str]]], list[str]]], int]:
+        """The oldest records in up to ``concurrent_posts`` batches, each within the count and byte bounds.
+
+        Unreadable or oversized records are parked. Records past the last batch's bounds wait for the next cycle."""
+        groups: list[tuple[list[tuple[Path, dict[str, str]]], list[str]]] = []
         batch: list[tuple[Path, dict[str, str]]] = []
         keys: list[str] = []
         parked = 0
         size = _BATCH_OVERHEAD
-        for path in self._spool.pending(settings.batch_size):
+        paths = self._spool.pending(settings.batch_size * settings.concurrent_posts)
+        for path in paths:
             try:
                 raw = path.read_bytes()
                 key = self._key_of(raw)
@@ -212,12 +296,21 @@ class HandlerHookCloudSend:
                 )
                 parked += 1
                 continue
-            if size + record_size > settings.max_batch_bytes:
-                break
+            if batch and (
+                len(batch) >= settings.batch_size
+                or size + record_size > settings.max_batch_bytes
+            ):
+                groups.append((batch, keys))
+                if len(groups) >= settings.concurrent_posts:
+                    batch, keys = [], []
+                    break
+                batch, keys, size = [], [], _BATCH_OVERHEAD
             size += record_size
             batch.append((path, record))
             keys.append(key)
-        return batch, keys, parked
+        if batch:
+            groups.append((batch, keys))
+        return groups, parked
 
 
 __all__ = ["HandlerHookCloudSend", "hook_event_key", "wire_record"]

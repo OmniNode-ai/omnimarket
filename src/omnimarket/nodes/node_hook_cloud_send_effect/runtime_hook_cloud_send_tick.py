@@ -17,6 +17,7 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -45,11 +46,13 @@ from omnimarket.nodes.node_hook_cloud_send_effect.handlers.handler_hook_cloud_se
     HandlerHookCloudSend,
 )
 
-DEFAULT_BUDGET_SECONDS = 200.0
+DEFAULT_BUDGET_SECONDS = 250.0
 # The launchd wrapper kills the process at 280 s from launch (exit 124, no last-run.json). On a loaded Mac the
 # imports and the settings read alone took 150 s (measured 2026-12-09, load 85), so the drain budget, which
 # starts after them, outran the kill. The tick also stops starting cycles once this long has passed since launch.
-DEFAULT_HARD_DEADLINE_SECONDS = 200.0
+# 250 s leaves one cycle (up to about 20 s at 50 records a post) inside the 280 s kill; a cycle the kill ends loses nothing,
+# since a record leaves the spool only on the door's 202 and the door dedups by the shared event id.
+DEFAULT_HARD_DEADLINE_SECONDS = 250.0
 STATUS_FILENAME = ".status.json"
 
 
@@ -104,7 +107,7 @@ def emit(outcome: ModelHookCloudSendOutcome) -> None:
 
 
 def build(spool_dir: Path) -> tuple[CloudSpool, HandlerHookCloudSend]:
-    spool = CloudSpool(spool_dir)
+    spool = CloudSpool(spool_dir, cache_listing=True)
     handler = HandlerHookCloudSend(
         spool=spool, transport=HttpsIngestTransport(), token=RefIngestToken()
     )
@@ -126,7 +129,12 @@ def run_tick(
         spool, handler = build(spool_dir)
     if source is None:
         source = HookCloudSettingsSource(live_store_document, bootstrap_file_document)
+    # The store read and the first listing of a spool of hundreds of thousands of records each take tens of seconds
+    # (measured 2026-12-21: 33 s and about 40 s on the loaded Mac), so they run side by side, not one after the other.
+    warm = threading.Thread(target=spool.depth, daemon=True)
+    warm.start()
     settings = source.read()
+    warm.join()
     started = time.monotonic()
     totals = {"sent": 0, "parked": 0, "cycles": 0, "retries": 0}
     last_state = EnumHookCloudSendState.IDLE
@@ -165,7 +173,7 @@ def run_tick(
         "route": settings.route.value,
         "settings_source": source.source,
         "last_state": last_state.value,
-        "depth": spool.depth(),
+        "depth": spool.depth(fresh=True),
         **totals,
     }
 
