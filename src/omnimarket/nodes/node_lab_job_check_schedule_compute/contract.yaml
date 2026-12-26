@@ -5,7 +5,7 @@
 # Pure definition-B compute: handle(ModelRuntimeTick) -> ModelLabJobCheckRequested | None.
 # Subscribes to the platform runtime tick and, once per interval, returns
 # lab-job-check-requested{scope: nonterminal}, which the runtime publishes to the
-# check effect's command topic. Stateless: the window is derived from the tick's
+# command topic of node_lab_job_check_effect. Stateless: the window is derived from the tick's
 # own clock and interval.
 name: node_lab_job_check_schedule_compute
 contract_name: node_lab_job_check_schedule_compute

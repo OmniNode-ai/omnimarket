@@ -107,6 +107,9 @@ event_bus:
     - onex.evt.omnimarket.lab-job-checked.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.lab-job-check-requested.v1
+  # OMN-26490: the schedule node's terminal is this command topic, so it is what starts a sweep.
+  callers:
+    - path: src/omnimarket/nodes/node_lab_job_check_schedule_compute/contract.yaml
 # The orchestrator (plan M3) subscribes to this; until it exists the topic leaves the graph here.
 externally_consumed_topics:
   - onex.evt.omnimarket.lab-job-checked.v1
