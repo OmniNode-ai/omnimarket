@@ -1247,6 +1247,14 @@ settable_settings:
     document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer:ModelSprintCloserLimits"
     first_document: {}
     whole_document: true
+  # OMN-28496: the tickets a live run of the sprint closer may write for, each a whole ticket id. A live run writes nothing
+  # while the store has no record, so the first set creates it; an empty list approves nothing. The row holds no secret.
+  - overlay_id: sprint_closer_live_approval
+    loader_asserted: false
+    key: approved_ticket_ids
+    path: approved_ticket_ids
+    document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer:ModelSprintCloserLiveApproval"
+    first_document: {}
   # OMN-28279: where a code job publishes its planned and ended events (one of bus_lane and kafka_bootstrap) and how long a publish may
   # take. A store without the record publishes nothing, so the first ``document`` set creates it. The document holds no secret.
   - overlay_id: node_delegated_code_edit_orchestrator_events

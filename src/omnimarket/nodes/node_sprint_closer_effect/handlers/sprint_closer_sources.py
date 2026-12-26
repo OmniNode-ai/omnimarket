@@ -95,6 +95,11 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_readi
     read_criterion_readings,
     readings_owed,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_live_approval import (
+    LiveWriteRefusedError,
+    decide_live_write,
+    read_live_write_approval,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_recorded_run import (
     count_answered,
     read_recorded_run_settings,
@@ -119,6 +124,9 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelChangeContainment,
     ModelCheckResult,
     ModelCloseoutRuling,
+    ModelLiveApprovalReading,
+    ModelLiveWriteDecision,
+    ModelLiveWriteRequest,
     ModelMergedChange,
     ModelSprintCloserLimits,
     ModelSprintCloserPlan,
@@ -481,12 +489,31 @@ class BusTicketCall:
     missing terminal or an unopenable bus raises too, as an unknown outcome to read before retrying. A transition
     that ends with no terminal is reported and sent once more under the same idempotency key (OMN-26927): the node
     runs the done gate inside the write, so it answers the second send from the first run's record.
+
+    This is the one way the closer reaches the ticket system, so the stored approval is read here, before every send
+    that is not a read (OMN-28496). A refused write raises ``LiveWriteRefusedError`` and nothing is sent.
     """
 
     bus_lane: str = "dev"
     lane: str = "sprint-closer-workflow"
     timeout_seconds: float = 90.0
     call: ProtocolTicketWriteCall | None = None
+    # Reads the stored approval; asked anew for every write.
+    approval: Callable[[], ModelLiveApprovalReading] = read_live_write_approval
+
+    def _write_decision(
+        self, request: ModelTicketWriteRequest
+    ) -> ModelLiveWriteDecision | None:
+        """The decision on a write read from the store now; None for a request that only reads."""
+        if request.operation.value in ("read", "list_open"):
+            return None
+        return decide_live_write(
+            ModelLiveWriteRequest(
+                dry_run=False,
+                ticket_id=request.ticket_id or "",
+                approval=self.approval(),
+            )
+        )
 
     def _call(self) -> ProtocolTicketWriteCall:
         if self.call is not None:
@@ -501,6 +528,9 @@ class BusTicketCall:
                 "requested_by_lane": self.lane,
             }
         )
+        decision = self._write_decision(request)
+        if decision is not None and not decision.write:
+            raise LiveWriteRefusedError(decision)
         try:
             try:
                 terminal = self._call()(request)
@@ -509,6 +539,11 @@ class BusTicketCall:
                 if request.operation.value != "transition" or not isinstance(
                     exc.__cause__, TimeoutError
                 ):
+                    raise
+                # A second send is a write too. Refused, it is not sent, and the first send's outcome stays unknown.
+                again = self._write_decision(request)
+                if again is not None and not again.write:
+                    logger.warning("%s: not sent again", again.detail)
                     raise
                 logger.warning(
                     "%s transition: no_terminal, retrying once", request.ticket_id
@@ -940,6 +975,10 @@ class LiveSprintCloserSources:
         previous = self.closeout.record(ticket_id, ruling.verdict)
         try:
             self.linear.set_done(ticket_id)
+        except LiveWriteRefusedError:
+            # Nothing was sent, so no Done rests on the new record.
+            self.closeout.record(ticket_id, previous)
+            raise
         except TicketDoneUnconfirmedError as exc:
             # The write node read the ticket back itself and says which restore happened.
             self.closeout.record(ticket_id, previous)
@@ -1078,18 +1117,24 @@ class LiveSprintCloserSources:
         commented = False
         state_set: str | None = None
         unread_back: str | None = None
+        refused: ModelLiveWriteDecision | None = None
         if not plan.dry_run:
             comment = decision.comment
-            if decision.action is EnumCloserAction.SET_DONE and ruling is not None:
-                # The state changes first. A refused change raises here; a change that does not read back as Done
-                # leaves no comment, so no comment ever says Done for a ticket that is not.
-                state_set, unread_back = self._set_done(ticket_id, ruling)
-                if unread_back:
-                    comment = None
-                    logger.warning("%s: %s", ticket_id, unread_back)
-            if comment:
-                self.linear.comment(ticket_id, comment)
-                commented = True
+            try:
+                if decision.action is EnumCloserAction.SET_DONE and ruling is not None:
+                    # The state changes first. A refused change raises here; a change that does not read back as
+                    # Done leaves no comment, so no comment ever says Done for a ticket that is not.
+                    state_set, unread_back = self._set_done(ticket_id, ruling)
+                    if unread_back:
+                        comment = None
+                        logger.warning("%s: %s", ticket_id, unread_back)
+                if comment:
+                    self.linear.comment(ticket_id, comment)
+                    commented = True
+            except LiveWriteRefusedError as exc:
+                # No approval for this write: no further write is tried for the ticket in this run.
+                refused = exc.decision
+                logger.warning("%s", refused.detail)
         return ModelTicketOutcome(
             ticket_id=ticket_id,
             assignee=name,
@@ -1103,6 +1148,8 @@ class LiveSprintCloserSources:
             error=unread_back,
             integration_rows_error=rows_error,
             readings_owed=owed,
+            write_refusal=None if refused is None else refused.refusal,
+            write_refusal_detail=None if refused is None else refused.detail,
         )
 
 

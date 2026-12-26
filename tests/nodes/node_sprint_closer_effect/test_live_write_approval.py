@@ -1,0 +1,310 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""A live run of the closer writes only for a ticket that the stored approval names (OMN-28496).
+
+The expected answers come from the ticket's requirements. Only things that exist without the change are imported, so
+without it the cases fail on the writes themselves.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+
+from omnimarket.handlers.overlay_store import customer_path_settings
+from omnimarket.models.scm import ModelScmTerminal
+from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
+    BusTicketCall,
+    LiveSprintCloserSources,
+)
+from omnimarket.nodes.node_sprint_closer_effect.models import (
+    ModelSprintCloserPlan,
+    ModelTicketOutcome,
+)
+from tests.nodes.node_sprint_closer_effect.closer_seam import (
+    OWNER,
+    AllowingCloseout,
+    Dod,
+    Linear,
+    linear_client,
+    one_criterion,
+    passing,
+)
+
+pytestmark = pytest.mark.unit
+
+RECORD = "sprint_closer_live_approval"
+TICKET = "OMN-123"
+BOTH_WRITES = ["transition", "comment"]
+
+
+class Store:
+    """The settings store as the closer reads it. ``document`` None is no record; ``answers`` False is no answer."""
+
+    def __init__(self, document: object = None) -> None:
+        self.document = document
+        self.answers = True
+        self.reads: list[str] = []
+
+    async def read_current(self, overlay_id: str) -> dict[str, object] | None:
+        self.reads.append(overlay_id)
+        if not self.answers:
+            raise ConnectionError("no answer")
+        if self.document is None:
+            return None
+        return {"document": self.document}
+
+    def withdraw(self) -> None:
+        self.document = None
+
+
+def approving(*tickets: str) -> Store:
+    return Store({"approved_ticket_ids": list(tickets)})
+
+
+def declare(monkeypatch: pytest.MonkeyPatch, store: Store | None) -> None:
+    monkeypatch.setattr(
+        customer_path_settings,
+        "declared_store_from_inputs",
+        lambda *_a, **_k: store,
+    )
+
+
+class JudgedThen(AllowingCloseout):
+    """The closeout decision, with something that happens while the ticket is being judged."""
+
+    def __init__(self, meanwhile: Callable[[], None]) -> None:
+        self.meanwhile = meanwhile
+
+    def ask(self, **facts: object) -> Any:
+        self.meanwhile()
+        return super().ask(**facts)
+
+
+def run(
+    tracker: Linear,
+    state_dir: Path,
+    *,
+    ticket_id: str = TICKET,
+    dry_run: bool = False,
+    closeout: AllowingCloseout | None = None,
+) -> ModelTicketOutcome:
+    sources = LiveSprintCloserSources(
+        linear=linear_client(tracker, state_dir),
+        dod=cast(Any, Dod(passing())),
+        closeout=closeout or AllowingCloseout(),
+    )
+    plan = ModelSprintCloserPlan(
+        project_id="p",
+        owner_assignees=(OWNER,),
+        actor="test (none)",
+        dry_run=dry_run,
+        trigger="test",
+    )
+    with pytest.MonkeyPatch.context() as environment:
+        environment.setenv("ONEX_TICKET_WRITE_ADMITTED_ASSIGNEES", OWNER)
+        return sources.run_ticket(plan, ticket_id)
+
+
+def assert_untouched(tracker: Linear, outcome: ModelTicketOutcome, why: str) -> None:
+    assert tracker.writes == []
+    assert tracker.comments == []
+    assert tracker.state == "In Review"
+    assert outcome.state_set is None
+    assert not outcome.commented
+    assert getattr(outcome, "write_refusal", None) == why
+
+
+def test_live_write_needs_named_approval_and_writes_for_the_named_ticket(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    declare(monkeypatch, approving("OMN-9", TICKET))
+    tracker = Linear(one_criterion())
+    outcome = run(tracker, tmp_path)
+    assert tracker.writes == BOTH_WRITES
+    assert outcome.state_set == "Done"
+    assert outcome.commented
+    assert getattr(outcome, "write_refusal", "absent") is None
+
+
+@pytest.mark.parametrize(
+    ("store", "ticket_id", "why"),
+    [
+        (Store(), TICKET, "no_approval"),
+        (approving(), TICKET, "approval_empty"),
+        (approving("OMN-2"), TICKET, "approval_names_another_ticket"),
+        (approving("OMN-1234"), "OMN-123", "approval_only_contains_the_number"),
+        (approving("OMN-123"), "OMN-1234", "approval_names_another_ticket"),
+        (approving("OMN-1234"), "OMN-12345", "approval_names_another_ticket"),
+        (approving("123"), TICKET, "approval_only_contains_the_number"),
+        (approving("omn-123"), TICKET, "approval_only_contains_the_number"),
+        (
+            approving("close OMN-123 please"),
+            TICKET,
+            "approval_only_contains_the_number",
+        ),
+    ],
+    ids=[
+        "no-record",
+        "empty-list",
+        "another-ticket",
+        "longer-number",
+        "shorter-number",
+        "five-digits-beside-four",
+        "bare-number",
+        "other-letter-case",
+        "inside-text",
+    ],
+)
+def test_live_write_needs_named_approval(
+    store: Store,
+    ticket_id: str,
+    why: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    declare(monkeypatch, store)
+    tracker = Linear(one_criterion())
+    outcome = run(tracker, tmp_path, ticket_id=ticket_id)
+    assert_untouched(tracker, outcome, why)
+
+
+def test_live_write_needs_named_approval_for_a_comment_on_a_held_ticket(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    declare(monkeypatch, approving("OMN-2"))
+    tracker = Linear(one_criterion(), assignee="Someone Else")
+    outcome = run(tracker, tmp_path)
+    assert_untouched(tracker, outcome, "approval_names_another_ticket")
+
+
+def test_live_write_needs_named_approval_and_a_held_ticket_named_gets_its_comment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    declare(monkeypatch, approving(TICKET))
+    tracker = Linear(one_criterion(), assignee="Someone Else")
+    run(tracker, tmp_path)
+    assert tracker.writes == ["comment"]
+
+
+@pytest.mark.parametrize(
+    ("document", "answers", "declared"),
+    [
+        ({"approved_ticket_ids": [TICKET]}, False, True),
+        ({"approved_ticket_ids": TICKET}, True, True),
+        ({"tickets": [TICKET]}, True, True),
+        ({"approved_ticket_ids": [TICKET]}, True, False),
+    ],
+    ids=["store-silent", "text-for-a-list", "wrong-key", "no-store-declared"],
+)
+def test_unread_approval_refuses(
+    document: dict[str, object],
+    answers: bool,
+    declared: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = Store(document)
+    store.answers = answers
+    declare(monkeypatch, store if declared else None)
+    tracker = Linear(one_criterion())
+    outcome = run(tracker, tmp_path)
+    assert_untouched(tracker, outcome, "approval_unread")
+    assert RECORD in str(getattr(outcome, "write_refusal_detail", ""))
+
+
+def test_approval_is_read_at_the_write_and_one_withdrawn_while_judging_stops_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = approving(TICKET)
+    declare(monkeypatch, store)
+    tracker = Linear(one_criterion())
+    outcome = run(tracker, tmp_path, closeout=JudgedThen(store.withdraw))
+    assert_untouched(tracker, outcome, "no_approval")
+    assert store.reads == [RECORD]
+
+
+def test_approval_is_read_at_the_write_and_a_refused_done_keeps_the_stored_verdict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = approving(TICKET)
+    declare(monkeypatch, store)
+    stored: dict[str, object] = {TICKET: "the earlier verdict"}
+
+    class Stored(JudgedThen):
+        def record(self, ticket_id: str, verdict: object) -> Any:
+            previous = stored[ticket_id]
+            stored[ticket_id] = verdict
+            return previous
+
+    tracker = Linear(one_criterion())
+    outcome = run(tracker, tmp_path, closeout=Stored(store.withdraw))
+    assert_untouched(tracker, outcome, "no_approval")
+    # No Done was sent, so no new verdict may stand behind one.
+    assert stored == {TICKET: "the earlier verdict"}
+
+
+def test_approval_is_read_at_the_write_and_again_before_the_comment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = approving(TICKET)
+    declare(monkeypatch, store)
+
+    class WithdrawnAfterDone(Linear):
+        async def update_issue(self, issue_id: str, updates: dict[str, str]) -> Any:
+            store.withdraw()
+            return await super().update_issue(issue_id, updates)
+
+    tracker = WithdrawnAfterDone(one_criterion())
+    outcome = run(tracker, tmp_path)
+    assert tracker.writes == ["transition"]
+    assert tracker.comments == []
+    assert outcome.state_set == "Done"
+    assert not outcome.commented
+    assert getattr(outcome, "write_refusal", None) == "no_approval"
+
+
+def test_approval_is_read_at_the_write_of_a_resend_after_no_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = approving(TICKET)
+    declare(monkeypatch, store)
+    sent: list[str] = []
+
+    def silent(request: ModelTicketWriteRequest) -> ModelScmTerminal:
+        from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_call import (
+            TicketBusCallError,
+        )
+
+        sent.append(request.operation.value)
+        store.withdraw()
+        raise TicketBusCallError("no terminal") from TimeoutError()
+
+    # The first send may have landed, so the answer stays "unknown outcome", not "nothing was written".
+    with pytest.raises(RuntimeError, match="unknown outcome"):
+        BusTicketCall(call=silent)(
+            {
+                "operation": "transition",
+                "ticket_id": TICKET,
+                "state": "Done",
+                "idempotency_key": "k",
+            }
+        )
+    assert sent == ["transition"]
+
+
+@pytest.mark.parametrize("store", [Store(), approving(TICKET)], ids=["none", "named"])
+def test_approval_is_read_at_the_write_so_a_dry_run_reads_none_and_writes_nothing(
+    store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    declare(monkeypatch, store)
+    tracker = Linear(one_criterion())
+    outcome = run(tracker, tmp_path, dry_run=True)
+    assert tracker.writes == []
+    assert outcome.dry_run
+    assert getattr(outcome, "write_refusal", None) is None
+    assert store.reads == []

@@ -134,11 +134,22 @@ class Dod:
         return map_dod_checks(self.state)
 
 
+def approval_of(*tickets: str) -> Any:
+    """A stored approval that names ``tickets``, as the closer's reader answers it."""
+    # Imported here, as the ruling model above: the seam loads at a base that has no approval.
+    from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+        ModelLiveApprovalReading,
+    )
+
+    return lambda: ModelLiveApprovalReading(approved_ticket_ids=tickets)
+
+
 def linear_client(
     tracker: Linear,
     state_dir: Path,
     *,
     node: HandlerLinearTicketWriteEffect | None = None,
+    approved: tuple[str, ...] | None = None,
 ) -> LinearTicketNode:
     """The closer's Linear client over the write node's own handler and terminal models."""
     node = node or HandlerLinearTicketWriteEffect(
@@ -161,14 +172,17 @@ def linear_client(
             payload=payload,
         )
 
-    return LinearTicketNode(BusTicketCall(call=call), state_dir)
+    bus_call = BusTicketCall(call=call)
+    if approved is not None:
+        bus_call.approval = approval_of(*approved)
+    return LinearTicketNode(bus_call, state_dir)
 
 
 def run_closer(
     tracker: Linear, state: dict[str, Any], state_dir: Path, ticket_id: str = "OMN-1"
 ) -> ModelTicketOutcome:
     sources = LiveSprintCloserSources(
-        linear=linear_client(tracker, state_dir),
+        linear=linear_client(tracker, state_dir, approved=(ticket_id,)),
         dod=cast(Any, Dod(state)),
         closeout=AllowingCloseout(),
     )

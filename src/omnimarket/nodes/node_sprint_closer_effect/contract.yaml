@@ -16,7 +16,8 @@ description: >-
   holds the ticket and names itself. A merged pull request naming the ticket finds it and proves no criterion, so it never closes one. A ticket of a collaborator, or one whose assignee was not read, gets an evidence comment and keeps its state.
   The state changes first and the Done comment follows only when the ticket reads back Done; a ticket left gets one
   comment naming what is missing, written again only when that changes. The rule lives
-  once, in handler_sprint_closer_eligibility.decide_eligibility. On Temporal the run is one workflow: one activity
+  once, in handler_sprint_closer_eligibility.decide_eligibility. A live run writes only for a ticket the stored approval
+  names in full, read again before every write; without it the outcome says why and nothing is written. On Temporal the run is one workflow: one activity
   lists the tickets, then one activity per ticket, read in places that each take the next ticket when free, within a run budget; a schedule starts it every 2 hours and a SEEN RUNNING mark starts
   one run per change. At its end the run asks node_closer_run_verdict_compute whether it is completed, degraded or
   failed, carries the answer in its result, and ends the workflow as failed when the answer is failed.
@@ -156,6 +157,10 @@ env_dependencies:
       sprint_closer.store_snapshot_root is read; no copy, a damaged copy, a copy the host's keep list gives no bound, or
       one last refreshed longer ago than that bound is unread. An unread list holds every Done. The stored_limits
       record is read the same way, and unread it refuses the run.
+      The live write approval is the store's sprint_closer_live_approval record (approved_ticket_ids, a list of whole
+      ticket ids, no unit). It is read from a declared store only, never from a host's copy, before every write of a
+      live run: no record, an empty list or a list that does not name the ticket writes nothing, and no store, no
+      answer or a record of another shape is unread and writes nothing.
   DOD_VERIFY_CHECK_TIMEOUT_S:
     required: false
     default: "240"

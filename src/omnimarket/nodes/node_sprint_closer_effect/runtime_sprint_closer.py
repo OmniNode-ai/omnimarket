@@ -263,7 +263,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument(
             "--live",
             action="store_true",
-            help="write comments and states (default: dry run)",
+            help="write comments and states of the tickets the stored approval names (default: dry run)",
         )
         p.add_argument("--actor", default=None)
         p.add_argument("--ticket", action="append", default=None)

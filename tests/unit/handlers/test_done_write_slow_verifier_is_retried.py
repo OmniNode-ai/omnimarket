@@ -44,6 +44,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources i
     BusTicketCall,
     LinearTicketNode,
 )
+from tests.nodes.node_sprint_closer_effect.closer_seam import approval_of
 
 pytestmark = pytest.mark.unit
 
@@ -273,7 +274,12 @@ def test_closer_done_write(
     bus = bus_over(Verifier(seconds, refuses=refuses))
     monkeypatch.setattr(lane_bus, "open_lab_run_bus", remote_over(bus, node_loop))
     closer = LinearTicketNode(
-        BusTicketCall(bus_lane="fixture", timeout_seconds=WAIT_S), tmp_path
+        BusTicketCall(
+            bus_lane="fixture",
+            timeout_seconds=WAIT_S,
+            approval=approval_of("OMN-1"),
+        ),
+        tmp_path,
     )
     expected = (
         pytest.raises(RuntimeError, match=raised)

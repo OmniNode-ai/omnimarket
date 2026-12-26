@@ -340,6 +340,53 @@ class ModelSprintCloserLimits(BaseModel):
         return self
 
 
+class EnumLiveWriteRefusal(StrEnum):
+    """Why a live run may not write for a ticket."""
+
+    NO_APPROVAL = "no_approval"
+    APPROVAL_EMPTY = "approval_empty"
+    ANOTHER_TICKET = "approval_names_another_ticket"
+    NUMBER_ONLY_IN_TEXT = "approval_only_contains_the_number"
+    APPROVAL_UNREAD = "approval_unread"
+
+
+class ModelSprintCloserLiveApproval(BaseModel):
+    """The ``sprint_closer_live_approval`` record: the tickets a live run may write for, each named in full."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    approved_ticket_ids: tuple[str, ...]
+
+
+class ModelLiveApprovalReading(BaseModel):
+    """One read of the approval: its tickets, no record (both None), or why it was not read."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    approved_ticket_ids: tuple[str, ...] | None = None
+    unread_reason: str | None = None
+
+
+class ModelLiveWriteRequest(BaseModel):
+    """One write the closer is about to make; a dry run reads no approval."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    dry_run: bool
+    ticket_id: str
+    approval: ModelLiveApprovalReading | None = None
+
+
+class ModelLiveWriteDecision(BaseModel):
+    """Write, or refuse with a reason; a dry run does neither and names no refusal."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    write: bool
+    refusal: EnumLiveWriteRefusal | None = None
+    detail: str = ""
+
+
 class ModelCloseoutRuling(BaseModel):
     """What the closeout decision node answered about one ticket the eligibility rule would close."""
 
@@ -382,6 +429,11 @@ class ModelTicketOutcome(BaseModel):
         default=None,
         description="Why the ticket activity failed after its last attempt; the ticket keeps its state.",
     )
+    write_refusal: EnumLiveWriteRefusal | None = Field(
+        default=None,
+        description="Why a live run made no further write for this ticket; None when nothing was refused.",
+    )
+    write_refusal_detail: str | None = None
     integration_rows_error: str | None = Field(
         default=None,
         description="Error class of a refused or failed integration-rows read; the verdict rests on the other bases.",
