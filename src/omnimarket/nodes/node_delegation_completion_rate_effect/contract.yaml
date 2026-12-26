@@ -115,7 +115,9 @@ overlay:
 
 metadata:
   ticket: OMN-23108
-  transport_type: [inmemory, http]
+  # The one wire transport the node's code opens (handlers/projection_http_transport.py). One value: the compliance
+  # sweep reads a single transport name here.
+  transport_type: http
 
 # OMN-19998: listed in event_bus.publish_topics only so the topic is provisioned and granted at boot; this node's Python does not publish it.
 provisioning_only_publish_topics:
