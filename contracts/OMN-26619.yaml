@@ -77,6 +77,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_failed_units_alarm_omn26619.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn26619-failed-unit-state-change
+  description: 'While the failed-units alarm of a host is open, a service unit that newly enters failed is said once, and it is said again only after it read recovered. This replaces the once-per-episode reading of AC14 for a unit that was not yet said.'
+  source: manual
+  binds_ac:
+  - AC14
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_failed_units_alarm_omn26619.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn26619-ac15
   description: 'AC15: a daily ledger backup whose newest check row raises an alert, or that has no check row in the read window, raises one alarm on the alert channel and one recovery message when the check passes'
   source: manual

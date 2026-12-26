@@ -80,6 +80,13 @@ FAILED_UNITS_COMMAND: tuple[str, ...] = (
     "onex-*",
 )
 
+UNIT_STATE_COMMAND: tuple[str, ...] = (
+    "systemctl",
+    "--user",
+    "show",
+    "--property=Id,ActiveState,Result",
+)
+
 
 class ModelDecisionPinDeclaration(BaseModel):
     """The node contract's ``decision_pin`` section (OMN-28075)."""
@@ -138,6 +145,9 @@ class ModelSilentFailureAlarmOptions(BaseModel):
     # The command that lists this host's failed service units, one unit name first on each line (OMN-26619).
     # None is off; ``from_environment`` fills the systemd command on a host that has systemctl.
     failed_units_command: tuple[str, ...] | None = None
+    # Reads ``Id``, ``ActiveState`` and ``Result`` of the named units, so a unit that is only running again is not taken as
+    # recovered (OMN-28112). The unit names are appended. None takes a unit absent from the failed list as recovered.
+    unit_state_command: tuple[str, ...] | None = None
     # Raise the daily ledger backup from its check's newest ledger row (OMN-26619); ``from_environment`` turns it on.
     watch_daily_backup: bool = False
     # The installed commit pin of the landing decision, read against the merged changes of the nodes it pins (OMN-28075).
@@ -313,7 +323,10 @@ class ModelSilentFailureAlarmOptions(BaseModel):
             and shutil.which("systemctl") is not None
         ):
             options = options.model_copy(
-                update={"failed_units_command": FAILED_UNITS_COMMAND}
+                update={
+                    "failed_units_command": FAILED_UNITS_COMMAND,
+                    "unit_state_command": UNIT_STATE_COMMAND,
+                }
             )
         pin_file = Path(
             ModelDecisionPinDeclaration.packaged().installed_file
