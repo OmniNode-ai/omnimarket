@@ -27,6 +27,7 @@ from omnimarket.nodes.node_lab_work_unit_effect import (
 )
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
     ModelLabCodeDraft,
+    request_digest,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.protocols import (
     HostReading,
@@ -226,6 +227,7 @@ def test_the_host_says_it_took_a_unit_before_its_receipt() -> None:
         "work_unit_id": "lw-0123456789abcdef",
         "taken_by": "h1",
         "lane": "test-lane",
+        "request_digest": request_digest(_request("h1")),
     }
 
 

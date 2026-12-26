@@ -148,6 +148,7 @@ command_senders:
   - {sender: node_gpu_power_caps_effect, unit_id_from: new per run, host_from: the request, replay_can_change_host: false, covered: true}
   - {sender: node_host_reading_effect, unit_id_from: new per run, host_from: the host under test, replay_can_change_host: false, covered: true}
   - {sender: onex lab-work run, unit_id_from: new per call, host_from: placement at call time, replay_can_change_host: false, covered: true}
+  - {sender: node_session_recovery_orchestrator, unit_id_from: "rec- + session lane + compaction + name", host_from: placement at send time, replay_can_change_host: true, covered: false}
   - {sender: node_morning_ground_state_orchestrator, unit_id_from: "mgs- + run + phase", host_from: placement at send time, replay_can_change_host: true, covered: false}
 # HOW THE CALLER READS. The caller (omnimarket.lab_work.bus.LabWorkCaller, behind
 # `onex lab-work run` and `onex lab-work hosts`) is a one-shot reader: it listens for

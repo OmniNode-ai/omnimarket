@@ -266,7 +266,7 @@ def test_a_sent_unit_is_not_shown_as_started_and_its_end_is_stored() -> None:
 
     def ended(row: object, **fields: object) -> str | None:
         event = ModelLabFillUnitEvent.model_validate(
-            {"work_unit_id": sent.plan_unit_key, **fields}
+            {"work_unit_id": sent.plan_unit_key, "host": sent.host, **fields}
         )
         new_row = next_row(row, event)
         return None if new_row is None else new_row.state
@@ -362,7 +362,9 @@ def _taken(key: str) -> ModelLabWorkUnitTaken:
 
 
 def _receipt(key: str) -> ModelLabFillUnitEvent:
-    return ModelLabFillUnitEvent(work_unit_id=key, status="completed", exit_code=0)
+    return ModelLabFillUnitEvent(
+        work_unit_id=key, host="h1", status="completed", exit_code=0
+    )
 
 
 def test_a_unit_nobody_takes_is_not_taken_is_named_once(
@@ -482,7 +484,9 @@ def test_a_late_result_is_written_beside_not_taken_is_named(
     table, reader, key = _sent_unit(monkeypatch)
     _ticked(table, reader, 1000)
     _ticked(table, reader, 1000 + _LIMIT)
-    late = ModelLabFillUnitEvent.model_validate({"work_unit_id": key, **fields})
+    late = ModelLabFillUnitEvent.model_validate(
+        {"work_unit_id": key, "host": "h1", **fields}
+    )
 
     assert _fold(table, late) is None
     row, version = StateIoCodec().decode(table.rows[key][0]), table.rows[key][1]
