@@ -5,7 +5,7 @@ summary: The write-time tenant resolver waited up to 20 s for every event whose 
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers: [AC3]
+delivers: [AC1, AC2, AC3]
 context:
   ac_binding_provenance:
     dod-omn22629-ac1-accepted-20261125t1345z:
