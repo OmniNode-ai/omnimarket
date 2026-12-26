@@ -62,6 +62,9 @@ from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_po
     ModelPoolMarkDiffRequest,
     ModelPoolMarkEvent,
 )
+from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_rotation import (
+    ModelRotationMark,
+)
 from omnimarket.nodes.node_claude_token_pool_effect.protocols.protocol_pool_mark_events import (
     ProtocolPoolMarkEventSink,
 )
@@ -441,6 +444,7 @@ class HandlerClaudeTokenPool:
             "revoked_at": None,
             "limited_at": None,
             "revoke_cause": None,
+            "revoked_here": False,
         }
         if known is not None:
             known.update(entry)
@@ -531,7 +535,12 @@ class HandlerClaudeTokenPool:
 
         A local limit or revocation observed after the source wrote its snapshot (``marks_at``) is newer
         than the snapshot and is kept, so a host that recorded a real limit the source has not seen yet
-        never loses it; a local mark older than the snapshot, or one with no recorded time, is cleared.
+        never loses it; a local limit older than the snapshot, or one with no recorded time, is cleared.
+
+        A revocation this host saw itself (``revoked_here``) is judged on evidence about the label, never
+        on the snapshot's age, which moves with every pool operation on the source: it stays until the
+        source holds its own revoke of it (from then on the source's mark is followed) or a later probe or
+        limit of the same token. A revocation copied from the source ends when the source's does.
         """
         now = _stamp(self._now())
         snapshot = _stamp(request.marks_at) if request.marks_at else None
@@ -559,7 +568,14 @@ class HandlerClaudeTokenPool:
             )
             if local_limit_newer:
                 until = max(until or "", was_until or "") or None
-            revoked = mark.revoked or local_revoke_newer
+            if mark.revoked:
+                entry.pop("revoked_here", None)
+            local_revoke_kept = local_revoke_newer or (
+                was_revoked
+                and bool(entry.get("revoked_here"))
+                and not self._source_saw_later(mark, entry)
+            )
+            revoked = mark.revoked or local_revoke_kept
             if until != was_until or revoked != was_revoked:
                 changed.append(mark.label)
             entry["until"] = until
@@ -572,16 +588,25 @@ class HandlerClaudeTokenPool:
                 if revoked
                 else None
             )
-            # The mark's cause travels with it. A local revoke newer than the snapshot keeps the
+            # The mark's cause travels with it. A kept local revoke keeps the
             # cause it was marked with (an entry without one, from before the field, stays without:
             # it reads as revoked); when revoked ends, so does the cause.
             mark_cause = getattr(mark, "revoke_cause", None)
             if revoked:
-                if not local_revoke_newer:
+                if not local_revoke_kept:
                     entry["revoke_cause"] = mark_cause or "revoked"
             else:
                 entry["revoke_cause"] = None
+                entry.pop("revoked_here", None)
         return tuple(changed)
+
+    @staticmethod
+    def _source_saw_later(mark: ModelRotationMark, entry: dict[str, Any]) -> bool:
+        """Whether the source probed this token, or saw it hit a limit, after the revoke held here."""
+        if mark.fingerprint not in (None, entry.get("fingerprint")):
+            return False
+        since = entry.get("revoked_at") or ""
+        return any((seen or "") > since for seen in (mark.probed_at, mark.limited_at))
 
     def _clear_revokes(
         self, pool: dict[str, Any], request: ModelClaudeTokenPoolRequest
@@ -604,6 +629,7 @@ class HandlerClaudeTokenPool:
                 continue
             entry["revoked_at"] = None
             entry["revoke_cause"] = None
+            entry.pop("revoked_here", None)
             cleared.append(command.label)
         return tuple(cleared)
 
@@ -666,6 +692,7 @@ class HandlerClaudeTokenPool:
             if command.action == "clear":
                 entry["revoked_at"] = None
                 entry["revoke_cause"] = None
+                entry.pop("revoked_here", None)
                 if command.new_until is not None:
                     # the probe answered ok but found the account limited: out until that reset
                     entry["until"] = _stamp(command.new_until)
@@ -740,6 +767,7 @@ class HandlerClaudeTokenPool:
             return None
         entry["revoked_at"] = _stamp(self._now())
         entry["revoke_cause"] = request.cause
+        entry["revoked_here"] = True
         if request.cause == "challenged":
             return (
                 f"ALERT claude-pool host={self._host} challenged={label}: a 403 challenge "
@@ -750,8 +778,10 @@ class HandlerClaudeTokenPool:
 
     def _revoked_alert(self, label: str) -> str:
         return (
-            f"ALERT claude-pool host={self._host} revoked={label}: its OAuth token "
-            "was revoked; re-add it with `python -m "
+            f"ALERT claude-pool host={self._host} revoked={label}: its login was "
+            "refused. Check the account's subscription and payment first (a plan that "
+            "ended or a payment past due refuses a good token); only if the OAuth token "
+            "was revoked, re-add it with `python -m "
             f"omnimarket.nodes.node_claude_token_pool_effect add --label {label} --force`"
         )
 
@@ -858,6 +888,7 @@ class HandlerClaudeTokenPool:
                 uses=t.get("uses", 0),
                 last_used_at=t.get("last_used_at"),
                 revoked_at=t.get("revoked_at"),
+                revoked_here=bool(t.get("revoked_at") and t.get("revoked_here")),
                 limited_at=t.get("limited_at"),
                 probed_at=t.get("probed_at"),
                 # an entry without a cause, from before the field, reads as revoked

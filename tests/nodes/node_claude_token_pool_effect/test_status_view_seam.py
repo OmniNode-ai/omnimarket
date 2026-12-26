@@ -112,7 +112,12 @@ def source_host(home: Path, now: datetime) -> HandlerClaudeTokenPool:
 def mac_pool(tmp: Path, now: datetime) -> HandlerClaudeTokenPool:
     """The Mac's pool: its marks date from before the source cleared onexbot, and nothing has synced them."""
     pool = pool_on(tmp, "mac", tmp / "mac" / "mirror.json", now - timedelta(days=2))
-    pool.handle(ModelClaudeTokenPoolRequest(operation="mark_revoked", label="onexbot"))
+    pool.handle(
+        ModelClaudeTokenPoolRequest(
+            operation="sync_marks",
+            marks=(ModelRotationMark(label="onexbot", revoked=True),),
+        )
+    )
     return pool
 
 
