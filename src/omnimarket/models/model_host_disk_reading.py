@@ -24,6 +24,9 @@ DiskClassName = Literal[
     "docker_exited_containers",
     "worktrees",
     "lab_run",
+    "lab_database",
+    "temp",
+    "user_cache",
 ]
 FILESYSTEM_CLASSES: tuple[DiskClassName, ...] = ("uv_cache", "worktrees", "lab_run")
 DOCKER_CLASSES: tuple[DiskClassName, ...] = (
@@ -33,6 +36,9 @@ DOCKER_CLASSES: tuple[DiskClassName, ...] = (
     "docker_exited_containers",
 )
 ALL_CLASSES: tuple[DiskClassName, ...] = FILESYSTEM_CLASSES + DOCKER_CLASSES
+#: Read and published only on a host that declares a root for them (OMN-28171): the lab database folders, the temp
+#: folder and the user caches. ``ALL_CLASSES`` stays the set every host reading carries.
+OPTIONAL_CLASSES: tuple[DiskClassName, ...] = ("lab_database", "temp", "user_cache")
 FailureReason = Literal[
     "volume_unreadable", "class_sizes_exceed_volume", "publish_refused"
 ]
@@ -122,6 +128,7 @@ __all__: list[str] = [
     "ALL_CLASSES",
     "DOCKER_CLASSES",
     "FILESYSTEM_CLASSES",
+    "OPTIONAL_CLASSES",
     "DiskClassName",
     "FailureReason",
     "ModelDiskClassReading",

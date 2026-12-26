@@ -46,6 +46,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.adapter_host_disk_
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.disk_alarm import (
     DiskFault,
     baseline_of,
+    drop_faults,
     grower,
     load_disk_alarm,
     raise_disk_alarms,
@@ -555,6 +556,16 @@ class HandlerLabDiskWatermark:
                 now,
                 declared.horizon_hours,
                 grower(baseline_of(folders, now, span), sizes, unread),
+            ),
+            *drop_faults(
+                row.name,
+                reading.volumes,
+                volumes,
+                folders,
+                sizes,
+                unread,
+                now,
+                row.sudden_drop,
             ),
             *(
                 DiskFault(
