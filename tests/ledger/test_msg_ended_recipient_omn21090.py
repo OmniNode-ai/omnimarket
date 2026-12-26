@@ -7,9 +7,11 @@ The handler runs as the serve binds it, on the database port held in memory: no 
 
 from __future__ import annotations
 
+import json
+import sqlite3
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import NoReturn
+from typing import Any, NoReturn
 from uuid import uuid4
 
 import pytest
@@ -19,6 +21,9 @@ from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendReceipt,
     ModelWorkLedgerAppendRequest,
+)
+from omnimarket.nodes.node_work_ledger_append_effect.adapters.database_flip import (
+    PostgresLedgerStore,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.adapters.in_memory_bus_ledger import (
     InMemoryBusLedgerJudge,
@@ -185,3 +190,101 @@ def test_a_serve_on_the_file_refuses_before_its_append_command() -> None:
 
     assert receipt.status is EnumWorkLedgerAppendStatus.REFUSED
     assert "msg-recipients-ended" in receipt.message
+
+
+def test_only_the_second_message_to_an_ended_lane_refuses_the_request() -> None:
+    handler, store = _serve()
+    head = store.head
+    request_id = uuid4()
+    rows = "".join(
+        f"2026-01-02T00:00:0{n}Z | MSG | from=writer | to={lane} | req={request_id} | do it\n"
+        for n, lane in enumerate(("back", "done"))
+    )
+    request = ModelWorkLedgerAppendRequest(
+        request_id=request_id,
+        rows=rows,
+        requested_by_lane="writer",
+        requesting_host="serve",
+        requested_at=datetime(2026, 1, 2, tzinfo=UTC),
+    )
+
+    receipt = handler.handle(request, writer_principal="writer")
+
+    assert receipt.status is EnumWorkLedgerAppendStatus.REFUSED
+    assert "done ended 2026-01-01T01:00:00Z parent=boss" in receipt.message
+    assert store.head == head
+
+
+class _Table:
+    """``work_ledger_rows`` on a real SQL engine, under the columns of its migration."""
+
+    def __init__(self) -> None:
+        self.db = sqlite3.connect(":memory:", check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute(
+            "CREATE TABLE work_ledger_rows (ledger_id TEXT, ledger_seq INTEGER, "
+            "row_ts TEXT, row_type TEXT, row_lane TEXT, raw_row TEXT)"
+        )
+        history = [row for row in _HISTORY if row[2].split(" ")[0] != "lane=again"]
+        for seq, (row_type, ts, cells) in enumerate(history):
+            self.db.execute(
+                "INSERT INTO work_ledger_rows VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    "rolling-work-ledger",
+                    seq,
+                    ts,
+                    row_type,
+                    cells.split(" ")[0].removeprefix("lane="),
+                    f"{ts} | {row_type} | {cells} | text",
+                ),
+            )
+
+    async def connect(self, dsn: str) -> _Table:
+        return self
+
+    async def fetch(self, sql: str, *args: Any) -> list[sqlite3.Row]:
+        # The schema prefix and the array parameter are the two things this engine spells otherwise.
+        statement = sql.replace("omninode_internal.", "").replace(
+            "= ANY($2::text[])", "IN (SELECT value FROM json_each($2))"
+        )
+        values = [json.dumps(a) if isinstance(a, list) else a for a in args]
+        named = {str(n): value for n, value in enumerate(values, start=1)}
+        return self.db.execute(statement, named).fetchall()
+
+    async def close(self) -> None:
+        return None
+
+
+class _DatabaseReads(InMemoryBusLedgerStore):
+    """The bus store port whose lane read is the database serve's own."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.database = PostgresLedgerStore(
+            "dsn",
+            latest_row_types=frozenset(),
+            window_hours=24,
+            connect=_Table().connect,
+        )
+
+    def lane_rows(self, lanes: Sequence[str]) -> str:
+        return self.database.lane_rows(lanes)
+
+
+@pytest.mark.parametrize(
+    ("to", "status"),
+    [
+        ("done", EnumWorkLedgerAppendStatus.REFUSED),
+        ("done,back", EnumWorkLedgerAppendStatus.ACCEPTED),
+    ],
+)
+def test_the_database_read_names_the_ended_lane(
+    to: str, status: EnumWorkLedgerAppendStatus
+) -> None:
+    handler, _ = _serve(_DatabaseReads())
+
+    receipt, _sent = _send(handler, f"to={to}")
+
+    assert receipt.status is status
+    assert "done ended 2026-01-01T01:00:00Z parent=boss" in receipt.message
+    assert "back ended" not in receipt.message
