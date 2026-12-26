@@ -4,8 +4,10 @@
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
+from typing import TypeGuard
 
 import pytest
 import yaml
@@ -21,6 +23,13 @@ JOB = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf
 
 def _steps(prefix: str) -> list[dict[str, object]]:
     return [s for s in JOB["steps"] if str(s.get("name", "")).startswith(prefix)]
+
+
+def _calls(node: ast.AST, *names: str) -> TypeGuard[ast.Call]:
+    if not isinstance(node, ast.Call):
+        return False
+    called = node.func
+    return getattr(called, "id", getattr(called, "attr", None)) in names
 
 
 def test_both_pytest_steps_run_the_same_workers_and_keep_a_file_together() -> None:
@@ -81,3 +90,33 @@ def test_a_worker_without_a_server_refuses() -> None:
     }
     with pytest.raises(RuntimeError, match="gw2 has no Postgres server"):
         use_worker_postgres(env)
+
+
+def test_the_cases_with_a_random_value_have_a_fixed_name() -> None:
+    """Each worker collects for itself; a random value in a test's name stops the group."""
+    files = (
+        "tests/test_delegation_bus_probe.py",
+        "tests/test_omn20651_terminal_missing_tenant_real_postgres.py",
+        "tests/unit/delegation/test_omn25856_terminal_carries_provider_generation_id.py",
+    )
+    for name in files:
+        tree = ast.parse((ROOT / name).read_text(encoding="utf-8"))
+        marks = [
+            d
+            for f in ast.walk(tree)
+            if isinstance(f, ast.FunctionDef | ast.AsyncFunctionDef)
+            for d in f.decorator_list
+        ]
+        random_calls = [
+            n for m in marks for n in ast.walk(m) if _calls(n, "uuid4", "uuid1")
+        ]
+        named = [
+            n
+            for m in marks
+            for p in ast.walk(m)
+            if _calls(p, "param") and any(k.arg == "id" for k in p.keywords)
+            for n in ast.walk(p)
+            if _calls(n, "uuid4", "uuid1")
+        ]
+        assert random_calls, name
+        assert len(named) == len(random_calls), name
