@@ -14,6 +14,9 @@ from omnimarket.handlers.adapter_work_ledger_rows_reader import (
     SubprocessLedgerRowsReader,
 )
 from omnimarket.models.landing_priority import ModelLandingPriority
+from omnimarket.models.model_pr_landing_ledger_hold import (
+    ModelPrLandingLedgerHold,
+)
 from omnimarket.nodes.node_landing_ready_limit_effect.adapters.ready_limit_adapters import (
     BusReadyTickets,
     BusReadyWriter,
@@ -33,9 +36,6 @@ from omnimarket.nodes.node_landing_ready_limit_effect.protocols.protocol_ready_l
     ProtocolReadyLimitPorts,
     ProtocolReadyTickets,
     ProtocolReadyWriter,
-)
-from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_facts import (
-    ModelPrLandingLedgerHold,
 )
 
 
@@ -64,7 +64,14 @@ class LiveReadyLimitPorts:
         )
 
     def tickets(self, settings: ModelLandingPriority) -> ProtocolReadyTickets:
-        return BusReadyTickets(settings)
+        return BusReadyTickets(
+            settings,
+            call=bus_call(
+                lane=settings.bus_lane,
+                timeout_s=settings.bus_timeout_seconds,
+                environ=self._environ,
+            ),
+        )
 
     def writer(self, settings: ModelLandingPriority) -> ProtocolReadyWriter:
         return BusReadyWriter(

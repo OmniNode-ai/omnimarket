@@ -36,6 +36,9 @@ from omnimarket.handlers.overlay_store.customer_path_settings import (
 )
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.landing_priority import ModelLandingPriority
+from omnimarket.models.model_pr_landing_ledger_hold import (
+    ModelPrLandingLedgerHold,
+)
 from omnimarket.models.model_repo_write_io import (
     EnumRepoWriteOperation,
     ModelRepoWriteRequest,
@@ -53,9 +56,6 @@ from omnimarket.nodes.node_landing_ready_limit_effect.protocols.protocol_ready_l
     ReadyLimitReadError,
     ReadyLimitWriteError,
 )
-from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_facts import (
-    ModelPrLandingLedgerHold,
-)
 from omnimarket.protocols.protocol_ledger_rows_reader import (
     LedgerReadError,
     ProtocolLedgerRowsReader,
@@ -68,6 +68,7 @@ OWNER = "OmniNode-ai"
 HOLDS_READER = "landing-controller"
 NO_NEW_COMMITS = "no new commits"
 LANDING_EFFECT = "omnimarket.nodes.node_pr_landing_github_effect"
+TICKET_EFFECT = "omnimarket.nodes.node_linear_ticket_write_effect"
 
 #: One command in, its terminal event out.
 BusCall = Callable[[ModelScmTopics, BaseModel, UUID], ModelScmTerminal]
@@ -202,8 +203,9 @@ def _hold(row: Row, freed: frozenset[str]) -> ModelPrLandingLedgerHold:
 
 
 class BusReadyTickets:
-    def __init__(self, settings: ModelLandingPriority) -> None:
+    def __init__(self, settings: ModelLandingPriority, *, call: BusCall) -> None:
         self._settings = settings
+        self._call = call
 
     def read(
         self, tickets: Collection[str], *, max_age_seconds: int
@@ -212,32 +214,25 @@ class BusReadyTickets:
             MAX_READ_BATCH,
             EnumTicketOperation,
         )
-        from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_call import (
-            TicketBusCallError,
-            bus_ticket_call,
-        )
 
-        call = bus_ticket_call(
-            bus_lane=self._settings.bus_lane,
-            timeout_s=self._settings.bus_timeout_seconds,
-        )
+        topics = ticket_effect_topics()
         parents: dict[str, str | None] = {}
         unread: dict[str, str] = {}
         ids = sorted(tickets)
         for start in range(0, len(ids), MAX_READ_BATCH):
             asked = ids[start : start + MAX_READ_BATCH]
+            correlation_id = uuid4()
+            request = ModelTicketWriteRequest(
+                correlation_id=correlation_id,
+                operation=EnumTicketOperation.READ_BATCH,
+                ticket_ids=tuple(asked),
+                max_age_s=max_age_seconds,
+                idempotency_key=uuid4().hex,
+                requested_by_lane=LANE,
+            )
             try:
-                terminal = call(
-                    ModelTicketWriteRequest(
-                        correlation_id=uuid4(),
-                        operation=EnumTicketOperation.READ_BATCH,
-                        ticket_ids=tuple(asked),
-                        max_age_s=max_age_seconds,
-                        idempotency_key=uuid4().hex,
-                        requested_by_lane=LANE,
-                    )
-                )
-            except TicketBusCallError as exc:
+                terminal = self._call(topics, request, correlation_id)
+            except ReadyLimitWriteError as exc:
                 raise ReadyLimitReadError(f"tickets: {exc}") from exc
             result = terminal.payload.get("result")
             entries = result.get("batch") if isinstance(result, dict) else None
@@ -308,6 +303,15 @@ def refusal(terminal: ModelScmTerminal) -> str:
     result = payload.get("result")
     said = result if isinstance(result, dict) else payload
     return f"{said.get('reason') or payload.get('reason') or 'failed'}: {said.get('detail') or payload.get('detail') or ''}"
+
+
+def ticket_effect_topics() -> ModelScmTopics:
+    """The ticket effect's topics, as its own contract declares them."""
+    text = resources.files(TICKET_EFFECT).joinpath("contract.yaml").read_text("utf-8")
+    dispatch = yaml.safe_load(text)["runtime_dispatch"]
+    return ModelScmTopics(
+        command=dispatch["command_topic"], **dispatch["terminal_events"]
+    )
 
 
 def landing_effect_topics() -> ModelScmTopics:

@@ -9,6 +9,9 @@ contract_version: {major: 1, minor: 0, patch: 0}
 node_type: EFFECT_GENERIC
 node_version: {major: 1, minor: 0, patch: 0}
 
+dependency_ownership:
+  container: "Owned by the timer entry point, which builds the container with the live ports of its host."
+
 description: >
   Keeps a declared number of our pull requests ready for review in each landing
   repository, in a declared order. The order is a list of classes, each named by

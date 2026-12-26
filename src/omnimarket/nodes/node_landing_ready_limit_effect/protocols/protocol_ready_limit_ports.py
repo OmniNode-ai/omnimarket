@@ -9,12 +9,12 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from omnimarket.models.landing_priority import ModelLandingPriority
+from omnimarket.models.model_pr_landing_ledger_hold import (
+    ModelPrLandingLedgerHold,
+)
 from omnimarket.nodes.node_landing_ready_limit_effect.models.model_ready_limit import (
     ModelReadyChange,
     ModelTicketParents,
-)
-from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_facts import (
-    ModelPrLandingLedgerHold,
 )
 
 
