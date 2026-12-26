@@ -81,6 +81,11 @@ def mark_events(
         )
         if revoke is not None:
             changes.append((label, revoke))
+        retired = was.get("retired_at"), now.get("retired_at")
+        if retired[0] is None and retired[1] is not None:
+            changes.append((label, "retired"))
+        elif retired[0] is not None and retired[1] is None:
+            changes.append((label, "retire_cleared"))
     return tuple(
         ModelPoolMarkEvent(
             who=who,

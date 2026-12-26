@@ -67,6 +67,10 @@ description: >
   A revoke a host saw itself (revoked_here) is not cleared by a newer source snapshot: the sync keeps it until the source
   holds its own revoke of it or a later probe or limit of the same token, and that host's tick re-tests it under the
   revoke_recheck block, so a host that does not hold the marks probes only those labels.
+  retire --label L (OMN-23895) marks a label an operator no longer uses (a canceled login): resolve, pin, assign, spread and
+  the tick's swap never draw it, the limit and revoke rechecks never probe it, and the tick swaps a login off it; retire
+  --off takes the mark off. The mark leaves the label's other marks as they are. Run it on the marks-source host: the mirror
+  carries it to every host. A mark set on another host is kept through the sync until the source holds it too.
   After its pass the tick also says which pool label this host's login is, on a login board of one small record per host
   beside the marks source's mirror (a host name and a label, never a token or a fingerprint), then reads every label fresh
   and rewrites the host's labels mirror: one line naming each label with its limit state, the reset it reads and the hosts
@@ -132,7 +136,7 @@ descriptor:
 
 # The node's result goes to the runner's shell, and every change of a token mark (a limit set, replaced or cleared, a revoke
 # set, confirmed or cleared; verbs mark_limited, mark_revoked, add, sync_marks, clear_revokes, apply_limit_rechecks,
-# apply_revoke_rechecks) also leaves one ModelPoolMarkEvent (who, at, verb, host, label, change, cause) on the topic the host's
+# apply_revoke_rechecks, retire) also leaves one ModelPoolMarkEvent (who, at, verb, host, label, change, cause) on the topic the host's
 # overlay names in mark_events.topic, on the bus its event_bus block names (OMN-19998). The topic below is the one the overlay
 # in the overlays repository declares; an overlay without a mark_events block publishes nothing and the result says
 # mark_events_state=not_configured. The node is a local invocation, so event_bus stays empty (the runtime-dogfood check

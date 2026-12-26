@@ -40,6 +40,8 @@ class ModelRotationMark(BaseModel):
     #: is not an instant, or names no zone, is refused rather than kept as a limit that never ends.
     until: str | None = None
     revoked: bool = False
+    #: The source holds this label as retired. An older mirror without the key reads ``False``.
+    retired: bool = False
     #: Optional facts a newer source mirror carries so a host can tell a stale revoke from a real one; an
     #: older mirror without them reads exactly as before (the stale-revoke rule then has nothing to go on).
     fingerprint: str | None = None
@@ -326,7 +328,9 @@ class ModelRotationEvent(BaseModel):
     host: str
     from_label: str | None
     to_label: str | None
-    reason: Literal["limited", "revoked", "absent", "spread", "assigned", "shared"]
+    reason: Literal[
+        "limited", "revoked", "absent", "spread", "assigned", "shared", "retired"
+    ]
     at: datetime
 
 
@@ -360,7 +364,9 @@ class ModelClaudeTokenRotationResult(BaseModel):
     host: str
     rank: int
     outcome: Literal["kept", "swapped", "unmanaged", "no_usable", "planned", "spread"]
-    in_use_state: Literal["usable", "limited", "revoked", "unmanaged", "absent"]
+    in_use_state: Literal[
+        "usable", "limited", "revoked", "unmanaged", "absent", "retired"
+    ]
     from_label: str | None = None
     to_label: str | None = None
     order: tuple[str, ...] = ()
@@ -419,7 +425,7 @@ class ModelClaudeTokenAssignResult(BaseModel):
     host: str = Field(min_length=1)
     label: str = Field(min_length=1)
     outcome: Literal["assigned", "unchanged", "refused"]
-    refusal: Literal["limited", "revoked", "unknown_label", "none"] = "none"
+    refusal: Literal["limited", "revoked", "retired", "unknown_label", "none"] = "none"
     from_label: str | None = None
     #: The label is held first in the host's draw until released, so the pool's resolve hands it to new lanes.
     pinned: bool = False

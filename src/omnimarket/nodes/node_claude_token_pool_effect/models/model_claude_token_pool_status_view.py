@@ -41,7 +41,7 @@ class ModelPoolLabelState(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     label: str
-    state: Literal["usable", "limited", "revoked", "challenged"]
+    state: Literal["usable", "limited", "revoked", "challenged", "retired"]
     #: When a ``limited`` label's limit ends (UTC stamp); ``None`` for every other state.
     reset: str | None
     #: The hosts whose latest fresh login record names this label.
