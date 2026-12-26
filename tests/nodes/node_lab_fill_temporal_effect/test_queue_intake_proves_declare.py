@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Collection
 from pathlib import Path
@@ -32,6 +33,13 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
 )
 from tests.nodes.node_lab_fill_temporal_effect.test_queue_intake_continuation_delivers import (
     _Door,
+)
+from tests.nodes.node_lane_fill_tick_effect.test_open_change_delivers_corrected_omn28196 import (
+    CLAIMED_EMPTY_EXEMPT,
+    CLAIMED_WITH_EXEMPT,
+    DESCRIPTION,
+    UNSET,
+    BackfillFixture,
 )
 
 WATCHED = "omnimarket#7"
@@ -461,7 +469,7 @@ def _producer_row(case: Case) -> ProducerRow:
         ticket_title="Ticket title",
         ticket_text="src/pkg/app.py",
         ticket_state="Backlog",
-        live_criteria=case.ticket or [],
+        live_criteria=case.ticket,
         pr_files=["src/pkg/app.py"],
         pr_title="change the thing",
         contract=None,
@@ -478,8 +486,9 @@ def test_delivers_corrected_at_the_producer_door(name: str) -> None:
     case = CASES[name]
     row = _producer_row(case)
     if case.ticket is None:
-        # The producer is handed the ticket's criteria; with none it writes no row, as before.
-        assert (row.status, row.brief) == ("park", "")
+        # No row without the ticket's criteria, and no park: the next pass reads the ticket again.
+        assert (row.status, row.brief, row.park_key) == ("refused", "", None)
+        assert row.refusals[0].startswith("TICKET-UNREAD pkg#7 on OMN-1: ")
         return
     if case.refused:
         assert (row.status, row.brief) == ("refused", "")
@@ -538,3 +547,71 @@ def test_delivers_corrected_reads_the_ticket_once(
     monkeypatch.setattr(fill, "_ticket_reader", lambda *_: read)
     assert door.load(_queue_line(case.said))[0] == 0
     assert asked == [TICKET]
+
+
+def test_delivers_corrected_producer_ticket_read_without_criteria_parks() -> None:
+    row = _producer_row(Case("AC4", [], ("proves: AC2",)))
+    assert (row.status, row.reason) == ("park", "no-labelled-criteria")
+    assert row.park_key
+
+
+def test_delivers_corrected_backfill_lane_name_of_the_fixture(tmp_path: Path) -> None:
+    fill = BackfillFixture(tmp_path, DESCRIPTION)
+    names, skipped = fill.run()
+    assert names == (fill.lane,), skipped
+
+
+def test_delivers_corrected_backfill_claim_before_selection(tmp_path: Path) -> None:
+    fill = BackfillFixture(tmp_path, DESCRIPTION)
+    fill.claim(CLAIMED_WITH_EXEMPT)
+    names, skipped = fill.run()
+    assert (names, skipped) == ((), {"queued": 1})
+    assert fill.queue.document(fill.lane) == fill.line(CLAIMED_WITH_EXEMPT)
+
+
+@pytest.mark.parametrize("claimed", [CLAIMED_WITH_EXEMPT, CLAIMED_EMPTY_EXEMPT])
+def test_delivers_corrected_backfill_claim_between_selection_and_enqueue(
+    tmp_path: Path, claimed: str
+) -> None:
+    fill = BackfillFixture(tmp_path, DESCRIPTION)
+    fill.store.arrives = lambda: fill.claim(claimed)
+    names, skipped = fill.run()
+    assert fill.store.arrives is None, "the barrier never ran"
+    assert fill.queue.document(fill.lane) == fill.line(claimed)
+    assert (names, skipped) == ((), {"already-stored": 1})
+    assert fill.queue.row(fill.lane)["state"] == "done"
+
+
+def test_delivers_corrected_backfill_claim_after_the_enqueue(tmp_path: Path) -> None:
+    fill = BackfillFixture(tmp_path, DESCRIPTION)
+    assert fill.run()[0] == (fill.lane,)
+    stored = fill.queue.document(fill.lane)
+    assert fill.queue.lease(fill.lane, "run-1")
+    assert fill.queue.complete(fill.lane, "run-1")
+    assert fill.run() == ((), {"queued": 1})
+    assert fill.queue.document(fill.lane) == stored
+
+
+def test_delivers_corrected_backfill_ticket_unread_is_not_a_ticket_without_criteria(
+    tmp_path: Path,
+) -> None:
+    fill = BackfillFixture(tmp_path, UNSET)
+    assert fill.run() == ((), {"ticket-unread": 1})
+    assert fill.queue.document(fill.lane) is None
+
+
+def test_delivers_corrected_backfill_missing_ticket_is_counted_unread(
+    tmp_path: Path,
+) -> None:
+    fill = BackfillFixture(tmp_path, DESCRIPTION)
+    (snapshot,) = tmp_path.glob("linear-*.json")
+    snapshot.write_text(json.dumps({"operator": "op-id", "issues": []}))
+    assert fill.run() == ((), {"ticket-unread": 1})
+
+
+def test_delivers_corrected_backfill_ticket_read_without_criteria(
+    tmp_path: Path,
+) -> None:
+    fill = BackfillFixture(tmp_path, "no checkbox here")
+    assert fill.run() == ((), {"no-line-park": 1})
+    assert fill.queue.document(fill.lane) is None

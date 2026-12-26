@@ -14,9 +14,9 @@ from collections import Counter
 
 from omnimarket.handlers.pr_repair_facts import (
     CLOSED_TICKET_TYPES,
-    CRITERION_LINE,
     HELD_CLASSES,
     TICKET_PATTERN,
+    criterion_lines,
     failing_checks,
     repair_lane_name,
 )
@@ -99,8 +99,11 @@ class HandlerUnworkedRepairLine:
                 continue
             ticket = named.group(0).upper()
             issue = issues.get(ticket)
-            if issue is None or str(issue.get("statusType", "")) in CLOSED_TICKET_TYPES:
-                skipped["ticket-closed-or-unread"] += 1
+            if issue is None:
+                skipped["ticket-unread"] += 1
+                continue
+            if str(issue.get("statusType", "")) in CLOSED_TICKET_TYPES:
+                skipped["ticket-closed"] += 1
                 continue
             if str(issue.get("assignee") or "") not in ("", request.operator_assignee):
                 skipped["collaborator"] += 1
@@ -125,12 +128,7 @@ class HandlerUnworkedRepairLine:
                     conflicting=conflicting,
                     failing=failing,
                     ticket_state=str(issue.get("status", "")),
-                    criteria=tuple(
-                        line.strip()
-                        for line in CRITERION_LINE.findall(
-                            str(issue.get("description") or "")
-                        )
-                    ),
+                    criteria=criterion_lines(issue),
                     lane=lane,
                     reason=reason,
                     handoff_lane=cells.get("handoff-lane", ""),

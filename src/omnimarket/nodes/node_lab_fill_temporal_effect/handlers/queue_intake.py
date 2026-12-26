@@ -1661,6 +1661,9 @@ ROW_PARK = "park"
 ROW_PARKED = "parked"
 ROW_REFUSED = "refused"
 
+#: The reason of a row whose ticket was not read: its criteria are unknown, which is not the same as none.
+TICKET_UNREAD = "ticket-unread"
+
 
 class ProducerRow(NamedTuple):
     """What a producer does with one row: write ``brief``, record a park once, skip a parked row, or drop a refused one."""
@@ -1687,7 +1690,7 @@ def build_producer_row(
     ticket_title: str,
     ticket_text: str,
     ticket_state: str,
-    live_criteria: Collection[str],
+    live_criteria: Collection[str] | None,
     pr_files: Sequence[PrFile] | None,
     pr_title: str,
     contract: Mapping[str, Any] | None,
@@ -1706,6 +1709,7 @@ def build_producer_row(
 ) -> ProducerRow:
     """The one call a fill producer makes per row: declare the site, quote the live criteria, name what it proves, ask the door.
 
+    ``live_criteria`` is None when the ticket was not read; a code row is then refused and never parked.
     A row whose site or criteria cannot be declared is parked once (``park``, then ``parked`` for 24 hours) and a row the
     door still refuses is ``refused`` with every reason; only ``write`` rows go to the queue.
     """
@@ -1722,6 +1726,13 @@ def build_producer_row(
     if line is None:
         status = ROW_PARK if key else ROW_PARKED
         return ProducerRow(status, "", (), key, site.reason)
+    if live_criteria is None and site.kind != "analysis":
+        why = (
+            f"TICKET-UNREAD {pr} on {ticket}: the ticket was not read, so its criteria are unknown; "
+            "no line is written or parked until it is read"
+        )
+        return ProducerRow(ROW_REFUSED, "", (why,), reason=TICKET_UNREAD)
+    live_criteria = live_criteria or ()
     parts = [line]
     read_head, unnamed = None, ""
     if site.kind != "analysis":
