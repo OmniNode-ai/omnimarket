@@ -5,9 +5,11 @@ did not answer in time, is read again after the wait the node contract declares,
 
 from __future__ import annotations
 
+import threading
 import time
 from importlib import resources
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -92,8 +94,10 @@ class _Clock:
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
     fake = _Clock()
-    monkeypatch.setattr(time, "monotonic", fake.monotonic)
-    monkeypatch.setattr(time, "sleep", fake.sleep)
+    # The closer's module only: patching ``time`` itself also records the sleeps
+    # of any other live thread in the test worker.
+    stand_in = SimpleNamespace(monotonic=fake.monotonic, sleep=fake.sleep)
+    monkeypatch.setattr(sprint_closer_sources, "time", stand_in)
     return fake
 
 
@@ -177,6 +181,27 @@ def test_a_ticket_that_still_cannot_run_is_left_naming_the_reason(
     assert outcome.verdict is EnumCloserVerdict.LEAVE
     assert linear.done == []
     assert any("PRODUCT_CLONE_NOT_FRESH" in m for m in outcome.missing)
+
+
+class _DodBesideASleepingThread(_Dod):
+    """Another thread of the same process sleeps while the closer reads."""
+
+    def run(self, ticket_id: str, deadline: float | None = None) -> Read:
+        other = threading.Thread(target=lambda: time.sleep(0.4))
+        other.start()
+        other.join()
+        return super().run(ticket_id, deadline)
+
+
+def test_another_threads_sleep_is_not_read_as_the_closers_wait(
+    clock: _Clock,
+) -> None:
+    dod = _DodBesideASleepingThread(clock, [BEHIND])
+    sources, _ = _sources(dod)
+
+    sources.run_ticket(PLAN, "OMN-1")
+
+    assert clock.sleeps == [_declared(_WAIT)] * (_declared(_TRIES) - 1)
 
 
 def test_a_later_read_with_no_checks_keeps_the_reason_of_the_earlier_one(
