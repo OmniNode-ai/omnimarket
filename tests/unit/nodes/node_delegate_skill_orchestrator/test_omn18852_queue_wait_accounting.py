@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
@@ -59,7 +60,11 @@ class _FastDispatchPort:
 
 
 class _NeverReturningDispatchPort:
+    def __init__(self) -> None:
+        self.calls = 0
+
     async def dispatch(self, **_kwargs: Any) -> dict[str, object]:
+        self.calls += 1
         await asyncio.Event().wait()
         raise AssertionError("unreachable")
 
@@ -97,10 +102,11 @@ def _one_second_execution_budget(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_queue_wait_and_execution_are_separately_readable() -> None:
     """RED before the fix: neither field exists on the terminal at all."""
     published_at = datetime.now(UTC) - timedelta(seconds=12)
-    handler = HandlerDelegateSkill(dispatch_port=_FastDispatchPort())  # type: ignore[arg-type]
+    handler = HandlerDelegateSkill(dispatch_port=_FastDispatchPort())
 
     terminal = await handler.handle(_request(published_at))
 
+    assert terminal is not None
     assert terminal.status == "completed"
     assert terminal.queue_wait_ms is not None
     assert terminal.execution_duration_ms is not None
@@ -122,12 +128,13 @@ async def test_a_fast_job_behind_a_queue_within_the_budget_is_not_failed() -> No
     ``test_caller_wait_deducts_queue_wait``.
     """
     published_at = datetime.now(UTC) - timedelta(seconds=20)
-    handler = HandlerDelegateSkill(dispatch_port=_FastDispatchPort())  # type: ignore[arg-type]
+    handler = HandlerDelegateSkill(dispatch_port=_FastDispatchPort())
 
     terminal = await handler.handle(
         _request(published_at, requested_timeout_seconds=60)
     )
 
+    assert terminal is not None
     assert terminal.status == "completed"
     assert terminal.queue_wait_ms is not None
     assert terminal.queue_wait_ms >= 20_000
@@ -139,10 +146,11 @@ async def test_a_fast_job_behind_a_queue_within_the_budget_is_not_failed() -> No
 @pytest.mark.asyncio
 async def test_an_unstamped_request_reports_queue_wait_as_not_measured() -> None:
     """Absent is not zero. A producer that stamped nothing measured nothing."""
-    handler = HandlerDelegateSkill(dispatch_port=_FastDispatchPort())  # type: ignore[arg-type]
+    handler = HandlerDelegateSkill(dispatch_port=_FastDispatchPort())
 
     terminal = await handler.handle(_request())
 
+    assert terminal is not None
     assert terminal.queue_wait_ms is None
     assert terminal.execution_duration_ms is not None
 
@@ -150,24 +158,46 @@ async def test_an_unstamped_request_reports_queue_wait_as_not_measured() -> None
 @pytest.mark.unit
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_one_second_execution_budget")
-async def test_the_budget_refusal_reports_the_measured_queue_wait() -> None:
+@pytest.mark.parametrize("queue_wait_ms", [500, 1_000])
+async def test_the_budget_refusal_reports_the_measured_queue_wait(
+    queue_wait_ms: int,
+) -> None:
     """A reader must be able to tell a slow job from a queued one.
 
     The pre-fix refusal said only that the 240 s budget was exceeded, which is
     the same sentence for a job that ran 240 s and for one that sat 445 s in a
     queue and then ran 3 s.
     """
-    published_at = datetime.now(UTC) - timedelta(milliseconds=500)
-    handler = HandlerDelegateSkill(dispatch_port=_NeverReturningDispatchPort())  # type: ignore[arg-type]
-
-    terminal = await asyncio.wait_for(
-        handler.handle(_request(published_at, requested_timeout_seconds=1)), timeout=15
-    )
+    port = _NeverReturningDispatchPort()
+    handler = HandlerDelegateSkill(dispatch_port=port)
+    pickup = datetime.now(UTC)
+    published_at = pickup - timedelta(milliseconds=queue_wait_ms)
+    # Fix only the publish-to-pickup interval. Scheduler delays must not spend
+    # the remaining budget before dispatch. Both asyncio timeouts stay real.
+    with patch.object(
+        handler_delegate_skill_module, "datetime", wraps=datetime
+    ) as clock:
+        clock.now.return_value = pickup
+        terminal = await asyncio.wait_for(
+            handler.handle(_request(published_at, requested_timeout_seconds=1)),
+            timeout=15,
+        )
 
     assert isinstance(terminal, ModelDelegateSkillFailed)
+    assert terminal.queue_wait_ms == queue_wait_ms
+    if queue_wait_ms == 1_000:
+        assert terminal.status == "failed"
+        assert terminal.error_message.startswith("queue_budget_exhausted:")
+        assert terminal.terminal_failure_cause is not None
+        assert terminal.terminal_failure_cause.value == "refused_before_dispatch"
+        assert terminal.execution_duration_ms == 0
+        assert terminal.attempts_count == 0
+        assert port.calls == 0
+        return
+
     assert terminal.status == "timeout"
-    assert terminal.queue_wait_ms is not None
-    assert terminal.queue_wait_ms >= 500
+    assert terminal.attempts_count == 1
+    assert port.calls == 1
     assert "queue wait" in terminal.error_message
     assert str(terminal.queue_wait_ms) in terminal.error_message
     # The budget itself is still named -- this adds a fact, it removes none.
@@ -180,12 +210,13 @@ async def test_the_budget_refusal_reports_the_measured_queue_wait() -> None:
 @pytest.mark.usefixtures("_one_second_execution_budget")
 async def test_the_budget_refusal_claims_no_queue_wait_when_none_was_measured() -> None:
     """Positive control: the refusal must not invent a queue it never saw."""
-    handler = HandlerDelegateSkill(dispatch_port=_NeverReturningDispatchPort())  # type: ignore[arg-type]
+    handler = HandlerDelegateSkill(dispatch_port=_NeverReturningDispatchPort())
 
     terminal = await asyncio.wait_for(
         handler.handle(_request(requested_timeout_seconds=1)), timeout=15
     )
 
+    assert isinstance(terminal, ModelDelegateSkillFailed)
     assert terminal.status == "timeout"
     assert terminal.queue_wait_ms is None
     assert "queue wait" not in terminal.error_message
@@ -202,10 +233,11 @@ async def test_a_dispatch_exception_still_carries_the_accounting() -> None:
             raise RuntimeError("backend unavailable")
 
     published_at = datetime.now(UTC) - timedelta(seconds=7)
-    handler = HandlerDelegateSkill(dispatch_port=_RaisingPort())  # type: ignore[arg-type]
+    handler = HandlerDelegateSkill(dispatch_port=_RaisingPort())
 
     terminal = await handler.handle(_request(published_at))
 
+    assert isinstance(terminal, ModelDelegateSkillFailed)
     assert terminal.status == "failed"
     assert terminal.queue_wait_ms is not None
     assert terminal.queue_wait_ms >= 7_000
