@@ -82,10 +82,6 @@ def select_migration_files(files: list[Path], through: str | None) -> list[Path]
     return files[: names.index(through) + 1]
 
 
-async def ensure_migrations_table(conn: asyncpg.Connection) -> None:
-    await conn.execute(CREATE_MIGRATIONS_TABLE)
-
-
 async def get_applied_migrations(
     conn: asyncpg.Connection,
     node_name: str,
@@ -163,7 +159,7 @@ async def run(
     """Apply all pending migrations. Returns count applied (or pending if dry_run)."""
     conn = await asyncpg.connect(db_url)
     try:
-        await ensure_migrations_table(conn)
+        await conn.execute(CREATE_MIGRATIONS_TABLE)
 
         migration_dirs = discover_migration_dirs(node_filter)
         if not migration_dirs:
