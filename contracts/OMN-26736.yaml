@@ -9,6 +9,14 @@ delivers: ["AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26736-lab-line-pass-rule:
+      - label: AC7
+        criterion_hash: "6e33622a90174425e01570c5991d296e461de92cc1c681392bb75db435e7e125"
+        proposed_by: "lane=q-labpassread26736-0650"
+        accepted_by: "lane=q-accept9207labline-1422"
+        accepted_at: "2026-12-26T14:44:59Z"
 requirements:
   - id: req-omn26736-lab-line-exact-head
     statement: A pull request merges only when its newest Lab line names the exact head; any other reading holds it as needs-proof and dispatches a proof worker for the head.
