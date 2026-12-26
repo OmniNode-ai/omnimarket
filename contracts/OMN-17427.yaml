@@ -5457,6 +5457,12 @@ dod_evidence:
     description: "A test that runs the CI Summary gate leaves no supersession state for the next test in the same worker. The replay fails at the merge base once a run of main with no own job comes before it."
     source: manual
     binds_ac: ["AC1742799"]
+    ac_bindings:
+      - label: "AC1742799"
+        criterion_hash: "e49a33d0e0a5c3e663be9744b08bf9df4f30944c7400b838dfa4833ece6ed0c3"
+        proposed_by: "lane=bringin2-2015"
+        accepted_by: "lane=accept7-2245"
+        accepted_at: "2026-12-26T22:41:46Z"
     checks:
       - check_type: test_passes
         check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_ci_summary_replacement_in_flight_omn17427.py -q --no-cov -n 0 -p no:randomly --refuse-skips"
