@@ -44,12 +44,6 @@ dod_evidence:
         check_value: "uv run pytest tests/unit/routing/test_offered_default_models_answer_omn20555.py -q"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC4"]
-    ac_bindings:
-      - label: "AC4"
-        criterion_hash: "sha256:c6c4f4bbad8b19668505e17db696dd0c84d4f7ca9df4d2bf66dd5f1ace4b7770"
-        proposed_by: "lane=q-dgoffer-0655"
-        accepted_by: "lane=cloudleft-0100"
-        accepted_at: "2026-12-26T01:12:49Z"
   - id: "dod-omn20555-integration-proof-offered-defaults"
     description: "At the pushed revision on a lab worker, read OpenRouter's live model list and require every offered default to be on it, then run the recorded-answer and refusal-wording tests. It binds no criterion."
     source: "manual"
