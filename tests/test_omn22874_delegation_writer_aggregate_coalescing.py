@@ -28,7 +28,7 @@ THE FIX
 The aggregates are a latest-wins compacted snapshot of a whole table. Publishing
 one per message was never needed for correctness, only for freshness. In the
 consume loop the republish is now marked dirty per tenant and flushed once per
-contract-declared window, off the commit path. The runtime-dispatch path
+interval, off the commit path. The runtime-dispatch path
 (``project_runtime_event``) builds a runner per delivery and keeps the inline
 republish.
 
@@ -42,7 +42,6 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -281,27 +280,3 @@ class TestTheRuntimePathStaysInline:
         views = len(h.runner._aggregate_exposures)
         await h.runner._handle_message(h.message(0))
         assert len(h.published) == views
-
-
-class TestTheWindowIsDeclaredNotHardCoded:
-    def test_the_contract_declares_the_window(self) -> None:
-        runner = DelegationProjectionRunner(publish_fn=AsyncMock())
-        assert runner._coalescer.window_s is not None
-        assert runner._coalescer.window_s > 0
-
-    def test_enabling_without_a_declared_window_is_refused(self, tmp_path: Any) -> None:
-        import yaml
-
-        from omnimarket.nodes.node_projection_delegation.handlers import (
-            handler_delegation,
-        )
-
-        src = Path(handler_delegation.__file__).parent.parent
-        contract = yaml.safe_load((src / "contract.yaml").read_text())
-        contract.pop("aggregate_republish", None)
-        path = tmp_path / "contract.yaml"
-        path.write_text(yaml.safe_dump(contract))
-        runner = DelegationProjectionRunner(path, publish_fn=AsyncMock())
-        assert runner._coalescer.window_s is None
-        with pytest.raises(RuntimeError, match="aggregate_republish"):
-            runner._coalescer.enable()

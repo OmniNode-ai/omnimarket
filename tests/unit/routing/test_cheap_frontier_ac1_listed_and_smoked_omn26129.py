@@ -23,7 +23,7 @@ pytestmark = pytest.mark.unit
 TIER = "cheap_frontier"
 BAR = 7
 FIXTURES_DIR = Path(__file__).parents[2] / "fixtures"
-CATALOGUE = FIXTURES_DIR / "openrouter_models_2026_11_20.json"
+CATALOGUE = FIXTURES_DIR / "receipts" / "openrouter_models_2026_12_24.json"
 SMOKES = sorted((FIXTURES_DIR / "receipts").glob("cheap_frontier_smokes_*.json"))
 
 
