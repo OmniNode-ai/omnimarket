@@ -14,6 +14,8 @@ descriptor:
   runtime_profiles: [effects]
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.context-source-ledger-requested.v1
+  callers:
+    - path: src/omnimarket/nodes/node_context_pack_orchestrator/handlers/handler_context_pack_orchestrator_runtime.py
   terminal_events:
     success: onex.evt.omnimarket.context-source-ledger-completed.v1
   # The context-pack orchestrator runtime constructs this handler and reads it for its tier factors.
