@@ -24,10 +24,7 @@ from .handler_lab_placement import (
     repo_name,
 )
 from .handler_lab_plugin_parity import HandlerLabPluginParity, load_parity_rules
-from .handler_lab_pool_place import (
-    HandlerLabPoolPlace,
-    newest_per_host,
-)
+from .handler_lab_pool_place import HandlerLabPoolPlace
 from .handler_lab_reconcile_lock_probe import HandlerLabReconcileLockProbe
 
 __all__ = [
@@ -46,7 +43,6 @@ __all__ = [
     "load_parity_rules",
     "load_placement_rules",
     "load_priority_rules",
-    "newest_per_host",
     "parse_ledger_row",
     "priority_class_args",
     "read_red_checks",

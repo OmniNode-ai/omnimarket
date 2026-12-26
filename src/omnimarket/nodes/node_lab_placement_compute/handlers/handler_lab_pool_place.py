@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from datetime import timedelta
 from typing import Literal
 
@@ -16,6 +16,7 @@ from omnimarket.models.model_host_capacity_advertisement import (
     ModelHostCapacityAdvertisement,
 )
 from omnimarket.models.overlay_keys import ModelLabHostsTable
+from omnimarket.nodes.node_lab_work_unit_effect.protocols import newest_per_host
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader import (
     GH_LOGIN_TOOL,
     clone_writable_from_tools,
@@ -45,19 +46,6 @@ from .handler_lab_placement import (
     load_host_table,
     repo_name,
 )
-
-
-def newest_per_host(
-    advertisements: Iterable[ModelHostCapacityAdvertisement],
-) -> list[ModelHostCapacityAdvertisement]:
-    """The newest advertisement of each host, ordered by host name."""
-    newest: dict[str, ModelHostCapacityAdvertisement] = {}
-    for ad in advertisements:
-        held = newest.get(ad.host_name)
-        if held is None or ad.advertised_at > held.advertised_at:
-            newest[ad.host_name] = ad
-    return [newest[name] for name in sorted(newest)]
-
 
 _GIB = 1024**3
 
@@ -101,8 +89,8 @@ class HandlerLabPoolPlace:
 
     The hosts the drain verb stopped (OMN-22905, OMN-24489) are read from the advertisements this placement already holds:
     a host advertises its drain mark as the ``draining-until:`` pseudo-tool, so no second reader and no machine-local state
-    stands behind the answer. A mark past its expiry reads as not draining. ``draining_hosts`` on the request adds hosts the
-    caller knows of.
+    stands behind the answer. A mark on any advertisement of the host's last two beats counts (``newest_per_host``), and a mark
+    past its expiry reads as not draining. ``draining_hosts`` on the request adds hosts the caller knows of.
     """
 
     def __init__(
@@ -442,4 +430,4 @@ class HandlerLabPoolPlace:
         )
 
 
-__all__ = ["HandlerLabPoolPlace", "newest_per_host"]
+__all__ = ["HandlerLabPoolPlace"]

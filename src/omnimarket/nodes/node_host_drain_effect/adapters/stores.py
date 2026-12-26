@@ -6,7 +6,8 @@ A drain mark is time-bounded: a draining record whose ``until`` is at or behind 
 draining, in ``is_draining``, in ``draining_hosts`` and in ``until_of``.
 
 The bus store keeps no state of its own and writes no file. A write is a drain command on the bus, taken by the addressed
-host's serve process, which advertises the mark on every capacity advertisement; a read is the host's newest advertisement.
+host's serve process, which advertises the mark on every capacity advertisement; a read is the host's newest advertisement with
+the mark any of its lab work services carried in the last two beats (``newest_per_host``).
 Every launcher and the lab fill read the same advertisement, so the mark is the fleet's and not one machine's. A host that
 advertised nothing in the window has an unread mark: the read raises OSError, never an empty answer.
 """
@@ -27,6 +28,7 @@ from omnimarket.nodes.node_host_drain_effect.protocols import (
     ProtocolAdvertisementSource,
     ProtocolDrainCommandPublisher,
 )
+from omnimarket.nodes.node_lab_work_unit_effect.protocols import newest_per_host
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader import (
     draining_until_from_tools,
 )
@@ -137,13 +139,13 @@ class BusDrainStore:
         self._advertisements.invalidate()
 
     def mark_of(self, host_name: str) -> ModelDrainMark | None:
-        """The mark the host's newest advertisement carries (not draining when it carries none)."""
+        """The newest mark of the host's last two beats (not draining when they carry none)."""
         ads = host_advertisements(self._advertisements, host_name)
         if not ads:
             raise OSError(
                 f"{host_name} advertised nothing in the window: its drain mark is unread"
             )
-        until = draining_until_from_tools(ads[-1].tools)
+        until = draining_until_from_tools(newest_per_host(ads)[0].tools)
         return ModelDrainMark(draining=until is not None, until=until)
 
     def is_draining(self, host_name: str) -> bool:
@@ -158,12 +160,9 @@ class BusDrainStore:
 
     def draining_hosts(self) -> tuple[str, ...]:
         now = self._clock()
-        newest: dict[str, tuple[str, ...]] = {}
-        for ad in self._advertisements.advertisements():
-            newest[ad.host_name] = tuple(ad.tools)
-        hosts = []
-        for host, tools in newest.items():
-            until = draining_until_from_tools(tools)
-            if until is not None and now < until:
-                hosts.append(host)
-        return tuple(sorted(hosts))
+        return tuple(
+            ad.host_name
+            for ad in newest_per_host(self._advertisements.advertisements())
+            if (until := draining_until_from_tools(ad.tools)) is not None
+            and now < until
+        )

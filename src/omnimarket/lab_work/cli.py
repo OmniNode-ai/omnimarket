@@ -40,7 +40,6 @@ from omnimarket.lab_work.bus import (
     LabWorkCaller,
     LabWorkHost,
 )
-from omnimarket.nodes.node_lab_placement_compute.handlers import newest_per_host
 from omnimarket.nodes.node_lab_placement_compute.runtime_lab_judge import judge_command
 from omnimarket.nodes.node_lab_work_unit_effect import (
     DEFAULT_ALLOWED_EXECUTABLES,
@@ -51,6 +50,7 @@ from omnimarket.nodes.node_lab_work_unit_effect import (
     ModelLabWorkUnitRequest,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.models import WorkKind
+from omnimarket.nodes.node_lab_work_unit_effect.protocols import newest_per_host
 
 EXIT_NO_HOST = 75
 #: No pool host advertised at all: nothing could be checked. Kept apart from 75 (every host over the

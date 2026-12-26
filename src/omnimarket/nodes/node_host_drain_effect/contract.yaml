@@ -27,6 +27,13 @@ description: >
   runner_stop_failed, admission_not_closed). The profile in the overlay picks the backend: in_memory (default), bus (the drain command and the
   advertisements ride the bus). Every setting is in the overlay.
 
+lab_proof_surface:
+  runs_by: command
+  reason: "A caller runs the drain verb's own command line; the pool hosts' lab-work serve takes the drain command, so the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then a drain, its readback and an undrain of one lab host over the bus"
+    host_classes: [lab]
+
 handler:
   module: omnimarket.nodes.node_host_drain_effect.handlers.handler_host_drain
   class: HandlerHostDrain
