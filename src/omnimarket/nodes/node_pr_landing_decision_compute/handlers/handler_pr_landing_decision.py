@@ -79,6 +79,7 @@ from datetime import datetime, timedelta
 from functools import cache
 from typing import Final
 
+from omnimarket.handlers.binding_verdict_reading import refused_bindings
 from omnimarket.handlers.cause_signature import (
     CAUSE_PREFIX,
     UNREAD,
@@ -1816,12 +1817,18 @@ def _dispatch_merged_tree(t: _Tick, p: ModelLandingPrFacts, base_head: str) -> N
 def _merge(t: _Tick, p: ModelLandingPrFacts) -> None:
     """Merge pinned to the head; a runtime PR lands only holding the token (R6).
 
+    A head on which a recorded verdict refuses a binding is not merged until a newer verdict accepts that
+    binding or the head changes (OMN-20497).
+
     A PR that carries a lab-bound check lands only on a pass of the current attempt on this exact head (J8): any
     other reading holds the head with its own named reason. A new-work PR lands only on a CLEAN review verdict for
     its exact head: any other review reading holds the head with its own named reason. A new-work PR also lands
     only with a success ``fable-review-gate`` commit status on its exact head: a missing, failing, unread or
     older-head status holds it with its own named reason.
     """
+    if refused_bindings(p.binding_verdicts, p.head_sha):
+        t.skips[p.pr] = EnumLandingLandSkipReason.BINDING_REFUSED
+        return
     reading = read_lab_check(p, t.now, t.facts.policy)
     if reading is not None and reading.verdict is not EnumLabCheckVerdict.PASS:
         t.skips[p.pr] = SKIP_FOR_VERDICT[reading.verdict]

@@ -15,6 +15,8 @@ It derives, from rows already parsed:
 * ``lab_passes``: every head a lab proof PASS readback recorded for a PR;
 * ``review``: each PR's new-work mark, and the review verdicts an accepted reviewer lane recorded, each with the
   findings its STATUS row lists (the finding cell grammar is on ``review_facts``);
+* ``binding_verdicts``: each PR's accepting and refusing verdicts on a binding at a head (the row shapes are on
+  ``binding_verdicts``);
 * ``drain_lane``: the live repo drain lane, the newest open ``repo-drains-*`` CLAIM whose lane wrote a
   row in the last 45 minutes.
 
@@ -39,6 +41,11 @@ from omnimarket.handlers.work_ledger_fixer_holds import (
 from omnimarket.models.landing_decision import (
     ModelLandingCauseOwner,
     ModelLandingCauseRelease,
+)
+from omnimarket.models.model_landing_binding_verdict import (
+    BINDING_PATTERN,
+    EnumBindingVerdict,
+    ModelLandingBindingVerdictRow,
 )
 from omnimarket.models.model_landing_review import (
     EnumReviewVerdict,
@@ -76,6 +83,12 @@ FIX_TOKEN_RE: Final = re.compile(r"(?:OmniNode-ai/)?([A-Za-z0-9_.-]+)#(\d+)")
 PR_REF_RE: Final = re.compile(r"([A-Za-z0-9_.-]+)#(\d+)")
 REVIEW_HEAD_RE: Final = re.compile(r"[0-9a-f]{40}")
 FINDING_LINE_RE: Final = re.compile(r"([^:\s]+):(\d+):(.+)")
+BINDING_RE: Final = re.compile(BINDING_PATTERN)
+# The sentence an acceptance lane opens its message with: "AC7 NOT accepted. <repo>#<n> head=<40 hex>".
+REFUSAL_SENTENCE_RE: Final = re.compile(
+    r"(AC\d+) NOT accepted\. (?:OmniNode-ai/)?([A-Za-z0-9_.-]+#\d+) head=([0-9a-f]{40})(?![0-9a-f])"
+)
+KEY_VALUE_CELL_RE: Final = re.compile(r"[A-Za-z_][\w-]*=")
 # The pool readback writes ten-character heads (or a full SHA), including each member of a group.
 LAB_PASS_MEMBER_RE: Final = re.compile(
     r"(?:^| \+ )(?P<pr>[A-Za-z0-9_.-]+#\d+) head (?P<head>[0-9a-f]{10,40})(?= \+ | on )"
@@ -446,6 +459,69 @@ def review_facts(
     }
 
 
+def message_text(text: str) -> str:
+    """The row's free text: its first pipe cell, after the stamp and type, that is no ``name=value`` cell."""
+    for part in text.split("\n", 1)[0].split("|")[2:]:
+        part = part.strip()
+        if part and not KEY_VALUE_CELL_RE.match(part):
+            return part
+    return ""
+
+
+def binding_verdict(
+    text: str, at: datetime
+) -> tuple[str, ModelLandingBindingVerdictRow] | None:
+    """The ``repo#n`` and verdict one row records, or None when it records none."""
+    verdict = cell(text, "verdict").lower()
+    if verdict in (EnumBindingVerdict.ACCEPTED, EnumBindingVerdict.REFUSED):
+        pr = cell(text, "pr").removeprefix(f"{OWNER}/")
+        head = cell(text, "head")
+        binding = cell(text, "binding").upper()
+    else:
+        said = REFUSAL_SENTENCE_RE.match(message_text(text))
+        if said is None:
+            return None
+        binding, pr, head = said[1], said[2], said[3]
+        verdict = EnumBindingVerdict.REFUSED
+    if not (
+        PR_REF_RE.fullmatch(pr)
+        and REVIEW_HEAD_RE.fullmatch(head)
+        and BINDING_RE.fullmatch(binding)
+    ):
+        return None
+    return pr, ModelLandingBindingVerdictRow(
+        head_sha=head,
+        binding=binding,
+        verdict=EnumBindingVerdict(verdict),
+        at=at,
+    )
+
+
+def binding_verdicts(
+    rows: Iterable[ModelLandingLedgerRow], now: datetime
+) -> dict[str, tuple[ModelLandingBindingVerdictRow, ...]]:
+    """The binding verdicts MSG and STATUS rows of any lane record, per ``repo#n``, in ledger order.
+
+    A row records one in either of two shapes:
+
+    * the typed cells ``pr=<repo>#<n> | head=<40 hex> | binding=AC<n> | verdict=accepted|refused``;
+    * a message text that opens ``AC<n> NOT accepted. <repo>#<n> head=<40 hex>``. This shape only refuses:
+      free text can hold a head and never release one.
+
+    A row that quotes the sentence further into its text records nothing."""
+    out: dict[str, list[ModelLandingBindingVerdictRow]] = {}
+    for row in rows:
+        if row.rtype not in ("MSG", "STATUS"):
+            continue
+        stamp = _stamp(row.ts)
+        if stamp is None or stamp > now:
+            continue
+        found = binding_verdict(row.text, stamp)
+        if found is not None:
+            out.setdefault(found[0], []).append(found[1])
+    return {pr: tuple(out[pr]) for pr in sorted(out)}
+
+
 def live_drain_lane(
     claims: Iterable[ModelLandingLedgerRow], last_row: dict[str, str], now: datetime
 ) -> str:
@@ -493,6 +569,7 @@ def derive_ledger_facts(request: ModelLandingLedgerRows) -> ModelLandingLedgerFa
             request.review_lane_prefixes,
             request.review_engines,
         ),
+        binding_verdicts=binding_verdicts((*request.history_rows, *rows), now),
         drain_lane=live_drain_lane(claims, last_row, now),
     )
 
@@ -506,6 +583,7 @@ class HandlerPrLandingLedgerFacts:
 
 __all__: list[str] = [
     "HandlerPrLandingLedgerFacts",
+    "binding_verdicts",
     "cause_fixes",
     "cause_owners",
     "cause_releases",
