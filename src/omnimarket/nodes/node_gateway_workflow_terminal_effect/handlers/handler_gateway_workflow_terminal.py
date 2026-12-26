@@ -51,6 +51,11 @@ _FAILURE_GRAMMAR: Final = re.compile(
 _MALFORMED_COMMAND_CLASS: Final = "publisher_malformed"
 _MALFORMED_COMMAND_FAILURE_CLASS: Final = "PublisherMalformedError"
 _MALFORMED_COMMAND_DEFAULT_CODE: Final = "ONEX_CORE_345_ENVELOPE_VALIDATION_FAILED"
+# OMN-18925: the orchestrator answers a run it refused before dispatch only on its own failure
+# topic, with this cause and no class, code or model. The pair below matches the gateway consumer's.
+_PRE_DISPATCH_REFUSAL_CAUSE: Final = "refused_before_dispatch"
+_PRE_DISPATCH_REFUSAL_CLASS: Final = "DelegationRefusedError"
+_PRE_DISPATCH_REFUSAL_CODE: Final = "ONEX_DELEGATION_REFUSED_BEFORE_DISPATCH"
 # A terminal whose reason is prose still names its cause in the wire's closed vocabulary (a quality
 # gate refusal, a timeout). The customer reads that cause as a class and a code, never as neither.
 _TYPED_CAUSE_FAILURE_CLASS: Final = "DelegationTerminalFailure"
@@ -63,7 +68,8 @@ _OPERATION_STATUS: Final[dict[str, Literal["completed", "failed"]]] = {
     "apply_delegation_completed": "completed",
     "apply_delegation_failed": "failed",
     # OMN-17358: the delegate-skill failure topic carries the orchestrator's own terminals too; this
-    # route applies only the dispatch engine's publisher_malformed refusal and leaves the rest.
+    # route applies only the dispatch engine's publisher_malformed refusal and the orchestrator's
+    # refusal before dispatch (OMN-18925), and leaves the rest.
     "apply_delegate_skill_refusal": "failed",
 }
 _REFUSAL_OPERATION: Final = "apply_delegate_skill_refusal"
@@ -154,6 +160,15 @@ def _refusal_topics(contract_path: Path | None = None) -> frozenset[str]:
     )
 
 
+def _is_pre_dispatch_refusal(payload: dict[str, Any]) -> bool:
+    """The orchestrator's answer for a run no delegation was started for."""
+    return (
+        payload.get("terminal_failure_cause") == _PRE_DISPATCH_REFUSAL_CAUSE
+        and payload.get("status") == "failed"
+        and "model_used" not in payload
+    )
+
+
 def _is_malformed_command(payload: dict[str, Any]) -> bool:
     return (
         payload.get("failure_class") == _MALFORMED_COMMAND_CLASS
@@ -172,7 +187,7 @@ class HandlerGatewayWorkflowTerminal:
     """
 
     bound_status: Literal["completed", "failed"] | None = None
-    #: A route that applies only the engine's publisher_malformed refusal; any other payload is not this writer's.
+    #: A route that applies only a refusal (the engine's, or the orchestrator's before dispatch).
     refusal_only: bool = False
 
     def __init__(
@@ -230,15 +245,19 @@ class HandlerGatewayWorkflowTerminal:
             )
         store, _ = self._ports()
         payload = request.payload
-        if (
-            self.refusal_only or request.topic in self._refusal_topics
-        ) and not _is_malformed_command(payload):
+        refusal_route = self.refusal_only or request.topic in self._refusal_topics
+        pre_dispatch = refusal_route and _is_pre_dispatch_refusal(payload)
+        if refusal_route and not (pre_dispatch or _is_malformed_command(payload)):
             self._count_event("terminal_not_a_refusal")
             return ModelGatewayTerminalApplied(
                 outcome=EnumGatewayTerminalOutcome.NOT_A_GATEWAY_WORKFLOW
             )
         try:
-            update = self._validate(payload, status)
+            update = (
+                self._pre_dispatch_refusal_update(payload)
+                if pre_dispatch
+                else self._validate(payload, status)
+            )
         except _MalformedError as exc:
             await self._publish_dead_letter(request, exc.reason)
             return ModelGatewayTerminalApplied(
@@ -363,6 +382,24 @@ class HandlerGatewayWorkflowTerminal:
             rule_evaluations=[],
         )
 
+    def _pre_dispatch_refusal_update(
+        self, payload: dict[str, Any]
+    ) -> ModelTerminalUpdate:
+        """Close the row of a run the orchestrator refused; no model answered, so ``none``."""
+        raw_tenant = payload.get("tenant_id")
+        return ModelTerminalUpdate(
+            tenant_id=None if raw_tenant is None else _as_uuid(raw_tenant),
+            correlation_id=_as_uuid(payload.get("correlation_id")),
+            status="failed",
+            model_used="none",
+            total_tokens=0,
+            latency_ms=0,
+            failure_reason=_optional_text(payload, "error_message") or None,
+            failure_class=_PRE_DISPATCH_REFUSAL_CLASS,
+            failure_code=_PRE_DISPATCH_REFUSAL_CODE,
+            rule_evaluations=[],
+        )
+
     async def _publish_dead_letter(
         self,
         request: ModelDelegationTerminalEnvelope,
@@ -401,7 +438,7 @@ class HandlerGatewayWorkflowTerminalFailed(HandlerGatewayWorkflowTerminal):
 
 
 class HandlerGatewayWorkflowTerminalRefusal(HandlerGatewayWorkflowTerminal):
-    """The handler the contract binds to the delegate-skill failure route: the engine's refusal only."""
+    """The handler the contract binds to the delegate-skill failure route: the two refusals only."""
 
     bound_status = "failed"
     refusal_only = True
