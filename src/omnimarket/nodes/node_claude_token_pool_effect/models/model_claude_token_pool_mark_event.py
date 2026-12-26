@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 PoolMarkVerb = Literal[
     "mark_limited",
     "mark_revoked",
+    "mark_retired",
     "sync_marks",
     "clear_revokes",
     "apply_limit_rechecks",
@@ -32,7 +33,8 @@ PoolMarkVerb = Literal[
 #: newer reset (``limit_replaced``) or cleared (``limit_cleared``); a
 #: revocation is set (``revoked``, or ``challenged`` when the mark names a 403
 #: challenge page), confirmed (a challenge upgraded to a real revoke while its
-#: stamp stays: ``revoke_confirmed``) or cleared (``revoke_cleared``).
+#: stamp stays: ``revoke_confirmed``) or cleared (``revoke_cleared``). A label
+#: declared gone for good is ``retired``.
 PoolMarkChange = Literal[
     "limited",
     "limit_replaced",
@@ -41,6 +43,7 @@ PoolMarkChange = Literal[
     "challenged",
     "revoke_cleared",
     "revoke_confirmed",
+    "retired",
 ]
 
 

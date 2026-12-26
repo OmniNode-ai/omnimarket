@@ -68,7 +68,9 @@ class ModelClaudeTokenPoolRequest(BaseModel):
     the account behind ``label`` hit its usage limit, out for ``seconds``.
     ``mark_revoked``: skip ``label`` until re-added; ``cause`` says why the login is out — ``revoked``
     (a real revoke, the default) or ``challenged`` (a 403 challenge page, out of rotation like a revoke
-    until the pool tick re-tests it and clears the mark when it answers). ``reorder``: draw ``labels``
+    until the pool tick re-tests it and clears the mark when it answers). ``mark_retired``: the account behind
+    ``label`` is gone for good: out of rotation, never probed again, and only ``add`` removes the mark.
+    ``reorder``: draw ``labels``
     first, in that
     order, then every other token in its present order (a draw order differs per host so no two hosts
     draw the same first token). ``status``: read the pool. ``record_use``: a lane on this host
@@ -96,6 +98,7 @@ class ModelClaudeTokenPoolRequest(BaseModel):
         "resolve",
         "mark_limited",
         "mark_revoked",
+        "mark_retired",
         "reorder",
         "sync_marks",
         "status",
@@ -173,7 +176,7 @@ class ModelClaudeTokenPoolEntry(BaseModel):
     #: Why the login is out (``revoked_at`` set): ``revoked``, a real revoke, or ``challenged``, a 403
     #: challenge page the pool tick re-tests. ``None`` (or a stored entry without the key, from before
     #: this field existed) reads as ``revoked``.
-    revoke_cause: Literal["revoked", "challenged"] | None = None
+    revoke_cause: Literal["revoked", "challenged", "retired"] | None = None
 
 
 class ModelClaudeTokenPoolResult(BaseModel):
@@ -186,6 +189,7 @@ class ModelClaudeTokenPoolResult(BaseModel):
         "resolve",
         "mark_limited",
         "mark_revoked",
+        "mark_retired",
         "reorder",
         "sync_marks",
         "status",
@@ -209,6 +213,8 @@ class ModelClaudeTokenPoolResult(BaseModel):
     #: The labels whose out mark is a 403 challenge, not a real revoke. They are also in ``revoked``,
     #: so every existing reader keeps treating them as out until the recheck clears the mark.
     challenged: tuple[str, ...] = ()
+    #: The labels declared gone for good. They are also in ``revoked``.
+    retired: tuple[str, ...] = ()
     synced: tuple[str, ...] = ()
     #: ``clear_revokes``: the labels whose revoked mark was cleared.
     cleared: tuple[str, ...] = ()

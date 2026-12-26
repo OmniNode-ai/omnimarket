@@ -48,7 +48,7 @@ class ModelRotationMark(BaseModel):
     #: Why the login is out when ``revoked`` is set: ``revoked``, a real revoke, or ``challenged``, a
     #: 403 challenge page the pool tick re-tests. An older mirror without the key, or a mark that is
     #: not a revoke, reads ``None`` — the stale-revoke rule then has nothing to go on, as before.
-    revoke_cause: Literal["revoked", "challenged"] | None = None
+    revoke_cause: Literal["revoked", "challenged", "retired"] | None = None
     #: When the pool last got an answer from a probe of this label; an instant like ``revoked_at``.
     probed_at: str | None = None
 
@@ -347,7 +347,7 @@ class ModelRevokeRecheckOutcome(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     label: str
-    outcome: Literal["not_due", "due", "kept", "cleared", "confirmed"]
+    outcome: Literal["not_due", "retired", "due", "kept", "cleared", "confirmed"]
     #: Time of the probe the tick ran this pass, or the last recorded probe for a label not probed this pass; labels only, never a token.
     probed_at: datetime | None = None
 

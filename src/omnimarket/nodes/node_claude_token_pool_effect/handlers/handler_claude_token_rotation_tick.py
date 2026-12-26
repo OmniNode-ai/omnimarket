@@ -741,7 +741,7 @@ class HandlerClaudeTokenRotation(HandlerClaudeTokenRotationBase):
                 outcomes.append(
                     ModelRevokeRecheckOutcome(
                         label=entry.label,
-                        outcome="not_due",
+                        outcome="retired" if due.action == "retired" else "not_due",
                         probed_at=_instant(entry.probed_at)
                         if entry.probed_at
                         else None,
@@ -823,7 +823,7 @@ class HandlerClaudeTokenRotation(HandlerClaudeTokenRotationBase):
         commands: list[ModelClearRevokeCommand] = []
         kept: list[str] = []
         for entry in pooled.tokens:
-            if not entry.revoked:
+            if not entry.revoked or entry.revoke_cause == "retired":
                 continue
             observations = [
                 ModelRevokeObservation(

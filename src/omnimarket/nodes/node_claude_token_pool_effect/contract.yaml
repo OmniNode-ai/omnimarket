@@ -26,6 +26,8 @@ description: >
   when every token is limited. Every operation rewrites a status mirror holding
   labels and limit times only. No result, refusal or log line carries a value.
   mark_revoked skips a token whose OAuth login was revoked until it is re-added.
+  mark_retired declares a label's account gone for good (OMN-24226): it is skipped like a revoke, named
+  retired in the status line, never probed again by the revoke recheck, and only add removes the mark.
   sync_marks makes the limit and revoked marks of the labels a source names equal
   the source's, so a stale mark is cleared. The scheduled tick (OMN-23000) reads
   the one source's marks (refusing an unreadable or stale source), draws a

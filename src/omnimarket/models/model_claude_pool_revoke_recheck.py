@@ -48,7 +48,7 @@ class ModelRevokeRecheckRequest(BaseModel):
 
     label: str = Field(min_length=1)
     fingerprint: str = Field(min_length=1)
-    cause: Literal["revoked", "challenged"]
+    cause: Literal["revoked", "challenged", "retired"]
     revoked_at: datetime | None = None
     last_probe_at: datetime | None = None
     now: datetime
@@ -125,6 +125,7 @@ class ModelRevokeRecheckResult(BaseModel):
         "not_configured",
         "not_revoked",
         "not_due",
+        "retired",
         "probe",
         "clear",
         "confirm",
@@ -140,7 +141,8 @@ class ModelRevokeRecheckResult(BaseModel):
         if self.action in ("clear", "confirm") and self.command is None:
             raise ValueError(f"command must be set when action is {self.action}")
         if (
-            self.action in ("not_configured", "not_revoked", "not_due", "probe")
+            self.action
+            in ("not_configured", "not_revoked", "not_due", "retired", "probe")
             and self.command is not None
         ):
             raise ValueError(f"command must be None when action is {self.action}")

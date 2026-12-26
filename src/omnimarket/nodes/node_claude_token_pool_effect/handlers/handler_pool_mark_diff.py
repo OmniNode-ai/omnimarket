@@ -38,6 +38,8 @@ def _revoke_change(
     was: Any, now: Any, was_cause: Any, cause: Any
 ) -> PoolMarkChange | None:
     """What happened to the revocation stamp (or to its cause while it stays), ``None`` when nothing did."""
+    if now is not None and cause == "retired":
+        return None if was_cause == "retired" else "retired"
     if was is None:
         if now is None:
             return None

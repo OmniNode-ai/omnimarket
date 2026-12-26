@@ -31,6 +31,13 @@ class HandlerRevokeRecheck:
                 reason="the label carries no revoked mark: nothing to recheck",
                 command=None,
             )
+        if request.cause == "retired":
+            return ModelRevokeRecheckResult(
+                label=request.label,
+                action="retired",
+                reason="the label is retired: it is never probed again",
+                command=None,
+            )
         if request.probe is None:
             interval = timedelta(seconds=request.policy.interval_seconds)
             due = request.last_probe_at is None or (

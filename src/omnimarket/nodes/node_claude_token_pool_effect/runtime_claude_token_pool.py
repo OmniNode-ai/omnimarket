@@ -16,6 +16,8 @@ Usage, on the lab host whose pool it is:
         exists and the start is refused all the same (the cap, a cap with no counts passed, or
         counts passed where the overlay holding the cap cannot be read).
     python -m omnimarket.nodes.node_claude_token_pool_effect mark-limited --label <account> --seconds <n>
+    python -m omnimarket.nodes.node_claude_token_pool_effect mark-retired --label <account>
+        the account is gone for good: out of rotation, never probed again, until `add` stores a login again
     python -m omnimarket.nodes.node_claude_token_pool_effect mark-revoked --label <account> [--evidence-stdin]
         with --evidence-stdin the failing engine's closing output is read on stdin and judged against
         the overlay's challenge markers: a mark whose evidence carries one is recorded `challenged`
@@ -212,6 +214,12 @@ def _parser() -> argparse.ArgumentParser:
             "whether the mark is a real revoke or a 403 challenge page"
         ),
     )
+    retire = verbs.add_parser(
+        "mark-retired",
+        help="the account behind --label is gone for good; never probe it again (only add removes the mark)",
+    )
+    retire.add_argument("--label", required=True)
+    retire.add_argument("--actor", default=None, help=_ACTOR_HELP)
     order = verbs.add_parser(
         "reorder", help="draw --labels first, in order, then every other token"
     )
@@ -810,7 +818,12 @@ def main(
         if handler is None and args.verb == "resolve":
             cap, cap_read = read_lane_cap()
             handler = HandlerClaudeTokenPool(lane_cap=cap, lane_cap_read=cap_read)
-        if handler is None and args.verb in ("add", "mark-limited", "mark-revoked"):
+        if handler is None and args.verb in (
+            "add",
+            "mark-limited",
+            "mark-revoked",
+            "mark-retired",
+        ):
             mark_sink, mark_actor = mark_event_wiring(read_overlay())
             handler = HandlerClaudeTokenPool(
                 mark_event_sink=mark_sink, default_actor=mark_actor
@@ -858,7 +871,8 @@ def main(
         sys.stderr.write(result.alert + "\n")
     return (
         EXIT_ALL_LIMITED
-        if result.all_limited and args.verb in ("mark-limited", "mark-revoked")
+        if result.all_limited
+        and args.verb in ("mark-limited", "mark-revoked", "mark-retired")
         else 0
     )
 
