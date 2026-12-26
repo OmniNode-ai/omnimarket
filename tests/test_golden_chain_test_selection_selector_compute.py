@@ -115,7 +115,9 @@ async def _run_chain(
 
 
 def _handler(durations: dict[str, float] | None) -> HandlerTestSelectionSelector:
-    return HandlerTestSelectionSelector(SourceInMemory(durations), load_policy())
+    # Its own target: these chains claim the rule, not today's policy figures.
+    policy = load_policy().model_copy(update={"target_shard_seconds": 600})
+    return HandlerTestSelectionSelector(SourceInMemory(durations), policy)
 
 
 @pytest.mark.asyncio
