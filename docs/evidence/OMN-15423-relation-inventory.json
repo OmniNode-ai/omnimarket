@@ -9561,6 +9561,7 @@
         "node_pr_landing_tick_orchestrator",
         "node_pr_lifecycle_fix_effect",
         "node_pr_polish",
+        "node_projection_delegation",
         "node_prove_running_workflow",
         "node_queue_status_readings_effect",
         "node_receipt_gate_pin_advance_effect",

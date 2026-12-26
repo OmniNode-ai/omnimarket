@@ -69,6 +69,21 @@ requirements:
     acceptance:
       - id: "AC32"
         statement: "AC32: isolated: a host on battery stops itself by its own declared charge and runtime limits, read from the settings store, and not by the low-battery flag of its UPS: with the flag up on mains at 100 percent a mains dip stops nothing, an outage under either limit stops the host, and an install on a host with no stored limits is refused -- falsifier: uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_low_battery_omn28167.py -q in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-ledger-alarm-live-age"
+    statement: "The work ledger alarm judges the live source and is never silent about it."
+    acceptance:
+      - id: "AC28"
+        statement: "AC28: isolated: the work ledger alarm judges the age of the newest stored row read from the live source, and a source that cannot be read raises the alarm -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_work_ledger_projection_stale.py -q in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-alarm-fallback-route"
+    statement: "An alarm whose channel takes no post goes a second way and fails loudly."
+    acceptance:
+      - id: "AC29"
+        statement: "AC29: isolated: an alarm whose channel has no destination fails the run and appends one row on a second declared path -- falsifier: uv run pytest tests/nodes/node_lab_alarm_deliver_effect/test_fallback_route_omn28167.py -q in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-host-down-alarm"
+    statement: "A lab host that stops answering raises an alarm from any observer."
+    acceptance:
+      - id: "AC30"
+        statement: "AC30: isolated: a lab host that stops answering raises an alarm from any observer host that runs the check, with no metrics server and no other host state -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_host_down_omn28167.py -q in omnimarket fails at the merge base and passes on the change"
   - id: "req-omn28167-volume-walk-kept"
     statement: "A lab host's disk reading does not read every finished lab run again on each run."
     acceptance:
@@ -220,6 +235,33 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_power_limits_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-ledger-alarm-live-age"
+    description: >-
+      An old newest row, an empty window and an unreadable source each alarm; a fresh row reads OK; no ledger file is read.
+    source: "manual"
+    binds_ac: ["AC28"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_work_ledger_projection_stale.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-alarm-fallback-route"
+    description: >-
+      A refused channel appends one row to the declared lane once per episode, the run stays failed, and a refused ledger keeps the row.
+    source: "manual"
+    binds_ac: ["AC29"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_alarm_deliver_effect/test_fallback_route_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-host-down-alarm"
+    description: >-
+      A silent host alarms at the bound once, clears when it answers, and an unread table or an isolated observer alarms about itself.
+    source: "manual"
+    binds_ac: ["AC30"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_host_down_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28167-integration-proof"
     description: >-
