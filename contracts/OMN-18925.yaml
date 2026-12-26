@@ -142,6 +142,11 @@ requirements:
       - id: "AC20"
         statement: |-
           AC20: isolated: the delegation completion rate reader counts failures_without_reason for the day from the declared projection exposure, over every page of the window, and counts a failed run whose cause or text is absent -- falsifier: uv run pytest tests/nodes/node_delegation_completion_rate_effect/test_projection_source_omn18925.py -q fails at the merge base and passes on the change
+  - id: "req-gateway-row-closes-on-refusal-before-dispatch"
+    statement: "A run the orchestrator refused before dispatch does not leave its gateway row open."
+    acceptance:
+      - id: "AC24"
+        statement: "AC24: isolated: the gateway terminal writer closes the row of a run refused before dispatch as failed and leaves every other answer of the orchestrator alone -- falsifier: uv run pytest tests/nodes/node_gateway_workflow_terminal_effect/test_refused_before_dispatch_omn18925.py -q fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: "tests"
     description: "The blank-provider-output regression file passes at the PR head."
@@ -497,3 +502,12 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-every-ending-omn18925 --kind test -- uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_every_ending_names_its_reason_omn18925.py tests/nodes/node_delegation_completion_rate_effect/test_projection_source_omn18925.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-writer-refused-before-dispatch"
+    description: "The declared part only: the gateway terminal writer closes a run refused before dispatch as failed and leaves every other answer of the orchestrator alone. No running writer is read by this check."
+    source: "manual"
+    binds_ac: ["AC24"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_gateway_workflow_terminal_effect/test_refused_before_dispatch_omn18925.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
