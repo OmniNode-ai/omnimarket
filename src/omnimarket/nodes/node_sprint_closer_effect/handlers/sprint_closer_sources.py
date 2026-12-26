@@ -24,7 +24,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 import yaml
 from pydantic import ValidationError
@@ -103,6 +103,12 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_recorded_
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_requirements import (
     read_requirements,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
+    RunningImageLabels,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_proof import (
+    with_declared_sources,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckRetryCause,
@@ -1105,6 +1111,33 @@ def _contract_default(name: str) -> str:
     return str(entry["default"])
 
 
+def _declared_running_receipts() -> dict[str, dict[str, str]]:
+    """The receipt source the node's contract declares for each repository."""
+    text = (
+        resources.files("omnimarket.nodes.node_sprint_closer_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    declared: dict[str, dict[str, str]] = yaml.safe_load(text)["sprint_closer"][
+        "running_receipts"
+    ]
+    return declared
+
+
+def _running_image_declared() -> dict[str, Any]:
+    """The pod the node's contract says runs the runtime, for ``RunningImageLabels``."""
+    text = (
+        resources.files("omnimarket.nodes.node_sprint_closer_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    declared = yaml.safe_load(text)["sprint_closer"]["running_image"]
+    return {
+        "deployment": str(declared["deployment"]),
+        "timeout_seconds": int(declared["timeout_seconds"]),
+    }
+
+
 def read_every_record(
     open_bus: OpenBus, topics: Sequence[str], timeout_s: float
 ) -> tuple[Sequence[bytes], ...]:
@@ -1168,9 +1201,18 @@ def live_sources_from_env(
             node=closeout_node,
             verifier_receipt=verifier_receipt,
             home_root=home_root,
-            overlay=overlay,
+            overlay=with_declared_sources(overlay, _declared_running_receipts()),
             verdicts=DoneVerdictStore(state_dir),
             receipts=build_runtime_receipts(process_environment()),
+            image_labels=RunningImageLabels(
+                kubectl=setting("ONEX_SPRINT_CLOSER_KUBECTL"),
+                registry_url=setting("ONEX_SPRINT_CLOSER_REGISTRY_URL"),
+                namespace=setting("ONEX_SPRINT_CLOSER_RUNTIME_NAMESPACE"),
+                **_running_image_declared(),
+            ),
+            plugin_record=Path(
+                setting("ONEX_SPRINT_CLOSER_PLUGIN_RECORD")
+            ).expanduser(),
         )
 
     def read_runs() -> tuple[Sequence[bytes], Sequence[bytes]]:
