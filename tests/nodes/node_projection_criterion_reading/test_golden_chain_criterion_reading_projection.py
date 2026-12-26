@@ -102,6 +102,7 @@ class _Writer(CriterionReadingProjectionWriter):
         super().__init__()
         self._db_double = db
         self.snapshots: list[tuple[bytes, bytes]] = []
+        self.snapshot_topics: list[str] = []
 
     @property
     def db(self) -> Any:
@@ -114,6 +115,7 @@ class _Writer(CriterionReadingProjectionWriter):
         assert message is not None
         assert message.value is not None
         self.snapshots.append((message.key, message.value))
+        self.snapshot_topics.append(exposure.topic)
         return True
 
 
@@ -183,6 +185,13 @@ async def test_every_stored_reading_is_published_and_the_newest_is_read(
     for offset, index in enumerate(arrival):
         await _project(writer, bus.sent[index][2], offset)
     assert db.count() == 2
+    assert (
+        writer.snapshot_topics
+        == [
+            "onex.snapshot.projection.criterion-readings.v1",  # onex-topic-allow: the topic this test asserts
+        ]
+        * 2
+    )
     assert len({key for key, _ in writer.snapshots}) == 2
     readings = read_criterion_readings("OMN-1", _published(writer))
     newest = max(readings, key=lambda r: r.read_at)
@@ -201,6 +210,10 @@ def test_the_closer_reads_the_topic_the_projection_publishes() -> None:
     (exposure,) = projection["projection_api"]["exposures"]
     declared = closer["env_dependencies"]["ONEX_SPRINT_CLOSER_CRITERION_READINGS_TOPIC"]
     assert declared["default"] == exposure["topic"]
+    assert (
+        projection["terminal_event"]
+        == "onex.evt.omnimarket.projection-criterion-reading-applied.v1"
+    )
 
 
 def test_the_table_is_the_file_omnibase_infra_applies() -> None:

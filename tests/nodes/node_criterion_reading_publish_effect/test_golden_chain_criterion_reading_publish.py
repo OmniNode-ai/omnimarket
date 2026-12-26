@@ -81,6 +81,7 @@ async def test_the_event_carries_the_reader_start_of_its_first_row() -> None:
         f"2026-12-26T09:00:00Z | MSG | from={LANE} | to=x | y",
         "2026-12-26T01:00:00Z | CLAIM | lane=someone-else | z",
     )
+    assert bus.sent[0][0] == "onex.evt.omnimarket.criterion-reading-recorded.v1"
     event = json.loads(bus.sent[0][2])
     assert event["reading"]["reader_started_at"].startswith("2026-12-26T09:00:00")
     assert UUID(event["correlation_id"])
