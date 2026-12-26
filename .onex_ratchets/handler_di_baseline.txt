@@ -1525,7 +1525,7 @@ src/omnimarket/nodes/node_pr_delegated_fix_effect/handlers/adapter_document_dele
 src/omnimarket/nodes/node_pr_delegated_fix_effect/handlers/handler_delegated_fix.py 9
 src/omnimarket/nodes/node_pr_duplicate_guard_compute/handlers/handler_pr_duplicate_guard.py 2
 src/omnimarket/nodes/node_pr_duplicate_guard_compute/node.py 1
-src/omnimarket/nodes/node_pr_duplicate_snapshot_effect/handlers/handler_pr_duplicate_snapshot.py 8
+src/omnimarket/nodes/node_pr_duplicate_snapshot_effect/handlers/handler_pr_duplicate_snapshot.py 7
 src/omnimarket/nodes/node_pr_duplicate_snapshot_effect/handlers/ledger_claims_read.py 1
 src/omnimarket/nodes/node_pr_duplicate_snapshot_effect/node.py 1
 src/omnimarket/nodes/node_pr_handoff_dod_receipt_effect/handlers/handler_pr_handoff_dod_receipt.py 2

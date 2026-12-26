@@ -38,6 +38,7 @@ from omnimarket.nodes.node_pr_duplicate_guard_compute.handlers.handler_pr_duplic
 )
 from omnimarket.nodes.node_pr_duplicate_snapshot_effect.handlers.handler_pr_duplicate_snapshot import (
     HandlerPrDuplicateSnapshot,
+    load_pace_config,
 )
 from omnimarket.nodes.node_pr_duplicate_snapshot_effect.ports.protocol_open_pr_facts_source import (
     ProtocolOpenPrFactsSource,
@@ -49,6 +50,11 @@ EXIT_UNCHECKED: Final[int] = 3
 EXIT_DUPLICATE: Final[int] = 4
 EXIT_REPLACES_REFUSED: Final[int] = 5
 _REPO = "OWNER/REPO"
+
+
+def slow_note_every_s() -> float:
+    """Seconds between two notes of a slow write, from the snapshot node's contract (OMN-19998)."""
+    return load_pace_config().slow_note_every_s
 
 
 _EXIT_BY_STATE: Final[dict[str, int]] = {

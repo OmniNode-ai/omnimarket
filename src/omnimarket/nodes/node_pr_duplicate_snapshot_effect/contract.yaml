@@ -35,6 +35,10 @@ config:
     prefix_chars: 12
   stack:
     base_rule: newest_contained_open_pr_head
+  # OMN-19998: how long one git read of the open pull requests may take, and how often onex scm names the step a slow write is in.
+  pace:
+    git_read_timeout_s: 60
+    slow_note_every_s: 20
   # The claims read through the ledger reader node (OMN-26433, OMN-26387): one open-claims point read of the window_hours, the CLAIMs no
   # later TERMINAL or RELEASE closed, each with its lane's newest row; a CLAIM is live 0.75 hours after that row. The point query is
   # answered from the state table and never waits in the shared window-read queue that every rows read waits in (that queue's
