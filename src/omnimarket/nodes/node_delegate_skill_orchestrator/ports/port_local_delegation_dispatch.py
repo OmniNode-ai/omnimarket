@@ -6271,21 +6271,19 @@ class LocalDelegationDispatchPort:
             provider_request_options, outbound_prompt = apply_class_sampling(
                 provider_request_options, outbound_prompt, class_sampling
             )
-        output_budget = (
-            resolve_output_budget(
-                backend_id=backend.backend_id,
-                endpoint_ref=backend.endpoint_ref,
-                model_id=backend.model_id,
-                messages=_chat_messages(outbound_system_prompt, outbound_prompt),
-                requested=max_tokens,
-                meter=self._input_token_meter,
-                files=False,
-            )
-            if output_budget_named
-            else None
-        )
-        if not output_budget_named:
-            try:
+        output_budget = None
+        try:
+            if output_budget_named:
+                output_budget = resolve_output_budget(
+                    backend_id=backend.backend_id,
+                    endpoint_ref=backend.endpoint_ref,
+                    model_id=backend.model_id,
+                    messages=_chat_messages(outbound_system_prompt, outbound_prompt),
+                    requested=max_tokens,
+                    meter=self._input_token_meter,
+                    files=False,
+                )
+            else:
                 effective_max_tokens = clamp_max_tokens(
                     stated_prompt,
                     backend.tier,
@@ -6294,12 +6292,12 @@ class LocalDelegationDispatchPort:
                     endpoint_url=backend.endpoint_ref,
                     model_name=backend.model_id,
                 )
-            except NoOutputRoomError as error:
-                # OMN-26620 AC208: the same fact as a server that refuses the text for
-                # its length, so the next model gets the task.
-                return self._not_sent_for_its_length(
-                    backend, str(error), run_steps, correlation_id
-                )
+        except NoOutputRoomError as error:
+            # OMN-26620 AC208: the same fact as a server that refuses the text for
+            # its length, so the next model gets the task.
+            return self._not_sent_for_its_length(
+                backend, str(error), run_steps, correlation_id
+            )
         if output_budget is not None:
             effective_max_tokens = output_budget.tokens
             logger.info(

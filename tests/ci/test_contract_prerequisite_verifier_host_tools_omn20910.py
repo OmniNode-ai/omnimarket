@@ -10,10 +10,12 @@ dod-omn20910-deploy-register-key-container-smoke, and about thirty more) was
 refused with ``INVALID_CHECK_VALUE_NOT_A_COMMAND: first token 'docker' is not a
 resolvable executable``, so no new PR citing that ticket could be created.
 
-The check runs on the verifier host, which declares docker, never on the
-writer. The authoring prerequisite therefore accepts the verifier-host tools it
-declares by name, while the verifier itself still resolves every first token on
-the PATH it runs with, and prose is refused on both.
+The check never runs on the writer, so docker is read there as a command word,
+not as prose. Since OMN-25856 the running verifier is known to have no docker: a
+hosted docker item this change writes is refused by name, one scoped
+local_done_gate is accepted, and one carried from the base contract is left
+alone. The verifier still resolves every first token on the PATH it runs with,
+and prose is refused on both.
 """
 
 from __future__ import annotations
@@ -71,8 +73,8 @@ def _contract(check_value: str) -> str:
     )
 
 
-def test_docker_is_a_declared_verifier_host_tool() -> None:
-    assert "docker" in VERIFIER_HOST_TOOLS
+def test_docker_is_not_a_declared_verifier_host_tool() -> None:
+    assert "docker" not in VERIFIER_HOST_TOOLS
 
 
 @pytest.mark.usefixtures("docker_less_host")
@@ -82,9 +84,13 @@ def test_positive_control_docker_does_not_resolve_on_the_writer() -> None:
 
 
 @pytest.mark.usefixtures("docker_less_host")
-def test_bare_docker_run_check_passes_the_prerequisite_on_a_docker_less_host() -> None:
+def test_bare_docker_run_check_is_read_as_a_command_on_a_docker_less_host() -> None:
     text = _contract('docker run --rm -v "${PWD}:/w:ro" -w /w alpine true')
-    assert contract_prerequisite(_TICKET, text) is None
+    assert contract_prerequisite(_TICKET, text, base_text=text) is not None
+    failure = contract_prerequisite(_TICKET, text)
+    assert failure is not None
+    assert "VERIFIER_TOOL_NOT_AVAILABLE" in failure
+    assert "INVALID_CHECK_VALUE_NOT_A_COMMAND" not in failure
 
 
 @pytest.mark.usefixtures("docker_less_host")
@@ -107,7 +113,9 @@ def test_verifier_still_resolves_docker_on_its_own_path() -> None:
 def test_no_dev_contract_is_refused_for_docker_on_a_docker_less_host() -> None:
     refused = []
     for path in sorted(_CONTRACTS.glob("OMN-*.yaml")):
-        failure = contract_prerequisite(path.stem, path.read_text())
+        # Carried as merged: what a later pull request citing the ticket meets.
+        text = path.read_text()
+        failure = contract_prerequisite(path.stem, text, base_text=text)
         if failure is not None and "'docker'" in failure:
             refused.append(failure)
     assert refused == []
@@ -116,7 +124,8 @@ def test_no_dev_contract_is_refused_for_docker_on_a_docker_less_host() -> None:
 @pytest.mark.usefixtures("docker_less_host")
 def test_omn20910_contract_passes_the_prerequisite_on_a_docker_less_host() -> None:
     text = (_CONTRACTS / f"{_TICKET}.yaml").read_text()
-    assert contract_prerequisite(_TICKET, text) is None
+    failure = contract_prerequisite(_TICKET, text, base_text=text, refuse_carried=False)
+    assert failure is None
 
 
 def test_onex_is_a_declared_verifier_host_tool() -> None:
