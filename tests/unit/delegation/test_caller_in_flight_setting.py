@@ -24,6 +24,9 @@ from omnimarket.handlers.overlay_store.overlay_errors import (
 from omnimarket.models.overlay_documents.model_delegate_caller_bound_overlay import (
     ModelDelegateCallerBoundOverlay,
 )
+from omnimarket.nodes.node_overlay_roots_resolve_effect.handlers.handler_overlay_roots_resolve import (
+    contract_config,
+)
 from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
     SettingValueInvalidError,
 )
@@ -77,7 +80,7 @@ def _declare(monkeypatch: pytest.MonkeyPatch, store: _Store | None) -> None:
     monkeypatch.setattr(
         delegation_caller_bound_reader,
         "resolve_lane_overlay_store",
-        lambda *_: None,
+        lambda *_, **__: None,
         raising=False,
     )
 
@@ -147,7 +150,7 @@ def _lane_host(
     wrapped = vars(declared_source.resolve_declared_overlay_store)["__wrapped__"]
     monkeypatch.setattr(declared_source, "resolve_declared_overlay_store", wrapped)
     overlay = tmp_path / "node_overlay_store_load_effect" / "overlay.yaml"
-    overlay.parent.mkdir()
+    overlay.parent.mkdir(parents=True)
     overlay.write_text("bus: kafka\nbus_lane: dev\nloaded_by: test\n", "utf-8")
     monkeypatch.setattr(
         declared_source,
@@ -192,6 +195,19 @@ def test_a_lane_host_with_a_broken_bus_pointer_says_so_and_bounds_to_one(
     assert read_caller_runs_in_flight(environ) == 1
     (warning,) = _warnings(caplog)
     assert "store_unanswered" in warning
+
+
+def test_a_lab_host_that_declares_no_overlay_root_finds_it_where_settings_get_does(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Measured on a lab host: no store kind and no overlay root declared, the overlay in the clone beside the registry."""
+    store = _Store({"document": {"runs_in_flight": 2}})
+    clone = contract_config()["canonical_clone_relpaths"][0]
+    _lane_host(monkeypatch, tmp_path / clone, store)
+    environ = {"OMNI_HOME": str(tmp_path / "registry")}
+    assert read_caller_runs_in_flight(environ) == 2
+    assert store.asked == [OVERLAY]
 
 
 def test_a_store_with_no_record_has_no_bound(monkeypatch: pytest.MonkeyPatch) -> None:

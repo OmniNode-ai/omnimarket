@@ -43,12 +43,18 @@ CALLER_BOUND_OVERLAY_ID = "delegate_caller_bound"
 
 
 def _host_store(environ: Mapping[str, str] | None) -> ProtocolOverlayStore | None:
-    """The declared store, else the snapshot read of ``onex settings get``; ``None`` when there is neither."""
+    """The declared store, else the snapshot read of ``onex settings get``; ``None`` when there is neither.
+
+    ``files=True`` finds the loader's overlay where that command finds it: a lab host declares no overlay root and
+    holds the overlay in its store root or overlay clone.
+    """
     declared = declared_store_from_inputs(CALLER_BOUND_OVERLAY_ID, environ)
     if declared is not None:
         return declared
     try:
-        lane = resolve_lane_overlay_store(os.environ if environ is None else environ)
+        lane = resolve_lane_overlay_store(
+            os.environ if environ is None else environ, files=True
+        )
     except Exception as exc:  # a pointer to the store that cannot be used is a store that did not answer
         raise NodeOverlayStoreUnansweredError(
             f"{CALLER_BOUND_OVERLAY_ID}: the settings store did not answer; its bus could not be named "
