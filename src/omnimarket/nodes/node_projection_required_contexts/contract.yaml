@@ -41,9 +41,9 @@ dod_evidence:
   - test: tests/nodes/node_required_contexts_read_compute/test_required_contexts_read.py::test_an_unknown_repository_refuses_by_name
     description: "an unknown repository is refused by name"
 
-# The db_io block, the create and grant migrations and the relation-inventory entry for omninode_internal.required_contexts
-# land with the omnibase_infra topology entry that lists the table for omninode_runtime: the runtime's projection binding
-# refuses a db_io table its topology profile does not list, which fails every contract load in this repository.
+# migrations/0001 creates omninode_internal.required_contexts. The db_io block and the grant migration land with the
+# omnibase_infra topology entry that lists the table for omninode_runtime: the runtime's projection binding refuses a
+# db_io table its topology profile does not list, which fails every contract load in this repository.
 
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"

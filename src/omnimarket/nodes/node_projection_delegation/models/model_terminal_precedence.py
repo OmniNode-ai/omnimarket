@@ -134,6 +134,10 @@ def _provider_attempts(row: Mapping[str, object]) -> list[object]:
 # reason follows in parentheses. It names no model, so it is never evidence.
 NOT_ROUTED = "not routed"
 
+# OMN-23381: what a failed run that was routed, but whose every try ended before a model
+# answered, reads for its host; the cause follows in parentheses.
+NOT_REACHED = "no model reached"
+
 
 def names_no_model(value: object) -> bool:
     """True for a model column that is blank or reads ``not routed`` (OMN-19448)."""

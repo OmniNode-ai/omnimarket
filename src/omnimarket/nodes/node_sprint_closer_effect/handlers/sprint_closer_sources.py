@@ -76,6 +76,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout 
     ProtocolCloseoutDecision,
     ProtocolCloseoutNode,
     VerifierReceipt,
+    read_ticket_read_limits,
     write_state,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_decision import (
@@ -113,6 +114,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelCheckResult,
     ModelCloseoutRuling,
     ModelMergedChange,
+    ModelSprintCloserLimits,
     ModelSprintCloserPlan,
     ModelTicketEvidence,
     ModelTicketOutcome,
@@ -338,6 +340,8 @@ def _error_name(exc: BaseException) -> str:
 class ProtocolSprintCloserSources(Protocol):
     batch_width: int
     run_budget_seconds: int
+
+    def ticket_read_limits(self) -> ModelSprintCloserLimits: ...
 
     def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]: ...
 
@@ -710,7 +714,7 @@ class LiveSprintCloserSources:
     read_order: TicketReadOrder | None = None
     # Asked before any Done; None: nothing answers, so no ticket is set Done.
     closeout: ProtocolCloseoutDecision | None = None
-    # Tickets read at once, and the seconds after which a run starts no new batch.
+    # Tickets read at once, and the seconds after which a run starts no new ticket.
     batch_width: int = field(
         default_factory=lambda: int(_contract_default("ONEX_SPRINT_CLOSER_BATCH_WIDTH"))
     )
@@ -719,6 +723,8 @@ class LiveSprintCloserSources:
             _contract_default("ONEX_SPRINT_CLOSER_RUN_BUDGET_S")
         )
     )
+    # The stored time limits of a ticket read, read when asked; a value not stored refuses.
+    ticket_read_limits: Callable[[], ModelSprintCloserLimits] = read_ticket_read_limits
     # A ticket left only by checks that can run later is read again: the wait before each new read, the reads in
     # all, and the seconds of the activity limit no read may use, kept for the ticket's writes.
     unrun_retry_wait_seconds: int = field(

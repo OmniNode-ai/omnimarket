@@ -28,7 +28,7 @@ node_version:
   patch: 0
 description: >
   Pure definition-B derivation of the landing controller's row-only ledger facts:
-  fixer_hold, cause_owners (and cause_owners_skipped, the CLAIMs whose owner the model
+  fixer_hold, fixer_hold_unapplied, cause_owners (and cause_owners_skipped, the CLAIMs whose owner the model
   refuses, which are left out and never raised), cause_releases, cause_fixes, lab_passes,
   review (the new-work marks and the reviewer lane's verdicts per PR) and drain_lane, from
   the tick's ledger rows and clock. Deterministic in the row order the ledger gives.
@@ -59,6 +59,9 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.pr-landing-ledger-facts-completed.v1"
     failure: "onex.evt.omnimarket.pr-landing-ledger-facts-failed.v1"
+  callers:
+    - path: src/omnimarket/nodes/node_pr_landing_orchestrator/orchestration/gate_facts_reader.py
+    - path: src/omnimarket/nodes/node_review_gate_context_orchestrator/adapters/ledger_review_verdicts.py
 event_bus:
   subscribe_topics:
     - "onex.cmd.omnimarket.pr-landing-ledger-facts-requested.v1"
