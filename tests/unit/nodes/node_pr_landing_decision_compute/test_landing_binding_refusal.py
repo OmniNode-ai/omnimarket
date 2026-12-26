@@ -76,7 +76,31 @@ def _verdicts(*lines: str) -> tuple[Any, ...]:
     return facts.binding_verdicts.get(SHORT, ())
 
 
-def _decide(*lines: str, head: str = HEAD) -> tuple[list[str], list[str]]:
+def _leased_state() -> dict[str, Any]:
+    """A live lease on the pull request whose verified fix is its present head."""
+    return {
+        "last_tick": 4,
+        "leases": [
+            {
+                "pr": PR,
+                "lease_id": 1,
+                "brief_class": "behind",
+                "engine": "claude_sonnet",
+                "dispatched_at": "2026-12-26T12:10:00Z",
+                "deadline_at": "2026-12-26T13:10:00Z",
+                "dispatch_head": HEAD,
+                "seen_heads": [HEAD],
+                "last_seen_head": HEAD,
+            }
+        ],
+        "next_lease_id": 2,
+        "records": [{"pr": PR, "awaiting_head": HEAD}],
+    }
+
+
+def _decide(
+    *lines: str, head: str = HEAD, state: dict[str, Any] | None = None
+) -> tuple[list[str], list[str]]:
     """The merged heads and the skip reasons of the pull request for these ledger rows."""
     facts = ModelLandingFacts.model_validate(
         {
@@ -93,7 +117,7 @@ def _decide(*lines: str, head: str = HEAD) -> tuple[list[str], list[str]]:
                     "binding_verdicts": [v.model_dump() for v in _verdicts(*lines)],
                 }
             ],
-            "state": {"last_tick": 4, "records": []},
+            "state": state or {"last_tick": 4, "records": []},
         }
     )
     decision = decide_landing(facts)
@@ -110,6 +134,12 @@ HELD: tuple[list[str], list[str]] = ([], ["binding_refused"])
 
 def test_refused_binding_holds_merge_on_the_row_that_was_merged_over() -> None:
     assert _decide(REFUSAL_ROW) == HELD
+
+
+def test_refused_binding_holds_merge_under_a_live_lease() -> None:
+    # The lease path merges the verified head by itself, so it needs the hold too.
+    assert _decide(_typed("accepted"), state=_leased_state()) == ([HEAD], [])
+    assert _decide(REFUSAL_ROW, state=_leased_state()) == HELD
 
 
 def test_refused_binding_holds_merge_on_the_typed_cells() -> None:
