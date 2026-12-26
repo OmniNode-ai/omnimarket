@@ -25,6 +25,7 @@ from tests.unit.nodes.node_gpu_power_caps_effect.fixtures import (
     SIM_A,
     build,
     caps_document,
+    limits_naming,
     values_of,
 )
 
@@ -87,7 +88,7 @@ async def test_golden_chain_a_command_yields_one_typed_result_event() -> None:
 async def test_error_chain_a_wrong_card_name_yields_a_typed_refusal_event() -> None:
     doc = caps_document()
     values_of(doc, "gpu-power-caps-sim-a")["GPU_NAME_0"] = "No Such Card"
-    handler, backend = build(doc)
+    handler, backend = build(doc, limits=limits_naming("No Such Card", 0))
     seen = await chain(handler, request())
     assert len(seen) == 1
     assert seen[0].outcome is EnumGpuPowerCapsOutcome.REFUSED

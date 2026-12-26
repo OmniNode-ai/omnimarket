@@ -4,10 +4,10 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC32: a host on battery stops itself by its own declared charge and runtime limits, read from the
-  settings store, and not by the low-battery flag of its UPS. It also delivers AC34: the net unit installer takes a GPU
-  power limit from the settings store over any number the units file carries.
-delivers: ["AC32", "AC34"]
+  This change delivers AC62: the GPU power cap node takes each card's limit from the settings record gpu_power_limits,
+  the record the net unit installer reads, over any number the units file carries, and refuses a card with no stored
+  limit before any write.
+delivers: ["AC62"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -94,12 +94,28 @@ requirements:
     acceptance:
       - id: "AC34"
         statement: "AC34: isolated: the net unit installer takes a GPU power limit from the settings store, by host and card name, over any number the units file carries, and refuses a card with no stored limit -- falsifier: uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_power_limits_omn28167.py -q in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-cap-node-reads-the-stored-limit"
+    statement: "A run of the power cap node holds each card to the limit the settings store holds."
+    acceptance:
+      - id: "AC62"
+        statement: "AC62: isolated: node_gpu_power_caps_effect takes each card's limit from the settings record gpu_power_limits, over any number the units file carries, and refuses a card with no stored limit before any write -- falsifier: uv run pytest tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn28167-cap-node-stored-limit"
+    description: >-
+      A units file that carries 500 and a store that holds 300 sets 300; a unit with no number takes the store's; a card
+      or host with no stored limit, an unanswered store and a limit outside the card's range write nothing; the default
+      reader is the installer's. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC62"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn28167-backup-must-succeed"
     description: >-
       A required CronJob that is stale, never succeeded or absent alarms once; a recent success and a new CronJob not
@@ -281,7 +297,8 @@ dod_evidence:
           tests/nodes/node_failure_alarm_router_effect/test_host_unit_restarts_omn28167.py tests/nodes/node_host_installer_net_units/test_host_net_units_card_budget_omn28167.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_low_battery_omn28167.py
-          tests/nodes/node_host_installer_net_units/test_host_net_units_power_limits_omn28167.py -q --no-cov
+          tests/nodes/node_host_installer_net_units/test_host_net_units_power_limits_omn28167.py
+          tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py -q --no-cov
         cwd: "."
   - id: "dod-omn28167-volume-walk-kept"
     description: "A finished run folder is walked once; a held or changed one again; the unit reads at the idle io class."

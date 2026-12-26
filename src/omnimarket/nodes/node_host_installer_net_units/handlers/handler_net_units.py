@@ -73,6 +73,11 @@ from omnimarket.handlers.overlay_store.customer_path_settings import (
     declared_store_from_inputs,
     load_store_setting,
 )
+from omnimarket.handlers.overlay_store.gpu_power_limits import (
+    POWER_LIMITS_OVERLAY_ID,
+    PowerLimitsReader,
+    read_power_limits,
+)
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.model_net_units_overlay import (
     ModelNetUnitDeclaration,
@@ -87,9 +92,6 @@ from omnimarket.models.secret_store.model_secret_store_request import (
 )
 from omnimarket.models.secret_store.model_secret_store_result import (
     EnumSecretStoreOutcome,
-)
-from omnimarket.nodes.node_host_installer_net_units.models.model_gpu_power_limits import (
-    ModelGpuPowerLimitsOverlay,
 )
 from omnimarket.nodes.node_host_installer_net_units.models.model_net_units import (
     ModelBinaryReading,
@@ -113,9 +115,6 @@ SecretReader = Callable[[str, str], str]
 LowBatteryReader = Callable[[], ModelNutLowBatteryOverlay]
 #: The settings store's record of each host's low-battery limits, and their only home.
 LOW_BATTERY_OVERLAY_ID = "nut_ups_limits"
-PowerLimitsReader = Callable[[], ModelGpuPowerLimitsOverlay]
-#: The settings store's record of each host's GPU power limits, and their only home.
-POWER_LIMITS_OVERLAY_ID = "gpu_power_limits"
 
 
 def run_command(argv: list[str]) -> subprocess.CompletedProcess[str]:
@@ -181,26 +180,6 @@ def read_low_battery() -> ModelNutLowBatteryOverlay:
         LOW_BATTERY_OVERLAY_ID,
         ModelNutLowBatteryOverlay,
         explicit=live_store_document(LOW_BATTERY_OVERLAY_ID) if store is None else None,
-        store=store,
-    )
-
-
-def read_power_limits() -> ModelGpuPowerLimitsOverlay:
-    """The GPU power limits, from the settings store only.
-
-    The store is the one this process declares, else the store's snapshot topic, as ``onex settings get`` reads it.
-    """
-    from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_settings_source import (
-        live_store_document,
-    )
-
-    store = declared_store_from_inputs(POWER_LIMITS_OVERLAY_ID)
-    return load_store_setting(
-        POWER_LIMITS_OVERLAY_ID,
-        ModelGpuPowerLimitsOverlay,
-        explicit=live_store_document(POWER_LIMITS_OVERLAY_ID)
-        if store is None
-        else None,
         store=store,
     )
 

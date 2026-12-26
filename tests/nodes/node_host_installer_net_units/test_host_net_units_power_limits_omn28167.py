@@ -19,16 +19,17 @@ import pytest
 import yaml
 from pydantic import JsonValue
 
+from omnimarket.handlers.overlay_store import gpu_power_limits
 from omnimarket.handlers.overlay_store.overlay_errors import (
     NodeOverlayStoreUnansweredError,
+)
+from omnimarket.models.model_gpu_power_limits import (
+    ModelGpuPowerLimitsOverlay,
 )
 from omnimarket.nodes.node_host_installer_net_units.handlers import handler_net_units
 from omnimarket.nodes.node_host_installer_net_units.handlers.handler_net_units import (
     POWER_LIMITS_OVERLAY_ID,
     HandlerNetUnits,
-)
-from omnimarket.nodes.node_host_installer_net_units.models.model_gpu_power_limits import (
-    ModelGpuPowerLimitsOverlay,
 )
 from omnimarket.nodes.node_host_installer_net_units.models.model_net_units import (
     ModelNetUnitsRequest,
@@ -185,7 +186,7 @@ def test_the_default_reader_reads_the_store_record(
 ) -> None:
     store = _Store()
     monkeypatch.setattr(
-        handler_net_units, "declared_store_from_inputs", lambda _overlay_id: store
+        gpu_power_limits, "declared_store_from_inputs", lambda _overlay_id: store
     )
     result, unit = install(tmp_path, handler_net_units.read_power_limits)
     assert unit.exists(), result

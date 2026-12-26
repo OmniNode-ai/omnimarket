@@ -12,6 +12,7 @@ from typing import Any
 
 import yaml
 
+from omnimarket.models.model_gpu_power_limits import ModelGpuPowerLimitsOverlay
 from omnimarket.models.model_net_units_overlay import (
     ModelNetUnitsOverlay,
 )
@@ -77,21 +78,47 @@ def caps_document() -> dict[str, Any]:
     }
 
 
+def stored_limits() -> dict[str, Any]:
+    """The settings store's record of the simulated hosts' limits."""
+    return {
+        "hosts": [
+            {
+                "name": SIM_A,
+                "cards": [{"name": BIG, "watts": 500}, {"name": SMALL, "watts": 300}],
+            },
+            {"name": "sim-host-b", "cards": [{"name": SMALL, "watts": 300}]},
+        ]
+    }
+
+
+def limits_naming(card: str, index: int) -> dict[str, Any]:
+    """The stored limits with one card of the first host renamed, so the refusal is the host's card lookup."""
+    limits = stored_limits()
+    limits["hosts"][0]["cards"][index]["name"] = card
+    return limits
+
+
 def values_of(doc: dict[str, Any], unit: str) -> dict[str, str]:
     values: dict[str, str] = doc["units"][unit]["files"][0]["values"]
     return values
 
 
 def build(
-    doc: dict[str, Any], overlay: ModelGpuPowerCapsOverlay | None = None
+    doc: dict[str, Any],
+    overlay: ModelGpuPowerCapsOverlay | None = None,
+    limits: dict[str, Any] | None = None,
 ) -> tuple[HandlerGpuPowerCaps, Any]:
-    """A handler over the in-memory backend that re-reads ``doc`` on every request."""
+    """A handler over the in-memory backend that re-reads ``doc`` and ``limits`` on every request."""
+    stored = stored_limits() if limits is None else limits
     overlay = overlay or in_memory_overlay()
     backend = select_backend(overlay)
     handler = HandlerGpuPowerCaps(
         overlay,
         backend,
         caps_loader=lambda: ModelNetUnitsOverlay.model_validate(copy.deepcopy(doc)),
+        power_limits_reader=lambda: ModelGpuPowerLimitsOverlay.model_validate(
+            copy.deepcopy(stored)
+        ),
     )
     return handler, backend
 
