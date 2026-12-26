@@ -677,6 +677,14 @@ settable_settings:
     document_model: "omnimarket.models.delegation.model_delegate_skill_time_budget:ModelDelegateSkillTimeBudget"
     first_document: {}
     whole_document: true
+  # OMN-23885: the shortest answer worth asking a local model server for, in tokens. Routing and dispatch read it when a server's
+  # window does not hold the backend's whole output limit; with no record only a prompt that leaves no room at all is refused.
+  - overlay_id: delegation_smallest_answer
+    loader_asserted: false
+    key: smallest_answer_tokens
+    path: smallest_answer_tokens
+    document_model: "omnimarket.models.delegation.model_smallest_answer:ModelSmallestAnswer"
+    first_document: {}
   # OMN-26903: the landing worker's clock (wait bound, engine minimum, push reserve, start minimum, lease cap, re-stamp margin, push timeout, lane memory cap). The landing
   # controller and its workers read it from the store on every tick; with no record they run the measured defaults of their own reader. The
   # document is the whole overlay (six values, no default here), so the first set creates the record.
