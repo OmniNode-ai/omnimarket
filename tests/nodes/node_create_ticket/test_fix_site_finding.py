@@ -10,6 +10,9 @@ from omnimarket.models.model_ticket_io import (
     EnumTicketOperation,
     ModelCreateTicketRequest,
 )
+from omnimarket.nodes.node_create_ticket.handlers.core_ticket_guard import (
+    CoreTicketGuard,
+)
 from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
     HandlerCreateTicket,
     TicketGuardRefusedError,
@@ -52,3 +55,15 @@ def test_fix_site_missing_then_present() -> None:
     assert "`Fix-site: <repo>@<base>:<path>`" in str(refused.value)
 
     assert _dry_create(f"{_DIAGNOSED}\n{_FIX_SITE}") == "dry_run"
+
+
+def test_an_update_of_a_diagnosed_ticket_is_not_asked_for_a_fix_site() -> None:
+    guard = CoreTicketGuard("fix-site-lane")
+    create: dict[str, object] = {
+        "title": "Name the fix site",
+        "description": _DIAGNOSED,
+    }
+
+    assert "fix_site_missing" in guard.check(create).finding_codes
+    update = guard.check({**create, "id": "OMN-22847"})
+    assert "fix_site_missing" not in update.finding_codes
