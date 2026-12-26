@@ -20,7 +20,13 @@ import yaml
 from pydantic import ValidationError
 
 from omnimarket.delegated_test_loop.lane_bus import open_lab_run_bus
+from omnimarket.enums.enum_agent_message_verification_reason import (
+    EnumAgentMessageVerificationReason,
+)
 from omnimarket.handlers.bus_binding.select import positional_opener
+from omnimarket.models.agent_message.model_agent_message_rejection import (
+    ModelAgentMessageRejection,
+)
 from omnimarket.nodes.node_agent_message_client_effect import runtime_agent_wake
 from omnimarket.nodes.node_agent_message_client_effect.adapter_agent_turn import (
     AgentTurnSocket,
@@ -43,6 +49,8 @@ from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_messag
     EnumAgentMessageKind,
     EnumAgentMessagePlatform,
     ModelAgentMessage,
+    ModelAgentMessageQuery,
+    ModelAgentMessageReadReport,
 )
 from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_turn import (
     ModelAgentTurnReply,
@@ -142,12 +150,14 @@ def _message(
     text: str = "[concord from claude-code:main id=m1]\nwhat is two plus two",
     at: datetime | None = None,
     verified: bool = True,
+    to: str = "hermes",
+    thread: str = THREAD,
 ) -> ModelAgentMessage:
     return ModelAgentMessage(
         message_id=f"id-{number}",
         sender=sender,
-        to="hermes",
-        thread=THREAD,
+        to=to,
+        thread=thread,
         kind=EnumAgentMessageKind(kind),
         platform=EnumAgentMessagePlatform.OTHER,
         text=text,
@@ -290,9 +300,111 @@ def test_an_unsigned_record_on_the_topic_wakes_nothing_and_is_recorded_once(
         )
         state = reports[-1].state
     assert turn.prompts == []
-    assert [r.reason.value for r in reports[0].refused] == ["unverified_sender"]
+    assert [(r.reason.value, r.sender, r.thread) for r in reports[0].refused] == [
+        ("unverified_sender", RELAY, THREAD)
+    ]
     assert reports[1].refused == ()
     assert len(bus.records) == 1
+
+
+def test_a_refused_message_writes_one_line_with_sender_thread_and_reason_never_its_text(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h = Harness(_config(), FakeTurn())
+    h.node.topic.append(_message(1, sender="jarvis", text="private words"))
+    reports: list[ModelAgentWakeReport] = []
+
+    def one_pass(_: ModelAgentWakeConfig) -> ModelAgentWakeReport:
+        report = h.run()
+        reports.append(report)
+        return report.model_copy(update={"stopped": len(reports) == 2})
+
+    open_bus = positional_opener(open_lab_run_bus)
+
+    @contextlib.asynccontextmanager
+    async def in_memory(**_: object) -> AsyncIterator[ProtocolUngroupedLabRunBus]:
+        async with open_bus("inmemory", None, None, None) as bus:
+            yield require_ungrouped(bus)
+
+    monkeypatch.setattr(runtime_agent_wake, "open_lab_run_bus", in_memory)
+    asyncio.run(runtime_agent_wake._listen(_config(safety_pass_seconds=0.01), one_pass))
+    out = capsys.readouterr().out
+    lines = [json.loads(line) for line in out.splitlines()]
+    assert [line for line in lines if "refused" in line] == [
+        {
+            "refused": "id-1",
+            "sender": "jarvis",
+            "thread": THREAD,
+            "reason": "sender_not_allowed",
+        }
+    ]
+    assert "private words" not in out
+
+
+def test_a_record_an_unlisted_sender_fails_to_prove_is_refused_on_the_record() -> None:
+    h = Harness(_config(), FakeTurn())
+    h.node.rejections.append(
+        ModelAgentMessageRejection(
+            reason=EnumAgentMessageVerificationReason.UNKNOWN_SENDER,
+            sender="jarvis",
+            thread="another-thread",
+            message_id="forged-1",
+        )
+    )
+    first = h.run()
+    second = h.run()
+    assert [(r.message_id, r.sender, r.thread, r.reason) for r in first.refused] == [
+        (
+            "forged-1",
+            "jarvis",
+            "another-thread",
+            EnumAgentWakeRefusal.SENDER_NOT_ALLOWED,
+        )
+    ]
+    assert second.refused == ()
+    assert h.turn.prompts == []
+
+
+def test_the_answer_goes_to_the_sender_in_the_senders_thread() -> None:
+    lane = "lane-7"
+    h = Harness(_config(thread="*", allowed_senders=(RELAY, lane)), FakeTurn())
+    h.node.topic.append(
+        _message(1, sender=lane, thread="lane-7-asks", text="name three files")
+    )
+    h.node.topic.append(_message(2))
+    report = h.run()
+    assert report.answered == ("id-1", "id-2")
+    assert [(a.to, a.thread, a.text) for a in h.answers] == [
+        (lane, "lane-7-asks", "@lane-7 four"),
+        (RELAY, THREAD, "@claude-code:main four"),
+    ]
+
+
+def test_every_thread_still_means_only_listed_signed_senders_writing_to_the_agent() -> (
+    None
+):
+    class Broadcasting(FakeAgentMessageNode):
+        """The real node returns a broadcast to every recipient's read; the plain fake does not."""
+
+        def read(self, query: ModelAgentMessageQuery) -> ModelAgentMessageReadReport:
+            return ModelAgentMessageReadReport(messages=tuple(self.topic))
+
+    h = Harness(_config(thread="*"), FakeTurn())
+    h.node = Broadcasting()
+    h.node.topic.extend(
+        [
+            _message(1, sender="jarvis", thread="t-1"),
+            _message(2, verified=False, thread="t-2"),
+            _message(3, to="all", thread="t-3"),
+        ]
+    )
+    report = h.run()
+    assert [(r.message_id, r.reason) for r in report.refused] == [
+        ("id-1", EnumAgentWakeRefusal.SENDER_NOT_ALLOWED),
+        ("id-2", EnumAgentWakeRefusal.UNVERIFIED_SENDER),
+    ]
+    assert h.turn.prompts == []
+    assert h.answers == []
 
 
 def test_the_answer_kind_cannot_be_declared_a_wake_kind() -> None:

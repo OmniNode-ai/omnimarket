@@ -43,6 +43,15 @@ class ModelLandingCauseOwnerSkipped(BaseModel):
     reason: str
 
 
+class ModelLandingFixerHoldUnapplied(BaseModel):
+    """A fixer HOLD in force that the kill switch cannot apply, so it holds nothing."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ts: str = Field(description="The HOLD row's timestamp.")
+    reason: str
+
+
 class ModelLandingLedgerFacts(BaseModel):
     """The ledger-derived facts the landing controller reads that need only the rows."""
 
@@ -58,6 +67,10 @@ class ModelLandingLedgerFacts(BaseModel):
             "owner/repo#n lifted out of a fixer HOLD by a scoped RELEASE (re= plus pr=); "
             "the rest of that repository stays held."
         ),
+    )
+    fixer_hold_unapplied: tuple[ModelLandingFixerHoldUnapplied, ...] = Field(
+        default=(),
+        description="Fixer HOLDs in force that name no repository, so they hold nothing.",
     )
     cause_owners: tuple[ModelLandingCauseOwner, ...]
     cause_owners_skipped: tuple[ModelLandingCauseOwnerSkipped, ...] = Field(
@@ -79,6 +92,7 @@ class ModelLandingLedgerFacts(BaseModel):
 __all__: list[str] = [
     "ModelLandingCauseFix",
     "ModelLandingCauseOwnerSkipped",
+    "ModelLandingFixerHoldUnapplied",
     "ModelLandingLedgerFacts",
     "ModelLandingLedgerRow",
     "ModelLandingLedgerRows",
