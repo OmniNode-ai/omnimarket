@@ -35,13 +35,14 @@ emergency_bypass:
 dod_evidence:
   - id: "dod-omn27051-forward-unit-starts-through-reader"
     description: >-
-      A unit that reads its login through the host store reader carries no EnvironmentFile line and starts nothing
-      when a name is unanswered.
+      The host store reader starts nothing when a name is unanswered. The one unit of this reader is retired, so the
+      second test file, successor of the deleted unit test, fails if a unit running the forwarder is declared again.
+      The reader test alone already passed before this change.
     source: "manual"
     binds_ac: ["AC1"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/unit/nodes/test_host_store_env_exec_omn24239.py -q --no-cov"
+        check_value: "uv run --frozen pytest tests/unit/nodes/test_host_store_env_exec_omn24239.py tests/unit/nodes/test_hook_cloud_forward_unit_retired_omn27051.py -q --no-cov"
         cwd: "."
   - id: "dod-omn27051-forward-unit-no-env-file"
     description: >-
