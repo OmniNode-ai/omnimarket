@@ -86,6 +86,12 @@ print(json.dumps(opened))
 """
 
 
+#: A count as it is kept, with a place for the time and one for the number of results.
+COUNT = (
+    '{"changed": %s, "results": %s, "result_bytes": 0, "progress": [], "folders": []}'
+)
+
+
 def _record(event_id: str, tier: EnumDurabilityTier) -> SpoolRecord:
     return SpoolRecord(
         event_id=event_id,
@@ -314,6 +320,8 @@ def test_ac215_an_event_that_was_sent_makes_room(tmp_path: Path) -> None:
         '{"changed": "x"}',
         "\x00\xff",
         pytest.param("[" * 3_000_000, id="endless"),
+        pytest.param(COUNT % ("Infinity", 0), id="changed-without-end"),
+        pytest.param(COUNT % (0, "1e999"), id="results-without-end"),
     ],
 )
 def test_ac215_a_damaged_count_is_made_again(tmp_path: Path, kept: str) -> None:
@@ -468,3 +476,62 @@ def test_ac215_an_event_that_was_sent_does_not_bring_the_listing_back(
     box.ack(stored[0].path)
     assert _opened(tmp_path, RESULT, 2, "named") == []
     assert box.pending_count() == 6
+
+
+def test_ac215_what_is_added_while_an_event_is_written_is_not_forgotten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S8: writing to the disk takes a while, and an older onex does not wait."""
+    box = SpoolOutbox(tmp_path, max_duty_critical_messages=3)
+    box.append(_record("first", RESULT))
+    to_disk, added = os.fsync, []
+
+    def slowly(number: int) -> None:
+        if not added:
+            time.sleep(0.02)
+            added.append(_older(tmp_path, 1, RESULT))
+            time.sleep(0.02)
+        to_disk(number)
+
+    monkeypatch.setattr(os, "fsync", slowly)
+    box.append(_record("second", RESULT))
+    assert len(added) == 1
+    with pytest.raises(SpoolFullError):
+        box.append(_record("one-too-many", RESULT))
+
+
+@pytest.mark.parametrize("way", ["quarantine", "requeue"])
+def test_ac215_an_event_is_not_moved_while_another_program_counts(
+    tmp_path: Path, way: str
+) -> None:
+    """S10."""
+    box = SpoolOutbox(tmp_path)
+    stored = box.append(_record("first", RESULT)).spool_file
+    assert stored is not None
+    record = stored.record
+    reason = ModelQuarantineReason(
+        event_id=record.event_id,
+        event_type=record.event_type,
+        topic=record.topic,
+        reason_code="payload_too_large",
+        detail="too large",
+        queued_at=record.queued_at,
+        quarantined_at=datetime.now(UTC),
+    )
+    if way == "requeue":
+        box.quarantine(stored.path, reason)
+        move = threading.Thread(
+            target=box.requeue_quarantined,
+            args=("payload_too_large",),
+            kwargs={"fits_within_bytes": 10_000},
+        )
+    else:
+        move = threading.Thread(target=box.quarantine, args=(stored.path, reason))
+    before = _ids(box)
+    with held_count(tmp_path, owner_only=False) as kept:
+        assert kept is not None
+        move.start()
+        move.join(0.3)
+        assert _ids(box) == before
+    move.join(10)
+    assert _ids(box) != before

@@ -733,6 +733,7 @@ words:
   update_page_server: "The package index has trouble right now. Try again in a while: onex {now} still works."
   update_page_proxy: "Your proxy does not let onex reach the package index. Check the proxy settings of this computer. onex {now} still works."
   update_page_certificate: "Your network uses a certificate that Python does not know. Set SSL_CERT_FILE to the file with your company's certificate, then try again. onex {now} still works."
+  update_page_certificate_file: "The file with certificates that SSL_CERT_FILE names is missing or holds no certificate. Correct SSL_CERT_FILE or remove it, then try again. onex {now} still works."
   update_page_refused: "The package index refused to answer. A company network may block it. onex {now} still works."
   update_target_unread: "Could not read onex {target} from the package index. Check the version and your connection, then try again. onex {now} still works."
   update_install_failed_kept: "uv could not install onex {target}, and onex {now} is still installed. Check your connection, then run onex update again."

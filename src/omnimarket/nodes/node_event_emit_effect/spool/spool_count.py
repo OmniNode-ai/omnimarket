@@ -88,7 +88,14 @@ def read_count(kept: IO[bytes] | None) -> FolderCount | None:
             progress=[(str(name), int(size)) for name, size in read["progress"]],
             folders=[str(name) for name in read["folders"]],
         )
-    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+    except (
+        OSError,
+        ArithmeticError,
+        ValueError,
+        LookupError,
+        TypeError,
+        RecursionError,
+    ):
         return None
 
 

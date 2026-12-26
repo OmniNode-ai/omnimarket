@@ -9,6 +9,8 @@ The real command against real addresses. Failure modes, listed before the code:
   I2  a page that is not there is told as trouble with the network.
   I3  the address, the exception or a password in it reaches the screen.
   I4  something was changed, or uv was started.
+  I5  the file that SSL_CERT_FILE names, which the sentence of I1 asks for, is not there or holds
+      no certificate, and Python's own error reaches the screen.
 """
 
 from __future__ import annotations
@@ -106,6 +108,25 @@ def test_ac236_a_certificate_that_nobody_knows_is_named(
     assert "Your network uses a certificate that Python does not know." in said
     assert "Set SSL_CERT_FILE" in said
     assert f"onex {OLD} still works." in said
+
+
+@pytest.mark.parametrize("args", [(), ("--to", "9.9.9"), ("--check",)])
+@pytest.mark.parametrize("holds", [None, "", "no certificate"])
+def test_ac236_a_certificate_file_that_cannot_be_read_is_named(
+    machine: Machine,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    holds: str | None,
+    args: tuple[str, ...],
+) -> None:
+    """I5."""
+    named = tmp_path / "company.pem"
+    if holds is not None:
+        named.write_text(holds)
+    monkeypatch.setenv("SSL_CERT_FILE", str(named))
+    said = _said(machine, *args)
+    assert said.endswith(say("update_page_certificate_file", now=OLD))
+    assert "SSL_CERT_FILE" in said
 
 
 @pytest.mark.parametrize("args", [(), ("--to", "9.9.9")])

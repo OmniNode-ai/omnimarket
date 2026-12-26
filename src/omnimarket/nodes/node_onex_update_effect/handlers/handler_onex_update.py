@@ -118,7 +118,9 @@ _CARRIED_KEYS = frozenset({"name", "specifier", "extras"})
 #: The folder a new version is prepared in, with the number of the process that made it.
 _ASIDE = "onex-update-"
 #: The reasons that lie between this computer and the package index.
-_ON_THE_WAY = frozenset({"offline", "server", "proxy", "certificate", "refused"})
+_ON_THE_WAY = frozenset(
+    {"offline", "server", "proxy", "certificate", "certificate_file", "refused"}
+)
 #: What deletes the old onex, and goes on when the update has ended.
 _DELETE = '/bin/rm -rf -- "$1" &'
 _BOUNDS = packaged_contract_value(
@@ -1100,6 +1102,8 @@ class HandlerOnexUpdate:
             ) from error
         except (httpx.HTTPError, httpx.InvalidURL, ValueError) as error:
             raise PartsError(_why(error, url), f"{url}: {error!r}") from error
+        except OSError as error:  # the file with the certificates cannot be read
+            raise PartsError("certificate_file", repr(error)) from error
         return response.content
 
     def _page(self, url: str) -> dict[str, Any]:

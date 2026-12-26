@@ -324,15 +324,22 @@ class SpoolOutbox:
                 self._replace(kept, json.dumps(tiers))
         return tiers
 
-    def _replace(self, path: Path, text: str) -> None:
-        """Write ``path`` beside its place and move it there in one step."""
+    def _replace(self, path: Path, text: str, count: FolderCount | None = None) -> None:
+        """Write ``path`` beside its place and move it there in one step. Between its own
+        two changes of the folder it looks whether somebody else has changed it: writing
+        to the disk takes a while, and an older onex does not wait."""
+        count = count or FolderCount()
         tmp_path = path.with_suffix(f".tmp-{os.getpid()}-{_next_monotonic_seq()}")
         try:
+            self._still(count)
             with self._new_file(tmp_path) as stream:
+                self._changed_here(count)
                 stream.write(text)
                 stream.flush()
                 os.fsync(stream.fileno())
+            self._still(count)
             os.replace(tmp_path, path)
+            self._changed_here(count)
         finally:
             tmp_path.unlink(missing_ok=True)
 
@@ -375,7 +382,7 @@ class SpoolOutbox:
             return self._append_duty_critical(record)
         return self._append_telemetry(record)
 
-    def _write(self, record: SpoolRecord) -> Path:
+    def _write(self, record: SpoolRecord, count: FolderCount) -> Path:
         """Write one spool file atomically: temp file + ``os.replace``.
 
         An in-place ``write_text`` lets a concurrent reader observe a
@@ -387,7 +394,7 @@ class SpoolOutbox:
         """
         place = f"{_next_monotonic_seq():020d}{_TIER_LETTER[record.tier]}"
         path = self._spool_dir / f"{place}_{record.event_id}.json"
-        self._replace(path, record.to_json())
+        self._replace(path, record.to_json(), count)
         directory = os.open(self._spool_dir, os.O_RDONLY)
         try:
             os.fsync(directory)
@@ -427,15 +434,13 @@ class SpoolOutbox:
     ) -> Path:
         """Store the event and count it. ``count.changed`` is 0 when somebody else has
         changed the folder meanwhile: then the next one counts again."""
-        path = self._write(record)
+        path = self._write(record, count)
         size = self._size_of(path)
         if record.tier is EnumDurabilityTier.DUTY_CRITICAL:
             count.results += 1
             count.result_bytes += size
         else:
             count.progress.append((path.name, size))
-        if count.changed:
-            count.changed = changed_at(self._spool_dir)
         keep_count(kept, count)
         return path
 
@@ -443,6 +448,17 @@ class SpoolOutbox:
         """Before the folder is changed here: has somebody else changed it?"""
         if count.changed != changed_at(self._spool_dir):
             count.changed = 0
+
+    def _changed_here(self, count: FolderCount) -> None:
+        """The folder was changed here, and the count is right for it as it is now."""
+        if count.changed:
+            count.changed = changed_at(self._spool_dir)
+
+    def _move(self, path: Path, to: Path) -> None:
+        """Move an event into the folder or out of it, while no other program counts. The
+        next one that is stored counts again."""
+        with held_count(self._spool_dir, owner_only=self._owner_only):
+            os.replace(path, to)
 
     def _append_duty_critical(self, record: SpoolRecord) -> AppendOutcome:
         body_bytes = len(record.to_json().encode("utf-8"))
@@ -463,7 +479,6 @@ class SpoolOutbox:
                     f"{self._max_duty_critical_bytes}; refusing to drop event "
                     f"{record.event_id}"
                 )
-            self._still(count)
             path = self._write_and_keep(record, kept, count)
         return AppendOutcome(
             spool_file=SpoolFile(record=record, path=path), dropped_count=0
@@ -506,6 +521,7 @@ class SpoolOutbox:
                 with contextlib.suppress(OSError):
                     (self._spool_dir / oldest).unlink()
                     dropped += 1
+            self._changed_here(count)
             path = self._write_and_keep(record, kept, count)
         return AppendOutcome(
             spool_file=SpoolFile(record=record, path=path), dropped_count=dropped
@@ -548,7 +564,7 @@ class SpoolOutbox:
         destination = self.quarantine_dir / path.name
         staging = self.quarantine_dir / f"{path.name}{_STAGING_SUFFIX}"
         try:
-            os.replace(path, staging)
+            self._move(path, staging)
         except FileNotFoundError:
             # A peer emitter drained the same record first (it published and acked it,
             # or quarantined it with its own reason). The record has left the pending
@@ -571,7 +587,7 @@ class SpoolOutbox:
         except BaseException:
             tmp_reason.unlink(missing_ok=True)
             with contextlib.suppress(OSError):
-                os.replace(staging, path)
+                self._move(staging, path)
             raise
         logger.warning(
             "Quarantined spool record %s: %s (topic %s, event %s). It is moved, "
@@ -668,7 +684,7 @@ class SpoolOutbox:
             try:
                 if record_path.stat().st_size > fits_within_bytes:
                     continue
-                os.replace(record_path, self._spool_dir / record_path.name)
+                self._move(record_path, self._spool_dir / record_path.name)
             except FileNotFoundError:
                 continue
             with contextlib.suppress(FileNotFoundError):

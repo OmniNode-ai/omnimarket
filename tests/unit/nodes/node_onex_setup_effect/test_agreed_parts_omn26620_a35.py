@@ -141,6 +141,9 @@ async def test_ac2_the_start_screen_has_all_its_parts(window: tuple[int, int]) -
             ):
                 for part in (number, step, how):
                     assert part in shown, shown
+                if window == (80, 24):  # one line for each card
+                    (line,) = (row for row in screen_lines(made) if number in row)
+                    assert line.index(step) < line.index(how), shown
             for outcome in ("ower cost", "aster", "ight model"):
                 assert outcome in shown, shown
             assert "You're set. Use Claude Code as usual." in shown, shown
