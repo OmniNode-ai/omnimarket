@@ -16,6 +16,7 @@ import fnmatch
 import json
 import os
 import shutil
+import socket
 import subprocess
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
@@ -24,16 +25,21 @@ from typing import Any
 
 import yaml
 
-from ..models.model_lab_disk_hygiene_deployment import ModelLabDiskHygieneDeployment
+from ..models.model_lab_disk_hygiene_deployment import (
+    ModelLabDiskHygieneDeployment,
+    ModelRegistryKeep,
+)
 from ..models.model_lab_disk_hygiene_request import ModelLabDiskHygieneRequest
 from ..models.model_lab_disk_hygiene_result import (
     ModelLabDiskHygieneResult,
     ModelLabDiskHygieneStep,
 )
+from .registry_keep import RegistryTag, plan_registry_keep, read_registry
 
 OVERLAY_ENV = "OMNIMARKET_LAB_DISK_HYGIENE_OVERLAY"
 BUILDER_CACHE_KEY = "dedicated_builder_cache_max_gb"
 IMAGE_STORE_KEY = "cluster_image_store_max_gb"
+REGISTRY_KEY = "registry_keep"
 # The cluster's own tool. Its store belongs to root, as the store of every k3s node does.
 CLUSTER_IMAGES = ("sudo", "-n", "k3s", "crictl")
 # buildx names a builder's container `buildx_buildkit_<builder><node number>`.
@@ -70,7 +76,7 @@ def load_deployment_overlay() -> ModelLabDiskHygieneDeployment | None:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             raise ValueError("overlay must be a mapping")
-        optional = {BUILDER_CACHE_KEY, IMAGE_STORE_KEY}
+        optional = {BUILDER_CACHE_KEY, IMAGE_STORE_KEY, REGISTRY_KEY}
         if not {"census_path"} <= set(raw) <= {"census_path", *optional}:
             raise ValueError(
                 f"overlay must contain census_path and may contain {', '.join(sorted(optional))}"
@@ -79,6 +85,9 @@ def load_deployment_overlay() -> ModelLabDiskHygieneDeployment | None:
             census_path=raw["census_path"],
             dedicated_builder_cache_max_gb=raw.get(BUILDER_CACHE_KEY),
             cluster_image_store_max_gb=raw.get(IMAGE_STORE_KEY),
+            registry_keep=None
+            if raw.get(REGISTRY_KEY) is None
+            else ModelRegistryKeep(**raw[REGISTRY_KEY]),
         )
     except (OSError, UnicodeError, yaml.YAMLError, ValueError, TypeError) as exc:
         raise LabDiskHygieneConfigurationError(
@@ -285,8 +294,12 @@ class HandlerLabDiskHygiene:
         now: Callable[[], datetime] | None = None,
         held_paths: Callable[[], set[str] | None] | None = None,
         overlay: ModelLabDiskHygieneDeployment | None = None,
+        hostname: Callable[[], str] | None = None,
+        registry_census: Callable[[str, float], list[RegistryTag]] | None = None,
     ) -> None:
         self._overlay = overlay
+        self._hostname = hostname or socket.gethostname
+        self._registry_census = registry_census or read_registry
         self._run: Runner = run or _subprocess_run
         self._disk_free = disk_free or _free_bytes
         self._which = which or shutil.which
@@ -297,12 +310,14 @@ class HandlerLabDiskHygiene:
         census = request.census
         builder_cap = request.dedicated_builder_cache_max_gb
         store_cap = request.cluster_image_store_max_gb
+        keep: ModelRegistryKeep | None = None
         if census is None:
             deployment = self._overlay or load_deployment_overlay()
             if deployment is not None:
                 census = request.omni_home / deployment.census_path
                 builder_cap = deployment.dedicated_builder_cache_max_gb or builder_cap
                 store_cap = deployment.cluster_image_store_max_gb or store_cap
+                keep = deployment.registry_keep
         before = self._disk_free(request.omni_home)
         errors: list[str] = []
         tmp_removed, tmp_bytes = self._stale_tmp(request, errors)
@@ -350,7 +365,9 @@ class HandlerLabDiskHygiene:
             self._prunes(request, _major(version.stdout), steps, errors)
             self._dedicated_builders(builder_cap, steps, errors)
             self._cluster_image_store(store_cap, steps, errors)
+        registry_plan = self._registry_keep_plan(keep, errors)
         return ModelLabDiskHygieneResult(
+            registry_plan=registry_plan,
             docker="dry-run" if request.dry_run else "ran",
             free_bytes_before=before,
             free_bytes_after=self._disk_free(request.omni_home),
@@ -491,6 +508,41 @@ class HandlerLabDiskHygiene:
         if doomed and not request.dry_run:
             self._step("containers", ["docker", "rm", *doomed], steps, errors)
         return removed, kept, running, ghosts
+
+    def _registry_keep_plan(
+        self, rule: ModelRegistryKeep | None, errors: list[str]
+    ) -> dict[str, Any] | None:
+        """What the declared keep rule would let go (OMN-28167). Read only; any read that fails plans nothing."""
+        if rule is None or rule.host != self._hostname():
+            return None
+        listed = self._run(list(rule.in_use_argv))
+        if listed.returncode != 0:
+            errors.append(
+                f"registry keep: images in use unread: {_tail(listed.stderr)}"
+            )
+            return None
+        try:
+            archived = (
+                set(Path(rule.archive_list).read_text(encoding="utf-8").split())
+                if rule.archive_list
+                else set()
+            )
+            plan = plan_registry_keep(
+                self._registry_census(rule.primary_url, rule.read_timeout_seconds),
+                copy=self._registry_census(rule.copy_url, rule.read_timeout_seconds),
+                in_use=set(listed.stdout.split()),
+                archived=archived,
+                rule=rule,
+                now=self._now(),
+            )
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+            errors.append(f"registry keep: unread ({type(exc).__name__}): {exc}"[:300])
+            return None
+        return {
+            "remove_from_primary": [t.ref for t in plan.remove_from_primary],
+            "remove_from_copy": [t.ref for t in plan.remove_from_copy],
+            "kept": plan.kept,
+        }
 
     def _dedicated_builders(
         self,
