@@ -82,7 +82,6 @@ _CERTIFICATES = (
     "/etc/ssl/ca-bundle.pem",
 )
 _FULL = (errno.ENOSPC, errno.EDQUOT, errno.EFBIG)
-_NOT_OURS = (errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOTDIR, errno.EEXIST)
 
 
 class Part(NamedTuple):

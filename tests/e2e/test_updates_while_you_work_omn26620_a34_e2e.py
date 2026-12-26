@@ -51,7 +51,14 @@ from tests.unit.nodes.node_onex_setup_effect.tui_parts import (
 )
 
 # Shared fixtures.
-__all__ = ["machine", "monkeypatch", "offline", "tasks_begin_at_once", "window"]
+__all__ = [
+    "machine",
+    "monkeypatch",
+    "offline",
+    "pytestmark",
+    "tasks_begin_at_once",
+    "window",
+]
 
 pytestmark = [pytest.mark.e2e, pytest.mark.timeout(300)]
 

@@ -20,7 +20,7 @@ import time
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from rich.console import (
@@ -65,7 +65,10 @@ from omnimarket.nodes.node_onex_setup_effect.tui_output import (
 )
 
 if TYPE_CHECKING:
-    from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui
+    from collections.abc import Callable, Coroutine
+
+    from textual.app import App
+    from textual.screen import Screen
 
 __all__ = [
     "KEEP_CHARACTERS",
@@ -262,7 +265,29 @@ def _put(document: dict[str, Any]) -> None:
         raise
 
 
-def remember(app: OnexTui, page: str = "", version: str = "") -> None:
+class ProtocolKeptApp(Protocol):
+    """What the restart asks of the onex TUI."""
+
+    @property
+    def screen_stack(self) -> list[Screen[Any]]: ...
+
+    def session_to_keep(self, kept: ModelKeptSession) -> ModelKeptSession: ...
+
+    def take_back(self, kept: ModelKeptSession) -> None: ...
+
+    def gated(self) -> bool: ...
+
+    async def open_tab(self, name: str) -> None: ...
+
+    def change_page(self, go: Callable[[], Coroutine[None, None, None]]) -> None: ...
+
+
+def _colours(app: ProtocolKeptApp) -> ModelTuiTheme:
+    drawing: App[Any] = cast("App[Any]", app)
+    return colours_for(drawing)
+
+
+def remember(app: ProtocolKeptApp, page: str = "", version: str = "") -> None:
     """Keep what the new onex shows again, with ``page`` the open one; call it right before
     ``app.exit(RESTART)``. It never raises: onex restarts without it."""
     try:
@@ -279,7 +304,7 @@ def remember(app: OnexTui, page: str = "", version: str = "") -> None:
                 page=page,
                 blocks=tuple(blocks),
                 left_out=left_out,
-                colours=colours_for(app).model_dump(mode="json"),
+                colours=_colours(app).model_dump(mode="json"),
             )
         )
         document = _without_keys(kept.model_dump(mode="json"))
@@ -355,7 +380,9 @@ def remembered() -> ModelKeptSession | None:
     return kept if abs(age) <= _FRESH_SECONDS else None
 
 
-def _text(block: ModelKeptBlock, then: ModelTuiTheme | None, app: OnexTui) -> Text:
+def _text(
+    block: ModelKeptBlock, then: ModelTuiTheme | None, app: ProtocolKeptApp
+) -> Text:
     """A written line again, in the colours of the theme that is on."""
     text = Text(
         block.plain,
@@ -370,7 +397,7 @@ def _text(block: ModelKeptBlock, then: ModelTuiTheme | None, app: OnexTui) -> Te
             Style.parse(style)
     except Exception:  # a style of another onex: the words alone
         return Text(block.plain)
-    now = colours_for(app)
+    now = _colours(app)
     return recolour(text, then, now) if then is not None and then != now else text
 
 
@@ -391,7 +418,7 @@ class _Drawn:
         yield from self._at[size]
 
 
-def _write(app: OnexTui, pane: OutputPane, kept: ModelKeptSession) -> None:
+def _write(app: ProtocolKeptApp, pane: OutputPane, kept: ModelKeptSession) -> None:
     then = None
     with contextlib.suppress(ValidationError):  # another onex's theme: as they are
         then = ModelTuiTheme.model_validate(kept.colours)
@@ -411,7 +438,7 @@ def _write(app: OnexTui, pane: OutputPane, kept: ModelKeptSession) -> None:
             pane.write(Text(block.plain), kind=block.kind, plain=block.plain)
 
 
-def bring_back(app: OnexTui, kept: ModelKeptSession) -> bool:
+def bring_back(app: ProtocolKeptApp, kept: ModelKeptSession) -> bool:
     """Show ``kept`` again. False while it waits for a sign-in: call it again then. True
     when it is shown, or is not this person's and is dropped."""
     account = signed_in_account()

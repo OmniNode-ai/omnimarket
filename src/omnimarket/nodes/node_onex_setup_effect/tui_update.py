@@ -767,7 +767,8 @@ class UpdateWindow(ModalScreen[str]):
     def action_allow(self) -> None:
         """New versions may be loaded while the person works (AC234)."""
         if time.monotonic() - self._since >= _READ_S and not self._job.allow():
-            cast("OnexApp", self.app).toast(_say("settings_updates_unsaved"), "error")
+            onex: OnexApp = cast("OnexApp", self.app)
+            onex.toast(_say("settings_updates_unsaved"), "error")
 
     def action_leave(self) -> None:
         """Esc stops an update that runs, and closes the window else."""

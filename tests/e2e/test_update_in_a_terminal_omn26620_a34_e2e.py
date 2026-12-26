@@ -35,7 +35,7 @@ from tests.e2e.test_onex_update_exact_parts_omn26620_a34 import (
 )
 from tests.e2e.test_onex_update_keeps_onex_omn26620_e2e import NEW, OLD, Machine, _until
 
-__all__ = ["machine"]
+__all__ = ["machine", "pytestmark"]
 
 pytestmark = [pytest.mark.e2e, pytest.mark.timeout(300)]
 

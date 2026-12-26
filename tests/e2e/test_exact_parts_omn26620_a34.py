@@ -435,6 +435,7 @@ def test_ac236_a_certificate_that_nobody_knows_is_named(
     if made.returncode:
         pytest.skip("no openssl to make a certificate with")
     secured = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    secured.minimum_version = ssl.TLSVersion.TLSv1_2
     secured.load_cert_chain(tmp_path / "own.pem", tmp_path / "key")
     index._server.socket = secured.wrap_socket(index._server.socket, server_side=True)
     part = _part(index)
@@ -532,8 +533,10 @@ def test_ac234_a_quiet_load_keeps_to_its_speed(
         "{no list",
         "[" * 100_000,
         '{"format": 1}',
-        '{"format": 1, "python": "3.12", "systems": {"a": {"oldest": "2", "files": [0]}},'
-        ' "files": [["a", "1", "https://a/a.whl", 1e999, "0", 0]]}',
+        (
+            '{"format": 1, "python": "3.12", "systems": {"a": {"oldest": "2", "files": [0]}},'
+            ' "files": [["a", "1", "https://a/a.whl", 1e999, "0", 0]]}'
+        ),
     ],
     ids=["no list", "too deep", "nothing in it", "no size"],
 )

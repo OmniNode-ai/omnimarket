@@ -39,7 +39,7 @@ from tests.unit.nodes.node_onex_setup_effect.update_stand_in import (
     updater,
 )
 
-__all__ = ["updater"]  # a shared fixture
+__all__ = ["pytestmark", "updater"]  # a shared fixture
 
 pytestmark = pytest.mark.unit
 

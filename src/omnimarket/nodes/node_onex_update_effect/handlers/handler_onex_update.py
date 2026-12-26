@@ -1024,7 +1024,7 @@ class HandlerOnexUpdate:
                     say("update_a_copy", folder=place), command=""
                 )
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            pass
+            pass  # no such file, or none of a developer copy: the installer's name decides
         try:
             installer = (about / "INSTALLER").read_text(encoding="utf-8").strip()
         except OSError:
