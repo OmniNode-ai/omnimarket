@@ -14,16 +14,25 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import socket
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import TracebackType
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
+
+if TYPE_CHECKING:
+    from omnibase_infra.event_bus.models.config import ModelKafkaEventBusConfig
 
 from omnimarket.nodes.node_work_ledger_reader_effect.adapters.point_read_adapters import (
     _now,
     _request,
     answer_from_json,
+)
+from omnimarket.nodes.node_work_ledger_reader_effect.adapters.session_resolution import (
+    lookup,
+    startup_resolver,
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.models import (
     ModelPointAnswer,
@@ -48,12 +57,66 @@ class ProtocolBusQueryClient(Protocol):
     ) -> dict[str, Any]: ...
 
 
+@contextlib.asynccontextmanager
+async def open_reader_session(
+    config: ModelKafkaEventBusConfig,
+    declared_in: Path,
+    lane: str,
+    page_seconds: int,
+    *,
+    client_factory: Callable[[ModelKafkaEventBusConfig], ProtocolBusQueryClient],
+) -> AsyncIterator[ProtocolBusQueryClient]:
+    """Select a resolvable address before Infra's lazy query client can publish.
+
+    Infra starts the transport inside query(). A query error could come after
+    publication, so never switch addresses or replay a request on that error.
+    """
+    from omnimarket.handlers.bus_connect.open_kafka import (
+        advertised_names_dialled_at,
+        declared_addresses,
+    )
+    from omnimarket.handlers.bus_connect.policy import (
+        load_broker_fallbacks,
+        load_connect_policy,
+    )
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + page_seconds
+    policy = load_connect_policy(declared_in, lane)
+    fallbacks = load_broker_fallbacks(
+        declared_in, lane, policy.default_broker_fallbacks
+    )
+    # Kafka handles multi-broker bootstraps itself. Never treat a list as one DNS name.
+    addresses = declared_addresses(
+        config.bootstrap_servers, () if "," in config.bootstrap_servers else fallbacks
+    )
+    address, names = addresses[-1]
+    resolver: Callable[..., Awaitable[list[Any]]] = lookup
+    for index, (candidate, aliases) in enumerate(addresses[:-1]):
+        host, _, port = candidate.rpartition(":")
+        # Leave a share of the same page budget for every remaining address.
+        share = (deadline - loop.time()) / (len(addresses) - index)
+        try:
+            async with asyncio.timeout(min(share, policy.connect_deadline_seconds)):
+                resolver = await startup_resolver(host.strip("[]"), port, deadline)
+        except (socket.gaierror, TimeoutError):
+            continue
+        address, names = candidate, aliases
+        break
+    with advertised_names_dialled_at(names, address, resolver=resolver):
+        selected = config.model_copy(update={"bootstrap_servers": address})
+        async with client_factory(selected) as session:
+            yield session
+
+
 class BusSessionPointRead:
     """Reads each page through one open session; an error is an answer, never a raise."""
 
     def __init__(
         self,
-        client_factory: Callable[[], ProtocolBusQueryClient],
+        client_factory: Callable[
+            [], contextlib.AbstractAsyncContextManager[ProtocolBusQueryClient]
+        ],
         timeout_seconds: int,
         new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
         *,
@@ -84,8 +147,12 @@ class BusSessionPointRead:
             query, correlation_id, deadline=deadline, sender=self._sender
         )
         try:
-            runner, client = self._session()
-            answer = runner.run(client.query(request, timeout_s=self._timeout))
+            if self._runner is None:
+                self._runner = asyncio.Runner()
+            answer = self._runner.run(self._query(request))
+        except asyncio.CancelledError:
+            self.close()
+            raise
         except (
             Exception
         ) as exc:  # boundary: a failed page is an error answer, never a raise
@@ -105,16 +172,20 @@ class BusSessionPointRead:
         """Whether each request carries the deadline this port will wait to (OMN-26609)."""
         return self._stamp_deadline
 
-    def _session(self) -> tuple[asyncio.Runner, ProtocolBusQueryClient]:
-        if self._runner is not None and self._client is not None:
-            return self._runner, self._client
-        self._runner = asyncio.Runner()
-        self._stack = contextlib.AsyncExitStack()
-        self._client = self._runner.run(
-            self._stack.enter_async_context(self._client_factory())
-        )
-        self.sessions_opened += 1
-        return self._runner, self._client
+    async def _query(self, request: dict[str, Any]) -> dict[str, Any]:
+        loop = asyncio.get_running_loop()
+        end = loop.time() + self._timeout
+        async with asyncio.timeout_at(end):
+            if self._client is None:
+                self._stack = contextlib.AsyncExitStack()
+                self._client = await self._stack.enter_async_context(
+                    self._client_factory()
+                )
+                self.sessions_opened += 1
+            remaining = end - loop.time()
+            if remaining <= 0:
+                raise TimeoutError("ledger reader startup exhausted its page budget")
+            return await self._client.query(request, timeout_s=remaining)
 
     def close(self) -> None:
         """Close the session; safe to call twice and when never opened; never raises."""

@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import sys
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from typing import Any, Protocol
 
 from omnibase_infra.errors import (
@@ -62,24 +62,33 @@ def _consume_result(task: asyncio.Future[Any]) -> None:
 
 
 @contextlib.contextmanager
-def advertised_names_dialled_at(names: tuple[str, ...], address: str) -> Iterator[None]:
+def advertised_names_dialled_at(
+    names: tuple[str, ...],
+    address: str,
+    *,
+    resolver: Callable[..., Awaitable[Any]] | None = None,
+) -> Iterator[None]:
     """For this scope, resolve each advertised broker name as the host of ``address``."""
-    if not names:
+    if not names and resolver is None:
         yield
         return
     host = address.rpartition(":")[0]
     loop = asyncio.get_running_loop()
-    original = loop.getaddrinfo
+    original = resolver or loop.getaddrinfo
 
     async def remapped(name: Any, *args: Any, **kwargs: Any) -> Any:
         return await original(host if name in names else name, *args, **kwargs)
 
     patch_attribute = setattr
+    prior = getattr(loop, "__dict__", {}).get("getaddrinfo")
     patch_attribute(loop, "getaddrinfo", remapped)
     try:
         yield
     finally:
-        delattr(loop, "getaddrinfo")
+        if prior is None:
+            delattr(loop, "getaddrinfo")
+        else:
+            patch_attribute(loop, "getaddrinfo", prior)
 
 
 async def _start_within(
@@ -110,6 +119,22 @@ async def _abandon(
     await asyncio.wait({closing, *winding_down}, timeout=policy.abandon_grace_seconds)
 
 
+def declared_addresses(
+    bootstrap: str, fallbacks: tuple[ModelBrokerFallback, ...]
+) -> list[tuple[str, tuple[str, ...]]]:
+    """Unique bootstrap addresses in lane order with their advertised names."""
+    bootstrap_host = bootstrap.rpartition(":")[0]
+    addresses: list[tuple[str, tuple[str, ...]]] = [(bootstrap, ())]
+    for fallback in fallbacks:
+        if fallback.address in {address for address, _ in addresses}:
+            continue
+        names = fallback.advertised_names
+        if fallback.advertised_names_from_bootstrap and bootstrap_host:
+            names = (*names, bootstrap_host)
+        addresses.append((fallback.address, names))
+    return addresses
+
+
 @contextlib.asynccontextmanager
 async def open_kafka_bus(
     *,
@@ -124,15 +149,7 @@ async def open_kafka_bus(
     The lane transport is bound for the connection's life at the address it connected through, so
     the login is the lane's whichever address answered.
     """
-    bootstrap_host = bootstrap.rpartition(":")[0]
-    addresses: list[tuple[str, tuple[str, ...]]] = [(bootstrap, ())]
-    for fallback in fallbacks:
-        if fallback.address in {address for address, _ in addresses}:
-            continue
-        names = fallback.advertised_names
-        if fallback.advertised_names_from_bootstrap and bootstrap_host:
-            names = (*names, bootstrap_host)
-        addresses.append((fallback.address, names))
+    addresses = declared_addresses(bootstrap, fallbacks)
     attempts: list[ModelBusConnectAttempt] = []
     for index, (address, names) in enumerate(addresses):
         async with contextlib.AsyncExitStack() as stack:
