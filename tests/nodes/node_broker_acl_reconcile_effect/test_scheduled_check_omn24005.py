@@ -3,19 +3,30 @@
 """The scheduled broker permission tick (OMN-24005 AC6 and AC7).
 
 A declared timer runs the development broker grant tick, which creates each missing declared row, reads it back, names
-each row still missing and ends failed when one is or the broker is unread. It never removes a row. AC7 replaced AC6's
-read-only rule for creation alone. Exemplar followed: test_readiness_check.py (overlay on tmp roots, FakeRemote broker).
+each row still missing and ends failed when one is or the broker is unread. It never removes a row. A second declared timer
+runs a check that is read-only over the network (AC6): it creates nothing and needs a login that may only describe the
+cluster. Exemplar followed: test_readiness_check.py (overlay on tmp roots, FakeRemote broker).
 """
 
 from __future__ import annotations
 
 import importlib
 import json
+import weakref
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from confluent_kafka import KafkaError, KafkaException
+from confluent_kafka.admin import (
+    AclBinding,
+    AclOperation,
+    AclPermissionType,
+    ResourcePatternType,
+    ResourceType,
+)
 
 from omnimarket.models.model_node_trigger import ModelRuntimeDispatchTriggers
 from omnimarket.nodes.node_broker_acl_reconcile_effect.handlers import (
@@ -40,6 +51,7 @@ NODE = "node_broker_acl_reconcile_effect"
 RENDER = "node_broker_acl_overlay_render_compute"
 UNIT = "broker-acl-check-systemd"
 TICK = f"omnimarket.nodes.{NODE}.runtime_broker_acl_check_tick"
+READ_TICK = f"omnimarket.nodes.{NODE}.runtime_broker_acl_read_check_tick"
 LOGIN = "User:check-login"
 
 
@@ -310,3 +322,214 @@ def test_the_start_check_reads_no_broker() -> None:
         raise AssertionError("the probe read the broker")
 
     assert importlib.import_module(TICK).main(["--probe"], remote_runner=never) == 0
+
+
+# --- The read-only check over the network (AC6) -------------------------------------------------------------------
+
+READ_UNIT = "broker-acl-read-check-systemd"
+_SECRET = "not-a-real-password"
+
+
+class FakeAdmin:
+    """The admin client's ACL listing and nothing else: any write call is an AttributeError."""
+
+    def __init__(self, rows: set[driver.AclGrant], error: Exception | None = None):
+        self.rows = rows
+        self.error = error
+        self.configs: list[dict[str, str]] = []
+
+    def __call__(self, config: Any) -> FakeAdmin:
+        self.configs.append(dict(config))
+        return self
+
+    def describe_acls(self, acl_filter: Any, request_timeout: float) -> Future[Any]:
+        future: Future[Any] = Future()
+        if self.error is not None:
+            future.set_exception(self.error)
+            return future
+        types = {"CLUSTER": "BROKER"}
+        future.set_result(
+            [
+                AclBinding(
+                    ResourceType[types.get(row.resource_type, row.resource_type)],
+                    row.name,
+                    ResourcePatternType[row.pattern],
+                    row.principal,
+                    "*",
+                    AclOperation[row.operation],
+                    AclPermissionType.ALLOW,
+                )
+                for row in sorted(self.rows)
+            ]
+        )
+        return future
+
+
+def _read_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, login: str | None = None
+) -> dict[str, str]:
+    """What the read unit declares (the overlay roots) and the host's env file holding the login."""
+    home = tmp_path / "home"
+    (home / ".omnibase").mkdir(parents=True, exist_ok=True)
+    declared = contract()["broker_acl_reconcile"]["network_read"]
+    text = login or (
+        f"{declared['bootstrap_name']}=broker.invalid:9092\n"
+        f"export {declared['username_name']}='lister'\n"
+        f'{declared["password_name"]}="{_SECRET}"\n'
+    )
+    (home / ".omnibase" / ".env").write_text(text, encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    return _env(tmp_path)
+
+
+def _read_tick(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    env: dict[str, str],
+    admin: FakeAdmin,
+) -> tuple[int, dict[str, Any]]:
+    code = importlib.import_module(READ_TICK).main(
+        ["--omni-home", str(tmp_path), "--state-dir", str(tmp_path / "state")],
+        environ=env,
+        admin_factory=admin,
+    )
+    printed = capsys.readouterr().out
+    assert _SECRET not in printed
+    assert (tmp_path / "state" / "last-run.json").read_text(encoding="utf-8") == printed
+    return code, json.loads(printed)
+
+
+def test_a_declared_timer_runs_the_check_read_only() -> None:
+    unit = load_units()[READ_UNIT]
+    assert unit["module"] == READ_TICK
+    assert unit["platform"] == "systemd"
+    assert unit["label"].startswith("onex-")
+    assert unit["schedule"]["start_interval"] > 0
+    assert set(unit["environment"]) == {"ONEX_SKILL_OVERLAY_ROOTS"}
+    assert "environment_file" not in unit
+
+
+def test_the_read_only_check_names_each_missing_row_and_creates_nothing(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admin = FakeAdmin(set())
+    code, line = _read_tick(tmp_path, capsys, _read_env(tmp_path, monkeypatch), admin)
+    assert (code, line["status"]) == (1, "missing")
+    assert line["missing"] == len(line["missing_rows"]) == line["declared"] > 0
+    assert any(row.startswith(f"{LOGIN} ") for row in line["missing_rows"])
+    assert line["created_rows"] == []
+    assert admin.rows == set()
+    assert admin.configs == [
+        {
+            "bootstrap.servers": "broker.invalid:9092",
+            "security.protocol": "SASL_PLAINTEXT",
+            "sasl.mechanism": "SCRAM-SHA-256",
+            "sasl.username": "lister",
+            "sasl.password": _SECRET,
+        }
+    ]
+
+
+def test_the_read_only_check_passes_when_no_row_is_missing_and_names_one_taken_away(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    env = _read_env(tmp_path, monkeypatch)
+    admin = FakeAdmin(set())
+    code, line = _read_tick(tmp_path, capsys, env, admin)
+    # A declared moved write owes rows only once its holders are live, so grant what each run names until none is named.
+    for _ in range(3):
+        if not line["missing_rows"]:
+            break
+        admin.rows |= {driver.AclGrant(*row.split(" ")) for row in line["missing_rows"]}
+        code, line = _read_tick(tmp_path, capsys, env, admin)
+    assert (code, line["status"], line["missing_rows"]) == (0, "ok", [])
+    # CLUSTER rows come back under the library's BROKER name and still match.
+    assert any(row.resource_type == "CLUSTER" for row in admin.rows)
+    taken = sorted(row for row in admin.rows if row.principal == LOGIN)[0]
+    admin.rows.remove(taken)
+    code, line = _read_tick(tmp_path, capsys, env, admin)
+    assert (code, line["missing_rows"]) == (
+        1,
+        [driver._grant_line("", taken).strip()],
+    )
+
+
+def test_the_read_only_check_fails_on_an_unread_broker(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    refused = KafkaException(KafkaError(KafkaError.CLUSTER_AUTHORIZATION_FAILED))
+    admin = FakeAdmin(set(), error=refused)
+    code, line = _read_tick(tmp_path, capsys, _read_env(tmp_path, monkeypatch), admin)
+    assert (code, line["status"]) == (2, "unread")
+    assert "CLUSTER_AUTHORIZATION_FAILED" in line["error"]
+
+
+@pytest.mark.parametrize(
+    "value", ["", "$(cat /etc/passwd)", "two words", '"unterminated']
+)
+def test_the_read_only_check_is_unread_without_a_readable_login(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    value: str,
+) -> None:
+    declared = contract()["broker_acl_reconcile"]["network_read"]
+    login = (
+        f"{declared['bootstrap_name']}=broker.invalid:9092\n"
+        f"{declared['username_name']}=lister\n"
+        f"{declared['password_name']}={value}\n"
+    )
+    admin = FakeAdmin(set())
+    code, line = _read_tick(
+        tmp_path, capsys, _read_env(tmp_path, monkeypatch, login), admin
+    )
+    assert (code, line["status"]) == (2, "unread")
+    assert declared["password_name"] in line["error"]
+    assert not value or value not in line["error"]
+    assert admin.configs == []
+
+
+def test_the_read_only_check_never_runs_a_script(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def never(*args: Any, **kwargs: Any) -> str:
+        raise AssertionError("the read-only check ran a script")
+
+    monkeypatch.setattr(driver, "run_remote", never)
+    monkeypatch.setattr(driver, "run_local", never)
+    env = {**_read_env(tmp_path, monkeypatch), "ONEX_ACL_RECONCILE_COMMAND": "false"}
+    code, line = _read_tick(tmp_path, capsys, env, FakeAdmin(set()))
+    assert (code, line["status"]) == (1, "missing")
+
+
+def test_the_read_only_start_check_reads_no_broker() -> None:
+    admin = FakeAdmin(set())
+    main = importlib.import_module(READ_TICK).main
+    assert main(["--probe"], admin_factory=admin) == 0
+    assert admin.configs == []
+
+
+def test_the_network_read_keeps_the_client_until_the_answer_arrives() -> None:
+    """The real client ends the request when it is freed; this one does the same."""
+
+    class Client:
+        def describe_acls(self, acl_filter: Any, request_timeout: float) -> Any:
+            alive = weakref.ref(self)
+
+            class Answer:
+                def result(self, timeout: float) -> list[Any]:
+                    if alive() is None:
+                        raise RuntimeError("_DESTROY")
+                    return []
+
+            return Answer()
+
+    assert driver.list_live_network({}, 1.0, lambda _: Client()) == frozenset()
