@@ -9,7 +9,7 @@ summary: >-
   landing bus tick node, node_pr_landing_bus_tick_effect. Each act step runs the declared act command at most once per
   action, using an intent mark and a done mark, so a pass whose worker dies is taken up by the next worker and no merge
   runs twice. The contract ships deciding only: act_enabled is false and act_argv is empty.
-delivers: ["AC3"]
+delivers: ["AC20"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -25,6 +25,12 @@ requirements:
         statement: "AC2: on a lab host the workflow decides the same as the Mac controller for three passes on the same snapshot -- falsifier: the compared decisions of any of the three passes differ with no named reason"
       - id: "AC3"
         statement: "AC3: the lane queue fill retires a line whose pull request is merged or closed at plan time, before it leases -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_gone_pr_lines.py fails at the merge base and passes on the change"
+  - id: "req-omn27594-worker-planned-reload-exit"
+    statement: >-
+      The temporal worker unit counts the worker's own reload exit as a planned restart, so a crash is told apart.
+    acceptance:
+      - id: "AC20"
+        statement: "AC20: isolated: the declared temporal worker unit restarts on exit 75 without entering the failed state, and still fails on exit 1 -- falsifier: uv run pytest tests/nodes/node_host_installer_registry_units/test_worker_planned_reload_exit_omn27594.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -157,4 +163,26 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_effect_bypass_scan_effect -k landing_state_mirror -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27594-worker-planned-reload-exit"
+    description: >-
+      The rendered temporal worker unit carries SuccessExitStatus=75 and RestartForceExitStatus=75 from the contract,
+      keeps Restart=on-failure for exit 1, and refuses the setting on a oneshot or launchd unit. Written red first: at
+      the merge base the unit declares no such setting. It reads the rendered text, not a running systemd.
+    source: "manual"
+    binds_ac: ["AC20"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_registry_units/test_worker_planned_reload_exit_omn27594.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27594-worker-exit-integration-proof"
+    description: >-
+      On the worker's lab host, after the unit is installed from this change, systemd reports exit 75 as forcing a
+      restart. It fails on a host whose unit was not installed again. It binds no acceptance criterion and is open until
+      the install.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "systemctl --user show onex-temporal-worker.service --property=RestartForceExitStatus | grep -x RestartForceExitStatus=75"
         cwd: "."
