@@ -13,6 +13,8 @@ requirements:
         statement: 'AC1: the add is run on aligned versions (omnimarket dev with the omnibase-core, omnibase-spi and omnibase-infra versions it pins, installed from the branch and not from PyPI) against a stub that requires a bearer key, and the exit code and any traceback are recorded in a comment on this ticket -- falsifier: the comment is missing the installed versions or the exit code'
       - id: AC2
         statement: 'AC2: if AC1 reproduces the crash, `onex models add openai_compatible` registers the endpoint, `onex models list` shows it as set up, and `onex models test openai_compatible` passes, with no traceback -- falsifier: `uv run pytest tests/nodes/node_projection_tenant_credentials -q` with a SQLite store whose write returns a row holding no id fails today with TypeError and passes on the fix'
+      - id: AC3
+        statement: 'AC3: if AC1 does not reproduce, the ticket closes as version skew with the aligned run''s output and no code change, and AC4 does not apply -- falsifier: a close with no aligned-run output in the comment'
       - id: AC4
         statement: 'AC4: a regression test built from the incident''s recorded data (the traceback above, saved as a fixture under `tests/fixtures/onboarding_walk_2026_11_02/`) fails on the broken code and passes on the fix -- falsifier: `uv run pytest tests/nodes/node_projection_tenant_credentials -q -k walk_2026_11_02`'
 evidence_requirements:
@@ -33,13 +35,13 @@ dod_evidence:
         cwd: .
     binds_ac: [AC4]
   - id: dod-omn22182-legacy-store
-    description: A SQLite store whose credential table predates the version column registers and revokes a key with versions 1 then 2 and never raises TypeError; the same cases failed with the TypeError on the merge base.
+    description: A SQLite store whose credential table predates the version column registers and revokes a key with versions 1 then 2 and never raises TypeError; the same cases failed with the TypeError on the merge base. For AC3 that failure is the proof that AC1 reproduces the crash, so the ticket is a defect and not version skew, and the version-skew close AC3 describes does not apply.
     source: manual
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_projection_tenant_credentials -q --no-cov -k walk_2026_11_02
         cwd: .
-    binds_ac: [AC2, AC4]
+    binds_ac: [AC2, AC3, AC4]
   - id: dod-omn22182-deploy-probe
     description: 'Deploy probe: the credential row write handler GitHub serves at the checked-out commit raises the version with COALESCE, which the merge base does not.'
     source: manual

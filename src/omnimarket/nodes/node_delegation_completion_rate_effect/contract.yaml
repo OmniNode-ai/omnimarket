@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # ONEX Node Contract - Delegation Completion Rate Effect (OMN-23108, a floor reading of rebuild piece 15)
 #
-# Reads the last window of delegation_events (the in-memory source by default, the dev postgres over ssh by overlay), runs the
+# Reads the last window of delegation_events (in memory by default; the projection API or the dev postgres over ssh by overlay), runs the
 # node_delegation_completion_rate_compute node over the rows and the owner-set bounds, and appends the one STATUS row the floor's
 # ledger_shadows rule shows under piece 15. It writes a ledger row and nothing else: a reading is never a gate, a stop or an
 # admission, and the node never writes delegation_events.
@@ -41,7 +41,7 @@ descriptor:
   runtime_profiles: [effects]
   purity: impure
   idempotent: true
-  side_effects: [ledger-append, postgres-read-over-ssh]
+  side_effects: [ledger-append, postgres-read-over-ssh, projection-read]
   timeout_ms: 120000
 
 input_model:
@@ -61,6 +61,10 @@ lab_proof_surface:
   substitute_proof:
     how: "The node's own tests at the change's exact head on a lab host, and one probe pass against the lab dev lane"
     host_classes: [lab]
+
+# OMN-18925: the declared exposure the rows are read from when the overlay has a projection section.
+rows_reading:
+  exposure: onex.snapshot.projection.delegation.decisions.v1 # onex-topic-allow: projection snapshot exposure read over the projection API
 
 runtime_dispatch:
   external_trigger: true
@@ -111,7 +115,9 @@ overlay:
 
 metadata:
   ticket: OMN-23108
-  transport_type: inmemory
+  # The one wire transport the node's code opens (handlers/projection_http_transport.py). One value: the compliance
+  # sweep reads a single transport name here.
+  transport_type: http
 
 # OMN-19998: listed in event_bus.publish_topics only so the topic is provisioned and granted at boot; this node's Python does not publish it.
 provisioning_only_publish_topics:
