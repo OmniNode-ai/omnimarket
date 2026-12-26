@@ -6,6 +6,14 @@ summary: "The prose falsifier pair, predicate counter-signals, repeated determin
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn18831-ac6-escalation-decision-tests:
+      - label: AC6
+        criterion_hash: "d177ef94269452f6f80f641f706cbd87556c155ea30d0684473808df8c5ff2a7"
+        proposed_by: "lane=q-floortests18831-1945"
+        accepted_by: "lane=q-fwread9276-1629"
+        accepted_at: "2026-12-26T22:28:30Z"
 delivers: ["AC6"]
 requirements:
   - id: "req-omn18831-prose-falsifier-pair"
