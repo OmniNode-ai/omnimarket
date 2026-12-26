@@ -24,6 +24,14 @@ delivers: ["AC14"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28003-ac14-queued-tickets-bulk:
+    - label: AC14
+      criterion_hash: "sha256:64e919cab6047d37700cce4ef7d771773dfeb16a063674fa73b991b5b990f791"
+      proposed_by: lane=q-queuedread28003-1752
+      accepted_by: lane=accept2-1855
+      accepted_at: "2026-12-26T19:53:13Z"
 requirements:
   - id: "req-omn28003-ac1"
     statement: "one queued lane is sent end to end under the floor and ceiling rule"
