@@ -399,6 +399,15 @@ db_io:
       migration: src/omnimarket/nodes/node_gate_store_effect/migrations/0000_create_gate_store.sql
       access: read_write
       role: gate_store_steps
+    # OMN-27099: the one-row state of node_claude_review_budget_admission_effect. The node opens its
+    # own connection from the DSN variable its contract names; declared here for the same OMN-15361
+    # SQL gate reason as the gate store above. Created directly in omninode_internal.
+    - name: claude_review_budget_authority
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_claude_review_budget_admission_effect/migrations/0000_create_claude_review_budget_authority.sql
+      access: read_write
+      role: claude_review_budget_authority
     # OMN-23776: the three relations of node_ticket_hand_edit_alarm_effect. The node opens its
     # own connection from the overlay's DSN variable, so its contract declares no db_io
     # projection binding (the topology grants no table to it); declared here for the same
