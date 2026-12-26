@@ -134,7 +134,12 @@ lane_queue:
   # host, unless the line names that lane in addresses-block or different-task-from; a read with no whole answer holds the
   # line (OMN-28304). The read is lane_rows' own, over the TERMINAL rows of this long back (30 days), asking for the
   # newest row_limit rows that match: the store refuses a paged read of the whole lookback for its row count.
+  # It also refuses a line whose ticket's newest TERMINAL says done, NO-CHANGE or needs-split while the quoted criteria
+  # are the ones that lane ran with (OMN-23376). Such an end holds for the hours of the settings record overlay
+  # (onex settings set lane_queue_no_resend hold_hours <n>); finished_hold_hours holds while the store has no record.
   resend_block:
+    overlay: lane_queue_no_resend
+    finished_hold_hours: 720
     lookback_seconds: 2592000
     row_limit: 50
   # Longer than one launch step, which starts the last of its lines well inside it.

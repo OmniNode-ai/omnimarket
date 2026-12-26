@@ -2,6 +2,13 @@ schema_version: 1.0.0
 ticket_id: OMN-23376
 title: The lab fill stops dispatching tickets whose work is already merged and closes them on evidence instead
 summary: The lab-fill dispatch plan and send gate read whether a merged change already names a ticket, from the PR watcher's state and the canonical clones' default branches (no GitHub read), and whether a lane already reported the ticket built with passing falsifiers. A ticket either names is not dispatched; it is handed to the closer with the evidence it holds. The fill's DoD-verify lane, which rebuilt a worktree and a virtual environment to find the work built, is the closer's work now. The switch of the frozen lab-fill script to these nodes is the separate move-and-delete change that waits on a release.
+delivers: ["AC3"]
+context:
+  ac_binding_provenance:
+    dod-omn23376-ac3-finished-not-resent:
+      - label: AC3
+        criterion_hash: "41d5e9ea1a9e3959361386f326dd4f8fef5b8cf4f2ebfa5fa0bc412940bcfedc"
+        proposed_by: lane=q-nofinishedresend23376-1722
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -13,6 +20,8 @@ requirements:
     statement: "AC1: before dispatch the fill reads whether a merged change already carries the ticket and skips it -- falsifier: uv run pytest over the fill dispatch tests with a ticket whose merged PR cites it fails today by dispatching it"
   - id: AC2
     statement: "AC2: a ticket a lane reports already built with passing falsifiers goes to the closer with that evidence and is not dispatched again -- falsifier: the same ticket dispatched twice in a day after rollout"
+  - id: AC3
+    statement: "AC3: isolated: the lane queue does not take a line for a ticket whose newest end row says done, NO-CHANGE or needs-split while the ticket text is unchanged, and names that reason -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_no_resend_omn23376.py -q fails at the merge base and passes on the change"
 evidence_requirements:
 - kind: tests
   description: The lab fill plan, effect and selection node tests pass at the pushed head.
@@ -64,4 +73,29 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: 'uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23376 -- uv run --frozen pytest tests/nodes/node_lab_fill_plan_compute tests/nodes/node_lab_fill_effect tests/nodes/node_lab_fill_selection_compute -q --no-cov -n 0 -p no:randomly'
+    cwd: .
+- id: dod-omn23376-ac3-finished-not-resent
+  description: queue-place refuses a line whose ticket's newest TERMINAL says done, NO-CHANGE or needs-split while the quoted criteria are those the ended lane ran with, and names the reason. The refusing cases fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC3
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_no_resend_omn23376.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn23376-ac3-deploy-head-content
+  description: 'Deploy-gate evidence: the queue-place step of the lane queue fill changes, and no topic, migration or image is added. Reads the checked-out head.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: grep -F 'judge_finished(line.ticket' src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py
+    cwd: .
+- id: dod-omn23376-ac3-integration-proof
+  description: On a lab host, at the pushed sha, the change's test files run through the lab work unit. It binds no acceptance criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23376-ac3 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_no_resend_omn23376.py tests/nodes/node_lab_fill_temporal_effect/test_queue_place_resend_store.py -q --no-cov -p no:randomly
     cwd: .

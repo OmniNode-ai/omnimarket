@@ -30,10 +30,10 @@ class ProtocolQueueDocuments(Protocol):
 
 
 def _notes(
-    queue: ProtocolQueueDocuments, lane: str
+    queue: ProtocolQueueDocuments, lane: str, prefix: str = SENT_PREFIX
 ) -> list[tuple[datetime, str]] | None:
     """The stored notes, empty when there are none; None when they cannot be read."""
-    if (stored := queue.document(SENT_PREFIX + lane)) is None:
+    if (stored := queue.document(prefix + lane)) is None:
         return []
     try:
         return _NOTES.validate_json(stored)
@@ -47,6 +47,7 @@ def note_sent(
     block: str,
     at: datetime,
     keep: timedelta,
+    prefix: str = SENT_PREFIX,
 ) -> None:
     """Note that ``lane`` is sent with ``block`` at ``at``.
 
@@ -54,12 +55,12 @@ def note_sent(
     are dropped except the newest of them, which is what the name ran with when that time began. Unreadable notes are
     started again, so a claim before now stays unanswered.
     """
-    held = _notes(queue, lane) or []
+    held = _notes(queue, lane, prefix) or []
     if held and held[-1][1] == block:
         return
     old = [note for note in held if note[0] < at - keep]
     held = [*old[-1:], *held[len(old) :], (at, block)]
-    queue.put_document(SENT_PREFIX + lane, _NOTES.dump_json(held).decode())
+    queue.put_document(prefix + lane, _NOTES.dump_json(held).decode())
 
 
 def sent_block(
@@ -77,4 +78,14 @@ def sent_block(
     return blocks.pop() if len(blocks) == 1 else None
 
 
-__all__ = ["SENT_PREFIX", "note_sent", "sent_block"]
+def noted_at(
+    queue: ProtocolQueueDocuments, lane: str, at: datetime, prefix: str
+) -> str | None:
+    """The last note under ``prefix`` from before ``at``: what ``lane`` ran with when it ended then."""
+    before = [
+        block for noted, block in _notes(queue, lane, prefix) or [] if noted <= at
+    ]
+    return before[-1] if before else None
+
+
+__all__ = ["SENT_PREFIX", "note_sent", "noted_at", "sent_block"]

@@ -333,6 +333,13 @@ settable_settings:
     path: lookback_seconds
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_empty_endings:ModelEmptyEndingsSettings"
     first_document: {}
+  # OMN-23376: how long the lane queue fill does not send a finished ticket whose text is unchanged.
+  - overlay_id: lane_queue_no_resend
+    loader_asserted: false
+    key: hold_hours
+    path: hold_hours
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_no_resend:ModelNoResendSettings"
+    first_document: {}
   # OMN-23477: how many on-demand job-log fills a lane may spend per window. The gateway reads the record on every
   # request; with no record its contract default holds.
   - overlay_id: github_job_logs
