@@ -178,6 +178,62 @@ def undeclared_volume_faults(
     ]
 
 
+def list_volume(path: str) -> None:
+    """Read one entry of a volume's folder; OSError when the volume cannot be listed."""
+    with os.scandir(path) as entries:
+        next(entries, None)
+
+
+def access_faults(
+    host_name: str,
+    mounts: str,
+    declared: Iterable[str],
+    listing: Callable[[str], None] = list_volume,
+) -> list[DiskFault]:
+    """A declared or mounted data volume that is read-only or cannot be listed (OMN-28167).
+
+    A disk that stops answering keeps its mount and its cached free space, so the byte share reads it as healthy. The
+    mount options are those of the longest mount point holding the path. A folder this user may not read is not judged.
+    """
+    options: dict[str, set[str]] = {}
+    devices: dict[str, str] = {}
+    for line in mounts.splitlines():
+        device, point, kind, flags, *_ = [*line.split(" "), "", "", ""]
+        options[point] = set(flags.split(","))
+        data = device.startswith("/dev/") and kind in _DATA_FILESYSTEMS
+        if data and len(point) < len(devices.get(device, point + "/")):
+            devices[device] = point
+    faults: list[DiskFault] = []
+    for path in sorted({*declared, *devices.values()}):
+        holding = max(
+            (
+                point
+                for point in options
+                if path == point or path.startswith(point.rstrip("/") + "/")
+            ),
+            key=len,
+            default="",
+        )
+        flags_held = options.get(holding, set())
+        reasons = (
+            ["is mounted read-only"] if flags_held & {"ro", "emergency_ro"} else []
+        )
+        try:
+            listing(path)
+        except PermissionError:
+            pass
+        except OSError as exc:
+            reasons.append(f"cannot be listed ({exc.strerror or type(exc).__name__})")
+        if reasons:
+            faults.append(
+                DiskFault(
+                    f"access:{path}",
+                    f"{path} on {host_name} {' and '.join(reasons)}",
+                )
+            )
+    return faults
+
+
 def alarm_row(
     declaration: ModelDiskAlarmDeclaration, host_name: str, fault: DiskFault, stamp: str
 ) -> str:
@@ -311,9 +367,11 @@ def _write_atomic(path: Path, text: str) -> None:
 __all__ = [
     "CATEGORY",
     "DiskFault",
+    "access_faults",
     "alarm_row",
     "baseline_of",
     "grower",
+    "list_volume",
     "load_disk_alarm",
     "load_history",
     "raise_disk_alarms",

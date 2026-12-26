@@ -45,8 +45,10 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.adapter_host_disk_
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.disk_alarm import (
     DiskFault,
+    access_faults,
     baseline_of,
     grower,
+    list_volume,
     load_disk_alarm,
     raise_disk_alarms,
     remember,
@@ -350,6 +352,7 @@ class HandlerLabDiskWatermark:
         | None = None,
         open_channel: OpenChannel = lambda _timeout: None,
         mounts: Callable[[], str] | None = None,
+        listing: Callable[[str], None] | None = None,
     ) -> None:
         self.usage = usage if usage is not None else (lambda path: disk_usage(path))
         self.now = now
@@ -365,6 +368,7 @@ class HandlerLabDiskWatermark:
         # The command line gives the real alert channel; a caller that gives none posts nothing.
         self.open_channel = open_channel
         self.mounts = mounts if mounts is not None else _mounts
+        self.listing = listing if listing is not None else list_volume
 
     def _dead_units(
         self, reading_file: Path, persist: bool
@@ -392,6 +396,11 @@ class HandlerLabDiskWatermark:
         correlation_id = request.correlation_id or self.new_id()
         volumes: list[ModelVolumeReading] = []
         usages: list[tuple[str, Usage]] = []
+        route = self._alarm_route(row)
+        # Before any reading: a volume that cannot be read ends the run below, and its alarm must already be out.
+        unusable = (
+            self._access_alarms(row, reading_file, route) if not request.dry_run else ()
+        )
         for volume in row.volumes:
             try:
                 usage = self.usage(volume.path)
@@ -460,7 +469,6 @@ class HandlerLabDiskWatermark:
             ),
             cleanup_units_status=status_line(dead_units),
         )
-        route = self._alarm_route(row)
         early: tuple[ModelDiskAlarm, ...] = ()
         if not request.dry_run:
             self._write(reading_file, reading)
@@ -468,14 +476,23 @@ class HandlerLabDiskWatermark:
             # (OMN-28174). With no scan declared the one alarm call below is already ahead of nothing.
             if settings is not None:
                 early = self._mark_alarms(row, reading, reading_file, route)
+            early = (*unusable, *early)
             # Before the class scan: the start timeout ends a run inside the scan, and such a run must still count in its
             # day and judge the day before (OMN-28174).
             self._disk_day(row, reading, reading_file, route)
         if settings is None:
             return reading.model_copy(
                 update={
-                    "disk_alarms": self._disk_alarms(
-                        row, reading, None, reading_file, not request.dry_run, route
+                    "disk_alarms": _with_early(
+                        self._disk_alarms(
+                            row,
+                            reading,
+                            None,
+                            reading_file,
+                            not request.dry_run,
+                            route,
+                        ),
+                        early,
                     )
                 }
             )
@@ -566,6 +583,7 @@ class HandlerLabDiskWatermark:
             *undeclared_volume_faults(
                 row.name, self.mounts(), (volume.path for volume in row.volumes)
             ),
+            *self._access_faults(row),
         ]
         if persist:
             free = {volume.path: volume.free_bytes for volume in reading.volumes}
@@ -581,6 +599,30 @@ class HandlerLabDiskWatermark:
             state_file=reading_file.with_name(f"{reading_file.name}.disk-alarm.json"),
             persist=persist,
             channel=route.channel,
+        )
+
+    def _access_faults(self, row: ModelWatermarkHost) -> list[DiskFault]:
+        return access_faults(
+            row.name,
+            self.mounts(),
+            (volume.path for volume in row.volumes),
+            self.listing,
+        )
+
+    def _access_alarms(
+        self, row: ModelWatermarkHost, reading_file: Path, route: _AlarmRoute
+    ) -> tuple[ModelDiskAlarm, ...]:
+        """The alarms of the volumes that are read-only or cannot be listed (OMN-28167)."""
+        return raise_disk_alarms(
+            row.name,
+            self._access_faults(row),
+            route.declared,
+            now=self.now(),
+            appender=route.appender,
+            state_file=reading_file.with_name(f"{reading_file.name}.disk-alarm.json"),
+            persist=True,
+            channel=route.channel,
+            judged="access:",
         )
 
     def _mark_alarms(

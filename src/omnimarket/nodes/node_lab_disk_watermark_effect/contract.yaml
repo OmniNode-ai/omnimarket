@@ -21,6 +21,8 @@ description: >-
   volume's used bytes past the overlay tolerance, or a refused publish). A class with no declared root is an unread
   class in the event, never read from a default path. The reading file is written first and keeps its shape; the
   projection node_projection_host_disk keeps the newest reading per host and class.
+  A declared or mounted data volume that is read-only or cannot be listed also alarms, before any volume is read
+  (OMN-28167): a dead disk keeps its mount and its cached free space, so its used share reads as healthy.
 input_model:
   name: ModelLabDiskWatermarkRequest
   module: omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark
