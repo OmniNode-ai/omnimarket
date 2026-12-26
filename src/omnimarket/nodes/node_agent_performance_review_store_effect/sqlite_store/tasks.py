@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC
+from pathlib import Path
 from time import monotonic
 
 from pydantic import SecretStr, ValidationError
@@ -33,6 +34,9 @@ from omnimarket.models.agent_performance_review.model_agent_performance_review_s
 )
 from omnimarket.nodes.node_agent_performance_review_store_effect.sqlite_store.private_files import (
     store_error,
+)
+from omnimarket.nodes.node_agent_performance_review_store_effect.sqlite_store.receipts import (
+    find_receipt,
 )
 
 
@@ -250,7 +254,19 @@ def card(
 def save_review(
     connection: sqlite3.Connection,
     request: ModelAgentPerformanceReviewStoreSaveReviewRequest,
+    *,
+    delegation_state_root: Path | None = None,
 ) -> ModelAgentPerformanceReviewTask:
+    # Read receipt files before taking the write lock.
+    receipt = None
+    if not isinstance(request.submission, ModelAgentPerformanceReviewSkip):
+        pending = _task_for_token(connection, request.token)
+        if pending is not None and pending.delegation_correlation_id is not None:
+            receipt = find_receipt(
+                delegation_state_root,
+                pending.delegation_correlation_id,
+                deadline=request.deadline,
+            )
     with write_transaction(connection, request.deadline):
         task = _task_for_token(connection, request.token)
         if task is None:
@@ -313,6 +329,7 @@ def save_review(
             update={
                 "status": EnumAgentPerformanceReviewTaskStatus.REVIEWED,
                 "review": review,
+                "delegation_receipt": receipt,
                 "updated_at": request.now,
             }
         )

@@ -56,6 +56,9 @@ runtime:
   build: omnimarket.nodes.node_agent_performance_review_finish_orchestrator.runtime_agent_performance_review_finish:build_handler
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.agent-performance-review-finish-requested.v1
+  # OMN-26490: the local runtime builds this handler for the local MCP server and the review CLI.
+  callers:
+    - path: src/omnimarket/nodes/node_agent_performance_review_form_effect/runtime_agent_performance_review_local.py
   terminal_events:
     success: onex.evt.omnimarket.agent-performance-review-finish-completed.v1
     failure: onex.evt.omnimarket.agent-performance-review-finish-failed.v1
@@ -101,6 +104,12 @@ mcp:
       failed_topic: onex.evt.omnimarket.agent-performance-review-finish-failed.v1
       # core#2412 (OMN-26811): the tool records a review task, so it creates state and can be corrected: write.
       access_class: write
+# OMN-28118: no bus publisher names the command topic. The local MCP server calls this handler in process and reads the
+# topic name from mcp.tools above, so no other file names it. The criterion below is the one that lets that server list
+# and admit finish_task, a write tool.
+caller_owed:
+  ticket: OMN-25636
+  criterion: AC3
 metadata:
   description: Record the outcome of one agent task and return its local human review link.
   author: OmniNode Team

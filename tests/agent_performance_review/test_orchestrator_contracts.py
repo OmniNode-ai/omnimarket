@@ -60,10 +60,18 @@ def test_tool_routes_one_command_and_two_replies(
         completed,
         failed,
     )
-    assert contract["runtime_dispatch"] == {
+    dispatch: dict[str, Any] = {
         "command_topic": command,
         "terminal_events": {"success": completed, "failure": failed},
     }
+    if operation == "finish":
+        dispatch["callers"] = [
+            {
+                "path": "src/omnimarket/nodes/node_agent_performance_review_form_effect/"
+                "runtime_agent_performance_review_local.py"
+            }
+        ]
+    assert contract["runtime_dispatch"] == dispatch
     assert contract["event_bus"]["subscribe_topics"] == [command]
     assert sorted(contract["event_bus"]["publish_topics"]) == sorted(
         [completed, failed]

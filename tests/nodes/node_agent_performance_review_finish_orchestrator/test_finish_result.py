@@ -104,6 +104,9 @@ def test_start_and_finish_use_the_same_stored_link_on_retry(
             "status": status,
             "revision": 2,
             "review_url": first.review_url,
+            "review": None,
+            "delegation_correlation_id": None,
+            "delegation_receipt": None,
         }
     replayed = store.handle(start_request).body
     assert isinstance(replayed, entry.ModelAgentPerformanceReviewStoreStartTaskResult)

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from typing import Annotated
+from uuid import UUID
 
 from pydantic import (
     AfterValidator,
@@ -86,6 +87,10 @@ class ModelAgentPerformanceReviewStartRequest(BaseModel):
         ]
         | None
     ) = None
+    delegation_correlation_id: UUID | None = Field(
+        default=None,
+        description="correlation_id of the onex delegate run, if the task was delegated.",
+    )
 
 
 class ModelAgentPerformanceReviewFinishRequest(BaseModel):

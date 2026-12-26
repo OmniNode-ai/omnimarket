@@ -78,7 +78,11 @@ def dispatch_store_request(
             case entry.ModelAgentPerformanceReviewStoreSaveReviewRequest():
                 return entry.ModelAgentPerformanceReviewStoreResult(
                     body=entry.ModelAgentPerformanceReviewStoreSaveReviewResult(
-                        task=save_review(db, body)
+                        task=save_review(
+                            db,
+                            body,
+                            delegation_state_root=overlay.delegation_state_root,
+                        )
                     )
                 )
             case entry.ModelAgentPerformanceReviewStoreExportRequest():
