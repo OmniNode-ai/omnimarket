@@ -19,6 +19,15 @@ target_database_ref: application
 # node, so it uses the typed table shape without inventing a node owner.
 db_io:
   db_tables:
+    # OMN-28369: the required-contexts projection writes this table and its node's
+    # migration 0001 creates it. Its node contract takes the db_io block when the
+    # omnibase_infra topology lists the table, so the owner is declared here.
+    - name: required_contexts
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_projection_required_contexts/migrations/0001_required_contexts.sql
+      access: read_write
+      role: required_contexts
     - name: omnimarket_schema_migrations
       database_ref: application
       schema: omninode_internal
@@ -1770,6 +1779,16 @@ database_objects:
     domain: OMNINODE_INTERNAL
     owner_declaration: service:omnimarket_projection_migration_runner
     writers: []
+  # OMN-28369: the BIGSERIAL paging cursor owned by required_contexts. The
+  # OMN-15361 SQL gate treats a sequence named by a GRANT as a target that needs
+  # one declaration, and omnibase_infra grants this one by its static name.
+  - name: required_contexts_projection_cursor_seq
+    kind: sequence
+    database_ref: application
+    schema: omninode_internal
+    domain: OMNINODE_INTERNAL
+    owner_declaration: service:omnimarket_projection_migration_runner
+    writers: []
   # OMN-21090: the BIGSERIAL paging cursor owned by compaction_current_context.
   - name: compaction_current_context_projection_cursor_seq
     kind: sequence
@@ -2434,3 +2453,116 @@ relation_evidence:
       read view over agent_messages that hides a message its own sender retracted
       and counts distinct upvoters, so the floor page lists the messages the
       topic carried (OMN-26677). Vendored into omnibase_infra with the same change.
+
+# OMN-28369: tables that omnimarket Python SQL writes and that nothing here
+# declares, each with its reason. A local_sqlite row names every file that
+# writes the table, so a write from another file is refused. An
+# other_repository row names what owns the table there; declaring it here too
+# would give the application database two owners.
+# tests/contracts/test_sql_written_tables_are_declared.py reads this list.
+written_elsewhere:
+  - name: bootstrap_tokens
+    reason: other_repository
+    owner: the cloud infrastructure repository, db/migrations/application-relation-ownership.yaml
+  - name: ci_red_shadow_records
+    reason: local_sqlite
+    files:
+      - src/omnimarket/nodes/node_ci_red_shadow_report_effect/handlers/handler_ci_red_shadow_projection.py
+  - name: code_entities
+    reason: other_repository
+    owner: omniintelligence src/omniintelligence/repositories/code_entities.repository.yaml
+  - name: deadman_recorded
+    reason: local_sqlite
+    files:
+      - src/omnimarket/nodes/node_automation_liveness_deadman_effect/handlers/recorded_store.py
+  - name: embedding_model
+    reason: local_sqlite
+    files:
+      - src/omnimarket/nodes/node_work_ledger_graph_query_effect/handlers/work_ledger_vector_index.py
+  - name: event_ledger
+    reason: other_repository
+    owner: the cloud infrastructure repository, k8s/migrations/application-relation-ownership.yaml
+  - name: gateway_rate_limit_events
+    reason: other_repository
+    owner: the cloud infrastructure repository, db/migrations/application-relation-ownership.yaml
+  - name: gateway_workflows
+    reason: other_repository
+    owner: the cloud infrastructure repository, db/migrations/application-relation-ownership.yaml
+  - name: ledger_vector
+    reason: local_sqlite
+    files:
+      - src/omnimarket/nodes/node_work_ledger_graph_query_effect/handlers/work_ledger_vector_index.py
+  - name: local_byok_credential_models
+    reason: local_sqlite
+    files:
+      - src/omnimarket/inference/local_byok_credential_adapter.py
+      - src/omnimarket/models/model_local_byok_credential.py
+  - name: local_inference_credentials
+    reason: local_sqlite
+    files:
+      - src/omnimarket/inference/local_byok_credential_adapter.py
+      - src/omnimarket/models/model_local_byok_credential.py
+  - name: local_priced_models
+    reason: local_sqlite
+    files:
+      - src/omnimarket/models/model_local_install_schema.py
+  - name: local_priced_models_digest
+    reason: local_sqlite
+    files:
+      - src/omnimarket/models/model_local_install_schema.py
+  - name: memories
+    reason: other_repository
+    owner: omnimemory deployment/database/migrations/002_create_memories_table.sql; no contract declares it
+  - name: navigation_sessions
+    reason: other_repository
+    owner: omnimemory deployment/database/migrations/004_create_navigation_sessions_table.sql; no contract declares it
+  - name: offers
+    reason: local_sqlite
+    files:
+      - src/omnimarket/nodes/node_concord_bridge_effect/pod/delivery.py
+  - name: omnimarket_sqlite_store_steps
+    reason: local_sqlite
+    files:
+      - src/omnimarket/models/model_local_install_schema.py
+      - src/omnimarket/projection/sqlite_database.py
+  - name: outbox
+    reason: local_sqlite
+    files:
+      - src/omnimarket/nodes/node_automation_liveness_watchdog_effect/handlers/outbox_store.py
+  - name: plan
+    reason: local_sqlite
+    files:
+      - src/omnimarket/nodes/node_code_eval_trial_orchestrator/orchestration/trial_evidence.py
+  - name: receipts
+    reason: local_sqlite
+    files:
+      - src/omnimarket/nodes/node_code_eval_trial_orchestrator/orchestration/trial_evidence.py
+  - name: repos
+    reason: local_sqlite
+    files:
+      - src/omnimarket/nodes/node_host_retention_effect/handlers/host_retention_ports.py
+  - name: review_budget_authority
+    reason: local_sqlite
+    files:
+      - src/omnimarket/nodes/node_claude_review_budget_admission_effect/handlers/handler_review_budget_admission.py
+  - name: schema_migrations
+    reason: local_sqlite
+    files:
+      - src/omnimarket/nodes/node_agent_performance_review_store_effect/sqlite_store/migrations.py
+  - name: task_events
+    reason: local_sqlite
+    files:
+      - src/omnimarket/nodes/node_agent_performance_review_store_effect/sqlite_store/tasks.py
+  - name: task_records
+    reason: local_sqlite
+    files:
+      - src/omnimarket/nodes/node_agent_performance_review_store_effect/sqlite_store/migrations.py
+      - src/omnimarket/nodes/node_agent_performance_review_store_effect/sqlite_store/tasks.py
+  - name: task_reviews
+    reason: local_sqlite
+    files:
+      - src/omnimarket/nodes/node_agent_performance_review_store_effect/sqlite_store/tasks.py
+  - name: watchdog_state
+    reason: local_sqlite
+    files:
+      - src/omnimarket/nodes/node_automation_liveness_watchdog_effect/handlers/outbox_store.py

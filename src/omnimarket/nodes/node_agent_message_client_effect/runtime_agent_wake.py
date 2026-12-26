@@ -139,14 +139,17 @@ async def _listen(
                     await asyncio.wait_for(wake.wait(), timeout=wait)
                 wake.clear()
                 report = await asyncio.to_thread(one_pass, config)
-                if (
-                    report.answered
-                    or report.refused
-                    or report.failed
-                    or report.held
-                    or report.stopped
-                ):
-                    _log(report.model_dump(mode="json", exclude={"state"}))
+                for refusal in report.refused:
+                    _log(
+                        {
+                            "refused": refusal.message_id,
+                            "sender": refusal.sender,
+                            "thread": refusal.thread,
+                            "reason": refusal.reason.value,
+                        }
+                    )
+                if report.answered or report.failed or report.held or report.stopped:
+                    _log(report.model_dump(mode="json", exclude={"state", "refused"}))
                 if report.stopped:
                     sys.stderr.write(
                         f"ALARM: waker for {config.agent_name} stopped: "
