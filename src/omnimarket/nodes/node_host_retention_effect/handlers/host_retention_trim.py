@@ -1,0 +1,291 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Trim finished lane runs in place: the git copy and the ledger snapshot go, the folders and results stay (OMN-26044)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_pass import (
+    _Pass,
+    describe_error,
+)
+from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
+    LaneLedgerState,
+)
+from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
+    ModelAgeClass,
+    ModelRetentionItem,
+    ModelTrimRule,
+)
+
+_DAY = 86400.0
+RECORD_NAME = "trimmed.json"
+
+
+def changed_at(info: os.stat_result) -> float:
+    """When a path last changed: the newer of its modification and status change times."""
+    return max(info.st_mtime, info.st_ctime)
+
+
+@dataclass(frozen=True)
+class _Survey:
+    newest: float
+    special: bool
+    nested_git: bool
+
+
+def _survey(folder: Path, device: int) -> _Survey:
+    """One walk of a folder, symlinks not followed; a ``.git`` below the folder's own is a nested repository."""
+    info = folder.lstat()
+    newest = changed_at(info)
+    special = info.st_dev != device
+    nested = False
+    stack = [folder]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    child = entry.stat(follow_symlinks=False)
+                    newest = max(newest, changed_at(child))
+                    mode = child.st_mode
+                    if child.st_dev != device or stat.S_ISSOCK(mode):
+                        special = True
+                    if stat.S_ISFIFO(mode) or stat.S_ISBLK(mode) or stat.S_ISCHR(mode):
+                        special = True
+                    if entry.name == ".git" and current != folder:
+                        nested = True
+                    if stat.S_ISDIR(mode):
+                        stack.append(Path(entry.path))
+        except OSError:
+            newest = float("inf")  # unreadable counts as just touched
+    return _Survey(newest=newest, special=special, nested_git=nested)
+
+
+def _git(copy: Path, seconds: float, *args: str) -> str | None:
+    """The stripped output of one read-only git command in the copy, or None when it failed."""
+    try:
+        done = subprocess.run(
+            [
+                "git",
+                "--no-optional-locks",
+                "-c",
+                "core.fsmonitor=false",
+                "-C",
+                str(copy),
+                *args,
+            ],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=seconds,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def _copy_guard(copy: Path, seconds: float) -> tuple[str | None, dict[str, str]]:
+    """Why the git copy must stay whole, or None with what it was checked out at."""
+    dot_git = copy / ".git"
+    if not dot_git.exists():
+        return "not_a_git_copy", {}
+    head = _git(copy, seconds, "rev-parse", "HEAD")
+    changes = _git(copy, seconds, "status", "--porcelain", "--untracked-files=normal")
+    if head is None or changes is None:
+        return "git_unreadable", {}
+    if changes:
+        return "uncommitted_changes", {}
+    on_remote = _git(
+        copy, seconds, "for-each-ref", "--count=1", "--contains", head, "refs/remotes"
+    )
+    if on_remote is None:
+        return "git_unreadable", {}
+    if not on_remote:
+        return "unpushed_commit", {}
+    if dot_git.is_dir():
+        # A clone of its own holds its branches and stashes nowhere else.
+        local = _git(
+            copy, "log", "--branches", "--not", "--remotes", "-1", "--format=%H"
+        )
+        stashed = _git(copy, seconds, "stash", "list")
+        if local is None or stashed is None:
+            return "git_unreadable", {}
+        if local or stashed:
+            return "unpushed_commit", {}
+    return None, {
+        "head": head,
+        "branch": _git(copy, seconds, "symbolic-ref", "-q", "--short", "HEAD") or "",
+        "git_dir": _git(copy, seconds, "rev-parse", "--git-common-dir") or "",
+    }
+
+
+def _context_targets(trim: ModelTrimRule, context: Path) -> list[Path]:
+    """What a trim of this run would remove from the context folder."""
+    return [
+        context / name
+        for name in trim.context_drop_names
+        if os.path.lexists(context / name)
+    ]
+
+
+def _copy_targets(trim: ModelTrimRule, copy: Path) -> list[Path]:
+    """What a trim would remove from the git copy; ``.git`` goes last, so a half-done trim still names its commit."""
+    if copy.is_symlink() or not copy.is_dir():
+        return []
+    return sorted(
+        (c for c in copy.iterdir() if c.name not in trim.copy_keep_names),
+        key=lambda c: (c.name == ".git", c.name),
+    )
+
+
+def trim_runs(
+    age: ModelAgeClass,
+    trim: ModelTrimRule,
+    *,
+    now: float,
+    uid: int,
+    dry_run: bool,
+    held: set[str],
+    live: set[str],
+    mounts: set[str],
+    states: dict[str, LaneLedgerState],
+    out: _Pass,
+    git_seconds: float,
+    size_of: Callable[[Path], int | None],
+    remove: Callable[[Path, int], None],
+) -> None:
+    """Trim every finished run of the class, the oldest first, up to the rule's bound."""
+    root = Path(age.root)
+    out.begin(age.name)
+    if not root.is_dir():
+        out.absent.append(age.root)
+        return
+    cutoff = now - age.keep_days * _DAY
+    device = root.lstat().st_dev
+    pattern = re.compile(trim.lane_pattern)
+    contexts: list[tuple[float, str, Path]] = []
+    for entry in root.iterdir():
+        if not entry.name.endswith(trim.context_suffix):
+            continue
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        contexts.append((entry.lstat().st_mtime, entry.name, entry))
+    contexts.sort()
+    trimmed = 0
+    for position, (_, name, context) in enumerate(contexts):
+        if out.spent():
+            out.errors.append(f"{age.name}: time budget spent")
+            out.budget_spent(age.name, len(contexts) - position)
+            break
+        run = name.removesuffix(trim.context_suffix)
+        copy = root / run
+        match = pattern.fullmatch(run)
+        dropped = _context_targets(trim, context)
+        emptied = _copy_targets(trim, copy)
+        if not dropped and not emptied:
+            continue  # already trimmed
+        keep_path = str(copy if copy.is_dir() else context)
+        reason: str | None = None
+        record: dict[str, str] = {}
+        if context.lstat().st_uid != uid or (
+            copy.is_dir() and copy.lstat().st_uid != uid
+        ):
+            reason = "foreign_owner"
+        elif match is None:
+            reason = "lane_unnamed"
+        elif run in held or name in held:
+            reason = "held_by_process"
+        elif any(
+            source == str(path) or source.startswith(f"{path}/")
+            for source in mounts
+            for path in (copy, context)
+        ):
+            reason = "mounted_by_container"
+        elif any(lane in run for lane in live):
+            reason = "live_lane"
+        elif not (context / trim.prompt_file).is_file():
+            reason = "not_a_lane_run"
+        elif not any((context / mark).is_file() for mark in trim.finished_markers):
+            reason = "not_finished"
+        else:
+            state = states.get(match.group("lane"))
+            if (
+                state is not None
+                and state.claim is not None
+                and (state.terminal is None or state.claim > state.terminal)
+            ):
+                reason = "lane_open"
+            elif trimmed >= trim.max_runs_per_pass:
+                reason = "batch_limit"
+        if reason is None:
+            surveys = [_survey(context, device)]
+            if copy.is_dir() and not copy.is_symlink():
+                surveys.append(_survey(copy, device))
+            if any(s.newest >= cutoff for s in surveys):
+                reason = "too_new"
+            elif any(s.special for s in surveys):
+                reason = "special_file"
+            elif any(s.nested_git for s in surveys):
+                reason = "nested_git"
+            elif emptied:
+                reason, record = _copy_guard(copy, git_seconds)
+        if reason is not None:
+            out.keep(age.name, keep_path, reason)
+            continue
+        read = {
+            folder: [size_of(path) for path in paths]
+            for folder, paths in ((copy, emptied), (context, dropped))
+            if paths
+        }
+        if any(size is None for found in read.values() for size in found):
+            out.keep(age.name, keep_path, "scan_budget")
+            out.errors.append(f"{keep_path}: size read did not finish; run kept")
+            continue
+        sizes = {
+            folder: sum(size or 0 for size in found) for folder, found in read.items()
+        }
+        trimmed += 1
+        for folder, size in sizes.items():
+            out.propose(
+                ModelRetentionItem(
+                    class_name=age.name,
+                    path=str(folder),
+                    bytes=size,
+                    action="trim",
+                    finished_by="marker",
+                )
+            )
+        if dry_run:
+            continue
+        try:
+            # The record is written first: it says what the copy was, even if the removal stops half way.
+            (context / RECORD_NAME).write_text(
+                json.dumps(
+                    {
+                        "consent": trim.consent,
+                        "at": datetime.fromtimestamp(now, UTC).isoformat(),
+                        "dropped": [p.name for p in (*dropped, *emptied)],
+                        **record,
+                    },
+                    sort_keys=True,
+                )
+                + "\n"
+            )
+            for path in (*emptied, *dropped):
+                remove(path, uid)
+        except OSError as exc:
+            out.errors.append(f"{keep_path}: {describe_error(exc)}")
+            continue
+        for folder, size in sizes.items():
+            out.done(age.name, size, str(folder))

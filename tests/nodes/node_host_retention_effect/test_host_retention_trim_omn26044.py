@@ -1,0 +1,323 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Seam: a finished lane run keeps its result files and drops its git copy and ledger snapshot (OMN-26044).
+
+A run is two folders, ``<run>`` (a git worktree) and ``<run>.ctx`` (output, exit code, prompt, and a copy of the work ledger).
+The operator's ruling lets a finished run lose the git copy and the ledger snapshot, never the folders themselves. A run is left
+whole when it is live, too new, open on the ledger, or its copy holds a change or commit found on no remote. Every git repository
+here is a real one; every other port is a fake.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
+from pydantic import ValidationError
+
+from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
+    LaneLedgerState,
+    ProcessReferences,
+)
+from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
+    ModelAgeClass,
+)
+from tests.nodes.node_host_retention_effect.host_retention_fakes import (
+    DAY,
+    NOW,
+    FakeClosure,
+    age,
+    loader_fields,
+    make_ports,
+    run,
+)
+
+pytestmark = pytest.mark.unit
+
+CONSENT = "RULING 2026-12-16T17:13:06Z"
+
+
+def trim_class(root: Path, *, keep_days: float = 2, **rule: Any) -> dict[str, Any]:
+    return {
+        "name": "lane-run-trim",
+        "kind": "lane_results",
+        "root": str(root),
+        "keep_days": keep_days,
+        "trim": {
+            "consent": CONSENT,
+            "context_suffix": ".ctx",
+            "prompt_file": "prompt.txt",
+            "finished_markers": ["run.rc", "engine.json"],
+            "context_drop_names": ["ledger", "pr-watcher-state.json"],
+            "copy_keep_names": [".onex_state"],
+            "max_runs_per_pass": 50,
+            "lane_pattern": "(?:rlane-)?(?P<lane>.+)-[0-9a-f]{6}",
+            "loader": loader_fields(),
+            **rule,
+        },
+    }
+
+
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+        cwd=cwd,
+        env=scrub_git_location_env(os.environ),
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+@pytest.fixture
+def clone(tmp_path: Path) -> Path:
+    """A clone of a local origin with one pushed commit."""
+    origin = tmp_path / "origin.git"
+    git(tmp_path, "init", "--bare", "-b", "main", str(origin))
+    work = tmp_path / "clone"
+    git(tmp_path, "clone", str(origin), str(work))
+    (work / "code.py").write_text("x = 1\n")
+    (work / ".gitignore").write_text(".onex_state/\n")
+    git(work, "add", "-A")
+    git(work, "commit", "-m", "one")
+    git(work, "push", "origin", "HEAD:main")
+    git(work, "fetch", "origin")
+    return work
+
+
+def lane_run(root: Path, clone: Path, run_id: str, *, days: float = 5) -> Path:
+    copy = root / run_id
+    root.mkdir(exist_ok=True)
+    git(clone, "worktree", "add", "--detach", str(copy), "origin/main")
+    (copy / ".onex_state").mkdir()
+    (copy / ".onex_state" / "receipt.json").write_text("{}")
+    ctx = root / f"{run_id}.ctx"
+    (ctx / "ledger" / "archive").mkdir(parents=True)
+    (ctx / "ledger" / "mirror.md").write_text("row\n" * 100)
+    (ctx / "ledger" / "mirror.md").chmod(0o444)
+    (ctx / "pr-watcher-state.json").write_text("{}")
+    for name in ("run.out", "run.rc", "prompt.txt", "ledger-outbox.rows", "notes.md"):
+        (ctx / name).write_text("0")
+    age(copy, days)
+    age(ctx, days)
+    return copy
+
+
+def pass_over(tmp_path: Path, root: Path, *, ports: Any = None, **kwargs: Any) -> Any:
+    fields = kwargs.pop("fields", None) or trim_class(root)
+    return run(
+        tmp_path,
+        {"age_classes": [fields]},
+        ports=ports or make_ports(),
+        **kwargs,
+    )
+
+
+def reasons(result: Any) -> dict[str, str]:
+    return {Path(k.path).name: k.reason for k in result.kept}
+
+
+def assert_whole(root: Path, run_id: str) -> None:
+    assert (root / run_id / "code.py").exists()
+    assert (root / f"{run_id}.ctx" / "ledger" / "mirror.md").exists()
+
+
+RUN = "rlane-lane-a-0a1b2c"
+
+
+@pytest.fixture(autouse=True)
+def fresh_ctime(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test cannot set a ctime, so the trim reads the modification time alone here."""
+    from omnimarket.nodes.node_host_retention_effect.handlers import (
+        host_retention_trim,
+    )
+
+    monkeypatch.setattr(host_retention_trim, "changed_at", lambda info: info.st_mtime)
+
+
+def test_a_finished_pushed_run_keeps_its_results_and_drops_copy_and_snapshot(
+    tmp_path: Path, clone: Path
+) -> None:
+    root = tmp_path / "runs"
+    copy = lane_run(root, clone, RUN)
+    head = git(copy, "rev-parse", "HEAD")
+
+    result = pass_over(tmp_path, root)
+
+    assert result.status == "ok", (result.errors, result.refusals)
+    assert copy.is_dir()
+    assert sorted(p.name for p in copy.iterdir()) == [".onex_state"]
+    ctx = root / f"{RUN}.ctx"
+    assert sorted(p.name for p in ctx.iterdir()) == [
+        "ledger-outbox.rows",
+        "notes.md",
+        "prompt.txt",
+        "run.out",
+        "run.rc",
+        "trimmed.json",
+    ]
+    record = json.loads((ctx / "trimmed.json").read_text())
+    assert record["head"] == head
+    assert record["consent"] == CONSENT
+    assert result.totals[0].removed_count == 2
+    # A second pass finds nothing left to do.
+    again = pass_over(tmp_path, root)
+    assert again.items == ()
+
+
+def test_a_dry_run_lists_both_folders_and_removes_nothing(
+    tmp_path: Path, clone: Path
+) -> None:
+    root = tmp_path / "runs"
+    lane_run(root, clone, RUN)
+
+    result = pass_over(tmp_path, root, dry_run=True)
+
+    assert sorted(Path(i.path).name for i in result.items) == [RUN, f"{RUN}.ctx"]
+    assert {i.action for i in result.items} == {"trim"}
+    assert_whole(root, RUN)
+
+
+def test_an_uncommitted_change_keeps_the_whole_run(tmp_path: Path, clone: Path) -> None:
+    root = tmp_path / "runs"
+    copy = lane_run(root, clone, RUN)
+    (copy / "new.py").write_text("y = 2\n")
+    age(copy, 5)
+
+    result = pass_over(tmp_path, root)
+
+    assert reasons(result)[RUN] == "uncommitted_changes"
+    assert_whole(root, RUN)
+
+
+def test_a_commit_on_no_remote_keeps_the_whole_run(tmp_path: Path, clone: Path) -> None:
+    root = tmp_path / "runs"
+    copy = lane_run(root, clone, RUN)
+    (copy / "code.py").write_text("x = 2\n")
+    git(copy, "commit", "-am", "local only")
+    age(copy, 5)
+
+    result = pass_over(tmp_path, root)
+
+    assert reasons(result)[RUN] == "unpushed_commit"
+    assert_whole(root, RUN)
+
+
+def test_a_clone_made_inside_the_copy_keeps_the_whole_run(
+    tmp_path: Path, clone: Path
+) -> None:
+    root = tmp_path / "runs"
+    copy = lane_run(root, clone, RUN)
+    git(copy / ".onex_state", "init", "inner")
+    age(copy, 5)
+
+    result = pass_over(tmp_path, root)
+
+    assert reasons(result)[RUN] == "nested_git"
+    assert_whole(root, RUN)
+
+
+def test_a_young_run_is_kept(tmp_path: Path, clone: Path) -> None:
+    root = tmp_path / "runs"
+    lane_run(root, clone, RUN, days=1.5)
+
+    result = pass_over(tmp_path, root)
+
+    assert reasons(result)[RUN] == "too_new"
+    assert_whole(root, RUN)
+
+
+def test_a_run_with_no_end_marker_is_kept(tmp_path: Path, clone: Path) -> None:
+    root = tmp_path / "runs"
+    lane_run(root, clone, RUN)
+    (root / f"{RUN}.ctx" / "run.rc").unlink()
+    age(root / f"{RUN}.ctx", 5)
+
+    result = pass_over(tmp_path, root)
+
+    assert reasons(result)[RUN] == "not_finished"
+    assert_whole(root, RUN)
+
+
+def test_a_lane_with_an_open_claim_is_kept(tmp_path: Path, clone: Path) -> None:
+    root = tmp_path / "runs"
+    lane_run(root, clone, RUN)
+    closure = FakeClosure({"lane-a": LaneLedgerState(claim=NOW - DAY, terminal=None)})
+
+    result = pass_over(tmp_path, root, ports=make_ports(closure=closure))
+
+    assert reasons(result)[RUN] == "lane_open"
+    assert_whole(root, RUN)
+
+
+def test_an_unreadable_ledger_removes_nothing(tmp_path: Path, clone: Path) -> None:
+    root = tmp_path / "runs"
+    lane_run(root, clone, RUN)
+
+    result = pass_over(tmp_path, root, ports=make_ports(closure=FakeClosure(None)))
+
+    assert any("ledger unreadable" in error for error in result.errors)
+    assert_whole(root, RUN)
+
+
+def test_a_run_a_live_process_holds_is_kept(tmp_path: Path, clone: Path) -> None:
+    root = tmp_path / "runs"
+    copy = lane_run(root, clone, RUN)
+
+    result = pass_over(tmp_path, root, refs=ProcessReferences(blobs=[str(copy)]))
+
+    assert reasons(result)[RUN] == "held_by_process"
+    assert_whole(root, RUN)
+
+
+def test_the_batch_bound_stops_the_pass_at_that_many_runs(
+    tmp_path: Path, clone: Path
+) -> None:
+    root = tmp_path / "runs"
+    lane_run(root, clone, RUN, days=9)
+    lane_run(root, clone, "rlane-lane-b-0a1b2c", days=5)
+
+    result = pass_over(tmp_path, root, fields=trim_class(root, max_runs_per_pass=1))
+
+    assert reasons(result)["rlane-lane-b-0a1b2c"] == "batch_limit"
+    assert not (root / RUN / "code.py").exists()
+    assert_whole(root, "rlane-lane-b-0a1b2c")
+
+
+def test_a_window_under_two_days_is_refused(tmp_path: Path, clone: Path) -> None:
+    root = tmp_path / "runs"
+    lane_run(root, clone, RUN)
+
+    result = pass_over(tmp_path, root, fields=trim_class(root, keep_days=1))
+
+    assert result.status == "refused"
+    assert_whole(root, RUN)
+
+
+def test_a_name_the_contract_does_not_allow_to_drop_is_refused(
+    tmp_path: Path, clone: Path
+) -> None:
+    root = tmp_path / "runs"
+    lane_run(root, clone, RUN)
+
+    result = pass_over(
+        tmp_path,
+        root,
+        fields=trim_class(root, context_drop_names=["ledger", "run.out"]),
+    )
+
+    assert result.status == "refused"
+    assert_whole(root, RUN)
+
+
+def test_a_trim_class_may_not_also_delete_plain_or_archive() -> None:
+    fields = trim_class(Path("/x/runs"))
+    ModelAgeClass.model_validate(fields)
+    for extra in ({"plain_delete_consent": CONSENT}, {"archive": True}):
+        with pytest.raises(ValidationError):
+            ModelAgeClass.model_validate({**fields, **extra})
