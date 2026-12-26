@@ -10,6 +10,26 @@ delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28374-recorded-contracts:
+      - label: AC1
+        criterion_hash: "0eab16c585d29b0e22a5627ec1e28c456000ab03f3e653232edc4896b92aa844"
+        proposed_by: "lane=q-rsd-genpart-0025"
+        accepted_by: "lane=q-boundaccept-0215"
+        accepted_at: "2026-12-26T02:25:16Z"
+    dod-omn28374-malformed-rows:
+      - label: AC1
+        criterion_hash: "0eab16c585d29b0e22a5627ec1e28c456000ab03f3e653232edc4896b92aa844"
+        proposed_by: "lane=q-rsd-genpart-0025"
+        accepted_by: "lane=q-boundaccept-0215"
+        accepted_at: "2026-12-26T02:25:16Z"
+    dod-omn28374-planted-decisions:
+      - label: AC2
+        criterion_hash: "324c564caa4900359694aeddc6c3183bd9f3cb69cd447d51f4f210ebb5f907d6"
+        proposed_by: "lane=q-rsd-genpart-0025"
+        accepted_by: "lane=q-boundaccept-0215"
+        accepted_at: "2026-12-26T02:25:16Z"
 requirements:
   - id: req-omn28374-bound-checks
     statement: The number of bound checks a change adds is counted from the two versions of the contract.
@@ -36,12 +56,6 @@ dod_evidence:
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC1]
-    ac_bindings:
-      - label: AC1
-        criterion_hash: "0eab16c585d29b0e22a5627ec1e28c456000ab03f3e653232edc4896b92aa844"
-        proposed_by: "lane=q-rsd-genpart-0025"
-        accepted_by: "lane=q-boundaccept-0215"
-        accepted_at: "2026-12-26T02:25:16Z"
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_contract_bound_checks_compute/test_contract_bound_checks.py -q --no-cov -k recorded
@@ -51,12 +65,6 @@ dod_evidence:
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC1]
-    ac_bindings:
-      - label: AC1
-        criterion_hash: "0eab16c585d29b0e22a5627ec1e28c456000ab03f3e653232edc4896b92aa844"
-        proposed_by: "lane=q-rsd-genpart-0025"
-        accepted_by: "lane=q-boundaccept-0215"
-        accepted_at: "2026-12-26T02:25:16Z"
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_contract_bound_checks_compute/test_contract_bound_checks.py -q --no-cov -k malformed
@@ -66,12 +74,6 @@ dod_evidence:
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC2]
-    ac_bindings:
-      - label: AC2
-        criterion_hash: "324c564caa4900359694aeddc6c3183bd9f3cb69cd447d51f4f210ebb5f907d6"
-        proposed_by: "lane=q-rsd-genpart-0025"
-        accepted_by: "lane=q-boundaccept-0215"
-        accepted_at: "2026-12-26T02:25:16Z"
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_contract_bound_checks_compute/test_contract_bound_checks.py -q --no-cov -k planted
