@@ -98,7 +98,7 @@ _STATE_CACHE: dict[tuple[str, float], dict[str, Any]] = {}
 # PR the gateway cannot read costs one timeout, not one per item.
 _SCM_CACHE: dict[tuple[str, int], dict[str, Any] | None] = {}
 
-_REGISTRY_OWNER = "OmniNode-ai"
+REGISTRY_OWNER = "OmniNode-ai"
 _ORIGIN_URL_RE = re.compile(r"[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
 
 
@@ -745,7 +745,7 @@ class DodEvidenceLocalSource:
         if not isinstance(repos, dict) or not repos:
             return None
         return sorted(
-            f"{_REGISTRY_OWNER}/{name}"
+            f"{REGISTRY_OWNER}/{name}"
             for name in repos
             if isinstance(name, str) and name and name != _GOVERNANCE_REPO_NAME
         )

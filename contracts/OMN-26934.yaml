@@ -6,6 +6,7 @@ summary: "The omnimarket slice of OMN-26934: the criteria-drift pins, the dod_ve
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: [AC4]
 requirements:
   - id: req-omn26934-delivered-by
     statement: A change that delivers part of a multi-repository ticket binds the other criteria as delivered by their own changes.
@@ -16,6 +17,8 @@ requirements:
         statement: "AC2: the Done write refuses a ticket while any delivered_by change is not merged -- falsifier: a ticket reads Done with a delivered_by change still open"
       - id: AC3
         statement: "AC3: a criterion with no binding of any kind is still refused -- falsifier: a change that leaves a live criterion unbound passes the check"
+      - id: AC4
+        statement: "AC4: the live Done gate reads whether a delivered_by change is merged: with that change merged the ticket is no longer refused for it, with it open, closed unmerged or unreadable the ticket is refused naming the change -- falsifier: `uv run pytest tests/nodes/node_dod_verify -q -k live_gate_reads_delivered_by_change` fails at the merge base"
 evidence_requirements:
   - kind: tests
     description: "The delivered_by tests fail without the change and pass with it."
@@ -80,4 +83,13 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_repo_evidence_verifier_tag_delivered_by_omn26934.py -k reusable_pin -q -n 0 --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26934-ac4
+    description: "The production gate handler gives the Done gate a merge reader: a merged delivered_by change passes, an open, closed or unreadable one refuses naming the change. Fails at the merge base, where the handler passes no reader."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_dod_verify -q -k live_gate_reads_delivered_by_change
         cwd: .
