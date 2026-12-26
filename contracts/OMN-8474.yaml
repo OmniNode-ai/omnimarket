@@ -12,8 +12,6 @@ requirements:
   - id: "req-omn8474-no-test-is-not-proof"
     statement: "A pytest run that executed no test does not count as proof."
     acceptance:
-      - id: "AC1"
-        statement: "AC1: isolated: a command check whose pytest run executed no test (every test skipped or deselected) is not graded verified -- falsifier: uv run pytest tests/ -q -k dod_verify_no_test_executed_is_not_verified, fails at the merge base"
       - id: "AC2"
         statement: "AC2: isolated: a command check whose pytest run executed no test (every test skipped or deselected) is not graded verified -- falsifier: uv run pytest tests/unit/nodes/node_dod_verify/test_no_test_executed_is_not_verified.py -q, fails at the merge base"
 evidence_requirements:
