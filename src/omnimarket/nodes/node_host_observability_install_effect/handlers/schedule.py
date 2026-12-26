@@ -81,10 +81,16 @@ def render_systemd(
     overlay_env: str,
     path_env: str,
     workspace_root: Path | None = None,
+    settings_env_file: Path | None = None,
 ) -> tuple[str, str]:
     """The systemd user service and timer text."""
     state = _safe(omni_root / schedule.state_directory, "state directory")
     cadence = schedule.cadence
+    # A user unit inherits nothing from the installing shell: what a run reads its settings through is written here.
+    declaration = ""
+    if settings_env_file is not None:
+        # The dash lets a run start without the file, so it can raise the missing setting alarm.
+        declaration += f"EnvironmentFile=-{_safe(settings_env_file, 'settings environment file')}\n"
     service = (
         "# Rendered by the host observability node (schedule install); the node contract owns the\n"
         "# cadence, so change the contract and install again rather than editing this file.\n"
@@ -96,6 +102,7 @@ def render_systemd(
         f"Environment=OMNI_HOME={_safe(omni_root, 'registry root')}\n"
         f"Environment=ONEX_WORKSPACE_CONFIG_ROOT={_safe(workspace_root or omni_root, 'workspace root')}\n"
         f"Environment=PATH={_safe(path_env, 'path')}\n"
+        f"{declaration}"
         f"WorkingDirectory={_safe(omni_root, 'registry root')}\n"
         f"ExecStart={_safe(python, 'interpreter')} -m {NODE_MODULE} readback --publish --host {_safe(observer_host, 'host')}\n"
         f"StandardOutput=append:{state}/readback.out.log\n"
@@ -139,6 +146,7 @@ class ReadbackScheduler:
         overlay_env: str,
         path_env: str,
         workspace_root: Path | None = None,
+        settings_env_file: Path | None = None,
         dry_run: bool = False,
     ) -> ModelScheduleResult:
         try:
@@ -151,11 +159,17 @@ class ReadbackScheduler:
                 overlay_env=overlay_env,
                 path_env=path_env,
                 workspace_root=workspace_root,
+                settings_env_file=settings_env_file,
             )
         except ValueError as exc:
             return ModelScheduleResult(exit_code=1, stderr=f"{exc}\n")
         if dry_run:
             return ModelScheduleResult(exit_code=0, stdout=f"{service}\n{timer}\n")
+        if settings_env_file is not None and not settings_env_file.is_file():
+            return ModelScheduleResult(
+                exit_code=1,
+                stderr=f"no settings environment file at {settings_env_file}\n",
+            )
         if not python.is_file():
             return ModelScheduleResult(
                 exit_code=1, stderr=f"no interpreter at {python}\n"

@@ -75,8 +75,18 @@ jobs:
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
+      # OMN-26620 AC238: the list of the parts goes into the package, so it is written
+      # after the clean-tree check and before the build. A wrong list ends the release.
+      - name: Write the list of the parts
+        run: |
+          uv run --frozen python -m omnimarket.nodes.node_onex_release_parts_effect.runtime_onex_release_parts write --folder "$RUNNER_TEMP/onex-parts"
+
       - name: Build wheel + sdist
         run: uv build --out-dir dist packages/omninode-onex
+
+      - name: Check that the built wheel holds the written list
+        run: |
+          uv run --frozen python -m omnimarket.nodes.node_onex_release_parts_effect.runtime_onex_release_parts check-wheel dist
 
       # The installer is rendered by node_onex_installer_render_compute from the
       # pinned values in installer.json (the repository holds no shell script),
@@ -148,6 +158,12 @@ jobs:
             -v "$EVIDENCE:/evidence" \
             ubuntu:24.04 bash /zero-provider.sh
           uv run --frozen python -m omnimarket.nodes.node_delegation_check_probe_effect.runtime_release_zero_provider --evidence-dir "$EVIDENCE"
+
+      # OMN-26620 AC238: install the new onex and update the release before to it, in
+      # empty homes on this runner. A failure here means nothing is published.
+      - name: Try the release
+        run: |
+          uv run --frozen python -m omnimarket.nodes.node_onex_release_parts_effect.runtime_onex_release_parts try dist --parts-folder "$RUNNER_TEMP/onex-parts"
 
       # The install check runs the workflow's own revision, not the released
       # tag's: it is checked out after the build, into its own directory.

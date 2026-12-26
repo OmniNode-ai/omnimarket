@@ -4,6 +4,8 @@
 
 For the tests that install and update onex with the real uv (OMN-26620 AC228): nothing
 leaves the computer, and a download can be held in the middle for as long as a test needs.
+Since AC229 it counts every request, gives the rest of a file to who asks for it, and can
+spoil a file in the ways that happen on the way.
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import threading
 import time
 import zipfile
@@ -26,7 +29,8 @@ _WHEEL = "application/octet-stream"
 
 
 class PackageIndex:
-    """Serves ``/simple`` and ``/files`` for uv, and ``/pypi/<name>/json`` for onex."""
+    """Serves ``/simple`` and ``/files`` for uv, and ``/pypi/<name>/json`` for onex.
+    It is also a proxy, for requests to itself."""
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
@@ -37,6 +41,23 @@ class PackageIndex:
         self.gone = False
         #: How many bytes of each file have been sent.
         self.sent: Counter[str] = Counter()
+        #: Every request: its path and, for the rest of a file, the first byte of it.
+        self.asked: list[str] = []
+        #: How many answers are on their way at this moment.
+        self.at_work = 0
+        self._count = threading.Lock()
+        #: Set to answer who asks for the rest of a file with the whole file.
+        self.whole = False
+        #: What is wrong with a file: "damaged", "damaged once", "short" (half of it, then
+        #: the end), "always short", "nothing" (the end at once, each time), "a page" (a page
+        #: of a company's network instead, each time), "from the start" (all of it, said to be
+        #: so, for who asks for the rest), "long", "silent" (half of it, then nothing), or a
+        #: number that is answered instead, such as "404".
+        self.wrong: dict[str, str] = {}
+        #: The versions of onex that were withdrawn after their release.
+        self.withdrawn: set[str] = set()
+        #: Set at the end, for a connection that says nothing more.
+        self.over = threading.Event()
         self._requires: dict[tuple[str, str], list[str]] = {}
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         self._server.daemon_threads = True
@@ -55,6 +76,7 @@ class PackageIndex:
         error: BaseException | None,
         trace: TracebackType | None,
     ) -> None:
+        self.over.set()
         self._server.shutdown()
         self._server.server_close()
 
@@ -92,6 +114,10 @@ class PackageIndex:
             rows.append(f"{info}/RECORD,,")
             archive.writestr(f"{info}/RECORD", "\n".join(rows) + "\n")
 
+    def wheel(self, name: str, version: str) -> Path:
+        """The file of a published version."""
+        return self.folder / f"{name.replace('-', '_')}-{version}-py3-none-any.whl"
+
     def _answer(self, path: str) -> tuple[bytes, str]:
         """The body for ``path``, and what kind of document it is."""
         kind, _, rest = path.strip("/").partition("/")
@@ -109,11 +135,25 @@ class PackageIndex:
             name, *version = rest.removesuffix("/json").split("/")
             known = [key[1] for key in self._requires if key[0] == name]
             told = version[0] if version else known[-1]
+            wheel = self.wheel(name, told)
             document = {
                 "info": {
                     "version": told,
                     "requires_dist": self._requires[name, told],
-                }
+                },
+                "urls": [
+                    {
+                        "packagetype": "bdist_wheel",
+                        "filename": wheel.name,
+                        "url": f"{self.url}/files/{wheel.name}",
+                        "size": wheel.stat().st_size,
+                        "digests": {
+                            "sha256": hashlib.sha256(wheel.read_bytes()).hexdigest()
+                        },
+                        "yanked": told in self.withdrawn,
+                        "upload_time_iso_8601": "2026-12-25T08:00:00.000000Z",
+                    }
+                ],
             }
             return json.dumps(document).encode(), "application/json"
         if rest.endswith(".metadata"):
@@ -136,34 +176,72 @@ class PackageIndex:
                 self._reply(body=False)
 
             def do_GET(self) -> None:
-                self._reply(body=True)
+                with index._count:
+                    index.at_work += 1
+                try:
+                    self._reply(body=True)
+                finally:
+                    with index._count:
+                        index.at_work -= 1
 
             def _reply(self, *, body: bool) -> None:
                 self.close_connection = index.gone
                 if index.gone:
+                    return
+                self.path = self.path.removeprefix(index.url)
+                name = self.path.rsplit("/", 1)[-1]
+                wanted = self.headers.get("Range", "")
+                index.asked.append(f"{self.path} {wanted}".strip())
+                wrong = index.wrong.get(name, "")
+                if wrong.isdigit():
+                    self.send_error(int(wrong))
                     return
                 try:
                     data, kind = index._answer(self.path)
                 except (OSError, KeyError, IndexError, ValueError):
                     self.send_error(404)
                     return
-                self.send_response(200)
+                if wrong.startswith("damaged"):
+                    data = data[:-1] + bytes([data[-1] ^ 1])
+                    if wrong == "damaged once":
+                        del index.wrong[name]
+                elif wrong == "long":
+                    data += data
+                elif wrong == "a page":
+                    data, kind, wanted = b"<p>Blocked</p>", "text/html", ""
+                all_of_it = len(data)
+                rest = re.fullmatch(r"bytes=(\d+)-", wanted)
+                if rest and not index.whole:
+                    first = 0 if wrong == "from the start" else int(rest[1])
+                    data = data[first:]
+                    self.send_response(206)
+                    self.send_header(
+                        "Content-Range", f"bytes {first}-{all_of_it - 1}/{all_of_it}"
+                    )
+                else:
+                    self.send_response(200)
                 self.send_header("Content-Type", kind)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 if not body:
                     return
-                name = self.path.rsplit("/", 1)[-1]
+                if wrong in ("short", "silent"):
+                    del index.wrong[name]
+                if wrong in ("short", "silent", "always short", "nothing"):
+                    self.close_connection = True
+                    data = b"" if wrong == "nothing" else data[: len(data) // 2]
                 try:
                     for start in range(0, len(data), _PIECE):
                         if index.gone:
                             self.close_connection = True
                             return
                         piece = data[start : start + _PIECE]
-                        self.wfile.write(piece)
                         index.sent[name] += len(piece)
+                        self.wfile.write(piece)
                         if kind == _WHEEL and index.rate:
                             time.sleep(len(piece) / index.rate)
+                    if wrong == "silent":
+                        index.over.wait(60)
                 except OSError:  # the other side has gone: a stopped download
                     return
 

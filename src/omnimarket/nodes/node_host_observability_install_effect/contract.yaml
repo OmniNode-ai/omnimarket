@@ -16,7 +16,7 @@ description: >-
   Prometheus for each lab_hosts row and says READ (up, reading no older than the declared bound), STALE, DOWN or NO TARGET.
   A publishing readback (the scheduled one) also judges each host's disk full IO stall against the settings store's
   host_io_stall_alarm limit and hold time and hands the lab alarm delivery one episode per host, with one recovery message;
-  a setting that cannot be read raises its own alarm.
+  a setting that cannot be read raises its own alarm, and so does a target with no stall sample for the hold time.
 input_model:
   name: ModelObservabilityInstallRequest
   module: omnimarket.nodes.node_host_observability_install_effect.models.model_observability
@@ -65,7 +65,9 @@ readback_publish:
 
 # The node's own every-minute readback, installed by `schedule install --host <observer>`, removed by `schedule uninstall`.
 # A readback asks Prometheus and publishes one event naming each lab_hosts row's state and reading age; the publishing one
-# also raises the disk full stall alarm through the lab alarm delivery (OMN-28174).
+# also raises the disk full stall alarm through the lab alarm delivery (OMN-28174). `schedule install`
+# needs `--settings-env-file`: a host file the unit loads, declaring the settings store inputs or the overlay roots a run reads
+# its settings and the alarm delivery through.
 schedule:
   unit_name: onex-host-observability-readback
   state_directory: .onex_state/host-observability

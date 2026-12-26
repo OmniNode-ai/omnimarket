@@ -12,6 +12,8 @@ description: >
   each to the ledger once: a key its store holds, or one the ledger already
   carries, is recorded as written and not appended again. The first failed
   append stops the tick so the rows behind it stay in order in the backlog.
+  Whether the ledger carries a row is read from the work-ledger reader, never
+  from the ledger file (OMN-28261).
   Every row written becomes a recorded event carrying its ledger line, and the
   tick beats the dead-man's heartbeat with its consumed offset, its backlog,
   its last ledger write and a self-test that plants a stale and a fresh
@@ -55,6 +57,10 @@ event_bus:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.automation-liveness-deadman-record-requested.v1
+  # OMN-28118: nothing in this repository publishes the command topic. A person or a lane starts the node with this command.
+  on_demand:
+    command: uv run onex node node_automation_liveness_deadman_effect --input <request.json> --output receipt
+    owner: OmniNode Platform Team
 
 externally_consumed_topics:
   - onex.evt.omnimarket.automation-liveness-alarm-recorded.v1
@@ -74,3 +80,5 @@ metadata:
 timeouts:
   ledger_command_timeout_seconds: 60  # Bounds the ledger append subprocess.
   sqlite_lock_timeout_seconds: 30  # Bounds SQLite lock acquisition for recorded episodes.
+  ledger_readback_window_seconds: 30  # How long an accepted append may take to reach the reader.
+  ledger_readback_wait_seconds: 5  # Pause between two read-backs.

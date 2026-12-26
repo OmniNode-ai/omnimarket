@@ -26,6 +26,7 @@ from omnimarket.nodes.node_triage_fences_effect.models import (
     ModelTriageFencesOverlay,
     ModelTriageFencesRequest,
 )
+from tests.helpers.file_rows_reader import FileRowsReader
 
 from .triage_fences_world import NOW, OMN_15954_LEDGER_LINE
 
@@ -48,7 +49,10 @@ def _handler(
         watcher_state=None,
     )
     return HandlerTriageFences(
-        ModelTriageFencesOptions(ledger=ledger), overlay, pull_reader=reader
+        ModelTriageFencesOptions(ledger=ledger),
+        overlay,
+        pull_reader=reader,
+        rows_reader=FileRowsReader(ledger),
     )
 
 

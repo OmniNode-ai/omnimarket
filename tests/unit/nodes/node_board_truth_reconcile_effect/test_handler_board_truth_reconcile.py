@@ -33,6 +33,7 @@ from omnimarket.nodes.node_board_truth_reconcile_effect.handlers.handler_board_t
 from omnimarket.nodes.node_board_truth_reconcile_effect.models.model_board_reconcile_input import (
     ModelBoardReconcileInput,
 )
+from tests.helpers.file_rows_reader import FileRowsReader
 
 _NOW = datetime(2026, 8, 27, 12, 0, 0, tzinfo=UTC)
 _CORRELATION = UUID("00000000-0000-4000-8000-000000000002")
@@ -72,14 +73,20 @@ def _bundle(
     )
 
 
-def _run(tmp_path: Path | None = None, *bundles: ModelBoardFactBundle):
+def _handler_over(ledger: Path | None) -> HandlerBoardTruthReconcile:
     handler = HandlerBoardTruthReconcile()
+    handler.rows_reader = FileRowsReader(ledger)
+    return handler
+
+
+def _run(tmp_path: Path | None = None, *bundles: ModelBoardFactBundle):
+    handler = _handler_over(tmp_path)
     return handler.handle(
         ModelBoardReconcileInput(
             correlation_id=_CORRELATION,
             evaluated_at=_NOW,
             staleness_days=3,
-            ledger_path=tmp_path,
+            ledger_window_hours=None if tmp_path is None else 720,
             tickets=bundles,
         )
     )
@@ -211,7 +218,7 @@ def test_input_model_rejects_an_arm_flag() -> None:
             correlation_id=_CORRELATION,
             evaluated_at=_NOW,
             staleness_days=3,
-            ledger_path=None,
+            ledger_window_hours=None,
             tickets=(),
             dry_run=False,
         )

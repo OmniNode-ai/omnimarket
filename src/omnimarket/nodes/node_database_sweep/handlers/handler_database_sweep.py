@@ -14,9 +14,14 @@ import os
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.handlers.declared_row_count import (
+    DeclaredRowCountError,
+    count_sweep_claim_rows,
+)
 from omnimarket.handlers.lab_database_psql import (
     lab_database_psql_argv,
     lab_database_psql_env,
@@ -109,6 +114,8 @@ class DatabaseSweepRequest(BaseModel):
         None  # table_name → hours; overrides global
     )
     dry_run: bool = False
+    # Set means the run answers only the claim row count for that delivery id.
+    claim_delivery_id: UUID | None = None
 
 
 class DatabaseSweepResult(BaseModel):
@@ -133,6 +140,8 @@ class DatabaseSweepResult(BaseModel):
     # scan must never be reported as ``tables_empty=0`` — that is indistinguishable
     # from a clean scan and is how five empty ledger tables stayed invisible.
     table_scan_error: str = ""
+    claim_row_count: int | None = None
+    claim_read_error: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -630,7 +639,11 @@ def _classify_migration_buckets(
 class NodeDatabaseSweep:
     """Scan projection tables and migration state across all ONEX databases."""
 
-    def __init__(self, psql_runner: PsqlRunner | None = None) -> None:
+    def __init__(
+        self,
+        psql_runner: PsqlRunner | None = None,
+        claim_counter: Callable[[str], int] | None = None,
+    ) -> None:
         """Wire the psql probe collaborator.
 
         Production leaves ``psql_runner`` None → the helpers resolve the live
@@ -641,8 +654,28 @@ class NodeDatabaseSweep:
         module global is still honored.
         """
         self._psql_runner: PsqlRunner | None = psql_runner
+        self._claim_counter: Callable[[str], int] | None = claim_counter
+
+    def _read_claim_row_count(
+        self, delivery_id: UUID, dry_run: bool
+    ) -> DatabaseSweepResult:
+        """Answer only the claim row count; a failed read is an error, not zero."""
+        counter = self._claim_counter or count_sweep_claim_rows
+        try:
+            count = counter(str(delivery_id))
+        except DeclaredRowCountError as exc:
+            return DatabaseSweepResult(
+                status="error", dry_run=dry_run, claim_read_error=str(exc)
+            )
+        return DatabaseSweepResult(
+            status="healthy", dry_run=dry_run, claim_row_count=count
+        )
 
     def handle(self, request: DatabaseSweepRequest) -> DatabaseSweepResult:
+        if request.claim_delivery_id is not None:
+            return self._read_claim_row_count(
+                request.claim_delivery_id, request.dry_run
+            )
         omni_home = request.omni_home or os.environ.get("OMNI_HOME", "")
         analytics_db = "omnidash_analytics"
 

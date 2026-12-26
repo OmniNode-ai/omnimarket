@@ -12,7 +12,8 @@ Idempotency, by construction:
 
 * an event row is keyed on (event id, body digest). A redelivery inserts nothing;
   the same id with another digest inserts a second row and the fold reports the
-  conflict;
+  conflict. A redelivery that writes nothing else is reported as one refused
+  row, so the runtime does not count it as a lost write (OMN-18992);
 * every derived column (goal, position, assignment, conflict flag) is recomputed
   from the stored events of the scope and written only where it differs, so the
   result is the fold of the SET stored and not of the order the messages came;
@@ -72,6 +73,9 @@ from omnimarket.projection.runner import BaseProjectionRunner, MessageMeta
 TABLE_EVENTS = "omninode_internal.goal_trace_events"
 TABLE_TRACES = "omninode_internal.goal_traces"
 TABLE_SPANS = "omninode_internal.claude_agent_spans"
+
+#: The result key the runtime reads for a designed zero-row return (OMN-18992).
+ROWS_REFUSED_KEY = "rows_refused_by_ordering_guard"
 
 # The most rounds the scope read can take. Each round adds at least one goal or
 # stops, and a session reaches a handful of goals; the bound is a guard against
@@ -248,6 +252,13 @@ def _trace_params(trace: ModelGoalTrace) -> tuple[Any, ...]:
     )
 
 
+def _refusal(inserted: list[Any], rows_upserted: int) -> dict[str, int]:
+    """One refused row when the insert declined a stored event and nothing wrote."""
+    if inserted or rows_upserted:
+        return {}
+    return {ROWS_REFUSED_KEY: 1}
+
+
 def _moved(row: ModelGoalTraceEventRow, record: dict[str, Any]) -> bool:
     """True when the fold attached the stored row differently than it stands."""
     return (
@@ -412,8 +423,10 @@ class GoalTraceProjectionWriter(BaseProjectionRunner):
             rewritten = len(
                 await db.execute(_MARK_UNASSIGNED, event.event_id, event.body_digest)
             )
+            rows_upserted = int(event_inserted) + rewritten
             return {
-                "rows_upserted": int(event_inserted) + rewritten,
+                "rows_upserted": rows_upserted,
+                **_refusal(inserted, rows_upserted),
                 "event_inserted": event_inserted,
                 "event_id": event.event_id,
                 "kind": event.kind.value,
@@ -452,6 +465,7 @@ class GoalTraceProjectionWriter(BaseProjectionRunner):
         rows_upserted = int(event_inserted) + rewritten + traces_written
         return {
             "rows_upserted": rows_upserted,
+            **_refusal(inserted, rows_upserted),
             "event_inserted": event_inserted,
             "event_id": event.event_id,
             "kind": event.kind.value,

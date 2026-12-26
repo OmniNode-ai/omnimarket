@@ -16,12 +16,52 @@ class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
+class ModelReaderCommand(_Frozen):
+    """One reader command the reader run starts with no ledger file (OMN-27896)."""
+
+    name: str = Field(min_length=1)
+    argv: tuple[str, ...] = Field(
+        min_length=1,
+        description="Program and arguments, started without a shell in the repository's directory.",
+    )
+    covers: tuple[str, ...] = Field(
+        default=(),
+        description="Repository-relative paths of the counted openers this command starts.",
+    )
+    placement: bool = Field(
+        default=False,
+        description="This command is a lane placement up to its brief check; a run lists at least one.",
+    )
+    ok_exit_codes: tuple[int, ...] = Field(default=(0,), min_length=1)
+    timeout_seconds: float = Field(gt=0)
+
+
+class ModelReaderRunSettings(_Frozen):
+    """How the reader run judges an answer. No key has a default."""
+
+    row_stamp_pattern: str = Field(
+        min_length=1,
+        description="Regex that finds one answered row; its first group is the row's UTC stamp.",
+    )
+    max_row_age_hours: float = Field(
+        gt=0,
+        description="An answer whose newest row is older than this is red (a reader of an old copy).",
+    )
+    file_error_patterns: tuple[str, ...] = Field(
+        min_length=1, description="Regexes that name a file error in a reader's output."
+    )
+    attribute_error_patterns: tuple[str, ...] = Field(min_length=1)
+
+
 class ModelCensusRepository(_Frozen):
     """A registered repository, a directory directly under the registry root."""
 
     name: str = Field(min_length=1)
     own_line: bool = Field(
         description="Reported on its own line, not in the total (decision 3: an owner outside this plan)."
+    )
+    reader_commands: tuple[ModelReaderCommand, ...] = Field(
+        default=(), description="The readers of this repository the reader run starts."
     )
 
 
@@ -87,6 +127,11 @@ class ModelCensusOverlay(_Frozen):
         description="Hold the per-file rows (the ``files`` table of the ratchet file) as well as the count. "
         "A file with no row that holds an executable reader or writer, or a file that holds more of "
         "them than its row, fails the run (new code opening the ledger file).",
+    )
+
+    reader_run: ModelReaderRunSettings | None = Field(
+        default=None,
+        description="Settings of the reader run; an overlay without them cannot run it.",
     )
 
     @field_validator("names", "path_variables")

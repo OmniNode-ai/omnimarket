@@ -5,7 +5,8 @@
 Each answer holds the definitions one part wrote for its module. A definition is a top-level function, class or
 assignment, or a member of a class (``Class.member``). A declared name matches a definition by its last part. A join is
 refused when a declared name is missing, when a part writes a name another part owns, when two parts write one name
-differently, or when an answer does not parse.
+differently, when an answer does not parse, or when the joined module uses a name nothing in it defines or imports
+that the base module did not already use unbound.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import re
 import textwrap
 from typing import Literal
 
+from omnimarket.handlers.python_names import unbound_names
 from omnimarket.models.model_code_job import ModelCodeSource
 from omnimarket.models.model_delegation_split_recombine import (
     ModelCodeJoinRefusal,
@@ -25,6 +27,14 @@ from omnimarket.models.model_delegation_split_recombine import (
 
 _FENCE = re.compile(r"^```(?:python|py)?[ \t]*\n(.*?)^```[ \t]*$", re.M | re.S)
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+def _references(node: ast.stmt, name: str) -> bool:
+    return any(
+        (isinstance(child, ast.Name) and child.id == name)
+        or (isinstance(child, ast.Global) and name in child.names)
+        for child in ast.walk(node)
+    )
 
 
 def _short(name: str) -> str:
@@ -163,12 +173,17 @@ def join_code(
     imports: dict[str, list[ast.stmt]] = {}
     defined: set[tuple[str, str]] = set()
     unparsed: set[str] = set()
+    contributions: dict[str, list[tuple[str, ast.stmt]]] = {}
 
     def refuse(
         unit_id: str,
         name: str,
         reason: Literal[
-            "missing_name", "foreign_name", "conflicting_name", "unparsable_answer"
+            "missing_name",
+            "foreign_name",
+            "conflicting_name",
+            "unparsable_answer",
+            "undefined_name",
         ],
         owner: str = "",
     ) -> None:
@@ -194,6 +209,7 @@ def join_code(
                 refuse(answer.unit_id, name, "foreign_name", owner)
                 continue
             defined.add((answer.unit_id, name))
+            contributions.setdefault(answer.path, []).append((answer.unit_id, node))
             if key not in module:
                 module[key] = (node, text)
             elif ast.dump(module[key][0]) != ast.dump(node):
@@ -208,16 +224,32 @@ def join_code(
         if _short(declared) not in owners:
             refuse(answers[0].unit_id, _short(declared), "missing_name")
 
+    candidates: dict[str, str] = {}
+    for path, source in base.items():
+        if path not in changes:
+            continue
+        for key, (_, text) in changes[path].items():
+            source = _put(source, key, text)
+        for node in imports[path]:
+            source = _add_import(source, node)
+        ast.parse(source)
+        candidates[path] = source
+    for path, source in candidates.items():
+        for name in sorted(unbound_names(source) - unbound_names(base[path])):
+            owner = owners.get(name, "")
+            if owner and (owner, name) not in defined:
+                continue  # already refused as a missing name
+            users = [
+                unit_id
+                for unit_id, node in contributions.get(path, [])
+                if _references(node, name)
+            ] or [next(a.unit_id for a in answers if a.path == path)]
+            for unit_id in dict.fromkeys(users):
+                refuse(unit_id, name, "undefined_name")
+
     modules: list[ModelCodeSource] = []
     if not refusals:
-        for path, source in base.items():
-            if path not in changes:
-                continue
-            for key, (_, text) in changes[path].items():
-                source = _put(source, key, text)
-            for node in imports[path]:
-                source = _add_import(source, node)
-            ast.parse(source)
+        for path, source in candidates.items():
             modules.append(ModelCodeSource(path=path, source=source))
     return ModelDelegationRecombineResult(
         task_id=request.task_id,

@@ -224,7 +224,9 @@ def test_probe_prefers_the_configured_runtime_tenant(
     assert request.model_dump(mode="json").get("tenant_id") == configured
 
 
-@pytest.mark.parametrize("declared", ["", f"{_LANE_TENANT},{uuid4()}"])
+@pytest.mark.parametrize(
+    "declared", ["", pytest.param(f"{_LANE_TENANT},{uuid4()}", id="two-tenants")]
+)
 def test_probe_refuses_to_publish_without_one_declared_tenant(
     monkeypatch: pytest.MonkeyPatch, declared: str
 ) -> None:

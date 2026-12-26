@@ -27,6 +27,7 @@ from omnimarket.nodes.node_triage_fences_effect.models import (
 from omnimarket.nodes.node_triage_fences_effect.overlay import (
     load_triage_fences_overlay,
 )
+from tests.helpers.file_rows_reader import FileRowsReader
 
 NOW = datetime(2026, 11, 13, 15, 0, 0, tzinfo=UTC)
 MAX_AGE_MINUTES = 240.0
@@ -175,7 +176,9 @@ def test_golden_chain_ledger_and_receipts_to_report(tmp_path: Path) -> None:
     receipts = tmp_path / "receipts"
     _receipt(receipts, "by-receipt", "aaa111", started_at="2026-11-13T13:00:00Z")
     handler = HandlerTriageFences(
-        ModelTriageFencesOptions(ledger=ledger), _overlay(receipts)
+        ModelTriageFencesOptions(ledger=ledger),
+        _overlay(receipts),
+        rows_reader=FileRowsReader(ledger),
     )
     result = handler.handle(ModelTriageFencesRequest(now=NOW))
     assert result.exit_code == 0
@@ -194,7 +197,9 @@ def test_golden_chain_ledger_and_receipts_to_report(tmp_path: Path) -> None:
 def test_error_chain_unreadable_ledger_is_refused(tmp_path: Path) -> None:
     missing = tmp_path / "nope.md"
     handler = HandlerTriageFences(
-        ModelTriageFencesOptions(ledger=missing), _overlay(tmp_path)
+        ModelTriageFencesOptions(ledger=missing),
+        _overlay(tmp_path),
+        rows_reader=FileRowsReader(missing),
     )
     result = handler.handle(ModelTriageFencesRequest(now=NOW))
     assert result.exit_code == 2
@@ -211,7 +216,9 @@ def test_error_chain_unreadable_receipt_is_reported_and_the_ledger_fences_stay(
     (receipts / "x").mkdir(parents=True)
     (receipts / "x" / "rlane-x-111111.json").write_text("[1, 2", encoding="utf-8")
     handler = HandlerTriageFences(
-        ModelTriageFencesOptions(ledger=ledger), _overlay(receipts)
+        ModelTriageFencesOptions(ledger=ledger),
+        _overlay(receipts),
+        rows_reader=FileRowsReader(ledger),
     )
     result = handler.handle(ModelTriageFencesRequest(now=NOW))
     assert result.report is not None

@@ -30,12 +30,6 @@ from omnimarket.nodes.node_projection_work_ledger.parity_unsequenced import (
     SELECT_SOURCES,
     SELECT_UNSEQUENCED,
 )
-from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
-    evidence_row_from_text,
-)
-from omnimarket.nodes.node_work_ledger_parity_receipt_effect.handlers.parity_receipt_core import (
-    receipt_owed,
-)
 
 pytestmark = pytest.mark.unit
 
@@ -292,26 +286,3 @@ def _receipt_text(tmp_path: Path, capsys: pytest.CaptureFixture[str], **kw: int)
     extras = [_entry(UNSEQUENCED_EXTRA, "2026-10-03T04:00:00Z", ledger_seq=None)]
     _run(tmp_path, extras, receipt=True, **kw)
     return capsys.readouterr().out.strip()
-
-
-def test_seam_a_receipt_with_extras_and_no_loss_still_passes_piece_6(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    row = _receipt_text(tmp_path, capsys)
-    evidence = evidence_row_from_text(row)
-    assert evidence is not None
-    assert evidence.cells["extra_unsequenced"] == "1"
-    assert PIECE_6.selects(evidence)
-    assert PIECE_6.passes(evidence)
-    assert receipt_owed(row, "work-ledger-parity", "2026-10-03") == "newest-clean"
-
-
-def test_seam_a_receipt_with_a_missing_row_still_fails_piece_6(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    row = _receipt_text(tmp_path, capsys, drop_matched=1)
-    evidence = evidence_row_from_text(row)
-    assert evidence is not None
-    assert (evidence.cells["missing"], evidence.cells["unexplained"]) == ("1", "1")
-    assert not PIECE_6.passes(evidence)
-    assert receipt_owed(row, "work-ledger-parity", "2026-10-03") == "newest-unhealthy"

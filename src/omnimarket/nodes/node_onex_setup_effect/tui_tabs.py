@@ -10,7 +10,6 @@ import functools
 import re
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from itertools import chain
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, cast
 
 from pydantic import SecretStr
@@ -44,6 +43,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_shell import (
     HintLine,
     PageHead,
     TabBar,
+    set_button_words,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import style as _style
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
@@ -762,7 +762,7 @@ _GATE_LOOKS = (
     _GateLook(logo=False, about=False),
     _GateLook(logo=False, about=False, keys=False),
 )
-_GATE_PARTS = "#gate-mark, #gate-about, #gate-title, #gate-choices, #gate-typed, #gate-said, #gate-keys"
+_GATE_PARTS = "#gate-mark, #gate-about, #gate-title, #gate-choices, #gate-typed, #gate-said, #gate-update, #gate-keys"
 
 
 class SignInScreen(Screen[None]):
@@ -774,8 +774,9 @@ class SignInScreen(Screen[None]):
 
     CSS = """
     SignInScreen { background: $background; align: center middle; }
-    #gate-mark, #gate-about, #gate-title, #gate-said, #gate-keys { width: 100%; height: auto; padding: 0 2; text-align: center; }
-    #gate-row, #gate-keys { margin-top: 1; }
+    #gate-mark, #gate-about, #gate-title, #gate-said, #gate-update, #gate-keys { width: 100%; height: auto; padding: 0 2; text-align: center; }
+    #gate-row, #gate-update, #gate-keys { margin-top: 1; }
+    #gate-update { display: none; }
     #gate-about, #gate-said.-quiet, #gate-keys { color: $text-muted; }
     #gate-title { text-style: bold; }
     #gate-row { width: 100%; height: auto; align-horizontal: center; }
@@ -809,8 +810,6 @@ class SignInScreen(Screen[None]):
         self._heard: list[str] = []
         self._raw: deque[str] = deque(maxlen=_LOGGED_LINES)
         self._signing = False
-        #: How the last sign-in here ended, when it did not work.
-        self._ended = ""
 
     def compose(self) -> ComposeResult:
         yield Static(id="gate-mark")
@@ -820,6 +819,7 @@ class SignInScreen(Screen[None]):
             yield SelectList(self._ways(), id="gate-choices")
             yield Static(id="gate-typed")
         yield Static(id="gate-said")
+        yield Static(id="gate-update")
         yield Static(_say("gate_keys"), id="gate-keys")
 
     def _ways(self) -> dict[str, str | Text]:
@@ -869,7 +869,11 @@ class SignInScreen(Screen[None]):
                 continue
             self._show(look)
             if self._rows() <= height:
+                # No scroll bar, whose columns would break a line and so keep the bar.
+                self.styles.overflow_y = "hidden"
                 break
+        else:
+            self.styles.overflow_y = "auto"
 
     def _show(self, look: _GateLook) -> None:
         free = 2 if look.roomy else 1
@@ -901,12 +905,23 @@ class SignInScreen(Screen[None]):
                 rows += part.get_content_height(size, size, inside)
         return rows
 
-    def update_says(self, said: str | Text, *below: str | Text) -> None:
-        """/update runs behind this screen. A sign-in that waits keeps its link, and why
-        one failed stays."""
-        if not self._signing:
-            rest = [("\n", part) for part in (self._ended, *below) if part]
-            self.say(Text.assemble(said, *chain.from_iterable(rest)))
+    def update_says(self, said: Text | None) -> None:
+        """The line of an update whose window is closed (AC232). What a sign-in says, its
+        link among it, keeps its own place."""
+        parts = f"{_GATE_PARTS}, #gate-row"
+        if len(self.query(parts)) <= parts.count(","):
+            return  # it opens or closes
+        line = self.query_one("#gate-update", Static)
+        before = line.content if line.display else None
+        if said != before:
+            line.display = said is not None
+            line.update(said or "")
+            self._fit()
+
+    @property
+    def waits(self) -> bool:
+        """Whether a sign-in is on its way here."""
+        return self._signing
 
     def say(self, text: str | Text, *, quiet: bool = False) -> None:
         self.query_one("#gate-said", Static).set_class(quiet, "-quiet")
@@ -977,7 +992,7 @@ class SignInScreen(Screen[None]):
             self._show_typed()
         elif self.again and not self._signing:
             self.dismiss()
-        elif self._signing or not app.stop_update():
+        else:
             app.cancel_task()
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
@@ -1006,8 +1021,7 @@ class SignInScreen(Screen[None]):
 
     def _stopped(self, words: str) -> None:
         way = _say("gate_sign_in_again" if self.again else "gate_sign_in")
-        self._ended = _say(words, choice=way)
-        self.say(self._ended)
+        self.say(_say(words, choice=way))
         self._choices(True)
 
     def _failed(self) -> None:
@@ -1019,7 +1033,6 @@ class SignInScreen(Screen[None]):
     async def sign_in(self, runner: ProtocolTuiRunner, argv: tuple[str, ...]) -> None:
         self._heard = []
         self._raw.clear()
-        self._ended = ""
         self._choices(False)
         self.say("\n".join(_sign_in_wait_hints()))
         self._signing = True
@@ -1428,8 +1441,9 @@ class KeyScreen(ModalScreen[str | None]):
                 colour = "success" if word in ("key_valid", "url_valid") else "warning"
                 mark.update(Text(_say(word), style=_style(colour)))
             if not self._change:
-                self.query_one("#ks-save", Button).label = _say(
-                    "add_choose_models" if self._passed else "add_test_button"
+                set_button_words(
+                    self.query_one("#ks-save", Button),
+                    _say("add_choose_models" if self._passed else "add_test_button"),
                 )
             problem = word in ("add_refused", "add_not_tested")
             for examples in self.query("#ks-examples"):

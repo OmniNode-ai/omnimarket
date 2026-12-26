@@ -1,0 +1,81 @@
+---
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Landing ready limit effect (OMN-27100)
+name: node_landing_ready_limit_effect
+# A timer runs this node on one host and it has no bus topics; the node drift gate accepts that of an experimental node.
+lifecycle: experimental
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: EFFECT_GENERIC
+node_version: {major: 1, minor: 0, patch: 0}
+
+dependency_ownership:
+  container: "Owned by the timer entry point, which builds the container with the live ports of its host."
+
+description: >
+  Keeps a declared number of our pull requests ready for review in each landing
+  repository, in a declared order. The order is a list of classes, each named by
+  the root tickets its changes sit under, then the oldest change first. Over the
+  limit the lowest ready changes become drafts and carry the declared label; with
+  room the highest labelled drafts get their base brought in and come back, a few
+  a pass; a waiting draft takes the place of a ready change of a lower class.
+  Never moved: a change of an author the record does not list, one a ledger HOLD
+  names, one in a merge queue, one whose ticket was not read, a ready one whose
+  run is near its end, and a draft without the label, which a person or a lane
+  made. The limit, the order and every bound live in the settings record
+  landing_priority only. With no record, act false, or one read that fails, the
+  pass writes nothing and says so. A draft made by hand has no label: an
+  install step names each one once (--label-draft repository#number), and a draft
+  of ours with no hold gets the label.
+
+input_model:
+  name: ModelReadyLimitRequest
+  module: omnimarket.nodes.node_landing_ready_limit_effect.models.model_ready_limit
+
+output_model:
+  name: ModelReadyLimitResult
+  module: omnimarket.nodes.node_landing_ready_limit_effect.models.model_ready_limit
+
+handler:
+  module: omnimarket.nodes.node_landing_ready_limit_effect.handlers.handler_landing_ready_limit
+  class: HandlerLandingReadyLimit
+  input_model: omnimarket.nodes.node_landing_ready_limit_effect.models.model_ready_limit.ModelReadyLimitRequest
+  output_model: omnimarket.nodes.node_landing_ready_limit_effect.models.model_ready_limit.ModelReadyLimitResult
+
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_landing_ready_limit_effect.handlers.handler_landing_ready_limit:HandlerLandingReadyLimit
+  handlers:
+    - operation: apply_ready_limit
+      handler:
+        name: HandlerLandingReadyLimit
+        module: omnimarket.nodes.node_landing_ready_limit_effect.handlers.handler_landing_ready_limit
+
+settings:
+  overlay_id: landing_priority
+
+runtime_dispatch:
+  external_trigger: The host installer's landing-ready-limit-systemd timer, on the host that writes the PR state.
+  callers:
+    - path: src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml
+    - path: src/omnimarket/nodes/node_host_installer_registry_units/contract.yaml
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_landing_ready_limit_effect.runtime_ready_limit_tick --shadow
+    owner: the landing controller
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 900000
+  runtime_profiles: []
+
+runtime_profiles: []
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+metadata:
+  transport_type: local
+  related_tickets: [OMN-27100, OMN-19998]
