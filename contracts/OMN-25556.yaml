@@ -9,6 +9,14 @@ delivers: [AC1]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [public_api]
+context:
+  ac_binding_provenance:
+    dod-omn25556-rung-binding:
+      - label: AC1
+        criterion_hash: "2befe6bd095bc711919b8a08ad5c1d9329a657a0584922530578489a720c5600"
+        proposed_by: "lane=q-fw5325556-1620"
+        accepted_by: "lane=q-fwread9302-2250"
+        accepted_at: "2026-12-26T23:04:23Z"
 requirements:
   - id: req-no-claude-judgement-tier
     statement: A judgement tier of the lane-brief pack names its rung and is never assembled by a Claude rung.
