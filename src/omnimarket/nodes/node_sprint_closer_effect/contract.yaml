@@ -92,7 +92,7 @@ descriptor:
   idempotent: true
   timeout_ms: 1200000
 metadata:
-  transport_type: local
+  transport_type: kafka
   description: Close finished sprint tickets on passing checks only, one durable activity per ticket.
   author: OmniNode Team
   created: '2026-11-17'
