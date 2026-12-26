@@ -19,6 +19,10 @@ description: >-
   The landing shadow is a second workflow of this node: at least six ticks over one recorded snapshot, each tick the
   shadow decision (the bus tick node's decider) compared with the live decide function, and a report of how many
   decisions match and each one that differs. It has no act step and acts on nothing.
+
+  A controller-tick pass then runs the superseded-run sweep node in shadow as one more activity: a dry run over the
+  request the controller wrote for that tick, recorded with each row's kind and outcome. The controller step stays the
+  one that cancels.
 input_model:
   name: ModelLandingPassActGuardRequest
   module: omnimarket.nodes.node_landing_temporal_workflow.models.model_landing_temporal
@@ -36,6 +40,10 @@ dependencies:
   - name: omnimarket.nodes.node_pr_landing_bus_tick_effect
     dependency_type: internal
     description: "the decide step serves one tick through its entry class and its declared overlay and log readers; no landing logic lives here."
+    required: true
+  - name: omnimarket.nodes.node_superseded_run_sweep_effect
+    dependency_type: internal
+    description: "the sweep shadow step is its shadow-step command, run in dry run."
     required: true
   - name: temporalio
     dependency_type: library
@@ -114,7 +122,12 @@ landing_temporal:
     tick_timeout_seconds: 1620
     before_timeout_seconds: 120
     step_timeout_seconds: 1800
-    execution_timeout_seconds: 1900
+    # Outlives the tick step and the sweep shadow step after it.
+    execution_timeout_seconds: 2100
+    # OMN-27690: the superseded-run sweep node's shadow step after the tick. Its sweep bounds are that node's own.
+    sweep_shadow:
+      step_timeout_seconds: 150
+      step_max_attempts: 1
     # OMN-28211: route the tick's GitHub REST reads to the reader App through the gh read-routing shim. When enabled,
     # the directory of the shim file (relative to the tick's home) goes first on the tick's PATH and the two routing variables are
     # set; the shim keeps writes and admin-only reads on the login, and a read with no reader token runs on the login and is
@@ -129,3 +142,4 @@ landing_temporal:
       token_command: ""
     steps:
       decide: ["{python}", "-m", "omnimarket.nodes.node_landing_temporal_workflow", "controller-tick"]
+      sweep_shadow: ["{python}", "-m", "omnimarket.nodes.node_superseded_run_sweep_effect.runtime_sweep_shadow", "shadow-step"]

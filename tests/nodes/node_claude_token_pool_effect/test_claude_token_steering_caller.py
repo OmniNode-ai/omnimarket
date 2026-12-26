@@ -26,6 +26,9 @@ from omnibase_spi.contracts.services import (
 )
 from pydantic import SecretStr
 
+from omnimarket.handlers.ledger_rows_unreadable_error import (
+    LedgerRowsUnreadableError,
+)
 from omnimarket.inference.local_byok_credential_adapter import LocalByokCredentialStore
 from omnimarket.models.engine_login import (
     ModelEngineLoginDraw,
@@ -95,9 +98,9 @@ class Ledger:
         self.text = "\n".join(rows) + "\n"
         self.reads = 0
 
-    def read_text(self) -> str:
+    def __call__(self, reader: str, since: datetime, **_: object) -> tuple[str, ...]:
         self.reads += 1
-        return self.text
+        return tuple(self.text.splitlines())
 
 
 class Verdict:
@@ -133,7 +136,7 @@ def test_switched_off_the_caller_answers_nothing_and_asks_nobody(
     steering: ModelRotationSteering | None,
 ) -> None:
     verdict, ledger = Verdict(VERDICT_RESULT), Ledger()
-    caller = HandlerPoolSteering(steering=steering, ledger=ledger, run=verdict)
+    caller = HandlerPoolSteering(steering=steering, rows_reader=ledger, run=verdict)
     assert caller.handle() is None
     assert verdict.calls == []
     assert ledger.reads == 0
@@ -151,14 +154,6 @@ def test_the_runtime_boot_builds_the_caller_with_no_arguments_and_it_answers_not
     assert HandlerPoolSteering().handle() is None
 
 
-def test_a_caller_given_steering_on_but_no_ledger_answers_nothing_and_asks_nobody() -> (
-    None
-):
-    verdict = Verdict(VERDICT_RESULT)
-    assert HandlerPoolSteering(steering=ON, run=verdict).handle() is None
-    assert verdict.calls == []
-
-
 def test_switched_on_the_caller_asks_the_verdict_and_passes_its_drain_labels() -> None:
     verdict = Verdict(VERDICT_RESULT)
     ledger = Ledger(
@@ -167,7 +162,7 @@ def test_switched_on_the_caller_asks_the_verdict_and_passes_its_drain_labels() -
         row("CLAIM", "lane-3", 10, "login=acct-b"),
     )
     steer = HandlerPoolSteering(
-        steering=ON, ledger=ledger, run=verdict, now=lambda: T0
+        steering=ON, rows_reader=ledger, run=verdict, now=lambda: T0
     ).handle()
     assert verdict.calls == [(("verdict-command", "--json"), 7)]
     assert steer == ModelEngineLoginSteer(
@@ -200,7 +195,7 @@ def test_a_verdict_that_cannot_be_had_steers_nothing_and_says_why(
     out: str, code: int, why: str
 ) -> None:
     steer = HandlerPoolSteering(
-        steering=ON, ledger=Ledger(), run=Verdict(out, code), now=lambda: T0
+        steering=ON, rows_reader=Ledger(), run=Verdict(out, code), now=lambda: T0
     ).handle()
     assert steer is not None
     assert steer.drain_labels == ()
@@ -249,7 +244,8 @@ def test_the_lane_start_steer_is_off_without_an_overlay_and_reads_the_switch_fro
     target = root / "node_claude_token_pool_effect" / "overlay.yaml"
     target.parent.mkdir(parents=True)
     ledger = Ledger(row("CLAIM", "lane-1", 5, "login=acct-a"))
-    steer = lane_start_steer(ledger)
+    monkeypatch.setattr(steering_module, "read_ledger_rows_range_via_node", ledger)
+    steer = lane_start_steer()
 
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "empty"))
     assert steer() is None
@@ -415,20 +411,20 @@ def test_the_refused_exit_alone_is_a_refusal_whatever_the_line_says(
     assert (drawn.state, drawn.refusal) == ("refused", "unread")
 
 
-class MissingLedger:
-    def read_text(self) -> str:
-        raise FileNotFoundError("no ledger yet")
+class UnansweredLedger:
+    def __call__(self, reader: str, since: datetime, **_: object) -> tuple[str, ...]:
+        raise LedgerRowsUnreadableError("the rows loader exited 69")
 
 
-def test_a_ledger_nobody_has_written_counts_no_lanes() -> None:
-    steer = HandlerPoolSteering(
+def test_a_ledger_that_does_not_answer_refuses_with_the_typed_error() -> None:
+    caller = HandlerPoolSteering(
         steering=ON,
-        ledger=MissingLedger(),
+        rows_reader=UnansweredLedger(),
         run=Verdict(VERDICT_RESULT),
         now=lambda: T0,
-    ).handle()
-    assert steer is not None
-    assert (steer.drain_labels, steer.lane_counts) == (("acct-a",), ())
+    )
+    with pytest.raises(LedgerRowsUnreadableError):
+        caller.handle()
 
 
 def test_the_engines_own_resolve_carries_the_arguments_of_the_draw(

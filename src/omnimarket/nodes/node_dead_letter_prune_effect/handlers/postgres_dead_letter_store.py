@@ -4,8 +4,9 @@
 
 The day of a row is the UTC date of coalesce(event_timestamp, ledger_written_at),
 the expression idx_event_ledger_topic_timestamp indexes, so day scans use that
-index. Deletes name exact (topic, partition, kafka_offset) keys, the table's
-unique constraint, and each call is its own committed transaction.
+index. Deletes name exact (topic, partition, kafka_offset) keys within that one
+day: a broker that lost its log issues offsets again, so another day can hold a
+newer record at the same position. Each call is its own committed transaction.
 """
 
 from __future__ import annotations
@@ -125,13 +126,16 @@ class PostgresDeadLetterStore:
             )
             return [r[0] for r in cur.fetchall()]
 
-    def delete_offsets(self, *, topic: str, partition: int, offsets: list[int]) -> int:
+    def delete_offsets(
+        self, *, topic: str, partition: int, day: dt.date, offsets: list[int]
+    ) -> int:
+        lo, hi = _bounds(day)
         conn = self._c()
         with conn, conn.cursor() as cur:  # one committed transaction per call
             cur.execute(
                 "delete from event_ledger where topic = %s and partition = %s "
-                "and kafka_offset = any(%s)",
-                (topic, partition, offsets),
+                f"and {_TS} >= %s and {_TS} < %s and kafka_offset = any(%s)",
+                (topic, partition, lo, hi, offsets),
             )
             n: int = cur.rowcount
         return n

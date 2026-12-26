@@ -24,6 +24,9 @@ from pydantic import ValidationError
 from omnimarket.models.model_delegation_completion_rate import (
     ModelDelegationEventFact,
 )
+from omnimarket.nodes.node_delegation_completion_rate_effect.handlers.projection_http_transport import (
+    ProjectionHttpTransport,
+)
 from omnimarket.nodes.node_delegation_completion_rate_effect.overlay import (
     ModelDelegationEventsSource,
 )
@@ -150,10 +153,8 @@ class ProjectionApiEventSource:
             )
         start = now - timedelta(seconds=window_seconds)
         try:
-            with httpx.Client(
-                base_url=url,
-                timeout=self._timeout_seconds,
-                transport=self._transport,
+            with ProjectionHttpTransport(
+                url, self._timeout_seconds, self._transport
             ) as client:
                 rows = self._window(client, start)
             newest = {
@@ -175,7 +176,9 @@ class ProjectionApiEventSource:
             return ModelEventsRead(error="rows-answer-malformed")
         return ModelEventsRead(now=now, events=tuple(events))
 
-    def _page(self, client: httpx.Client, **since: int) -> list[dict[str, Any]]:
+    def _page(
+        self, client: ProjectionHttpTransport, **since: int
+    ) -> list[dict[str, Any]]:
         if self._pages_left < 1:
             raise _RowsUnreadError("projection-window-not-covered")
         self._pages_left -= 1
@@ -185,7 +188,9 @@ class ProjectionApiEventSource:
         rows: list[dict[str, Any]] = answer.json()["rows"]
         return rows
 
-    def _window(self, client: httpx.Client, start: datetime) -> list[dict[str, Any]]:
+    def _window(
+        self, client: ProjectionHttpTransport, start: datetime
+    ) -> list[dict[str, Any]]:
         """Step back until a page begins before ``start``, then walk forward to the newest row.
 
         A page holds the rows next above its cursor, newest first.
