@@ -1579,17 +1579,17 @@ jobs:
       # OMN-19684: the full-suite shards run only the files `merge_test_durations.py
       # plan` assigns them. This job already syncs the tree and finishes in about
       # 100 s, so it also collects the whole tree once (86 s on a hosted runner),
-      # off the shards' critical path, and fails when the 20 plans are not an
+      # off the shards' critical path, and fails when the 12 plans are not an
       # exact partition of the test files pytest collects: a file the planner's
       # discovery missed would otherwise run in no shard and nothing else would
-      # notice. 20 is detect_test_paths._full_suite's split count; the partition
+      # notice. 12 is the policy's full_split_count; the partition
       # property does not depend on it (tests/unit/test_ci_shard_plan_omn19684.py).
       # It is not the integration-guard job: that job already runs 313-509 s and
       # would become the slowest job of the run once the shards drop below it.
       - name: Collect the whole tree once (OMN-19684)
         run: uv run pytest tests/ --collect-only -q -m "not kafka and not release_proof and not tui_pilot" -p no:cacheprovider > collected.txt
       - name: Prove the shard plans partition the collected files (OMN-19684)
-        run: python3 scripts/ci/merge_test_durations.py verify --splits 20 --collected collected.txt
+        run: python3 scripts/ci/merge_test_durations.py verify --splits 12 --collected collected.txt
 
   # ---------------------------------------------------------------------------
   # Detect Changes — emits matrix for test job (OMN-10759)
@@ -1832,6 +1832,45 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # OMN-19684: pytest runs four workers here. Many tests create and drop tables and
+      # roles, and a role belongs to the whole server, so each worker gets a server of its
+      # own (tests/worker_postgres.py picks it).
+      postgres-2:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: omnibase_infra
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      postgres-3:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: omnibase_infra
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      postgres-4:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: omnibase_infra
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Clone omnibase_core
@@ -1888,6 +1927,11 @@ jobs:
       - name: Resolve Postgres service host and export integration env
         env:
           POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+          WORKER_POSTGRES_PORTS: >-
+            ${{ job.services.postgres.ports['5432'] }}
+            ${{ job.services.postgres-2.ports['5432'] }}
+            ${{ job.services.postgres-3.ports['5432'] }}
+            ${{ job.services.postgres-4.ports['5432'] }}
         run: |
           host="$(python - <<'PY'
           import os
@@ -1926,6 +1970,7 @@ jobs:
           {
             echo "INTEGRATION_POSTGRES_HOST=${host}"
             echo "INTEGRATION_POSTGRES_PORT=${POSTGRES_PORT}"
+            echo "INTEGRATION_POSTGRES_WORKER_PORTS=${WORKER_POSTGRES_PORTS}"
             echo "INTEGRATION_POSTGRES_USER=postgres"
             echo "INTEGRATION_POSTGRES_PASSWORD=test_password"
             echo "INTEGRATION_POSTGRES_DB=omnibase_infra"
@@ -1962,10 +2007,46 @@ jobs:
           set -o pipefail
           rc=0
           paths=$(echo '${{ needs.detect-changes.outputs.selected_paths }}' | python -c "import json,sys; print(' '.join(json.load(sys.stdin)))")
-          uv run pytest $paths \
+          # OMN-19684: a test that asserts a wall-clock limit cannot share its processor with
+          # three busy workers. Every file that reads a clock, or makes threads meet at a
+          # barrier within a timeout, runs first, alone.
+          mapfile -t alone < <(grep -rlE --include='test_*.py' 'perf_counter|monotonic(_ns)?\(|threading\.Barrier\(' $paths | sort -u)
+          together=()
+          for path in $paths; do
+            printf '%s\n' "${alone[@]}" | grep -qxF "$path" || together+=("$path")
+          done
+          ignored=()
+          for path in "${alone[@]}"; do ignored+=("--ignore=$path"); done
+          if (( ${#alone[@]} )); then
+            uv run pytest "${alone[@]}" \
+              --splits ${{ needs.detect-changes.outputs.split_count }} \
+              --group ${{ matrix.split }} \
+              -n 0 \
+              --cov=src --cov-append --cov-report= \
+              -v --tb=short -m "not kafka and not release_proof and not tui_pilot" \
+              --timeout=300 --timeout-method=thread \
+              --junitxml=junit-${{ matrix.split }}-alone.xml 2>&1 \
+              | tee "$RUNNER_TEMP/pytest-${{ matrix.split }}.log" || rc=$?
+            # 0 passed, 1 tests failed, 5 none selected: run the rest. Any other status is a
+            # crash, and its log stays for the step that names the test.
+            case "$rc" in
+              0 | 1) ;;
+              5) rc=0 ;;
+              *)
+                echo "$rc" > "$RUNNER_TEMP/pytest-${{ matrix.split }}.rc"
+                exit "$rc"
+                ;;
+            esac
+          fi
+          if (( ! ${#together[@]} )); then
+            echo "$rc" > "$RUNNER_TEMP/pytest-${{ matrix.split }}.rc"
+            exit "$rc"
+          fi
+          uv run pytest "${together[@]}" "${ignored[@]}" \
             --splits ${{ needs.detect-changes.outputs.split_count }} \
             --group ${{ matrix.split }} \
-            --cov=src --cov-report= \
+            -n 4 --dist loadfile \
+            --cov=src --cov-append --cov-report= \
             -v --tb=short -m "not kafka and not release_proof and not tui_pilot" \
             --timeout=300 --timeout-method=thread \
             --junitxml=junit-${{ matrix.split }}.xml 2>&1 \
@@ -1983,7 +2064,7 @@ jobs:
       # longest-first from the committed config/test_file_durations.json, which
       # is identical on every runner, and the shard hands pytest only its own
       # files, so it also collects only those. The `Test Shard Plan`
-      # job proves against a real `pytest --collect-only` that the 20 plans are an
+      # job proves against a real `pytest --collect-only` that the 12 plans are an
       # exact partition of the collected files, so no file falls between shards.
       - name: Plan this shard's test files (OMN-19684)
         if: vars.ENABLE_SMART_TESTS != 'true' || needs.detect-changes.outputs.is_full_suite == 'true'
@@ -1993,6 +2074,9 @@ jobs:
             --group ${{ matrix.split }} > .shard_test_files
           cat .shard_test_files
 
+      # The machine has four cores and one pytest process used one of them, so four
+      # workers share a group. `--dist loadfile` keeps a file's tests in one worker, in
+      # order. A worker that dies fails the test it was running, by name.
       - name: Run pytest (full suite)
         if: vars.ENABLE_SMART_TESTS != 'true' || needs.detect-changes.outputs.is_full_suite == 'true'
         env:
@@ -2005,11 +2089,42 @@ jobs:
           rc=0
           mapfile -t shard_files < .shard_test_files
           test "${#shard_files[@]}" -gt 0
-          uv run pytest "${shard_files[@]}" \
+          # OMN-19684: a test that asserts a wall-clock limit cannot share its processor with
+          # three busy workers. Every file that reads a clock, or makes threads meet at a
+          # barrier within a timeout, runs first, alone.
+          mapfile -t alone < <(grep -lE 'perf_counter|monotonic(_ns)?\(|threading\.Barrier\(' "${shard_files[@]}" || true)
+          mapfile -t together < <(printf '%s\n' "${shard_files[@]}" | grep -vxF -f <(printf '%s\n' "${alone[@]}"))
+          if (( ${#alone[@]} )); then
+            uv run pytest "${alone[@]}" \
+              --store-durations \
+              --clean-durations \
+              --durations-path .test_durations.${{ matrix.split }} \
+              -n 0 \
+              --cov=src --cov-append --cov-report= \
+              -v --tb=short -m "not kafka and not release_proof and not tui_pilot" \
+              --timeout=300 --timeout-method=thread \
+              --junitxml=junit-${{ matrix.split }}-alone.xml 2>&1 \
+              | tee "$RUNNER_TEMP/pytest-${{ matrix.split }}.log" || rc=$?
+            # 0 passed, 1 tests failed, 5 none selected: run the rest. Any other status is a
+            # crash, and its log stays for the step that names the test.
+            case "$rc" in
+              0 | 1) ;;
+              5) rc=0 ;;
+              *)
+                echo "$rc" > "$RUNNER_TEMP/pytest-${{ matrix.split }}.rc"
+                exit "$rc"
+                ;;
+            esac
+          fi
+          if (( ! ${#together[@]} )); then
+            echo "$rc" > "$RUNNER_TEMP/pytest-${{ matrix.split }}.rc"
+            exit "$rc"
+          fi
+          uv run pytest "${together[@]}" \
             --store-durations \
-            --clean-durations \
             --durations-path .test_durations.${{ matrix.split }} \
-            --cov=src --cov-report= \
+            -n 4 --dist loadfile \
+            --cov=src --cov-append --cov-report= \
             -v --tb=short -m "not kafka and not release_proof and not tui_pilot" \
             --timeout=300 --timeout-method=thread \
             --junitxml=junit-${{ matrix.split }}.xml 2>&1 \
@@ -2165,7 +2280,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: test-results-${{ matrix.split }}
-          path: junit-${{ matrix.split }}.xml
+          path: |
+            junit-${{ matrix.split }}.xml
+            junit-${{ matrix.split }}-alone.xml
           retention-days: 7
 
   # ============================================================================
