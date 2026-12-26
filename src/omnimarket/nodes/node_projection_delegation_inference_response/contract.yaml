@@ -2,8 +2,8 @@
 # OMN-13088 (NC-15): projection contract for
 # onex.snapshot.projection.delegation.inference-response-text.v1
 #
-# Verified gap: neither node_projection_delegation nor node_llm_delegation_projection
-# publish_topics include this snapshot topic.  This reducer closes the coverage gap.
+# Verified gap: node_projection_delegation publish_topics does not include this
+# snapshot topic. This reducer closes the coverage gap.
 
 name: node_projection_delegation_inference_response
 contract_version: {major: 1, minor: 0, patch: 0}
