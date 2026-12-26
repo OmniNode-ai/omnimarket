@@ -557,9 +557,11 @@ async def test_slow_ticket_holds_one_place_and_the_run_time_counts_from_its_star
     sources = _sources(dod, ids, tmp_path)
     sources.linear = cast(Any, SlowListing(ids))
     sources.ticket_read_limits = stored_limits()
-    result, _ = await _run(env, sources, _plan())
+    with pytest.raises(WorkflowFailureError) as failed:
+        await _run(env, sources, _plan())
     assert dod.calls == Counter()
-    assert result.not_reached == tuple(ids)
+    # A run that checked nothing ends as failed and says how many it did not reach.
+    assert "checked=0 errored=0 not_reached=5" in str(failed.value.cause)
 
 
 async def test_cut_read_starts_again_on_the_real_server_that_keeps_the_time_out_kinds(
