@@ -730,7 +730,8 @@ _HELD_DRAFT = re.compile(
     r"\bdraft\b[^|;]{0,100}?\bnot (?:readied|handed)\b"
     r"|\bnot (?:readied or )?handed (?:off|to landing)\b[^|;]{0,100}?\bdraft\b"
     r"|\b(?:stays|left)(?: a)? draft\b"
-    r"|\bdraft (?:left unready|under the ready limit)\b",
+    r"|\bdraft (?:left unready|under the ready limit)\b"
+    r"|\bwaits? for the ready list\b",
     re.IGNORECASE,
 )
 #: Work of the job's own that a row leaves beside a held draft: the line is still sent.
@@ -740,8 +741,10 @@ _JOB_WORK_LEFT = re.compile(
     r"|\b(?:is|are) red\b|\bred only\b|\b(?:commit|add|prove) the\b|\bupdate the branch\b|\bread the [^|;]{0,40}\bback\b",
     re.IGNORECASE,
 )
+#: A change as a row names it, ``repo#number``.
+_CHANGE = re.compile(r"\b[A-Za-z][\w.-]*#\d+")
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 11
+_DIGEST_SHAPE = 12
 
 
 class ModelLaneRows(NamedTuple):
@@ -769,6 +772,8 @@ class ModelLaneRows(NamedTuple):
     remote_claims: tuple[ModelOpenClaim, ...] = ()
     #: The tickets named by a CLAIM with no TERMINAL of its lane at or after it.
     claimed_tickets: frozenset[str] = frozenset()
+    #: The changes whose newest TERMINAL naming them says nothing left of them is a job's (OMN-28209).
+    nothing_left: frozenset[str] = frozenset()
 
     def crashed_after_claim(
         self, now: datetime, lookback_seconds: int
@@ -966,6 +971,7 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
                 _end_why(r),
                 dict(_end_note(r)) if _crashed(r) else {},
                 _said_of_the_rest(r),
+                _named_changes(r),
             ]
             for r in rows
             if r["row_type"] == "TERMINAL"
@@ -1120,9 +1126,10 @@ def lane_rows(
             "why": why,
             "note": note,
             "said": said,
+            "changes": changes,
         }
         for start in starts
-        for lane, stamp, why, note, said in digests[start]["terminals"]
+        for lane, stamp, why, note, said, changes in digests[start]["terminals"]
     ]
     ended = {str(row["row_lane"]) for row in terminals}
     claim_at = _newest(claims)
@@ -1135,13 +1142,28 @@ def lane_rows(
     # A partial ending is not sent again when a row of the newest job says nothing left is a job's. The runner's own row
     # follows the lane's and may not repeat it, so every row since the newest CLAIM is read.
     said_by_job: defaultdict[str, set[str]] = defaultdict(set)
+    why_by_job: defaultdict[str, set[str]] = defaultdict(set)
     for row in terminals:
         lane = str(row["row_lane"])
         if lane not in claim_at or _row_time(row) >= claim_at[lane]:
             said_by_job[lane].update(row["said"])
+            why_by_job[lane].add(row["why"])
     for lane, row in list(newest_terminal.items()):
         if row["why"] == "ended-partial" and _nothing_left_for_a_job(said_by_job[lane]):
             newest_terminal[lane] = {**row, "why": ""}
+    # A line not sent yet reads the job of the newest row naming its change the same way. A job that crashed, failed or
+    # was stopped by a hook with its work saved has work left whatever its rows say.
+    named_last = {
+        change: str(row["row_lane"])
+        for row in sorted(terminals, key=_row_time)
+        for change in row["changes"]
+    }
+    nothing_left = frozenset(
+        change
+        for change, lane in named_last.items()
+        if _nothing_left_for_a_job(said_by_job[lane])
+        and not why_by_job[lane] & {"crashed", "ended-failed", "ended-blocked"}
+    )
     no_host = {
         lane: reason
         for stamp, lane, reason in sorted(
@@ -1216,6 +1238,7 @@ def lane_rows(
             if host
         ),
         claimed_tickets=claimed_tickets,
+        nothing_left=nothing_left,
     )
 
 
@@ -1287,6 +1310,16 @@ def _said_of_the_rest(row: Mapping[str, Any]) -> list[str]:
         ("work", _JOB_WORK_LEFT),
     )
     return [name for name, pattern in patterns if pattern.search(said)]
+
+
+def _named_changes(row: Mapping[str, Any]) -> list[str]:
+    """The changes a TERMINAL is about: those of its ``pr=`` cell, and for a row with none, those its text names."""
+    text = _cells(row).get("pr") or " | ".join(
+        cell
+        for cell in str(row["raw_row"]).split(" | ")
+        if not cell.startswith("worktree=")
+    )
+    return list(dict.fromkeys(_CHANGE.findall(text)))
 
 
 def _nothing_left_for_a_job(said: Collection[str]) -> bool:
@@ -2006,6 +2039,7 @@ def _answer(
             bounds=bounds,
             gone_pr=reader_from_config(config["pr_state"]),
             draft_pr=drafts_from_config(config["pr_state"]),
+            nothing_left=lanes.nothing_left,
             on_refused=batch.refused(),
             busy_tickets=running_tickets(lanes),
             no_host=lanes.no_host,

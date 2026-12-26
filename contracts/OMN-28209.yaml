@@ -184,7 +184,8 @@ dod_evidence:
   - id: "dod-omn28209-held-draft-not-resent"
     description: >-
       A partial ending whose rows say only a held draft remains, or not to send the line again, leaves the line closed; a crash, a
-      hook block with saved work and a draft with work left are sent again. The held cases fail at the merge base.
+      hook block with saved work and a draft with work left are sent again. A new line under a new name for a draft with no job
+      work left stays queued and is taken once the change is ready. The held cases fail at the merge base.
     source: "manual"
     binds_ac: ["AC11"]
     execution_scope: "hosted_and_local"
@@ -209,4 +210,7 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "grep -F '_nothing_left_for_a_job(said_by_job[lane])' src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py"
+        cwd: "."
+      - check_type: "command"
+        check_value: "grep -F 'nothing_left=lanes.nothing_left' src/omnimarket/nodes/node_lane_fill_tick_effect/runtime_fill_tick.py"
         cwd: "."

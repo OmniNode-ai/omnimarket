@@ -8,17 +8,27 @@ lane's own TERMINAL and, where the runner wrote one after it, the runner's.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
+from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
+    InMemoryFloorStateStore,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect import (
+    runtime_lane_queue_fill as fill,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
 from tests.nodes.node_lab_fill_temporal_effect.test_lane_queue_fill import (
     CRASH_TEXT,
     _claim,
     _ledger_row,
     _plan_after,
+    _reader,
     _row_of,
+    _run,
     _state,
 )
 
@@ -238,3 +248,209 @@ def test_held_draft_not_resent_reads_only_the_newest_job(
     plan, _ = _plan_after(tmp_path, capsys, rows)
 
     assert "q-a" in plan.take
+
+
+# A NEW line for a held draft, under a new name: it is not placed while the newest TERMINAL naming its change says
+# nothing left is a job's, and it is placed once the change is ready.
+
+DRAFT_PR = "omnimarket#9105"
+
+
+def _earlier(*endings: tuple[str, str]) -> list[dict[str, str]]:
+    """An earlier job of another line, with its TERMINAL rows in order."""
+    now = datetime.now(UTC)
+    return [
+        _ledger_row("CLAIM", "q-old", now - timedelta(minutes=50), "ticket=OMN-9"),
+        *(
+            _ledger_row(
+                "TERMINAL", "q-old", now - timedelta(minutes=40 - at), cells, text
+            )
+            for at, (cells, text) in enumerate(endings)
+        ),
+    ]
+
+
+def _plan_new_line(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    store: InMemoryFloorStateStore,
+    rows: list[dict[str, str]],
+    *,
+    draft: bool,
+    run: str = "run-1",
+    kind: str = "",
+) -> lane_queue.ModelLaneQueuePlan:
+    """The queue-plan verb over a store whose only line, q-new, was never sent and continues DRAFT_PR. The line is
+    loaded by the first call."""
+    root = ["--registry-root", str(tmp_path)]
+    state = tmp_path / ".claude_scratch" / "pr-watcher" / "state.json"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    facts = {"state": "OPEN", "draft": draft}
+    state.write_text(json.dumps({"prs": {DRAFT_PR: {"facts": facts}}}))
+    if run == "run-1":
+        source = tmp_path / "queue.tsv"
+        source.write_text(
+            f"q-new\tOMN-7\tomnimarket\tlab\t{DRAFT_PR}\tfinish it{kind}\\nticket-criteria: OMN-7\\n"
+            "> AC1: c -- falsifier: f\\nproves: AC1\\nRead at: 2026-12-14T19:00:00Z\tsonnet\n"
+        )
+        settings = tmp_path / "settings.json"
+        settings.write_text(
+            lane_queue.ModelLaneQueueSettings(
+                max_running_lanes=6,
+                runner="/runner.py",
+                place_flags=("--parent", "p"),
+                secret_folder="/folder",
+                secret_names=(),
+            ).model_dump_json()
+        )
+        assert _run(["queue-load", "--file", str(source), *root], store, {}) == 0
+        assert _run(["queue-settings", "--file", str(settings), *root], store, {}) == 0
+    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    environ = {
+        cfg["command_env"]: _reader(tmp_path, rows, truncated=False),
+        fill.ENV_STEP_KEY: f"{run}/plan",
+    }
+    capsys.readouterr()
+    assert _run(["queue-plan", *root], store, environ) == 0
+    return lane_queue.ModelLaneQueuePlan.model_validate_json(capsys.readouterr().out)
+
+
+NOTHING_LEFT = {
+    "blocked-do-not-re-dispatch": (
+        (
+            f"outcome=blocked | blocker={DRAFT_PR} is a draft and only the orchestrator marks it ready; no job work "
+            f"is left | pr={DRAFT_PR}",
+            f"do not re-dispatch while {DRAFT_PR} is a draft",
+        ),
+    ),
+    "partial-held-draft": (
+        (
+            f"outcome=partial | rsd-check=READY | pr={DRAFT_PR}",
+            "PR stays draft under the ready limit and is not handed off",
+        ),
+        ("outcome=partial", _RUNNER),
+    ),
+    "done-waits-for-the-ready-list": (
+        (f"outcome=done | pr={DRAFT_PR}", "done, waits for the ready list"),
+    ),
+    "change-named-in-the-text": (
+        (
+            "outcome=partial",
+            f"{DRAFT_PR} is open as a draft and not handed off; do not redispatch",
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("endings", NOTHING_LEFT.values(), ids=NOTHING_LEFT.keys())
+def test_held_draft_not_resent_under_a_new_name_until_ready(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    endings: tuple[tuple[str, str], ...],
+) -> None:
+    store = InMemoryFloorStateStore()
+    rows = _earlier(*endings)
+
+    held = _plan_new_line(tmp_path, capsys, store, rows, draft=True)
+
+    assert held.take == ()
+    assert held.held_draft == ("q-new",)
+    assert [(each.lane, DRAFT_PR in each.reason) for each in held.held_no_work] == [
+        ("q-new", True)
+    ]
+    assert held.pending == 1
+
+    ready = _plan_new_line(tmp_path, capsys, store, rows, draft=False, run="run-2")
+
+    assert ready.take == ("q-new",)
+
+
+WORK_LEFT = {
+    "no-row": (),
+    "red-check": (
+        (
+            f"outcome=blocked | rsd-check=NOT-READY | pr={DRAFT_PR}",
+            "dod-verify is red; the PR is a draft and not handed off",
+        ),
+    ),
+    "unrun-test": (
+        (
+            f"outcome=partial | pr={DRAFT_PR}",
+            "stays draft, not handed off; the change tests were not run",
+        ),
+    ),
+    "time-limit": (
+        (
+            f"outcome=partial | blocker=lane-time-box | pr={DRAFT_PR}",
+            "draft, not handed off",
+        ),
+    ),
+    "crashed": ((f"friction=none | pr={DRAFT_PR}", f"{CRASH_TEXT}; stays draft"),),
+    "hook-blocked-with-saved-work": (
+        (
+            f"outcome=blocked | blocker=HOOK-PREFLIGHT BLOCKED hook=yamlfmt | pr={DRAFT_PR}",
+            "stays draft, not handed off; staged change saved as q-old.patch",
+        ),
+    ),
+    "a-later-row-leaves-work": (
+        (
+            f"outcome=partial | pr={DRAFT_PR}",
+            "stays draft, not handed off",
+        ),
+        (f"outcome=partial | pr={DRAFT_PR}", "install the branch on the lab"),
+    ),
+    "row-of-another-change": (
+        (
+            "outcome=partial | pr=omnimarket#9999",
+            f"stays draft, not handed off; do not re-dispatch; cites {DRAFT_PR}",
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("endings", WORK_LEFT.values(), ids=WORK_LEFT.keys())
+def test_held_draft_not_resent_places_a_new_line_with_work_left(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    endings: tuple[tuple[str, str], ...],
+) -> None:
+    store = InMemoryFloorStateStore()
+
+    plan = _plan_new_line(tmp_path, capsys, store, _earlier(*endings), draft=True)
+
+    assert plan.take == ("q-new",)
+    assert plan.held_no_work == ()
+
+
+def test_held_draft_not_resent_places_a_reading_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = InMemoryFloorStateStore()
+    rows = _earlier(*NOTHING_LEFT["done-waits-for-the-ready-list"])
+
+    plan = _plan_new_line(
+        tmp_path, capsys, store, rows, draft=True, kind="\\nkind: analysis"
+    )
+
+    assert plan.take == ("q-new",)
+
+
+def test_held_draft_not_resent_reads_the_newest_row_of_the_change(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    store = InMemoryFloorStateStore()
+    rows = [
+        *_earlier(*NOTHING_LEFT["done-waits-for-the-ready-list"]),
+        _ledger_row(
+            "TERMINAL",
+            "q-newer",
+            now - timedelta(minutes=10),
+            f"outcome=partial | pr={DRAFT_PR}",
+            "a check is red",
+        ),
+    ]
+
+    plan = _plan_new_line(tmp_path, capsys, store, rows, draft=True)
+
+    assert plan.take == ("q-new",)
