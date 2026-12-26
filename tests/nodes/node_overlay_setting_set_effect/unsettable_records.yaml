@@ -81,9 +81,6 @@ records:
   - record: lab_fill_rank
     read_by: handlers/lab_fill_priority_overlay.py
     decides: no-row-yet
-  - record: landing_scope
-    read_by: nodes/node_pr_handoff_orchestrator/landing_scope.py
-    decides: no-row-yet
   - record: landing_worker_engine
     read_by: nodes/node_landing_worker_engine_compute/overlay.py
     decides: no-row-yet

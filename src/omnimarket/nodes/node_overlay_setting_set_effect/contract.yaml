@@ -751,6 +751,16 @@ settable_settings:
     path: smallest_answer_tokens
     document_model: "omnimarket.models.delegation.model_smallest_answer:ModelSmallestAnswer"
     first_document: {}
+  # OMN-20636: the repositories the PR handoff workflow accepts a request for. The value is the set the landing
+  # controller lands: its own scope file (skills/merge-sweep/sweep_scope.json) names what it leaves out, so no
+  # second list is typed here or kept as a file. With no record every handoff is refused (scope unread). The
+  # handoff orchestrator reads it at composition, so a set takes effect at the next runtime start.
+  - overlay_id: landing_scope
+    loader_asserted: false
+    key: repos
+    path: repos
+    document_model: "omnimarket.models.pr_handoff.model_pr_handoff_landing_scope:ModelPrHandoffLandingScopeOverlay"
+    first_document: {}
   # OMN-26903: the landing worker's clock (wait bound, engine minimum, push reserve, start minimum, lease cap, re-stamp margin, push timeout, lane memory cap). The landing
   # controller and its workers read it from the store on every tick; with no record they run the measured defaults of their own reader. The
   # document is the whole overlay (six values, no default here), so the first set creates the record.
