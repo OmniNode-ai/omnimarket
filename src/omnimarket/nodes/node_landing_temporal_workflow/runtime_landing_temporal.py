@@ -4,7 +4,9 @@
 
 Verbs:
 
-* ``worker``: run the Temporal worker for the landing pass against a server (``--target-host``, ``--namespace``).
+* ``worker``: run the Temporal worker for the landing pass against a server (``--target-host``, ``--namespace``). At
+  start it writes the installed controller schedule again from this code and keeps the state the server holds; it
+  creates none.
 * ``start``: start one pass under the declared workflow id. While a pass with that id runs, it starts nothing and
   answers ``pass_running``: one pass at a time.
 * ``decide``: a step command. Serves one tick through the landing bus tick node (node_pr_landing_bus_tick_effect): its
@@ -40,7 +42,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
@@ -50,6 +52,7 @@ from omnimarket.handlers.overlay_store.snapshot_document import (
     read_snapshot_overlay,
 )
 from omnimarket.handlers.process_environment import process_environment
+from omnimarket.handlers.temporal_schedule_refresh import refresh_installed_schedule
 from omnimarket.models.overlay_documents.model_landing_temporal_overlay import (
     ModelLandingTemporalOverlay,
 )
@@ -84,6 +87,9 @@ from omnimarket.nodes.node_landing_temporal_workflow.models.model_landing_tempor
 from omnimarket.nodes.node_prove_running_workflow.handlers.step_runner import (
     resolve_interpreter,
 )
+
+if TYPE_CHECKING:
+    from temporalio.client import Schedule
 
 NODE = "node_landing_temporal_workflow"
 ENV_DECIDE_ARGV = "ONEX_LANDING_PASS_DECIDE_ARGV"
@@ -477,24 +483,21 @@ def cmd_controller_tick(cfg: dict[str, Any], environ: Mapping[str, str]) -> int:
     return 0
 
 
-async def create_controller_schedule(
-    client: Any, cfg: dict[str, Any], *, task_queue: str, paused: bool = False
-) -> str:
-    """Create (or update) the schedule that starts one controller-tick pass every interval; a running pass skips the
-    next start, and each pass ends at its execution timeout, longer than the controller's own tick deadline."""
+def build_controller_schedule(
+    cfg: dict[str, Any], *, task_queue: str, paused: bool = False
+) -> Schedule:
+    """The schedule that starts one controller-tick pass every interval; a running pass skips the next start, and each
+    pass ends at its execution timeout, longer than the controller's own tick deadline."""
     from datetime import timedelta
 
     from temporalio.client import (
         Schedule,
         ScheduleActionStartWorkflow,
-        ScheduleAlreadyRunningError,
         ScheduleIntervalSpec,
         ScheduleOverlapPolicy,
         SchedulePolicy,
         ScheduleSpec,
         ScheduleState,
-        ScheduleUpdate,
-        ScheduleUpdateInput,
     )
 
     from omnimarket.nodes.node_landing_temporal_workflow.handlers.temporal_landing_pass import (
@@ -504,7 +507,7 @@ async def create_controller_schedule(
     tick = cfg["controller_tick"]
     schedule_id = str(tick["schedule_id"])
     every = timedelta(seconds=int(tick["interval_seconds"]))
-    schedule = Schedule(
+    return Schedule(
         action=ScheduleActionStartWorkflow(
             WORKFLOW_NAME,
             build_controller_plan(cfg).model_dump_json(),
@@ -516,6 +519,20 @@ async def create_controller_schedule(
         policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
         state=ScheduleState(paused=paused),
     )
+
+
+async def create_controller_schedule(
+    client: Any, cfg: dict[str, Any], *, task_queue: str, paused: bool = False
+) -> str:
+    """Create (or update) the controller schedule, paused or not as asked."""
+    from temporalio.client import (
+        ScheduleAlreadyRunningError,
+        ScheduleUpdate,
+        ScheduleUpdateInput,
+    )
+
+    schedule_id = str(cfg["controller_tick"]["schedule_id"])
+    schedule = build_controller_schedule(cfg, task_queue=task_queue, paused=paused)
     try:
         await client.create_schedule(schedule_id, schedule)
         return "created"
@@ -571,6 +588,30 @@ async def _connect(target_host: str, namespace: str) -> Any:
     return await Client.connect(target_host, namespace=namespace)
 
 
+async def refresh_controller_schedule(
+    client: Any, cfg: dict[str, Any], *, task_queue: str
+) -> None:
+    """At worker start: write the installed controller schedule again from this code, keeping the server's state. A
+    worker on another queue than the declared one leaves it. A refused write is reported and does not stop the worker."""
+    schedule_id = str(cfg["controller_tick"]["schedule_id"])
+    if task_queue != cfg["task_queue"]:
+        sys.stderr.write(
+            f"{schedule_id} not rewritten: task queue {task_queue} is not the declared one\n"
+        )
+        return
+    try:
+        outcome = await refresh_installed_schedule(
+            client,
+            schedule_id,
+            build_controller_schedule(cfg, task_queue=task_queue),
+        )
+    except Exception as exc:
+        # A pass on the older plan is better than no worker: the next start writes it again.
+        sys.stderr.write(f"{schedule_id} not rewritten: {exc}\n")
+        return
+    sys.stderr.write(f"{schedule_id} schedule {outcome.value}\n")
+
+
 async def run_worker(target_host: str, namespace: str, task_queue: str) -> None:
     from temporalio.worker import Worker
 
@@ -582,6 +623,7 @@ async def run_worker(target_host: str, namespace: str, task_queue: str) -> None:
     )
 
     client = await _connect(target_host, namespace)
+    await refresh_controller_schedule(client, contract_config(), task_queue=task_queue)
     await Worker(
         client,
         task_queue=task_queue,

@@ -71,7 +71,8 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: >-
-    python -m omnimarket.nodes.node_landing_temporal_workflow worker --target-host <host:port> runs the worker;
+    python -m omnimarket.nodes.node_landing_temporal_workflow worker --target-host <host:port> runs the worker, which
+    at start writes the installed controller schedule again from its code, keeping the state the server holds;
     python -m omnimarket.nodes.node_landing_temporal_workflow start --target-host <host:port> starts one pass under the
     declared workflow id (exit 75 while a pass with that id runs). The server is the Temporal server a host install
     brings up; this node never starts it.
