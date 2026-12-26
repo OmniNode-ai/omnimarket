@@ -17,8 +17,9 @@ from omnimarket.delegation.content_grounding import (
     resolve_claim_grounding_policy,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_claim_source_facts import (
+    cut_requirement,
+    drops_whole,
     fact_text,
-    is_requirement,
 )
 
 pytestmark = pytest.mark.unit
@@ -206,29 +207,54 @@ def test_instruction_text_grounds_no_claim_command_is_still_dropped(
     assert _refused(f"{_NOT_STARTED}\n{sentence}") == ["completed"]
 
 
-# A sentence that says how the reply must be is a request too: it holds a
-# requirement word, names no identifier, and its subject is the thing being
-# written. Each expected answer below is read off that sentence of the rule.
+# What must or should happen is never evidence that it happened. The text from
+# the first requirement word to the end of its sentence is no fact; the text
+# before it stays one. Each expected value below is written by hand from the rule.
+@pytest.mark.parametrize(
+    ("sentence", "kept"),
+    [
+        ("The reply must be complete and finished.", "The reply"),
+        ("The final reply must be complete and finished.", "The final reply"),
+        ("Your answer should say whether it is merged.", "Your answer"),
+        ("It must be finished.", "It"),
+        ("A summary shall be complete.", "A summary"),
+        ("Each line has to be finished.", "Each line"),
+        ("You have  to call it done.", "You"),
+        ("The result needs to be merged.", "The result"),
+        ("This message need to be complete.", "This message"),
+        ("- The output MUST be complete.", "- The output"),
+        ("The change must be merged first.", "The change"),
+        ("OMN-111 must be merged first", "OMN-111"),
+        ("OMN-111 is merged and must be deployed", "OMN-111 is merged and"),
+        ("The text of 1111aaa must be merged.", "The text of 1111aaa"),
+        ("It should pass, and it must be merged.", "It"),
+    ],
+)
+def test_instruction_text_grounds_no_claim_requirement_cut(
+    sentence: str, kept: str
+) -> None:
+    assert fact_text(sentence, resolve_claim_grounding_policy()) == kept
+
+
 @pytest.mark.parametrize(
     "sentence",
     [
-        "The reply must be complete and finished.",
-        "Your answer should say whether it is merged.",
-        "It must be finished.",
-        "A summary shall be complete.",
-        "Each line has to be finished.",
-        "This message need to be complete.",
-        "You have to call it done.",
-        "The result needs to be merged.",
-        "- The output MUST be complete.",
+        pytest.param("A complete reply is required.", id="is required"),
+        pytest.param("Complete and merged notes are  required.", id="are required"),
+        pytest.param("- A finished note IS REQUIRED here.", id="ending inside"),
+        pytest.param(
+            "Please, the reply must be complete and finished.", id="please comma"
+        ),
+        pytest.param("Please make it complete.", id="please without comma"),
+        pytest.param("- please, a merged note.", id="please after a list marker"),
+        pytest.param("2) Please finish it.", id="please after a number"),
     ],
 )
-def test_instruction_text_grounds_no_claim_requirement_on_the_reply(
+def test_instruction_text_grounds_no_claim_requirement_sentence_dropped_whole(
     sentence: str,
 ) -> None:
     policy = resolve_claim_grounding_policy()
 
-    assert is_requirement(sentence, policy) is True
     assert fact_text(sentence, policy) == ""
     assert _refused(f"{_NOT_STARTED}\n{sentence}") == ["completed"]
 
@@ -236,22 +262,107 @@ def test_instruction_text_grounds_no_claim_requirement_on_the_reply(
 @pytest.mark.parametrize(
     "sentence",
     [
-        pytest.param("The change must be merged first.", id="subject not written"),
-        pytest.param("The reply was finished and merged.", id="no requirement word"),
+        pytest.param("The reply must be complete and finished.", id="reply"),
         pytest.param(
-            "The reply must say sample-repo#12 merged.", id="names a change number"
+            "The final reply must be complete and finished.", id="adjective subject"
         ),
-        pytest.param("The text of 1111aaa must be merged.", id="names a commit"),
-        pytest.param("The team said it must be merged.", id="noun is not the subject"),
-        pytest.param("The replying service should be done.", id="longer word"),
+        pytest.param("A complete reply is required.", id="is required"),
+        pytest.param(
+            "Please, the reply must be complete and finished.", id="please sentence"
+        ),
+    ],
+)
+def test_instruction_text_grounds_no_claim_requirement_on_the_reply(
+    sentence: str,
+) -> None:
+    assert _refused(f"{_NOT_STARTED}\n{sentence}") == ["completed"]
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        pytest.param(
+            "All required checks passed and the change is merged.",
+            id="required alone is no ending",
+        ),
+        pytest.param("The reply was finished and merged.", id="no requirement word"),
+        pytest.param("OMN-111 is required and merged.", id="ending names a ticket"),
+        pytest.param("Please see OMN-111, merged.", id="please names a ticket"),
+        pytest.param("The musty build finished.", id="longer word"),
         pytest.param("The reply mustered and finished.", id="longer requirement"),
         pytest.param("It has tomorrow's build finished.", id="has to is two words"),
+        pytest.param("The pleased team merged it.", id="please inside a sentence"),
+        pytest.param("```\nThe change must be merged.\n```", id="fenced row"),
     ],
 )
 def test_instruction_text_grounds_no_claim_other_sentences_stay_facts(
     sentence: str,
 ) -> None:
-    policy = resolve_claim_grounding_policy()
+    assert fact_text(sentence, resolve_claim_grounding_policy()) == sentence
 
-    assert is_requirement(sentence, policy) is False
-    assert fact_text(sentence, policy) == sentence
+
+@pytest.mark.parametrize(
+    ("answer", "refused"),
+    [
+        pytest.param("OMN-111 is merged.", [], id="before the requirement"),
+        pytest.param("OMN-111 is deployed and finished.", ["completed"], id="after"),
+    ],
+)
+def test_instruction_text_grounds_no_claim_requirement_keeps_the_fact_before_it(
+    answer: str, refused: list[str]
+) -> None:
+    source = (
+        "ticket: OMN-111\nOMN-111 is merged and must be finished"
+        if not refused
+        else "ticket: OMN-111\nOMN-111 is open and must be finished"
+    )
+
+    assert _refused(source, answer) == refused
+
+
+@pytest.mark.parametrize(
+    ("sentence", "whole"),
+    [
+        ("A complete reply is required.", True),
+        ("Complete notes are  required.", True),
+        ("The note IS REQUIRED.", True),
+        ("Please, finish it.", True),
+        ("please finish it", True),
+        ("- Please finish it.", True),
+        ("2) Please, finish it.", True),
+        ("OMN-111 is required.", False),
+        ("Please see OMN-111.", False),
+        ("All required checks passed.", False),
+        ("This required a merge.", False),
+        ("This is requiredness.", False),
+        ("Pleased with the merge.", False),
+        ("The team can please everyone.", False),
+        ("The reply must be done.", False),
+    ],
+)
+def test_instruction_text_grounds_no_claim_drops_whole(
+    sentence: str, whole: bool
+) -> None:
+    assert drops_whole(sentence, resolve_claim_grounding_policy()) is whole
+
+
+@pytest.mark.parametrize(
+    ("sentence", "kept"),
+    [
+        ("The reply must be done.", "The reply"),
+        ("OMN-111 is merged and must be deployed", "OMN-111 is merged and"),
+        ("It SHALL pass.", "It"),
+        ("You have\tto finish.", "You"),
+        ("It should pass, and it must be merged.", "It"),
+        ("It needs to merge and should pass.", "It"),
+        ("Must be merged.", ""),
+        ("The mustard is done.", "The mustard is done."),
+        ("The reply mustered and finished.", "The reply mustered and finished."),
+        ("It has tomorrow's build.", "It has tomorrow's build."),
+        ("The build finished.", "The build finished."),
+    ],
+)
+def test_instruction_text_grounds_no_claim_cut_requirement(
+    sentence: str, kept: str
+) -> None:
+    assert cut_requirement(sentence, resolve_claim_grounding_policy()) == kept

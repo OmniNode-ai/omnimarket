@@ -98,6 +98,15 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/delegation/test_omn21367_claim_grounding_instruction_text.py -k requirement_on_the_reply -q --no-cov"
         cwd: "."
+  - id: "dod-omn21367-requirement-cut"
+    description: "The text from a requirement word to the end of its sentence is no fact."
+    source: "manual"
+    binds_ac: ["AC5"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_omn21367_claim_grounding_instruction_text.py -k requirement_cut -q --no-cov"
+        cwd: "."
   - id: "dod-omn21367-deploy-head-content"
     description: >-
       Deploy-gate evidence: a contract value and its reader change, with no topic, migration or image added. The gate
