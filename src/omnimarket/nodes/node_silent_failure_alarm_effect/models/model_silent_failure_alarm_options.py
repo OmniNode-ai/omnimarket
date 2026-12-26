@@ -148,6 +148,9 @@ class ModelSilentFailureAlarmOptions(BaseModel):
     # host has none configured, which the tick reports and never treats as a pass.
     hook_events_command: tuple[str, ...] | None = None
     hook_events_timeout_seconds: int = Field(gt=0)
+    # The declaration the hook-event database is read from at each tick, for a command that holds the
+    # declared-psql marker (OMN-19513), so a database move needs no reinstall.
+    hook_events_database_file: Path | None = None
     # Where the hook-emit drainer is watched and reinstalled (OMN-19998). None means this caller
     # configured none, which the tick reports as UNCONFIGURED and never treats as a pass.
     drainer: ModelDrainerWatchOptions | None = None

@@ -4870,9 +4870,9 @@ units:
           env: ONEX_ALARM_REMOTE_LANE_RUNNER
           default: "{home}/.claude/plugins/marketplaces/omninode-internal/plugins/omni/skills/remote-lane/scripts/onex_remote_lane.py"
         alarm_host_id: {field: host_name, env: ONEX_LEDGER_HOST_NAME}
-        # The psql invocation on the runtime host that opens the hook-events database. It is host data (the overlay or the
-        # settings store sets it for the installing shell), never a contract literal: where the database runs is the host's.
-        hook_events_psql: {field: hook_events_psql, env: ONEX_ALARM_HOOK_EVENTS_PSQL}
+        # The file that declares where the hook-events database runs, the one the other hook-event readers read it from.
+        # The path is host data, never a contract literal; the address is only ever in that file.
+        hook_events_database_file: {field: hook_events_database_file, env: ONEX_ALARM_HOOK_EVENTS_DATABASE_FILE}
         lab_wide_sender_host: {field: alarm_lab_wide_sender_host, env: ONEX_ALARM_LAB_WIDE_SENDER_HOST}
       # A key listed here is left out of the document when its placeholders have no value. dispatch_command is not one:
       # an install that cannot name a runner is refused, so the alarm is never installed with no lane to send.
@@ -4905,9 +4905,12 @@ units:
           - ConnectTimeout=10
           - "{runtime_ssh_host}"
           - >-
-            {hook_events_psql} -Atc
+            @hook_events_psql@ -Atc
             "SELECT host || chr(124) || max(emitted_at) FROM omninode_internal.claude_hook_events
             WHERE emitted_at > now() - make_interval(days => 1) GROUP BY host"
+        # Where the hook-events database runs (OMN-19513): the alarm fills the command's psql marker from this file at
+        # each tick, so a moved database changes that one file and no installed configuration.
+        hook_events_database_file: "{hook_events_database_file}"
         host_table: "{host_table_path}"
         # Leave out of the quiet-host reading each host the lab host table declares unavailable (OMN-22778); the
         # alarm reads that table through the unit's ONEX_WORKSPACE_CONFIG_ROOT, the way every other consumer does.
