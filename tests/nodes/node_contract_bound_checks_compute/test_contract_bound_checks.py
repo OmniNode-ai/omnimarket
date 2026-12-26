@@ -165,6 +165,24 @@ _WRITTEN: list[tuple[str, str, str, Answer]] = [
         (1, ["a"]),
     ),
     (
+        "changed_check_type",
+        _contract(_item("a", "x", binds=["AC1"])),
+        _contract(
+            {
+                "id": "a",
+                "binds_ac": ["AC1"],
+                "checks": [{"check_type": "test_passes", "check_value": "x"}],
+            }
+        ),
+        (1, ["a"]),
+    ),
+    (
+        "reordered_checks",
+        _contract(_item("a", "x", "y", binds=["AC1"])),
+        _contract(_item("a", "y", "x", binds=["AC1"])),
+        (0, []),
+    ),
+    (
         "newly_bound_item",
         _contract(_item("a", "x")),
         _contract(_item("a", "x", binds=["AC1"])),
