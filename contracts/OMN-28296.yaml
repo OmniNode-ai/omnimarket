@@ -5,8 +5,10 @@ summary: >-
   Delivers AC5: the delegation plugin starts no consumer on a runtime whose node selection omits, or whose node
   exclusion names, node_delegation_orchestrator. Delivers AC8: every read of the definition-of-done verdict table that a
   routing decision makes runs on one thread, so the freed buffers of a large read are not kept once per worker thread.
-  AC1 to AC4, AC6 and AC7 belong to other changes on the ticket and are not claimed here.
-delivers: ["AC8"]
+  Delivers AC9: the count of delegation runs in flight, read from one runtime copy's log, does not take a climb for the
+  end of a run. No update step calls the count yet. AC1 to AC4, AC6 and AC7 belong to other changes on the ticket and
+  are not claimed here.
+delivers: ["AC9"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -21,6 +23,11 @@ requirements:
     acceptance:
       - id: "AC8"
         statement: "AC8: isolated: routing decisions that run on different worker threads read the definition-of-done verdict table on one thread, so a runtime's memory does not grow with the number of worker threads that have made a decision -- falsifier: `uv run pytest tests/unit/routing/test_dod_overlay.py -q --no-cov -k omn28296` in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28296-runs-in-flight-count"
+    statement: "A run that goes on with another model is not counted as finished before an update."
+    acceptance:
+      - id: "AC9"
+        statement: "AC9: isolated: the count of delegation runs in flight read from a runtime's log keeps a run that climbed and drops it only at accept, terminate, a published failure or a run id named as ended -- falsifier: `uv run pytest tests/nodes/node_lab_rollout_scheduled_effect/test_delegation_runs_in_flight.py -q --no-cov` in omnimarket fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: "tests"
     description: "The plugin selection tests pass."
@@ -28,6 +35,9 @@ evidence_requirements:
   - kind: "tests"
     description: "The verdict reads of many caller threads run on one thread."
     command: "uv run pytest tests/unit/routing/test_dod_overlay.py -q --no-cov -k omn28296"
+  - kind: "tests"
+    description: "The count of runs in flight never takes a climb for an end."
+    command: "uv run pytest tests/nodes/node_lab_rollout_scheduled_effect/test_delegation_runs_in_flight.py -q --no-cov"
 emergency_bypass:
   enabled: false
   justification: ""
@@ -67,4 +77,22 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/routing/test_dod_overlay.py -q -n 0 --no-cov -p no:cacheprovider -k omn28296"
+        cwd: "."
+  - id: "dod-omn28296-runs-in-flight-count"
+    description: "Binds AC9: on lines recorded from a runtime's log, a run that climbs stays listed, and an accepted, terminated, failed or named run does not."
+    source: "manual"
+    binds_ac: ["AC9"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_delegation_runs_in_flight.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn28296-integration-proof-runs-in-flight"
+    description: "The pushed head, run on a lab host, passes the runs-in-flight tests. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane landing-L70964 -- uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_delegation_runs_in_flight.py -q --no-cov
         cwd: "."
