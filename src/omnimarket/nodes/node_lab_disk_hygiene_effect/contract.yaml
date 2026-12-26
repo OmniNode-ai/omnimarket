@@ -33,6 +33,8 @@ descriptor:
   - docker rm of exited containers outside every declared lane and every running compose
     project
   - docker image prune of unused images older than the configured bar
+  - docker image rm, after the deployment's shorter age, of unused images a registry
+    answers for
   - docker builder prune down to the configured build cache cap
   - docker volume prune of anonymous volumes (Docker 23 and later only)
   - crictl rmi --prune of the lab cluster's unused images once its store is over the cap

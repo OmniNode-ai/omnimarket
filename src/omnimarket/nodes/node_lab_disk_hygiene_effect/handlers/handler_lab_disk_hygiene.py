@@ -34,6 +34,9 @@ from ..models.model_lab_disk_hygiene_result import (
 OVERLAY_ENV = "OMNIMARKET_LAB_DISK_HYGIENE_OVERLAY"
 BUILDER_CACHE_KEY = "dedicated_builder_cache_max_gb"
 IMAGE_STORE_KEY = "cluster_image_store_max_gb"
+CACHE_KEY = "build_cache_max_gb"
+HELD_IMAGE_KEY = "registry_held_image_unused_hours"
+IMAGE_FORMAT = "{{.Id}}\t{{.Created}}\t{{json .RepoDigests}}\t{{json .RepoTags}}"
 # The cluster's own tool. Its store belongs to root, as the store of every k3s node does.
 CLUSTER_IMAGES = ("sudo", "-n", "k3s", "crictl")
 # buildx names a builder's container `buildx_buildkit_<builder><node number>`.
@@ -70,7 +73,7 @@ def load_deployment_overlay() -> ModelLabDiskHygieneDeployment | None:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             raise ValueError("overlay must be a mapping")
-        optional = {BUILDER_CACHE_KEY, IMAGE_STORE_KEY}
+        optional = {BUILDER_CACHE_KEY, IMAGE_STORE_KEY, CACHE_KEY, HELD_IMAGE_KEY}
         if not {"census_path"} <= set(raw) <= {"census_path", *optional}:
             raise ValueError(
                 f"overlay must contain census_path and may contain {', '.join(sorted(optional))}"
@@ -79,6 +82,8 @@ def load_deployment_overlay() -> ModelLabDiskHygieneDeployment | None:
             census_path=raw["census_path"],
             dedicated_builder_cache_max_gb=raw.get(BUILDER_CACHE_KEY),
             cluster_image_store_max_gb=raw.get(IMAGE_STORE_KEY),
+            build_cache_max_gb=raw.get(CACHE_KEY),
+            registry_held_image_unused_hours=raw.get(HELD_IMAGE_KEY),
         )
     except (OSError, UnicodeError, yaml.YAMLError, ValueError, TypeError) as exc:
         raise LabDiskHygieneConfigurationError(
@@ -297,12 +302,16 @@ class HandlerLabDiskHygiene:
         census = request.census
         builder_cap = request.dedicated_builder_cache_max_gb
         store_cap = request.cluster_image_store_max_gb
+        cache_cap = request.build_cache_max_gb
+        held_hours: int | None = None
         if census is None:
             deployment = self._overlay or load_deployment_overlay()
             if deployment is not None:
                 census = request.omni_home / deployment.census_path
                 builder_cap = deployment.dedicated_builder_cache_max_gb or builder_cap
                 store_cap = deployment.cluster_image_store_max_gb or store_cap
+                cache_cap = deployment.build_cache_max_gb or cache_cap
+                held_hours = deployment.registry_held_image_unused_hours
         before = self._disk_free(request.omni_home)
         errors: list[str] = []
         tmp_removed, tmp_bytes = self._stale_tmp(request, errors)
@@ -346,8 +355,9 @@ class HandlerLabDiskHygiene:
         removed, kept, running, ghosts = self._containers(
             request, census_ok, declared, names, steps, errors
         )
+        early = self._registry_held_images(held_hours, request.dry_run, steps, errors)
         if not request.dry_run:
-            self._prunes(request, _major(version.stdout), steps, errors)
+            self._prunes(request, cache_cap, _major(version.stdout), steps, errors)
             self._dedicated_builders(builder_cap, steps, errors)
             self._cluster_image_store(store_cap, steps, errors)
         return ModelLabDiskHygieneResult(
@@ -358,6 +368,7 @@ class HandlerLabDiskHygiene:
             removed_containers=tuple(removed),
             kept_containers=tuple(kept),
             ghost_containers=tuple(ghosts),
+            removed_images=tuple(early),
             removed_tmp=tuple(tmp_removed),
             removed_tmp_bytes=tmp_bytes,
             steps=tuple(steps),
@@ -492,6 +503,79 @@ class HandlerLabDiskHygiene:
             self._step("containers", ["docker", "rm", *doomed], steps, errors)
         return removed, kept, running, ghosts
 
+    def _registry_held_images(
+        self,
+        hours: int | None,
+        dry_run: bool,
+        steps: list[ModelLabDiskHygieneStep],
+        errors: list[str],
+    ) -> list[str]:
+        """Remove, after the shorter declared age, unused images that a registry answers for (OMN-28167).
+
+        The proof is the registry's own answer for the image's digest at the time of the pass. An image built here and
+        never pushed has no digest; it, and any image no registry answers for, is left to the longer bar. A read that
+        fails removes nothing here.
+        """
+        if hours is None:
+            return []
+        listed = self._run(["docker", "image", "ls", "-q", "--no-trunc"])
+        containers = self._run(["docker", "ps", "-aq", "--no-trunc"])
+        if listed.returncode != 0 or containers.returncode != 0:
+            errors.append(
+                f"images or containers unread, no image removed early: {_tail(listed.stderr or containers.stderr)}"
+            )
+            return []
+        images = sorted(set(listed.stdout.split()))
+        if not images:
+            return []
+        used: set[str] = set()
+        ids = containers.stdout.split()
+        if ids:
+            read = self._run(["docker", "inspect", "--format", "{{.Image}}", *ids])
+            if read.returncode != 0:
+                errors.append(
+                    f"container images unread, no image removed early: {_tail(read.stderr)}"
+                )
+                return []
+            used = set(read.stdout.split())
+        seen = self._run(
+            ["docker", "image", "inspect", "--format", IMAGE_FORMAT, *images]
+        )
+        if seen.returncode != 0:
+            errors.append(f"image inspect exit {seen.returncode}: {_tail(seen.stderr)}")
+            return []
+        removed: list[str] = []
+        for line in seen.stdout.splitlines():
+            fields = line.split("\t")
+            if len(fields) != 4 or fields[0] in used:
+                continue
+            ident, created, raw_digests, raw_tags = fields
+            when = _finished_at(created)
+            if when is None or (self._now() - when).total_seconds() < hours * 3600:
+                continue
+            digests = json.loads(raw_digests) or []
+            if not any(
+                self._run(
+                    ["docker", "manifest", "inspect", "--insecure", digest]
+                ).returncode
+                == 0
+                for digest in digests
+            ):
+                continue
+            names = [*(json.loads(raw_tags) or []), *digests]
+            if (
+                dry_run
+                or self._step(
+                    "registry_held_image",
+                    ["docker", "image", "rm", *names],
+                    steps,
+                    errors,
+                ).returncode
+                == 0
+            ):
+                removed.append(ident)
+        return removed
+
     def _dedicated_builders(
         self,
         cap_gb: float,
@@ -571,6 +655,7 @@ class HandlerLabDiskHygiene:
     def _prunes(
         self,
         request: ModelLabDiskHygieneRequest,
+        cache_cap_gb: float,
         major: int,
         steps: list[ModelLabDiskHygieneStep],
         errors: list[str],
@@ -588,7 +673,7 @@ class HandlerLabDiskHygiene:
             steps,
             errors,
         )
-        cap = f"{request.build_cache_max_gb:g}gb"
+        cap = f"{cache_cap_gb:g}gb"
         builder = ["docker", "builder", "prune", "-af"]
         proc = self._run([*builder, "--max-used-space", cap])
         if proc.returncode != 0 and "unknown flag" in proc.stderr:
