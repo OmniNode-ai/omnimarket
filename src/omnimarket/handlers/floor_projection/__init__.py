@@ -11,6 +11,7 @@ from omnimarket.handlers.floor_projection.emissions import (
 from omnimarket.handlers.floor_projection.envelope_parts import (
     EnvelopeAssembler,
     FoldedPublication,
+    change_publication,
     fold_publications,
     max_record_bytes,
     split_envelope,
@@ -45,6 +46,7 @@ __all__ = [
     "LaneOwners",
     "ProjectionPayload",
     "ProtocolSnapshotSource",
+    "change_publication",
     "emissions_from_payload",
     "envelope_key",
     "fold_emissions",

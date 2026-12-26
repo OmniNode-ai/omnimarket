@@ -6,8 +6,10 @@ title: "The integration reading publish node splits a pass over the broker reque
 summary: >-
   A floor projection pass over the bus config's request limit is published in size-bounded parts, and one fold under
   handlers/floor_projection assembles it for every reader. Every publication states its size, the producer limit and the share
-  used before the send. Delivers AC1 to AC4 and AC6; AC5 (installed and observed) and AC7 (changed rows only) stay unbound.
-delivers: ["AC1", "AC2", "AC3", "AC4", "AC6"]
+  used before the send. Between full copies on a declared interval a pass publishes only its changed and removed rows,
+  and the same fold applies them. This change delivers AC7; AC1 to AC4 and AC6 were delivered earlier and AC5 (installed
+  and observed) stays unbound.
+delivers: ["AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -34,6 +36,12 @@ requirements:
     acceptance:
       - id: "AC6"
         statement: "AC6: every floor projection publication states its size in bytes, the producer limit read from the bus config and the share used, before it is sent; above a share declared in a setting it logs a warning naming the three, and a refusal names them too (read 2026-12-23T06:06Z: integration envelope 1,045,963 of 1,048,588 bytes, two refusals that hour) -- falsifier: uv run pytest tests/handlers/floor_projection/test_envelope_publish_size_reading.py -q, failing at the merge base"
+  - id: "req-omn26167-changes"
+    statement: >-
+      A pass publishes only its changed and removed rows between full copies, and every reader folds them.
+    acceptance:
+      - id: "AC7"
+        statement: "AC7: a pass publishes only the changed and removed rows, with a full copy in size-bounded parts on a declared interval, and every reader of the integration topics folds them to the same rows as one full copy (read 2026-12-23: passes 909 to 915 changed 13 to 55 of about 1,950 rows, 6 to 24 KB against a 1 MB publication) -- falsifier: uv run pytest tests/nodes/node_integration_reading_publish_effect/test_changes_and_full_copy.py -q, failing at the merge base"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -115,4 +123,34 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-5wpubsize-0655c -- uv run --frozen pytest tests/handlers/floor_projection tests/nodes/node_floor_projection_read_effect tests/nodes/node_floor_owner_map_publish_effect tests/nodes/node_integration_reading_publish_effect tests/nodes/node_floor_emissions_publish_effect -q --no-cov'
+        cwd: "."
+  - id: "dod-omn26167-changes-and-full-copy"
+    description: >-
+      The node's command line sends only changed and removed rows between full copies, and each reader of the integration
+      topics folds them to the rows of a full copy.
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_integration_reading_publish_effect/test_changes_and_full_copy.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn26167-changes-deploy-probe"
+    description: >-
+      Deploy probe: a change record delivered one at a time, as the deployed floor integration writer takes it, is applied
+      to the pass it holds; the merge base sends and applies no change record.
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_integration_reading_publish_effect/test_changes_and_full_copy.py -q --no-cov -k later_pass"
+        cwd: "."
+  - id: "dod-omn26167-changes-integration-proof"
+    description: >-
+      Hosted CI is not the lab, so only the local Done gate runs this unbound check: the publisher and every reader, run on
+      a lab host at the pushed sha.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-fw2826167-1611 -- uv run --frozen pytest tests/nodes/node_integration_reading_publish_effect tests/nodes/node_floor_projection_read_effect tests/nodes/node_projection_floor_integration tests/nodes/node_prove_running_workflow tests/nodes/node_merged_change_runner_read_workflow tests/handlers/floor_projection -q --no-cov'
         cwd: "."
