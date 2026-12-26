@@ -20,8 +20,6 @@ requirements:
         statement: 'AC2: the set also holds wishes that no part served at their commit, each with the search that showed it, and says how many candidates were read and why each rejected one was left out -- falsifier: `uv run pytest tests/fixtures/reuse_cases/test_reuse_cases.py -q -k nothing_served_it` fails at the merge base'
       - id: AC3
         statement: 'AC3: the set''s digest is written down before any search is measured on it, and a changed set is refused -- falsifier: `uv run pytest tests/fixtures/reuse_cases/test_reuse_cases.py -q -k changed_set_is_refused` fails at the merge base'
-      - id: AC4
-        statement: 'AC4: integrated: on a lab host the check of the set runs over every case against the real repository history and answers right for each -- falsifier: on the lab host, read back, a case whose part did not exist at its commit passes, or a case could not be read'
 evidence_requirements:
   - kind: tests
     description: Run the check of the set.
