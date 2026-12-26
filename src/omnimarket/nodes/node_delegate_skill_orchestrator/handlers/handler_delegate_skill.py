@@ -814,6 +814,18 @@ def _attempt_key(raw: dict[str, object]) -> dict[str, Any]:
     }
 
 
+def _sent_calls(raw: dict[str, object]) -> dict[str, Any]:
+    """OMN-27977: the POSTs a rung sent and its file tool calls, typed or dropped."""
+    posts = _as_optional_int(raw.get("inference_posts"))
+    calls = raw.get("file_tool_calls")
+    return {
+        "inference_posts": posts if posts is not None and posts >= 0 else None,
+        "file_tool_calls": [c for c in calls if isinstance(c, dict)]
+        if isinstance(calls, list)
+        else None,
+    }
+
+
 def _lineage_fields(raw: dict[str, object]) -> dict[str, Any]:
     """The OMN-20168 lineage and placement fields, typed or dropped."""
     fields: dict[str, Any] = {}
@@ -999,6 +1011,7 @@ def _attempt_records(
                 error_message=str(raw.get("error_message", "")),
                 **_provider_facts(raw),
                 **_attempt_key(raw),
+                **_sent_calls(raw),
                 **_lineage_fields(raw),
                 # OMN-19436: declared on the record by OMN-18889 and recorded by
                 # the port on every judged rung, but never copied here, so the
@@ -1295,22 +1308,7 @@ def _response_from_result(
     # names timeout, whatever its earlier rungs record. The budget stopped the
     # ladder with a rung in flight, so the gate did not decide it; any earlier
     # gate refusals stay on their own rungs in ``attempts``.
-    pre_dispatch_refusal = (
-        status_value == "failed"
-        and result.get("attempts_count") == 0
-        and not attempts
-        and result.get("operational_outcome") == "boundary_failure"
-    )
-    if pre_dispatch_refusal:
-        # The inner canonical terminal reports an ingress boundary failure,
-        # before a provider or quality gate ran. The consumer-facing wire uses
-        # REFUSED_BEFORE_DISPATCH for that same zero-attempt fact; classifying
-        # its error prose as PROVIDER_ERROR makes the outer terminal invalid.
-        terminal_failure_cause = (
-            EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
-        )
-        quality_failures = []
-    elif (
+    if (
         status_value == "timeout"
         and explicit_terminal_failure_cause
         is EnumDelegationTerminalFailureCause.TIMEOUT
@@ -1323,24 +1321,48 @@ def _response_from_result(
         terminal_failure_cause = (
             explicit_terminal_failure_cause or terminal_failure_cause
         )
+    # OMN-18925 AC18: a port that states no attempt made no provider call. The
+    # response model admits a zero count only for a refusal before dispatch or a
+    # run with no reachable rung, so every other zero-attempt result is the
+    # former; a cause the port reported stays readable in the message.
+    zero_attempt = (
+        status_value != "completed"
+        and not attempts
+        and result.get("attempts_count") == 0
+    )
+    # OMN-23165: a run that made no provider call because no rung could be
+    # called is handed back to its caller. The port states that fact on
+    # ``terminal_failure_reason``; a zero-attempt refusal at the ingress
+    # boundary stays ``refused_before_dispatch``.
+    zero_attempt_no_rung_reachable = (
+        zero_attempt
+        and status_value == "failed"
+        and result.get("operational_outcome") != "boundary_failure"
+        and result.get("terminal_failure_reason")
+        == EnumDelegationEndOfLadderReason.NO_RUNG_REACHABLE.value
+        and terminal_failure_cause not in _NOT_AN_EXHAUSTED_LADDER
+    )
+    pre_dispatch_refusal = zero_attempt and not zero_attempt_no_rung_reachable
+    refusal_reason: str | None = None
+    if pre_dispatch_refusal:
+        if explicit_terminal_failure_cause not in (
+            None,
+            EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH,
+        ):
+            error_message = (
+                f"{error_message} (reported cause: "
+                f"{explicit_terminal_failure_cause.value}; no attempt was made)"
+            )
+        terminal_failure_cause = (
+            EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+        )
+        refusal_reason = str(result.get("terminal_failure_reason") or "") or None
+        quality_failures = []
     # OMN-21264, decision D3: every model the developer chose was tried and none
     # was accepted, so the run goes back to its caller. Each attempt's own
     # cause stays on its attempt record; the run's cause names the hand-back,
     # and the message tells the caller plainly that the session does the task.
     #
-    # OMN-23165: a run that made no provider call because no rung could be
-    # called ends the same way. The port states that fact on
-    # ``terminal_failure_reason``; a zero-attempt refusal at the ingress
-    # boundary (``pre_dispatch_refusal``) stays ``refused_before_dispatch``.
-    zero_attempt_no_rung_reachable = (
-        status_value == "failed"
-        and not attempts
-        and not pre_dispatch_refusal
-        and result.get("attempts_count") == 0
-        and result.get("terminal_failure_reason")
-        == EnumDelegationEndOfLadderReason.NO_RUNG_REACHABLE.value
-        and terminal_failure_cause not in _NOT_AN_EXHAUSTED_LADDER
-    )
     returned_to_caller = zero_attempt_no_rung_reachable or (
         status_value == "failed"
         and bool(attempts)
@@ -1523,11 +1545,13 @@ def _response_from_result(
         quality_score=None
         if pre_dispatch_refusal
         else _as_float(result.get("quality_score")),
-        required_quality_bar=_as_optional_float(result.get("required_quality_bar")),
-        score_vs_required_bar=score_vs_required_bar,
+        required_quality_bar=None
+        if pre_dispatch_refusal
+        else _as_optional_float(result.get("required_quality_bar")),
+        score_vs_required_bar=None if pre_dispatch_refusal else score_vs_required_bar,
         failed_acceptance_criteria=failed_acceptance_criteria,
         terminal_failure_cause=terminal_failure_cause,
-        terminal_failure_reason=returned_reason,
+        terminal_failure_reason=returned_reason or refusal_reason,
         response_contract_evidence=result.get("response_contract_evidence"),
         budget_evidence=budget_evidence,
         budget_source=budget_source,
@@ -1714,6 +1738,57 @@ def _exception_summary(exc: Exception) -> str:
     return f"{type(exc).__name__}: {detail}"
 
 
+def _ended_by_error(
+    request: ModelDelegateSkillRequest,
+    progress: ModelDelegationDispatchProgress,
+    exc: Exception,
+) -> ModelDelegateSkillFailed:
+    """The ending of a run whose own terminal was never built (OMN-18925).
+
+    Before the port is called nothing ran, so the run was refused. After it, the
+    cause and words the port reported are what the caller needs; the error that
+    stopped the terminal is added to them and never replaces them.
+    """
+    summary = _exception_summary(exc)
+    if progress.dispatch_started:
+        stage = (
+            "terminal_build"
+            if progress.dispatch_returned
+            else progress.failed_stage or progress.cancelled_stage or progress.stage
+        )
+        cause = next(
+            (
+                member
+                for member in EnumDelegationTerminalFailureCause
+                if member.value == progress.reported_cause
+            ),
+            EnumDelegationTerminalFailureCause.NO_TERMINAL,
+        )
+        message = f"delegation failed at stage={stage}: {summary}"
+        if progress.reported_error:
+            message = f"{message}; the run reported: {progress.reported_error}"
+    else:
+        cause = EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+        message = f"run_not_started: {summary}; no rung was run"
+    logger.error(
+        "delegation ended by an error, correlation_id=%s: %s",
+        request.correlation_id,
+        message,
+        exc_info=exc,
+    )
+    return ModelDelegateSkillFailed(
+        status="failed",
+        prompt_text=request.prompt,
+        correlation_id=request.correlation_id,
+        task_type=request.task_type,
+        tenant_id=_request_tenant_id(request),
+        provenance=request.provenance,
+        error_message=message,
+        terminal_failure_cause=cause,
+        attempts_count=1 if progress.dispatch_started else 0,
+    )
+
+
 def _attributed_terminal(
     request: ModelDelegateSkillRequest,
     terminal: ModelDelegateSkillCompleted | ModelDelegateSkillFailed,
@@ -1841,8 +1916,29 @@ class HandlerDelegateSkill:
         self,
         request: ModelDelegateSkillRequest,
         *,
-        progress: ModelDelegationDispatchProgress | None = None,
         claim_deadline: datetime | None = None,
+    ) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
+        """End the run, whatever raises on the way to its terminal.
+
+        OMN-24903 ended a claimed delivery here; a direct call has no claim and
+        its caller needs the reason just the same (OMN-18925).
+        """
+        progress = ModelDelegationDispatchProgress()
+        try:
+            return await self._admit_and_build_terminal(
+                request, progress=progress, claim_deadline=claim_deadline
+            )
+        except Exception as exc:
+            return _attributed_terminal(
+                request, _ended_by_error(request, progress, exc)
+            )
+
+    async def _admit_and_build_terminal(
+        self,
+        request: ModelDelegateSkillRequest,
+        *,
+        progress: ModelDelegationDispatchProgress,
+        claim_deadline: datetime | None,
     ) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
         """Admit the request (OMN-18925), then dispatch it and build its terminal."""
         verdict = self._probe_admission.admit(request)
@@ -1878,7 +1974,7 @@ class HandlerDelegateSkill:
         self,
         request: ModelDelegateSkillRequest,
         *,
-        progress: ModelDelegationDispatchProgress | None,
+        progress: ModelDelegationDispatchProgress,
         claim_deadline: datetime | None,
     ) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
         """Dispatch, build the terminal, and stamp the request's attribution.
@@ -1914,7 +2010,7 @@ class HandlerDelegateSkill:
         self,
         request: ModelDelegateSkillRequest,
         *,
-        progress: ModelDelegationDispatchProgress | None,
+        progress: ModelDelegationDispatchProgress,
         claim_deadline: datetime | None,
     ) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
         """Dispatch the request and return the typed TERMINAL variant.
@@ -2108,8 +2204,7 @@ class HandlerDelegateSkill:
         # OMN-20557 / OMN-21752: the session model rides a context variable,
         # not a dispatch() keyword -- see session_model.py.
         session_token = bind_session_model(request, self._dispatch_port)
-        if progress is None:
-            progress = ModelDelegationDispatchProgress()
+        progress.dispatch_started = True
         progress_token = current_dispatch_progress.set(progress)
         try:
             # OMN-15504: bound the AWAIT, not merely the code around it. The
@@ -2310,9 +2405,11 @@ class HandlerDelegateSkill:
                 )
             )
         except Exception as exc:
-            failure_cause = resolve_terminal_failure_cause((), error_message=str(exc))
+            # A cut connection raises a type with no words; the type is the reason.
+            detail = str(exc).strip() or type(exc).__name__
+            failure_cause = resolve_terminal_failure_cause((), error_message=detail)
             progress.finalize_run_steps(
-                "unknown" if failure_cause is None else failure_cause.value, str(exc)
+                "unknown" if failure_cause is None else failure_cause.value, detail
             )
             return ModelDelegateSkillFailed(
                 status="failed",
@@ -2324,9 +2421,9 @@ class HandlerDelegateSkill:
                 tenant_id=resolved_tenant_id,
                 provenance=request.provenance,
                 error_message=(
-                    str(exc)
+                    detail
                     if claim_deadline is None
-                    else f"{exc} (stage reached: "
+                    else f"{detail} (stage reached: "
                     f"{progress.failed_stage or progress.stage})"
                 ),
                 queue_wait_ms=queue_wait_ms,
@@ -2346,6 +2443,10 @@ class HandlerDelegateSkill:
                 current_session_model.reset(session_token)
 
         progress.dispatch_returned = True
+        progress.reported_cause = str(result.get("terminal_failure_cause") or "")
+        progress.reported_error = str(
+            result.get("error_message") or result.get("failure_reason") or ""
+        )
         result = drop_saving_priced_elsewhere(
             result, request, session_token is not None
         )
@@ -2407,7 +2508,11 @@ class HandlerDelegateSkill:
         # command that holds it with different content is refused before any
         # dispatch, so no earlier completion on the shared correlation can
         # answer this one. A true replay carries the same input and runs.
-        context = _request_reap_context(request)
+        # OMN-28298: building the reap context reads contract files, and the
+        # first read parses them, so it runs off the loop with the store calls.
+        context, context_cancelled = await claim_store_call(
+            partial(_request_reap_context, request)
+        )
 
         def check_and_claim() -> UUID | ModelDelegationClaimOutcome:
             # OMN-28298: one step under the store lock, so two commands on one
@@ -2428,6 +2533,7 @@ class HandlerDelegateSkill:
 
         claim_deadline = None if context is None else context.deadline_at
         outcome, cancelled = await claim_store_call(check_and_claim)
+        cancelled = cancelled or context_cancelled
         if isinstance(outcome, UUID):
             return _refused_reuse(
                 request,
@@ -2516,35 +2622,9 @@ class HandlerDelegateSkill:
         # OMN-24903: this call owns the claim, so it ends it. A raise anywhere
         # on the way to a terminal is that terminal; a dispatch that does not
         # return is cut off inside _await_dispatch before the claim's deadline.
-        progress = ModelDelegationDispatchProgress()
         try:
             terminal = await self._dispatch_and_build_terminal(
-                request, progress=progress, claim_deadline=claim_deadline
-            )
-        except Exception as exc:
-            stage = (
-                "terminal_build"
-                if progress.dispatch_returned
-                else progress.failed_stage or progress.stage
-            )
-            logger.exception(
-                "delegation failed at stage=%s; ending its claim, correlation_id=%s",
-                stage,
-                request.correlation_id,
-            )
-            terminal = _attributed_terminal(
-                request,
-                ModelDelegateSkillFailed(
-                    status="failed",
-                    prompt_text=request.prompt,
-                    correlation_id=request.correlation_id,
-                    task_type=request.task_type,
-                    tenant_id=_request_tenant_id(request),
-                    provenance=request.provenance,
-                    error_message=(
-                        f"delegation failed at stage={stage}: {_exception_summary(exc)}"
-                    ),
-                ),
+                request, claim_deadline=claim_deadline
             )
         finally:
             _current_resumed_run.reset(resumed_token)

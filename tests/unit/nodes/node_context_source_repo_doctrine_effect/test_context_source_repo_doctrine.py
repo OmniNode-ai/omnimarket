@@ -502,6 +502,12 @@ def test_contract_topics_and_entry_point_are_declared() -> None:
     assert contract["runtime_dispatch"] == {
         "command_topic": command,
         "terminal_events": {"success": event},
+        "callers": [
+            {
+                "path": "src/omnimarket/nodes/node_context_pack_orchestrator/handlers/"
+                "handler_context_pack_orchestrator_runtime.py"
+            }
+        ],
     }
     assert contract["event_bus"] == {
         "subscribe_topics": [command],
@@ -588,3 +594,23 @@ def test_the_contract_binding_declares_no_ledger_file() -> None:
     ]
     assert not [key for key in block if key.startswith("ledger")]
     assert block["max_rulings"] == 3
+
+
+def test_has_more_says_whether_the_rulings_cap_cut_any_off(root: Path) -> None:
+    """OMN-21124 AC6: ``has_more`` is the source's statement that entries were cut off.
+
+    The contract caps rulings at ``max_rulings`` (3). A fourth matching ruling is
+    dropped, so the result says ``has_more``; exactly three is not a cut.
+    """
+    four = _ledger(
+        *(f"2026-10-1{d}T00:00:00Z | RULING | omnimarket: r{d}" for d in range(1, 5))
+    )
+    cut = _read(root, F.INVARIANTS, ledger=four)
+    assert [e.text.rsplit(": ", 1)[-1] for e in cut.entries[2:]] == ["r4", "r3", "r2"]
+    assert cut.has_more is True
+    three = _ledger(
+        *(f"2026-10-1{d}T00:00:00Z | RULING | omnimarket: r{d}" for d in range(1, 4))
+    )
+    whole = _read(root, F.INVARIANTS, ledger=three)
+    assert [e.text.rsplit(": ", 1)[-1] for e in whole.entries[2:]] == ["r3", "r2", "r1"]
+    assert whole.has_more is False

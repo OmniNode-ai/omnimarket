@@ -1,6 +1,6 @@
 name: node_projection_dlq_redrive_effect
 version: "1.0.0"
-description: "Re-project refused delegation records from the source coordinates on their dead letters."
+description: "Re-project refused delegation records from their dead letters, and replay quarantined records into the projection that refused them."
 omnibase_core_compat: ">=0.46.13,<0.47.0"
 entry_points:
   onex.nodes:

@@ -182,6 +182,18 @@ def test_a_backend_the_overlay_does_not_name_keeps_the_contract_budget(
     assert meter.messages == []
 
 
+def test_a_request_under_the_floor_is_not_sent_and_does_not_end_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OMN-23885: a small window is offered longer prompts, so the floor's refusal is an attempt
+    that was not sent, which the ladder climbs past, and no longer an error that ends the run."""
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path))
+    _overlay(tmp_path, window=65536, margin=512, ceiling=65536)
+    requests, result = _run(tmp_path, "inkling-lab", _Meter(65536 - 512 - 1023))
+    assert requests == []
+    assert result is None
+
+
 def test_no_literal_output_cap_or_margin_is_in_the_budget_code() -> None:
     sources = [
         REPO / "src/omnimarket/handlers/delegation_output_budget.py",
