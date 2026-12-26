@@ -53,7 +53,11 @@ _REMOTE_LANE_HANDLER = (
 # its import closure plus the contract-triggered paths summed to 1801.96 recorded seconds against the
 # selector's 1800 s bound, so every contract change there took the full suite and the two tests that
 # need the narrowed path failed on dev. A node nothing else imports keeps the margin as tests are added.
-_NARROWING_CONTRACT = "src/omnimarket/nodes/node_merge_sweep_effect/contract.yaml"
+# OMN-19684: at their measured seconds the tests any contract change starts take about 1219 s, and a
+# node named in this file also starts this file (162 s). That leaves 419 s here; node_merge_sweep_effect,
+# used before, leaves 357 s. No node can leave half the bound any more.
+_NARROWING_CONTRACT = "src/omnimarket/nodes/node_ticket_plan_compute/contract.yaml"
+_NARROWING_HEADROOM_SECONDS = 400
 # The same node's handler, for the tests that assert the narrowed path on a handler change; the
 # remote-lane compute handler's selection sat 0.7 s under the bound and tipped over with added tests.
 _NARROWING_HANDLER = (
@@ -476,7 +480,8 @@ def test_narrowing_fixture_contract_leaves_headroom_under_the_weight_bound() -> 
         )
     )
     assert decision.estimated_seconds is not None
-    assert decision.estimated_seconds <= policy.narrowed_bound_seconds / 2, (
+    headroom = policy.narrowed_bound_seconds - decision.estimated_seconds
+    assert headroom >= _NARROWING_HEADROOM_SECONDS, (
         f"{_NARROWING_CONTRACT} narrows to {decision.estimated_seconds:.0f} s of "
         f"{policy.narrowed_bound_seconds} s; pick a node with more headroom"
     )
@@ -1140,7 +1145,8 @@ def test_split_count_by_duration_mid_weight_gets_more_shards_than_paths() -> Non
         ModelSelectorRequest,
     )
 
-    policy = load_policy()
+    # A target well under the bound: the claim is about the rule, not today's policy figures.
+    policy = load_policy().model_copy(update={"target_shard_seconds": 600})
 
     class _FixedDurations:
         def __init__(self, durations: dict[str, float]) -> None:
