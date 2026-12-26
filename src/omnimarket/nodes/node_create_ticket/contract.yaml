@@ -1,6 +1,6 @@
 ---
 name: node_create_ticket
-contract_version: {major: 1, minor: 1, patch: 0}
+contract_version: {major: 1, minor: 2, patch: 0}
 node_type: compute
 runtime_profiles: [main]
 node_version: {major: 1, minor: 1, patch: 0}
@@ -20,6 +20,12 @@ description: >
   lane-created tickets of one UTC day that sit in a named project and clears each after
   rechecking its creation day, label and project (OMN-21723). A create under a parent does the
   same clear.
+
+dependencies:
+  - name: omnimarket.nodes.node_sprint_closer_effect
+    dependency_type: internal
+    description: "a create carries the requirement_report operation's reading of the filed description; it refuses nothing."
+    required: false
 
 handler_routing:
   routing_strategy: operation_match
@@ -197,6 +203,9 @@ inputs:
     required: false
 
 outputs:
+  requirement_report:
+    type: object
+    description: "create: what the ticket closer reads in the filed description, or that the reader was unavailable"
   status:
     type: str
     description: "created | read | searched | commented | transitioned | project_cleared | project_repaired | listed | dry_run | error"

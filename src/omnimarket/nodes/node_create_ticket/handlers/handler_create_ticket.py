@@ -97,6 +97,10 @@ from omnimarket.handlers.ticket_read_copies import (
 )
 from omnimarket.handlers.ticket_write_admission import admitted_assignees
 from omnimarket.inference.secret_store_resolver import resolve_api_key_loop_safe
+from omnimarket.models.model_requirement_report import (
+    EnumRequirementReportStatus,
+    ModelRequirementReport,
+)
 from omnimarket.models.model_ticket_io import (
     EnumTicketOperation,
     ModelCreateTicketRequest,
@@ -1090,7 +1094,9 @@ class HandlerCreateTicket:
         lane_id: str | None = None,
         require_description_stamp: bool = False,
         read_copies: TicketReadCopies | None = None,
+        requirement_reporter: Callable[[str], ModelRequirementReport] | None = None,
     ) -> None:
+        self._injectable_requirement_reporter = requirement_reporter
         self._copies = read_copies or SHARED_TICKET_READ_COPIES
         self._lane_id = lane_id
         self._require_description_stamp = require_description_stamp
@@ -1210,6 +1216,23 @@ class HandlerCreateTicket:
         )
 
         return CoreTicketGuard(lane)
+
+    def _requirement_report(self, description: str) -> ModelRequirementReport:
+        """The closer's reading of *description*; a report that cannot be made never stops a create."""
+        try:
+            read = self._injectable_requirement_reporter
+            if read is None:
+                from omnimarket.nodes.node_sprint_closer_effect import (
+                    report_requirements,
+                )
+
+                read = report_requirements
+            return read(description)
+        except Exception as exc:
+            return ModelRequirementReport(
+                status=EnumRequirementReportStatus.READER_UNAVAILABLE,
+                unavailable_reason=type(exc).__name__,
+            )
 
     def _get_lane_intake_policy(self) -> ModelLaneIntakePolicy:
         if self._injectable_lane_intake_policy is not None:
@@ -2201,7 +2224,14 @@ class HandlerCreateTicket:
 
         if request.dry_run:
             if preview is not None:
-                return preview.model_copy(update={"guard_path": guard_path})
+                return preview.model_copy(
+                    update={
+                        "guard_path": guard_path,
+                        "requirement_report": self._requirement_report(
+                            preview.description_body
+                        ),
+                    }
+                )
             return ModelCreateTicketResult(
                 status="dry_run",
                 route="free_text",
@@ -2209,6 +2239,7 @@ class HandlerCreateTicket:
                 team=request.team,
                 guard_path=guard_path,
                 description_body=description,
+                requirement_report=self._requirement_report(description),
                 dry_run=True,
             )
 
@@ -2226,11 +2257,18 @@ class HandlerCreateTicket:
                 raise RuntimeError(
                     "the Linear gateway does not support typed draft creation"
                 )
-            return draft_create.create(
+            created = draft_create.create(
                 client,
                 assignee_id=assignee_id,
                 label_names=[intake.label],
                 guard_final=guard_description,
+            )
+            return created.model_copy(
+                update={
+                    "requirement_report": self._requirement_report(
+                        created.description_body
+                    )
+                }
             )
 
         is_seam, interfaces = _detect_seam(request.title, request.description)
@@ -2268,6 +2306,7 @@ class HandlerCreateTicket:
             description_sha256_before=_sha256(""),
             description_sha256_after=_sha256(description),
             lines_added=description.split("\n") if description else [],
+            requirement_report=self._requirement_report(description),
             dry_run=False,
         )
 

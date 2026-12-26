@@ -4,7 +4,7 @@ name: node_sprint_closer_effect
 lifecycle: experimental
 node_type: EFFECT_GENERIC
 runtime_profiles: []
-contract_version: {major: 1, minor: 0, patch: 0}
+contract_version: {major: 1, minor: 1, patch: 0}
 node_version: "1.0.0"
 description: >-
   The sprint closer. Reads each open ticket of the current sprint once against its checks and sets it Done only when
@@ -62,6 +62,11 @@ handler_routing:
       handler:
         name: HandlerSprintCloserEligibility
         module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_eligibility
+    # OMN-28564: what the closer reads in a ticket text, report only. Ticket creation calls it.
+    - operation: requirement_report
+      handler:
+        name: HandlerRequirementReport
+        module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_requirement_report
 event_bus:
   subscribe_topics: []
   publish_topics: []

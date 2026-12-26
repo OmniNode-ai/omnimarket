@@ -16,6 +16,8 @@ from omnibase_core.models.ticket.model_ticket_contract import ModelTicketContrac
 from omnibase_core.models.ticket.model_ticket_draft import ModelTicketDraft
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.models.model_requirement_report import ModelRequirementReport
+
 _TICKET_IO_DEFAULTS = yaml.safe_load(
     (files("omnimarket.models") / "contract.yaml").read_text(encoding="utf-8")
 )["ticket_io"]
@@ -594,6 +596,14 @@ class ModelCreateTicketResult(BaseModel):
         default=None,
         exclude_if=_unset,
         description="list_comments: the comments created after since, in every team.",
+    )
+    requirement_report: ModelRequirementReport | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description=(
+            "create: what the ticket closer reads in the filed description. It never "
+            "refuses a create (OMN-28564)."
+        ),
     )
     comments_complete: bool | None = Field(
         default=None,
