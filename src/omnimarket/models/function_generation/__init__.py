@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Typed models shared by the function generation reducer and orchestrator."""
+
+from omnimarket.models.function_generation.model_contract import (
+    EnumCheckSource,
+    EnumValueType,
+    ModelArgument,
+    ModelDoneCheck,
+    ModelFunctionSpec,
+    ModelGenerationContract,
+    ModelLevelSpec,
+    ModelParameter,
+    ModelPartSpec,
+    ModelRequirement,
+    ModelTypedValue,
+)
+from omnimarket.models.function_generation.model_messages import (
+    EnumGateStatus,
+    EnumGenerationLevel,
+    EnumRunOutcome,
+    ModelCheckResult,
+    ModelGateState,
+    ModelGenerationEnded,
+    ModelGenerationReduceInput,
+    ModelGenerationReduceOutput,
+    ModelGenerationRunRequest,
+    ModelGenerationState,
+    ModelGenerationTaskRequested,
+    ModelGenerationVerdict,
+    ModelTestRunCompleted,
+    ModelTestRunRequest,
+)
+
+__all__ = [
+    "EnumCheckSource",
+    "EnumGateStatus",
+    "EnumGenerationLevel",
+    "EnumRunOutcome",
+    "EnumValueType",
+    "ModelArgument",
+    "ModelCheckResult",
+    "ModelDoneCheck",
+    "ModelFunctionSpec",
+    "ModelGateState",
+    "ModelGenerationContract",
+    "ModelGenerationEnded",
+    "ModelGenerationReduceInput",
+    "ModelGenerationReduceOutput",
+    "ModelGenerationRunRequest",
+    "ModelGenerationState",
+    "ModelGenerationTaskRequested",
+    "ModelGenerationVerdict",
+    "ModelLevelSpec",
+    "ModelParameter",
+    "ModelPartSpec",
+    "ModelRequirement",
+    "ModelTestRunCompleted",
+    "ModelTestRunRequest",
+    "ModelTypedValue",
+]
