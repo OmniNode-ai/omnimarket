@@ -9,8 +9,8 @@ the added backend is a fallback for; the routing authority appends one mirrored
 tier entry per rung AFTER the tier's existing models when it loads the ladder.
 
 ``mode`` says how the mirrored entry shares work with its rung. ``fallback``
-(the default) reaches the added backend only when the rung is unroutable or
-already tried. ``spread`` also shares first-choice traffic with the rung: each
+(the default) reaches the added backend when the rung is unroutable or already
+tried, or when the rung has runs in flight and the added backend reads idle. ``spread`` also shares first-choice traffic with the rung: each
 request picks one member of the group by a stable hash of its correlation id,
 so a second host serving the same model takes about half the load (OMN-19215
 AC4, RULING ledger:4257). Either way a transport failure on the member picked
@@ -61,8 +61,9 @@ class ModelDelegationBackendPlacement(BaseModel):
     mode: EnumBackendPlacementMode = Field(
         default=EnumBackendPlacementMode.FALLBACK,
         description=(
-            "fallback: offered only when the rung is unroutable or already "
-            "tried. spread: shares first-choice traffic with the rung, one "
+            "fallback: offered when the rung is unroutable or already tried, "
+            "or takes a first choice while the rung has runs in flight and it "
+            "reads idle. spread: shares first-choice traffic with the rung, one "
             "member per request chosen by a stable hash of the correlation id."
         ),
     )

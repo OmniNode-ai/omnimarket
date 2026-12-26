@@ -114,6 +114,7 @@ def test_contract_declares_an_effect_that_writes_a_ledger_row_and_nothing_else()
     assert declared["descriptor"]["side_effects"] == [
         "ledger-append",
         "postgres-read-over-ssh",
+        "projection-read",
     ]
     assert declared["overlay"]["node"] == "node_delegation_completion_rate_effect"
 
