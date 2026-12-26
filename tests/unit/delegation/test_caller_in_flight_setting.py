@@ -7,6 +7,7 @@ from __future__ import annotations
 import inspect
 import json
 import logging
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -67,11 +68,17 @@ def _set(value: object) -> ModelOverlaySettingSetRequest:
 
 
 def _declare(monkeypatch: pytest.MonkeyPatch, store: _Store | None) -> None:
-    """Stand in for what the install's own inputs declare."""
+    """Stand in for what the install's own inputs declare, with no lane store behind it."""
     monkeypatch.setattr(
         delegation_caller_bound_reader,
         "declared_store_from_inputs",
         lambda *_: store,
+    )
+    monkeypatch.setattr(
+        delegation_caller_bound_reader,
+        "resolve_lane_overlay_store",
+        lambda *_: None,
+        raising=False,
     )
 
 
@@ -128,6 +135,63 @@ def test_an_install_with_no_store_has_no_bound(
     wrapped = vars(declared_source.resolve_declared_overlay_store)["__wrapped__"]
     monkeypatch.setattr(declared_source, "resolve_declared_overlay_store", wrapped)
     assert read_caller_runs_in_flight(environ={}) is None
+
+
+def _lane_host(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store: _Store
+) -> dict[str, str]:
+    """A lane host as it is: no store kind declared, only the loader's overlay under a declared root.
+
+    Only the read of the snapshot topic is stood in for; the overlay is found and parsed for real.
+    """
+    wrapped = vars(declared_source.resolve_declared_overlay_store)["__wrapped__"]
+    monkeypatch.setattr(declared_source, "resolve_declared_overlay_store", wrapped)
+    overlay = tmp_path / "node_overlay_store_load_effect" / "overlay.yaml"
+    overlay.parent.mkdir()
+    overlay.write_text("bus: kafka\nbus_lane: dev\nloaded_by: test\n", "utf-8")
+    monkeypatch.setattr(
+        declared_source,
+        "_store_at",
+        lambda *_: declared_source.LaneStore(store=store, name="snapshot"),
+    )
+    return {"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path)}
+
+
+def test_a_host_that_declares_no_store_kind_reads_what_settings_get_reads(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    store = _Store({"document": {"runs_in_flight": 2}})
+    environ = _lane_host(monkeypatch, tmp_path, store)
+    assert read_caller_runs_in_flight(environ) == 2
+    assert store.asked == [OVERLAY]
+    assert _warnings(caplog) == []
+
+
+def test_a_lane_host_whose_store_does_not_answer_says_so_and_bounds_to_one(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    store = _Store(error=ConnectionError("unreachable"))
+    environ = _lane_host(monkeypatch, tmp_path, store)
+    assert read_caller_runs_in_flight(environ) == 1
+    (warning,) = _warnings(caplog)
+    assert "store_unanswered" in warning
+
+
+def test_a_lane_host_with_a_broken_bus_pointer_says_so_and_bounds_to_one(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    environ = _lane_host(monkeypatch, tmp_path, _Store())
+    overlay = tmp_path / "node_overlay_store_load_effect" / "overlay.yaml"
+    overlay.write_text("bus: carrier-pigeon\n", "utf-8")
+    assert read_caller_runs_in_flight(environ) == 1
+    (warning,) = _warnings(caplog)
+    assert "store_unanswered" in warning
 
 
 def test_a_store_with_no_record_has_no_bound(monkeypatch: pytest.MonkeyPatch) -> None:
