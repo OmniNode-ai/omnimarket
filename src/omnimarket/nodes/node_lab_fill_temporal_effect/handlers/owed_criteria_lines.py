@@ -168,17 +168,21 @@ def merged_deliveries(
     return tuple(found.values())
 
 
-def command_ticket_reader(command: str, *, timeout_seconds: int) -> TicketReader:
+def command_ticket_reader(
+    command: str, *, timeout_seconds: int, max_age_s: int = 0
+) -> TicketReader:
     """The ticket through the ticket read command (``onex ticket read``), which answers its terminal event as the last
-    line of standard output. Any other answer is unread."""
+    line of standard output. Any other answer is unread. Above zero, ``max_age_s`` lets the ticket node answer from
+    its kept copy."""
     argv = shlex.split(command)
+    age = ["--max-age-s", str(max_age_s)] if max_age_s > 0 else []
 
     def read(ticket: str) -> TicketFacts | None:
         if not argv:
             return None
         try:
             done = subprocess.run(
-                [*argv, ticket],
+                [*argv, *age, ticket],
                 capture_output=True,
                 text=True,
                 timeout=timeout_seconds,

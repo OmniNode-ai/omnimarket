@@ -10,7 +10,7 @@ summary: >-
   rate-limit answer ends a batch's Linear calls, and the settings store or the contract bounds how many reads run at once.
   A read and each batch entry cost one Linear request, a caller may accept a shared copy up to a settings store ceiling,
   and a rate-limit refusal names when the allowance returns.
-delivers: ["AC8"]
+delivers: ["AC10"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -55,6 +55,12 @@ requirements:
     acceptance:
       - id: "AC8"
         statement: "AC8: isolated: a ticket read is answered within 30 seconds while a done check of another ticket is running in the ticketing node"
+  - id: "req-omn27938-request-names-asker"
+    statement: >-
+      The ticketing node writes one line per request naming who asked, what for and whether a kept copy answered.
+    acceptance:
+      - id: "AC10"
+        statement: "AC10: the ticketing node logs the asker, operation and ticket of every request and whether the shared copy answered, and a request with no asker says so"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -161,4 +167,25 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27938 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_linear_ticket_write_effect/test_ticket_read_answered_while_done_check_runs.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27938-request-names-asker"
+    description: >-
+      The consumer effect over the real ticket handler and a counting transport: one line for a read, a read answered from
+      the copy and a batch, a line for a failed request with no exception text, and a command with no asker refused with a
+      line that says so. It fails at the merge base, which writes no such line.
+    source: "manual"
+    binds_ac: ["AC10"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_create_ticket/test_ticket_request_names_asker.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27938-integration-proof-asker"
+    description: >-
+      On a lab host, at the pushed sha, the two new test files run through the lab work unit (only the local Done gate runs
+      this unbound check). It binds no acceptance criterion; the deployed node's log is read back after the lab rollout.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27938 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_create_ticket/test_ticket_request_names_asker.py tests/nodes/node_lab_fill_temporal_effect/test_fill_ticket_reads_pass_the_stored_copy_age.py -q --no-cov -p no:randomly"
         cwd: "."

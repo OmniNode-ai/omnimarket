@@ -16,6 +16,7 @@ import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from omnimarket.handlers.ticket_read_batch_bound import read_copy_reader_max_age_s
 from omnimarket.models.ticket_query.model_ticket_facts import ModelTicketFactsOutput
 from omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_ticket_read_command import (
     load_ticket_read_command,
@@ -32,11 +33,13 @@ class CommandTicketFactsReader:
     argv: tuple[str, ...]
     timeout_seconds: int
     closed_state_types: Mapping[str, str]
+    max_age_s: int = 0
 
     def read(self, ticket: str) -> ModelTicketFactsOutput:
+        age = ["--max-age-s", str(self.max_age_s)] if self.max_age_s > 0 else []
         try:
             done = subprocess.run(
-                [*self.argv, ticket],
+                [*self.argv, *age, ticket],
                 capture_output=True,
                 text=True,
                 timeout=self.timeout_seconds,
@@ -81,4 +84,6 @@ def ticket_facts_reader(environ: Mapping[str, str]) -> ProtocolLabFillTicketFact
         argv=tuple(shlex.split(command)),
         timeout_seconds=declared.timeout_seconds,
         closed_state_types=declared.closed_state_types,
+        # OMN-27938: the next fill pass reads the same tickets again.
+        max_age_s=read_copy_reader_max_age_s(),
     )

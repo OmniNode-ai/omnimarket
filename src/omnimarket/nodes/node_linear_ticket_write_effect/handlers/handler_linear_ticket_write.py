@@ -45,6 +45,7 @@ from omnimarket.models.ticket_write_io import (
     ModelTicketWriteCompleted,
     ModelTicketWriteFailed,
     ModelTicketWriteRequest,
+    log_token,
 )
 from omnimarket.nodes.node_create_ticket import (
     HandlerCreateTicket,
@@ -64,6 +65,38 @@ _RECORD_LIMIT = 1024
 # traceback before its exception line (OMN-25667).
 _CAUSE_LIMIT = 4500
 _LOG = logging.getLogger(__name__)
+
+
+def _shared_copy_text(
+    request: ModelTicketWriteRequest, result: ModelCreateTicketResult | None
+) -> str:
+    """``yes``, ``no`` or ``k/n`` for a read; ``n/a`` for an operation no copy can answer."""
+    if request.operation is EnumTicketOperation.READ:
+        return "yes" if result is not None and result.copy_answered else "no"
+    if request.operation is EnumTicketOperation.READ_BATCH:
+        answered = result.copy_answered if result is not None else None
+        return f"{answered or 0}/{len(set(request.ticket_ids))}"
+    return "n/a"
+
+
+def _log_request(
+    request: ModelTicketWriteRequest, result: ModelCreateTicketResult | None
+) -> None:
+    """One line per request: who asked, for what, and whether a kept copy answered (OMN-27938)."""
+    tickets = request.ticket_ids or [
+        request.ticket_id or (result.ticket_id if result is not None else "")
+    ]
+    _LOG.info(
+        "ticket request: asker=%s run=%s operation=%s ticket=%s shared_copy=%s correlation_id=%s",
+        request.requested_by_lane,
+        log_token(request.requested_by_run),
+        request.operation.value,
+        ",".join(log_token(ticket) for ticket in tickets),
+        _shared_copy_text(request, result),
+        request.correlation_id,
+    )
+
+
 # Operations that change nothing in Linear: no write lock and no replay record.
 _READ_OPERATIONS = frozenset(
     {
@@ -182,69 +215,81 @@ class HandlerLinearTicketWriteEffect:
             request.operation.value,
             request.idempotency_key,
         )
+        answered: ModelCreateTicketResult | None = None
         read_only = request.operation in _READ_OPERATIONS
         cacheable = not read_only and not request.dry_run and request.draft is None
-        async with contextlib.nullcontext() if read_only else self._lock:
-            # Inside the lock, so writes keep their arrival order. A Done write's
-            # own read arrives later and is not waited for.
-            if not read_only and earlier_reads:
-                await asyncio.wait(earlier_reads)
-            if cacheable and key in self._done:
-                previous, cached = self._done[key]
-                if previous != fingerprint:
-                    return failed("idempotency_conflict")
-                return cached.model_copy(
-                    update={"correlation_id": request.correlation_id, "replayed": True}
-                )
-            try:
-                core = self._factory(request.requested_by_lane)
-                result = await asyncio.to_thread(core.handle, request.ticket_request())
-            except TicketRateLimitedError as exc:
-                _LOG.warning("linear ticket write: rate limited")
-                return failed(
-                    "rate_limited", ["exception:InfraRateLimitedError"]
-                ).model_copy(update={"retry_at": exc.retry_at})
-            except TicketDraftError as exc:
-                return failed(exc.reason)
-            except TicketGuardRefusedError as exc:
-                return failed("guard_refused", exc.finding_codes)
-            except (TicketGuardUnavailableError, LaneIntakeRefusedError):
-                return failed("guard_unavailable")
-            except (SecretResolutionError, SecretStoreConfigurationError):
-                # The consumer cannot resolve the Linear key: say so, with the
-                # exception type only (its text is never put on a terminal).
-                _LOG.warning("linear ticket write: Linear key unresolved")
-                return failed("secret_unavailable", ["linear_api_key_unresolved"])
-            except DoneWriteRefusedError as exc:
-                _LOG.warning(
-                    "linear ticket write: done write refused (%s)",
-                    type(exc).__name__,
-                )
-                return failed(
-                    "done_write_refused",
-                    ["done_write_gate_refused"],
-                    cause=exc.decision.reason[:_CAUSE_LIMIT],
-                )
-            except Exception as exc:
-                # Exception text may contain HTTP headers or adapter credentials,
-                # so the log and the terminal carry the type name alone.
-                _LOG.warning(
-                    "linear ticket write: operation failed (%s)", type(exc).__name__
-                )
-                return failed(
-                    "linear_error" if request.draft is not None else "operation_failed",
-                    [f"exception:{type(exc).__name__}"],
-                )
-            if result.status == "refused":
-                return failed(result.refusal or "refused", result.finding_codes)
-            if result.status == "error":
-                return failed("invalid_request", result.finding_codes)
-            completed = ModelTicketWriteCompleted(**identity, result=result)
-            if request.draft_id is not None and not request.dry_run:
-                # The contract-routed dispatch awaits each publish in order.
-                return publish_written_event(request.draft_id, result), completed
-            if cacheable:
-                self._done[key] = (fingerprint, completed)
-                while len(self._done) > _RECORD_LIMIT:
-                    self._done.popitem(last=False)
-            return completed
+        try:
+            async with contextlib.nullcontext() if read_only else self._lock:
+                # Inside the lock, so writes keep their arrival order. A Done write's
+                # own read arrives later and is not waited for.
+                if not read_only and earlier_reads:
+                    await asyncio.wait(earlier_reads)
+                if cacheable and key in self._done:
+                    previous, cached = self._done[key]
+                    if previous != fingerprint:
+                        return failed("idempotency_conflict")
+                    return cached.model_copy(
+                        update={
+                            "correlation_id": request.correlation_id,
+                            "replayed": True,
+                        }
+                    )
+                try:
+                    core = self._factory(request.requested_by_lane)
+                    result = await asyncio.to_thread(
+                        core.handle, request.ticket_request()
+                    )
+                    answered = result
+                except TicketRateLimitedError as exc:
+                    _LOG.warning("linear ticket write: rate limited")
+                    return failed(
+                        "rate_limited", ["exception:InfraRateLimitedError"]
+                    ).model_copy(update={"retry_at": exc.retry_at})
+                except TicketDraftError as exc:
+                    return failed(exc.reason)
+                except TicketGuardRefusedError as exc:
+                    return failed("guard_refused", exc.finding_codes)
+                except (TicketGuardUnavailableError, LaneIntakeRefusedError):
+                    return failed("guard_unavailable")
+                except (SecretResolutionError, SecretStoreConfigurationError):
+                    # The consumer cannot resolve the Linear key: say so, with the
+                    # exception type only (its text is never put on a terminal).
+                    _LOG.warning("linear ticket write: Linear key unresolved")
+                    return failed("secret_unavailable", ["linear_api_key_unresolved"])
+                except DoneWriteRefusedError as exc:
+                    _LOG.warning(
+                        "linear ticket write: done write refused (%s)",
+                        type(exc).__name__,
+                    )
+                    return failed(
+                        "done_write_refused",
+                        ["done_write_gate_refused"],
+                        cause=exc.decision.reason[:_CAUSE_LIMIT],
+                    )
+                except Exception as exc:
+                    # Exception text may contain HTTP headers or adapter credentials,
+                    # so the log and the terminal carry the type name alone.
+                    _LOG.warning(
+                        "linear ticket write: operation failed (%s)", type(exc).__name__
+                    )
+                    return failed(
+                        "linear_error"
+                        if request.draft is not None
+                        else "operation_failed",
+                        [f"exception:{type(exc).__name__}"],
+                    )
+                if result.status == "refused":
+                    return failed(result.refusal or "refused", result.finding_codes)
+                if result.status == "error":
+                    return failed("invalid_request", result.finding_codes)
+                completed = ModelTicketWriteCompleted(**identity, result=result)
+                if request.draft_id is not None and not request.dry_run:
+                    # The contract-routed dispatch awaits each publish in order.
+                    return publish_written_event(request.draft_id, result), completed
+                if cacheable:
+                    self._done[key] = (fingerprint, completed)
+                    while len(self._done) > _RECORD_LIMIT:
+                        self._done.popitem(last=False)
+                return completed
+        finally:
+            _log_request(request, answered)

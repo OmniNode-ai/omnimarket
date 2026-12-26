@@ -63,6 +63,7 @@ from omnimarket.handlers.process_environment import (
     process_environment,
 )
 from omnimarket.handlers.rsd_version import load_rsd_settings
+from omnimarket.handlers.ticket_read_batch_bound import read_copy_reader_max_age_s
 from omnimarket.models.lane_settlement import (
     ModelOpenClaim,
 )
@@ -1589,6 +1590,8 @@ def _ticket_reader(config: Mapping[str, Any], env: Mapping[str, str]) -> TicketR
         command_ticket_reader(
             env.get(command_env, "") or str(declared.get(command_env, "")),
             timeout_seconds=int(owed["read_timeout_seconds"]),
+            # OMN-27938: the next tick reads the same queued tickets again.
+            max_age_s=read_copy_reader_max_age_s(),
         )
     )
 

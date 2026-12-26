@@ -1617,6 +1617,7 @@ class HandlerCreateTicket:
         ticket_id = str(request.ticket_id)
         max_age_s = self._allowed_age(request)
         hit = self._copies.get(ticket_id, max_age_s, full=True)
+        from_copy = hit is not None and hit[0].history_next is None
         if hit is None or hit[0].history_next is not None:
             tracker = self._get_tracker()
 
@@ -1633,6 +1634,7 @@ class HandlerCreateTicket:
         asked_age = request.max_age_s > 0
         return ModelCreateTicketResult(
             status="read",
+            copy_answered=int(from_copy),
             operation=EnumTicketOperation.READ,
             ticket_id=snapshot.ticket_id,
             ticket_url=snapshot.ticket_url,
@@ -1912,7 +1914,10 @@ class HandlerCreateTicket:
                 retry_at=retry_at,
             )
 
+        from_copy: set[str] = set()
+
         async def _one(ticket_id: str) -> ModelTicketBatchEntry:
+            kept = self._copies.get(ticket_id, max_age_s, full=False) is not None
             if stop.hit and self._copies.get(ticket_id, max_age_s, full=False) is None:
                 return _unread(ticket_id, _RATE_LIMITED, self._copies.blocked_until())
             try:
@@ -1934,6 +1939,8 @@ class HandlerCreateTicket:
             except Exception as exc:
                 # The type name alone: exception text can carry adapter headers.
                 return _unread(ticket_id, type(exc).__name__)
+            if kept:
+                from_copy.add(ticket_id)
             asked_age = request.max_age_s > 0
             chain_limited = snapshot.chain_unread_reason == _RATE_LIMITED
             return ModelTicketBatchEntry(
@@ -1965,11 +1972,13 @@ class HandlerCreateTicket:
             finally:
                 await tracker.close()
 
+        entries = _run_coroutine(_all)
         return ModelCreateTicketResult(
             status="read_batch",
             operation=EnumTicketOperation.READ_BATCH,
             team=request.team,
-            batch=_run_coroutine(_all),
+            batch=entries,
+            copy_answered=len(from_copy),
         )
 
     def _list_open(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
