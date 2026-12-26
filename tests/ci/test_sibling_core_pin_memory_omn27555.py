@@ -44,6 +44,7 @@ MEMORY_CORE_TAGS: tuple[tuple[str, str], ...] = (
     ("e5760e8df0f5", "dev-20261219161842-18a7f14ef3f6"),
     ("59b18477be54", "dev-20261221092308-c0b38edbe005"),
     ("2226417de017", "dev-20261221092308-c0b38edbe005"),
+    ("f8d86809fb51", "dev-20261225082526-7225d4e68f40"),
 )
 
 _TAG = re.compile(r"^dev-[0-9]{14}-(?P<sha12>[0-9a-f]{12})$")
@@ -130,7 +131,7 @@ def test_sibling_pin_negative_control() -> None:
     other = _moved_core(text, "dev-20261208172827-e5ce777be567")
     assert len(sibling_pin_conflicts(other)) == 1
     unknown_sibling = text.replace(
-        "dev-20261224163734-2226417de017", "dev-20261214164137-ffffffffffff"
+        "dev-20261226030449-f8d86809fb51", "dev-20261214164137-ffffffffffff"
     )
     assert "no recorded core tag" in sibling_pin_conflicts(unknown_sibling)[0]
 
