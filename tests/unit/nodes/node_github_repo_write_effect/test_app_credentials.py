@@ -324,6 +324,8 @@ def test_inmemory_cli_pr_create_goes_out_as_the_writer_app(monkeypatch, caplog):
     monkeypatch.setattr(module, "UrllibGithubLandingTransport", transport)
     # This test covers app credentials; the OMN-17427 duplicate guard has its own suite.
     monkeypatch.setattr(scm_cli, "refuse_or_continue", lambda **_: None)
+    # So has the OMN-27100 ready limit; its stderr line would break the JSON read below.
+    monkeypatch.setattr(scm_cli, "waiting_label", lambda *_: "")
     caplog.set_level(logging.DEBUG)
     answer = CliRunner().invoke(
         scm_group,

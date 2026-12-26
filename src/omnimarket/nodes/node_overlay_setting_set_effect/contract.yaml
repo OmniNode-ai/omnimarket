@@ -280,6 +280,30 @@ settable_settings:
     path: max_lanes
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
     first_document: {}
+  # OMN-27100: the landing order and each repository's ready limit. The store holds the only values; with no record the
+  # ready limit writes nothing. The first ``document`` set creates the record; after that one value is set on its own.
+  - overlay_id: landing_priority
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.landing_priority:ModelLandingPriority"
+    first_document: {}
+    whole_document: true
+  - overlay_id: landing_priority
+    loader_asserted: false
+    key: act
+    path: act
+    document_model: "omnimarket.models.landing_priority:ModelLandingPriority"
+  - overlay_id: landing_priority
+    loader_asserted: false
+    key: classes
+    path: classes
+    document_model: "omnimarket.models.landing_priority:ModelLandingPriority"
+  - overlay_id: landing_priority
+    loader_asserted: false
+    key: "repositories.{repository}.ready"
+    path: "repositories/{repository}/ready"
+    document_model: "omnimarket.models.landing_priority:ModelLandingPriority"
   # OMN-28209: when the lane queue fill sends no third job after empty endings. Off until the record holds both keys.
   - overlay_id: lane_queue_empty_endings
     loader_asserted: false
@@ -653,6 +677,14 @@ settable_settings:
     document_model: "omnimarket.models.delegation.model_delegate_skill_time_budget:ModelDelegateSkillTimeBudget"
     first_document: {}
     whole_document: true
+  # OMN-23885: the shortest answer worth asking a local model server for, in tokens. Routing and dispatch read it when a server's
+  # window does not hold the backend's whole output limit; with no record only a prompt that leaves no room at all is refused.
+  - overlay_id: delegation_smallest_answer
+    loader_asserted: false
+    key: smallest_answer_tokens
+    path: smallest_answer_tokens
+    document_model: "omnimarket.models.delegation.model_smallest_answer:ModelSmallestAnswer"
+    first_document: {}
   # OMN-26903: the landing worker's clock (wait bound, engine minimum, push reserve, start minimum, lease cap, re-stamp margin, push timeout, lane memory cap). The landing
   # controller and its workers read it from the store on every tick; with no record they run the measured defaults of their own reader. The
   # document is the whole overlay (six values, no default here), so the first set creates the record.
@@ -784,6 +816,11 @@ settable_settings:
     key: repo_variables
     path: repo_variables
     document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteSettableOverlay"
+  # OMN-27100: the labels a pr_label write may add or remove; the ready limit's waiting label must be one of them.
+  - overlay_id: node_github_repo_write_effect
+    key: pr_label.allowed_labels
+    path: pr_label/allowed_labels
+    document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteSettableOverlay"
   # OMN-27927: logins whose comments count as the pull request's own; operational, so a new login is set here, never added to the overlay file.
   - overlay_id: node_github_repo_write_effect
     key: comment_author_logins
@@ -795,16 +832,6 @@ settable_settings:
     key: lab_parity
     path: lab_parity
     document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteSettableOverlay"
-  # OMN-21947: the work-ledger parity receipt writer's database login (host, database, db_user and the secret store reference of
-  # the password). The record holds the reference only, never the password. The writer's required keys have no default, so the value
-  # is the whole document, and the first set creates the record.
-  - overlay_id: node_work_ledger_parity_receipt_dsn
-    loader_asserted: false
-    key: login
-    path: login
-    document_model: "omnimarket.nodes.node_work_ledger_parity_receipt_effect.models.model_parity_receipt:ModelParityReceiptDsnDocument"
-    first_document: {}
-    whole_document: true
   # OMN-28366: the database standby alarm's login and limits. The record holds the password's secret NAME, never the secret.
   # Its required keys have no default, so the first set writes the whole document; a limit is then set alone by its own key.
   - overlay_id: node_lab_alarm_db_standby
