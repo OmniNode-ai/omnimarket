@@ -57,6 +57,15 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_ticket_slots.py -q --no-cov -n 0 -p no:randomly -k running_workflow_survives_the_change
         cwd: .
+  - id: dod-omn28510-stored-limits
+    description: The silence and the beat of a ticket read come from the stored record; an unstored value refuses the run by name.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_ticket_slots.py -q --no-cov -n 0 -p no:randomly -k "stored_values or stored_record or stored_silence or before_any_read or real_server"
+        cwd: .
   - id: dod-omn28510-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the

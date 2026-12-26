@@ -123,6 +123,8 @@ class SprintCloserActivities:
 
     @activity.defn(name=LIST_ACTIVITY)
     def list_tickets(self, plan_json: str) -> str:
+        # Read before the list, so a value that is not stored refuses before any ticket is read.
+        limits = self._sources.ticket_read_limits()
         ids = self._sources.list_ticket_ids(
             ModelSprintCloserPlan.model_validate_json(plan_json)
         )
@@ -130,18 +132,22 @@ class SprintCloserActivities:
             ticket_ids=tuple(ids),
             batch_width=self._sources.batch_width,
             run_budget_seconds=self._sources.run_budget_seconds,
-            heartbeat_timeout_seconds=self._sources.heartbeat_timeout_seconds,
+            heartbeat_timeout_seconds=limits.activity_heartbeat_timeout_seconds,
         ).model_dump_json()
 
     # A cancelled or timed-out read is not interrupted part way through its writes: its own limits end it.
     @activity.defn(name=TICKET_ACTIVITY, no_thread_cancel_exception=True)
     def run_ticket(self, plan_json: str, ticket_id: str) -> str:
         plan = ModelSprintCloserPlan.model_validate_json(plan_json)
-        with _beating(
-            ticket_id,
-            self._sources.heartbeat_interval_seconds,
-            plan.activity_timeout_seconds,
-        ):
+        # A read a run in batches scheduled asks for no heartbeat, so that run needs no stored value to end.
+        beating: contextlib.AbstractContextManager[None] = contextlib.nullcontext()
+        if activity.info().heartbeat_timeout is not None:
+            beating = _beating(
+                ticket_id,
+                self._sources.ticket_read_limits().activity_heartbeat_interval_seconds,
+                plan.activity_timeout_seconds,
+            )
+        with beating:
             return self._sources.run_ticket(plan, ticket_id).model_dump_json()
 
 

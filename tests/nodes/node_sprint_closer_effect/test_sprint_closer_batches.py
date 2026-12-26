@@ -42,6 +42,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserPlan,
     ModelSprintCloserRunResult,
 )
+from tests.nodes.node_sprint_closer_effect.closer_seam import stored_limits
 
 pytestmark = pytest.mark.unit
 
@@ -119,9 +120,8 @@ def _sources(
         read_order=TicketReadOrder(state_dir),
         batch_width=width,
         run_budget_seconds=budget,
+        ticket_read_limits=stored_limits(),
     )
-    # These tests move the server's clock during a read, which no real heartbeat can keep up with.
-    sources.heartbeat_timeout_seconds = 5000
     return sources
 
 

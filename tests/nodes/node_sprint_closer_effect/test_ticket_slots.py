@@ -23,6 +23,7 @@ empty list                                no outcomes, nothing unreached, run ve
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import threading
 import time
@@ -30,26 +31,32 @@ import uuid
 from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 from temporalio import activity
-from temporalio.client import WorkflowHistory
+from temporalio.client import WorkflowFailureError, WorkflowHistory
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
+from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
 from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_run_verdict import (
     CloserRunVerdict,
 )
-from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
+    LIMITS_SETTING_ID,
+    read_ticket_read_limits,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     LinearIssue,
     LiveSprintCloserSources,
     TicketReadOrder,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer import (
+    TICKET_ACTIVITY,
     WORKFLOW_NAME,
     SprintCloserActivities,
     SprintCloserWorkflow,
@@ -57,9 +64,11 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer 
 from omnimarket.nodes.node_sprint_closer_effect.models import (
     EnumCheckStatus,
     ModelCheckResult,
+    ModelSprintCloserLimits,
     ModelSprintCloserPlan,
     ModelSprintCloserRunResult,
 )
+from tests.nodes.node_sprint_closer_effect.closer_seam import stored_limits
 
 pytestmark = pytest.mark.unit
 
@@ -139,11 +148,7 @@ def _sources(
 
 
 def _beats(sources: LiveSprintCloserSources, timeout: int, interval: float) -> None:
-    for name, value in (
-        ("heartbeat_timeout_seconds", timeout),
-        ("heartbeat_interval_seconds", interval),
-    ):
-        setattr(sources, name, value)
+    sources.ticket_read_limits = stored_limits(timeout, interval)
 
 
 def _plan(**kw: object) -> str:
@@ -339,6 +344,7 @@ async def test_cut_read_starts_again_but_a_read_past_its_limit_does_not(
 def _beat_times(sources: LiveSprintCloserSources, plan: str) -> list[float]:
     times: list[float] = []
     env = ActivityEnvironment()
+    env.info = dataclasses.replace(env.info, heartbeat_timeout=timedelta(seconds=600))
     env.on_heartbeat = lambda *_: times.append(time.monotonic())
     env.run(
         SprintCloserActivities(sources, CloserRunVerdict()).run_ticket, plan, "OMN-1"
@@ -369,16 +375,17 @@ def test_cut_read_starts_again_and_the_beat_stops_at_the_read_limit(
     assert max(times) - started < 1.5, "the heartbeat kept a hung read alive"
 
 
-def test_cut_read_starts_again_within_two_minutes_by_the_declared_values() -> None:
-    cfg = runtime_sprint_closer.load_config()
-    timeout = cast(int, cfg["activity_heartbeat_timeout_seconds"])
-    interval = cast(int, cfg["activity_heartbeat_interval_seconds"])
-    assert 0 < interval < timeout
-    assert (
-        timeout
-        + ModelSprintCloserPlan.model_fields["retry_initial_seconds"].default * 2
-        < 120
-    )
+async def _store(document: dict[str, int] | None) -> InMemoryOverlayStore:
+    store = InMemoryOverlayStore()
+    if document is not None:
+        await store.write_version(
+            {
+                "overlay_id": LIMITS_SETTING_ID,
+                "document": cast(Any, document),
+                "loaded_at": datetime.now(UTC).isoformat(),
+            }
+        )
+    return store
 
 
 def _marked(history: WorkflowHistory) -> bool:
@@ -432,3 +439,160 @@ async def test_running_workflow_survives_the_change_and_unreached_are_read_first
     _beats(again, timeout=5000, interval=0.2)
     second, _ = await _run(env, again, plan)
     assert [o.ticket_id for o in second.outcomes] == ids[2:4]
+
+
+async def test_cut_read_starts_again_after_the_stored_silence(
+    env: WorkflowEnvironment, tmp_path: Path
+) -> None:
+    """The silence a ticket read is given is the stored one, and so is how often it beats."""
+    ids = _ids(2)
+    sources = _sources(FakeDod(), ids, tmp_path)
+    sources.ticket_read_limits = stored_limits(timeout=47, interval=0.2)
+    _, history = await _run(env, sources, _plan())
+    scheduled = [
+        e.activity_task_scheduled_event_attributes
+        for e in history.events
+        if e.activity_task_scheduled_event_attributes.activity_type.name
+        == TICKET_ACTIVITY
+    ]
+    assert [a.heartbeat_timeout.ToSeconds() for a in scheduled] == [47, 47]
+
+
+@pytest.mark.parametrize(
+    ("document", "named"),
+    [
+        (None, "activity_heartbeat_timeout_seconds"),
+        (
+            {"activity_heartbeat_timeout_seconds": 60},
+            "fields ['activity_heartbeat_interval_seconds']",
+        ),
+        (
+            {"activity_heartbeat_interval_seconds": 10},
+            "fields ['activity_heartbeat_timeout_seconds']",
+        ),
+        (
+            {
+                "activity_heartbeat_timeout_seconds": 10,
+                "activity_heartbeat_interval_seconds": 10,
+            },
+            "fields ['<document>']",
+        ),
+    ],
+)
+async def test_cut_read_starts_again_only_with_stored_values_that_name_themselves(
+    document: dict[str, int] | None, named: str
+) -> None:
+    store = await _store(document)
+    with pytest.raises(NodeOverlayError) as refused:
+        read_ticket_read_limits(store, environ={})
+    assert LIMITS_SETTING_ID in str(refused.value)
+    assert named in str(refused.value)
+
+
+async def test_cut_read_starts_again_by_values_read_from_the_stored_record() -> None:
+    store = await _store(
+        {
+            "activity_heartbeat_timeout_seconds": 47,
+            "activity_heartbeat_interval_seconds": 9,
+        }
+    )
+    limits = read_ticket_read_limits(store, environ={})
+    assert (
+        limits.activity_heartbeat_timeout_seconds,
+        limits.activity_heartbeat_interval_seconds,
+    ) == (47, 9)
+
+
+async def test_cut_read_starts_again_or_the_run_is_refused_before_any_read(
+    env: WorkflowEnvironment, tmp_path: Path
+) -> None:
+    dod = FakeDod()
+    sources = _sources(dod, _ids(3), tmp_path)
+
+    def unstored() -> ModelSprintCloserLimits:
+        raise NodeOverlayError(
+            "the run needs activity_heartbeat_timeout_seconds",
+            overlay_id=LIMITS_SETTING_ID,
+        )
+
+    sources.ticket_read_limits = unstored
+    with pytest.raises(WorkflowFailureError) as failed:
+        await _run(env, sources, _plan())
+    assert "activity_heartbeat_timeout_seconds" in str(failed.value.cause.cause)
+    assert dod.calls == Counter()
+
+
+def test_running_workflow_survives_the_change_and_its_reads_need_no_stored_value(
+    tmp_path: Path,
+) -> None:
+    """A read a run in batches scheduled asks for no heartbeat, so it ends whether or not the record is stored."""
+    dod = FakeDod()
+    sources = _sources(dod, ["OMN-1"], tmp_path)
+
+    def unstored() -> ModelSprintCloserLimits:
+        raise AssertionError("an earlier run's read asked for the stored limits")
+
+    sources.ticket_read_limits = unstored
+    ActivityEnvironment().run(
+        SprintCloserActivities(sources, CloserRunVerdict()).run_ticket, _plan(), "OMN-1"
+    )
+    assert dod.calls == Counter(["OMN-1"])
+
+
+async def test_slow_ticket_holds_one_place_and_the_run_time_counts_from_its_start(
+    env: WorkflowEnvironment, tmp_path: Path
+) -> None:
+    """A listing that uses up the run's time leaves nothing to start."""
+    ids = _ids(5)
+    loop = asyncio.get_running_loop()
+
+    class SlowListing(FakeLinear):
+        def open_issue_ids(self, project_id: str) -> list[str]:
+            asyncio.run_coroutine_threadsafe(
+                env.sleep(timedelta(seconds=601)), loop
+            ).result(timeout=30)
+            return super().open_issue_ids(project_id)
+
+    dod = FakeDod()
+    sources = _sources(dod, ids, tmp_path)
+    sources.linear = cast(Any, SlowListing(ids))
+    sources.ticket_read_limits = stored_limits()
+    result, _ = await _run(env, sources, _plan())
+    assert dod.calls == Counter()
+    assert result.not_reached == tuple(ids)
+
+
+async def test_cut_read_starts_again_on_the_real_server_that_keeps_the_time_out_kinds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the real server honours which time-out is not retried, so a silent read is proven retried there."""
+    ids = _ids(3)
+    release = threading.Event()
+    real_heartbeat = activity.heartbeat
+    seen: set[str] = set()
+
+    def heartbeat(*details: Any) -> None:
+        if details[0] != ids[0] or activity.info().attempt > 1:
+            real_heartbeat(*details)
+
+    def read(ticket_id: str) -> None:
+        if ticket_id == ids[0] and ticket_id not in seen:
+            seen.add(ticket_id)
+            release.wait(timeout=15)
+
+    monkeypatch.setattr(activity, "heartbeat", heartbeat)
+    dod = FakeDod(read)
+    sources = _sources(dod, ids, tmp_path)
+    sources.ticket_read_limits = stored_limits(timeout=2, interval=0.2)
+    real = await WorkflowEnvironment.start_local()
+    try:
+        result, _ = await _run(
+            real,
+            sources,
+            _plan(activity_timeout_seconds=60, activity_max_attempts=3),
+        )
+    finally:
+        release.set()
+        await real.shutdown()
+    assert dod.calls == Counter(ids) + Counter([ids[0]])
+    assert [o.error for o in result.outcomes] == [None, None, None]

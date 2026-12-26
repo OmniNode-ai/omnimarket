@@ -98,10 +98,19 @@ sprint_closer:
   actor: "sprint-closer-workflow (no model)"
   activity_timeout_seconds: 1200
   activity_max_attempts: 3
-  # Whole seconds (int). A ticket read with no heartbeat for the timeout is taken as cut by an ended worker and is
-  # started again; the read sends one every interval. To move to the settings store with the other values here.
-  activity_heartbeat_timeout_seconds: 60
-  activity_heartbeat_interval_seconds: 10
+  # Time limits of a ticket read, held only in the settings store: this names the record, the keys, their types and
+  # units. A value that is not stored refuses the run and names the key.
+  stored_limits:
+    overlay_id: node_sprint_closer_effect
+    keys:
+      activity_heartbeat_timeout_seconds:
+        type: integer
+        unit: seconds
+        meaning: A ticket read silent this long is taken as cut by an ended worker and is started again.
+      activity_heartbeat_interval_seconds:
+        type: number
+        unit: seconds
+        meaning: How often a running ticket read sends its heartbeat; under the timeout.
   # Where the host keeps its copies of the settings store's records; the exclusion list is read from its copy there when
   # the process declares no store. How old a copy may be is its stale_after_s in the host's keep list record.
   store_snapshot_root: ~/.local/state/onex/overlay-store
@@ -121,7 +130,8 @@ env_dependencies:
       sprint_closer_exclusions record (excluded_ticket_ids, required, may be empty). A declared store is read directly,
       and no record or no answer is unread. With none declared, the host's copy of the record under
       sprint_closer.store_snapshot_root is read; no copy, a damaged copy, a copy the host's keep list gives no bound, or
-      one last refreshed longer ago than that bound is unread. An unread list holds every Done.
+      one last refreshed longer ago than that bound is unread. An unread list holds every Done. The stored_limits
+      record is read the same way, and unread it refuses the run.
   DOD_VERIFY_CHECK_TIMEOUT_S:
     required: false
     default: "240"

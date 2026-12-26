@@ -35,6 +35,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer 
     WORKFLOW_NAME,
     SprintCloserWorkflow,
 )
+from tests.nodes.node_sprint_closer_effect.closer_seam import stored_limits
 from tests.nodes.node_sprint_closer_effect.test_sprint_closer_batches import (
     IDS,
     FakeDod,
@@ -93,9 +94,8 @@ async def closer_worker(
         read_order=TicketReadOrder(tmp_path),
         batch_width=2,
         run_budget_seconds=budget,
+        ticket_read_limits=stored_limits(),
     )
-    # These tests move the server's clock during a read, which no real heartbeat can keep up with.
-    sources.heartbeat_timeout_seconds = 5000
 
     async def client(target: str, namespace: str) -> object:
         return env.client

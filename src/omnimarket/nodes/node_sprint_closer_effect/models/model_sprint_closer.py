@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
 from omnimarket.models.closer_run_verdict import (
@@ -270,6 +270,34 @@ class ModelSprintCloserExclusions(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     excluded_ticket_ids: tuple[str, ...]
+
+
+class ModelSprintCloserLimits(BaseModel):
+    """The ``node_sprint_closer_effect`` record of the settings store: the closer's time limits of a ticket read.
+
+    Every key is required and none has a default: a value that is not stored refuses the run.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    activity_heartbeat_timeout_seconds: int = Field(
+        ge=1,
+        description="Silence after which a ticket read is taken as cut by an ended worker.",
+    )
+    activity_heartbeat_interval_seconds: float = Field(
+        gt=0, description="How often a running ticket read says it is alive."
+    )
+
+    @model_validator(mode="after")
+    def _beats_before_the_timeout(self) -> ModelSprintCloserLimits:
+        if (
+            self.activity_heartbeat_interval_seconds
+            >= self.activity_heartbeat_timeout_seconds
+        ):
+            raise ValueError(
+                "activity_heartbeat_interval_seconds must be under activity_heartbeat_timeout_seconds"
+            )
+        return self
 
 
 class ModelCloseoutRuling(BaseModel):
