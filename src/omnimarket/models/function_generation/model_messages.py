@@ -66,6 +66,10 @@ class ModelCheckResult(BaseModel):
     check_id: str
     passed: bool
     error: str = ""
+    detail: str = Field(
+        default="",
+        description="What a passing test reported, such as a record's fields.",
+    )
 
 
 class ModelTestRunRequest(BaseModel):
@@ -212,6 +216,9 @@ class ModelGenerationState(BaseModel):
     limits: ModelFunctionGenerationOverlay
     part_index: int = 0
     sent: int = 0
+    records: tuple[str, ...] = Field(
+        default=(), description="The fields of each record, read from its type."
+    )
     bodies: dict[str, str] = Field(default_factory=dict)
     candidates: dict[str, str] = Field(default_factory=dict)
     ready: frozenset[str] = frozenset()

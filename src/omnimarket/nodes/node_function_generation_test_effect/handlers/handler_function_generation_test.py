@@ -112,6 +112,11 @@ def _grade(
     except (OSError, ElementTree.ParseError):
         return _all_failed(request, f"crashed without a report (exit {exit_code})")
     errors: dict[str, list[str | None]] = {}
+    details = {
+        case.get("name", ""): prop.get("value", "")
+        for case in cases
+        for prop in case.iter("property")
+    }
     for case in cases:
         errors.setdefault(case.get("name", ""), []).append(_case_error(case))
     if exit_code not in _RAN_TO_THE_END:
@@ -127,7 +132,12 @@ def _grade(
             failed[0] if failed else "" if seen else "did not run: not in the report"
         )
         results.append(
-            ModelCheckResult(check_id=check_id, passed=not error, error=error)
+            ModelCheckResult(
+                check_id=check_id,
+                passed=not error,
+                error=error,
+                detail=details.get(f"test_{check_id}", ""),
+            )
         )
     return tuple(results)
 

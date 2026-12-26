@@ -13,7 +13,9 @@ from omnimarket.models.function_generation.model_contract import (
     ModelParameter,
     ModelPartSpec,
     ModelRequirement,
+    ModelStatedCall,
     ModelTypedValue,
+    record_name,
 )
 from omnimarket.models.function_generation.model_messages import (
     EnumGateStatus,
@@ -55,7 +57,9 @@ __all__ = [
     "ModelParameter",
     "ModelPartSpec",
     "ModelRequirement",
+    "ModelStatedCall",
     "ModelTestRunCompleted",
     "ModelTestRunRequest",
     "ModelTypedValue",
+    "record_name",
 ]

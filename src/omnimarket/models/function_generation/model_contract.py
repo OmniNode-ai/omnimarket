@@ -18,9 +18,19 @@ from __future__ import annotations
 import ast
 import builtins
 import hashlib
+import json
+import re
+from collections.abc import Iterator
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    field_validator,
+    model_validator,
+)
 
 from omnimarket.models.model_code_job import (
     EnumCodeNodeKind,
@@ -51,25 +61,53 @@ class EnumCheckSource(StrEnum):
 
 Scalar = bool | int | float | str | None
 
+# A type that is not in ``EnumValueType`` names a record an import line brings in, or a tuple of them.
+_RECORD = re.compile(
+    r"^(?:(?P<one>[A-Z][A-Za-z0-9_]*)|tuple\[(?P<many>[A-Z][A-Za-z0-9_]*), \.\.\.\])$"
+)
+_PRIMITIVES = frozenset(member.value for member in EnumValueType)
+
+
+def record_name(type_name: str) -> str:
+    """The record a type names, or an empty text for a primitive type."""
+    if type_name in _PRIMITIVES:
+        return ""
+    found = _RECORD.match(type_name)
+    if found is None:
+        raise ValueError(f"not a primitive, a record or a tuple of one: {type_name!r}")
+    return found["one"] or found["many"]
+
+
+def _checked_type(type_name: str) -> str:
+    record_name(type_name)
+    return type_name
+
 
 class ModelTypedValue(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
-    type: EnumValueType
-    value: Scalar | tuple[int, ...] | tuple[str, ...]
+    type: str
+    value: (
+        Scalar
+        | tuple[int, ...]
+        | tuple[str, ...]
+        | tuple[JsonValue, ...]
+        | dict[str, JsonValue]
+    )
 
     @model_validator(mode="before")
     @classmethod
     def _lists_are_tuples(cls, data: object) -> object:
         if isinstance(data, dict) and isinstance(data.get("value"), list):
             data = {**data, "value": tuple(data["value"])}
-        if isinstance(data, dict) and isinstance(data.get("type"), str):
-            data = {**data, "type": EnumValueType(data["type"])}
         return data
 
     @model_validator(mode="after")
     def _matches_type(self) -> ModelTypedValue:
         value = self.value
+        if record_name(self.type):
+            # Only the type itself can judge a record; the import test asks it before the first model call.
+            return self
         matches = {
             EnumValueType.INT: type(value) is int,
             EnumValueType.FLOAT: type(value) is float,
@@ -80,13 +118,18 @@ class ModelTypedValue(BaseModel):
             EnumValueType.LIST_STR: isinstance(value, tuple)
             and all(type(item) is str for item in value),
             EnumValueType.NONE: value is None,
-        }[self.type]
+        }[EnumValueType(self.type)]
         if not matches:
-            raise ValueError(f"value {value!r} is not of type {self.type.value}")
+            raise ValueError(f"value {value!r} is not of type {self.type}")
         return self
 
+    def canonical(self) -> str:
+        return json.dumps(self.value, sort_keys=True)
+
     def literal(self) -> str:
-        """The value as Python source."""
+        """The value as Python source; a record is read from its JSON by its own type."""
+        if record_name(self.type):
+            return f"_TypeAdapter({self.type}).validate_json({self.canonical()!r}, strict=True)"
         return repr(list(self.value) if isinstance(self.value, tuple) else self.value)
 
 
@@ -94,7 +137,9 @@ class ModelParameter(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     name: str = Field(pattern=_NAME)
-    type: EnumValueType
+    type: str
+
+    _known_type = field_validator("type")(_checked_type)
 
 
 class ModelArgument(BaseModel):
@@ -102,6 +147,22 @@ class ModelArgument(BaseModel):
 
     name: str = Field(pattern=_NAME)
     value: ModelTypedValue
+
+
+class ModelStatedCall(BaseModel):
+    """One call a right body makes: the function and the value of each of its parameters."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    function: str = Field(pattern=_NAME)
+    arguments: tuple[ModelArgument, ...]
+
+    def by_name(self) -> dict[str, tuple[str, str]]:
+        return {a.name: (a.value.type, a.value.canonical()) for a in self.arguments}
+
+    def text(self) -> str:
+        args = ", ".join(f"{a.name}={a.value.value!r}" for a in self.arguments)
+        return f"{self.function}({args})"
 
 
 class ModelRequirement(BaseModel):
@@ -123,6 +184,20 @@ class ModelDoneCheck(BaseModel):
     expected: ModelTypedValue | None = None
     expected_error: str | None = None
     source: EnumCheckSource
+    calls: tuple[ModelStatedCall, ...] | None = Field(
+        default=None,
+        description="The calls a right body makes; an empty list says it makes none.",
+    )
+
+    def values(self) -> Iterator[tuple[str, ModelTypedValue]]:
+        """Every value of the check, with the words that name it."""
+        for argument in self.arguments:
+            yield f"input {argument.name}", argument.value
+        if self.expected is not None:
+            yield "expected result", self.expected
+        for call in self.calls or ():
+            for argument in call.arguments:
+                yield f"call {call.function} input {argument.name}", argument.value
 
     @model_validator(mode="after")
     def _one_expectation(self) -> ModelDoneCheck:
@@ -174,7 +249,7 @@ def _refuse_non_import(line: str) -> None:
 class ModelFunctionSpec(ModelLevelSpec):
     name: str = Field(pattern=_NAME)
     parameters: tuple[ModelParameter, ...]
-    result: EnumValueType
+    result: str
     errors: tuple[str, ...] = ()
     calls: tuple[str, ...] = ()
     wrong_body: str = Field(
@@ -182,9 +257,11 @@ class ModelFunctionSpec(ModelLevelSpec):
         description="A planted wrong body its checks must refuse before they count.",
     )
 
+    _known_result = field_validator("result")(_checked_type)
+
     def signature(self) -> str:
-        params = ", ".join(f"{p.name}: {p.type.value}" for p in self.parameters)
-        return f"def {self.name}({params}) -> {self.result.value}:"
+        params = ", ".join(f"{p.name}: {p.type}" for p in self.parameters)
+        return f"def {self.name}({params}) -> {self.result}:"
 
     def rule(self) -> str:
         lines = [f"{r.number}. {r.text}" for r in self.requirements]
@@ -252,7 +329,94 @@ class ModelGenerationContract(BaseModel):
                 raise ValueError(
                     f"function {function.name} calls what the contract does not hold: {unknown}"
                 )
+        self._refuse_wrong_types({f.name: f for f in functions})
+        self._refuse_wrong_calls({f.name: f for f in functions})
         return self
+
+    def imported_names(self) -> set[str]:
+        return {
+            alias.asname or alias.name
+            for line in self.imports
+            for node in ast.parse(line).body
+            if isinstance(node, ast.Import | ast.ImportFrom)
+            for alias in node.names
+        }
+
+    def checks(self) -> Iterator[ModelDoneCheck]:
+        for part in self.parts:
+            for function in part.functions:
+                yield from function.done
+            yield from part.level.done
+        yield from self.workflow.done
+        yield from self.runtime.done
+
+    def record_types(self) -> tuple[str, ...]:
+        """Every record the signatures and values name, in one order."""
+        types = [
+            t
+            for f in self.functions().values()
+            for t in (*(p.type for p in f.parameters), f.result)
+        ]
+        types += [value.type for c in self.checks() for _, value in c.values()]
+        return tuple(sorted({name for t in types if (name := record_name(t))}))
+
+    def _refuse_wrong_types(self, specs: dict[str, ModelFunctionSpec]) -> None:
+        if missing := sorted(set(self.record_types()) - self.imported_names()):
+            raise ValueError(f"no import line brings in the type {missing}")
+        for check in self.checks():
+            spec = specs[check.function]
+            declared = {p.name: p.type for p in spec.parameters}
+            given = {a.name: a.value.type for a in check.arguments}
+            if given != declared:
+                raise ValueError(
+                    f"check {check.id}: inputs {given} are not the parameters {declared}"
+                )
+            if check.expected is not None and check.expected.type != spec.result:
+                raise ValueError(
+                    f"check {check.id} expects {check.expected.type}, "
+                    f"{spec.name} returns {spec.result}"
+                )
+
+    def _refuse_wrong_calls(self, specs: dict[str, ModelFunctionSpec]) -> None:
+        for spec in specs.values():
+            callees = {c for c in spec.calls if c in specs and c != spec.name}
+            for check in spec.done:
+                if callees and check.calls is None:
+                    raise ValueError(
+                        f"check {check.id}: {spec.name} calls {sorted(callees)}, "
+                        "so the calls of a right body are stated"
+                    )
+                for call in check.calls or ():
+                    if call.function not in callees:
+                        raise ValueError(
+                            f"check {check.id}: {spec.name} does not call {call.function}"
+                        )
+                    declared = {p.name: p.type for p in specs[call.function].parameters}
+                    if {k: v[0] for k, v in call.by_name().items()} != declared:
+                        raise ValueError(
+                            f"check {check.id}: the call {call.text()} does not match "
+                            f"the parameters {declared}"
+                        )
+
+    def call_without_value(self) -> tuple[str, str] | None:
+        """The first stated call the called function's own checks hold no value for."""
+        specs = self.functions()
+        for spec in specs.values():
+            for check in spec.done:
+                for call in check.calls or ():
+                    held = [
+                        {
+                            a.name: (a.value.type, a.value.canonical())
+                            for a in own.arguments
+                        }
+                        for own in specs[call.function].done
+                    ]
+                    if call.by_name() not in held:
+                        return call.function, (
+                            f"check {check.id} states the call {call.text()}, "
+                            f"for which the checks of {call.function} hold no value"
+                        )
+        return None
 
     def functions(self) -> dict[str, ModelFunctionSpec]:
         return {f.name: f for part in self.parts for f in part.functions}
@@ -288,5 +452,7 @@ __all__ = [
     "ModelParameter",
     "ModelPartSpec",
     "ModelRequirement",
+    "ModelStatedCall",
     "ModelTypedValue",
+    "record_name",
 ]

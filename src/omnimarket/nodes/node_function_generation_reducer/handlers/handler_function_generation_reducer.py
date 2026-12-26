@@ -81,6 +81,7 @@ class _Run:
         self.specs = state.contract.functions()
         self.part_index = state.part_index
         self.sent = state.sent
+        self.records = state.records
         self.now = state.emitted_at
         self.bodies = dict(state.bodies)
         self.candidates = dict(state.candidates)
@@ -104,6 +105,7 @@ class _Run:
             update={
                 "part_index": self.part_index,
                 "sent": self.sent,
+                "records": self.records,
                 "emitted_at": self.now,
                 "bodies": self.bodies,
                 "candidates": self.candidates,
@@ -164,6 +166,7 @@ class _Run:
         module: str,
         own: tuple[ModelDoneCheck, ...],
         down: tuple[ModelDoneCheck, ...] = (),
+        stand_ins: bool = False,
     ) -> None:
         correlation_id = self._next_id()
         request = ModelTestRunRequest(
@@ -180,7 +183,7 @@ class _Run:
                 if down
                 else ""
             ),
-            test_source=render.level_test_source(own, down),
+            test_source=render.level_test_source(self.contract, own, down, stand_ins),
             check_ids=tuple(c.id for c in (*own, *down)),
         )
         self.pending[str(correlation_id)] = call.model_copy(
@@ -196,7 +199,7 @@ class _Run:
 
     def check_imports(self) -> None:
         """The contract's import lines are run by the test effect before the first task."""
-        lines = self.contract.imports
+        checks = render.import_checks(self.contract)
         correlation_id = self._next_id()
         request = ModelTestRunRequest(
             correlation_id=correlation_id,
@@ -205,8 +208,8 @@ class _Run:
             level=EnumGenerationLevel.FUNCTION,
             item=_IMPORTS,
             module_source="",
-            test_source=render.import_test_source(lines),
-            check_ids=tuple(f"import_{index}" for index in range(len(lines))),
+            test_source=render.import_test_source(self.contract),
+            check_ids=tuple(checks),
         )
         self.pending[str(correlation_id)] = ModelPendingCall(
             gate=_gate_key(EnumGenerationLevel.FUNCTION, _IMPORTS),
@@ -216,17 +219,18 @@ class _Run:
         self.emissions.append(request)
 
     def on_imports(self, results: ModelTestRunCompleted) -> None:
+        checks = render.import_checks(self.contract)
         for result in results.results:
             if not result.passed:
-                line = self.contract.imports[int(result.check_id.rsplit("_", 1)[1])]
                 self.close(
                     EnumRunOutcome.REFUSED,
                     level=EnumGenerationLevel.FUNCTION,
                     item=_IMPORTS,
                     test=result.check_id,
-                    error=f"{line!r} does not import: {result.error}",
+                    error=f"{checks[result.check_id][0]}: {result.error}",
                 )
                 return
+        self.records = tuple(r.detail for r in results.results if r.detail)
         self.start_part()
 
     def start_part(self) -> None:
@@ -241,10 +245,13 @@ class _Run:
                 spec.name,
                 render.lone_module_source(self.contract, spec.name, spec.wrong_body),
                 spec.done,
+                stand_ins=True,
             )
             self.send_delegation(
                 spec.name,
-                render.task_prompt(self.contract, spec.name, self.bodies),
+                render.task_prompt(
+                    self.contract, spec.name, self.bodies, records=self.records
+                ),
                 ModelPendingCall(
                     function=spec.name,
                     gate=_gate_key(EnumGenerationLevel.FUNCTION, spec.name),
@@ -268,6 +275,7 @@ class _Run:
             render.lone_module_source(self.contract, function, body),
             spec.done,
             self.added.get(function, ()),
+            stand_ins=True,
         )
 
     def level_checks(self, gate: ModelGateState) -> tuple[ModelDoneCheck, ...]:
@@ -333,6 +341,7 @@ class _Run:
                 check,
                 gate.errors.get(check.id, ""),
                 [(a.body, a.error) for a in gate.failed_answers],
+                self.records,
             ),
             ModelPendingCall(
                 function=function,
@@ -591,33 +600,10 @@ class _Run:
             )
         )
 
-    def refuse_missing_stand_in(
-        self, call: ModelPendingCall, results: ModelTestRunCompleted
-    ) -> bool:
-        """A stand-in without a value is a gap of the contract: the run is refused and no try is counted."""
-        if not call.gate.startswith(f"{EnumGenerationLevel.FUNCTION.value}:"):
-            return False
-        for result in results.results:
-            at = result.error.find(render.STAND_IN_MISSING)
-            if at >= 0:
-                self.close(
-                    EnumRunOutcome.REFUSED,
-                    level=EnumGenerationLevel.FUNCTION,
-                    item=call.function,
-                    function=call.function,
-                    test=result.check_id,
-                    error=result.error[at:].splitlines()[0],
-                )
-                return True
-        return False
-
     def on_tests(self, call: ModelPendingCall, results: ModelTestRunCompleted) -> None:
-        if not results.unrun:
-            if call.imports:
-                self.on_imports(results)
-                return
-            if self.refuse_missing_stand_in(call, results):
-                return
+        if not results.unrun and call.imports:
+            self.on_imports(results)
+            return
         if not results.unrun and (call.proof or call.baseline):
             self.report(call, results)
         if results.unrun:
@@ -733,7 +719,15 @@ class HandlerFunctionGenerationReducer:
                 limits=limits,
             )
         )
-        if message.contract.imports:
+        if gap := message.contract.call_without_value():
+            run.close(
+                EnumRunOutcome.REFUSED,
+                level=EnumGenerationLevel.FUNCTION,
+                item=gap[0],
+                function=gap[0],
+                error=gap[1],
+            )
+        elif message.contract.imports:
             run.check_imports()
         else:
             run.start_part()

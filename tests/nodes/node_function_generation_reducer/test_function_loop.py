@@ -19,7 +19,6 @@ from omnimarket.models.delegation.wire.model_delegation_request import (
 from omnimarket.models.function_generation import (
     EnumGenerationLevel,
     EnumRunOutcome,
-    ModelCheckResult,
     ModelGenerationContract,
     ModelGenerationEnded,
     ModelGenerationReduceInput,
@@ -361,28 +360,6 @@ def _feed(
     )
 
 
-def test_a_stand_in_without_a_value_refuses_the_run_and_costs_no_try() -> None:
-    started = _start(contract_data())
-    task = next(e for e in started.emissions if isinstance(e, ModelDelegationRequest))
-    judged = _feed(started, answer(task.correlation_id, "return 0"))
-    (run,) = [e for e in judged.emissions if isinstance(e, ModelTestRunRequest)]
-    missing = "LookupError: no stand-in value for line_total[7, 7]"
-    reply = run_tests(run).model_copy(
-        update={
-            "results": tuple(
-                ModelCheckResult(check_id=c, passed=False, error=missing)
-                for c in run.check_ids
-            )
-        }
-    )
-    ended = _feed(judged, reply)
-    (end,) = [e for e in ended.emissions if isinstance(e, ModelGenerationEnded)]
-    assert end.outcome is EnumRunOutcome.REFUSED
-    assert end.error == "no stand-in value for line_total[7, 7]"
-    assert not any(isinstance(e, ModelGenerationVerdict) for e in ended.emissions)
-    assert not any(isinstance(e, ModelDelegationRequest) for e in ended.emissions)
-
-
 def test_an_import_line_that_does_not_import_refuses_before_any_model_call() -> None:
     line = "from no_such_module_here import Thing"
     started = _start({**contract_data(), "imports": [line]})
@@ -460,3 +437,214 @@ def test_a_call_is_stamped_with_the_latest_tick_not_the_run_start() -> None:
     sent = [e for e in again.emissions if isinstance(e, ModelDelegationRequest)]
     assert sent
     assert {e.emitted_at for e in sent} == {AT + timedelta(seconds=1060)}
+
+
+def _cart_data() -> Any:
+    return copy.deepcopy(contract_data())
+
+
+def _answered(data: Any, function: str, body: str) -> ModelGenerationReduceOutput:
+    """The reducer's reaction to the test verdict on one answer for ``function``."""
+    started = _start(data)
+    names = [
+        e.function
+        for e in started.emissions
+        if isinstance(e, ModelGenerationTaskRequested)
+    ]
+    tasks = [e for e in started.emissions if isinstance(e, ModelDelegationRequest)]
+    task = tasks[names.index(function)]
+    judged = _feed(started, answer(task.correlation_id, body))
+    (run,) = [e for e in judged.emissions if isinstance(e, ModelTestRunRequest)]
+    return _feed(judged, run_tests(run))
+
+
+def test_stated_calls_a_right_body_is_kept() -> None:
+    out = _answered(_cart_data(), "cart_total", RIGHT["cart_total"])
+    (seen,) = [e for e in out.emissions if isinstance(e, ModelGenerationVerdict)]
+    assert seen.failed == ()
+
+
+def test_stated_calls_without_a_value_refuse_before_any_model_call() -> None:
+    data = _cart_data()
+    check = data["parts"][0]["functions"][2]["done"][0]
+    check["calls"][0]["arguments"][0]["value"]["value"] = 7
+    out = _start(data)
+    assert not any(isinstance(e, ModelDelegationRequest) for e in out.emissions)
+    (end,) = [e for e in out.emissions if isinstance(e, ModelGenerationEnded)]
+    assert end.outcome is EnumRunOutcome.REFUSED
+    assert end.function == "line_total"
+    assert "line_total(price=7, quantity=1)" in end.error
+
+
+def test_stated_calls_an_unstated_call_is_a_wrong_try_that_names_it() -> None:
+    body = "line_total(7, 7)\n" + RIGHT["cart_total"]
+    out = _answered(_cart_data(), "cart_total", body)
+    assert not any(isinstance(e, ModelGenerationEnded) for e in out.emissions)
+    (again,) = [e for e in out.emissions if isinstance(e, ModelDelegationRequest)]
+    assert "unstated call line_total(price=7, quantity=7)" in again.prompt
+
+
+def test_stated_calls_a_body_that_swallows_the_error_still_fails() -> None:
+    body = (
+        "try:\n    line_total(7, 7)\nexcept Exception:\n    pass\n"
+        + RIGHT["cart_total"]
+    )
+    out = _answered(_cart_data(), "cart_total", body)
+    (seen,) = [e for e in out.emissions if isinstance(e, ModelGenerationVerdict)]
+    assert set(seen.failed) == {"cart_ten", "cart_none"}
+
+
+@pytest.mark.parametrize("fault", ["unwritten", "not_a_callee", "input_name"])
+def test_stated_calls_must_be_written_and_match_the_signature(fault: str) -> None:
+    data = _cart_data()
+    check = data["parts"][0]["functions"][2]["done"][0]
+    if fault == "unwritten":
+        del check["calls"]
+    elif fault == "not_a_callee":
+        check["calls"][0]["function"] = "receipt"
+    else:
+        check["calls"][0]["arguments"][0]["name"] = "cost"
+    with pytest.raises(ValidationError):
+        ModelGenerationContract.model_validate(data)
+
+
+_RECORDS = (
+    "from tests.nodes.node_function_generation_reducer.generation_fixtures import"
+)
+
+
+def _typed(kind: str, value: object) -> dict[str, object]:
+    return {"type": kind, "value": value}
+
+
+def _record_data(
+    value: object = None, result: str = "Priced", expected: object = None
+) -> Any:
+    """One function that takes a model and an enum and returns a named tuple."""
+    item = {"name": "pen", "price": 3} if value is None else value
+    check = {
+        "id": "priced_one",
+        "function": "priced",
+        "requirements": [1],
+        "arguments": [
+            {"name": "item", "value": _typed("Item", item)},
+            {"name": "kind", "value": _typed("Kind", "dear")},
+        ],
+        "expected": _typed(result, ["pen", True, 6] if expected is None else expected),
+        "source": "rule",
+    }
+    spec = {
+        "requirements": [{"number": 1, "text": "Double a dear price."}],
+        "done": [{**check, "id": "level_one"}],
+    }
+    return {
+        "task": "Price one item.",
+        "imports": [f"{_RECORDS} Item, Kind, Priced"],
+        "parts": [
+            {
+                "name": "one",
+                "functions": [
+                    {
+                        "name": "priced",
+                        "parameters": [
+                            {"name": "item", "type": "Item"},
+                            {"name": "kind", "type": "Kind"},
+                        ],
+                        "result": result,
+                        "requirements": spec["requirements"],
+                        "done": [check],
+                        "wrong_body": "return None",
+                    }
+                ],
+                "level": spec,
+            }
+        ],
+        "workflow": {**spec, "done": [{**check, "id": "flow_one"}]},
+        "runtime": {**spec, "done": [{**check, "id": "run_one"}]},
+    }
+
+
+def _imported(data: Any) -> ModelGenerationReduceOutput:
+    started = _start(data)
+    assert not any(isinstance(e, ModelDelegationRequest) for e in started.emissions)
+    (run,) = [e for e in started.emissions if isinstance(e, ModelTestRunRequest)]
+    return _feed(started, run_tests(run))
+
+
+_PRICED = "return Priced(item.name, kind is Kind.DEAR, item.price * 2)"
+
+
+def test_record_types_a_right_body_passes_and_the_prompt_shows_the_fields() -> None:
+    imported = _imported(_record_data())
+    (task,) = [e for e in imported.emissions if isinstance(e, ModelDelegationRequest)]
+    assert "Item (model): name: str, price: int" in task.prompt
+    assert "Priced (named tuple): name: str, taxed: bool, price: int" in task.prompt
+    assert "Kind (enum): CHEAP='cheap', DEAR='dear'" in task.prompt
+    judged = _feed(imported, answer(task.correlation_id, _PRICED))
+    (run,) = [e for e in judged.emissions if isinstance(e, ModelTestRunRequest)]
+    assert [r.passed for r in run_tests(run).results] == [True]
+
+
+@pytest.mark.parametrize(
+    "value", [{"name": "pen", "price": -1}, {"name": "pen", "price": "3"}]
+)
+def test_record_types_a_value_the_type_refuses_stops_before_any_call(
+    value: object,
+) -> None:
+    ended = _imported(_record_data(value=value))
+    assert not any(isinstance(e, ModelDelegationRequest) for e in ended.emissions)
+    (end,) = [e for e in ended.emissions if isinstance(e, ModelGenerationEnded)]
+    assert end.outcome is EnumRunOutcome.REFUSED
+    assert "priced_one input item is not a Item" in end.error
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "return ('pen', True, 6)",
+        "return Priced(item.name, 1, item.price * 2)",
+    ],
+)
+def test_record_types_an_equal_result_of_another_type_fails(body: str) -> None:
+    imported = _imported(_record_data())
+    (task,) = [e for e in imported.emissions if isinstance(e, ModelDelegationRequest)]
+    judged = _feed(imported, answer(task.correlation_id, body))
+    (run,) = [e for e in judged.emissions if isinstance(e, ModelTestRunRequest)]
+    assert [r.passed for r in run_tests(run).results] == [False]
+
+
+def test_record_types_one_is_not_true() -> None:
+    data = _record_data(result="bool", expected=True)
+    imported = _imported(data)
+    (task,) = [e for e in imported.emissions if isinstance(e, ModelDelegationRequest)]
+    judged = _feed(imported, answer(task.correlation_id, "return 1"))
+    (run,) = [e for e in judged.emissions if isinstance(e, ModelTestRunRequest)]
+    assert [r.passed for r in run_tests(run).results] == [False]
+
+
+def test_record_types_a_tuple_of_records_is_a_type() -> None:
+    data = _record_data(result="tuple[Priced, ...]", expected=[["pen", True, 6]])
+    imported = _imported(data)
+    assert any(isinstance(e, ModelDelegationRequest) for e in imported.emissions)
+
+
+@pytest.mark.parametrize("name", ["Missing", "dict", "list[Item]", "Item | None"])
+def test_record_types_a_type_no_import_brings_in_is_refused(name: str) -> None:
+    data = _record_data()
+    data["parts"][0]["functions"][0]["parameters"][0]["type"] = name
+    with pytest.raises(ValidationError):
+        ModelGenerationContract.model_validate(data)
+
+
+def test_record_types_a_result_type_left_out_of_the_imports_is_refused() -> None:
+    data = _record_data()
+    data["imports"] = [f"{_RECORDS} Item, Kind"]
+    with pytest.raises(ValidationError, match="no import line brings in"):
+        ModelGenerationContract.model_validate(data)
+
+
+def test_record_types_an_expected_value_of_another_type_is_refused() -> None:
+    data = _record_data()
+    data["parts"][0]["functions"][0]["result"] = "int"
+    with pytest.raises(ValidationError):
+        ModelGenerationContract.model_validate(data)

@@ -6,12 +6,15 @@ from __future__ import annotations
 
 import sys
 from datetime import UTC, datetime
+from enum import Enum
 from types import ModuleType
+from typing import NamedTuple
 from uuid import UUID
 
 from omnibase_core.models.delegation.wire.model_delegation_result import (
     ModelDelegationResult,
 )
+from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.models.function_generation import (
     ModelCheckResult,
@@ -23,6 +26,25 @@ from omnimarket.models.function_generation import (
 
 RUN_ID = UUID("00000000-0000-4000-8000-000000028423")
 AT = datetime(2026, 12, 26, tzinfo=UTC)
+
+
+class Item(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str
+    price: int = Field(ge=0)
+
+
+class Kind(Enum):
+    CHEAP = "cheap"
+    DEAR = "dear"
+
+
+class Priced(NamedTuple):
+    name: str
+    taxed: bool
+    price: int
+
 
 RIGHT = {
     "line_total": "return price * quantity",
@@ -42,14 +64,24 @@ def _check(
     requirements: list[int],
     arguments: dict[str, dict[str, object]],
     expected: dict[str, object],
+    calls: list[dict[str, object]] | None = None,
 ) -> dict[str, object]:
+    stated = {} if calls is None else {"calls": calls}
     return {
+        **stated,
         "id": check_id,
         "function": function,
         "requirements": requirements,
         "arguments": [{"name": k, "value": v} for k, v in arguments.items()],
         "expected": expected,
         "source": "rule",
+    }
+
+
+def _call(function: str, **arguments: dict[str, object]) -> dict[str, object]:
+    return {
+        "function": function,
+        "arguments": [{"name": k, "value": v} for k, v in arguments.items()],
     }
 
 
@@ -145,6 +177,11 @@ def contract_data() -> dict[str, object]:
                 [1],
                 {"prices": _ints([100, 50]), "percent": _int(10)},
                 _int(135),
+                calls=[
+                    _call("line_total", price=_int(100), quantity=_int(1)),
+                    _call("line_total", price=_int(50), quantity=_int(1)),
+                    _call("discounted", amount=_int(150), percent=_int(10)),
+                ],
             ),
             _check(
                 "cart_none",
@@ -152,6 +189,11 @@ def contract_data() -> dict[str, object]:
                 [1],
                 {"prices": _ints([100, 50]), "percent": _int(0)},
                 _int(150),
+                calls=[
+                    _call("line_total", price=_int(100), quantity=_int(1)),
+                    _call("line_total", price=_int(50), quantity=_int(1)),
+                    _call("discounted", amount=_int(150), percent=_int(0)),
+                ],
             ),
         ],
         calls=("line_total", "discounted", "sum"),
@@ -168,6 +210,7 @@ def contract_data() -> dict[str, object]:
                 [1],
                 {"prices": _ints([100, 50]), "percent": _int(10)},
                 _value("str", "total 135"),
+                calls=[_call("cart_total", prices=_ints([100, 50]), percent=_int(10))],
             ),
         ],
         calls=("cart_total", "str"),
@@ -309,12 +352,22 @@ def run_tests(run: ModelTestRunRequest) -> ModelTestRunCompleted:
         results = []
         for check_id in run.check_ids:
             error = ""
+            said: list[str] = []
+            case = getattr(cases, f"test_{check_id}")
             try:
-                getattr(cases, f"test_{check_id}")()
+                if case.__code__.co_argcount:
+                    case(lambda _name, value, said=said: said.append(value))
+                else:
+                    case()
             except Exception as exc:
                 error = f"{type(exc).__name__}: {exc}"
             results.append(
-                ModelCheckResult(check_id=check_id, passed=not error, error=error)
+                ModelCheckResult(
+                    check_id=check_id,
+                    passed=not error,
+                    error=error,
+                    **({"detail": said[0]} if said else {}),
+                )
             )
     finally:
         for name, module in saved.items():
