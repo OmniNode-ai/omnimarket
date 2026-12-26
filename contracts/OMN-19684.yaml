@@ -35,6 +35,13 @@ requirements:
       - id: "AC4"
         statement: |-
           AC4: the policy's seconds per group times the group count stays within its declared tolerance of the recorded total, and the plan balances the committed record within 1.1x -- falsifier: env -u PYTHONPATH uv run pytest tests/nodes/node_test_selection_selector_compute/test_policy_bound.py tests/unit/test_ci_shard_plan_omn19684.py -q --no-cov, red with the refreshed record and the old policy figures
+  - id: "req-group-uses-its-cores"
+    statement: |-
+      A full-suite group runs four pytest workers on its four-core machine and the suite takes 12 machines. A file's tests stay in one worker, and each worker has a Postgres server of its own.
+    acceptance:
+      - id: "AC5"
+        statement: |-
+          AC5: both pytest steps of the Tests job run four workers that keep a file together, every worker has its own server, and the plan for 12 groups is an exact, balanced split of the files -- falsifier: env -u PYTHONPATH uv run pytest tests/ci/test_worker_postgres_omn19684.py tests/unit/test_ci_shard_plan_omn19684.py -q --no-cov, red with one worker server removed from ci.yml
 evidence_requirements:
   - kind: "tests"
     description: "The planner and workflow-shape tests pass at the head and fail at the merge base."
@@ -76,6 +83,14 @@ dod_evidence:
         check_value: "uv run pytest tests/nodes/node_test_selection_selector_compute/test_policy_bound.py tests/unit/test_ci_shard_plan_omn19684.py -q --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC4"]
+  - id: "dod-group-uses-its-cores-ac5"
+    description: "Four workers per group, one Postgres server each, twelve groups."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_worker_postgres_omn19684.py tests/unit/test_ci_shard_plan_omn19684.py -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC5"]
   - id: "dod-omn19684-integration-proof"
     description: "Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check: the selector node, its policy and the committed record together, on a lab host at the head."
     source: "manual"

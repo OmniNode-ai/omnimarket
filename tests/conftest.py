@@ -46,6 +46,7 @@ from tests.refuse_skips import (
 from tests.refuse_skips import (
     pytest_terminal_summary as pytest_terminal_summary,
 )
+from tests.worker_postgres import use_worker_postgres
 
 # pytest finds the three hooks above by their names on this module, and
 # tests/test_refuse_skips_omn19987.py reads them here; nothing in this file
@@ -855,6 +856,7 @@ def mock_settings(monkeypatch: pytest.MonkeyPatch) -> Any:
 # Integration fixtures (only active under @pytest.mark.integration)
 # ---------------------------------------------------------------------------
 
+use_worker_postgres(os.environ)
 _POSTGRES_HOST = os.environ.get("INTEGRATION_POSTGRES_HOST", "localhost")
 _POSTGRES_PORT = int(os.environ.get("INTEGRATION_POSTGRES_PORT", "5432"))
 _POSTGRES_USER = os.environ.get("INTEGRATION_POSTGRES_USER", "postgres")

@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""OMN-19684: the Tests job runs four workers and each has its own Postgres server."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+
+from tests.worker_postgres import use_worker_postgres
+
+pytestmark = pytest.mark.unit
+ROOT = Path(__file__).resolve().parents[2]
+JOB = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))[
+    "jobs"
+]["test"]
+
+
+def _steps(prefix: str) -> list[dict[str, object]]:
+    return [s for s in JOB["steps"] if str(s.get("name", "")).startswith(prefix)]
+
+
+def test_both_pytest_steps_run_the_same_workers_and_keep_a_file_together() -> None:
+    steps = _steps("Run pytest")
+    assert len(steps) == 2
+    for step in steps:
+        run = str(step["run"])
+        assert re.findall(r"-n (\d+) --dist (\w+)", run) == [("4", "loadfile")]
+
+
+def test_every_worker_has_a_server_and_its_port_is_exported() -> None:
+    (step,) = _steps("Resolve Postgres service host")
+    named = re.findall(
+        r"job\.services\.([\w-]+)\.ports", step["env"]["WORKER_POSTGRES_PORTS"]
+    )
+    assert named == list(JOB["services"])
+    assert len(set(named)) == 4
+    assert "INTEGRATION_POSTGRES_WORKER_PORTS=${WORKER_POSTGRES_PORTS}" in step["run"]
+    services = list(JOB["services"].values())
+    assert all(service == services[0] for service in services)
+
+
+def test_a_worker_takes_its_own_port() -> None:
+    seen = []
+    for worker in ("gw0", "gw1"):
+        env = {
+            "PYTEST_XDIST_WORKER": worker,
+            "INTEGRATION_POSTGRES_WORKER_PORTS": "5001 5002",
+            "INTEGRATION_POSTGRES_PORT": "5001",
+        }
+        use_worker_postgres(env)
+        seen.append(env["INTEGRATION_POSTGRES_PORT"])
+    assert seen == ["5001", "5002"]
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"INTEGRATION_POSTGRES_PORT": "5432"},
+        {"INTEGRATION_POSTGRES_PORT": "5432", "PYTEST_XDIST_WORKER": "gw3"},
+        {
+            "INTEGRATION_POSTGRES_PORT": "5432",
+            "INTEGRATION_POSTGRES_WORKER_PORTS": "5001 5002",
+        },
+    ],
+    ids=["neither", "no-port-list", "no-worker"],
+)
+def test_the_port_stays_without_workers_or_without_a_list(env: dict[str, str]) -> None:
+    before = dict(env)
+    use_worker_postgres(env)
+    assert env == before
+
+
+def test_a_worker_without_a_server_refuses() -> None:
+    env = {
+        "PYTEST_XDIST_WORKER": "gw2",
+        "INTEGRATION_POSTGRES_WORKER_PORTS": "5001 5002",
+    }
+    with pytest.raises(RuntimeError, match="gw2 has no Postgres server"):
+        use_worker_postgres(env)

@@ -1568,17 +1568,17 @@ jobs:
       # OMN-19684: the full-suite shards run only the files `merge_test_durations.py
       # plan` assigns them. This job already syncs the tree and finishes in about
       # 100 s, so it also collects the whole tree once (86 s on a hosted runner),
-      # off the shards' critical path, and fails when the 20 plans are not an
+      # off the shards' critical path, and fails when the 12 plans are not an
       # exact partition of the test files pytest collects: a file the planner's
       # discovery missed would otherwise run in no shard and nothing else would
-      # notice. 20 is detect_test_paths._full_suite's split count; the partition
+      # notice. 12 is the policy's full_split_count; the partition
       # property does not depend on it (tests/unit/test_ci_shard_plan_omn19684.py).
       # It is not the integration-guard job: that job already runs 313-509 s and
       # would become the slowest job of the run once the shards drop below it.
       - name: Collect the whole tree once (OMN-19684)
         run: uv run pytest tests/ --collect-only -q -m "not kafka and not release_proof and not tui_pilot" -p no:cacheprovider > collected.txt
       - name: Prove the shard plans partition the collected files (OMN-19684)
-        run: python3 scripts/ci/merge_test_durations.py verify --splits 20 --collected collected.txt
+        run: python3 scripts/ci/merge_test_durations.py verify --splits 12 --collected collected.txt
 
   # ---------------------------------------------------------------------------
   # Detect Changes — emits matrix for test job (OMN-10759)
@@ -1818,6 +1818,45 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # OMN-19684: pytest runs four workers here. Many tests create and drop tables and
+      # roles, and a role belongs to the whole server, so each worker gets a server of its
+      # own (tests/worker_postgres.py picks it).
+      postgres-2:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: omnibase_infra
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      postgres-3:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: omnibase_infra
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      postgres-4:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: omnibase_infra
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Clone omnibase_core
@@ -1874,6 +1913,11 @@ jobs:
       - name: Resolve Postgres service host and export integration env
         env:
           POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+          WORKER_POSTGRES_PORTS: >-
+            ${{ job.services.postgres.ports['5432'] }}
+            ${{ job.services.postgres-2.ports['5432'] }}
+            ${{ job.services.postgres-3.ports['5432'] }}
+            ${{ job.services.postgres-4.ports['5432'] }}
         run: |
           host="$(python - <<'PY'
           import os
@@ -1912,6 +1956,7 @@ jobs:
           {
             echo "INTEGRATION_POSTGRES_HOST=${host}"
             echo "INTEGRATION_POSTGRES_PORT=${POSTGRES_PORT}"
+            echo "INTEGRATION_POSTGRES_WORKER_PORTS=${WORKER_POSTGRES_PORTS}"
             echo "INTEGRATION_POSTGRES_USER=postgres"
             echo "INTEGRATION_POSTGRES_PASSWORD=test_password"
             echo "INTEGRATION_POSTGRES_DB=omnibase_infra"
@@ -1951,6 +1996,7 @@ jobs:
           uv run pytest $paths \
             --splits ${{ needs.detect-changes.outputs.split_count }} \
             --group ${{ matrix.split }} \
+            -n 4 --dist loadfile \
             --cov=src --cov-report= \
             -v --tb=short -m "not kafka and not release_proof and not tui_pilot" \
             --timeout=300 --timeout-method=thread \
@@ -1969,7 +2015,7 @@ jobs:
       # longest-first from the committed config/test_file_durations.json, which
       # is identical on every runner, and the shard hands pytest only its own
       # files, so it also collects only those. The `Test Shard Plan`
-      # job proves against a real `pytest --collect-only` that the 20 plans are an
+      # job proves against a real `pytest --collect-only` that the 12 plans are an
       # exact partition of the collected files, so no file falls between shards.
       - name: Plan this shard's test files (OMN-19684)
         if: vars.ENABLE_SMART_TESTS != 'true' || needs.detect-changes.outputs.is_full_suite == 'true'
@@ -1979,6 +2025,9 @@ jobs:
             --group ${{ matrix.split }} > .shard_test_files
           cat .shard_test_files
 
+      # The machine has four cores and one pytest process used one of them, so four
+      # workers share a group. `--dist loadfile` keeps a file's tests in one worker, in
+      # order. A worker that dies fails the test it was running, by name.
       - name: Run pytest (full suite)
         if: vars.ENABLE_SMART_TESTS != 'true' || needs.detect-changes.outputs.is_full_suite == 'true'
         env:
@@ -1995,6 +2044,7 @@ jobs:
             --store-durations \
             --clean-durations \
             --durations-path .test_durations.${{ matrix.split }} \
+            -n 4 --dist loadfile \
             --cov=src --cov-report= \
             -v --tb=short -m "not kafka and not release_proof and not tui_pilot" \
             --timeout=300 --timeout-method=thread \
