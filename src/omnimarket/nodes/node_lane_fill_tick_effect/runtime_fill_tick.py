@@ -51,6 +51,7 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_d
     HandlerLabAlarmDeliverRoute,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    drafts_from_config,
     reader_from_config,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
@@ -61,6 +62,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueueSettings,
     launch_tick,
     plan_tick,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    pass_umbrella_tickets,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LaneQueueInputError,
@@ -98,6 +102,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_waiting_report
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
     ModelFloorBackfillRequest,
+    ModelFloorBackfillResult,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
     EnumLaneFillRefusal,
@@ -273,6 +278,19 @@ def placer_factory(
     return make
 
 
+def carry_umbrella_tickets(
+    queue: HandlerFloorFillWorkQueue, keep: ProtocolFloorKeeper
+) -> ProtocolFloorKeeper:
+    """``keep`` with the pass's umbrella ticket set on its reading, so the floor step's process reads none (OMN-28116)."""
+
+    def kept(reading: ModelFloorBackfillRequest, /) -> ModelFloorBackfillResult:
+        return keep(
+            reading.model_copy(update={"umbrella_tickets": queue.umbrella_tickets})
+        )
+
+    return kept
+
+
 def lane_planner(
     config: Mapping[str, Any],
     queue: HandlerFloorFillWorkQueue,
@@ -297,6 +315,7 @@ def lane_planner(
             now=now(),
             bounds=bounds,
             gone_pr=reader_from_config(config["pr_state"]),
+            draft_pr=drafts_from_config(config["pr_state"]),
             on_refused=report.closing(batch.refused()),
             busy_tickets=running_tickets(lanes),
             no_host=lanes.no_host,
@@ -595,6 +614,7 @@ def main(
         reading = ModelFloorBackfillRequest.model_validate_json(
             args.floor_reading.read_text(encoding="utf-8")
         )
+        queue.umbrella_tickets = reading.umbrella_tickets
         kept = keeper(queue, datetime.fromtimestamp(args.floor_ends, UTC))(reading)
         args.floor_result.write_text(kept.model_dump_json(), encoding="utf-8")
         return 0
@@ -636,6 +656,8 @@ def main(
             ),
             decision=HandlerWaitingReport(),
         )
+        # Read once, before a line is leased; a later read the store does not answer cannot end the pass (OMN-28116).
+        queue.umbrella_tickets = pass_umbrella_tickets()
         handler = HandlerLaneFillTick(
             read_settings=lambda: placement_settings(queue),
             read_lanes=read_lanes or lane_reader(config, queue, env),
@@ -669,23 +691,26 @@ def main(
             ).claim_lookback_seconds,
             clock=clock,
             last_start=last_start,
-            keep_floor=host_watch(
-                keeper(queue, ends)
-                if floor_command is None
-                else isolated_floor_keeper(
-                    floor_command,
-                    floor_process_settings(),
-                    state_dir,
-                    env,
+            keep_floor=carry_umbrella_tickets(
+                queue,
+                host_watch(
+                    keeper(queue, ends)
+                    if floor_command is None
+                    else isolated_floor_keeper(
+                        floor_command,
+                        floor_process_settings(),
+                        state_dir,
+                        env,
+                        clock,
+                        ends,
+                        fallback=keeper(queue, ends),
+                    ),
+                    hosts,
                     clock,
-                    ends,
-                    fallback=keeper(queue, ends),
+                    state_dir,
+                    deliver,
+                    decision=HandlerHostIdle(),
                 ),
-                hosts,
-                clock,
-                state_dir,
-                deliver,
-                decision=HandlerHostIdle(),
             ),
             wave_size=int(config["bounds"]["max_parallel"]),
             placement_seconds=budget.placement_s,

@@ -97,8 +97,15 @@ class LaneStore:
     name: str
 
 
-def resolve_lane_overlay_store(environ: Mapping[str, str]) -> LaneStore | None:
-    """The lane's snapshot store, or ``None`` when a store is declared or no declared root names the loader's overlay."""
+def resolve_lane_overlay_store(
+    environ: Mapping[str, str], *, files: bool = False
+) -> LaneStore | None:
+    """The lane's snapshot store, or ``None`` when a store is declared or no searched root names the loader's overlay.
+
+    ``files=False`` searches the roots the process declares. ``files=True`` searches every root ``onex settings get``
+    searches, the host's store root and overlay clones among them, which a lab host that declares no root needs
+    (OMN-18925).
+    """
     if environ.get(KIND_INPUT, "").strip():
         return None
     # Imported here: the loader's runtime reads its settings through the modules that import this one.
@@ -108,14 +115,13 @@ def resolve_lane_overlay_store(environ: Mapping[str, str]) -> LaneStore | None:
     )
 
     try:
-        # store=None, files=False: this overlay names the store's own bus, so it is read before the store, and only
-        # from a root the process declares.
+        # store=None: this overlay names the store's own bus, so it is read before the store.
         overlay = load_structured_overlay(
             LOADER_NODE,
             ModelOverlayStoreLoadOverlay,
             environ,
             store=None,
-            files=False,
+            files=files,
         )
     except NodeOverlayNotFoundError:
         return None
