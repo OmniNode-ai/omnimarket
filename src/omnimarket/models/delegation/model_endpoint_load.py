@@ -21,6 +21,11 @@ class ModelEndpointLoad(BaseModel):
     ``running`` is the count it is working on. A server with every slot taken and
     nobody waiting yet reads ``waiting`` 0, the same as an idle one, so the pick
     needs both (OMN-28167). ``None`` when the scrape carries no such counter.
+
+    ``answering`` is ``False`` only when the server gave no HTTP answer at all
+    (refused or timed out). Such a server is not taken by order either while
+    another eligible one can be read (OMN-19215); an unreadable server that did
+    answer keeps its place.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -37,6 +42,10 @@ class ModelEndpointLoad(BaseModel):
         default=None,
         ge=0,
         description="Requests the server is working on, or None when it does not say.",
+    )
+    answering: bool = Field(
+        default=True,
+        description="False when the server gave no HTTP answer to the read.",
     )
     reason: str = Field(
         default="",

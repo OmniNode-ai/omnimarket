@@ -106,6 +106,10 @@ class ModelRegressionSettings(_Frozen):
     scan_refused_condition: str = Field(
         default="delegation_check_scan_refused", min_length=1
     )
+    #: The condition of the alarm for a model whose share of unanswered attempts is at the stored bound (OMN-18925).
+    model_failure_condition: str = Field(
+        default="delegation_model_failure_share", min_length=1
+    )
     #: An alarm must reach the lab alarm path inside this many seconds of the red run being readable.
     max_alarm_latency_seconds: int = Field(default=900, gt=0)
     #: The scan cadence; it must fit inside the alarm latency bound.
@@ -260,6 +264,8 @@ class ModelRegressionScanResult(_Frozen):
     fix_lanes: tuple[ModelFixLaneRequest, ...] = ()
     held_fixes: tuple[ModelHeldFix, ...] = ()
     unread: tuple[ModelUnreadCheck, ...] = ()
+    #: Why the model failure share was not judged; empty when it was judged or not read by this scan (OMN-18925).
+    model_failures_unread: str = ""
     skipped_seen: tuple[str, ...] = ()
     #: A publish that failed; the transition is not recorded as raised, so the next scan retries it.
     publish_failures: tuple[str, ...] = ()

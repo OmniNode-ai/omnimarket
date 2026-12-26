@@ -49,6 +49,13 @@ runtime_dispatch:
   callers:
     - path: .github/workflows/contract-validation.yml
 
+lab_proof_surface:
+  runs_by: command
+  reason: "The contract validation workflow and the pre-push hook run it as a command; it subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests and a run of its command over the changed contracts at the change's exact head on a lab host"
+    host_classes: [lab]
+
 event_bus:
   subscribe_topics: []
   publish_topics: []

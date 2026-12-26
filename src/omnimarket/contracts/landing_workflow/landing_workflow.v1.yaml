@@ -77,6 +77,10 @@ steps:
     node: node_pr_landing_queue_plan_compute
     command_topic: onex.cmd.omnimarket.pr-landing-queue-plan-requested.v1
     role: replaces the controller's cause_fix_queue_jumps and red_base_dequeues steps; the declared cause fix's jump, the red base's dequeues and the gate clock, over the enqueue and disarm operations of the write step (OMN-27679)
+  - id: queue_drop_read
+    node: node_landing_queue_drop_read_effect
+    command_topic: onex.cmd.omnimarket.landing-queue-drop-read-requested.v1
+    role: fills each dropped head's first failed test and the pull requests ahead in its merge group, for the green_requeue step's live reads (OMN-27679)
   - id: green_requeue
     node: node_landing_green_requeue_compute
     command_topic: onex.cmd.omnimarket.landing-green-requeue-requested.v1
