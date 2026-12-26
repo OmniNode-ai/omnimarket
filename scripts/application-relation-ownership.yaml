@@ -19,10 +19,9 @@ target_database_ref: application
 # node, so it uses the typed table shape without inventing a node owner.
 db_io:
   db_tables:
-    # OMN-28369: the required-contexts projection writes this table and no
-    # migration creates it yet. Its node contract takes the db_io block when the
-    # omnibase_infra topology lists the table, so the owner is declared here and
-    # the create migration named below is still to be written.
+    # OMN-28369: the required-contexts projection writes this table and its node's
+    # migration 0001 creates it. Its node contract takes the db_io block when the
+    # omnibase_infra topology lists the table, so the owner is declared here.
     - name: required_contexts
       database_ref: application
       schema: omninode_internal
