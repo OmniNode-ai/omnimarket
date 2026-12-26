@@ -2380,16 +2380,24 @@ class TestSweepIsWiredIntoProductionPoller:
             "pull_request",
         ]
         assert gate.main(args) == EXIT_SUCCESS
-        # OMN-19998: a merge_group run must carry the full 20-split suite.
+        # OMN-19998: a merge_group run must carry the full 12-split suite.
         queue_jobs = [
             *(j for j in jobs if not str(j["name"]).startswith("Tests (Split ")),
             *(
-                _job(f"Tests (Split {i}/20)", conclusion="success")
-                for i in range(1, 21)
+                _job(f"Tests (Split {i}/12)", conclusion="success")
+                for i in range(1, 13)
             ),
         ]
         (tmp_path / "jobs.json").write_text(json.dumps(queue_jobs), encoding="utf-8")
         assert gate.main([*args[:-1], "merge_group"]) == EXIT_SUCCESS
+        # One group short, or a complete set of another count, is not the full suite.
+        for splits in ([(i, 12) for i in range(1, 12)], [(i, 5) for i in range(1, 6)]):
+            short = [
+                *(j for j in jobs if not str(j["name"]).startswith("Tests (Split ")),
+                *(_job(f"Tests (Split {i}/{n})") for i, n in splits),
+            ]
+            (tmp_path / "jobs.json").write_text(json.dumps(short), encoding="utf-8")
+            assert gate.main([*args[:-1], "merge_group"]) == EXIT_PENDING
         (tmp_path / "jobs.json").write_text(json.dumps(jobs), encoding="utf-8")
         assert gate.main([*args[:-4], "--event", "pull_request"]) == EXIT_FAILURE
 
@@ -2808,8 +2816,8 @@ class TestDelegationHealthCheckLeavesRequiredListsOmn25514:
             jobs = [
                 *(j for j in jobs if not str(j["name"]).startswith("Tests (Split ")),
                 *(
-                    _job(f"Tests (Split {i}/20)", conclusion="success")
-                    for i in range(1, 21)
+                    _job(f"Tests (Split {i}/12)", conclusion="success")
+                    for i in range(1, 13)
                 ),
             ]
         (tmp_path / "jobs.json").write_text(json.dumps(jobs), encoding="utf-8")

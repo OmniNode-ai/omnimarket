@@ -87,12 +87,15 @@ lab_proof_surface:
 # job's start, so no placement starts later than deadline_s - placement_s - margin_s after that start, and a pass leases
 # only the waves of the queue's max_parallel that can still start. Measured on the lab cluster 2026-12-21: the prepare step
 # took 111 to 118 s and the plan a further 107 to 145 s; one placement took 116 to 171 s with 5 at once and up to 229 s with
-# 11 at once; the pod then waited 24 s on the runners it detached. deadline_s equals the CronJob's activeDeadlineSeconds
+# 11 at once; the pod then waited 24 s on the runners it detached. closing_s is kept back from the floor step for what the
+# pass does after it: the FILL line, the alarms and the waiting report. Read 2026-12-26 from the lab pods' timestamped logs,
+# backfill-done to FILL took 30, 56 and 57 s, more than margin_s alone, and passes were killed at the deadline. deadline_s equals the CronJob's activeDeadlineSeconds
 # and stays under its 600 s schedule.
 pass_budget:
   deadline_s: 590
   placement_s: 230
   margin_s: 30
+  closing_s: 60
   # 51 of the 99 lines leased from 2026-12-22T01:30Z to 03:20Z placed; the brief rules refused most of the others in seconds, and each
   # left its slot empty to the end of the pass. Two lines for each lane of room still left places empty when more than half were
   # refused, so the factor is set above any queue length: a pass leases every waiting line, starts lines until its room (floor less
