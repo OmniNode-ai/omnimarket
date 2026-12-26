@@ -169,8 +169,14 @@ class UnionCandidateSource:
         self,
         first: ProtocolCloserCandidateSource,
         second: ProtocolCloserCandidateSource,
+        *,
+        fill_guard_facts: Callable[
+            [list[ModelCloserCandidate]], list[ModelCloserCandidate]
+        ]
+        | None = None,
     ) -> None:
         self._sources = (first, second)
+        self._fill_guard_facts = fill_guard_facts
         self.ticket_read_failed = 0
         self.unread_cause = ""
         self.unread_repositories: tuple[str, ...] = ()
@@ -201,7 +207,10 @@ class UnionCandidateSource:
                 if candidate is not None and candidate.ticket_id not in seen:
                     seen.add(candidate.ticket_id)
                     merged.append(candidate)
-        return merged[:limit]
+        drawn = merged[:limit]
+        if self._fill_guard_facts is not None:
+            return self._fill_guard_facts(drawn)
+        return drawn
 
     @property
     def sources(self) -> tuple[ProtocolCloserCandidateSource, ...]:

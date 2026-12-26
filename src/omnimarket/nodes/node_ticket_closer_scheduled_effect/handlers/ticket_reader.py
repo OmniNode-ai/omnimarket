@@ -11,10 +11,14 @@ source drops the ticket, it does not read it as a ticket with no state.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 from uuid import uuid4
 
+from pydantic import ValidationError
+
+from omnimarket.models.model_ticket_io import ModelCreateTicketResult
 from omnimarket.models.ticket_write_io import (
     ModelTicketWriteRequest,
 )
@@ -31,9 +35,16 @@ class BusTicketReader:
         self._lane = lane
         # Why the last read returned None; None after a read that answered.
         self.last_failure: str | None = None
+        # The whole answer of the last read of each ticket, for the facts the guard rules take (OMN-28270).
+        self._answers: dict[str, ModelCreateTicketResult] = {}
+
+    def read_result(self, ticket_id: str) -> ModelCreateTicketResult | None:
+        """The whole answer of the last read of the ticket; None when it did not answer in full."""
+        return self._answers.get(ticket_id)
 
     def read(self, ticket_id: str) -> tuple[str, str] | None:
         self.last_failure = None
+        self._answers.pop(ticket_id, None)
         identity = {"operation": "read", "ticket_id": ticket_id}
         # The key carries a fresh uuid: a read is not a retry of the last one, so
         # the write node answers it again instead of replaying an earlier answer.
@@ -68,5 +79,8 @@ class BusTicketReader:
         if not isinstance(status, str) or not status:
             self.last_failure = "answer has no ticket state"
             return None
+        # An answer that does not validate leaves read_result None, so every fact of it holds as unread.
+        with contextlib.suppress(ValidationError):
+            self._answers[ticket_id] = ModelCreateTicketResult.model_validate(result)
         description = result.get("description_body")
         return status, (description if isinstance(description, str) else "")

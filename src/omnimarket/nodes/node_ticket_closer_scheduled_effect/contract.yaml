@@ -62,6 +62,7 @@ descriptor:
   side_effects:
     - reads candidate tickets through the source the schedule overlay names
     - runs the DoD verifier
+    - reads the facts the carried refusals take (the sprint_closer_exclusions record, the PR watcher state, default-branch merges)
     - moves a ticket to the overlay's done state through the ticket write node only when the flip rule passes
 
 input_subscriptions:
@@ -120,3 +121,5 @@ metadata:
       name: node_ticket_closer_scheduled_effect
     - kind: overlay_key
       name: lab_pass_receipts
+    - kind: overlay_key
+      name: sprint_closer_exclusions
