@@ -2668,7 +2668,6 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      checks: write
     steps:
       - name: Checkout code
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
@@ -3100,33 +3099,24 @@ jobs:
             --scan-python src/omnimarket \
             --baseline scripts/validation/topic_naming_baseline.txt
 
-      # The pull request page keeps one line per check under its old name. One request
-      # writes them all. CI Summary does not read these lines, so a failed write is a
-      # warning; a fork's token may not write them at all.
-      - name: Report each check under its own name
+      # The job summary keeps one line per check under its old name. CI Summary reads the
+      # steps of this job by name, so no check run is written and no write right is asked.
+      - name: Summarise each check under its own name
         id: report
-        if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: ${{ !cancelled() }}
         env:
-          GH_TOKEN: ${{ github.token }}
           STEPS: ${{ toJSON(steps) }}
-          REPOSITORY_ID: ${{ github.event.repository.node_id }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           # The checks are the steps with an id, apart from the environment and this one.
           CHECKS_PY: >-
             import json, yaml;
             steps = yaml.safe_load(open(".github/workflows/ci.yml"))["jobs"]["short-checks"]["steps"];
             print(json.dumps([[s["id"], s["name"]] for s in steps if s.get("id") not in (None, "setup", "report")]))
-          REPORT_JQ: |
-            "mutation {" + ([to_entries[] | .key as $i | .value as [$id, $name]
-              | "c\($i): createCheckRun(input: {repositoryId: \($repository | tojson), headSha: \($head | tojson), name: \($name | tojson), status: COMPLETED, conclusion: \($steps[$id].outcome // "cancelled" | ascii_upcase), detailsUrl: \($url | tojson)}) {clientMutationId}"
-            ] | join(" ")) + "}"
+          SUMMARY_JQ: >-
+            "| Check | Result |", "| --- | --- |",
+            (.[] | . as [$id, $name] | "| \($name) | \($steps[$id].outcome // "cancelled") |")
         run: |
           uv run python -c "$CHECKS_PY" > "$RUNNER_TEMP/checks.json"
-          jq -r --argjson steps "$STEPS" --arg repository "$REPOSITORY_ID" --arg head "$HEAD_SHA" \
-            --arg url "$RUN_URL" "$REPORT_JQ" "$RUNNER_TEMP/checks.json" > "$RUNNER_TEMP/report.graphql"
-          gh api graphql -F query=@"$RUNNER_TEMP/report.graphql" > /dev/null \
-            || echo "::warning::the checks were not reported under their own names; read the steps of this job"
+          jq -r --argjson steps "$STEPS" "$SUMMARY_JQ" "$RUNNER_TEMP/checks.json" >> "$GITHUB_STEP_SUMMARY"
 
   # OMN-20287: direct-model-call gate, BLOCKING. Model calls must live in
   # sanctioned delegation nodes; the baseline can only shrink. Unconditional

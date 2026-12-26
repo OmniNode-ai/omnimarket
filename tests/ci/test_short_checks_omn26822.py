@@ -174,10 +174,8 @@ def test_an_environment_that_does_not_come_up_fails_every_check() -> None:
     assert all(name in report for name in set(NAMES) & set(STRICT_GATE_JOBS))
 
 
-def test_the_report_writes_one_line_per_check_with_its_own_result(
-    tmp_path: Path,
-) -> None:
-    step = _step(SHARED, "Report each check")
+def test_the_summary_writes_one_line_per_check_with_its_own_result() -> None:
+    step = _step(SHARED, "Summarise each check")
     listed = subprocess.run(
         ["uv", "run", "python", "-c", step["env"]["CHECKS_PY"]],
         cwd=ROOT,
@@ -192,22 +190,13 @@ def test_the_report_writes_one_line_per_check_with_its_own_result(
     steps = {check_id: {"outcome": "success"} for check_id in CHECKS}
     steps["topic-drift-check"] = {"outcome": "failure"}
     del steps["compliance-sweep"]
-    args = ["--argjson", "steps", json.dumps(steps), "--arg", "repository", "R_1"]
-    args += [
-        "--arg",
-        "head",
-        "a" * 40,
-        "--arg",
-        "url",
-        "https://example.invalid/runs/1",
-    ]
-    mutation = _jq(step["env"]["REPORT_JQ"], checks, *args)
-    assert mutation.count("createCheckRun(") == len(CHECKS)
+    table = _jq(
+        step["env"]["SUMMARY_JQ"], checks, "--argjson", "steps", json.dumps(steps)
+    )
+    lines = table.splitlines()
+    assert len(lines) == len(CHECKS) + 2
     for check_id, name in CHECKS.items():
-        wanted = {"topic-drift-check": "FAILURE", "compliance-sweep": "CANCELLED"}.get(
-            check_id, "SUCCESS"
+        wanted = {"topic-drift-check": "failure", "compliance-sweep": "cancelled"}.get(
+            check_id, "success"
         )
-        assert (
-            f"name: {json.dumps(name)}, status: COMPLETED, conclusion: {wanted}"
-            in mutation
-        )
+        assert f"| {name} | {wanted} |" in lines
