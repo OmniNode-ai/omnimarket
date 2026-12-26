@@ -7,6 +7,20 @@ delivers: ["AC18"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn18925-zero-attempt-terminal:
+      - label: AC18
+        criterion_hash: "631d459f488868613d1a033ec7d2e3bc53f53f346fbb6f1c6505920d219692d8"
+        proposed_by: "lane=q-norecord18925-0625"
+        accepted_by: "lane=q-red9173stage-0915"
+        accepted_at: "2026-12-26T09:53:00Z"
+    dod-omn18925-zero-attempt-deploy:
+      - label: AC18
+        criterion_hash: "631d459f488868613d1a033ec7d2e3bc53f53f346fbb6f1c6505920d219692d8"
+        proposed_by: "lane=q-norecord18925-0625"
+        accepted_by: "lane=q-red9173stage-0915"
+        accepted_at: "2026-12-26T09:53:00Z"
 requirements:
   - id: "req-blank-output-unscored"
     statement: |-
