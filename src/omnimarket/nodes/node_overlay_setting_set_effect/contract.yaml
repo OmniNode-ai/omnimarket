@@ -550,6 +550,15 @@ settable_settings:
     key: run_receipts.directory_env
     path: run_receipts/directory_env
     document_model: "omnimarket.nodes.node_lane_result_sweep_effect.overlay:ModelLaneResultSweepOverlay"
+  # OMN-25981: the item owner dispatcher's settings: its bounds, ledger commands, lane runner, brief and schedule. The
+  # node loads the whole document and no key has a default, so the value is set whole. The first set creates the record.
+  - overlay_id: node_item_owner_dispatch_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_item_owner_dispatch_effect.overlay:ModelItemOwnerOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-27659: the private hosted minutes watch's deployment values: the included minutes and the alert fraction (the threshold), and the alert
   # channel library and env file it alerts through (paths on the operator host, never a secret). The watch reads them from the store on every run;
   # the overlay file only bootstraps while the store holds no record. The first set of each creates the record.

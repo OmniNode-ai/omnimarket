@@ -444,9 +444,6 @@ records:
   - record: node_integration_reading_publish_effect
     read_by: nodes/node_integration_reading_publish_effect/runtime_integration_reading_publish.py
     decides: no-row-yet
-  - record: node_item_owner_dispatch_effect
-    read_by: nodes/node_item_owner_dispatch_effect/overlay.py
-    decides: no-row-yet
   - record: node_job_start_source_effect
     read_by: nodes/node_job_start_source_effect/overlay.py
     decides: no-row-yet
