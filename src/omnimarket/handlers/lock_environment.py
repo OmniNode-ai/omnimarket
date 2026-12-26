@@ -43,7 +43,7 @@ _IMPORT_SCRIPT = (
     "sys.exit(1 if bad else 0)\n"
 )
 
-Runner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
+Runner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 ProcessTexts = Callable[[], Iterable[bytes]]
 
 

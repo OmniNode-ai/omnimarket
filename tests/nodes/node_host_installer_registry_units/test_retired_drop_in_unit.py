@@ -27,7 +27,7 @@ from tests.nodes.node_host_installer_registry_units.test_retire_unit import (
     linux_host,
 )
 
-__all__ = ["linux_host"]
+__all__ = ["linux_host", "pytestmark"]
 
 pytestmark = pytest.mark.unit
 
