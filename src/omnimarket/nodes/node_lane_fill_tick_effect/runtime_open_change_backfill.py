@@ -41,6 +41,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     WATCHER_STATE_ENV,
     build_producer_row,
+    head_delivers_reader,
     watcher_open_changes_reader,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
@@ -219,6 +220,9 @@ def open_change_step(
             return max(1.0, min(git_s, (until - now()).total_seconds()))
 
         clones = _Clones(Path(root).resolve(), bound)
+        head_delivers = head_delivers_reader(
+            env, Path(root).resolve(), max(1, int(git_s)), ""
+        )
         stored: list[str] = []
         unread: list[str] = []
         notices: tuple[str, ...] = ()
@@ -257,6 +261,7 @@ def open_change_step(
                 open_changes=open_changes,
                 environ=env,
                 base=change.base,
+                head_delivers=head_delivers,
             )
             if row.status != "write":
                 skipped[f"no-line-{row.status}"] += 1

@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -57,6 +58,19 @@ def _git(clone: Path, *argv: str) -> str:
     return done.stdout.strip()
 
 
+# Stands for ``onex ticket read``: it answers ``ticket.txt``.
+_TICKET_COMMAND = """\
+import json, pathlib
+body = (pathlib.Path(__file__).parent / "ticket.txt").read_text()
+result = {"ticket_status": "Backlog", "description_body": body}
+print(json.dumps({"payload": {"result": result}}))
+"""
+#: A readable ticket that shows no AC2, so the AC2 a line types is dropped from its list.
+NO_AC2 = tuple(
+    f"- [ ] AC{number}: seen -- falsifier: pytest tests/a.py" for number in (4, 9)
+)
+
+
 class _Door:
     """``queue-load`` over one store, one clone and one PR watcher snapshot."""
 
@@ -73,6 +87,11 @@ class _Door:
         _git(self.clone, "init", "-q")
         self._commit("README.md", "base\n")
         _git(self.clone, "update-ref", "refs/remotes/origin/dev", "HEAD")
+
+    def ticket(self, *criteria: str) -> None:
+        """The ticket reads as ``criteria``; a door never told one cannot read it."""
+        (self.root / "ticket.txt").write_text("\n".join(criteria), encoding="utf-8")
+        (self.root / "ticket_read.py").write_text(_TICKET_COMMAND, encoding="utf-8")
 
     def _commit(self, path: str, text: str) -> str:
         target = self.clone / path
@@ -100,13 +119,14 @@ class _Door:
         for name in fill.VERBS:
             fill.add_arguments(sub.add_parser(name), name)
         argv = ["queue-load", "--file", str(source), "--registry-root", str(self.root)]
-        code = fill.run_verb(
-            parser.parse_args(argv),
-            store=self.store,
-            environ={"ONEX_PR_WATCHER_STATE": str(self.state)}
+        env = (
+            {"ONEX_PR_WATCHER_STATE": str(self.state)}
             if environ is None
-            else environ,
+            else dict(environ)
         )
+        if (reader := self.root / "ticket_read.py").exists():
+            env["ONEX_TICKET_READ_COMMAND"] = f"{sys.executable} {reader}"
+        code = fill.run_verb(parser.parse_args(argv), store=self.store, environ=env)
         out = self.capsys.readouterr().out
         return code, json.loads(out) if out else {}
 
@@ -143,6 +163,7 @@ def _proves(brief: str) -> list[str]:
 def test_the_head_list_replaces_the_line_s_proves(
     door: _Door, said: tuple[str, ...]
 ) -> None:
+    door.ticket(*NO_AC2)
     door.head("delivers: [AC4, AC9]\n")
     code, answer = door.load(_line(*said))
     # AC4 is integrated: and AC9 is in no quote: the change already claims both, so neither refuses the line.
@@ -207,6 +228,7 @@ def test_a_line_that_continues_nothing_keeps_its_proves(
 
 
 def test_a_claimed_job_keeps_its_list_when_the_head_moves(door: _Door) -> None:
+    door.ticket(*NO_AC2)
     door.head("delivers: [AC4]\n")
     assert door.load(_line())[0] == 0
     assert door.queue.lease("q-a", "run-1")
@@ -249,6 +271,7 @@ APPENDS = (
 def test_delivers_union_or_refused_keeps_every_appended_label(
     door: _Door, said: tuple[str, ...], appended: list[str]
 ) -> None:
+    door.ticket(*NO_AC2)
     door.head("delivers: [AC4]\n")
     code, answer = door.load(_line(*said))
     assert code == 0, answer
@@ -258,6 +281,14 @@ def test_delivers_union_or_refused_keeps_every_appended_label(
     assert answer["head_delivers"] == {"q-a": want}
     stored = lane_queue.parse_line(door.queue.document("q-a") or "")
     assert _proves(lane_queue.task_text(stored)) == [", ".join(want)]
+
+
+def test_an_unread_ticket_keeps_the_typed_label_beside_the_head_s(door: _Door) -> None:
+    door.head("delivers: [AC4]\n")
+    code, answer = door.load(_line())
+    assert code == 0, answer
+    assert door.delivers() == ["AC2", "AC4"]
+    assert "cannot be read" in answer["scope_unresolved"][0]["reason"]
 
 
 def test_delivers_union_or_refused_appended_label_is_not_exempt(door: _Door) -> None:
@@ -352,6 +383,7 @@ def _root_state(door: _Door) -> Path:
 def test_head_delivers_watcher_state_falls_back_to_the_registry_root(
     door: _Door, environ: dict[str, str]
 ) -> None:
+    door.ticket(*NO_AC2)
     door.state = _root_state(door)
     door.head("delivers: [AC4]\n")
     code, answer = door.load(_line(), environ=environ)
@@ -364,6 +396,7 @@ def test_head_delivers_watcher_state_falls_back_to_the_registry_root(
 def test_head_delivers_watcher_state_variable_wins_over_the_registry_root(
     door: _Door,
 ) -> None:
+    door.ticket(*NO_AC2)
     door.head("delivers: [AC4]\n")
     _root_state(door).write_text(json.dumps({"prs": {}}))
     code, answer = door.load(_line())

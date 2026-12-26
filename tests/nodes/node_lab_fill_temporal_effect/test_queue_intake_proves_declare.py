@@ -4,13 +4,25 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection
-from typing import Any
+from pathlib import Path
+from typing import Any, NamedTuple
 
 import pytest
 
+from omnimarket.nodes.node_lab_fill_temporal_effect import (
+    runtime_lane_queue_fill as fill,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines import (
+    TicketFacts,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    HeadDelivers,
+    ProducerRow,
     ProvesDecision,
+    build_producer_row,
     declare_or_park,
     declare_row_proves,
     delivers_line,
@@ -18,6 +30,11 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     park_key,
     row_verdict,
 )
+from tests.nodes.node_lab_fill_temporal_effect.test_queue_intake_continuation_delivers import (
+    _Door,
+)
+
+WATCHED = "omnimarket#7"
 
 pytestmark = pytest.mark.unit
 
@@ -245,3 +262,279 @@ def test_fill_line_proves_door_code_row_never_binds_an_unshowable_criterion(
         now=NOW,
     )
     assert not [r for r in refusals if r.startswith("CRITERIA-FIT")]
+
+
+# A continued line keeps the right list at both doors (OMN-28196 AC4). Every answer below is worked out by hand.
+def _ac(number: int, *, closed: bool = False, text: str = "the door answers") -> str:
+    box = "x" if closed else " "
+    return f"- [{box}] AC{number}: {text} -- falsifier: pytest tests/a.py"
+
+
+INTEGRATED = "integrated: the lab shows it"
+QUOTED = [_ac(2), _ac(4)]
+
+
+class Case(NamedTuple):
+    """One case: the head's list (None when unread), the ticket (None when unread), the line, and the hand answer."""
+
+    head: str | None
+    ticket: list[str] | None
+    said: tuple[str, ...]
+    labels: tuple[str, ...] = ()
+    exempt: str = ""
+    printed: tuple[str, ...] = ()
+    refused: str = ""
+
+
+TYPED_AND_APPENDED = ("proves: AC2", "appends-criterion: AC6")
+TWO_APPENDED = ("proves: AC2", "appends-criterion: AC6, AC7")
+CASES = {
+    "c01-pending-append": Case(
+        "AC4",
+        QUOTED,
+        TYPED_AND_APPENDED,
+        ("AC2", "AC4", "AC6"),
+        "AC4",
+        ("AC6 is pending",),
+    ),
+    "c02-typed-off-the-ticket": Case(
+        "AC4",
+        [_ac(4)],
+        TYPED_AND_APPENDED,
+        ("AC4", "AC6"),
+        "AC4",
+        ("AC2 is not a criterion of the ticket",),
+    ),
+    "c03-ticket-unread": Case(
+        "AC4",
+        None,
+        TYPED_AND_APPENDED,
+        ("AC2", "AC4", "AC6"),
+        "AC4",
+        ("scope-unresolved:",),
+    ),
+    "c04-head-unread": Case(
+        None,
+        QUOTED,
+        TWO_APPENDED,
+        ("AC2", "AC6", "AC7"),
+        "none",
+        ("scope-unresolved:", "AC6 is pending", "AC7 is pending"),
+    ),
+    "c04-head-and-ticket-unread": Case(
+        None,
+        None,
+        TWO_APPENDED,
+        ("AC2", "AC6", "AC7"),
+        "none",
+        ("scope-unresolved:",),
+    ),
+    "c05-doubled-with-head-unread": Case(
+        None,
+        [*QUOTED, _ac(6), _ac(6, text="another text")],
+        TYPED_AND_APPENDED,
+        refused="DOUBLED-LABEL OMN-1 AC6",
+    ),
+    "c06-open-then-closed": Case(
+        "AC4",
+        [*QUOTED, _ac(6), _ac(6, closed=True)],
+        ("appends-criterion: AC6",),
+        refused="DOUBLED-LABEL OMN-1 AC6",
+    ),
+    "c06-closed-then-open": Case(
+        "AC4",
+        [*QUOTED, _ac(6, closed=True), _ac(6)],
+        ("appends-criterion: AC6",),
+        refused="DOUBLED-LABEL OMN-1 AC6",
+    ),
+    "c07-appended-integrated": Case(
+        "AC4",
+        [_ac(2), _ac(4, closed=True), _ac(9, text=INTEGRATED)],
+        ("appends-criterion: AC9",),
+        refused="`proves:` names AC9, which one lane cannot show",
+    ),
+    "c08-head-all-closed": Case(
+        "AC4",
+        [_ac(2), _ac(4, closed=True)],
+        ("proves: AC2",),
+        ("AC2",),
+        "none",
+        ("AC4 is closed on the ticket",),
+    ),
+    "c09-appended-closed": Case(
+        "AC4",
+        [*QUOTED, _ac(6, closed=True)],
+        ("appends-criterion: AC6",),
+        ("AC4",),
+        "AC4",
+        ("AC6 is closed on the ticket",),
+    ),
+    "c12-head-integrated": Case(
+        "AC9",
+        [*QUOTED, _ac(9, text=INTEGRATED)],
+        (),
+        ("AC9",),
+        "AC9",
+    ),
+}
+
+
+def _exempt(brief: str) -> list[str]:
+    return re.findall(r"(?m)^head-delivers: (.*)$", brief)
+
+
+@pytest.fixture
+def door(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> _Door:
+    return _Door(tmp_path, capsys)
+
+
+def _ticket_reads_as(
+    monkeypatch: pytest.MonkeyPatch, ticket: list[str] | None
+) -> list[str]:
+    """What the ticket read answers at queue-load; returns the log of tickets asked for."""
+    asked: list[str] = []
+
+    def read(name: str) -> TicketFacts | None:
+        asked.append(name)
+        return None if ticket is None else TicketFacts("Backlog", "\n".join(ticket))
+
+    monkeypatch.setattr(fill, "_ticket_reader", lambda *_: read)
+    return asked
+
+
+def _queue_line(said: tuple[str, ...]) -> str:
+    brief = "\\n".join(
+        [
+            "kind: code",
+            "Read at: 2026-12-14T19:00:00Z",
+            f"ticket-criteria: {TICKET}",
+            *(f"> {c}" for c in QUOTED),
+            f"continues-pr={WATCHED}",
+            *said,
+        ]
+    )
+    return f"q-a\t{TICKET}\tomnimarket\tlab\t{WATCHED}\t{brief}\tsonnet\n"
+
+
+def _set_head(door: _Door, head: str | None) -> None:
+    if head is None:
+        door.watch("0" * 40)
+    else:
+        door.head(f"delivers: [{head}]\n")
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_delivers_corrected_at_queue_load(
+    name: str, door: _Door, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = CASES[name]
+    _ticket_reads_as(monkeypatch, case.ticket)
+    _set_head(door, case.head)
+    code, answer = door.load(_queue_line(case.said))
+    if case.refused:
+        assert code == fill.EXIT_LINE_REFUSED, answer
+        assert case.refused in answer["refused"][0]["reason"]
+        assert door.queue.document("q-a") is None
+        return
+    assert code == 0, answer
+    assert door.delivers() == list(case.labels)
+    assert delivers_of(door.brief()) == case.labels
+    assert _exempt(door.brief()) == [case.exempt]
+    for said in case.printed:
+        assert said in door.brief()
+    # The plan step parses the stored line again and finds the same list.
+    stored = lane_queue.parse_line(door.queue.document("q-a") or "")
+    assert delivers_of(lane_queue.task_text(stored)) == case.labels
+
+
+def _producer_row(case: Case) -> ProducerRow:
+    head = (
+        HeadDelivers((), "head abc of pkg#7 cannot be read")
+        if case.head is None
+        else HeadDelivers((case.head,))
+    )
+    return build_producer_row(
+        TICKET,
+        "pkg",
+        PR,
+        "\n".join(["kind: code", f"continues-pr={PR}", *case.said]),
+        ticket_title="Ticket title",
+        ticket_text="src/pkg/app.py",
+        ticket_state="Backlog",
+        live_criteria=case.ticket or [],
+        pr_files=["src/pkg/app.py"],
+        pr_title="change the thing",
+        contract=None,
+        tree_for=_tree,
+        public_repos=frozenset(),
+        parked={},
+        now=NOW,
+        head_delivers=lambda *_: head,
+    )
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_delivers_corrected_at_the_producer_door(name: str) -> None:
+    case = CASES[name]
+    row = _producer_row(case)
+    if case.ticket is None:
+        # The producer is handed the ticket's criteria; with none it writes no row, as before.
+        assert (row.status, row.brief) == ("park", "")
+        return
+    if case.refused:
+        assert (row.status, row.brief) == ("refused", "")
+        assert any(case.refused in said for said in row.refusals), row.refusals
+        return
+    assert row.status == "write", row.refusals
+    assert delivers_of(row.brief) == case.labels
+    assert _exempt(row.brief) == [case.exempt]
+    for said in case.printed:
+        assert said in row.brief
+
+
+def _claimed_then_moved(
+    door: _Door, said: tuple[str, ...], head: str | None
+) -> tuple[tuple[str, ...], list[str]]:
+    """Load, claim the job, move the head and load the same line again; the list and exempt part then stored."""
+    _set_head(door, head)
+    assert door.load(_queue_line(said))[0] == 0
+    assert door.queue.lease("q-a", "run-1")
+    assert door.queue.complete("q-a", "run-1")
+    door.head("delivers: [AC2, AC4]\n")
+    code, answer = door.load(_queue_line(said))
+    assert code == 0, answer
+    return delivers_of(door.brief()), _exempt(door.brief())
+
+
+def test_delivers_corrected_c10_a_claimed_job_keeps_both_values(
+    door: _Door, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ticket_reads_as(monkeypatch, QUOTED)
+    got = _claimed_then_moved(door, ("appends-criterion: AC6",), "AC4")
+    assert got == (("AC4", "AC6"), ["AC4"])
+    assert door.delivers() == ["AC4", "AC6"]
+
+
+def test_delivers_corrected_c11_a_claimed_empty_exempt_part_stays_empty(
+    door: _Door, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ticket_reads_as(monkeypatch, QUOTED)
+    got = _claimed_then_moved(door, ("proves: AC2",), None)
+    assert got == (("AC2",), ["none"])
+    assert door.delivers() == ["AC2"]
+
+
+def test_delivers_corrected_reads_the_ticket_once(
+    door: _Door, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[str] = []
+    case = CASES["c01-pending-append"]
+    door.head("delivers: [AC4]\n")
+    read = fill.functools.cache(
+        lambda name: (
+            asked.append(name) or TicketFacts("Backlog", "\n".join(case.ticket or []))
+        )
+    )
+    monkeypatch.setattr(fill, "_ticket_reader", lambda *_: read)
+    assert door.load(_queue_line(case.said))[0] == 0
+    assert asked == [TICKET]
