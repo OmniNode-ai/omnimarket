@@ -7,7 +7,6 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from importlib.resources import files
-from typing import Any
 
 import yaml
 
@@ -23,6 +22,7 @@ from omnimarket.nodes.node_claude_review_budget_admission_effect import (
 )
 from omnimarket.nodes.node_claude_review_budget_admission_effect.handlers.store_review_budget_postgres import (
     PostgresReviewBudgetStore,
+    postgres_connector,
 )
 from omnimarket.nodes.node_claude_review_budget_compute import HandlerClaudeReviewBudget
 
@@ -56,12 +56,10 @@ def shared_admission(credits: ModelClaudeApiCreditsOverlay) -> Admission:
     if not dsn:
         raise ValueError(f"{dsn_env} is not set on this host")
 
-    def connect() -> Any:
-        import psycopg2
-
-        return psycopg2.connect(dsn, connect_timeout=waits.connect_timeout_seconds)
-
-    store = PostgresReviewBudgetStore(connect, lock_timeout_ms=waits.lock_timeout_ms)
+    store = PostgresReviewBudgetStore(
+        postgres_connector(dsn, connect_timeout_seconds=waits.connect_timeout_seconds),
+        lock_timeout_ms=waits.lock_timeout_ms,
+    )
     return HandlerClaudeReviewBudgetAdmission(
         store=store,
         policy=policy,

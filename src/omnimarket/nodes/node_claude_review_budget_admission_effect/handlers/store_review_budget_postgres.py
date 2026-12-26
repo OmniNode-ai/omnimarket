@@ -25,6 +25,17 @@ from omnimarket.models.claude_review_budget.model_review_budget_admission import
 Connect = Callable[[], Any]
 
 
+def postgres_connector(dsn: str, *, connect_timeout_seconds: int) -> Connect:
+    """The connector of this effect's store: each call opens one connection to ``dsn``."""
+
+    def connect() -> Any:
+        import psycopg2
+
+        return psycopg2.connect(dsn, connect_timeout=connect_timeout_seconds)
+
+    return connect
+
+
 class PostgresReviewBudgetStore:
     """``ProtocolReviewBudgetStore`` on the ``claude_review_budget_authority`` row."""
 
@@ -78,4 +89,4 @@ class PostgresReviewBudgetStore:
             connection.close()
 
 
-__all__ = ["Connect", "PostgresReviewBudgetStore"]
+__all__ = ["Connect", "PostgresReviewBudgetStore", "postgres_connector"]
