@@ -3,9 +3,7 @@ ticket_id: OMN-24650
 title: queue-load names the target repository's commit-stage ratchets in a code line's stored brief
 summary: At queue-load a code line with a declared fix-site or creates path gains, in its stored brief, each commit-stage shrink-only or count ratchet of the target repository's base branch whose files pattern covers the path, by hook id with the comment the config carries. A pure handler selects; no check is copied or changed. A config that cannot be read adds a line saying so and refuses nothing.
 delivers:
-- AC5
-- AC7
-- AC11
+- AC14
 is_seam_ticket: false
 interface_change: false
 requirements:
@@ -24,6 +22,11 @@ requirements:
   acceptance:
   - id: AC11
     statement: "AC11: the lane brief of a code lane states each contract hook rule before the first commit, read from the hook declarations -- falsifier: a brief test fails when a declared contract hook rule is absent from the text"
+- id: req-omn24650-graph-test-budget
+  statement: The CI test split keeps its worker while the handler exercise graph test runs.
+  acceptance:
+  - id: AC14
+    statement: "AC14: isolated: the handler exercise graph test carries its own 900 s per-test limit, so the CI test split does not lose its worker at the suite's 300 s limit -- falsifier: uv run pytest tests/ci/test_handler_exercise_graph_budget_omn24650.py -q --no-cov, red at the merge base"
 evidence_requirements:
 - kind: tests
   description: The queue-load test over a throwaway clone that holds this repository's own pre-commit config.
@@ -108,3 +111,12 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24650-ac11 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -q --no-cov -p no:randomly
     cwd: .
+- id: dod-omn24650-ac14-graph-test-budget
+  description: The handler exercise graph test carries its own 900 s per-test limit. The check fails when the mark is missing from that module, as at the merge base.
+  source: manual
+  binds_ac:
+  - AC14
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_handler_exercise_graph_budget_omn24650.py -q --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket

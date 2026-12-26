@@ -40,7 +40,10 @@ from omnimarket.nodes.node_handler_exercise_generator_compute.models.model_handl
 )
 from tests.nodes.node_code_graph_effect.code_graph_support import overlay
 
-pytestmark = pytest.mark.unit
+# The module fixtures import every handler input model: 210 s of setup on an idle lab host,
+# charged to whichever test a worker runs first. A loaded CI split passes the suite's 300 s
+# per-test limit, and the thread method then ends the whole worker.
+pytestmark = [pytest.mark.unit, pytest.mark.timeout(900)]
 
 ROOT = Path(__file__).resolve().parents[2]
 
