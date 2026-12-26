@@ -60,10 +60,14 @@ context:
     - label: AC17
       criterion_hash: 86a6ebee22cf5932d9c92a50a62af7b09c1089ac06d153a5633310e9148c577e
       proposed_by: lane=q-swaprepair9136-1225
+      accepted_by: lane=bringin-1445
+      accepted_at: '2026-12-26T16:23:33Z'
     dod-omn26044-run-trim-swap-put-back:
     - label: AC18
       criterion_hash: f1e88ff4768d87f06b5632faf7a1110c4644851ed6f20af0b074f4aaac526ff3
       proposed_by: lane=q-swapfix9136-1445
+      accepted_by: lane=bringin-1445
+      accepted_at: '2026-12-26T16:23:33Z'
     dod-omn26044-run-trim-isolation:
     - label: AC16
       criterion_hash: 6738e3554230e9652bacf581b138d5e0d4ddef5f2d65531a69b2a26f699b1adf
