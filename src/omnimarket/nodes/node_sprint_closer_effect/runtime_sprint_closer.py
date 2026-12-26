@@ -18,6 +18,7 @@ import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -280,7 +281,37 @@ def main(argv: list[str] | None = None) -> int:
             default=None,
             help="run-once: append one JSON line per ticket here",
         )
+    p = sub.add_parser("record-run")
+    p.add_argument("--ticket", required=True)
+    p.add_argument("--repo-dir", required=True, type=Path)
+    p.add_argument("--revision", required=True)
+    p.add_argument("--evidence-id", default=None)
+    p.add_argument("--bus-lane", default="dev")
+    p.add_argument("--kafka-bootstrap", default=None)
     args = ap.parse_args(argv)
+    if args.verb == "record-run":
+        from omnimarket.handlers.process_environment import process_environment
+        from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_recorded_run import (
+            publish_recorded_run,
+            record_run,
+        )
+
+        runs = record_run(
+            ticket_id=args.ticket,
+            repo_dir=args.repo_dir,
+            revision=args.revision,
+            evidence_id=args.evidence_id,
+            environ=process_environment(),
+            publish=partial(
+                publish_recorded_run,
+                bus_lane=args.bus_lane,
+                kafka_bootstrap=args.kafka_bootstrap,
+                environ=process_environment(),
+            ),
+        )
+        for run in runs:
+            sys.stdout.write(run.model_dump_json() + "\n")
+        return runs[0].exit_code
     queue, target = args.task_queue, args.target_host
     if args.verb == "worker":
         asyncio.run(

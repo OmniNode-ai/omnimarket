@@ -64,7 +64,16 @@ handler_routing:
         module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_eligibility
 event_bus:
   subscribe_topics: []
-  publish_topics: []
+  # One recorded run of one lab check, published by the record-run verb on a lab host and read by the closer.
+  publish_topics:
+    - onex.evt.omnimarket.lab-check-run-recorded.v1
+# The node subscribes to no topic: the closer and its record-run verb are run as commands.
+lab_proof_surface:
+  runs_by: command
+  reason: "The Temporal worker, the schedule or a lab host runs this node's verbs; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, and one closer run in a lab namespace pod"
+    host_classes: [lab]
 runtime_dispatch:
   external_trigger: >-
     python -m omnimarket.nodes.node_sprint_closer_effect worker runs the worker on the task queue below against the
@@ -101,6 +110,9 @@ sprint_closer:
   # Where the host keeps its copies of the settings store's records; the exclusion list is read from its copy there when
   # the process declares no store. How old a copy may be is its stale_after_s in the host's keep list record.
   store_snapshot_root: ~/.local/state/onex/overlay-store
+  # The reader name the claim rows of a ticket are asked under, to know which lanes wrote its change; the work ledger
+  # reader overlay's moved_readers must list it.
+  claim_rows_reader: sprint-closer
 # The closer reads SEEN RUNNING from the floor_integration_rows snapshot topic on the bus (no ledger file, no host-declared reader).
 env_dependencies:
   ONEX_PR_WATCHER_STATE:
@@ -115,7 +127,9 @@ env_dependencies:
     description: >-
       Names the settings store, with that kind's own inputs. The exclusion list is the store's
       sprint_closer_exclusions record (excluded_ticket_ids, required, may be empty). A declared store is read directly,
-      and no record or no answer is unread. With none declared, the host's copy of the record under
+      and no record or no answer is unread. The greatest age of a recorded run of a lab check (recorded_run_max_age_s,
+      whole seconds) and the reach of the claim-row read (writer_lookback_s, whole seconds) are the store's
+      sprint_closer_recorded_run record; unread, every lab check is held. With none declared, the host's copy of the record under
       sprint_closer.store_snapshot_root is read; no copy, a damaged copy, a copy the host's keep list gives no bound, or
       one last refreshed longer ago than that bound is unread. An unread list holds every Done.
   DOD_VERIFY_CHECK_TIMEOUT_S:
@@ -168,3 +182,11 @@ env_dependencies:
     description: >-
       Read by the worker. Seconds after which a run starts no new batch: two thirds of the 6480 s execution timeout of the 2-hour
       schedule. The tickets not reached are named in the result and read in the next run, after any unread ticket.
+
+# The recorder writes a lab check's run and the closer reads the newest one back.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-check-run-recorded.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-check-run-recorded.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-check-run-recorded.v1, operation: DESCRIBE}

@@ -98,6 +98,10 @@ class ModelDodVerifyStartCommand(BaseModel):
     dod_evidence: tuple[ModelContractDodItem, ...] = Field(
         default=(), description="Inline goal contract items, instead of contract_path."
     )
+    lab_checks_by_record: bool = Field(
+        default=False,
+        description="The caller answers lab checks from their recorded runs, so none is started.",
+    )
     requested_at: datetime = Field(
         default_factory=_utc_now, description="When the command was issued."
     )
