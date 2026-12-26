@@ -5,7 +5,9 @@
 from __future__ import annotations
 
 import random
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -1022,3 +1024,55 @@ def test_one_verdict_read_serves_every_task_type_at_one_revision_omn26152(
 
     assert len(first) == 1
     assert _full_reads(verdict_conn) == 1
+
+
+@pytest.mark.unit
+def test_every_caller_thread_reads_on_one_thread_omn28296(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A decision runs on whichever worker thread is free, and glibc keeps the buffers of a
+    whole-table read in the area of the thread that made it. Read on 32 worker threads, 90,000
+    verdicts left 804 MiB resident; read on one, 311 MiB and flat."""
+    reader, verdict_conn, _delegation_conn = _held_fixture(monkeypatch)
+    readers: list[str] = []
+    fetchall = _FakeCursor.fetchall
+
+    def _recording_fetchall(cursor: _FakeCursor) -> list[dict[str, Any]]:
+        readers.append(threading.current_thread().name)
+        return fetchall(cursor)
+
+    monkeypatch.setattr(_FakeCursor, "fetchall", _recording_fetchall)
+    callers = 4
+    all_waiting = threading.Barrier(callers)
+    answers: list[list[dict[str, object]]] = []
+
+    def _decide(step: int) -> None:
+        all_waiting.wait(timeout=10)  # every caller is its own live thread
+        with turn:
+            verdict_conn.rows[0]["verdict_completed_at"] = BASE_TIME + timedelta(
+                minutes=step
+            )  # the table moved, so this read is a full one
+            answers.append(
+                reader.read_dod_outcomes(task_type=TASK_TYPE, tenant_id=TENANT_ID)
+            )
+
+    turn = threading.Lock()
+    with ThreadPoolExecutor(callers) as pool:
+        list(pool.map(_decide, range(callers)))
+
+    assert [len(rows) for rows in answers] == [1] * callers
+    assert _full_reads(verdict_conn) == callers
+    assert len(set(readers)) == 1, sorted(set(readers))
+
+
+@pytest.mark.unit
+def test_a_failed_read_reaches_the_caller_and_the_next_read_works_omn28296(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reader, _verdict_conn, delegation_conn = _held_fixture(monkeypatch)
+    delegation_conn.fail_on_select = True
+    with pytest.raises(RuntimeError, match="relation does not exist"):
+        reader.read_dod_outcomes(task_type=TASK_TYPE, tenant_id=TENANT_ID)
+
+    delegation_conn.fail_on_select = False
+    assert len(reader.read_dod_outcomes(task_type=TASK_TYPE, tenant_id=TENANT_ID)) == 1
