@@ -22,6 +22,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     OutputPane,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
+from tests.unit.nodes.node_onex_setup_effect.dplus_support import until
 
 pytestmark = pytest.mark.unit
 
@@ -66,7 +67,9 @@ async def test_the_prompt_is_a_marker_and_a_borderless_input(
             words.partition("{example}")[2] for words in design.prompt_examples
         )
         assert all(ends)
-        assert prompt.placeholder.endswith(ends)
+        assert await until(pilot, lambda: prompt.placeholder.endswith(ends)), (
+            prompt.placeholder
+        )
         assert len(prompt.placeholder) <= prompt.content_region.width
         assert "onex" in design.prompt_placeholder
         assert "ONEX" not in design.prompt_placeholder
