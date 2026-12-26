@@ -15,6 +15,7 @@ overlay names under a root the process declares (OMN-23631). A customer's instal
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
@@ -130,6 +131,21 @@ def resolve_lane_overlay_store(
     return _store_at(
         overlay.bus, overlay.bus_lane, overlay.kafka_bootstrap, workspace_root(environ)
     )
+
+
+def resolve_process_overlay_store(
+    environ: Mapping[str, str] | None = None,
+) -> tuple[ProtocolOverlayStore | None, Mapping[str, str]]:
+    """The declared store, else the lane's snapshot store, and the bootstrap inputs that named it (OMN-19513).
+
+    ``environ`` defaults to the process environment. The store is None when the process declares neither.
+    """
+    env = os.environ if environ is None else environ
+    store = resolve_declared_overlay_store(env)
+    if store is None:
+        lane = resolve_lane_overlay_store(env)
+        store = None if lane is None else lane.store
+    return store, env
 
 
 @cache
