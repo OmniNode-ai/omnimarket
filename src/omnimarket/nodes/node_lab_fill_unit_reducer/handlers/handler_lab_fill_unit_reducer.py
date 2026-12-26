@@ -21,6 +21,10 @@ from omnibase_infra.runtime.state_io.state_store_adapter import (
 )
 
 from omnimarket.models.model_lab_fill_work_unit import ModelLabFillUnitState
+from omnimarket.models.model_lab_work_unit import (
+    ModelLabWorkUnitRequest,
+    request_digest,
+)
 
 from ..models import ModelLabFillUnitEvent
 from ..state_codec import ModelLabFillUnitRow, UnitState, stage_row
@@ -78,13 +82,32 @@ def _late_result_note(event: ModelLabFillUnitEvent) -> str:
     return note
 
 
+def _later_assignment(
+    row: ModelLabFillUnitRow, command: ModelLabWorkUnitRequest
+) -> ModelLabFillUnitRow | None:
+    """A later plan for a stored unit changes no assignment (OMN-28560).
+
+    It is compared after the stored host is put in: another host is the same
+    request and changes nothing, any other difference is named as refused.
+    """
+    if not row.request_digest:
+        return None
+    stored_host = command.model_copy(update={"target_host": row.host})
+    if request_digest(stored_host) == row.request_digest:
+        return None
+    note = "refused: a later plan gave this unit another request"
+    if note == row.detail:
+        return None
+    return row.model_copy(update={"detail": note})
+
+
 def next_row(
     row: ModelLabFillUnitRow | None, event: ModelLabFillUnitEvent
 ) -> ModelLabFillUnitRow | None:
     """The row this event leaves, or None when it changes nothing."""
     if event.command is not None:
         if row is not None:
-            return None
+            return _later_assignment(row, event.command)
         return ModelLabFillUnitRow(
             plan_unit_key=event.work_unit_id,
             lane=event.command.lane,
@@ -92,6 +115,7 @@ def next_row(
             host=event.command.target_host,
             revision=event.command.commit_sha,
             state="sent",
+            request_digest=request_digest(event.command),
         )
     if event.refused_reason is not None:
         if row is not None:
@@ -114,6 +138,8 @@ def next_row(
         return row.model_copy(update={"state": state, "waiting_since": since})
     if event.taken_by is not None:
         state = state_after_taken(row.state)
+        if event.answer == "outcome_unknown" and state == "taken":
+            state = "outcome_unknown"
         if state == row.state:
             return None
         return row.model_copy(update={"state": state})
@@ -122,7 +148,8 @@ def next_row(
         if note == row.detail:
             return None
         return row.model_copy(update={"detail": note})
-    state = state_after_result(row.state, _ended_state(event))
+    open_state = "taken" if row.state == "outcome_unknown" else row.state
+    state = state_after_result(open_state, _ended_state(event))
     if state == row.state:
         return None
     return row.model_copy(

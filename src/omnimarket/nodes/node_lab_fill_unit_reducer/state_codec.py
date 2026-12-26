@@ -13,7 +13,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-UnitState = Literal["sent", "taken", "not_taken", "finished", "failed", "refused"]
+UnitState = Literal[
+    "sent", "taken", "outcome_unknown", "not_taken", "finished", "failed", "refused"
+]
 
 
 class ModelLabFillUnitRow(BaseModel):
@@ -28,6 +30,8 @@ class ModelLabFillUnitRow(BaseModel):
     host: str = ""
     revision: str = ""
     state: UnitState
+    #: The digest of the request first assigned to this unit; ``""`` on an older row.
+    request_digest: str = ""
     #: The time of the first tick that saw the row ``sent``, in epoch seconds; -1 before.
     waiting_since: int = -1
     in_flight: bool = False

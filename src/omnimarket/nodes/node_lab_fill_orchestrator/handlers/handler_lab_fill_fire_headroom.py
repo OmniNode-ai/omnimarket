@@ -71,11 +71,12 @@ def fire_correlation_id(fire_id: str) -> uuid.UUID:
     return uuid.uuid5(uuid.NAMESPACE_URL, f"omnimarket:lab-fill-fire:{fire_id}")
 
 
-def unit_id(lane: str, ticket: str, host: str, revision: str) -> str:
-    """The unit key: plan, ticket, host and revision. The plan is named by the lane,
-    which carries its run tag; a dispatch plan has no id of its own.
+def unit_id(lane: str, ticket: str, revision: str) -> str:
+    """The unit key: plan, ticket and revision. The plan is named by the lane,
+    which carries its run tag; a dispatch plan has no id of its own. The host is
+    not part of it: a unit keeps the host of its first stored assignment (OMN-28560).
     """
-    name = f"omnimarket:lab-fill-unit:{json.dumps([lane, ticket, host, revision])}"
+    name = f"omnimarket:lab-fill-unit:{json.dumps([lane, ticket, revision])}"
     return f"lf-{uuid.uuid5(uuid.NAMESPACE_URL, name).hex}"
 
 
@@ -124,9 +125,7 @@ def start_or_refusal(
         return refused(f"the planned item names no {' and no '.join(missing)}")
     try:
         return ModelLabWorkUnitRequest(
-            work_unit_id=unit_id(
-                lane, str(facts.get("ticket") or ""), host, unit.commit_sha
-            ),
+            work_unit_id=unit_id(lane, str(facts.get("ticket") or ""), unit.commit_sha),
             target_host=host,
             repo=unit.repo,
             commit_sha=unit.commit_sha,

@@ -109,6 +109,10 @@ class LocalShellLabWorkExecutor:
         self._root = work_root or Path.home() / "lab-run"
         self._url_base = url_base.rstrip("/")
 
+    @property
+    def work_root(self) -> Path:
+        return self._root
+
     def _git(self, *args: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             ["git", *args],

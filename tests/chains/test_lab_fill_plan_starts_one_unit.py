@@ -578,21 +578,15 @@ def test_the_declared_topics_carry_the_not_taken_is_named_route() -> None:
     assert _check_due_topic() == "onex.evt.omnimarket.lab-fill-unit-check-due.v1"
 
 
-@pytest.mark.parametrize(
-    "change",
-    [
-        pytest.param({"workUnit": {**_UNIT, "commit_sha": "2" * 40}}, id="revision"),
-        pytest.param({"host": "h2", "workUnit": _UNIT}, id="host"),
-    ],
-)
-def test_another_revision_or_host_has_its_own_one_start_after_restart(
-    change: dict[str, object],
-) -> None:
+def test_another_revision_has_its_own_one_start_after_restart() -> None:
     table = _Table()
     sent = ["ModelLabFillUnitDispatched", "ModelLabWorkUnitRequest"]
+    later = {**_UNIT, "commit_sha": "2" * 40}
 
     assert _start(table, _planned({**_ITEM, "workUnit": _UNIT})) == sent
-    assert _start(table, _planned({**_ITEM, **change})) == sent
+    assert _start(table, _planned({**_ITEM, "workUnit": later})) == sent
+    # Another host is the same unit: it keeps its first assignment (OMN-28560).
+    assert _start(table, _planned({**_ITEM, "host": "h2", "workUnit": _UNIT})) == []
     assert len(table.rows) == 2
 
 

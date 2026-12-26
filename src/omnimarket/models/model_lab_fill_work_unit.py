@@ -60,7 +60,15 @@ class ModelLabFillUnitState(BaseModel):
     lane: str
     ticket: str
     host: str
-    state: Literal["sent", "taken", "not_taken", "finished", "failed", "refused"]
+    state: Literal[
+        "sent",
+        "taken",
+        "outcome_unknown",
+        "not_taken",
+        "finished",
+        "failed",
+        "refused",
+    ]
     exit_code: int | None = None
     detail: str = ""
     command: ModelLabWorkUnitRequest | None = None

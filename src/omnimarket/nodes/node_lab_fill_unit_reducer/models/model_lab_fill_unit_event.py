@@ -24,6 +24,8 @@ class ModelLabFillUnitEvent(BaseModel):
     error_message: str | None = None
     refused_reason: str | None = None
     taken_by: str | None = None
+    #: A taken record's answer to a later command for the unit (OMN-28560).
+    answer: str = ""
     tick_now: int | None = None
     limit_seconds: int | None = None
 
