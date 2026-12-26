@@ -83,6 +83,8 @@ _ORCHESTRATOR_SUBSCRIBES = {
     topics.PR_STATE_OBSERVED_TOPIC_V1: "ModelPrLandingObservedPrompt",
     # OMN-20866: the watcher facts node's goal judgment of each open PR.
     "onex.evt.omnimarket.pr-landing-goal-judged.v1": "ModelPrLandingGoalJudgedIngress",
+    # OMN-28437: the reread effect asks for one reading of a due row.
+    "onex.cmd.omnimarket.pr-landing-reconcile-requested.v1": "ModelPrLandingReconcileCommand",
 }
 _ORCHESTRATOR_PUBLISHES = {
     topics.OCC_AUTOBIND_COMMAND_TOPIC_V1,

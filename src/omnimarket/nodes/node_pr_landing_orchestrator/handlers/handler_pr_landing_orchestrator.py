@@ -75,6 +75,9 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.ports import (
     ProtocolPrLandingHeadCheckClassifier,
     ProtocolPrLandingReducer,
 )
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.reading_interval import (
+    with_stored_reading_interval,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
     ProtocolPrLandingRowStore,
     read_active_state_io_rows,
@@ -134,11 +137,12 @@ class HandlerPrLandingOrchestrator:
     async def handle(self, request: PrLandingOrchestratorInput) -> list[BaseModel]:
         """Apply one message to its PR's landing row; return what to publish."""
         key = request.landing_key
+        config = with_stored_reading_interval(self._config)
 
         async def decide(
             row: ModelPrLandingWorkflowRow | None,
         ) -> tuple[ModelPrLandingWorkflowRow | None, PrLandingStepResult]:
-            result = await run_leg(row, request, config=self._config, ports=self._ports)
+            result = await run_leg(row, request, config=config, ports=self._ports)
             return result.row, result
 
         result = await run_with_cas_retry(self._store(), key, decide)

@@ -12492,9 +12492,6 @@ entries:
   - path: src/omnimarket/nodes/node_pr_landing_orchestrator/orchestration/core.py
     family: O
     content_sha1: 589a91181cc950bd6466e30446aecd9a8f61c086
-  - path: src/omnimarket/nodes/node_pr_landing_orchestrator/orchestration/core.py
-    family: O
-    content_sha1: e83380da115f925f8bc7638da803a0cba39eff27
   - path: src/omnimarket/nodes/node_pr_landing_orchestrator/orchestration/gate_facts_reader.py
     family: O
     content_sha1: e0c7db69b1ad99083354b5b0794fdb04b7bd96f4
