@@ -66,6 +66,7 @@ from rich.text import Text
 from textual.pilot import Pilot
 from textual.widgets import Input
 
+from omnimarket.handlers.cli_failure import say
 from omnimarket.models.onex_update import EnumOnexUpdateStatus
 from omnimarket.nodes.node_onex_setup_effect import cli_tui, tui_update
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui
@@ -356,12 +357,12 @@ async def test_ac232_every_answer_without_an_update_is_whole_in_the_centre(
         )
         updater.refused = [
             OnexUpdateRefusedError(
-                f"This onex was installed with pip, so pip has to update it: {pip}",
+                f"This onex still works. It was installed with pip, so pip has to update it: {pip}",
                 command=pip,
             )
         ]
         await look(
-            "This onex was installed with pip, so pip has to update it:",
+            "This onex still works. It was installed with pip, so pip has to update it:",
             pip,
             "Copy the line",
             "Close",
@@ -1175,7 +1176,7 @@ async def test_ac237_the_line_for_pip_can_be_copied(
     updater: Updater, monkeypatch: pytest.MonkeyPatch, key: str
 ) -> None:
     pip = "pip install --upgrade omninode-onex"
-    said = f"This onex was installed with pip, so pip has to update it: {pip}"
+    said = f"This onex still works. It was installed with pip, so pip has to update it: {pip}"
     updater.refused = [OnexUpdateRefusedError(said, command=pip)]
     copied: list[str] = []
     monkeypatch.setattr(
@@ -1196,7 +1197,7 @@ async def test_ac237_the_line_for_pip_can_be_copied(
 async def test_ac237_a_copy_of_the_source_has_no_command_to_copy(
     updater: Updater,
 ) -> None:
-    said = "This onex runs from a copy of its source in /work/onex. Update that copy, and onex is up to date."
+    said = say("update_a_copy", folder="/work/onex")
     updater.refused = [OnexUpdateRefusedError(said, command="")]
     made = app()
     async with made.run_test(size=(80, 24)) as pilot:
