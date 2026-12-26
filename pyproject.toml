@@ -2176,7 +2176,8 @@ omnimarket = "omnimarket.handlers.bus_binding.node_contract_overlay_resolver:Nod
 # It also carries the agent-message migration of omnibase_infra#6922, and it locks the core tag below, which is unchanged.
 # OMN-26056: infra moves to dev-20261224212633-f9ad345e92bd, the first infra dev tag that vendors node_projection_usage_by_model_day migration 0006_grant_tenant_projection_writer_usage_by_model_day.sql byte-identical (omnibase_infra#6934; Sibling Release Compatibility Gate). The core pin is unchanged.
 # OMN-27474: infra moves to dev-20261225175219-e46fce70489f, the first infra dev tag that vendors node_projection_savings migration 104_delegation_savings_free_model_zero.sql byte-identical (omnibase_infra#6964; node-migration-vendor-parity-gate); it locks the core tag below.
-omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261225175219-e46fce70489f" }
+# OMN-27099: infra moves to dev-20261226090758-3fa514d844e8, the first infra dev tag that vendors node_claude_review_budget_admission_effect migrations 0000 and 0001 byte-identical (omnibase_infra#7006; Sibling Release Compatibility Gate). It locks the same core tag, so the core and memory pins are unchanged.
+omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261226090758-3fa514d844e8" }
 # OMN-21478, RULINGs 2026-10-16T07:34:18Z and 2026-10-16T09:35:49Z: core, spi and
 # memory are read from their dev merge tags too, as infra is, and the
 # Internal Sibling Pins check (internal-sibling-pins.yml) refuses any other form.
@@ -2656,8 +2657,8 @@ module = ["asyncpg", "asyncpg.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-# psycopg2 ships no stubs; scoped to the gate store backend so the existing ignore comments elsewhere stay used.
-module = ["omnimarket.nodes.node_gate_store_effect.handlers.*", "tests.nodes.node_gate_store_effect.*"]
+# psycopg2 ships no stubs; scoped to the gate store backend and the Claude credit counter so the existing ignore comments elsewhere stay used.
+module = ["omnimarket.nodes.node_gate_store_effect.handlers.*", "tests.nodes.node_gate_store_effect.*", "omnimarket.nodes.node_claude_review_budget_admission_effect.handlers.store_review_budget_postgres"]
 disable_error_code = ["import-untyped"]
 
 [[tool.mypy.overrides]]
