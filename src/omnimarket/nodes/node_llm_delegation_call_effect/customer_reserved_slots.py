@@ -122,6 +122,28 @@ def _idle_slots(endpoint_url: str) -> set[int] | None:
     }
 
 
+def house_places(endpoint_url: str) -> int | None:
+    """The slots of this server a house request can use: its slot count less the reserve.
+
+    ``None`` when no reserve takes a slot off: the server is not self-hosted, nothing is reserved, it states no slot
+    count, or the reserve cannot be applied to it (the request body is then left as it was too).
+    """
+    if not is_self_hosted_endpoint(endpoint_url):
+        return None
+    try:
+        reserved = _reserved_slots()
+        if reserved == 0:
+            return None
+        slot_count = _slot_count(endpoint_url)
+        if slot_count is None:
+            return None
+        check_reserve(reserved, slot_count, endpoint_url)
+    except (NodeOverlayError, CustomerReserveRefusedError) as exc:
+        logger.warning("customer slot reserve not counted in the load read: %s", exc)
+        return None
+    return slot_count - reserved
+
+
 def with_reserved_slot(
     payload: dict[str, Any],
     *,
@@ -170,6 +192,7 @@ def with_reserved_slot(
 __all__ = [
     "CustomerReserveRefusedError",
     "check_reserve",
+    "house_places",
     "is_self_hosted_endpoint",
     "reset_caches",
     "with_reserved_slot",

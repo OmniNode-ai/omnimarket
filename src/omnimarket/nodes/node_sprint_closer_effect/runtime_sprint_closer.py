@@ -6,7 +6,7 @@ worker         run the Temporal worker for the closer's task queue on the shared
 schedule       create (or update) the every-2-hours schedule
 seen-running   start one closer run for a change the integration reader marked SEEN RUNNING (signal-with-start)
 run-once       run the closer in this process, ticket by ticket, with the same handler (the one-time triage)
-read           print a finished workflow run's per-ticket decision list
+read           print a finished workflow run's per-ticket decision list, also of a run that ended as failed
 """
 
 from __future__ import annotations
@@ -37,6 +37,9 @@ from omnimarket.models.ticket_closer import (
     ModelCloserCandidate,
     ModelCloserVerifyReading,
 )
+from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_run_verdict import (
+    CloserRunVerdict,
+)
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
     HandlerDodCloseoutSweep,
 )
@@ -47,6 +50,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources i
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     ModelSprintCloserPlan,
     ModelSprintCloserRunResult,
+    readings_owed_of,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.handler_ticket_closer_scheduled import (
     HandlerTicketCloserScheduled,
@@ -118,7 +122,7 @@ async def run_worker(target: str, namespace: str, queue: str, home_root: Path) -
     )
 
     sources = live_sources(home_root)
-    acts = SprintCloserActivities(sources)
+    acts = SprintCloserActivities(sources, CloserRunVerdict())
     client = await _client(target, namespace)
     # One slot per ticket of a batch: a ticket waiting for a slot spends its schedule-to-start limit.
     width = sources.batch_width
@@ -127,7 +131,7 @@ async def run_worker(target: str, namespace: str, queue: str, home_root: Path) -
             client,
             task_queue=queue,
             workflows=[SprintCloserWorkflow],
-            activities=[acts.list_tickets, acts.run_ticket],
+            activities=[acts.list_tickets, acts.run_ticket, acts.run_verdict],
             activity_executor=pool,
             max_concurrent_activities=width,
         ).run()
@@ -218,8 +222,21 @@ async def start_seen_running(
 
 
 async def read_run(target: str, namespace: str, workflow_id: str) -> str:
+    from temporalio.client import WorkflowFailureError
+    from temporalio.exceptions import ApplicationError
+
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer import (
+        RUN_FAILED_TYPE,
+    )
+
     client = await _client(target, namespace)
-    return cast(str, await client.get_workflow_handle(workflow_id).result())
+    try:
+        return cast(str, await client.get_workflow_handle(workflow_id).result())
+    except WorkflowFailureError as exc:
+        cause = exc.cause
+        if isinstance(cause, ApplicationError) and cause.type == RUN_FAILED_TYPE:
+            return str(cause.details[0])
+        raise
 
 
 def _home_root(ap: argparse.ArgumentParser, value: str | None) -> Path:
@@ -337,7 +354,10 @@ def main(argv: list[str] | None = None) -> int:
                 fh.write(line + "\n")
     sys.stderr.write(
         ModelSprintCloserRunResult(
-            workflow_id="run-once", trigger="manual", outcomes=tuple(outcomes)
+            workflow_id="run-once",
+            trigger="manual",
+            outcomes=tuple(outcomes),
+            readings_owed=readings_owed_of(outcomes),
         ).model_dump_json()
         + "\n"
     )

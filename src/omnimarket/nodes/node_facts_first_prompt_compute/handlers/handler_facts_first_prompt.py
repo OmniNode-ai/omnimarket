@@ -16,8 +16,7 @@ What the measured prompt stated, and what this module computes the same way:
   from the task, never a paraphrase;
 * counts and limits computed in code: the lines, words and sentences of the
   task, and any numeric limit it states ("at most 100 words");
-* every identifier the input contains, so an identifier outside the list is
-  invented;
+* identifiers the extractor recognizes, in order of first appearance;
 * the lines of any code or diff in the input, numbered (a diff by its hunk
   headers), so a cited line number can be checked against the input;
 * a caller-cut input marked as cut (a hunk whose header declares more lines
@@ -378,8 +377,8 @@ def _state_facts_first(prompt: str, policy: ModelFactsFirstPromptPolicy) -> str:
         if len(identifiers) <= policy.max_identifiers:
             sections.append(
                 f"Identifiers that appear in the input ({len(identifiers)}, in order "
-                f"of first appearance): {', '.join(listed)}. An identifier not in "
-                "this list does not appear in the input: do not cite or invent one."
+                f"of first appearance): {', '.join(listed)}. Check the full task "
+                "for other names."
             )
         else:
             sections.append(

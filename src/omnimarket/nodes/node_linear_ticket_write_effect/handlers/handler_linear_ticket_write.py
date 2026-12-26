@@ -7,6 +7,12 @@ an unknown outcome: read before retrying across a worker restart. Writes are
 serialized so concurrent redeliveries cannot both pass the replay check. Reads
 and searches change nothing and take no lock, so they answer while a write runs:
 a Done write's verifier reads its own ticket through this handler (OMN-25856).
+
+The contract's ``consume_concurrency`` lets the consumer hand over a read while a
+write runs (OMN-27938). A write still waits for the reads that arrived before it,
+so no write finishes ahead of an unfinished earlier record: the consumer commits
+no further than its oldest one, and a write past it would run again after the
+process died, when its replay record is gone.
 """
 
 from __future__ import annotations
@@ -65,6 +71,7 @@ _READ_OPERATIONS = frozenset(
         EnumTicketOperation.READ_BATCH,
         EnumTicketOperation.LIST_OPEN,
         EnumTicketOperation.SEARCH,
+        EnumTicketOperation.LIST_COMMENTS,
     }
 )
 
@@ -122,6 +129,7 @@ class HandlerLinearTicketWriteEffect:
         self._factory = handler_factory
         self._lock = asyncio.Lock()
         self._inflight: set[asyncio.Task[Result]] = set()
+        self._reading: set[asyncio.Task[Result]] = set()
         self._done: OrderedDict[
             tuple[str, str, str, str], tuple[str, ModelTicketWriteCompleted]
         ] = OrderedDict()
@@ -130,12 +138,20 @@ class HandlerLinearTicketWriteEffect:
         # Canceling an await cannot stop the synchronous gateway thread. Keep
         # its lock and replay update alive until it finishes, so a retry waits
         # for that write instead of starting another one alongside it.
-        task = asyncio.create_task(self._execute(request))
+        earlier_reads = frozenset(self._reading)
+        task = asyncio.create_task(self._execute(request, earlier_reads))
         self._inflight.add(task)
         task.add_done_callback(self._inflight.discard)
+        if request.operation in _READ_OPERATIONS:
+            self._reading.add(task)
+            task.add_done_callback(self._reading.discard)
         return await asyncio.shield(task)
 
-    async def _execute(self, request: ModelTicketWriteRequest) -> Result:
+    async def _execute(
+        self,
+        request: ModelTicketWriteRequest,
+        earlier_reads: frozenset[asyncio.Task[Result]],
+    ) -> Result:
         identity: _Identity = {
             "correlation_id": request.correlation_id,
             "operation": request.operation,
@@ -170,6 +186,10 @@ class HandlerLinearTicketWriteEffect:
         read_only = request.operation in _READ_OPERATIONS
         cacheable = not read_only and not request.dry_run and request.draft is None
         async with contextlib.nullcontext() if read_only else self._lock:
+            # Inside the lock, so writes keep their arrival order. A Done write's
+            # own read arrives later and is not waited for.
+            if not read_only and earlier_reads:
+                await asyncio.wait(earlier_reads)
             if cacheable and key in self._done:
                 previous, cached = self._done[key]
                 if previous != fingerprint:

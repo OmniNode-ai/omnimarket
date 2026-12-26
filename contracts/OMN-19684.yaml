@@ -4,6 +4,7 @@ ticket_id: "OMN-19684"
 title: "omnimarket full-suite test shards are planned from committed per-file durations"
 summary: "The 20 full-suite shards run only the test files scripts/ci/merge_test_durations.py plans for them from the committed config/test_file_durations.json, so each shard collects only its own files, and the typecheck job proves the 20 plans partition the files pytest collects. The live shard spread is measured on first-attempt PR runs after merge."
 is_seam_ticket: false
+delivers: ["AC6"]
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -28,6 +29,27 @@ requirements:
       - id: "AC3"
         statement: |-
           AC3: at most 5% of the test files pytest discovers are missing from config/test_file_durations.json, and at most 5% of the recorded files no longer exist -- falsifier: env -u PYTHONPATH uv run pytest tests/unit/test_ci_shard_plan_omn19684.py -q -k "names_nearly_every", red on the 463-unrecorded record at the merge base
+  - id: "req-record-carries-measured-seconds"
+    statement: |-
+      The committed record carries the seconds the full-suite groups really spend per file. An old entry is never re-measured by the per-file entries a change adds: on 2026-12-25 one file recorded at 0.2 s took 467 s, one recorded at 30 s took 646 s, and 240 files that run nothing in these groups carried 4,900 s.
+    acceptance:
+      - id: "AC4"
+        statement: |-
+          AC4: the two test files that grew the most are recorded within half of the seconds four full runs measured, and the policy's seconds per group follow the refreshed total -- falsifier: env -u PYTHONPATH uv run pytest tests/unit/test_ci_shard_plan_omn19684.py -q --no-cov -k seconds_the_longest_files_really_take, red on the record at the merge base
+  - id: "req-group-uses-its-cores"
+    statement: |-
+      A full-suite group runs four pytest workers on its four-core machine and the suite takes 12 machines. A file's tests stay in one worker, and each worker has a Postgres server of its own.
+    acceptance:
+      - id: "AC5"
+        statement: |-
+          AC5: both pytest steps of the Tests job run four workers that keep a file together, every worker has its own server, and the plan for 12 groups is an exact, balanced split of the files -- falsifier: env -u PYTHONPATH uv run pytest tests/ci/test_worker_postgres_omn19684.py tests/unit/test_ci_shard_plan_omn19684.py -q --no-cov, red with one worker server removed from ci.yml
+  - id: "req-button-words-are-whole"
+    statement: |-
+      A button of the onex TUI that changes its words asks for a new layout, so longer words are not cut at the width of the words before.
+    acceptance:
+      - id: "AC6"
+        statement: |-
+          AC6: a button given longer words grows to hold them, and no screen sets a button label without asking for a new layout -- falsifier: env -u PYTHONPATH uv run pytest tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py -q --no-cov -k "grows_with_its_words or without_a_new_layout", red on the four screens at the merge base
 evidence_requirements:
   - kind: "tests"
     description: "The planner and workflow-shape tests pass at the head and fail at the merge base."
@@ -61,3 +83,43 @@ dod_evidence:
         check_value: "uv run pytest tests/unit/test_ci_shard_plan_omn19684.py -q -k \"names_nearly_every\""
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC3"]
+  - id: "dod-record-measured-ac4"
+    description: "The record carries the seconds the two longest files really take. Red on the record at the merge base."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/test_ci_shard_plan_omn19684.py -q --no-cov -k seconds_the_longest_files_really_take"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC4"]
+  - id: "dod-group-uses-its-cores-ac5"
+    description: "Four workers per group, one Postgres server each, twelve groups."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_worker_postgres_omn19684.py tests/unit/test_ci_shard_plan_omn19684.py -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC5"]
+  - id: "dod-omn19684-integration-proof"
+    description: "Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check: the selector node, its policy and the committed record together, on a lab host at the head."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-omn19684 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_test_selection_selector_compute tests/unit/test_ci_shard_plan_omn19684.py -q --no-cov -n 0"
+        cwd: "."
+  - id: "dod-button-words-ac6"
+    description: "A button given longer words grows, and every label change in the screens asks for a new layout. Red on the merge base."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py -q --no-cov -k \"grows_with_its_words or without_a_new_layout\""
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC6"]
+  - id: "dod-omn19684-privacy-switch-integration-proof"
+    description: "Only the local Done gate runs this unbound check: the real onex TUI presses the button of /privacy end to end, on a lab host at the head."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-omn19684-privacy --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/e2e/test_only_own_models_omn26620_a32.py -q --no-cov -n 0"
+        cwd: "."

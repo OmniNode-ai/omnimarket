@@ -188,6 +188,19 @@ def final_message(lines: list[str]) -> str | None:
     return None
 
 
+def engine_events(lines: list[str]) -> tuple[dict[str, Any], ...] | None:
+    """The engine's JSON events in log order (OMN-27914); None when the log holds none, so no call count is read from it."""
+    events: list[dict[str, Any]] = []
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    return tuple(events) or None
+
+
 class RemoteLaneStartOrchestrator:
     """Run one lab lane from placement to close through injected nodes."""
 
@@ -210,6 +223,7 @@ class RemoteLaneStartOrchestrator:
         requesting_host: str = "leader",
         host_availability: HostAvailability | None = None,
         draining_hosts: Callable[[], tuple[str, ...]] | None = None,
+        snapshot_rows_reader: Callable[..., tuple[str, ...]] | None = None,
     ) -> None:
         self._s = settings
         self._availability = host_availability
@@ -238,7 +252,10 @@ class RemoteLaneStartOrchestrator:
         self._lines: list[str] = []
         self._started_at = self._clock()
         self._provisioner = LaneProvisioner(
-            plan=settings.provisioning, host=host, echo=self._say
+            plan=settings.provisioning,
+            host=host,
+            echo=self._say,
+            rows_reader=snapshot_rows_reader,
         )
         self._prov = ProvisioningState()
         self._engine_started = False
@@ -949,6 +966,7 @@ class RemoteLaneStartOrchestrator:
                     engine_rc=ended.exit_code,
                     message=final_message(log),
                     outcome=EnumRemoteLaneStartOutcome.ENDED,
+                    log=log,
                 )
             if deadline is not None and self._clock() >= deadline:
                 # The runtime limit: the engine is stopped as a stop request stops it, so the lane
@@ -996,6 +1014,7 @@ class RemoteLaneStartOrchestrator:
             engine_rc=stopped.exit_code if stopped.exit_code is not None else 143,
             message=final_message(log),
             outcome=EnumRemoteLaneStartOutcome.STOPPED,
+            log=log,
         )
 
     def _close_lane(
@@ -1008,6 +1027,7 @@ class RemoteLaneStartOrchestrator:
         engine_rc: int,
         message: str | None,
         outcome: EnumRemoteLaneStartOutcome,
+        log: list[str] | None = None,
     ) -> ModelRemoteLaneStartResult:
         # The runner's closing steps that read the host before the closing row: stop the guard, drain its spool,
         # relay the reports, read the queued rows and the lane's changes, close out the worktrees.
@@ -1023,7 +1043,11 @@ class RemoteLaneStartOrchestrator:
                 engine_exit_code=engine_rc,
                 final_message=message,
                 engine=request.engine,
+                engine_output=engine_events(log or []),
                 brief=request.brief,
+                wall_seconds=max(
+                    0.0, (self._clock() - self._started_at).total_seconds()
+                ),
             )
         )
         lane_outcome = (

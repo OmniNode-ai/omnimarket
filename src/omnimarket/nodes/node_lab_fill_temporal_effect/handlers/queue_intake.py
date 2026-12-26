@@ -47,6 +47,7 @@ from omnimarket.nodes.node_repo_commit_checks_compute.container.container_repo_c
 )
 from omnimarket.nodes.node_umbrella_ticket_compute.container.container_umbrella_ticket_compute import (
     create_handler_umbrella_ticket,
+    read_umbrella_tickets,
 )
 from omnimarket.occ_contract_pin import canonical_ac_label, item_text
 
@@ -155,15 +156,29 @@ def _docker_dev_read_refusals(brief: str, read_prefix: str) -> list[str]:
     return out
 
 
+def pass_umbrella_tickets() -> tuple[str, ...]:
+    """The umbrella ticket set, read now: a pass reads it once and hands it to every line's intake (OMN-28116).
+
+    It raises as the per-line read does when the settings store does not answer."""
+    return read_umbrella_tickets()
+
+
 def _umbrella_refusals(
-    ticket: str, text: str, environ: Mapping[str, str] | None
+    ticket: str,
+    text: str,
+    environ: Mapping[str, str] | None,
+    tickets: Collection[str] | None,
 ) -> tuple[str, ...]:
     """The umbrella node's refusals of a PR-opening lane on ``ticket`` with ``text``; an unreadable set raises."""
     return (
         create_handler_umbrella_ticket()
         .handle(
             ModelUmbrellaTicketRequest(
-                tickets=(ticket,), text=text, opens_pr=True, environ=environ
+                tickets=(ticket,),
+                text=text,
+                opens_pr=True,
+                environ=environ,
+                umbrella_tickets=None if tickets is None else tuple(tickets),
             )
         )
         .refusals
@@ -249,11 +264,12 @@ def intake_problems(
     live_criteria: Collection[str] = (),
     frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
     base_file: BaseFileReader | None = None,
+    umbrella_tickets: Collection[str] | None = None,
 ) -> tuple[str, ...]:
     """Every refusal of the runner's own checks that the line's cells show."""
     problems: list[str] = []
-    if _umbrella_refusals(ticket, "", environ):
-        if _umbrella_refusals(ticket, _unfenced(brief), environ):
+    if _umbrella_refusals(ticket, "", environ, umbrella_tickets):
+        if _umbrella_refusals(ticket, _unfenced(brief), environ, umbrella_tickets):
             problems.append(
                 f"umbrella ticket {ticket} cannot identify a lane's pull request, and the runner refuses it; "
                 "fix: name a child ticket of it in the ticket cell, or carry an `Umbrella evidence: <reason>` line "
@@ -336,8 +352,11 @@ def base_config_reader(clone_root: Path, timeout_seconds: int) -> ConfigReader:
     return lambda repo, base: read(repo, base, ".pre-commit-config.yaml")
 
 
-def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
+def repo_checks_block(brief: str, read_config: ConfigReader, ticket: str) -> str:
     """The block a code line's stored brief gains: each commit-stage ratchet covering a declared site, or why unread.
+
+    The line's ticket contract counts as a declared path beside each site: a code lane writes it, so the hooks that
+    judge it are told before the first commit although no ``fix-site`` or ``creates`` line names it.
 
     Empty for a read-only line, a line that declares no site, a brief that already carries the block and a config with
     no covering ratchet. It refuses nothing. The comments are fenced, so no intake rule reads them as the line's words,
@@ -348,6 +367,8 @@ def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
     declared: dict[tuple[str, str], list[str]] = {}
     for found in _SITE_LINE.finditer(_own_lines(brief)):
         declared.setdefault((found["repo"], found["base"]), []).append(found["path"])
+    for paths in declared.values():
+        paths.append(f"contracts/{ticket}.yaml")
     handler = create_handler_repo_commit_checks()
     said: list[str] = []
     for (repo, base), paths in declared.items():
@@ -357,7 +378,9 @@ def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
             if text is None
             else handler.handle(
                 ModelRepoCommitChecksRequest(
-                    config_text=text, paths=tuple(dict.fromkeys(paths))
+                    config_text=text,
+                    paths=tuple(dict.fromkeys(paths)),
+                    contract_path=f"contracts/{ticket}.yaml",
                 )
             )
         )

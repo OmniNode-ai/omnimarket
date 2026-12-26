@@ -1,0 +1,113 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Client Install Resolve Effect (OMN-27909)
+#
+# Before the customer package omninode-onex is uploaded, unpinned `pip install` and `pipx install` (pip backend) on every
+# configured interpreter must select exactly the candidate wheel. Fail-closed: every refusal exits 1, and the release
+# workflow uploads only on the step output decision=pass.
+name: node_client_install_resolve_effect
+contract_name: node_client_install_resolve_effect
+node_name: node_client_install_resolve_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: []
+
+description: >
+  Checks that unpinned installs of omninode-onex by pip and pipx select the release candidate wheel, by digest, on each
+  configured interpreter, with the index page proven fetched. Modes release, pull_request and replay. Every attempt
+  leaves a record and its installer log; the archive check recomputes each verdict from those files.
+
+# Read by the node and by the archive check.
+config:
+  project_name: omninode-onex
+  # Keys of configs/service_endpoints.yaml, the URL authority.
+  index_url_ref: pypi.simple_index_url
+  json_url_template_ref: pypi.release_json_template
+  files_origin_ref: pypi.files_origin_url
+  interpreters: ["3.12", "3.13"]
+  pip_version: "26.3.1"
+  pipx_version: "1.21.8"
+  platform_sys: linux
+  platform_machine: x86_64
+  repository: OmniNode-ai/omnimarket
+  package_dir: packages/omninode-onex
+  attempt_timeout_seconds: 900
+  lookup_timeout_seconds: 60
+  replays:
+    - expected_version: "0.0.5"
+      source_sha: b343dd99f155866d7e2e0a6d34f4c0bfba5a511c
+      index_cutoff: "2026-12-17T20:11:00Z"
+      answer: wrong_selection
+      exit_code: 1
+      unpinned_selects: "0.0.4"
+    - expected_version: "0.0.6"
+      source_sha: 26725989b36e9c36f66f6f6fa7f3eecf012d2326
+      index_cutoff: "2026-12-18T03:43:00Z"
+      answer: pass
+      exit_code: 0
+      unpinned_selects: "0.0.6"
+
+handler:
+  module: omnimarket.nodes.node_client_install_resolve_effect.handlers.handler_client_install_resolve
+  class: HandlerClientInstallResolve
+  input_model: omnimarket.nodes.node_client_install_resolve_effect.models.model_client_install.ModelClientInstallRequest
+  output_model: omnimarket.nodes.node_client_install_resolve_effect.models.model_client_install.ModelClientInstallResult
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: check_client_install
+      handler:
+        name: HandlerClientInstallResolve
+        module: omnimarket.nodes.node_client_install_resolve_effect.handlers.handler_client_install_resolve
+      input_model: omnimarket.nodes.node_client_install_resolve_effect.models.model_client_install.ModelClientInstallRequest
+      output_model: omnimarket.nodes.node_client_install_resolve_effect.models.model_client_install.ModelClientInstallResult
+
+dependency_ownership:
+  container: "Built by the runtime module (create_client_install_container), which registers the install runtime and this contract's config; the shared runtime does not construct this handler."
+
+# Called directly, never over the bus: the release workflow and lab work units run the runtime module.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: The client release workflow runs runtime_client_install_resolve before its upload step.
+  callers:
+    - path: .github/workflows/release-omninode-onex.yml  # the client release workflow file, not a topic
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 7200000
+
+input_model:
+  name: ModelClientInstallRequest
+  module: omnimarket.nodes.node_client_install_resolve_effect.models.model_client_install
+  description: Mode, candidate location (release) or source identity (pull_request, replay), and the lab unit identity.
+output_model:
+  name: ModelClientInstallResult
+  module: omnimarket.nodes.node_client_install_resolve_effect.models.model_client_install
+  description: The answer, the exit code, the run receipt and the attempt records.
+
+env_dependencies:
+  GITHUB_OUTPUT:
+    required: false
+    description: "GitHub step-output file; decision=pass or decision=resume is appended to it. Unset outside Actions."
+  GITHUB_STEP_SUMMARY:
+    required: false
+    description: "GitHub step-summary file; one line per receipt is appended to it. Unset outside Actions."
+  LAB_WORK_UNIT_ID:
+    required: false
+    description: "Lab work unit id, exported by the lab runner; required in pull_request and replay mode."
+  LAB_WORK_SHA:
+    required: false
+    description: "Commit the lab runner checked out; required in pull_request mode."
+
+metadata:
+  transport_type: local
+  author: OmniNode Team
+  tags: [effect, client-install-resolve-effect]

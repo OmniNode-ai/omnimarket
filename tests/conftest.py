@@ -12,7 +12,7 @@ import hashlib
 import os
 import sys
 import time
-from collections.abc import AsyncGenerator, Callable, Generator, Mapping
+from collections.abc import AsyncGenerator, Callable, Generator, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus
@@ -46,6 +46,7 @@ from tests.refuse_skips import (
 from tests.refuse_skips import (
     pytest_terminal_summary as pytest_terminal_summary,
 )
+from tests.worker_postgres import use_worker_postgres
 
 # pytest finds the three hooks above by their names on this module, and
 # tests/test_refuse_skips_omn19987.py reads them here; nothing in this file
@@ -291,6 +292,22 @@ def _no_live_exception_runner(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _lane_overlay_files_switch_ends_with_the_test() -> Iterator[None]:
+    """A test that starts the lane command in-process leaves its process-wide switch as it found it (OMN-19684).
+
+    ``allow_lane_overlay_files`` only ever turns the switch on. Left on, a later
+    customer-path test in the same process searched the overlay roots and failed,
+    depending on which file ran first.
+    """
+    name = "omnimarket.models.delegation.wire"
+    before = getattr(sys.modules.get(name), "_lane_overlay_files", False)
+    yield
+    wire = sys.modules.get(name)
+    if wire is not None:
+        vars(wire)["_lane_overlay_files"] = before
+
+
+@pytest.fixture(autouse=True)
 def _ensure_omni_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Set OMNI_HOME to a tmp dir for any test that runs without it in the env.
 
@@ -310,6 +327,18 @@ def _declared_dod_verify_start_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     way the runtime does. A test of the refusal removes it in its own body.
     """
     monkeypatch.setenv("DOD_VERIFY_START_BUDGET_S", "540")
+
+
+@pytest.fixture(autouse=True)
+def _lane_overlay_files_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test inherits the lane's overlay-file read from an earlier one (OMN-19215, OMN-27465).
+
+    ``select_delegation_dispatch_port`` sets a process-wide flag for the ``onex delegate`` command, whose process then
+    ends. A test process does not, and a later customer-path test then searched the overlay roots.
+    """
+    from omnimarket.models.delegation import wire
+
+    monkeypatch.setattr(wire, "_lane_overlay_files", False)
 
 
 @pytest.fixture(autouse=True)
@@ -855,6 +884,7 @@ def mock_settings(monkeypatch: pytest.MonkeyPatch) -> Any:
 # Integration fixtures (only active under @pytest.mark.integration)
 # ---------------------------------------------------------------------------
 
+use_worker_postgres(os.environ)
 _POSTGRES_HOST = os.environ.get("INTEGRATION_POSTGRES_HOST", "localhost")
 _POSTGRES_PORT = int(os.environ.get("INTEGRATION_POSTGRES_PORT", "5432"))
 _POSTGRES_USER = os.environ.get("INTEGRATION_POSTGRES_USER", "postgres")

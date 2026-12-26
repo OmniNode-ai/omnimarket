@@ -77,6 +77,10 @@ steps:
     node: node_pr_landing_queue_plan_compute
     command_topic: onex.cmd.omnimarket.pr-landing-queue-plan-requested.v1
     role: replaces the controller's cause_fix_queue_jumps and red_base_dequeues steps; the declared cause fix's jump, the red base's dequeues and the gate clock, over the enqueue and disarm operations of the write step (OMN-27679)
+  - id: queue_drop_read
+    node: node_landing_queue_drop_read_effect
+    command_topic: onex.cmd.omnimarket.landing-queue-drop-read-requested.v1
+    role: fills each dropped head's first failed test and the pull requests ahead in its merge group, for the green_requeue step's live reads (OMN-27679)
   - id: green_requeue
     node: node_landing_green_requeue_compute
     command_topic: onex.cmd.omnimarket.landing-green-requeue-requested.v1
@@ -131,6 +135,9 @@ steps:
     node: node_pr_landing_github_effect
     command_topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
     role: replaces the script's post-decision writes (OMN-27675; the script's close_superseded, superseded_close, class_actions, escalation_actions and companion_close writes) - close with its comment, comment, retarget, and the re-run of a cancelled job, of the summary job alone and of a named check-run copy; the class plan's deferred actions and the effect's results fold to the script's decision-log kind and outcome through handlers/ghops_rows.py; observed beside the script, no cutover
+  - id: ready_limit
+    node: node_landing_ready_limit_effect
+    role: keeps the declared number of our pull requests ready in each repository, in the order of the settings record landing_priority; the rest wait as labelled drafts and come back as places free (OMN-27100)
   - id: lab_prover
     node: node_pr_landing_lab_prover_effect
     command_topic: onex.cmd.omnimarket.pr-landing-lab-prover-requested.v1
