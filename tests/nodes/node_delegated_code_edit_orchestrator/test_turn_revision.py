@@ -13,8 +13,10 @@ from pathlib import Path
 
 import pytest
 
-from omnimarket.delegated_code_edit.loop_ports import _read_delegate_receipt
 from omnimarket.models.model_delegated_code_edit import ModelTurnReply
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.delegate_run_receipt import (
+    read_delegate_receipt,
+)
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegated_code_edit_orchestrator import (
     _turn_revision,
 )
@@ -52,17 +54,19 @@ def reply(revision: str, run_id: str = "run-1") -> ModelTurnReply:
 def test_the_turn_reads_the_revision_the_delegate_receipt_reports(
     tmp_path: Path, body: dict
 ) -> None:
-    assert _read_delegate_receipt(receipt_file(tmp_path, body)).model_revision == (
-        "sha256:a"
-    )
+    assert read_delegate_receipt(
+        receipt_file(tmp_path, body).read_text()
+    ).model_revision == ("sha256:a")
 
 
 def test_a_receipt_that_reports_no_revision_reads_empty(tmp_path: Path) -> None:
     assert (
-        _read_delegate_receipt(receipt_file(tmp_path, {"model": "m"})).model_revision
+        read_delegate_receipt(
+            receipt_file(tmp_path, {"model": "m"}).read_text()
+        ).model_revision
         == ""
     )
-    assert _read_delegate_receipt(tmp_path / "missing.json").model_revision == ""
+    assert read_delegate_receipt("").model_revision == ""
 
 
 def test_the_loop_result_carries_the_one_revision_every_turn_reported() -> None:

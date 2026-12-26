@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28381
+title: "A ticket closer run in which every ticket errored ends as failed, not as a success"
+summary: >-
+  A compute node answers from the listed tickets, the errors and the tickets not reached whether a closer run is
+  completed, degraded or failed. The closer run asks it at its end, carries the answer and ends as failed in the
+  workflow server when the answer is failed. AC4, the real runs on a lab host, stays open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: [topics]
+requirements:
+  - id: req-omn28381-run-verdict
+    statement: A ticket closer run that checked nothing does not look like a success.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a compute node in omnimarket answers from the listed tickets, the errors and the tickets not reached whether a closer run is completed, degraded or failed, with the reason and the counts checked, errored and not reached; it answers failed for the five recorded runs and degraded for the sixth"
+      - id: AC2
+        statement: "AC2: four planted wrong decisions, one that is always completed, one that counts an error as checked, one that ignores the tickets not reached and one that fails a run for a single error, are each refused by the same test"
+      - id: AC3
+        statement: "AC3: the scheduled run of the ticket closer carries that answer in its result and ends as failed in the workflow server when the answer is failed, after every ticket's outcome is stored"
+evidence_requirements:
+  - kind: tests
+    description: Run the verdict cases.
+    command: uv run --frozen pytest tests/nodes/node_closer_run_verdict_compute/test_closer_run_verdict.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28381-recorded-runs
+    description: The six recorded runs get the failed or degraded answer the rule gives.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_closer_run_verdict_compute/test_closer_run_verdict.py -q -k recorded
+        cwd: .
+  - id: dod-omn28381-planted-decisions
+    description: Each of the four planted wrong decisions is refused by the cases.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_closer_run_verdict_compute/test_closer_run_verdict.py -q -k planted
+        cwd: .
+  - id: dod-omn28381-rule-borders
+    description: A hand-written case for each part and border of the written rule.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_closer_run_verdict_compute/test_closer_run_verdict.py -q --no-cov -k rule_case
+        cwd: .
+  - id: dod-omn28381-closer-run-ends-failed
+    description: A closer run in which every ticket errored ends as failed, with every outcome in the failure.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_run_verdict.py -q -k every_ticket_errored
+        cwd: .
+  - id: dod-omn28381-deploy-head-content
+    description: Deploy-gate evidence, read from the pushed head on GitHub, that the head carries the node's handler.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_closer_run_verdict_compute/handlers/handler_closer_run_verdict.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def decide(' > /dev/null"
+        cwd: .
+  - id: dod-omn28381-integration-proof
+    description: Run the verdict cases and the closer run cases at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28381 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_closer_run_verdict_compute/test_closer_run_verdict.py tests/nodes/node_sprint_closer_effect/test_sprint_closer_run_verdict.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

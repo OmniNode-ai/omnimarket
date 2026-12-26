@@ -2,7 +2,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-27690"
 title: "The landing pass starts one superseded-run sweep per repository a tick under a budget and reads each sweep's liveness"
 summary: "Adds node_superseded_run_sweep_effect (budget, one sweep per repository, liveness read) over node_superseded_run_cancel_effect, the landing workflow step with its own command topic, and flips the inventory row to ported. AC4 (shadow beside the controller on a lab host) is not claimed here."
-delivers: ["AC1", "AC2", "AC3"]
+delivers: ["AC1", "AC2", "AC3", "AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -16,6 +16,8 @@ requirements:
         statement: "AC2: the landing workflow contract names the node as the step that replaces the controller step, with the command topic its own contract declares, and a test fails when the step is absent -- falsifier: uv run --frozen pytest tests/unit/contracts/test_landing_workflow_inventory.py -q --no-cov -p no:randomly"
       - id: "AC3"
         statement: "AC3: the inventory row for each covered action reads ported with its node name, and a test fails when a named node does not exist -- falsifier: uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly"
+      - id: "AC5"
+        statement: "AC5: isolated: the landing workflow runs the superseded-run sweep node as a shadow activity beside the controller step and records its kind and outcome for the same tick -- falsifier: uv run pytest tests/nodes/node_landing_temporal_workflow fails at the merge base and passes on the change."
 evidence_requirements:
   - kind: "tests"
     description: "The sweep node tests, the workflow step test and the act inventory test pass."
@@ -49,18 +51,29 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27690-sweep-shadow"
+    description: "Binds AC5: the landing workflow runs the sweep node as a shadow activity and records each row's kind and outcome for the tick. The sweep shadow test file is absent at the merge base, so both checks fail there; the second runs the directory the criterion's falsifier names and requires that file."
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_landing_temporal_workflow/test_landing_sweep_shadow.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_landing_temporal_workflow tests/nodes/node_landing_temporal_workflow/test_landing_sweep_shadow.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn27690-deploy-probe"
-    description: "Deploy evidence, bound to no criterion: the sweep node is in the tree, and its contract read from the pushed branch on GitHub names its command topic; it fails at the merge base, where the node is absent."
+    description: "Deploy evidence, bound to no criterion: the landing workflow contract in the tree and the one read from the pushed branch on GitHub name the sweep shadow step; it fails at the merge base, where the step is absent."
     source: "manual"
     checks:
       - check_type: "command"
-        check_value: "test -f src/omnimarket/nodes/node_superseded_run_sweep_effect/contract.yaml && gh api 'repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_superseded_run_sweep_effect/contract.yaml?ref=omn-27690-superseded-run-sweep-step' --jq .content | base64 -d | grep -c 'superseded-run-sweep-step-requested' > /dev/null"
+        check_value: "grep -q 'sweep_shadow' src/omnimarket/nodes/node_landing_temporal_workflow/contract.yaml && gh api 'repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_landing_temporal_workflow/contract.yaml?ref=omn-27690-sweep-shadow-step' --jq .content | base64 -d | grep -c 'sweep_shadow' > /dev/null"
         cwd: "."
   - id: "dod-omn27690-integration-proof-lab"
-    description: "Runs the sweep node's tests and the workflow step test at the pushed head on a lab host through the lab work runner. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item."
+    description: "Runs the sweep node's tests, the sweep shadow test and the workflow step test at the pushed head on a lab host through the lab work runner. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item."
     source: "manual"
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
-        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27690 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_superseded_run_sweep_effect tests/unit/contracts/test_landing_workflow_inventory.py -q --no-cov -p no:randomly'
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27690 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_superseded_run_sweep_effect tests/nodes/node_landing_temporal_workflow/test_landing_sweep_shadow.py tests/unit/contracts/test_landing_workflow_inventory.py -q --no-cov -p no:randomly'
         cwd: "."
