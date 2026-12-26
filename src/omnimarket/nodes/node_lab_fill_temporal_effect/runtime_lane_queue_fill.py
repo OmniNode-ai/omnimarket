@@ -96,6 +96,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_alrea
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_empty_endings import (
     HandlerQueueEmptyEndings,
+    _criterion_lines,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ALREADY_MET_REASON_PREFIX,
@@ -120,6 +121,12 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     split_lines,
     start_until,
     task_text,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.no_resend import (
+    TEXT_PREFIX,
+    finished_end,
+    judge_finished,
+    ticket_text,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines import (
     TicketReader,
@@ -157,6 +164,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.sent_criteria import (
     SENT_PREFIX,
     note_sent,
+    noted_at,
     sent_block,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import (
@@ -179,6 +187,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_empty_endings i
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
     ModelLaneQueueLimits,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_no_resend import (
+    ModelNoResendSettings,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_criteria import (
     ModelOwedCriteriaRequest,
@@ -722,12 +733,31 @@ def _newest_ticket_terminal(
         return None
 
 
+def _hold_hours(block: Mapping[str, Any], environ: Mapping[str, str]) -> float:
+    """The settings store's hold hours, else the contract's; a store that does not answer keeps the contract's."""
+    declared = ModelNoResendSettings(hold_hours=block["finished_hold_hours"])
+    try:
+        return load_store_setting(
+            str(block["overlay"]), ModelNoResendSettings, environ, default=declared
+        ).hold_hours
+    except Exception as exc:
+        sys.stderr.write(f"lane-queue NO-RESEND-DEFAULT {type(exc).__name__}: {exc}\n")
+        return declared.hold_hours
+
+
+def _ticket_text(ticket: str, brief: str) -> str | None:
+    criteria = _criterion_lines(_quoted_block(ticket, brief), ())
+    return ticket_text(criteria, delivers_of(brief))
+
+
 def resend_reader(
     config: Mapping[str, Any],
     environ: Mapping[str, str],
     now: Callable[[], datetime],
+    queue: HandlerFloorFillWorkQueue,
 ) -> ResendGuard:
-    """What queue-place asks first about each line: is its ticket's newest TERMINAL blocked (OMN-28304).
+    """What queue-place asks first about each line: is its ticket's newest TERMINAL blocked (OMN-28304), or finished
+    with the ticket text unchanged (OMN-23376).
 
     The rows come from the work-ledger query node alone. A read that gives no whole answer holds the
     line, uncounted, with the reason it failed."""
@@ -738,11 +768,25 @@ def resend_reader(
     row_limit = int(config["resend_block"]["row_limit"])
     pool_host = str(config["bounds"]["pool_host"])
     reads = BoundedSemaphore(int(rows_config["max_parallel_reads"]))
+    hold_hours = _hold_hours(config["resend_block"], environ)
+
+    def ran_with(ticket: str, lane: str, at: datetime, asking: str) -> str | None:
+        if (noted := noted_at(queue, lane, at, TEXT_PREFIX)) is not None:
+            return noted
+        # A name sent again holds its newest brief, never the ended job's: only its notes answer for it.
+        if lane == asking or queue.document(TEXT_PREFIX + lane) is not None:
+            return None
+        return _ticket_text(ticket, _brief_of(queue, lane))
 
     def ruled(line: ModelLaneQueueLine, start_by: datetime) -> ModelResendRuling | None:
         try:
             if not command:
                 raise LaneQueueInputError(f"{rows_config['command_env']} is not set")
+            asked = _ticket_text(line.ticket, line.brief)
+            if asked is not None:
+                # Noted before the read, so a later end of this name is judged against what this send carried.
+                keep = timedelta(hours=hold_hours)
+                note_sent(queue, line.lane, asked, now(), keep, TEXT_PREFIX)
             with reads:
                 left = int(
                     min(
@@ -761,14 +805,23 @@ def resend_reader(
                 )
             if newest is None:
                 return None
-            return judge_resend(
+            terminal = {"lane": str(newest["row_lane"]), **_cells(newest)}
+            if blocked := judge_resend(
                 line.brief,
                 line.ticket,
                 line.repo,
                 line.host,
                 pool_host,
-                {"lane": str(newest["row_lane"]), **_cells(newest)},
-            )
+                terminal,
+            ):
+                return blocked
+            ended_at = _row_time(newest)
+            if not finished_end(
+                line.brief, line.pr, terminal, ended_at, now(), hold_hours
+            ):
+                return None
+            before = ran_with(line.ticket, terminal["lane"], ended_at, line.lane)
+            return judge_finished(line.ticket, terminal, ended_at, asked, before)
         except Exception as exc:
             # Everything unknown holds the line.
             reason = f"resend-unread: {type(exc).__name__}: {exc}"
@@ -2030,7 +2083,7 @@ def _place(
         empty_endings=empty_endings_reader(config, env, now, queue)
         if plan.take
         else None,
-        resend=resend_reader(config, env, now) if plan.take else None,
+        resend=resend_reader(config, env, now, queue) if plan.take else None,
     )
     for each in launched.placements:
         if each.outcome == RESEND_REFUSED:
