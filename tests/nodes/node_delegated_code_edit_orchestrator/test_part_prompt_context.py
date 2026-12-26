@@ -177,3 +177,28 @@ def test_part_prompt_context_asks_only_the_short_part_again_with_the_name() -> N
     feedback = prompts[2].partition("YOUR PREVIOUS ANSWER WAS REFUSED\n")[2]
     assert "- missing_name: four\n" in feedback
     assert "content MUST define every one of these names: three, four.\n" in prompts[2]
+
+
+def test_part_prompt_context_carries_every_neighbour_requirement() -> None:
+    hub = _units((_name("one"), _name("two"), _name("hub", "one", "two")), 1)[2]
+    for name in ("one", "two"):
+        assert f"- def {name}() -> int:\n  requirement: REQUIREMENT-OF-{name}\n" in (
+            hub.source
+        )
+
+
+def test_part_prompt_context_names_all_of_three_definitions() -> None:
+    names = (_name("one"), _name("two"), _name("three"), _name("four"))
+    unit = _units(names, 3)[0]
+    prompt = part_prompt(unit, "")
+    assert "content MUST define every one of these names: one, two, three.\n" in prompt
+
+
+def test_part_prompt_context_shows_the_surroundings_of_each_changed_function() -> None:
+    base = _function("changed_first") + "\n\n" + _long_module()
+    names = (_name("changed_first"), _name("changed"), _name("added"))
+    unit = _units(names, 2)[0]
+    shown = _module_section(part_prompt(unit, base))
+    assert "def changed_first() -> int:" in shown
+    assert "def changed() -> int:" in shown
+    assert "def sits_after() -> int:" in shown
