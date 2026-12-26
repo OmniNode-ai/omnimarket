@@ -45,7 +45,7 @@ input_model:
 output_model:
   name: ModelLabDevBuildDecisionResult
   module: omnimarket.models.lab_dev_build.model_lab_dev_build_decision
-  description: Build, skip or hold, why, and the tag a build is pushed under.
+  description: Build, skip, hold or wait, why, and the tag a build is pushed under.
 
 descriptor:
   node_archetype: compute
@@ -71,7 +71,7 @@ runtime_dispatch:
     success: "onex.evt.omnimarket.lab-dev-build-decided.v1"
   external_trigger: true
   on_demand:
-    command: python -m omnimarket.nodes.node_lab_dev_build_decision_compute.runtime_lab_dev_build_decide --git-url <upload-pack address> --branch <branch> --registry-url <registry> --runtime-repository <repository> --api-repository <repository> --extras-file <path> --out <path> --timeout-seconds <seconds>
+    command: python -m omnimarket.nodes.node_lab_dev_build_decision_compute.runtime_lab_dev_build_decide --git-url <upload-pack address> --branch <branch> --registry-url <registry> --runtime-repository <repository> --api-repository <repository> --extras-file <path> --out <path> --timeout-seconds <seconds> --infra-git-url <upload-pack address> --infra-branch <branch> --infra-base-repository <repository> --infra-base-wait-seconds <seconds>
     owner: OmniNode Platform Team
 
 broker_acl_grants:

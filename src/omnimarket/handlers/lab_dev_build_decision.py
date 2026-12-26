@@ -6,6 +6,10 @@ Pure: no clock read, no I/O. A head is built when no build of ours records it to
 and the same infra runtime base. A build is pushed under ``<UTC stamp>-<head sha8>``, the shape
 ``omnimarket.handlers.lab_rollout_decision`` ranks, so the lab rollout moves the lab dev namespace to it on its own tick. The
 runtime and onex-api images ship under one tag, so a base with no onex-api image of its own tag holds the build.
+
+The lab base build lays an infra runtime base for each infra dev head. While the head has none, the dev build waits,
+so a merge to each of the two repositories gives one build and one roll, not two (OMN-27109). The wait is measured from
+the head's commit time and ends after the declared seconds, so a base build that failed cannot stop the dev build.
 """
 
 from __future__ import annotations
@@ -65,7 +69,10 @@ def extras_fingerprint(extras: Sequence[str]) -> str:
 def decide_lab_dev_build(
     request: ModelLabDevBuildDecisionRequest,
 ) -> ModelLabDevBuildDecisionResult:
-    """Build a head not yet built with this base and these pinned commits; skip one that is; hold otherwise."""
+    """Build a head not yet built with this base and these pinned commits; skip one that is.
+
+    Hold when the base has no onex-api image; wait while the infra head's base is still to come.
+    """
     if request.base_tag not in request.api_tags:
         return ModelLabDevBuildDecisionResult(
             action=EnumDevBuildAction.HOLD,
@@ -73,6 +80,20 @@ def decide_lab_dev_build(
                 f"the base {request.base_tag} has no onex-api image of that tag, "
                 "so the pair cannot be built"
             ),
+            head=request.head,
+            tag="",
+            base_tag=request.base_tag,
+            extras=request.extras,
+        )
+    infra = request.infra
+    if (
+        infra is not None
+        and not any(tag.endswith(f"-{infra.head}") for tag in infra.base_tags)
+        and (request.now - infra.head_committed_at).total_seconds() < infra.wait_seconds
+    ):
+        return ModelLabDevBuildDecisionResult(
+            action=EnumDevBuildAction.WAIT,
+            reason=f"the infra base of {infra.head[:10]} is not pushed yet",
             head=request.head,
             tag="",
             base_tag=request.base_tag,

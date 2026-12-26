@@ -5,14 +5,23 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 import yaml
+from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
-from omnimarket.handlers.lab_dev_build_reads import LABEL_BASE, LABEL_EXTRAS, LABEL_HEAD
+from omnimarket.handlers.lab_dev_build_reads import (
+    LABEL_BASE,
+    LABEL_EXTRAS,
+    LABEL_HEAD,
+    commit_request,
+    parse_commit_time,
+)
 from omnimarket.nodes.node_lab_dev_build_decision_compute.handlers.handler_lab_dev_build_decision import (
     HandlerLabDevBuildDecision,
 )
@@ -150,3 +159,41 @@ def test_the_contract_names_the_handler_class_and_compute_type() -> None:
     assert loaded["handler"]["class"] == "HandlerLabDevBuildDecision"
     assert loaded["terminal_event"] == "onex.evt.omnimarket.lab-dev-build-decided.v1"
     assert loaded["terminal_event"] in loaded["event_bus"]["publish_topics"]
+
+
+def test_the_commit_time_is_read_from_a_git_servers_own_answer(tmp_path: Path) -> None:
+    """``git upload-pack`` answers the request the way the HTTPS endpoint does."""
+    env = {
+        **os.environ,
+        "HOME": str(tmp_path),
+        "GIT_AUTHOR_NAME": "a",
+        "GIT_AUTHOR_EMAIL": "a@invalid",
+        "GIT_COMMITTER_NAME": "a",
+        "GIT_COMMITTER_EMAIL": "a@invalid",
+        "GIT_COMMITTER_DATE": "2026-12-19T10:30:00Z",
+        "GIT_PROTOCOL": "version=2",
+    }
+    repo = tmp_path / "repo"
+
+    def git(*args: str, body: bytes = b"") -> bytes:
+        return subprocess.run(
+            ["git", *args],
+            input=body,
+            env=scrub_git_location_env(env),
+            check=True,
+            capture_output=True,
+        ).stdout
+
+    git("init", "-q", str(repo))
+    git("-C", str(repo), "commit", "-q", "--allow-empty", "-m", "one")
+    oid = git("-C", str(repo), "rev-parse", "HEAD").decode().strip()
+    answer = git(
+        "-c",
+        "uploadpack.allowFilter=true",
+        "upload-pack",
+        "--stateless-rpc",
+        str(repo),
+        body=commit_request(oid),
+    )
+
+    assert parse_commit_time(answer) == datetime(2026, 12, 19, 10, 30, tzinfo=UTC)
