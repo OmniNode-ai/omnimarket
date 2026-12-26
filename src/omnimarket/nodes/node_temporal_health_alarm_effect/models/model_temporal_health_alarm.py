@@ -10,6 +10,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.lab_alarm_delivery import EnumDeliveryCondition
+
 
 class ModelScheduleRuns(BaseModel):
     """The statuses of one schedule's newest closed runs, newest first."""
@@ -32,6 +34,8 @@ class ModelTemporalHealthFacts(BaseModel):
     detail: str = ""
     schedule_runs: tuple[ModelScheduleRuns, ...] = ()
     unread_schedules: tuple[str, ...] = ()
+    # None: not read (no command declared, or the command could not reach the environment).
+    environment_imports: bool | None = None
 
 
 class ModelTemporalHealthSettings(BaseModel):
@@ -51,7 +55,12 @@ class ModelTemporalHealthSettings(BaseModel):
     namespace: str = "default"
     task_queue: str = ""
     cli_timeout_s: float = Field(default=20.0, gt=0)
+    # The argv that imports in the watched shared environment; empty reads nothing.
+    environment_import_command: tuple[str, ...] = ()
     schedules: tuple[str, ...] = ()
+    # The bus lane the alert-channel requests are published on; empty sends none. The value is the contract's.
+    notice_bus_lane: str = ""
+    notice_timeout_s: float | None = Field(default=None, gt=0)
 
 
 class ModelTemporalHealthAlarmRequest(BaseModel):
@@ -77,6 +86,17 @@ class ModelScheduleAlarmRow(BaseModel):
     error: str = ""
 
 
+class ModelAlarmNotice(BaseModel):
+    """One alert-channel request of this tick; ``error`` is set when it could not be sent."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    condition: str
+    outcome: EnumDeliveryCondition
+    episode: str
+    error: str = ""
+
+
 class ModelTemporalHealthAlarmResult(BaseModel):
     """What the tick found and which row, if any, it wrote."""
 
@@ -91,3 +111,4 @@ class ModelTemporalHealthAlarmResult(BaseModel):
     error: str = ""
     schedule_rows: tuple[ModelScheduleAlarmRow, ...] = ()
     unread_schedules: tuple[str, ...] = ()
+    notices: tuple[ModelAlarmNotice, ...] = ()
