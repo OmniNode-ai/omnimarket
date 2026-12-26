@@ -494,6 +494,8 @@ class ModelHostRetention(_Frozen):
                 and label is not None
                 and not age.archive
                 and age.plain_delete_consent is None
+                # A trim class removes no entry (the model keeps it exclusive with every rule that does).
+                and age.trim is None
             ):
                 refusals.append(
                     f"{age.name}: root {age.root} is archived under node_retention_cleanup's "
