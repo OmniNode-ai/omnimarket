@@ -50,11 +50,14 @@ class ModelUnitClaimVerdict(BaseModel):
 
 
 class ModelLabWorkClaimRetention(BaseModel):
-    """Settings record ``lab_work_claim_retention``: how long a finished claim is kept."""
+    """Settings record ``lab_work_claim_retention``: how long a finished claim is kept,
+    and how long the command topic keeps a command.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     retention_seconds: int = Field(..., ge=1)
+    command_topic_retention_seconds: int = Field(..., ge=1)
 
 
 __all__: list[str] = [

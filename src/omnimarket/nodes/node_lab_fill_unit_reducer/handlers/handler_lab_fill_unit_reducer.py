@@ -11,7 +11,8 @@ ends a ``sent`` or ``taken`` row as ``finished``, ``failed`` or ``refused``. A c
 event starts the wait on its first tick and ends it ``not_taken`` once the limit has
 passed; the state ``not_taken`` is never changed, and a late receipt or failure is named
 in the row's detail. Units other callers place on the same work unit topics have
-no row here and change nothing.
+no row here and change nothing. An answer moves a row only from the row's host and for
+its request; the host's refusal of that request ends a ``sent`` or ``taken`` row.
 """
 
 from __future__ import annotations
@@ -101,6 +102,25 @@ def _later_assignment(
     return row.model_copy(update={"detail": note})
 
 
+def _answers_the_row(row: ModelLabFillUnitRow, event: ModelLabFillUnitEvent) -> bool:
+    """A taken record from the row's host about the row's request (OMN-28560).
+
+    A first take from a host that names no digest counts; every other answer names it.
+    """
+    if event.taken_by != row.host:
+        return False
+    if event.request_digest:
+        return event.request_digest == row.request_digest
+    return not event.answer
+
+
+def _result_of_the_row(row: ModelLabFillUnitRow, event: ModelLabFillUnitEvent) -> bool:
+    """A receipt or failure from the row's host, at the row's revision if it names one."""
+    if event.host != row.host:
+        return False
+    return not event.commit_sha or event.commit_sha == row.revision
+
+
 def next_row(
     row: ModelLabFillUnitRow | None, event: ModelLabFillUnitEvent
 ) -> ModelLabFillUnitRow | None:
@@ -137,12 +157,21 @@ def next_row(
             return None
         return row.model_copy(update={"state": state, "waiting_since": since})
     if event.taken_by is not None:
+        if not _answers_the_row(row, event):
+            return None
+        if event.answer == "other_request":
+            if row.state not in ("sent", "taken"):
+                return None
+            detail = "refused: the host holds this unit id for another request"
+            return row.model_copy(update={"state": "refused", "detail": detail})
         state = state_after_taken(row.state)
         if event.answer == "outcome_unknown" and state == "taken":
             state = "outcome_unknown"
         if state == row.state:
             return None
         return row.model_copy(update={"state": state})
+    if not _result_of_the_row(row, event):
+        return None
     if row.state == "not_taken":
         note = _late_result_note(event)
         if note == row.detail:

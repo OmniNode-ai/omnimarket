@@ -194,7 +194,12 @@ class LabWorkHost:
         return self._beat_task is not None and not self._beat_task.done()
 
     async def start(self, *, advertise: bool = True) -> None:
-        await self._once.recover(claim_retention_seconds(self._max_age))
+        try:
+            retention = claim_retention_seconds(self._max_age)
+        except ValueError:
+            logger.exception("lab-work host %s: claims are kept", self._host)
+            retention = None
+        await self._once.recover(retention)
         for index in range(self._max_units):
             self._tasks.append(asyncio.create_task(self._worker(index)))
         self._tasks.append(asyncio.create_task(self._watch()))
@@ -351,6 +356,12 @@ class LabWorkHost:
         try:
             request = ModelLabWorkUnitRequest.model_validate(payload)
         except ValidationError as exc:
+            if await self._once.bound_to_a_claim(command_id):
+                logger.warning(
+                    "lab-work host %s: unreadable copy of a taken command, not answered",
+                    self._host,
+                )
+                return
             refusal = f"not a lab work unit: {exc}"
             await self._once.publish(
                 self._topics.failure,

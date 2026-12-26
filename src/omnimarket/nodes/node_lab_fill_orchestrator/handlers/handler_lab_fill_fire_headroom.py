@@ -54,7 +54,10 @@ from omnimarket.models.model_lab_fill_work_unit import (
     ModelLabFillUnitRefused,
     ModelLabFillWorkUnit,
 )
-from omnimarket.models.model_lab_work_unit import ModelLabWorkUnitRequest
+from omnimarket.models.model_lab_work_unit import (
+    ModelLabWorkUnitRequest,
+    request_digest,
+)
 
 from ..models import ModelLabFillOrchestratorConfig
 from .contract_config import (
@@ -84,6 +87,16 @@ def refusal_id(item: object) -> str:
     """The same refused item always names the same record."""
     name = json.dumps(item, sort_keys=True, default=str)
     return f"lf-{uuid.uuid5(uuid.NAMESPACE_URL, f'omnimarket:lab-fill-refused:{name}').hex}"
+
+
+def _sight_key(decided: ModelLabWorkUnitRequest | ModelLabFillUnitRefused) -> str:
+    """The unit and its request, the host aside: a changed request is heard again,
+    so the stored row records its refusal (OMN-28560).
+    """
+    if isinstance(decided, ModelLabFillUnitRefused):
+        return decided.work_unit_id
+    hostless = decided.model_copy(update={"target_host": ""})
+    return f"{decided.work_unit_id}:{request_digest(hostless)}"
 
 
 def _fields(error: ValidationError) -> str:
@@ -166,12 +179,12 @@ class HandlerLabFillFireHeadroom:
             return True
 
     def _unit_events(self, plan: object) -> tuple[ModelEventEnvelope[object], ...]:
-        """Each planned item's unit or refusal, once per process."""
+        """Each planned item's unit or refusal, once per process and request."""
         items = plan if isinstance(plan, (list, tuple)) else ()
         out: list[ModelEventEnvelope[object]] = []
         for item in items:
             decided = start_or_refusal(item)
-            if not self._first_sight(decided.work_unit_id):
+            if not self._first_sight(_sight_key(decided)):
                 continue
             payloads: tuple[tuple[object, str], ...]
             if isinstance(decided, ModelLabFillUnitRefused):

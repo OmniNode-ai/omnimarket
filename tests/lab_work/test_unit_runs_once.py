@@ -139,6 +139,19 @@ class _Serve:
         ]
 
 
+def _fail_after_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The worker starts, then fails with a text that quotes its command."""
+    run = Runner.run
+
+    def run_then_fail(
+        self: Runner, request: ModelLabWorkUnitRequest, host_name: str
+    ) -> object:
+        run(self, request, host_name)
+        raise RuntimeError(f"worker lost: {request.argv}")
+
+    monkeypatch.setattr(Runner, "run", run_then_fail)
+
+
 def _starts(root: Path) -> list[str]:
     path = root / "starts"
     return path.read_text(encoding="utf-8").split() if path.exists() else []
@@ -255,6 +268,38 @@ def test_host_claims_once_and_runs_nothing_without_a_claim(
     assert serve.seen == []
 
 
+def test_host_claims_once_and_an_empty_claim_file_is_no_free_unit(
+    tmp_path: Path,
+) -> None:
+    claims = tmp_path / "claims" / HOST
+    claims.mkdir(parents=True)
+    (claims / f"{_UNIT}.json").write_text("", encoding="utf-8")
+
+    async def scenario() -> None:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(_command(_request()))
+
+    asyncio.run(scenario())
+    assert _starts(tmp_path) == []
+
+
+def test_host_claims_once_also_when_the_run_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fail_after_start(monkeypatch)
+    command = _command(_request())
+
+    async def scenario() -> None:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(command, _command(_request()))
+        async with _Serve(tmp_path) as serve:
+            await serve.send(command)
+
+    asyncio.run(scenario())
+    assert _starts(tmp_path) == [_UNIT]
+    assert len(_claims(tmp_path)) == 1
+
+
 def test_host_claims_once_through_the_claim_operation(tmp_path: Path) -> None:
     from omnimarket.nodes.node_lab_work_unit_effect.handlers import HandlerUnitClaim
     from omnimarket.nodes.node_lab_work_unit_effect.models.model_unit_claim import (
@@ -283,8 +328,25 @@ def test_host_claims_once_through_the_claim_operation(tmp_path: Path) -> None:
         (_draft("one task"), _draft("another task")),
         (_request(), _request(commit_sha="2" * 40)),
         (_request(), _request(timeout_seconds=61)),
+        (
+            _request(argv=["env", "PLANTED=one", "uv", "run", "pytest"]),
+            _request(argv=["env", "PLANTED=two", "uv", "run", "pytest"]),
+        ),
+        (_request(), _request(repo="OmniNode-ai/omnibase_core")),
+        (_request(), _request(lane="other-lane")),
+        (_request(), _request(kind="lint")),
     ],
-    ids=["argument-order", "tools", "draft", "revision", "time-limit"],
+    ids=[
+        "argument-order",
+        "tools",
+        "draft",
+        "revision",
+        "time-limit",
+        "environment-value",
+        "repository",
+        "lane",
+        "kind",
+    ],
 )
 def test_other_request_is_refused_by_name_also_after_a_restart(
     first: ModelLabWorkUnitRequest, other: ModelLabWorkUnitRequest, tmp_path: Path
@@ -321,6 +383,59 @@ def test_other_request_is_refused_and_only_the_digest_is_kept(tmp_path: Path) ->
     }
     assert "value-kept-off-disk" not in stored
     assert "pytest" not in stored
+
+
+def test_other_request_is_refused_and_a_failed_run_keeps_no_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fail_after_start(monkeypatch)
+
+    async def scenario() -> _Serve:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(_command(_request()))
+        return serve
+
+    serve = asyncio.run(scenario())
+    assert [name for name, _ in serve.results()] == ["failure"]
+    (record,) = _claims(tmp_path)
+    stored = record.read_text(encoding="utf-8")
+    assert json.loads(stored)["outcome"] == "failure"
+    assert "value-kept-off-disk" not in stored
+    assert "pytest" not in stored
+
+
+def test_other_request_is_refused_by_the_placer_within_one_process() -> None:
+    from omnimarket.models.model_lab_fill_fire_headroom import (
+        ModelLabFillDecidedRecord,
+    )
+    from omnimarket.nodes.node_lab_fill_orchestrator.handlers.handler_lab_fill_fire_headroom import (
+        HandlerLabFillFireHeadroom,
+    )
+
+    def plan(host: str, *argv: str) -> ModelLabFillDecidedRecord:
+        work = {"repo": "owner/name", "commit_sha": _SHA, "argv": list(argv)}
+        item = {
+            "lane": "lab-fill-omn1-0101",
+            "ticket": "OMN-1",
+            "host": host,
+            "work_unit": {**work, "timeout_seconds": 600},
+        }
+        return ModelLabFillDecidedRecord.model_validate({"dispatch": [item]})
+
+    placer, table = HandlerLabFillFireHeadroom(), _Table()
+
+    def deliver(decided: ModelLabFillDecidedRecord) -> list[object]:
+        return [
+            command
+            for event in placer.handle(decided).events
+            for command in table.apply(event.payload.model_dump(mode="json"))
+        ]
+
+    assert len(deliver(plan("host-a", "uv", "run", "pytest"))) == 1
+    assert deliver(plan("host-b", "uv", "run", "pytest")) == []
+    assert deliver(plan("host-a", "uv", "run", "pytest", "-x")) == []
+    (unit,) = table.rows
+    assert str(table.row(unit)["detail"]).startswith("refused:")
 
 
 # AC3
@@ -374,6 +489,107 @@ def test_first_caller_gets_its_result_and_a_second_caller_a_named_answer(
     first, second = asyncio.run(scenario())
     assert first.output_tail == "real result"
     assert "pool host answer pending" in second.detail
+
+
+def test_first_caller_gets_its_result_despite_an_unreadable_copy_of_its_command(
+    tmp_path: Path,
+) -> None:
+    first = _command(_request())
+    broken = first.model_copy(
+        update={"payload": {"target_host": HOST, "work_unit_id": _UNIT}}
+    )
+
+    async def scenario() -> _Serve:
+        async with _Serve(tmp_path, hold=0.4, max_units=2) as serve:
+            await serve.bus.publish(serve.topics.command, b"k", _wire(first))
+            while not _starts(tmp_path):
+                await asyncio.sleep(0.01)
+            await serve.send(broken)
+            await serve.send(broken)
+        async with _Serve(tmp_path) as later:
+            await later.send(broken)
+        serve.seen += later.seen
+        return serve
+
+    serve = asyncio.run(scenario())
+    assert serve.results() == [("success", str(first.envelope_id))]
+
+
+def test_first_caller_gets_its_result_but_an_unbound_unreadable_command_fails(
+    tmp_path: Path,
+) -> None:
+    broken = _command(_request()).model_copy(update={"payload": {"target_host": HOST}})
+
+    async def scenario() -> _Serve:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(broken)
+        return serve
+
+    serve = asyncio.run(scenario())
+    assert serve.results() == [("failure", str(broken.envelope_id))]
+
+
+def test_first_caller_gets_its_result_and_no_failure_for_a_changed_redelivery(
+    tmp_path: Path,
+) -> None:
+    first = _command(_request())
+    changed = first.model_copy(
+        update={
+            "payload": _request(timeout_seconds=61).model_dump(
+                mode="json", exclude_none=True
+            )
+        }
+    )
+
+    async def scenario() -> _Serve:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(first, changed)
+        return serve
+
+    serve = asyncio.run(scenario())
+    assert serve.results() == [("success", str(first.envelope_id))]
+
+
+def test_first_caller_gets_its_result_or_none_when_the_claim_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    claims = tmp_path / "claims" / HOST
+    claims.mkdir(parents=True)
+    (claims / f"{_UNIT}.json").write_text("not a record", encoding="utf-8")
+
+    async def scenario() -> _Serve:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(_command(_request()))
+        return serve
+
+    serve = asyncio.run(scenario())
+    assert serve.results() == []
+    assert serve.answers() == []
+
+
+def test_first_caller_gets_its_result_or_its_wait_goes_on_when_it_is_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_unit_claim import (
+        FileUnitClaims,
+    )
+
+    def refuse(*_: object) -> None:
+        raise OSError("not stored")
+
+    monkeypatch.setattr(FileUnitClaims, "finish", refuse)
+
+    async def scenario() -> tuple[_Serve, object]:
+        async with _Serve(tmp_path) as serve:
+            caller = LabWorkCaller(serve.bus, wait_slack_seconds=1)
+            await caller.start()
+            receipt = await caller.dispatch(_request(timeout_seconds=1))
+            await caller.stop()
+        return serve, receipt
+
+    serve, receipt = asyncio.run(scenario())
+    assert serve.answers() == ["outcome_unknown"]
+    assert "no terminal for unit" in receipt.detail
 
 
 # AC4
@@ -478,6 +694,109 @@ def test_first_assignment_is_kept_when_a_later_plan_changes_the_request() -> Non
     assert str(row["detail"]).startswith("refused:")
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"status": "completed", "exit_code": 0, "host": "host-b"},
+        {"error_message": "it failed", "host": "host-b"},
+        {"status": "completed", "exit_code": 0},
+        {
+            "status": "completed",
+            "exit_code": 0,
+            "host": "host-a",
+            "commit_sha": "2" * 40,
+        },
+        {"taken_by": "host-b"},
+        {"taken_by": "host-a", "answer": "other_request"},
+        {"taken_by": "host-a", "answer": "other_request", "request_digest": "0" * 64},
+        {"taken_by": "host-a", "answer": "pending", "request_digest": "0" * 64},
+        {"taken_by": "host-a", "request_digest": "0" * 64},
+    ],
+)
+def test_first_assignment_is_kept_and_only_its_host_and_request_move_it(
+    answer: dict[str, object],
+) -> None:
+    planned = _place("host-a")
+    unit = planned["work_unit_id"]
+    table = _Table()
+    table.apply(planned)
+
+    table.apply({"work_unit_id": unit, **answer})
+
+    assert table.row(unit)["state"] == "sent"
+
+
+def test_first_assignment_is_kept_and_its_hosts_refusal_of_it_is_recorded() -> None:
+    planned = _place("host-a")
+    unit = planned["work_unit_id"]
+    table = _Table()
+    table.apply(planned)
+    digest = table.row(unit)["request_digest"]
+
+    table.apply(
+        {
+            "work_unit_id": unit,
+            "taken_by": "host-a",
+            "answer": "other_request",
+            "request_digest": digest,
+        }
+    )
+    table.apply({"work_unit_id": unit, "host": "host-a", "status": "completed"})
+
+    assert table.row(unit)["state"] == "refused"
+
+
+def test_first_assignment_is_kept_through_the_answers_of_a_real_host(
+    tmp_path: Path,
+) -> None:
+    planned = _place(HOST, repo="OmniNode-ai/omnimarket")
+    table = _Table()
+    (command,) = table.apply(planned)
+
+    async def scenario() -> _Serve:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(_command(command))
+        return serve
+
+    serve = asyncio.run(scenario())
+    for _, raw in serve.seen:
+        table.apply(raw["payload"])
+
+    assert [name for name, _ in serve.seen] == ["taken", "success"]
+    assert table.row(planned["work_unit_id"])["state"] == "failed"
+
+
+@pytest.mark.parametrize(
+    "end",
+    [
+        [{"tick_now": 100, "limit_seconds": 1}, {"tick_now": 200, "limit_seconds": 1}],
+        [{"host": "host-a", "status": "completed", "exit_code": 0}],
+        [{"host": "host-a", "error_message": "it failed"}],
+        [{"host": "host-a", "status": "refused"}],
+        [{"taken_by": "host-a"}, {"taken_by": "host-a", "answer": "outcome_unknown"}],
+    ],
+    ids=["not_taken", "finished", "failed", "refused", "outcome_unknown"],
+)
+def test_first_assignment_is_kept_and_an_ended_unit_is_never_sent_again(
+    end: list[dict[str, object]],
+) -> None:
+    first, moved = _place("host-a"), _place("host-b")
+    unit = first["work_unit_id"]
+    table = _Table()
+    table.apply(first)
+    for event in end:
+        if "taken_by" in event and "answer" in event:
+            event = {**event, "request_digest": table.row(unit)["request_digest"]}
+        table.apply({"work_unit_id": unit, **event})
+    state = table.row(unit)["state"]
+    assert state != "sent"
+
+    assert table.apply(first) == []
+    assert table.apply(moved) == []
+    assert table.row(unit)["state"] == state
+    assert table.row(unit)["host"] == "host-a"
+
+
 # AC5
 
 
@@ -517,6 +836,47 @@ def test_unknown_outcome_is_kept_after_a_killed_run_and_closed_later(
     assert (closed["state"], closed["outcome"]) == ("done", "failure")
 
 
+@pytest.mark.parametrize("broken", ["file", "folder"])
+def test_unknown_outcome_is_kept_when_the_result_cannot_be_stored(
+    broken: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refusing: list[bool] = []
+    flush = os.fsync
+    run = Runner.run
+
+    def flush_or_refuse(descriptor: int) -> None:
+        folder = os.path.isdir(f"/proc/self/fd/{descriptor}")
+        if refusing and folder == (broken == "folder"):
+            raise OSError("no flush")
+        flush(descriptor)
+
+    def run_then_refuse(
+        self: Runner, request: ModelLabWorkUnitRequest, host_name: str
+    ) -> object:
+        receipt = run(self, request, host_name)
+        refusing.append(True)
+        return receipt
+
+    monkeypatch.setattr(os, "fsync", flush_or_refuse)
+    monkeypatch.setattr(Runner, "run", run_then_refuse)
+    command = _command(_request())
+
+    async def scenario() -> list[_Serve]:
+        async with _Serve(tmp_path) as before:
+            await before.send(command)
+        refusing.clear()
+        async with _Serve(tmp_path) as after:
+            await after.send(command)
+        return [before, after]
+
+    before, after = asyncio.run(scenario())
+    assert _starts(tmp_path) == [_UNIT]
+    assert before.results() == []
+    assert after.results() == []
+    assert before.answers() == ["outcome_unknown"]
+    assert set(after.answers()) == {"outcome_unknown"}
+
+
 @pytest.mark.parametrize(
     ("late", "state"),
     [
@@ -532,12 +892,15 @@ def test_unknown_outcome_is_kept_on_the_placed_row_until_a_result(
     table = _Table()
     table.apply(planned)
 
-    table.apply(
-        {"work_unit_id": unit, "taken_by": "host-a", "answer": "outcome_unknown"}
-    )
+    digest = table.row(unit)["request_digest"]
+    heard = {"work_unit_id": unit, "taken_by": "host-a", "request_digest": digest}
+    table.apply({**heard, "answer": ""})
+    table.apply({**heard, "answer": "outcome_unknown"})
+    assert table.row(unit)["state"] == "outcome_unknown"
+    table.apply({**heard, "answer": "pending"})
     assert table.row(unit)["state"] == "outcome_unknown"
     assert table.apply(planned) == []
-    table.apply({"work_unit_id": unit, **late})
+    table.apply({"work_unit_id": unit, "host": "host-a", **late})
     assert table.row(unit)["state"] == state
 
 
@@ -555,7 +918,51 @@ def test_claims_are_removed_only_past_a_stored_retention(tmp_path: Path) -> None
     assert claims.claim(_UNIT, "digest", "command").answer == "new"
 
 
+@pytest.mark.parametrize("stored", [901, 900 + 604800])
+def test_claim_retention_must_exceed_age_plus_topic_retention(
+    stored: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnimarket.nodes.node_lab_work_unit_effect.handlers import handler_unit_claim
+
+    record = SimpleNamespace(
+        retention_seconds=stored, command_topic_retention_seconds=604800
+    )
+    monkeypatch.setattr(handler_unit_claim, "load_store_setting", lambda *_: record)
+
+    with pytest.raises(
+        ValueError, match=r"lab_work_claim_retention\.retention_seconds"
+    ):
+        handler_unit_claim.claim_retention_seconds(900)
+
+
 # AC6
+
+
+def _sends(contract: dict[str, object], topic: str) -> bool:
+    """A sender declares the topic as published or holds WRITE on it; a reader does neither."""
+    bus = contract.get("event_bus") or {}
+    grants = contract.get("broker_acl_grants") or []
+    assert isinstance(bus, dict)
+    assert isinstance(grants, list)
+    return topic in (bus.get("publish_topics") or []) or any(
+        grant["name"] == topic and grant["operation"] == "WRITE"
+        for principal in grants
+        for grant in principal["grants"]
+    )
+
+
+def test_senders_are_named_without_the_readers_of_the_command() -> None:
+    topic = "onex.cmd.example.v1"
+    grant = {"name": topic, "operation": "READ"}
+    reader = {
+        "config": {"recorded_run_requests_topic": topic},
+        "broker_acl_grants": [{"grants": [grant]}],
+    }
+    assert not _sends(reader, topic)
+    assert _sends({"event_bus": {"publish_topics": [topic]}}, topic)
+    assert _sends(
+        {"broker_acl_grants": [{"grants": [{**grant, "operation": "WRITE"}]}]}, topic
+    )
 
 
 def test_senders_are_named_in_the_contract() -> None:
@@ -567,9 +974,24 @@ def test_senders_are_named_in_the_contract() -> None:
     writers = {
         path.parent.name
         for path in _NODES.glob("*/contract.yaml")
-        if command in path.read_text("utf-8")
+        if _sends(yaml.safe_load(path.read_text("utf-8")), command)
     }
-    assert writers - {"node_lab_work_unit_effect"} <= set(senders)
+    assert writers
+    assert writers <= set(senders)
+    assert set(senders) == {
+        "node_lab_fill_orchestrator",
+        "node_code_eval_trial_orchestrator",
+        "node_lane_work_orchestrator",
+        "node_lab_test_harness_effect",
+        "node_host_drift_orchestrator",
+        "node_host_hygiene_orchestrator",
+        "node_convergence_orchestrator",
+        "node_gpu_power_caps_effect",
+        "node_host_reading_effect",
+        "onex lab-work run",
+        "node_session_recovery_orchestrator",
+        "node_morning_ground_state_orchestrator",
+    }
     uncovered = {name for name, entry in senders.items() if not entry["covered"]}
     assert uncovered == {
         "node_session_recovery_orchestrator",

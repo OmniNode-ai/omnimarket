@@ -18,6 +18,7 @@ recorded as ``outcome_unknown`` and never run again.
 * ``same``, not finished, another command id: a ``pending`` answer on the taken topic.
 * ``different``: an ``other_request`` answer on the taken topic.
 * ``unknown``: nothing runs and nothing is published.
+* a result that cannot be stored: ``outcome_unknown`` on the taken topic, no result.
 
 No answer goes to a result topic, where it would end a caller's wait or a placed
 unit's row.
@@ -113,7 +114,7 @@ class FileUnitClaims:
         return ModelUnitClaimVerdict(answer="new", record=record)
 
     def _settle(self, record: ModelUnitClaim) -> ModelUnitClaim:
-        """A claimed record nobody holds is stored as outcome unknown."""
+        """A claimed record nobody holds is outcome unknown, stored if it can be."""
         if record.state != "claimed":
             return record
         lock = self._try_lock(record.work_unit_id)
@@ -121,7 +122,11 @@ class FileUnitClaims:
             return record
         try:
             settled = record.model_copy(update={"state": "outcome_unknown"})
-            self._write(settled)
+            try:
+                self._write(settled)
+            except OSError:
+                # The free lock says it all the same: the answer does not wait on disk.
+                logger.exception("unit %s: unknown not stored", record.work_unit_id)
         finally:
             os.close(lock)
         return settled
@@ -134,19 +139,31 @@ class FileUnitClaims:
             with self._mutex():
                 record = self._read(work_unit_id)
                 if record is not None and record.state != "done":
-                    self._write(
-                        record.model_copy(
-                            update={
-                                "state": "done",
-                                "outcome": outcome,
-                                "result": result,
-                            }
-                        )
-                    )
+                    done = {"state": "done", "outcome": outcome, "result": result}
+                    try:
+                        self._write(record.model_copy(update=done))
+                    except OSError:
+                        # The file may already read done: a restart must not say so.
+                        unknown = {"state": "outcome_unknown"}
+                        with suppress(OSError):
+                            self._write(record.model_copy(update=unknown))
+                        raise
         finally:
             lock = self._locks.pop(work_unit_id, None)
             if lock is not None:
                 os.close(lock)
+
+    def holds_command(self, command_id: str) -> bool:
+        """Whether a claim was made by this command; a claim that cannot be read may be."""
+        try:
+            for path in self._root.glob("*.json"):
+                record = self._read(path.stem)
+                if record is not None and record.command_id == command_id:
+                    return True
+        except (OSError, ValueError):
+            logger.exception("claim folder %s cannot be read", self._root)
+            return True
+        return False
 
     def mark_abandoned(self) -> list[ModelUnitClaim]:
         abandoned: list[ModelUnitClaim] = []
@@ -264,9 +281,18 @@ class UnitOnce:
         host: str,
     ) -> None:
         self._claims = claims
+        self._running: set[str] = set()
         self._bus = bus
         self._topics = topics
         self._host = host
+
+    async def bound_to_a_claim(self, command_id: uuid.UUID | None) -> bool:
+        """Whether a caller of this command id waits for a unit that was taken."""
+        if command_id is None:
+            return False
+        if str(command_id) in self._running:
+            return True
+        return await asyncio.to_thread(self._claims.holds_command, str(command_id))
 
     async def recover(self, retention_seconds: int | None) -> None:
         """At start: say which units lost their process, and drop old finished claims."""
@@ -277,6 +303,7 @@ class UnitOnce:
                 "claimed, no result: not run again",
                 None,
                 None,
+                digest=record.digest,
             )
         if retention_seconds is not None:
             await asyncio.to_thread(self._claims.purge, retention_seconds)
@@ -291,8 +318,27 @@ class UnitOnce:
         ],
     ) -> None:
         unit = request.work_unit_id
+        digest = request_digest(request)
+        # Before the first await: an unreadable copy read meanwhile sees it.
+        self._running.add(str(command_id))
+        try:
+            await self._take(unit, digest, request, command_id, correlation_id, execute)
+        finally:
+            self._running.discard(str(command_id))
+
+    async def _take(
+        self,
+        unit: str,
+        digest: str,
+        request: ModelLabWorkUnitRequest,
+        command_id: uuid.UUID | None,
+        correlation_id: uuid.UUID | None,
+        execute: Callable[
+            [ModelLabWorkUnitRequest], Awaitable[ModelLabWorkUnitReceipt]
+        ],
+    ) -> None:
         verdict = await asyncio.to_thread(
-            self._claims.claim, unit, request_digest(request), str(command_id)
+            self._claims.claim, unit, digest, str(command_id)
         )
         record = verdict.record
         if verdict.answer == "unknown" or record is None:
@@ -311,6 +357,7 @@ class UnitOnce:
                     f"unit {unit} was already taken with another request: refused",
                     command_id,
                     correlation_id,
+                    digest=digest,
                 )
             return
         if record.state == "done" and record.result is not None:
@@ -327,6 +374,7 @@ class UnitOnce:
             "outcome unknown, not run again" if unknown else "the unit is running",
             command_id,
             correlation_id,
+            digest=digest,
         )
 
     async def _run_once(
@@ -340,6 +388,8 @@ class UnitOnce:
     ) -> None:
         started = time.monotonic()
         outcome: UnitOutcome = "success"
+        digest = request_digest(request)
+        stored: dict[str, object] | None = None
         try:
             await self._answer(
                 request.work_unit_id,
@@ -348,6 +398,7 @@ class UnitOnce:
                 command_id,
                 correlation_id,
                 lane=request.lane,
+                digest=digest,
             )
             receipt = await execute(request)
             result = receipt.model_copy(
@@ -363,12 +414,24 @@ class UnitOnce:
                 request=request,
                 duration_seconds=time.monotonic() - started,
             )
+            # An exception text can quote the request: only its type is kept on disk.
+            stored = {**result, "error_message": type(exc).__name__}
         try:
             await asyncio.to_thread(
-                self._claims.finish, request.work_unit_id, outcome, result
+                self._claims.finish, request.work_unit_id, outcome, stored or result
             )
         except (OSError, ValueError):
+            # A result a restart could not repeat is not said: the unit is unknown.
             logger.exception("unit %s: result not stored", request.work_unit_id)
+            await self._answer(
+                request.work_unit_id,
+                "outcome_unknown",
+                "ran, result not stored: not run again",
+                command_id,
+                correlation_id,
+                digest=digest,
+            )
+            return
         await self._publish_result(
             request.work_unit_id, outcome, result, command_id, correlation_id
         )
@@ -414,6 +477,7 @@ class UnitOnce:
         correlation_id: uuid.UUID | None,
         *,
         lane: str = "",
+        digest: str = "",
     ) -> None:
         payload = ModelLabWorkUnitTaken(
             work_unit_id=work_unit_id,
@@ -421,6 +485,7 @@ class UnitOnce:
             lane=lane,
             answer=answer,
             detail=detail,
+            request_digest=digest,
         ).model_dump(mode="json", exclude_defaults=True)
         await self.publish(
             self._topics.taken, work_unit_id, payload, command_id, correlation_id
@@ -464,9 +529,10 @@ def unit_claim(
 
 
 def claim_retention_seconds(max_command_age_seconds: int) -> int | None:
-    """The stored retention, or None, which removes no claim.
+    """The stored retention, or None when the record is not read, which removes no claim.
 
-    A retention that does not exceed the longest accepted command age is not used.
+    A claim must outlive every command that can still arrive: the retention must
+    exceed the accepted command age plus the retention of the command topic.
     """
     try:
         stored = load_store_setting(CLAIM_RETENTION_RECORD, ModelLabWorkClaimRetention)
@@ -474,7 +540,15 @@ def claim_retention_seconds(max_command_age_seconds: int) -> int | None:
         logger.info("%s is not read: claims are kept", CLAIM_RETENTION_RECORD)
         return None
     seconds = stored.retention_seconds
-    return seconds if seconds > max_command_age_seconds else None
+    floor = max_command_age_seconds + stored.command_topic_retention_seconds
+    if seconds <= floor:
+        raise ValueError(
+            f"{CLAIM_RETENTION_RECORD}.retention_seconds={seconds} is refused: it must "
+            f"exceed the accepted command age ({max_command_age_seconds} s) plus "
+            f"{CLAIM_RETENTION_RECORD}.command_topic_retention_seconds "
+            f"({stored.command_topic_retention_seconds} s)"
+        )
+    return seconds
 
 
 def ends_wait(payload: object) -> bool:

@@ -106,6 +106,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k senders_are_named
         cwd: .
+  - id: dod-omn28560-bound-answers
+    description: >-
+      A result that is not stored is outcome unknown, only the bound host and request move a row, a changed request is
+      refused in one process, an unreadable copy ends no wait, and a short claim retention is refused.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2, AC3, AC4, AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k "cannot_be_stored or only_its_host_and_request or within_one_process or unreadable_copy or age_plus_topic_retention"
+        cwd: .
   - id: dod-omn28560-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the

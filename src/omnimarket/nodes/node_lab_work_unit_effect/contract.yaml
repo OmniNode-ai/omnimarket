@@ -128,7 +128,13 @@ unit_claim:
     unit: seconds
     meaning: >
       How long a finished claim is kept. It must exceed the longest accepted age of a command plus the retention of the
-      command topic. Unread means no claim is removed.
+      command topic; a value that does not is refused by name. Unread means no claim is removed.
+  command_topic_retention:
+    record: lab_work_claim_retention
+    key: command_topic_retention_seconds
+    type: integer
+    unit: seconds
+    meaning: How long the broker keeps a command of the command topic.
 # Every sender of the command, where its host comes from, and whether a replay can
 # change the host of one unit id. covered: false is stage 2: the sender chooses again.
 command_senders:
@@ -142,7 +148,6 @@ command_senders:
   - {sender: node_gpu_power_caps_effect, unit_id_from: new per run, host_from: the request, replay_can_change_host: false, covered: true}
   - {sender: node_host_reading_effect, unit_id_from: new per run, host_from: the host under test, replay_can_change_host: false, covered: true}
   - {sender: onex lab-work run, unit_id_from: new per call, host_from: placement at call time, replay_can_change_host: false, covered: true}
-  - {sender: node_session_recovery_orchestrator, unit_id_from: "rec- + session lane + compaction + name", host_from: placement at send time, replay_can_change_host: true, covered: false}
   - {sender: node_morning_ground_state_orchestrator, unit_id_from: "mgs- + run + phase", host_from: placement at send time, replay_can_change_host: true, covered: false}
 # HOW THE CALLER READS. The caller (omnimarket.lab_work.bus.LabWorkCaller, behind
 # `onex lab-work run` and `onex lab-work hosts`) is a one-shot reader: it listens for

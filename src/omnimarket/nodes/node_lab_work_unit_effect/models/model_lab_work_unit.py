@@ -271,6 +271,8 @@ class ModelLabWorkUnitTaken(BaseModel):
     #: ``pending`` and ``other_request`` only.
     answer: UnitAnswer = ""
     detail: str = ""
+    #: The digest of the request this record answers; a row moves only on its own.
+    request_digest: str = ""
 
 
 __all__ = [
