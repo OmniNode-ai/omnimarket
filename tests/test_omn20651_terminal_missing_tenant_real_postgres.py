@@ -55,7 +55,10 @@ def postgres_lane() -> Iterator[_Lane]:
 @pytest.mark.parametrize("terminal_kind", ["canonical", "delegate_skill"])
 @pytest.mark.parametrize("missing", [None, "", "   "])
 @pytest.mark.parametrize("enforce", [False, True])
-@pytest.mark.parametrize("writer_tenant", ["", "local-writer", str(uuid4())])
+@pytest.mark.parametrize(
+    "writer_tenant",
+    ["", "local-writer", pytest.param(str(uuid4()), id="uuid-writer")],
+)
 async def test_unattributed_terminal_refuses_and_declared_tenant_writes_one_row(
     monkeypatch: pytest.MonkeyPatch,
     postgres_lane: _Lane,

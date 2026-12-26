@@ -71,6 +71,7 @@ _READ_OPERATIONS = frozenset(
         EnumTicketOperation.READ_BATCH,
         EnumTicketOperation.LIST_OPEN,
         EnumTicketOperation.SEARCH,
+        EnumTicketOperation.LIST_COMMENTS,
     }
 )
 
