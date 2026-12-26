@@ -12359,6 +12359,7 @@
         "node_build_loop_orchestrator",
         "node_delegation_check_probe_effect",
         "node_generation_consumer",
+        "node_jarvis_turn_capture_effect",
         "node_projection_delegation",
         "node_projection_eval_results",
         "node_projection_goal_trace",
