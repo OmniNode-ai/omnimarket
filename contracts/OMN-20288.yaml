@@ -5,9 +5,9 @@ ticket_id: "OMN-20288"
 title: "How long a delegate call in an agent's shell waits for its run is a settings store number"
 summary: >-
   The delegate_caller_bound record may name wait_seconds next to runs_in_flight, and read_caller_wait_seconds in
-  handlers/delegation_caller_bound_reader.py hands it to the delegate client. No code or contract holds a value. Delivers AC5;
-  AC3 and AC4, the client that uses both numbers, are in the infrastructure repository. AC1 and AC2 are not claimed here.
-delivers: ["AC5"]
+  handlers/delegation_caller_bound_reader.py hands it to the delegate client. No code or contract holds a value. Delivers AC6 and
+  carries AC5; AC3 and AC4, the client that uses both numbers, are in the infrastructure repository. AC1 and AC2 are not claimed here.
+delivers: ["AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,6 +17,8 @@ requirements:
     acceptance:
       - id: "AC5"
         statement: "AC5: the delegate_caller_bound record of the settings store may name wait_seconds, a whole number of at least 1, next to runs_in_flight; a reader returns it, returns None when no store, record or time is declared or the store cannot be read, and zero, a string and a fraction are refused with nothing written -- falsifier: `uv run pytest tests/unit/delegation/test_caller_wait_setting_omn20288.py -q --no-cov` in omnimarket fails at the merge base and passes on the change"
+      - id: "AC6"
+        statement: "AC6: isolated: the settings store's waiting time for a delegate call in an agent's shell is read by the caller, on a branch that holds current dev -- falsifier: uv run pytest tests/ -q -k delegate_shell_wait_setting, fails at the merge base"
 evidence_requirements:
   - kind: tests
     description: Run the setting's tests.
@@ -34,6 +36,15 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: "uv run --frozen pytest tests/unit/delegation/test_caller_wait_setting_omn20288.py -q --no-cov"
+        cwd: "."
+  - id: dod-omn20288-delegate-shell-wait
+    description: "AC6: the reader, imported by module and function name as the client does it, returns the stored time"
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_caller_wait_setting_omn20288.py -q --no-cov -k delegate_shell_wait_setting"
         cwd: "."
   - id: dod-omn20288-integration-proof
     description: >-

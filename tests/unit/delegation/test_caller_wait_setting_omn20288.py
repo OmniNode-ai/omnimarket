@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 
 import pytest
@@ -34,6 +35,20 @@ def test_the_client_gets_the_stored_time_or_none(
 ) -> None:
     _declare(monkeypatch, store)
     assert read_caller_wait_seconds() == expected
+
+
+def test_delegate_shell_wait_setting_is_read_by_the_caller(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The client is in another repository: it imports the reader by these two names and passes nothing."""
+    _declare(
+        monkeypatch,
+        _Store({"document": {"runs_in_flight": 3, "wait_seconds": 40}}),
+    )
+    module = importlib.import_module(
+        "omnimarket.handlers.delegation_caller_bound_reader"
+    )
+    assert module.read_caller_wait_seconds() == 40
 
 
 async def test_the_store_takes_both_numbers_as_one_document() -> None:

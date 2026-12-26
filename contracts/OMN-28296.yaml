@@ -3,9 +3,10 @@ ticket_id: "OMN-28296"
 title: "A runtime member that does not load the delegation orchestrator subscribes no delegation topic"
 summary: >-
   Delivers AC5: the delegation plugin starts no consumer on a runtime whose node selection omits, or whose node
-  exclusion names, node_delegation_orchestrator. AC1 to AC4 belong to other changes on the ticket and are not claimed
-  here.
-delivers: ["AC5"]
+  exclusion names, node_delegation_orchestrator. Delivers AC8: every read of the definition-of-done verdict table that a
+  routing decision makes runs on one thread, so the freed buffers of a large read are not kept once per worker thread.
+  AC1 to AC4, AC6 and AC7 belong to other changes on the ticket and are not claimed here.
+delivers: ["AC8"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -15,10 +16,18 @@ requirements:
     acceptance:
       - id: "AC5"
         statement: "AC5: a runtime member whose node selection omits the delegation orchestrator subscribes no delegation topic -- falsifier: the plugin selection test fails at the merge base"
+  - id: "req-omn28296-verdict-reads-on-one-thread"
+    statement: "The memory a runtime keeps after routing decisions does not grow with the number of worker threads that made one."
+    acceptance:
+      - id: "AC8"
+        statement: "AC8: isolated: routing decisions that run on different worker threads read the definition-of-done verdict table on one thread, so a runtime's memory does not grow with the number of worker threads that have made a decision -- falsifier: `uv run pytest tests/unit/routing/test_dod_overlay.py -q --no-cov -k omn28296` in omnimarket fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: "tests"
     description: "The plugin selection tests pass."
     command: "uv run pytest tests/unit/delegation/test_delegation_plugin_runtime_profile.py -q --no-cov -n 0 -k plugin_selection"
+  - kind: "tests"
+    description: "The verdict reads of many caller threads run on one thread."
+    command: "uv run pytest tests/unit/routing/test_dod_overlay.py -q --no-cov -k omn28296"
 emergency_bypass:
   enabled: false
   justification: ""
@@ -49,4 +58,13 @@ dod_evidence:
       - check_type: "command"
         check_value: |-
           bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegation_orchestrator/plugin.py?ref=$(git rev-parse HEAD)" -H "Accept: application/vnd.github.raw" | grep -F "admits_delegation_plugin()" > /dev/null'
+        cwd: "."
+  - id: "dod-omn28296-verdict-read-thread"
+    description: "Binds AC8: four live caller threads each make a full read of a verdict table that moved, and all four reads run on one thread with the right answer; a failed read still reaches its caller."
+    source: "manual"
+    binds_ac: ["AC8"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/routing/test_dod_overlay.py -q -n 0 --no-cov -p no:cacheprovider -k omn28296"
         cwd: "."
