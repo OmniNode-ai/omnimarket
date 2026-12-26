@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +29,8 @@ class ModelLabDiskHygieneResult:
     removed_containers: tuple[str, ...] = ()
     kept_containers: tuple[str, ...] = ()
     ghost_containers: tuple[str, ...] = ()
+    # The registry keep rule's reading: what may go from each registry and why the rest stays. Nothing is removed.
+    registry_plan: dict[str, Any] | None = None
     removed_tmp: tuple[str, ...] = ()
     removed_tmp_bytes: int = 0
     steps: tuple[ModelLabDiskHygieneStep, ...] = ()
@@ -45,6 +48,10 @@ class ModelLabDiskHygieneResult:
             f"containers_removed={len(self.removed_containers)}",
             f"tmp_removed={len(self.removed_tmp)}",
         ]
+        if self.registry_plan is not None:
+            parts.append(
+                f"registry_primary_may_go={len(self.registry_plan['remove_from_primary'])}"
+            )
         if self.ghost_containers:
             parts.append(f"ghost_containers={len(self.ghost_containers)}")
         if self.errors:
