@@ -83,6 +83,12 @@ def test_a_refused_delete_is_an_error_that_names_the_table(
     )
     monkeypatch.setattr(psycopg2, "connect", lambda *_a, **_k: _Connection())
     monkeypatch.setattr(mod, "_RETENTION_TARGETS", [target])
+    monkeypatch.setattr(
+        mod,
+        "read_table_limits",
+        lambda: {_TABLE: mod.ModelTableLimit(keep_days=7)},
+    )
+    monkeypatch.setattr(mod, "open_archive", lambda *_a: object())
 
     with caplog.at_level(logging.WARNING):
         result = mod.NodeRetentionCleanup().handle(
@@ -96,7 +102,7 @@ def test_a_refused_delete_is_an_error_that_names_the_table(
     assert _REFUSAL in caplog.text
 
 
-def test_a_tick_with_no_database_says_so_in_the_log(
+def test_a_tick_with_no_database_is_an_error_and_says_so_in_the_log(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     name = mod.contract_schedule().database_url_env
@@ -117,5 +123,5 @@ def test_a_tick_with_no_database_says_so_in_the_log(
         )
 
     assert result is not None
-    assert result.status == mod.EnumCleanupStatus.NO_DB
+    assert result.status == mod.EnumCleanupStatus.ERROR
     assert f"{name} is not set" in caplog.text

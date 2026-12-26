@@ -29,6 +29,9 @@ import psycopg2  # type: ignore[import-untyped]
 import pytest
 import yaml
 
+from omnimarket.nodes.node_retention_cleanup.handlers import (
+    handler_retention_cleanup as mod,
+)
 from omnimarket.nodes.node_retention_cleanup.handlers.handler_retention_cleanup import (
     EnumCleanupStatus,
     NodeRetentionCleanup,
@@ -95,6 +98,14 @@ class _RecordingConnection:
 @pytest.fixture
 def recorded_statements(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     recorded: list[str] = []
+    monkeypatch.setattr(
+        mod,
+        "read_table_limits",
+        lambda: {
+            t.qualified_name: mod.ModelTableLimit(keep_days=30)
+            for t in mod._RETENTION_TARGETS
+        },
+    )
     monkeypatch.setattr(
         psycopg2,
         "connect",
