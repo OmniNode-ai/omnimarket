@@ -349,7 +349,7 @@ dod_evidence:
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_bus_mirror/test_delegation_failed_check_names.py -q --no-cov -n 0 -p no:randomly"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_bus_mirror/test_delegation_failed_check_names.py tests/unit/delegation/test_repeated_deterministic_floor_omn18831.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
   - id: "dod-omn18925-giveback-names-deploy"
     description: "Deploy-gate evidence: the gate intent handler the runtime builds, run at the checked-out head, logs the failed check names. No topic, migration or image is added."
