@@ -213,7 +213,13 @@ def judge(
         return verdict("release", reason, counted=False, stops_run=True)
     if CONTROLLER_KEEPS_OUT in output:
         return verdict("refuse", reason)
-    if attempts + 1 >= max_attempts:
+    # A newly cited pull request on the declared site always changes the brief, so these repairs run out on their own
+    # and spend no attempt: a line on its last one, or a site several open pull requests change, is still sent again.
+    sited = any(
+        not re.search(rf"-pr={re.escape(found)}(?!\d)", brief)
+        for found in _SITE_OVERLAP.findall(refusal)
+    )
+    if attempts + 1 >= max_attempts and not sited:
         return verdict("refuse", f"attempts={attempts + 1}: {reason}")
     if "REFUSED" not in refusal:
         return verdict("release", reason, delay_seconds=RETRY_DELAY_SECONDS)
@@ -223,7 +229,13 @@ def judge(
         _STALE_MEMORY.sub("", brief).rstrip(),
         pr,
     ):
-        return verdict("release", f"repaired: {reason}", brief=new_brief, pr=new_pr)
+        return verdict(
+            "release",
+            f"repaired: {reason}",
+            brief=new_brief,
+            pr=new_pr,
+            counted=not sited,
+        )
     if "REFUSED stale:" in refusal:
         return verdict("release", reason, brief=new_brief)
     if "is held by lane" in refusal:
