@@ -1981,19 +1981,27 @@ _USAGE_COST_TOLERANCE_USD = 1e-9
 
 
 def _usage_source(
-    measurement: ModelActualCostMeasurement, *, served_tokens: int
+    measurement: ModelActualCostMeasurement, *, served_tokens: int, model_id: str
 ) -> EnumUsageSource:
     """MEASURED when the call was priced, UNKNOWN when it was not (the local rule, OMN-21260).
 
-    A zero is measured only on a route declared free or local that served tokens
-    (TI6, the rule ``priced_spend`` applies to the runs row); any other zero is an
-    unpriced call, never a measured $0.
+    A zero is measured on a route declared free or local that served tokens (TI6),
+    and on a model id ending ":free" that served tokens when a cost model priced
+    it (OMN-27474 AC38): the rule ``priced_spend`` applies to the runs row, which
+    stores a ``no_cost_model`` zero as no cost. Any other zero is an unpriced call,
+    never a measured $0.
     """
     if measurement.cash_cost_usd > 0:
         return EnumUsageSource.MEASURED
     if (
         measurement.cost_tier_type == EnumTierCostType.FREE_LOCAL.value
         and served_tokens > 0
+    ):
+        return EnumUsageSource.MEASURED
+    if (
+        served_tokens > 0
+        and measurement.cost_measurement_source != "no_cost_model"
+        and model_id.strip().casefold().endswith(":free")
     ):
         return EnumUsageSource.MEASURED
     return EnumUsageSource.UNKNOWN
@@ -2046,7 +2054,9 @@ def _usage_call_events(
         completion_tokens=served_completion_tokens,
         cost_usd=cost.cash_cost_usd,
         usage_source=_usage_source(
-            cost, served_tokens=served_prompt_tokens + served_completion_tokens
+            cost,
+            served_tokens=served_prompt_tokens + served_completion_tokens,
+            model_id=model_id or "",
         ),
     )
     # The hoist replaced the top level with one history tier and nothing else.
@@ -6562,7 +6572,9 @@ class HandlerDelegationWorkflow:
             completion_tokens=completion_tokens,
             cost_usd=measurement.cash_cost_usd,
             usage_source=_usage_source(
-                measurement, served_tokens=prompt_tokens + completion_tokens
+                measurement,
+                served_tokens=prompt_tokens + completion_tokens,
+                model_id=recorded.model_used,
             ),
         )
         return measurement.cash_cost_usd
@@ -6658,6 +6670,21 @@ class HandlerDelegationWorkflow:
             10,
         )
         if cash <= 0:  # no declared price, or no tokens served: the measurement stands
+            # OMN-27474 AC38 (operator ruling 2026-12-24): a model id ending ":free"
+            # that the catalogue declares at $0 and that served tokens is a measured
+            # $0, as the projection books the same call (metered at the declared
+            # price) and priced_spend prices its runs row.
+            if (
+                price_in == 0
+                and price_out == 0
+                and prompt_tokens + completion_tokens > 0
+                and model_id.strip().casefold().endswith(":free")
+            ):
+                return HandlerDelegationWorkflow._metered_measurement(
+                    measurement,
+                    cash=0.0,
+                    premium_counterfactual=premium_counterfactual,
+                )
             return measurement
         return HandlerDelegationWorkflow._metered_measurement(
             measurement, cash=cash, premium_counterfactual=premium_counterfactual

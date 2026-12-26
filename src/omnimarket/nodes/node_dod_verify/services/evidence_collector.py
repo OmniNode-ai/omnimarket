@@ -103,6 +103,9 @@ from omnimarket.nodes.node_dod_verify.handlers.handler_dod_evidence_github_effec
     HandlerDurableEvidenceGateEffect,
     pypi_release_files,
 )
+from omnimarket.nodes.node_dod_verify.handlers.handler_missing_tool import (
+    missing_declared_tool,
+)
 from omnimarket.nodes.node_dod_verify.models.model_dod_acceptance_summary import (
     ModelDodAcceptanceSummary,
 )
@@ -171,6 +174,9 @@ from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
     evaluate_criteria,
     extract_criteria_pins,
     merge_criteria_pins,
+)
+from omnimarket.nodes.node_dod_verify.services.declared_external_tools import (
+    declared_external_tools,
 )
 from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
     DISPATCH_BUDGET_MARKER,
@@ -900,6 +906,8 @@ _BARE_PYTHON_INVOCATION_RE = re.compile(
 # about the verifier, not about the ticket. Same rule as
 # HERMETIC_ENV_UNAVAILABLE and GATE_VENV_IMPURE above.
 _VERIFIER_ENV_FAILURE_MARKER = "VERIFIER_ENVIRONMENT:"
+# OMN-28460: a declared external tool is absent, so the check was not run.
+_TOOL_NOT_AVAILABLE_MARKER = "TOOL_NOT_AVAILABLE:"
 
 # Reads a candidate module name OUT of a failure. Extraction only -- never the
 # deciding fact. See ``_verifier_environment_reason``.
@@ -5062,6 +5070,20 @@ class EvidenceCollector:
                             proof_class=item_proof_class,
                             product_clones=tuple(clones),
                         )
+                    # OMN-28460: from this process's own marker, written only
+                    # after it looked the tool up itself. Still blocks Done.
+                    if msg.startswith(_TOOL_NOT_AVAILABLE_MARKER):
+                        return ModelEvidenceCheckResult(
+                            evidence_id=evidence_id,
+                            description=description,
+                            status=EnumEvidenceCheckStatus.SKIPPED,
+                            unverifiable_cause=(
+                                EnumEvidenceUnverifiableCause.TOOL_NOT_AVAILABLE
+                            ),
+                            message=msg,
+                            proof_class=item_proof_class,
+                            product_clones=tuple(clones),
+                        )
                     # OMN-18756, the interpreter sibling of the marker branch
                     # above and carried on the same terms: emitted by
                     # ``_run_command_check``, which is the only frame that
@@ -7280,6 +7302,17 @@ class EvidenceCollector:
             cmd_str, cwd=run_cwd, path=staged_path
         )
         if invalid_reason is not None:
+            missing = missing_declared_tool(
+                cmd_str,
+                declared_tools=declared_external_tools(_CONTRACT_PATH),
+                search_path=staged_path,
+                exit_code=None,
+            )
+            if missing is not None:
+                return False, (
+                    f"{_TOOL_NOT_AVAILABLE_MARKER} '{missing}' is not on the "
+                    "verifier's search path, so this check was not run."
+                )
             return False, f"INVALID_CHECK_VALUE_NOT_A_COMMAND: {invalid_reason}"
 
         # OMN-13857: deterministically satisfy the ``$CONTRACT_REPO_DIR`` token
@@ -7505,6 +7538,18 @@ class EvidenceCollector:
                         f"{_VERIFIER_ENV_FAILURE_MARKER} {env_reason} "
                         f"Runner output: {detail}",
                     )
+            missing = missing_declared_tool(
+                cmd_str,
+                declared_tools=declared_external_tools(_CONTRACT_PATH),
+                search_path=None if run_env is None else run_env.get("PATH"),
+                exit_code=result.returncode,
+            )
+            if missing is not None:
+                return False, (
+                    f"{_TOOL_NOT_AVAILABLE_MARKER} '{missing}' is not on the "
+                    "verifier's search path, so this check was not run to a "
+                    f"verdict. Runner output: {detail}"
+                )
             return False, (
                 f"FAILED {self._last_command_failure.summary()} "
                 f"({elapsed_ms}ms): {detail}"

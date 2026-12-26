@@ -642,6 +642,20 @@ def test_ac235_the_same_onex_is_removed_only_after_being_asked_again(
     assert installed(machine) == "no onex"
 
 
+def test_ac235_keys_that_arrive_together_are_each_answered(
+    machine: Machine, terminal: Callable[..., Terminal]
+) -> None:
+    """M7: a slow computer hands the menu several keys in one read."""
+    have(machine)
+    line = terminal()
+    line.wait("esc close")
+    line.press(DOWN + DOWN + ENTER)
+    line.wait("Keep it", 20)
+    line.press(DOWN + ENTER)
+    assert line.end() == 0, line.shown()
+    assert installed(machine) == "no onex"
+
+
 def test_ac235_repair_loads_the_same_version_again(
     machine: Machine, terminal: Callable[..., Terminal]
 ) -> None:
