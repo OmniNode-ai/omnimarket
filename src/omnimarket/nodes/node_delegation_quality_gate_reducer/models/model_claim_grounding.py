@@ -78,6 +78,20 @@ class ModelClaimGroundingPolicy(BaseModel):
             "support a claim about it (OMN-21367). None keeps every row separate."
         ),
     )
+    instruction_opening_patterns: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "Python re patterns matching the start of a paragraph's first line. "
+            "Such a paragraph is an instruction and supports no state (OMN-21367)."
+        ),
+    )
+    request_words: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "Lowercase words. A sentence that starts with one asks for something "
+            "and supports no state, unless it names an identifier (OMN-21367)."
+        ),
+    )
     excluded_answer_spans: tuple[str, ...] = Field(default=())
     imperative_subject_patterns: tuple[str, ...] = Field(
         default=(),
@@ -109,6 +123,7 @@ class ModelClaimGroundingPolicy(BaseModel):
         "excluded_answer_spans",
         "unverified_markers",
         "source_section_start_patterns",
+        "instruction_opening_patterns",
     )
     @classmethod
     def _patterns_compile(cls, patterns: tuple[str, ...]) -> tuple[str, ...]:
