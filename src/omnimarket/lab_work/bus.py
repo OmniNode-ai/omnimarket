@@ -33,12 +33,11 @@ import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from importlib import resources
-from typing import Literal
 
 import yaml
 from omnibase_core.event_bus.util_consumer_group import derive_service_group_id
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import ValidationError
 
 from omnimarket.delegated_test_loop.lab_run_bus import (
     ProtocolBusMessage,
@@ -54,9 +53,11 @@ from omnimarket.nodes.node_lab_work_unit_effect.models import (
     EnumLabWorkUnitStatus,
     ModelHostCapacityAdvertisement,
     ModelHostCapacityProbeRequest,
+    ModelLabWorkCommandFailure,
+    ModelLabWorkTopics,
     ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
-    WorkKind,
+    ModelLabWorkUnitTaken,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.protocols import require_ungrouped
 from omnimarket.protocols.protocol_lab_work_handlers import (
@@ -87,36 +88,6 @@ DEFAULT_TOOLS = (
 )
 
 
-class ModelLabWorkTopics(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    command: str
-    success: str
-    failure: str
-    capacity: str
-    cadence_seconds: int
-    #: How the caller reads the capacity and terminal topics. Only ``ungrouped``
-    #: exists: the caller joins no consumer group, so it leaves none behind.
-    caller_subscription_mode: Literal["ungrouped"]
-
-
-class ModelLabWorkCommandFailure(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    status: str = "failed"
-    work_unit_id: str = ""
-    host: str = ""
-    lane: str = ""
-    repo: str = ""
-    commit_sha: str = ""
-    kind: WorkKind = "other"
-    duration_seconds: float = 0.0
-    error_message: str = Field(default="", max_length=2000)
-    #: The command envelope's own correlation id, echoed so a caller that put
-    #: its run's id on the command can match the terminal to the run.
-    correlation_id: str = ""
-
-
 def load_lab_work_topics(node: str = LAB_WORK_NODE) -> ModelLabWorkTopics:
     """Read the command, terminal and capacity topics from the node contract."""
     text = (
@@ -132,6 +103,7 @@ def load_lab_work_topics(node: str = LAB_WORK_NODE) -> ModelLabWorkTopics:
         success=dispatch["terminal_events"]["success"],
         failure=dispatch["terminal_events"]["failure"],
         capacity=capacity["capacity_topic"],
+        taken=contract["unit_taken_topic"],
         cadence_seconds=int(capacity["cadence_seconds"]),
         caller_subscription_mode=contract["caller_subscription"]["mode"],
     )
@@ -397,6 +369,7 @@ class LabWorkHost:
             request.work_unit_id, now, float(request.timeout_seconds), now
         )
         try:
+            await self._publish_taken(request, command_id, correlation_id)
             receipt = await self._work.handle(request)
         except (
             Exception
@@ -425,6 +398,25 @@ class LabWorkHost:
         await self._bus.publish(
             self._topics.success, receipt.work_unit_id.encode("utf-8"), _bytes(envelope)
         )
+
+    async def _publish_taken(
+        self,
+        request: ModelLabWorkUnitRequest,
+        command_id: uuid.UUID | None,
+        correlation_id: uuid.UUID | None,
+    ) -> None:
+        # Say this host took the unit, before it runs it.
+        taken = ModelLabWorkUnitTaken(
+            work_unit_id=request.work_unit_id, taken_by=self._host, lane=request.lane
+        )
+        envelope = ModelEventEnvelope[dict[str, object]](
+            payload=taken.model_dump(mode="json"),
+            correlation_id=correlation_id or uuid.uuid4(),
+            parent_envelope_id=command_id,
+            event_type=event_type_for(self._topics.taken),
+        )
+        key = request.work_unit_id.encode("utf-8")
+        await self._bus.publish(self._topics.taken, key, _bytes(envelope))
 
     def _age(self, raw: dict[str, object]) -> float | None:
         stamp = raw.get("envelope_timestamp")

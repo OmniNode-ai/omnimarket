@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_lab_fill_unit_reducer
+version: 0.1.0
+description: Reducer - folds a placed unit's events into sent, finished, failed or refused.
+omnibase_core_compat: '>=0.47.31,<0.48.0'
+entry_points:
+  onex.nodes:
+    node_lab_fill_unit_reducer: omnimarket.nodes.node_lab_fill_unit_reducer
+capabilities:
+  standalone: false
+  full_runtime: true
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: none
+dependencies:
+- pydantic>=2.0
+- omnibase-infra
+license: MIT
+authors:
+- OmniNode Team
+tags:
+- reducer
+- lab
+- lab-fill
+pack: operator_tooling
+display_name: Lab Fill Unit Reducer
+node_role: reducer

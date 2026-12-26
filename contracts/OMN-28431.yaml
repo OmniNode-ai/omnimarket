@@ -1,0 +1,100 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28431
+title: "A decided placement plan starts its job by events, once, and says when it could not"
+summary: >-
+  The lab-fill orchestrator turns a decided plan into one planned-unit event for each item that declares a work unit,
+  and one refused event with its reason for each item it cannot start. The unit reducer keeps one stored row per plan,
+  ticket, host and revision, stored with its pending state event; the orchestrator sends the command when the reducer
+  says sent, which it says once per row, also after a restart. The serve process says when it takes a unit. On each runtime tick a small effect reads the rows still sent that stood
+  when the tick was stamped and asks the unit reducer about each, so a unit nobody takes within the stored limit is
+  recorded as not taken, also when the orchestrator was restarted while the unit waited.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28431-one-start
+    statement: A decided plan sends one start command per planned item, also after a restart.
+    acceptance:
+      - id: AC1
+        statement: "AC1: one decided plan sends exactly one start command for each planned item that names its work, and the same plan sent again sends none, also after the process was restarted in between"
+  - id: req-omn28431-refusals
+    statement: Every planned item that gets no unit command is recorded with its reason.
+    acceptance:
+      - id: AC2
+        statement: "AC2: a planned item that names no work, or that cannot be started, is recorded as refused with its reason and is never skipped without a record"
+  - id: req-omn28431-not-taken
+    statement: A sent command that no worker takes within the stored time is recorded as not taken.
+    acceptance:
+      - id: AC3
+        statement: "AC3: a sent command that no worker takes within the declared time is recorded as not taken, and it is never shown as started"
+evidence_requirements:
+  - kind: tests
+    description: Run the plan start chain test.
+    command: uv run --frozen pytest tests/chains/test_lab_fill_plan_starts_one_unit.py -q
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28431-one-start-after-restart
+    description: >-
+      A second delivery through a fresh process over the same rows sends no second command, and of two dispatches
+      that both read no row only one write wins.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/chains/test_lab_fill_plan_starts_one_unit.py -q -k one_start_after_restart
+        cwd: .
+  - id: dod-omn28431-refused-is-recorded
+    description: Each item that cannot be started gets a refused event naming why, and the other items are still sent.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/chains/test_lab_fill_plan_starts_one_unit.py -q -k refused_is_recorded
+        cwd: .
+  - id: dod-omn28431-not-taken-is-named
+    description: >-
+      A unit nobody takes is recorded as not taken once, counted from the stored start of its wait, also by a reader of a
+      process that began later; a late result is written beside that state and does not change it.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/chains/test_lab_fill_plan_starts_one_unit.py -q -k not_taken_is_named
+        cwd: .
+  - id: dod-omn28431-planted-versions
+    description: >-
+      Cases added after wrong versions passed the earlier tests: another revision or host is its own start, items behind
+      a repeated one are started, every bad item has its own refusal record, and an unreadable table is raised.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1, AC2, AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/chains/test_lab_fill_plan_starts_one_unit.py -q
+        cwd: .
+  - id: dod-omn28431-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head rather than from the working tree: the head carries the refusal
+      rule.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_orchestrator/handlers/handler_lab_fill_fire_headroom.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def start_or_refusal(' > /dev/null"
+        cwd: .
+  - id: dod-omn28431-integration-proof
+    description: Run the plan start chain test at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28431 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/chains/test_lab_fill_plan_starts_one_unit.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

@@ -19,6 +19,7 @@ from omnimarket.models.lab_fill.model_lab_fill_closer import (
     ModelLabFillBuiltReport,
     ModelLabFillCloserRoute,
 )
+from omnimarket.models.model_lab_fill_work_unit import ModelLabFillWorkUnit
 
 from .model_lab_fill_machinery import ModelLabFillMachineryPolicy
 from .model_lab_fill_plan_config import (
@@ -113,6 +114,8 @@ class ModelLabFillDispatchItem(BaseModel):
     escalated: bool | None = None
     evidence: str | None = None
     fix_evidence: str | None = None
+    # OMN-28431: set when the candidate declares the command that stands in for a worker.
+    work_unit: ModelLabFillWorkUnit | None = None
 
 
 class ModelLabFillSkipEntry(BaseModel):
