@@ -10,7 +10,7 @@ The same rule serves every level (the level is a field of a gate):
 1. a part's functions are asked of a model all at once, each alone;
 2. an answer is judged alone, its callees replaced by stand-ins; it joins only after it passed;
 3. every function ready: the part is tested; every part passed: the workflow is tested;
-4. a verdict is kept when more required tests pass, or as many with the asked test among them in a set not yet seen;
+4. a verdict is kept when more required tests pass than before;
 5. one failing test is asked about again, the least asked first; a fault found above the function level is first
    sent down as a new function test that fails on the present code;
 6. tries without progress reaching the stored limit close the run as stuck;
@@ -398,7 +398,6 @@ class _Run:
                 update={
                     "status": EnumGateStatus.OPEN,
                     "passing": frozenset(c.id for c in self.specs[function].done),
-                    "seen": frozenset(),
                     "tries": 0,
                     "failed_answers": (),
                 }
@@ -416,12 +415,12 @@ class _Run:
         errors = {r.check_id: r.error for r in results.results if not r.passed}
         required = {r.check_id for r in results.results}
         asked = call.asked_check or None
-        kept = keeps_answer(gate.passing, after, asked, gate.seen)
+        kept = keeps_answer(gate.passing, after)
         first_of_level = (
             gate.level is not EnumGenerationLevel.FUNCTION and asked is None
         )
         tries = 0 if kept or first_of_level else gate.tries + 1
-        update: dict[str, object] = {"seen": gate.seen | {after}, "tries": tries}
+        update: dict[str, object] = {"tries": tries}
         if kept or first_of_level:
             update |= {"passing": after, "errors": errors}
         else:
