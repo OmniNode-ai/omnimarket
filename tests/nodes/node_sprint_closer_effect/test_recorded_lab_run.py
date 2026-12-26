@@ -1062,13 +1062,17 @@ def test_age_limit_is_a_setting_the_closer_holds_when_it_is_unread(
     fresh = datetime.now(UTC) - timedelta(seconds=60)
     live.recorded_runs = lambda: tuple([part] for part in _unit(fresh))
 
-    (held,) = live._recorded_facts(TICKET, (CHECK,), ("omnimarket#1",))
+    held_all = live._recorded_facts(TICKET, (CHECK,), ("omnimarket#1",))
+    assert len(held_all) == 1
+    held = held_all[0]
     assert held.reason == EnumRecordedRunReason.LIMIT_UNREAD
     assert "recorded_run_max_age_s" in held.detail
     assert "sprint_closer_recorded_run" in held.detail
 
     monkeypatch.setattr(sources, "read_recorded_run_settings", lambda: (SETTINGS, None))
-    (answered,) = live._recorded_facts(TICKET, (CHECK,), ("omnimarket#1",))
+    answered_all = live._recorded_facts(TICKET, (CHECK,), ("omnimarket#1",))
+    assert len(answered_all) == 1
+    answered = answered_all[0]
     assert answered.reason == EnumRecordedRunReason.ANSWERED
 
 
