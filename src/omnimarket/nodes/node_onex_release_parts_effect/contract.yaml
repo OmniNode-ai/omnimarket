@@ -53,7 +53,7 @@ event_bus:
 runtime_dispatch:
   external_trigger: The release workflow of omninode-onex runs write, check-wheel and try of runtime_onex_release_parts.
   callers:
-    - path: .github/workflows/release-omninode-onex.yml
+    - path: .github/workflows/release-omninode-onex.yml  # the client release workflow file, not a topic
 
 # How long the release run waits while it writes the list of the parts and tries the release: for uv's choice of one
 # system, for a page of the package index, for one file, which it asks for so many times, and for one command of the try.
