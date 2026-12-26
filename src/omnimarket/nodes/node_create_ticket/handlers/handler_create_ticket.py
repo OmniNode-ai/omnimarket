@@ -87,6 +87,7 @@ from omnimarket.handlers.ticket_guard_locator import (
     locate_ticket_guard,
 )
 from omnimarket.handlers.ticket_read_batch_bound import (
+    comment_page_limit,
     read_batch_concurrency,
     read_copy_max_age_ceiling,
 )
@@ -102,6 +103,7 @@ from omnimarket.models.model_ticket_io import (
     ModelCreateTicketResult,
     ModelTicketBatchEntry,
     ModelTicketChild,
+    ModelTicketCommentEntry,
     ModelTicketSearchEntry,
     ModelTicketStateTransition,
 )
@@ -168,6 +170,7 @@ def _contract_linear_graphql_url(contract_path: Path) -> str:
 
 _LINEAR_GRAPHQL_URL = _contract_linear_graphql_url(_CONTRACT_PATH)
 
+
 _TEAM_QUERY = """
 query GetTeamByName($name: String!) {
   teams(filter: { name: { eq: $name } }) {
@@ -206,6 +209,15 @@ query SearchIssues($term: String!, $first: Int!, $filter: IssueFilter) {
       assignee { name }
       parent { identifier }
     }
+  }
+}
+"""
+
+_COMMENTS_SINCE_QUERY = """
+query CommentsSince($since: DateTimeOrDuration!, $after: String) {
+  comments(first: 100, after: $after, filter: { createdAt: { gt: $since } }) {
+    pageInfo { hasNextPage endCursor }
+    nodes { id body createdAt issue { identifier } }
   }
 }
 """
@@ -545,6 +557,13 @@ def search_filter(
             ]
         }
     return out
+
+
+class TicketCommentListerProtocol(Protocol):
+    """Lists the comments created after an instant."""
+
+    def comments_since(self, since: str) -> tuple[list[ModelTicketCommentEntry], bool]:
+        """Return the comments and whether every page was read."""
 
 
 class TicketHistoryReaderProtocol(Protocol):
@@ -916,6 +935,28 @@ class LinearTicketHttpGateway:
             for node in nodes[:limit]
         ]
 
+    def comments_since(self, since: str) -> tuple[list[ModelTicketCommentEntry], bool]:
+        """``(comments created after since, False when pages were left unread)``."""
+        found: list[ModelTicketCommentEntry] = []
+        after: str | None = None
+        for _ in range(comment_page_limit(_CONTRACT_PATH)):
+            data = self._post(_COMMENTS_SINCE_QUERY, {"since": since, "after": after})
+            # A missing connection is an unread window, never an empty one.
+            page = data["data"]["comments"]
+            found.extend(
+                ModelTicketCommentEntry(
+                    comment_id=str(node["id"]),
+                    ticket_id=str((node.get("issue") or {}).get("identifier") or ""),
+                    first_line=str(node.get("body") or "").split("\n", 1)[0][:300],
+                    created_at=str(node["createdAt"]),
+                )
+                for node in page["nodes"]
+            )
+            if not page["pageInfo"]["hasNextPage"]:
+                return found, True
+            after = str(page["pageInfo"]["endCursor"])
+        return found, False
+
     def read_chain(self, ticket_id: str) -> tuple[str, str, str]:
         """``(parent identifier, project id, project name)`` of ``ticket_id``, each empty when none.
 
@@ -1089,6 +1130,13 @@ class HandlerCreateTicket:
             return cast(TicketSearcherProtocol, self._injectable_client)
         return LinearTicketHttpGateway(self._linear_api_key())
 
+    def _get_comment_lister(self) -> TicketCommentListerProtocol:
+        if self._injectable_client is not None and hasattr(
+            self._injectable_client, "comments_since"
+        ):
+            return cast(TicketCommentListerProtocol, self._injectable_client)
+        return LinearTicketHttpGateway(self._linear_api_key())
+
     def _get_chain_reader(self) -> TicketChainReaderProtocol:
         if self._injectable_client is not None and hasattr(
             self._injectable_client, "read_chain"
@@ -1224,6 +1272,8 @@ class HandlerCreateTicket:
             return self._list_open(request)
         if request.operation is EnumTicketOperation.SEARCH:
             return self._search(request)
+        if request.operation is EnumTicketOperation.LIST_COMMENTS:
+            return self._list_comments(request)
         if request.operation is EnumTicketOperation.TRANSITION:
             return self._transition(request)
         if request.operation is EnumTicketOperation.APPEND_CRITERIA:
@@ -1997,6 +2047,22 @@ class HandlerCreateTicket:
             operation=EnumTicketOperation.SEARCH,
             team=request.team,
             matches=matches,
+        )
+
+    def _list_comments(
+        self, request: ModelCreateTicketRequest
+    ) -> ModelCreateTicketResult:
+        """Every comment created after the request's since (OMN-28386)."""
+        assert request.since is not None  # the request model requires it
+        comments, complete = self._get_comment_lister().comments_since(
+            request.since.isoformat()
+        )
+        return ModelCreateTicketResult(
+            status="listed",
+            operation=EnumTicketOperation.LIST_COMMENTS,
+            team=request.team,
+            comments=comments,
+            comments_complete=complete,
         )
 
     def _post_comment(self, ticket_id: str, body: str) -> Any:

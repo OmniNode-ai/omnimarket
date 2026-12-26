@@ -55,6 +55,36 @@ handler_routing:
         name: ModelPrMergedEvent
         module: omnimarket.events.github
 
+# OMN-28460: a command check that needs one of these programs on a host that has
+# none is recorded as not run (cause tool_not_available), not failed. The names are
+# the external programs seen as the first word of a command check in the
+# repositories' contracts/ folders; shell words and base utilities are left out.
+missing_tool:
+  handler:
+    module: omnimarket.nodes.node_dod_verify.handlers.handler_missing_tool
+    function: missing_declared_tool
+  external_tools:
+    - curl
+    - docker
+    - gh
+    - git
+    - jq
+    - kcat
+    - kubectl
+    - launchctl
+    - npm
+    - onex
+    - pre-commit
+    - python
+    - python3
+    - rg
+    - rpk
+    - shellcheck
+    - ssh
+    - trivy
+    - uv
+    - uvx
+
 descriptor:
   node_archetype: compute
   purity: pure

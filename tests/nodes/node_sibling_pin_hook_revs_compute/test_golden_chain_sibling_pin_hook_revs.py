@@ -87,3 +87,33 @@ def test_golden_chain_no_bound_hook_lets_the_pin_take_the_newest_tag() -> None:
     )
     assert (plan.hook_tag, plan.hook_indexes, plan.pin_tag) == (None, (), MID)
     assert plan.reason is EnumHookRevsReason.PIN_MOVED_NO_BOUND_HOOKS
+
+
+def test_golden_chain_a_hook_already_ahead_lets_the_pin_take_the_newest_green_tag() -> (
+    None
+):
+    """The newest tag is red and the hook already sits on it, above every green tag."""
+    plan = _handler().handle(
+        ModelSiblingPinHookRevsRequest(
+            pin_tag=PIN,
+            hook_revs=(NEWEST,),
+            candidates=_candidates(NEWEST, MID, HOOK, PIN, red=(NEWEST,)),
+        )
+    )
+    assert (plan.hook_tag, plan.hook_indexes, plan.pin_tag) == (None, (), MID)
+    assert plan.reason is EnumHookRevsReason.PIN_MOVED_HOOKS_ALREADY_AHEAD
+
+
+def test_golden_chain_the_pin_stays_under_the_lowest_hook_beside_one_already_ahead() -> (
+    None
+):
+    """One bound hook sits above every green tag and one moves: the pin goes under the one that moves."""
+    plan = _handler().handle(
+        ModelSiblingPinHookRevsRequest(
+            pin_tag=PIN,
+            hook_revs=(NEWEST, HOOK),
+            candidates=_candidates(NEWEST, MID, HOOK, PIN, red=(NEWEST,)),
+        )
+    )
+    assert (plan.hook_tag, plan.hook_indexes, plan.pin_tag) == (MID, (1,), HOOK)
+    assert plan.reason is EnumHookRevsReason.HOOKS_AND_PIN_MOVED

@@ -25,7 +25,9 @@ class ProtocolSweepStateStore(Protocol):
 class ProtocolSweepRunner(Protocol):
     """Starts node_superseded_run_cancel_effect for one repository within a timeout."""
 
-    async def run(self, repo: str, timeout_s: float) -> ModelSweepRun: ...
+    async def run(
+        self, repo: str, timeout_s: float, *, dry_run: bool = False
+    ) -> ModelSweepRun: ...
 
 
 @runtime_checkable

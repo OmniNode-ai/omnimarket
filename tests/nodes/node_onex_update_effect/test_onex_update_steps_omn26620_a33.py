@@ -30,14 +30,18 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from omnimarket.handlers import tool_environment_swap
+from omnimarket.handlers.load_in_words import arrived, size_of, time_left
+from omnimarket.models.onex_update import ModelOnexUpdateStep
 from omnimarket.nodes.node_onex_installer_render_compute.handlers.handler_onex_installer_render import (
     HandlerOnexInstallerRender,
 )
 from omnimarket.nodes.node_onex_installer_render_compute.models.model_onex_installer import (
     ModelOnexInstallerRequest,
 )
+from omnimarket.nodes.node_onex_update_effect.handlers import handler_onex_update
 from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
     HandlerOnexUpdate,
     step_of,
@@ -45,7 +49,8 @@ from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update impor
 
 pytestmark = pytest.mark.unit
 
-_REQUEST = Path(__file__).resolve().parents[3] / "packages/omninode-onex/installer.json"
+_ROOT = Path(__file__).resolve().parents[3]
+_REQUEST = _ROOT / "packages/omninode-onex/installer.json"
 
 #: As uv 0.13.8 and 0.14.0 write them without a terminal; files under a megabyte have no line.
 _PYTHON = "Downloading cpython-3.12.13-macos-aarch64-none (download) (16.0MiB)\n"
@@ -92,13 +97,130 @@ def test_ac228_command_and_installer_name_the_step_that_uv_reports(
     log = tmp_path / "install.log"
     log.write_text("Running: uv\n" + said)
     told = subprocess.run(
-        ["/bin/bash", "-c", f'{script}\nLOG="$1"\nLOG_MARK=2\nuv_step', "-", log],
+        ["/bin/bash", "-s", "--", log],
+        input=f'{script}\nLOG="$1"\nLOG_MARK=2\nuv_step',
         env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
         capture_output=True,
         text=True,
         check=False,
     )
     assert told.stdout == f"{int(100 * share)} {words}\n", told.stderr
+
+
+def _said_by(script: str, *line: str) -> str:
+    """What a function of the installer puts into the variable said."""
+    return subprocess.run(
+        ["/bin/bash", "-s", "--", *line],
+        input=f'{script}\nset_"$1" said "${{@:2}}"\nprintf %s "$said"',
+        env={"HOME": "/nonexistent", "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+
+@pytest.mark.parametrize(
+    ("size", "words"),
+    [
+        (400, "1 KB"),
+        (31_900, "32 KB"),
+        (100_000, "0.1 MB"),
+        (1_960_000, "2.0 MB"),
+        (9_999_999, "10.0 MB"),
+        (33_400_000, "33 MB"),
+        (1_260_000_000, "1.3 GB"),
+    ],
+)
+def test_ac231_command_and_installer_write_the_same_sizes(
+    script: str, size: int, words: str
+) -> None:
+    """F15."""
+    assert size_of(size) == words
+    assert _said_by(script, "mb", str(size)) == words
+
+
+@pytest.mark.parametrize(
+    ("there", "everything", "words"),
+    [
+        (0, 33_400_000, "0 of 33 MB"),
+        (21_400_000, 33_400_000, "21 of 33 MB"),
+        (33_400_000, 33_400_000, "33 of 33 MB"),
+        (33_600_000, 33_600_000, "34 of 34 MB"),
+        (52_000, 1_960_000, "0.1 of 2.0 MB"),
+        (1_960_000, 1_960_000, "2.0 of 2.0 MB"),
+        (12_000, 31_900, "12 of 32 KB"),
+        (840_000_000, 1_260_000_000, "0.8 of 1.3 GB"),
+    ],
+)
+def test_ac231_command_and_installer_count_the_same_way(
+    script: str, there: int, everything: int, words: str
+) -> None:
+    """F15: the last number is the whole."""
+    step = ModelOnexUpdateStep(
+        percent=1, doing="", seconds=0, there=there, everything=everything
+    )
+    assert arrived(step) == words
+    assert _said_by(script, "of_total", str(there), str(everything)) == words
+
+
+@pytest.mark.parametrize(
+    ("seconds", "words"),
+    [
+        (0, "1 second left"),
+        (3, "3 seconds left"),
+        (59, "59 seconds left"),
+        (60, "about 1 minute left"),
+        (100, "about 2 minutes left"),
+        (1140, "about 19 minutes left"),
+    ],
+)
+def test_ac231_command_and_installer_say_the_same_time(
+    script: str, seconds: int, words: str
+) -> None:
+    """F15."""
+    assert time_left(seconds) == words
+    assert _said_by(script, "time_left", str(seconds)) == words
+
+
+def test_ac228_a_wait_is_explained_after_a_minute(script: str) -> None:
+    """F15: the tests of the wait itself make it a second, so they cannot see this number."""
+    told = subprocess.run(
+        ["/bin/bash", "-s"],
+        input=f'{script}\necho "$LONG_SECONDS"',
+        env={"HOME": "/nonexistent", "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert (handler_onex_update._LONG_SECONDS, told.strip()) == (60, "60")
+
+
+def test_ac231_command_window_and_installer_judge_by_the_same_numbers(
+    script: str,
+) -> None:
+    """F15: one says that the connection is slow, or a time, where the others do not."""
+    nodes = _ROOT / "src/omnimarket/nodes"
+    update, window = (
+        yaml.safe_load((nodes / name / "contract.yaml").read_text())[bounds]
+        for name, bounds in (
+            ("node_onex_update_effect", "update_bounds"),
+            ("node_onex_setup_effect", "tui_bounds"),
+        )
+    )
+    told = subprocess.run(
+        ["/bin/bash", "-s"],
+        input=f'{script}\necho "$SPEED_OVER $SPEED_AFTER $FINISH_SECONDS $SLOW_SPEED"',
+        env={"HOME": "/nonexistent", "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert [int(number) for number in told.split()] == [
+        update["speed_over_seconds"],
+        update["speed_after_seconds"],
+        update["finish_seconds"],
+        window["update_slow_bytes_a_second"],
+    ]
 
 
 class _AnotherDisk:
@@ -226,14 +348,17 @@ def test_ac228_a_copy_that_a_killed_update_left_goes_with_the_next_one(
     running = copy.replace(str(killed.pid), str(os.getppid()))
     assert running != copy, "nobody can tell whose copy it is"
     (another_disk.live.parent / running).mkdir()
+    # The old onex of an update that ended, when the computer was turned off right after it.
+    (another_disk.live.parent / copy.replace(".new", ".old")).mkdir()
 
     if cleaned_by == "onex update":
         HandlerOnexUpdate(tool_env=another_disk.live, home=tmp_path).remove_leftovers()
     else:
-        clean = f'{script}\nLOG=/dev/null\nremove_leftovers "$1"'
         subprocess.run(
-            ["/bin/bash", "-c", clean, "-", another_disk.live.parent],
+            ["/bin/bash", "-s", "--", another_disk.live.parent],
+            input=f'{script}\nLOG=/dev/null\nremove_leftovers "$1"',
             env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
+            text=True,
             check=True,
         )
     assert another_disk.beside() == sorted(["omninode-onex", running])

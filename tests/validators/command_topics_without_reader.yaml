@@ -24,12 +24,6 @@ command_topics_without_reader:
     owner: OMN-28278
     reason: lost
     reading: "Sent at src/omnimarket/nodes/node_standalone_service_redeploy_effect/handlers/handler_standalone_service_redeploy.py line 129. No contract subscribes, and no subscriber was found in the organisation repositories searched."
-  - topic: onex.cmd.omnibase-infra.consumer-restart.v1  # onex-topic-allow: list of unread topics
-    senders:
-      - omnibase_infra:node_consumer_health_triage_effect
-    owner: OMN-28278
-    reason: lost
-    reading: "Sent at omnibase_infra node_consumer_health_triage_effect/handlers/handler_consumer_health_triage.py line 351. No contract subscribes, and no subscriber was found in the organisation repositories searched."
   - topic: onex.cmd.omnibase-infra.lane-mirror-refresh.v1  # onex-topic-allow: list of unread topics
     senders:
       - omnimarket:node_lane_mirror_refresh_scheduled_effect

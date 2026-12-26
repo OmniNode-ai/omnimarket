@@ -43,6 +43,7 @@ class EnumTicketOperation(StrEnum):
     SEARCH = "search"
     REPLACE_CRITERION = "replace_criterion"
     REMOVE_CRITERION = "remove_criterion"
+    LIST_COMMENTS = "list_comments"
 
 
 def _is_utc_day(value: str) -> bool:
@@ -159,6 +160,19 @@ class ModelTicketSearchEntry(BaseModel):
     ticket_url: str = ""
 
 
+class ModelTicketCommentEntry(BaseModel):
+    """One comment created after a cutoff (OMN-28386). Only its first line is carried."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    comment_id: str
+    ticket_id: str = Field(default="", description="Empty for a comment on no ticket.")
+    first_line: str = Field(
+        default="", description="The body's first line, cut at 300."
+    )
+    created_at: str
+
+
 class ModelCreateTicketRequest(BaseModel):
     """Request to create, read or comment on a Linear ticket.
 
@@ -242,6 +256,11 @@ class ModelCreateTicketRequest(BaseModel):
         ge=1,
         le=MAX_SEARCH_LIMIT,
         description=f"Most tickets a search returns, 1 to {MAX_SEARCH_LIMIT} (search).",
+    )
+    since: AwareDatetime | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="list_comments: only comments created after this instant.",
     )
     repo: str | None = Field(default=None, description="Primary repo for scoping.")
     parent: str | None = Field(default=None, description="Parent ticket ID (OMN-XXXX).")
@@ -342,6 +361,14 @@ class ModelCreateTicketRequest(BaseModel):
             raise ValueError("state is only valid with operation=transition or search")
         if (self.query or self.assignee) and op is not EnumTicketOperation.SEARCH:
             raise ValueError("query and assignee are only valid with operation=search")
+        if op is EnumTicketOperation.LIST_COMMENTS:
+            if self.since is None:
+                raise ValueError("operation=list_comments requires since")
+            if self.ticket_id:
+                raise ValueError("list_comments takes since, not ticket_id")
+            return self
+        if self.since is not None:
+            raise ValueError("since is only valid with operation=list_comments")
         if op is EnumTicketOperation.REPAIR_PROJECT:
             if not _is_utc_day(self.day):
                 raise ValueError(
@@ -562,4 +589,14 @@ class ModelCreateTicketResult(BaseModel):
     matches: list[ModelTicketSearchEntry] = Field(
         default_factory=list,
         description="search: the tickets that matched, best match first, at most the request's limit.",
+    )
+    comments: list[ModelTicketCommentEntry] | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="list_comments: the comments created after since, in every team.",
+    )
+    comments_complete: bool | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="list_comments: False when pages were left unread.",
     )

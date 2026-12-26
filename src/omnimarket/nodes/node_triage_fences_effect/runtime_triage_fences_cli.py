@@ -3,7 +3,8 @@
 """Run one fence derivation in process and print the report as JSON (OMN-24248, moved from OMN-20682).
 
 The report is the JSON the lab fill and the triage lanes read. The ledger path is required and has
-no default; the live window, the pull-request window, the repositories and the receipt folder come
+no default; it names the ledger in the report and is never opened, since the rows come from the
+work-ledger reader (OMN-28261); the live window, the pull-request window, the repositories and the receipt folder come
 from the node overlay (``<root>/node_triage_fences_effect/overlay.yaml`` under
 ``ONEX_SKILL_OVERLAY_ROOTS``), and a missing overlay is a usage error that says so.
 """
@@ -83,9 +84,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     ledger = Path(args.ledger)
-    if not ledger.is_file():
-        # Fail fast and loud: a bad path must never render as "nothing is fenced".
-        parser.error(f"ledger path is not a readable file: {ledger}")
     try:
         overlay = load_triage_fences_overlay()
     except Exception as exc:
