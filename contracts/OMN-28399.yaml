@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28399
+title: "A check compares a pull request with the base it was merged on, not with the base branch as it is when the step runs"
+summary: >-
+  The four lint steps of the CI workflow that compare a pull request with its base now take the common commit of the
+  loaded base branch and the checked-out tree, which is the commit the checked-out merge was made on. A step that gets no
+  such commit from git fails and says so. The merge queue path is unchanged. AC3, the lab read of a pull request that waited,
+  stays open and is not listed under requirements.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28399-merged-base
+    statement: A step that compares a pull request with its base uses the base the checked-out merge was made on.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a step of the omnimarket checks that compares a pull request with its base takes as base the commit the checked-out merge was made on, so a change that merges to the base branch while the run waits adds nothing to the comparison"
+      - id: AC2
+        statement: "AC2: a topic use that the pull request itself adds without a declared grant is still refused with the new base"
+evidence_requirements:
+  - kind: tests
+    description: Run the base choice tests.
+    command: uv run --frozen pytest tests/ci/test_base_ref_is_the_merged_base.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28399-moving-base
+    description: >-
+      The shell lines of each of the four steps, read from the workflow file, choose the merge commit's first parent after
+      the base branch has moved.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_base_ref_is_the_merged_base.py -q --no-cov -n 0 -p no:randomly -k moving_base
+        cwd: .
+  - id: dod-omn28399-own-change-refused
+    description: >-
+      With the base the broker permission step chooses, the check's entry point still refuses an ungranted topic use the
+      pull request adds and does not judge a topic another change moved.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_base_ref_is_the_merged_base.py -q --no-cov -n 0 -p no:randomly -k own_change_refused
+        cwd: .
