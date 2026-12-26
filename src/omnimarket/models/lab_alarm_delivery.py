@@ -149,6 +149,10 @@ class ModelAlarmDelivery(BaseModel):
     owner: EnumDeliveryStep = EnumDeliveryStep.NOT_DUE
     #: The owner MSG row's request id when the condition has an owner route.
     owner_request_id: str = ""
+    #: The fallback MSG row of a post the channel did not take: NOT_DUE when the post landed or no fallback is declared.
+    fallback: EnumDeliveryStep = EnumDeliveryStep.NOT_DUE
+    #: The fallback MSG row's request id.
+    fallback_request_id: str = ""
     #: The five whys lane start of a placement outage episode; NOT_DUE for every other condition.
     five_whys: EnumDeliveryStep = EnumDeliveryStep.NOT_DUE
     failure: str = ""
