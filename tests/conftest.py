@@ -252,6 +252,24 @@ def _no_live_admit_limits(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+@pytest.fixture(autouse=True)
+def _no_live_ledger_hold_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reads the real ledger's holds before opening a pull request (OMN-20548).
+
+    Every test sees no hold; a test of the refusal passes its own ``hold_reader``.
+    """
+
+    class _NoHolds:
+        def repo_rows(
+            self, *, reader: str, repo: str, window_hours: int
+        ) -> tuple[str, ...]:
+            return ()
+
+    monkeypatch.setattr(
+        "omnimarket.handlers.pr_open_hold_check.default_repo_rows_reader", _NoHolds
+    )
+
+
 @pytest.fixture
 def lab_admit_limits(
     _no_live_admit_limits: None, monkeypatch: pytest.MonkeyPatch

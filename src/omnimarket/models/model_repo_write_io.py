@@ -209,6 +209,8 @@ class EnumRepoWriteRefusal(StrEnum):
     CREDENTIAL_UNAVAILABLE = "credential_unavailable"
     TRANSPORT_ERROR = "transport_error"
     IDEMPOTENCY_KEY_CONFLICT = "idempotency_key_conflict"
+    REPO_HELD = "repo_held"
+    HOLDS_UNREAD = "holds_unread"
 
 
 _PR_SCOPED = frozenset(

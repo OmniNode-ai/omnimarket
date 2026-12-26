@@ -3,7 +3,7 @@ ticket_id: OMN-20548
 title: The hold, inbox and open-rulings readers answer from the bus-fed projection and name the source on a fault
 summary: The moved reader node reports the seconds each read took on its injected clock (elapsed_s on the result and its READER line), and a new test module proves, for the inbox, pause-check and open-rulings readers, that the answer comes from the projection fixture while the ledger file is missing or poisoned, that the read is checked against a time budget, that a node fault is unreadable (exit 69, nothing printed) and never an empty answer, and that taking the reader out of moved_readers restores the caller's own file read.
 delivers:
-  - AC4
+  - AC5
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -22,6 +22,11 @@ requirements:
     acceptance:
       - id: AC4
         statement: 'AC4: the repo-rows query pause_check reads returns every HOLD and REVIEW_HOLD still in force whatever its age, with the releases that name it -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_window_point_queries_omn27896.py -q -n 0 --no-cov -k older_than_the_window fails at the merge base and passes on the change'
+  - id: req-omn20548-no-pr-while-held
+    statement: No job opens a pull request while the ledger holds its repository, or while the holds are unread.
+    acceptance:
+      - id: AC5
+        statement: 'AC5: node_lane_pr_open_effect and the github repo write gateway''s pr_create open no pull request while the ledger reader''s repo-rows answer holds a HOLD in force (not released, no passed until=) carrying repo=<that repository>, the refusal naming the hold id and its whole text, and refuse too when the read is unanswered -- falsifier: uv run pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_hold.py tests/unit/nodes/node_github_repo_write_effect/test_handler_pr_create_hold.py -q -n 0 --no-cov'
 evidence_requirements:
   - kind: tests
     description: The reader node's unit suite at the pushed head.
@@ -74,4 +79,22 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-20548 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_source_db_verb.py -q --no-cov
+        cwd: .
+  - id: dod-omn20548-ac5
+    description: Both open paths refuse on a hold naming the repository and on an unanswered read, and open when no hold is in force. At the merge base neither reads a hold, so this fails.
+    source: manual
+    binds_ac:
+      - AC5
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_hold.py tests/unit/nodes/node_github_repo_write_effect/test_handler_pr_create_hold.py -q -n 0 --no-cov --tb=line
+        cwd: .
+  - id: dod-omn20548-hold-read-integration-proof
+    description: The hold check reads the live ledger through the reader node from a lab host and prints the number of holds in force on this repository. An unanswered read raises, so the command fails.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 uv run --frozen python -c "from datetime import UTC, datetime; from omnimarket.handlers import pr_open_hold_check as h; print('holds_in_force', len(h.read_holds('omnimarket', h.default_repo_rows_reader(), datetime.now(UTC))))"
         cwd: .
