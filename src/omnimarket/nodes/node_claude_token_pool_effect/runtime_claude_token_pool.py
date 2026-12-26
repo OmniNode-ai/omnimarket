@@ -113,7 +113,6 @@ from omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_claude_toke
 )
 from omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_pool_steering import (
     HandlerPoolSteering,
-    ProtocolLedgerText,
 )
 from omnimarket.nodes.node_claude_token_pool_effect.handlers.schedule import (
     NODE_NAME,
@@ -443,9 +442,9 @@ def _status(args: argparse.Namespace) -> int:
     return EXIT_EMPTY if result.basis == "unsynced_local_copy" else 0
 
 
-def run_steer(ledger: ProtocolLedgerText) -> ModelEngineLoginSteer | None:
+def run_steer() -> ModelEngineLoginSteer | None:
     """The steer of one lane start from the deployed overlay; ``None`` when steering is off."""
-    return HandlerPoolSteering(steering=load_overlay().steering, ledger=ledger).handle()
+    return HandlerPoolSteering(steering=load_overlay().steering).handle()
 
 
 def parse_lane_counts(text: str | None) -> tuple[ModelPoolLabelLanes, ...] | None:
