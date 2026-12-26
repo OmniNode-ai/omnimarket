@@ -321,3 +321,23 @@ def test_a_trim_class_may_not_also_delete_plain_or_archive() -> None:
     for extra in ({"plain_delete_consent": CONSENT}, {"archive": True}):
         with pytest.raises(ValidationError):
             ModelAgeClass.model_validate({**fields, **extra})
+
+
+def test_a_clone_with_a_commit_on_a_side_branch_keeps_the_whole_run(
+    tmp_path: Path, clone: Path
+) -> None:
+    """A copy that is its own clone holds its branches nowhere else."""
+    root = tmp_path / "runs"
+    copy = lane_run(root, clone, RUN)
+    git(clone, "worktree", "remove", "--force", str(copy))
+    git(tmp_path, "clone", str(tmp_path / "origin.git"), str(copy))
+    git(copy, "checkout", "-b", "side")
+    (copy / "code.py").write_text("x = 3\n")
+    git(copy, "commit", "-am", "only here")
+    git(copy, "checkout", "main")
+    age(copy, 5)
+
+    result = pass_over(tmp_path, root)
+
+    assert reasons(result)[RUN] == "unpushed_commit"
+    assert_whole(root, RUN)

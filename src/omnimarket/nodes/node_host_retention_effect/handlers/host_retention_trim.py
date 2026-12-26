@@ -116,7 +116,14 @@ def _copy_guard(copy: Path, seconds: float) -> tuple[str | None, dict[str, str]]
     if dot_git.is_dir():
         # A clone of its own holds its branches and stashes nowhere else.
         local = _git(
-            copy, "log", "--branches", "--not", "--remotes", "-1", "--format=%H"
+            copy,
+            seconds,
+            "log",
+            "--branches",
+            "--not",
+            "--remotes",
+            "-1",
+            "--format=%H",
         )
         stashed = _git(copy, seconds, "stash", "list")
         if local is None or stashed is None:
