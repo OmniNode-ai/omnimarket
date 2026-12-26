@@ -608,19 +608,27 @@ class NodeRetentionCleanup:
                 total_deleted=total_deleted,
             )
 
-        return RetentionCleanupResult(
-            status=EnumCleanupStatus.DRY_RUN
+        # A keep rule the database refused did not run: the run is an error and
+        # names the table, and a scheduled tick says it in the runtime log.
+        refused = [t for t in table_results if t.error]
+        for t in refused:
+            _log.warning("retention_cleanup: %s not pruned: %s", t.table, t.error)
+        status = EnumCleanupStatus.DRY_RUN if request.dry_run else EnumCleanupStatus.OK
+        message = (
+            f"Dry run: would delete {total_deleted} rows"
             if request.dry_run
-            else EnumCleanupStatus.OK,
+            else f"Deleted {total_deleted} rows"
+        )
+        if refused:
+            status = EnumCleanupStatus.ERROR
+            message += f"; not pruned: {', '.join(t.table for t in refused)}"
+        return RetentionCleanupResult(
+            status=status,
             tables=table_results,
             total_deleted=total_deleted,
             dry_run=request.dry_run,
             backlog_remaining=any(t.backlog_remaining for t in table_results),
-            message=(
-                f"Dry run: would delete {total_deleted} rows"
-                if request.dry_run
-                else f"Deleted {total_deleted} rows"
-            ),
+            message=message,
         )
 
     def _run_single(
@@ -855,11 +863,11 @@ class ProtocolAlarmPublisher(Protocol):
 
 
 def failed_entries(result: RetentionCleanupResult) -> list[dict[str, str]]:
-    """Each file or cache-tree entry that failed or was kept as archive_unavailable, by name and status."""
+    """Each table, file or cache-tree entry that failed or was kept as archive_unavailable, by name and status."""
     items: list[FileRetentionItemResult | CacheTreeItemResult] = []
     items.extend(result.files.items if result.files else [])
     items.extend(result.cache_trees.items if result.cache_trees else [])
-    return [
+    return [{"name": t.table, "status": "error"} for t in result.tables if t.error] + [
         {"name": item.name, "status": item.status}
         for item in items
         if item.status in {"error", "archive_unavailable"}
