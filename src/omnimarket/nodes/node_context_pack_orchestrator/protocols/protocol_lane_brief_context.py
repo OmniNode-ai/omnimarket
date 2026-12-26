@@ -26,7 +26,7 @@ class ProtocolLaneBriefTierReader(Protocol):
 
 @runtime_checkable
 class ProtocolLaneBriefRung(Protocol):
-    """One rung of the exemplar tier's chain: lab GPU hosts through onex delegate, GLM, or Sonnet."""
+    """One rung of the exemplar tier's chain: lab GPU hosts through onex delegate, GLM, or Sonnet (never called)."""
 
     name: EnumLaneBriefRung
 
