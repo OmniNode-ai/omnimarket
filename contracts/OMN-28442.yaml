@@ -13,6 +13,14 @@ interface_change: true
 interfaces_touched:
 - events
 - topics
+context:
+  ac_binding_provenance:
+    dod-omn28442-second-reader-cases:
+    - label: AC2
+      criterion_hash: e572d460231e4e50365ab1890117bf4c6bfa02d4306762b54a5b4099243e4944
+      proposed_by: lane=q-rsd-closerjoin-1300
+      accepted_by: lane=closerreader-1445
+      accepted_at: '2026-12-26T15:12:44Z'
 requirements:
 - id: req-omn28442-recorded-lab-run
   statement: A lab check is answered by the recorded run of it.
