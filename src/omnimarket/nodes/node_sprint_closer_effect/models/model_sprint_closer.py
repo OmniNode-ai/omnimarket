@@ -16,6 +16,9 @@ from omnimarket.models.closer_run_verdict import (
     ModelCloserRunVerdictResult,
 )
 from omnimarket.models.criterion_reading import ModelCriterionReading
+from omnimarket.models.criterion_reading.model_recorded_check_run import (
+    ModelRecordedRunAnswer,
+)
 
 
 class EnumCheckStatus(StrEnum):
@@ -172,6 +175,10 @@ class ModelCheckResult(BaseModel):
     repositories: tuple[str, ...] = Field(
         default=(), description="Repository names the check ran in."
     )
+    lab_commands: tuple[str, ...] = Field(
+        default=(),
+        description="The check's lab commands as the contract states them; dod_verify started none of them.",
+    )
 
 
 class ModelTicketEvidence(BaseModel):
@@ -238,6 +245,10 @@ class ModelTicketEvidence(BaseModel):
         description="The ticket's merged changes; None when they could not be listed.",
     )
     containments: tuple[ModelChangeContainment, ...] = ()
+    recorded_runs: tuple[ModelRecordedRunAnswer, ...] = Field(
+        default=(),
+        description="One answer per lab check and label, from the recorded runs.",
+    )
 
 
 class EnumCloserRefusal(StrEnum):

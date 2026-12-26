@@ -44,6 +44,11 @@ def build_verify_parser() -> argparse.ArgumentParser:
         help="Run verification checks but do not emit events",
     )
     parser.add_argument(
+        "--lab-checks-by-record",
+        action="store_true",
+        help="do not start a lab check; the caller answers it from its recorded run",
+    )
+    parser.add_argument(
         "--execution-audience",
         type=EnumDodVerifyExecutionAudience,
         choices=list(EnumDodVerifyExecutionAudience),

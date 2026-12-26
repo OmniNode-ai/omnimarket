@@ -41,6 +41,10 @@ from omnimarket.handlers.overlay_store.bus_opener import workspace_root
 from omnimarket.handlers.process_environment import process_environment
 from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
 from omnimarket.models.criterion_reading import ModelCriterionReading
+from omnimarket.models.criterion_reading.model_recorded_check_run import (
+    ModelRecordedCheckRun,
+    ModelRecordedRunAnswer,
+)
 from omnimarket.models.model_dod_verify_state import (
     PHASE_BOUND_MARKER,
     PHASE_TICKET_READ,
@@ -83,11 +87,22 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_falsifier
     parse_falsifiers,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_reading import (
+    containments_of,
     lab_reading_labels,
     merged_changes_of,
     read_containments,
     read_criterion_readings,
     readings_owed,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_recorded_run import (
+    RowsReader,
+    claim_rows_via_node,
+    count_answered,
+    read_recorded_run_settings,
+    read_recorded_runs,
+    read_writer_lanes,
+    record_topic,
+    recorded_run_answers,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_requirements import (
     read_requirements,
@@ -256,6 +271,7 @@ def map_dod_checks(state: dict[str, object]) -> DodReading:
                 if isinstance(commands, list)
                 else (),
                 repositories=_check_repositories(item, state),
+                lab_commands=tuple(str(c) for c in item.get("lab_commands") or ()),
             )
         )
     if checks and all(c.evidence_id == "contract" for c in checks):
@@ -566,6 +582,8 @@ class DodVerifyCall:
     timeout_seconds: int = 900
     # Contract-declared settings handed to the dod_verify process over this process's environment.
     child_env: Mapping[str, str] | None = None
+    # A lab check is answered from its recorded run, so the verifier is told to start none.
+    lab_checks_by_record: bool = False
     # time.monotonic() by which every process of this run must have ended; None: only timeout_seconds bounds each.
     deadline: float | None = None
     # The verifier's state document behind the newest reading that had checks, by ticket.
@@ -594,6 +612,7 @@ class DodVerifyCall:
                 "--execution-audience",
                 "local_done_gate",
                 "--dry-run",
+                *(["--lab-checks-by-record"] if self.lab_checks_by_record else []),
             ],
             cwd=cwd,
             env=env,
@@ -654,6 +673,10 @@ class LiveSprintCloserSources:
     dod: DodVerifyCall
     # Reads what the floor_integration_rows snapshot topic holds; None where the host declares no projection read.
     integration_rows: Callable[[], Sequence[bytes]] | None = None
+    # Reads what the recorded-run event topic holds; None: no source of records is declared.
+    recorded_runs: ProtocolCriterionReadings | None = None
+    # The claim rows that name the writing lanes of a ticket.
+    claim_rows: RowsReader | None = None
     # Reads the stored lab readings; None: no source of readings is declared.
     criterion_readings: ProtocolCriterionReadings | None = None
     # The current PR watcher state, None when it cannot be read as current; None reader: the PR facts stay unread.
@@ -745,6 +768,59 @@ class LiveSprintCloserSources:
         contains = read_containments(readings or (), changes or (), home, self.overlay)
         return readings, error, changes, contains
 
+    def _recorded_facts(
+        self,
+        ticket_id: str,
+        checks: Sequence[ModelCheckResult],
+        merged_prs: tuple[str, ...] | None,
+    ) -> tuple[ModelRecordedRunAnswer, ...]:
+        """One answer per lab check of the ticket; empty when it has none."""
+        if not any(c.lab_commands for c in checks):
+            return ()
+        runs: tuple[ModelRecordedCheckRun, ...] = ()
+        error: str | None = None
+        if self.recorded_runs is None:
+            error = "no source of records is declared"
+        else:
+            try:
+                runs = read_recorded_runs(ticket_id, self.recorded_runs())
+            except Exception as exc:
+                logger.warning(
+                    "%s: recorded runs unreadable: %s: %s",
+                    ticket_id,
+                    type(exc).__name__,
+                    exc,
+                )
+                error = _error_name(exc)
+        home = cast("Path | None", getattr(self.closeout, "home_root", None))
+        changes = merged_changes_of(ticket_id, merged_prs, home, self.overlay)
+        containments = containments_of(
+            [(r.repository, r.revision) for r in runs], changes or (), home, self.overlay
+        )
+        settings, limit_error = read_recorded_run_settings()
+        writers = (
+            None
+            if self.claim_rows is None
+            else read_writer_lanes(
+                ticket_id,
+                changes,
+                None if settings is None else settings.writer_lookback_s,
+                self.claim_rows,
+            )
+        )
+        return recorded_run_answers(
+            ticket_id=ticket_id,
+            checks=checks,
+            runs=runs,
+            records_error=error,
+            changes=changes,
+            containments=containments,
+            settings=settings,
+            limit_error=limit_error,
+            writer_lanes=writers,
+            now=datetime.now(UTC),
+        )
+
     def list_tickets(self, plan: ModelSprintCloserPlan) -> ModelTicketSelection:
         if plan.ticket_ids:
             return ModelTicketSelection(ticket_ids=plan.ticket_ids)
@@ -808,6 +884,7 @@ class LiveSprintCloserSources:
         criteria: tuple[str, ...],
         watcher: Mapping[str, object] | None,
         answered: tuple[str, ...],
+        recorded: tuple[ModelRecordedRunAnswer, ...],
     ) -> ModelCloseoutRuling:
         if self.closeout is None:
             return ModelCloseoutRuling(
@@ -820,7 +897,9 @@ class LiveSprintCloserSources:
             read=issue.read,
             criteria=criteria,
             watcher=watcher,
-            dod_state=None if state_of is None else state_of(ticket_id),
+            dod_state=None
+            if (state := None if state_of is None else state_of(ticket_id)) is None
+            else count_answered(state, recorded),
             answered=answered,
         )
 
@@ -931,7 +1010,9 @@ class LiveSprintCloserSources:
             readings, readings_error, changes, containments = self._lab_facts(
                 ticket_id, merged_prs
             )
+        recorded = self._recorded_facts(ticket_id, checks, merged_prs)
         evidence = ModelTicketEvidence(
+            recorded_runs=recorded,
             ticket_id=ticket_id,
             title=issue.title,
             state=issue.state,
@@ -966,6 +1047,7 @@ class LiveSprintCloserSources:
                 criteria,
                 watcher,
                 decision.eligibility.lab_answered,
+                recorded,
             )
             if not ruling.may_close:
                 decision = decide.handle(evidence, closeout_missing=ruling.missing)
@@ -1100,13 +1182,31 @@ def live_sources_from_env(
             receipts=_runtime_receipts(home_root, overlay),
         )
 
+    def read_runs() -> Sequence[bytes]:
+        return read_integration_publications(
+            topic=record_topic(),
+            bus_lane=bus_lane,
+            kafka_bootstrap=bootstrap,
+            root=workspace_root(process_environment()),
+            window_s=window_s,
+        )
+
     return LiveSprintCloserSources(
+        recorded_runs=read_runs,
+        claim_rows=claim_rows_via_node(
+            yaml.safe_load(
+                resources.files("omnimarket.nodes.node_sprint_closer_effect")
+                .joinpath("contract.yaml")
+                .read_text(encoding="utf-8")
+            )["sprint_closer"]["claim_rows_reader"]
+        ),
         linear=LinearTicketNode(BusTicketCall(), state_dir),
         dod=DodVerifyCall(
             home_root=home_root,
             python=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHON", sys.executable),
             extra_pythonpath=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHONPATH"),
             child_env={name: setting(name) for name in ("DOD_VERIFY_CHECK_TIMEOUT_S",)},
+            lab_checks_by_record=True,
         ),
         integration_rows=read_rows,
         pr_state=read_pr_state,

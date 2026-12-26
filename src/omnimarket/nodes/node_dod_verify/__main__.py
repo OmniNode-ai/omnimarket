@@ -388,6 +388,7 @@ def main() -> None:
         full_contract_path=args.full_contract_path,
         dry_run=args.dry_run,
         execution_audience=args.execution_audience,
+        lab_checks_by_record=args.lab_checks_by_record,
         requested_at=datetime.now(tz=UTC),
     )
 
