@@ -7,10 +7,18 @@ summary: >-
   A BYOK backend row no longer carries a literal output or timeout cap. The output budget is the selected model's own
   documented maximum from the model catalogue, a backend row or request may ask for less, the timeout follows from the
   requested output, and each attempt in the delegation receipt records its stop reason (max_tokens, timeout, end_turn).
-delivers: ["AC1", "AC2", "AC3", "AC5"]
+delivers: ["AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27504-receipt-stop-reason:
+      - label: AC6
+        criterion_hash: 15ace5234015894b130cae75d7ca08cdc33d90a2da551e389e377611bf1add8e
+        proposed_by: lane=q-fw2127504-1611
+        accepted_by: lane=q-fwread9294-2250
+        accepted_at: '2026-12-26T23:09:41Z'
 requirements:
   - id: "req-omn27504-limits-declared"
     statement: >-
@@ -25,6 +33,8 @@ requirements:
         statement: "AC3: when no timeout is set the timeout scales with the requested output budget -- falsifier: uv run pytest tests -q -k byok_timeout_scales_with_output fails at the merge base and passes on the change"
       - id: "AC5"
         statement: "AC5: the delegation receipt records the stop reason (max_tokens, timeout or end_turn) so an empty answer always says why -- falsifier: uv run pytest tests -q -k receipt_records_stop_reason fails at the merge base and passes on the change"
+      - id: "AC6"
+        statement: "AC6: the delegation receipt records the stop reason (max_tokens, timeout or end_turn), so an empty or cut answer says why -- falsifier: uv run pytest tests/unit/delegation/test_receipt_records_stop_reason_omn27504.py -q --no-cov fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -63,4 +73,25 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27504 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_byok_output_limits_omn27504.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27504-receipt-stop-reason"
+    description: >-
+      Each case drives the bus orchestrator to its terminal and reads the serialized delegate-skill receipt. The stop
+      reason is read from the attempt's finish_reason (length, stop) and failure_class (timeout); no stop_reason key is
+      added to the wire. The two cases with a reply past the time limit fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_receipt_records_stop_reason_omn27504.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27504-stop-reason-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the receipt stop-reason test file runs through the lab work unit (hosted CI holds
+      no lab bus, so only the local Done gate runs this unbound check).
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27504 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_receipt_records_stop_reason_omn27504.py -q --no-cov -p no:randomly"
         cwd: "."
