@@ -1271,3 +1271,46 @@ def test_absent_shadow_repair_without_a_wrapper_file_creates_nothing(
     result = handler(RecordingEvaluator(), RecordingPublisher()).handle(command(root))
     assert not shadow.is_symlink()
     assert all(s.surface != "onex-path-shadow" for s in result.surfaces)
+
+
+def advance_after_delegate(seed: Path) -> str:
+    """Delegate script lines that merge to origin after the delegate's own fetch."""
+    return (
+        f'printf "raced\\n" > "{seed}/raced"\n'
+        f'git -C "{seed}" add raced\n'
+        f'git -C "{seed}" commit -qm raced\n'
+        f'git -C "{seed}" push -q origin dev\n'
+    )
+
+
+@pytest.mark.parametrize(
+    ("delegate_step", "verdict"),
+    [
+        ('fetch -q origin dev\ngit -C "$c" reset -q --hard origin/dev', "MOVED"),
+        ("fetch -q origin dev", "DID_NOT_MOVE"),
+        ("status --short", "DID_NOT_MOVE"),
+    ],
+    ids=["landed-on-delegate-tip", "fetched-not-moved", "did-nothing"],
+)
+def test_clone_verdict_when_the_branch_advances_after_the_delegate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    delegate_step: str,
+    verdict: str,
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch, behind=True)
+    seed = tmp_path / "seed"
+    delegate_tip = run_git(seed, "rev-parse", "HEAD")
+    (
+        root / "omnibase_infra/scripts/runtime_build/reconcile_deploy_clones.sh"
+    ).write_text(
+        "for repo in omnibase_infra omnimarket; do\n"
+        'c="$OMNI_HOME/$repo"\n'
+        f'git -C "$c" {delegate_step}\n'
+        "done\n" + advance_after_delegate(seed)
+    )
+
+    result = handler(RecordingEvaluator(), RecordingPublisher()).handle(command(root))
+
+    assert run_git(seed, "rev-parse", "HEAD") != delegate_tip
+    assert [s.verdict for s in result.surfaces[:2]] == [verdict, verdict]
