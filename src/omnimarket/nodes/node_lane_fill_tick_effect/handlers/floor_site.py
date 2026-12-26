@@ -77,6 +77,16 @@ class SiteIndex:
         """``(repo, subject, paths)`` of each commit whose subject cites the ticket, newest first per repository."""
         return self.cited.get(ticket, ())
 
+    def absent_at_base(self, declared: str) -> bool:
+        """Whether ``<repo>@<base>:<path>`` names a path its base, as read this pass, does not hold.
+
+        A repository or base this pass did not read proves nothing, so it is not absent.
+        """
+        name, _, rest = declared.partition("@")
+        base, _, path = rest.partition(":")
+        repo = self.repos.get(name)
+        return repo is not None and repo.base == base and path not in repo.tree
+
     def merged_change(self, ticket: str) -> bool:
         return any(
             not _NO_BEHAVIOUR.match(subject)
