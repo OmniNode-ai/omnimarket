@@ -72,7 +72,7 @@ def _utc(when: datetime, name: str = "not_before") -> datetime:
 
 
 class HandlerFloorFillWorkQueue:
-    """Queue and lease operations over the shared conditional store; holds no state of its own."""
+    """Queue and lease operations over the shared conditional store; the store holds the queue's state."""
 
     def __init__(
         self,
@@ -84,6 +84,8 @@ class HandlerFloorFillWorkQueue:
         self._store = store
         self._now = now
         self._ttl_seconds = lease_ttl_seconds
+        #: The umbrella ticket set the pass using this queue read, once; None reads it per line.
+        self.umbrella_tickets: tuple[str, ...] | None = None
 
     def _index(self) -> tuple[list[str], int]:
         read = self._store.load(INDEX_KEY)

@@ -24,6 +24,10 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from omnimarket.models.superseded_run.model_superseded_run_sweep_shadow import (
+    ModelSupersededRunSweepShadowRecord,
+    ModelSupersededRunSweepShadowRow,
+)
 from omnimarket.nodes.node_superseded_run_sweep_effect.models import (
     ModelSupersededRunSweepStepRequest,
     ModelSupersededRunSweepStepResult,
@@ -152,6 +156,24 @@ class HandlerSupersededRunSweep:
         )
         return result
 
+    async def shadow(
+        self, request: ModelSupersededRunSweepStepRequest
+    ) -> ModelSupersededRunSweepShadowRecord:
+        """One dry-run sweep, answered as the tick's shadow record (OMN-27690)."""
+        result = await self.sweep(request.model_copy(update={"dry_run": True}))
+        return ModelSupersededRunSweepShadowRecord(
+            tick=request.tick,
+            step_key="",
+            status="ran",
+            repositories=len(request.heads),
+            rows=tuple(
+                ModelSupersededRunSweepShadowRow(
+                    kind=o.kind, outcome=o.outcome, subject=o.subject
+                )
+                for o in result.outcomes
+            ),
+        )
+
     async def sweep(
         self, request: ModelSupersededRunSweepStepRequest
     ) -> ModelSupersededRunSweepStepResult:
@@ -225,7 +247,11 @@ class HandlerSupersededRunSweep:
                     break
                 slug = queue.pop(0)
                 timeout = min(request.run_timeout_s, max(left, MIN_RUN_S))
-                running[asyncio.ensure_future(self._runner().run(slug, timeout))] = (
+                running[
+                    asyncio.ensure_future(
+                        self._runner().run(slug, timeout, dry_run=request.dry_run)
+                    )
+                ] = (
                     slug,
                     timeout,
                 )

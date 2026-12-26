@@ -473,6 +473,10 @@ def test_every_gate_name_maps_to_a_real_ci_job() -> None:
     for defn in jobs.values():
         if isinstance(defn, dict) and defn.get("name"):
             display_names.add(str(defn["name"]))
+    # OMN-26822: a check of the Short Checks job reports a row of its own, by its step's name.
+    display_names |= {
+        str(step["name"]) for step in jobs["short-checks"]["steps"] if step.get("id")
+    }
 
     for gate_name in (*STRICT_GATE_JOBS, *SKIPPABLE_GATE_JOBS):
         if " / " in gate_name:
@@ -1046,6 +1050,9 @@ _CI_YML_STRUCTURALLY_COVERED_KEYS: frozenset[str] = frozenset(
         # OMN-27589: the lab rollout samples. A failed job is caught by the L3 default-deny sweep; naming it
         # in a gate tuple changes the bytes the recorded-head replay pins.
         "lab-rollout-samples",
+        # OMN-26822: the job whose steps are the short checks. Each step is judged under its own
+        # name; the default-deny sweep fails the job itself when its environment does not come up.
+        "short-checks",
         # Overlay Main Load: unconditional, no skip path other than the fork
         # guard; covered by the L3 default-deny sweep, not individually named
         # (naming it in STRICT_GATE_JOBS changes the bytes the recorded-head
@@ -2373,16 +2380,24 @@ class TestSweepIsWiredIntoProductionPoller:
             "pull_request",
         ]
         assert gate.main(args) == EXIT_SUCCESS
-        # OMN-19998: a merge_group run must carry the full 20-split suite.
+        # OMN-19998: a merge_group run must carry the full 12-split suite.
         queue_jobs = [
             *(j for j in jobs if not str(j["name"]).startswith("Tests (Split ")),
             *(
-                _job(f"Tests (Split {i}/20)", conclusion="success")
-                for i in range(1, 21)
+                _job(f"Tests (Split {i}/12)", conclusion="success")
+                for i in range(1, 13)
             ),
         ]
         (tmp_path / "jobs.json").write_text(json.dumps(queue_jobs), encoding="utf-8")
         assert gate.main([*args[:-1], "merge_group"]) == EXIT_SUCCESS
+        # One group short, or a complete set of another count, is not the full suite.
+        for splits in ([(i, 12) for i in range(1, 12)], [(i, 5) for i in range(1, 6)]):
+            short = [
+                *(j for j in jobs if not str(j["name"]).startswith("Tests (Split ")),
+                *(_job(f"Tests (Split {i}/{n})") for i, n in splits),
+            ]
+            (tmp_path / "jobs.json").write_text(json.dumps(short), encoding="utf-8")
+            assert gate.main([*args[:-1], "merge_group"]) == EXIT_PENDING
         (tmp_path / "jobs.json").write_text(json.dumps(jobs), encoding="utf-8")
         assert gate.main([*args[:-4], "--event", "pull_request"]) == EXIT_FAILURE
 
@@ -2801,8 +2816,8 @@ class TestDelegationHealthCheckLeavesRequiredListsOmn25514:
             jobs = [
                 *(j for j in jobs if not str(j["name"]).startswith("Tests (Split ")),
                 *(
-                    _job(f"Tests (Split {i}/20)", conclusion="success")
-                    for i in range(1, 21)
+                    _job(f"Tests (Split {i}/12)", conclusion="success")
+                    for i in range(1, 13)
                 ),
             ]
         (tmp_path / "jobs.json").write_text(json.dumps(jobs), encoding="utf-8")

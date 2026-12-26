@@ -57,6 +57,9 @@ from omnimarket.models.overlay_keys import ModelLabHostsTable
 from omnimarket.nodes.node_host_installer_registry_units.handlers.agent_wake_unit import (
     run_agent_wake,
 )
+from omnimarket.nodes.node_host_installer_registry_units.handlers.branch_install_prune import (
+    prune_branch_installs,
+)
 from omnimarket.nodes.node_host_installer_registry_units.handlers.dev_host_unit import (
     Applier,
     bootstrap_apply,
@@ -315,6 +318,14 @@ def default_hosts() -> ModelLabHostsTable:
     return resolve_lab_hosts_table()
 
 
+def load_extra_branch_revisions(contract_path: Path | None = None) -> int:
+    """The number of unnamed branch-install revisions this node's contract declares an install keeps."""
+    document = yaml.safe_load(
+        (contract_path or NODE_DIR / "contract.yaml").read_text(encoding="utf-8")
+    )
+    return int(document["branch_installs"]["extra_revisions_kept"])
+
+
 SECONDS_PER_DAY = 86400
 
 
@@ -444,19 +455,45 @@ class HandlerRegistryUnits:
                     request = planned
                 if unit.get("kind") == "agent_wake_units":
                     project, _ = self.project_for(request, unit)
-                    return run_agent_wake(
+                    done = run_agent_wake(
                         request,
                         unit,
                         run=lambda command: self.run(list(command)),
                         project=project,
                     )
-                if unit.get("platform") == "systemd":
-                    return self.dispatch_systemd(request, unit)
-                return self.dispatch(request, unit)
+                elif unit.get("platform") == "systemd":
+                    done = self.dispatch_systemd(request, unit)
+                else:
+                    done = self.dispatch(request, unit)
+                return self.after_install(request, done)
         except InstallInProgressError as exc:
             return self.result(request, EXIT_INSTALL_IN_PROGRESS, error=f"{exc}\n")
         except (OSError, ValueError) as exc:
             return self.result(request, 1, error=f"{exc}\n")
+
+    def after_install(
+        self, request: ModelRegistryUnitsRequest, result: ModelRegistryUnitsResult
+    ) -> ModelRegistryUnitsResult:
+        """After a successful install, remove the unit's superseded branch-install revision folders."""
+        if request.mode != "install" or result.status != "success":
+            return result
+        root = Path(request.registry_root)
+        states = {entry for entry in (root / ".onex_state").glob("*") if entry.is_dir()}
+        states |= {
+            root / str(declared["state_directory"])
+            for declared in self.units.values()
+            if declared.get("state_directory")
+        }
+        removed = prune_branch_installs(
+            registry_root=root,
+            home=Path(request.home),
+            unit=request.unit,
+            installed=Path(result.project),
+            state_directories=sorted(states),
+            extra_revisions=load_extra_branch_revisions(),
+            run=self.run,
+        )
+        return result.model_copy(update={"stdout": result.stdout + removed})
 
     @contextmanager
     def install_lock(

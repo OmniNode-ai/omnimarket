@@ -1,0 +1,23 @@
+name: node_onex_release_parts_effect
+version: "0.1.0"
+description: "Writes, checks and tries the list of the parts of a release of omninode-onex"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_onex_release_parts_effect: "omnimarket.nodes.node_onex_release_parts_effect"
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: true
+  requires_repo: true
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: external
+dependencies:
+  - "omnibase_core>=0.39.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "release", "installer", "OMN-26620"]
+pack: "pipeline"
+display_name: "onex Release Parts"
+node_role: "effect"

@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28252"
+title: "Jarvis conversations are published on the bus with prompt, reply, tool calls and model"
+summary: >-
+  node_jarvis_turn_capture_effect reads the turns added to an OpenJarvis traces database and publishes each once on a
+  declared topic. AC2, one real turn read back from the bus on the agent machine, is read after the merge and is bound
+  by no check here.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: ["topics"]
+requirements:
+  - id: "req-jarvis-turn-capture"
+    statement: "Turns of the OpenJarvis agent reach the bus with prompt, reply, tool calls and model."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a new node node_jarvis_turn_capture_effect reads new turns from the OpenJarvis databases and publishes each once on a declared topic with prompt, reply, tool calls and model, keeping its read position across restarts -- falsifier: uv run pytest tests/unit/nodes/node_jarvis_turn_capture_effect -q with a recorded database fixture fails at the merge base"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28252-jarvis-turn-capture"
+    description: "Turns in a database built from the recorded OpenJarvis schema are published once each with all four fields, and a restart publishes only later turns. The node does not exist at the merge base, so every case fails there."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_jarvis_turn_capture_effect -q --no-cov -p no:randomly --refuse-skips"
+        cwd: "."
+  - id: "dod-omn28252-integration-proof"
+    description: >-
+      Hosted CI is not the lab, so only the local Done gate runs this unbound check: the node's tests run on a lab host at
+      the pushed sha. The real turn that AC2 reads back from the bus is not repeated by it.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28252 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_jarvis_turn_capture_effect -q --no-cov -p no:randomly'
+        cwd: "."

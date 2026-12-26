@@ -33,6 +33,7 @@ from scripts.ci.check_workflow_module_refs import (
     module_resolves,
 )
 from scripts.ci.ci_summary_gate import STRICT_GATE_JOBS
+from tests.ci.lint_jobs import check_job
 
 REPO_ROOT = Path(__file__).parent.parent
 CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
@@ -167,12 +168,11 @@ class TestGateWiring:
         )
 
     def test_ci_job_present(self) -> None:
-        assert "workflow-module-refs" in self._ci()["jobs"], (
-            "ci.yml job 'workflow-module-refs' missing"
-        )
+        job = check_job(self._ci(), "workflow-module-refs")
+        assert job["name"] == "Workflow Module Resolution"
 
     def test_ci_job_runs_the_checker(self) -> None:
-        job = self._ci()["jobs"]["workflow-module-refs"]
+        job = check_job(self._ci(), "workflow-module-refs")
         run_steps = " ".join(step.get("run", "") for step in job["steps"])
         assert "scripts/ci/check_workflow_module_refs.py" in run_steps
 
