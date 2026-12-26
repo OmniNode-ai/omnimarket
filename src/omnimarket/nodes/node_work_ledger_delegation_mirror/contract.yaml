@@ -42,6 +42,8 @@ descriptor:
 # and handler_routing absent prevents shared-runtime auto-wiring from racing
 # the ledger host.
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/work_ledger_bus/bus.py
   command_topic: onex.evt.omnimarket.delegate-skill-completed.v1
   subscribe_topics:
     - onex.evt.omnimarket.delegate-skill-completed.v1
