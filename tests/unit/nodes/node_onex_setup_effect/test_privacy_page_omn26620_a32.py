@@ -547,11 +547,12 @@ async def test_ac220_the_whole_window_is_on_the_screen(size: tuple[int, int]) ->
             "History",
             "~/.omninode/delegation",
             "Updates",
-            "PyPI",
+            "pypi.org",
             "Use only my models",
             "enter switch · esc back · ? keys",
         ):
             assert words in shown, f"{words!r} is not on the screen at {size}:\n{shown}"
+        assert "Keys Stay here, readable only by you." in _row(made, "keys")
         await pilot.press("question_mark")
         await settle(pilot, 4)
         assert "Keys · Privacy" in screen_text(made)
