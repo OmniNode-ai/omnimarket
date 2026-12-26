@@ -107,6 +107,27 @@ class ModelOwnerRoute(BaseModel):
         return value
 
 
+class ModelFallbackRoute(BaseModel):
+    """The second path of an alarm the channel did not take: one MSG row on the ledger, to a declared lane (OMN-28167)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The lane the MSG row is addressed to.
+    lane: str = Field(min_length=1)
+    #: The ticket the MSG row carries in its ``ticket=`` cell.
+    ticket: str = Field(pattern=r"^OMN-\d+$")
+    #: The MSG row's free text: ``{condition}``, ``{subject}``, ``{detail}`` and ``{failure}`` are filled in.
+    text_template: str = Field(min_length=1)
+
+    @field_validator("text_template")
+    @classmethod
+    def _placeholders(cls, value: str) -> str:
+        for name in ("{condition}", "{subject}", "{detail}", "{failure}"):
+            if name not in value:
+                raise ValueError(f"the fallback template names no {name}")
+        return value
+
+
 class ModelResponderOwners(BaseModel):
     """The contract's ``config.responder_owners``: conditions whose owner the alarm owner responder answers."""
 
@@ -155,6 +176,10 @@ class ModelDeliveryOverlay(BaseModel):
     #: Per-condition routes to an owner: one push notice and one MSG row addressed to the owner lane.
     #: Absent means no condition is routed, so an overlay written before the key existed still loads.
     owner_routes: dict[str, ModelOwnerRoute] = Field(default_factory=dict)
+    #: Where an alarm goes when the channel does not take its post (no destination, or a refusal): one MSG row per
+    #: episode under the ledger's dedupe window. The run still fails. Absent, the failure says there is no fallback.
+    #: A build older than the key refuses a document that carries it, as with ``repeat_interval_minutes``.
+    fallback_route: ModelFallbackRoute | None = None
     #: An episode still in ALARM this many minutes after its last post is posted and routed to its owner again,
     #: naming how long it has been open. The value is the settings store's; absent means no episode repeats, so a
     #: document written before the key existed still loads. A build older than the key refuses a document that
@@ -212,6 +237,7 @@ __all__ = [
     "NODE_NAME",
     "ModelChannelSettings",
     "ModelDeliveryOverlay",
+    "ModelFallbackRoute",
     "ModelLedgerSettings",
     "ModelOwnerRoute",
     "ModelPlacementOutageSettings",

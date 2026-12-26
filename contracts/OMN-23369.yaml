@@ -1,13 +1,16 @@
 schema_version: 1.0.0
 ticket_id: OMN-23369
 title: The delegation writer's runtime delivery stops republishing its four aggregate views inline, so a delegate-skill-completed commit no longer waits 4 to 33 seconds
-summary: The runtime delivery path of the delegation projection runner never enabled the OMN-22874 aggregate coalescer, so each delegate-skill-completed write re-read four whole-table views before its offset commit. The delivery now enables the coalescer on the kept runner; the republish runs after the contract window and when the writer closes.
+summary: The runtime delivery path of the delegation projection runner never enabled the OMN-22874 aggregate coalescer, so each delegate-skill-completed write re-read four whole-table views before its offset commit. The delivery enables the coalescer on the kept runner; the republish runs after the interval the settings store records and when the writer closes. No code or contract holds an interval.
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers:
+- AC1
+- AC2
 requirements:
 - id: req-omn23369-commit-off-republish
-  statement: A runtime delivery of delegate-skill-completed returns, and commits its offset, without waiting on the four aggregate view reads; the views still publish the same rows after the contract window or when the writer closes; a contract with no window keeps the inline republish.
+  statement: A runtime delivery of delegate-skill-completed returns, and commits its offset, without waiting on the four aggregate view reads; the views still publish the same rows after the stored interval or when the writer closes; with no record, or a store that does not answer, the republish still runs off the commit path with no wait between publishes.
   acceptance:
   - id: AC1
     statement: 'AC1: handling one delegate-skill-completed event commits its offset without waiting on the aggregate view republish -- falsifier: uv run pytest over the delegation writer delivery tests with a slow view publisher stub fails today on the commit wait'
@@ -32,13 +35,31 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/test_delegation_runtime_delivery_aggregate_coalescing.py -q --no-cov -p no:randomly -k test_a_delivery_returns_before_one_aggregate_read_completes
     cwd: .
 - id: dod-omn23369-views-publish-after-commit
-  description: After a burst of three deliveries each of the aggregate views is read and published once after the window, a pending republish is published when the writer closes, a failed view read is retried without holding a delivery, and a contract with no declared window keeps the inline republish. The real-Postgres test asserts the migrated views' rows on the deferred path.
+  description: After a burst of three deliveries each of the aggregate views is read and published once after the window, a pending republish is published when the writer closes, and a failed view read is retried without holding a delivery. The real-Postgres test asserts the migrated views' rows on the deferred path.
   source: manual
   binds_ac:
   - AC2
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_delegation_runtime_delivery_aggregate_coalescing.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn23369-stored-interval-reads-each-view-once
+  description: Declares a settings store holding the republish interval and drives five runtime deliveries for one tenant inside it. No view is read inside the interval, each view is read once by its end, and the store is asked once. Fails on the base, where the interval is a contract value.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_delegation_runtime_delivery_aggregate_coalescing.py -q --no-cov -p no:randomly -k test_rows_inside_one_stored_interval_read_each_view_once
+    cwd: .
+- id: dod-omn23369-no-record-commit-not-held
+  description: With no record of the interval in the settings store, one runtime delivery returns in under one view read and the views are still published. Fails on the base, which waits its contract window.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_delegation_runtime_delivery_aggregate_coalescing.py -q --no-cov -p no:randomly -k test_with_no_record_a_delivery_still_does_not_wait_and_publishes
     cwd: .
 - id: dod-omn23369-coalescer-regression
   description: The OMN-22874 consume-loop coalescer tests still pass beside the runtime path. A regression check, not proof of a criterion.
