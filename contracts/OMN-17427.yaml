@@ -6,6 +6,7 @@ summary: "The local delegation_events row priced its saving against a hardcoded 
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: ["AC9201001"]
 requirements:
   - id: "req-wip-admission"
     statement: "New work is refused while the started-but-unlanded count is at the repository's or the fleet's limit; a fix-forward and a ticket creation are never refused by count, and the limits are Little's law from a measured landing rate."
@@ -411,6 +412,11 @@ requirements:
     statement: "A delegated answer that repeats the request's own operator-voice directive or acceptance rule is not vetoed for the copy: a quoted or reflowed copy of the directive is not read as a grant, a trailing echo of the acceptance requirements is cut from the answer, and a draft's own go-ahead is still vetoed."
   - id: "req-window-replay-terminal-friction-rows"
     statement: "The L11 window replay's bounded state holds the FRICTION rows a TERMINAL names for its lane, so a TERMINAL whose lane friction row is on the ledger is not listed as a difference between the file and the database."
+  - id: "req-ci-summary-own-jobs-flag-reset"
+    statement: "A test under tests/ci that calls ci_summary_gate.main() leaves no own-jobs state for the next test."
+    acceptance:
+      - id: "AC9201001"
+        statement: "AC9201001: a test under tests/ci that calls ci_summary_gate.main() leaves no OWN_JOBS_PENDING state for the next test, so the omnimarket#2913 replay fails the red rows as recorded when run after it. Falsifier: uv run pytest tests/ci/test_external_verdict_supersession_omn18808.py tests/ci/test_ci_summary_replacement_in_flight_omn17427.py -n 0 -p no:randomly fails."
 evidence_requirements:
   - kind: "tests"
     description: "AC71: token-pool unit and contract-handler golden-chain tests use temporary stores and fake tokens."
@@ -5448,3 +5454,11 @@ dod_evidence:
         reason: "The live ticket no longer carries AC1742798 and nothing on it replaces it; the item stays and still runs."
         retired_by: "q-reacc7522-1035c"
         retired_at: "2026-12-09T10:55:00Z"
+  - id: "dod-omn17427-ci-summary-own-jobs-flag-reset"
+    description: "A gate run that leaves OWN_JOBS_PENDING set does not reach the next test under tests/ci. Run in this order, the supersession and replay cases fail at the merge base, where nothing under tests/ci resets the flag."
+    source: manual
+    binds_ac: ["AC9201001"]
+    checks:
+      - check_type: test_passes
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_external_verdict_supersession_omn18808.py tests/ci/test_ci_summary_replacement_in_flight_omn17427.py -q -n 0 --no-cov -p no:randomly --refuse-skips"
+        cwd: .
