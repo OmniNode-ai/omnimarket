@@ -1,6 +1,6 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-21370"
-delivers: [AC1, AC2, AC3]
+delivers: [AC4]
 title: "Empty provider replies carry a typed failure and retain ladder recovery"
 summary: >-
   The bus workflow classifies the existing empty-response markers as invalid_json,
@@ -29,6 +29,12 @@ requirements:
       - id: "AC3"
         statement: |-
           AC3: a regression test built from the recorded terminal of run 1da2d870-5ae8-4b65-9d09-7f881125d4c9 (attempt error "API returned empty message content", scrubbed) fails on omnimarket 88fae96eb1cd and passes on the fix -- falsifier: uv run pytest tests/unit/delegation/test_empty_content_attempt_climbs.py -q -k receipt_1da2d870
+  - id: "req-silent-settings-store-cause"
+    statement: "A run ended by a silent settings store states that cause, not a provider one."
+    acceptance:
+      - id: "AC4"
+        statement: |-
+          AC4: a delegation run that ends because the settings store did not answer carries its own typed terminal failure cause settings_store_unavailable, never provider_error, and omnibase_core declares that member before any emitter sends it -- falsifier: uv run pytest tests/unit/delegation/test_settings_store_unanswered_cause.py -q, the recorded message "node_delegation_code_budget_compute: the settings store did not answer (ConnectionError)" resolving to provider_error today
 evidence_requirements:
   - kind: "tests"
     description: "The HTTP stub, two-rung recovery and recorded error replay pass."
@@ -85,4 +91,29 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-21370 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_empty_content_attempt_climbs.py -q --no-cov'
+        cwd: "."
+  - id: "dod-omn21370-ac4-settings-store-cause"
+    description: >-
+      The recorded message reaches the caller through the dispatch port, the routing
+      leg and the inference leg as settings_store_unavailable. Before the change the
+      port road says provider_error and both workflow legs state no cause. The member
+      comes from the pinned omnibase_core.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "command"
+        check_value: 'grep -cF "terminal_failure_cause=_boundary_failure_cause(terminal)," src/omnimarket/nodes/node_delegation_orchestrator/handlers/handler_delegation_workflow.py'
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_settings_store_unanswered_cause.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn21370-ac4-integration-proof"
+    description: >-
+      Runs the AC4 tests at the pushed head on a lab host through the lab work runner; only
+      the local Done gate runs this check. It binds no acceptance criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-21370 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_settings_store_unanswered_cause.py -q --no-cov'
         cwd: "."

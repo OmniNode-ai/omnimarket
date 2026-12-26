@@ -1502,6 +1502,14 @@ _INFERENCE_TIMEOUT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# OMN-21370: the words every settings reader raises when its store is silent.
+_SETTINGS_STORE_UNANSWERED_PATTERN = re.compile(r"\bsettings store did not answer\b")
+
+
+def names_unanswered_settings_store(text: str) -> bool:
+    """Whether ``text`` reports that the settings store did not answer (OMN-21370)."""
+    return _SETTINGS_STORE_UNANSWERED_PATTERN.search(text) is not None
+
 
 # OMN-18696: the escalation taxonomy (``EnumDelegationFailureClass``) and the
 # terminal cause vocabulary (``EnumDelegationTerminalFailureCause``) are two
@@ -1627,6 +1635,8 @@ def resolve_terminal_failure_cause(
        3 and read as ``PROVIDER_ERROR``, and a real 429 on the last rung of a
        gate-refused ladder used to name the whole run quota-exhausted. That
        429 stays on its own rung's record.
+    0c. **The settings store was silent (OMN-21370).** The outer error or the
+        last rung says so: ``SETTINGS_STORE_UNAVAILABLE``, no provider failed.
     1. **Typed evidence.** An attempt whose ``failure_class`` equals a known
        enum value is authoritative, so a port that learns to classify its own
        failures takes precedence over text matching without a change here.
@@ -1658,6 +1668,11 @@ def resolve_terminal_failure_cause(
         return None
     if _gate_decided(attempts):
         return EnumDelegationTerminalFailureCause.QUALITY_GATE_REFUSED
+    # OMN-21370: the run's own report, or its last rung's, says the settings store
+    # was silent. That ended the run; an earlier rung's refusal did not.
+    last_error = attempts[-1].error_message if attempts else ""
+    if any(map(names_unanswered_settings_store, (error_message, last_error))):
+        return EnumDelegationTerminalFailureCause.SETTINGS_STORE_UNAVAILABLE
 
     observed = [
         text
@@ -1708,6 +1723,7 @@ NOT_AN_EXHAUSTED_LADDER = frozenset(
         EnumDelegationTerminalFailureCause.RUNTIME_SHUTDOWN,
         EnumDelegationTerminalFailureCause.NO_TERMINAL,
         EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH,
+        EnumDelegationTerminalFailureCause.SETTINGS_STORE_UNAVAILABLE,
     }
 )
 
@@ -2099,6 +2115,7 @@ __all__ = [
     "delegate_skill_terminal_from_response",
     "failed_acceptance_reason",
     "ladder_is_handed_back",
+    "names_unanswered_settings_store",
     "provider_failure_reason",
     "resolve_end_of_ladder_reason",
     "resolve_terminal_failure_cause",
