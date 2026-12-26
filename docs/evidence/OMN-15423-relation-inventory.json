@@ -1975,6 +1975,7 @@
     },
     {
       "accessor_nodes": [
+        "node_lab_job_check_effect",
         "node_projection_lab_job",
         "service:omnimarket_projection_migration_runner"
       ],
@@ -1987,6 +1988,7 @@
       "constraints": [],
       "contract_sources": [
         "scripts/application-relation-ownership.yaml",
+        "src/omnimarket/nodes/node_lab_job_check_effect/contract.yaml",
         "src/omnimarket/nodes/node_projection_lab_job/contract.yaml"
       ],
       "current_schema": [
@@ -7936,6 +7938,7 @@
     },
     {
       "accessor_nodes": [
+        "node_lab_job_check_effect",
         "node_projection_lab_job",
         "service:omnimarket_projection_migration_runner"
       ],
@@ -7954,6 +7957,7 @@
       ],
       "contract_sources": [
         "scripts/application-relation-ownership.yaml",
+        "src/omnimarket/nodes/node_lab_job_check_effect/contract.yaml",
         "src/omnimarket/nodes/node_projection_lab_job/contract.yaml"
       ],
       "current_schema": [
@@ -10463,6 +10467,7 @@
     },
     {
       "accessor_nodes": [
+        "node_lab_job_check_effect",
         "node_projection_pr_state",
         "service:omnimarket_projection_migration_runner"
       ],
@@ -10475,6 +10480,7 @@
       "constraints": [],
       "contract_sources": [
         "scripts/application-relation-ownership.yaml",
+        "src/omnimarket/nodes/node_lab_job_check_effect/contract.yaml",
         "src/omnimarket/nodes/node_projection_pr_state/contract.yaml"
       ],
       "current_schema": [
@@ -13005,6 +13011,7 @@
         "node_capture_silence_watch_effect",
         "node_context_source_ledger_effect",
         "node_context_source_work_state_effect",
+        "node_lab_job_check_effect",
         "node_merge_override_alarm_effect",
         "node_projection_freshness_alert_effect",
         "node_projection_work_ledger",
@@ -13027,6 +13034,7 @@
         "src/omnimarket/nodes/node_capture_silence_watch_effect/contract.yaml",
         "src/omnimarket/nodes/node_context_source_ledger_effect/contract.yaml",
         "src/omnimarket/nodes/node_context_source_work_state_effect/contract.yaml",
+        "src/omnimarket/nodes/node_lab_job_check_effect/contract.yaml",
         "src/omnimarket/nodes/node_merge_override_alarm_effect/contract.yaml",
         "src/omnimarket/nodes/node_projection_freshness_alert_effect/contract.yaml",
         "src/omnimarket/nodes/node_projection_work_ledger/contract.yaml",

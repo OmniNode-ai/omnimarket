@@ -44,6 +44,37 @@ handler_routing:
 input_subscriptions:
   - topic: "onex.cmd.omnimarket.lab-job-check-requested.v1"
     operation: "lab_job_check"
+# OMN-28167. Where each read is opened: the deployment topology binding and the
+# variable that carries its address. The store has no address of its own.
+reads_source:
+  binding_ref: omninode_runtime_service
+  dsn_env: OMNINODE_INTERNAL_DB_URL
+# public.hook_events is row-scoped and omninode_runtime holds no grant on it.
+# app_dashboard is the constrained reader its row policy migration grants SELECT,
+# so this read is named here and is not one of the db_io tables below.
+hook_events_source:
+  binding_ref: app_dashboard
+  dsn_env: OMNIDASH_ANALYTICS_DB_URL
+db_io:
+  db_tables:
+    - name: lab_job_state
+      database_ref: application
+      schema: omninode_internal
+      migration: "0000_create_lab_job.sql"
+      access: read
+      role: lab_job_state
+    - name: work_ledger_rows
+      database_ref: application
+      schema: omninode_internal
+      migration: "0000_create_work_ledger.sql"
+      access: read
+      role: work_ledger_rows
+    - name: pr_state
+      database_ref: application
+      schema: omninode_internal
+      migration: "0000_create_pr_state.sql"
+      access: read
+      role: pr_state
 side_effects:
   reads:
     - postgres
@@ -76,6 +107,9 @@ event_bus:
     - onex.evt.omnimarket.lab-job-checked.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.lab-job-check-requested.v1
+  # OMN-26490: the schedule node's terminal is this command topic, so it is what starts a sweep.
+  callers:
+    - path: src/omnimarket/nodes/node_lab_job_check_schedule_compute/contract.yaml
 # The orchestrator (plan M3) subscribes to this; until it exists the topic leaves the graph here.
 externally_consumed_topics:
   - onex.evt.omnimarket.lab-job-checked.v1
