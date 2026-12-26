@@ -386,6 +386,11 @@ class ModelSprintCloserTicketList(BaseModel):
         ge=1,
         description="Silence after which a ticket read counts as cut; None in a list recorded before heartbeats.",
     )
+    heartbeat_interval_seconds: float | None = Field(
+        default=None,
+        gt=0,
+        description="How often each ticket read of this run beats; read together with the silence above.",
+    )
 
 
 class ModelSprintCloserRunResult(BaseModel):

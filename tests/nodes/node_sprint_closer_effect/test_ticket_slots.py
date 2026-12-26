@@ -23,7 +23,7 @@ empty list                                no outcomes, nothing unreached, run ve
 from __future__ import annotations
 
 import asyncio
-import dataclasses
+import inspect
 import json
 import threading
 import time
@@ -36,16 +36,22 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from pydantic import JsonValue
 from temporalio import activity
 from temporalio.client import WorkflowFailureError, WorkflowHistory
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
+from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
 from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_run_verdict import (
     CloserRunVerdict,
 )
+from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
+    ModelOverlaySettingSetRequest,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers import sprint_closer_closeout
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
     LIMITS_SETTING_ID,
     read_ticket_read_limits,
@@ -69,6 +75,12 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserRunResult,
 )
 from tests.nodes.node_sprint_closer_effect.closer_seam import stored_limits
+from tests.nodes.node_sprint_closer_effect.test_exclusions_from_host_copy_omn28320 import (
+    _host_root,
+    _write_keep_list,
+    _write_record,
+)
+from tests.unit.nodes.node_overlay_setting_set.support import ACTOR, build
 
 pytestmark = pytest.mark.unit
 
@@ -344,10 +356,12 @@ async def test_cut_read_starts_again_but_a_read_past_its_limit_does_not(
 def _beat_times(sources: LiveSprintCloserSources, plan: str) -> list[float]:
     times: list[float] = []
     env = ActivityEnvironment()
-    env.info = dataclasses.replace(env.info, heartbeat_timeout=timedelta(seconds=600))
     env.on_heartbeat = lambda *_: times.append(time.monotonic())
     env.run(
-        SprintCloserActivities(sources, CloserRunVerdict()).run_ticket, plan, "OMN-1"
+        SprintCloserActivities(sources, CloserRunVerdict()).run_ticket,
+        plan,
+        "OMN-1",
+        0.2,
     )
     return times
 
@@ -463,6 +477,21 @@ async def test_cut_read_starts_again_after_the_stored_silence(
     [
         (None, "activity_heartbeat_timeout_seconds"),
         (
+            {
+                "activity_heartbeat_timeout_seconds": 60,
+                "activity_heartbeat_interval_seconds": 10,
+                "activity_heartbeat_intervall_seconds": 5,
+            },
+            "fields ['activity_heartbeat_intervall_seconds']",
+        ),
+        (
+            {
+                "activity_heartbeat_timeout_seconds": 60,
+                "activity_heartbeat_interval_seconds": 0,
+            },
+            "fields ['activity_heartbeat_interval_seconds']",
+        ),
+        (
             {"activity_heartbeat_timeout_seconds": 60},
             "fields ['activity_heartbeat_interval_seconds']",
         ),
@@ -516,9 +545,18 @@ async def test_cut_read_starts_again_or_the_run_is_refused_before_any_read(
         )
 
     sources.ticket_read_limits = unstored
+    listed: list[str] = []
+
+    class CountedListing(FakeLinear):
+        def open_issue_ids(self, project_id: str) -> list[str]:
+            listed.append(project_id)
+            return super().open_issue_ids(project_id)
+
+    sources.linear = cast(Any, CountedListing(_ids(3)))
     with pytest.raises(WorkflowFailureError) as failed:
         await _run(env, sources, _plan())
     assert "activity_heartbeat_timeout_seconds" in str(failed.value.cause.cause)
+    assert listed == [], "the tickets were listed for a run that cannot read them"
     assert dod.calls == Counter()
 
 
@@ -598,3 +636,115 @@ async def test_cut_read_starts_again_on_the_real_server_that_keeps_the_time_out_
         await real.shutdown()
     assert dod.calls == Counter(ids) + Counter([ids[0]])
     assert [o.error for o in result.outcomes] == [None, None, None]
+
+
+@pytest.mark.parametrize("later", ["changed", "unreadable"])
+async def test_cut_read_starts_again_by_the_limits_the_run_started_with(
+    env: WorkflowEnvironment, tmp_path: Path, later: str
+) -> None:
+    """A record changed or aged out in the middle of a run does not touch that run's reads."""
+    ids = _ids(2)
+    dod = FakeDod(lambda _: time.sleep(4))
+    sources = _sources(dod, ids, tmp_path, width=1)
+    asked: list[int] = []
+
+    def limits() -> ModelSprintCloserLimits:
+        asked.append(1)
+        if len(asked) == 1:
+            return stored_limits(timeout=2, interval=0.2)()
+        if later == "changed":
+            return stored_limits(timeout=600, interval=90)()
+        raise NodeOverlayError(
+            "copy older than its bound", overlay_id=LIMITS_SETTING_ID
+        )
+
+    sources.ticket_read_limits = limits
+    result, _ = await _run(
+        env,
+        sources,
+        _plan(activity_timeout_seconds=60, activity_max_attempts=3),
+    )
+    assert dod.calls == Counter(ids)
+    assert [o.error for o in result.outcomes] == [None, None]
+
+
+_DOCUMENT: dict[str, JsonValue] = {
+    "activity_heartbeat_timeout_seconds": 47,
+    "activity_heartbeat_interval_seconds": 9,
+}
+
+
+@pytest.mark.parametrize(
+    ("age", "refused"),
+    [
+        (timedelta(minutes=59), False),
+        (timedelta(minutes=61), True),
+        (None, True),
+    ],
+)
+def test_cut_read_starts_again_by_a_host_copy_inside_its_bound_only(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    age: timedelta | None,
+    refused: bool,
+) -> None:
+    """With no store declared the host's copy is read; none, or one past its bound, refuses and names the keys."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(
+        declared_source,
+        "resolve_declared_overlay_store",
+        inspect.unwrap(declared_source.resolve_declared_overlay_store),
+    )
+    now = datetime.now(UTC)
+    root = _host_root(tmp_path)
+    _write_keep_list(
+        root,
+        kept={LIMITS_SETTING_ID: {"stale_after_s": 3600, "on_stale": "read"}},
+        loaded_at=now,
+        written_at=now,
+    )
+    if age is not None:
+        _write_record(
+            root, LIMITS_SETTING_ID, _DOCUMENT, loaded_at=now, written_at=now - age
+        )
+    if not refused:
+        limits = read_ticket_read_limits(now=now, environ={})
+        assert limits.activity_heartbeat_timeout_seconds == 47
+        return
+    with pytest.raises(NodeOverlayError) as raised:
+        read_ticket_read_limits(now=now, environ={})
+    assert LIMITS_SETTING_ID in str(raised.value)
+    assert "activity_heartbeat_interval_seconds" in str(raised.value)
+
+
+async def test_cut_read_starts_again_by_the_store_the_process_declares(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = await _store(
+        {
+            "activity_heartbeat_timeout_seconds": 47,
+            "activity_heartbeat_interval_seconds": 9,
+        }
+    )
+    monkeypatch.setattr(
+        sprint_closer_closeout, "declared_store_from_inputs", lambda *_: store
+    )
+    assert read_ticket_read_limits(environ={}).activity_heartbeat_timeout_seconds == 47
+
+
+async def test_cut_read_starts_again_once_the_record_is_first_set_whole() -> None:
+    """A store that holds no record gets one by one ``document`` set, and the closer's model reads it."""
+    handler, bus, _ = build({})
+    await handler.handle(
+        ModelOverlaySettingSetRequest.model_validate(
+            {
+                "overlay_id": LIMITS_SETTING_ID,
+                "key": "document",
+                "value": _DOCUMENT,
+                "actor": ACTOR,
+            }
+        )
+    )
+    stored = [json.loads(value) for _topic, _key, value in bus.published]
+    record = next(row for row in stored if row.get("overlay_id") == LIMITS_SETTING_ID)
+    assert record["document"] == _DOCUMENT

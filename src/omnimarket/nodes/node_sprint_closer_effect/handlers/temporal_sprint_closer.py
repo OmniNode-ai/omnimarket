@@ -133,20 +133,20 @@ class SprintCloserActivities:
             batch_width=self._sources.batch_width,
             run_budget_seconds=self._sources.run_budget_seconds,
             heartbeat_timeout_seconds=limits.activity_heartbeat_timeout_seconds,
+            heartbeat_interval_seconds=limits.activity_heartbeat_interval_seconds,
         ).model_dump_json()
 
     # A cancelled or timed-out read is not interrupted part way through its writes: its own limits end it.
     @activity.defn(name=TICKET_ACTIVITY, no_thread_cancel_exception=True)
-    def run_ticket(self, plan_json: str, ticket_id: str) -> str:
+    def run_ticket(
+        self, plan_json: str, ticket_id: str, beat_interval: float | None = None
+    ) -> str:
         plan = ModelSprintCloserPlan.model_validate_json(plan_json)
-        # A read a run in batches scheduled asks for no heartbeat, so that run needs no stored value to end.
+        # The interval comes from the run, read with the silence it must stay under, so a record changed or aged out
+        # mid-run touches no read of this run. A run in batches passes none and needs no stored value to end.
         beating: contextlib.AbstractContextManager[None] = contextlib.nullcontext()
-        if activity.info().heartbeat_timeout is not None:
-            beating = _beating(
-                ticket_id,
-                self._sources.ticket_read_limits().activity_heartbeat_interval_seconds,
-                plan.activity_timeout_seconds,
-            )
+        if beat_interval is not None:
+            beating = _beating(ticket_id, beat_interval, plan.activity_timeout_seconds)
         with beating:
             return self._sources.run_ticket(plan, ticket_id).model_dump_json()
 
@@ -181,10 +181,15 @@ class SprintCloserWorkflow:
         ids = list(listed.ticket_ids)
         in_places = workflow.patched(TICKET_SLOTS_PATCH)
         heartbeat: timedelta | None = None
+        beat_args: list[float] = []
         ticket_retry = retry
         if in_places:
-            if listed.heartbeat_timeout_seconds is not None:
+            if (
+                listed.heartbeat_timeout_seconds is not None
+                and listed.heartbeat_interval_seconds is not None
+            ):
                 heartbeat = timedelta(seconds=listed.heartbeat_timeout_seconds)
+                beat_args = [listed.heartbeat_interval_seconds]
             ticket_retry = dataclasses.replace(
                 retry, non_retryable_error_types=[READ_PAST_ITS_LIMIT]
             )
@@ -193,7 +198,7 @@ class SprintCloserWorkflow:
             try:
                 raw: str = await workflow.execute_activity(
                     TICKET_ACTIVITY,
-                    args=[plan_json, ticket_id],
+                    args=[plan_json, ticket_id, *beat_args],
                     start_to_close_timeout=timeout,
                     schedule_to_start_timeout=ACTIVITY_SCHEDULE_TO_START,
                     heartbeat_timeout=heartbeat,
