@@ -8,7 +8,7 @@ import logging
 import re
 import socket
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime
 from functools import partial
 from typing import Literal
@@ -42,6 +42,10 @@ from omnimarket.nodes.node_work_ledger_append_effect.adapters.append_stage_times
 )
 from omnimarket.nodes.node_work_ledger_append_effect.handlers.ledger_flip_fence import (
     LedgerFlipFence,
+)
+from omnimarket.nodes.node_work_ledger_append_effect.handlers.msg_recipient_check import (
+    RecipientReading,
+    check_recipients,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
     InMemoryLedgerAppendLock,
@@ -445,6 +449,10 @@ class HandlerWorkLedgerAppendEffect:
             else self._append_locked
         )
 
+        # OMN-21090: read before the locks, so a failed read spoils no transaction; the refusal is applied
+        # after the duplicate checks, so a redelivered request keeps its first answer.
+        recipients = check_recipients(request.rows, partial(self._recipient_rows, mode))
+
         def step() -> ModelWorkLedgerAppendReceipt:
             # OMN-19609: another host may serve this ledger too. On the database the step is taken under the
             # database's lock as well, so the two never judge and append at the same time.
@@ -455,6 +463,7 @@ class HandlerWorkLedgerAppendEffect:
             )
             with self._append_lock.hold(), ledger_held:
                 return locked(
+                    recipients,
                     request,
                     receipt,
                     rows,
@@ -493,8 +502,15 @@ class HandlerWorkLedgerAppendEffect:
                 f"the ledger database did not answer ({exc}); send the same command again",
             )
 
+    def _recipient_rows(self, mode: EnumLedgerAppendMode, lanes: Sequence[str]) -> str:
+        """The rows that say whether ``lanes`` have ended, from wherever this serve judges."""
+        if mode is EnumLedgerAppendMode.BUS:
+            return self._require_bus_store().lane_rows(lanes)
+        return self._require_reader().read_text()
+
     def _append_locked(
         self,
+        recipients: RecipientReading,
         request: ModelWorkLedgerAppendRequest,
         receipt: Callable[..., ModelWorkLedgerAppendReceipt],
         rows: list[str],
@@ -535,6 +551,8 @@ class HandlerWorkLedgerAppendEffect:
                     f"already present: a row carries {id_cell}",
                     present,
                 )
+        if recipients.refusal is not None:
+            return receipt(EnumWorkLedgerAppendStatus.REFUSED, 65, recipients.refusal)
         for attempt in range(3):
             result = self._require_runner().append(stamped_rows)
             if result.exit_code != 75 or attempt == 2:
@@ -546,7 +564,8 @@ class HandlerWorkLedgerAppendEffect:
             # A non-zero exit after the rows landed (the stranded-clone signal, 78)
             # still appended them: the receipt says accepted and carries the text.
             self._record_acceptance(request, stamped_rows, cell)
-            return receipt(EnumWorkLedgerAppendStatus.ACCEPTED, 0, tail, landed)
+            message = "\n".join(part for part in (tail, recipients.note) if part)
+            return receipt(EnumWorkLedgerAppendStatus.ACCEPTED, 0, message, landed)
         status = (
             EnumWorkLedgerAppendStatus.REFUSED
             if result.exit_code == 65
@@ -647,6 +666,7 @@ class HandlerWorkLedgerAppendEffect:
     def _append_bus_locked(
         self,
         held_rows: list[ModelBusAppend],
+        recipients: RecipientReading,
         request: ModelWorkLedgerAppendRequest,
         receipt: Callable[..., ModelWorkLedgerAppendReceipt],
         rows: list[str],
@@ -684,6 +704,8 @@ class HandlerWorkLedgerAppendEffect:
                     f"already present: a row carries {id_cell}",
                     present,
                 )
+        if recipients.refusal is not None:
+            return receipt(EnumWorkLedgerAppendStatus.REFUSED, 65, recipients.refusal)
         judge = self._bus_judge
         if judge is None:
             return receipt(
@@ -709,7 +731,7 @@ class HandlerWorkLedgerAppendEffect:
         return receipt(
             EnumWorkLedgerAppendStatus.ACCEPTED,
             0,
-            "",
+            recipients.note,
             seq=landed.ledger_seqs[0],
         )
 
