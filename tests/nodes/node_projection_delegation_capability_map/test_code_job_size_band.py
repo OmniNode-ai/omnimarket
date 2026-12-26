@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -161,3 +162,81 @@ def test_code_job_size_band_contract_subscribes_the_ended_event() -> None:
     migration = (_NODE / "migrations" / table["migration"]).read_text()
     assert "PRIMARY KEY (tenant_id, correlation_id)" in migration
     assert "ENABLE ROW LEVEL SECURITY" in migration
+
+
+class _SqliteStore:
+    """Store executing the real query strings unchanged on sqlite3."""
+
+    def __init__(self) -> None:
+        self._conn = sqlite3.connect(":memory:")
+        self._conn.execute("ATTACH DATABASE ':memory:' AS public")
+        self._conn.execute(
+            """
+            CREATE TABLE public.delegation_capability_code_jobs (
+                tenant_id TEXT NOT NULL,
+                correlation_id TEXT NOT NULL,
+                model_key TEXT NOT NULL,
+                backend_id TEXT NOT NULL,
+                size_band TEXT NOT NULL,
+                outcome TEXT NOT NULL,
+                status TEXT NOT NULL,
+                size_of_work INTEGER,
+                limit_used INTEGER,
+                number_of_parts INTEGER NOT NULL,
+                observed_at TEXT NOT NULL,
+                PRIMARY KEY (tenant_id, correlation_id)
+            )
+            """
+        )
+        self._conn.commit()
+
+    async def connect(self) -> None:
+        return None
+
+    async def close(self) -> None:
+        # The handler closes after each delivery; keep the in-memory
+        # database alive so later deliveries see earlier rows.
+        return None
+
+    async def execute(
+        self, query: str, *params: Any, tenant: str | None = None
+    ) -> list[dict[str, Any]]:
+        bound = {
+            str(index + 1): str(param) if isinstance(param, (UUID, datetime)) else param
+            for index, param in enumerate(params)
+        }
+        cursor = self._conn.execute(query, bound)
+        rows = cursor.fetchall()
+        if cursor.description is not None:
+            columns = [column[0] for column in cursor.description]
+            result = [dict(zip(columns, row, strict=True)) for row in rows]
+        else:
+            result = []
+        self._conn.commit()
+        return result
+
+
+def test_code_job_size_band_real_count_sql_per_model_band_and_end() -> None:
+    writer = HandlerDelegationCapabilityMapWriter()
+    store = _SqliteStore()
+    writer.__dict__["_db"] = store
+
+    edge = _delivery("edge", EnumCodeJobEnd.PASSED, size=16000)
+    first = writer.handle(edge)
+    assert first["size_band"] == "M"
+
+    writer.handle(_delivery("f1", EnumCodeJobEnd.FAILED, size=5000))
+    writer.handle(_delivery("f2", EnumCodeJobEnd.FAILED, size=5000))
+    writer.handle(_delivery("c1", EnumCodeJobEnd.CUT_OFF, size=5000))
+    writer.handle(_delivery("c2", EnumCodeJobEnd.CUT_OFF, size=5000))
+    writer.handle(_delivery("c3", EnumCodeJobEnd.CUT_OFF, size=5000))
+    writer.handle(
+        _delivery("other-model", EnumCodeJobEnd.PASSED, size=5000, model="model-b")
+    )
+    writer.handle(_delivery("other-band", EnumCodeJobEnd.PASSED, size=100))
+
+    again = writer.handle(edge)
+    assert again["size_band"] == "M"
+    assert again["model_key"] == "model-a"
+    assert again["rows_upserted"] == 0
+    assert again["counts"] == {"passed": 1, "failed": 2, "cut_off": 3}
