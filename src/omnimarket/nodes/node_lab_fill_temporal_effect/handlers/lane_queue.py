@@ -161,8 +161,11 @@ class ModelLaneQueuePlan(BaseModel):
     gave_up: tuple[str, ...] = ()
     unsettled: tuple[str, ...] = ()
     malformed: tuple[str, ...] = ()
-    #: Repair lines left queued because their change is a draft that waits for a ready place (OMN-27100).
+    #: Lines left queued because their change is a draft that waits for a ready place (OMN-27100): repair lines, and the
+    #: lines of ``held_no_work``.
     held_draft: tuple[str, ...] = ()
+    #: The code lines among them whose draft has no job work left (OMN-28209), each with the reason said.
+    held_no_work: tuple[ModelLaneQueueUnplaced, ...] = ()
     #: Lines closed as done because the pull request they continue merged, and refused because it closed.
     pr_merged: tuple[str, ...] = ()
     pr_closed: tuple[str, ...] = ()
@@ -661,12 +664,15 @@ def _not_taken(
     room: int,
     now: datetime,
     held_draft: Collection[str] = (),
+    held_no_work: Mapping[str, str] | None = None,
 ) -> str:
     """Why a plan did not lease a P0 line, read from the line's row as the plan left it."""
     row = queue.row(lane) or {}
     said = str(row.get("reason", ""))
     if row.get("state") == STATE_REFUSED:
         return said
+    if held_no_work and lane in held_no_work:
+        return held_no_work[lane]
     if lane in held_draft:
         return "not taken: the change it repairs is a draft, waits for the ready list"
     if lane in unsettled:
@@ -756,6 +762,25 @@ def _repairs_draft(
     return any(draft_pr(pr) for pr in named_prs(line.pr, line.brief))
 
 
+def _waits_only_for_ready(
+    queue: HandlerFloorFillWorkQueue,
+    lane: str,
+    draft_pr: DraftPrReader,
+    nothing_left: Collection[str],
+) -> str:
+    """Why a code line stays queued when its pr cell is a draft with no job work left; empty when it is placed."""
+    try:
+        line = _line_of(queue, lane)
+    except LaneQueueError:
+        return ""
+    if line.pr not in nothing_left or is_read_only(line.brief) or not draft_pr(line.pr):
+        return ""
+    return (
+        f"not taken: {line.pr} is a draft and the newest TERMINAL naming it leaves no job work, "
+        "waits for the ready list"
+    )
+
+
 def plan_tick(
     queue: HandlerFloorFillWorkQueue,
     *,
@@ -775,6 +800,7 @@ def plan_tick(
     runner_refused: Mapping[str, tuple[datetime, int, str]] | None = None,
     busy_tickets: Collection[str] = (),
     draft_pr: DraftPrReader | None = None,
+    nothing_left: Collection[str] = (),
 ) -> ModelLaneQueuePlan:
     """Lease this run's lines. ``claimed`` is every lane name that wrote a CLAIM inside the lookback.
 
@@ -791,7 +817,8 @@ def plan_tick(
     verdict a refused placement gets. ``busy_tickets`` are the tickets a running lane holds: no line of one is leased,
     nor a line of a ticket another pass holds or has sent and whose lane has not claimed yet. ``draft_pr`` answers
     whether a pull request is an open draft: a repair line (``q-pr-``) continuing one is not leased and stays queued
-    until the change is ready again (OMN-27100).
+    until the change is ready again (OMN-27100). ``nothing_left`` are the changes whose newest TERMINAL leaves no job
+    work: a code line whose pr cell is one of them and an open draft stays queued the same way (OMN-28209).
     """
     crashed = crashed or {}
     every_claim = set(claimed)
@@ -925,6 +952,7 @@ def plan_tick(
     pr_merged: list[str] = []
     pr_closed: list[str] = []
     held_draft: list[str] = []
+    held_no_work: dict[str, str] = {}
     waiting = queue.pending(rows)
     marked = [lane for lane in (*gave_up, *waiting) if queue.is_p0(lane)]
     for lane in waiting:
@@ -950,6 +978,12 @@ def plan_tick(
             continue
         if draft_pr is not None and _repairs_draft(queue, lane, draft_pr):
             held_draft.append(lane)
+            continue
+        if draft_pr is not None and (
+            said := _waits_only_for_ready(queue, lane, draft_pr, nothing_left)
+        ):
+            held_draft.append(lane)
+            held_no_work[lane] = said
             continue
         if len(take) >= room:
             continue
@@ -981,6 +1015,7 @@ def plan_tick(
                 room=room,
                 now=now,
                 held_draft=held_draft,
+                held_no_work=held_no_work,
             ),
         )
         for lane in marked
@@ -1007,6 +1042,10 @@ def plan_tick(
         unsettled=tuple(unsettled),
         malformed=tuple(malformed),
         held_draft=tuple(held_draft),
+        held_no_work=tuple(
+            ModelLaneQueueUnplaced(lane=lane, reason=reason)
+            for lane, reason in held_no_work.items()
+        ),
         pr_merged=tuple(pr_merged),
         pr_closed=tuple(pr_closed),
         p0_taken=tuple(lane for lane in take if lane in marked),

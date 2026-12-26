@@ -319,6 +319,7 @@ def lane_planner(
             bounds=bounds,
             gone_pr=reader_from_config(config["pr_state"]),
             draft_pr=drafts_from_config(config["pr_state"]),
+            nothing_left=lanes.nothing_left,
             on_refused=report.closing(batch.refused()),
             busy_tickets=running_tickets(lanes),
             no_host=lanes.no_host,
