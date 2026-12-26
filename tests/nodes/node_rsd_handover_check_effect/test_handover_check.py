@@ -680,3 +680,62 @@ def test_evidence_that_passes_at_base_is_allowed_where_the_item_declares_it(
 
     assert result.line == "RSD-HANDOVER READY", result
     assert any("pure-refactor" in note for note in result.notes)
+
+
+# A command shape evidence items bind: pytest behind uv's own environment flags.
+_WRAPPED = f"uv run --no-project --python {sys.executable} python -B -m pytest"
+
+
+def _wrapped_contract(command: str, test: str = "tests/test_value.py") -> str:
+    contract = _contract()
+    wrapped = contract.replace(
+        f"{PYTEST} tests/test_value.py -q", f"{command} {test} -q"
+    )
+    assert wrapped != contract
+    return wrapped
+
+
+def test_merge_base_control_refuses_a_wrapped_pytest_that_passes_there(
+    tmp_path: Path,
+) -> None:
+    root = _repo(
+        tmp_path,
+        contract=_wrapped_contract(_WRAPPED),
+        base_files=_SOURCE_AT_BASE,
+        change_files=_SOURCE_AT_HEAD,
+    )
+    result = _check(root)
+
+    assert result.line == "RSD-HANDOVER NOT-READY item=dod-fixture-value", result
+    assert "passes on the merge base" in result.tail
+
+
+def test_merge_base_control_accepts_a_wrapped_pytest_that_fails_there(
+    tmp_path: Path,
+) -> None:
+    root = _repo(
+        tmp_path,
+        contract=_wrapped_contract(_WRAPPED, "tests/test_needs_change.py"),
+        base_files=_SOURCE_AT_BASE,
+        change_files={
+            **_SOURCE_AT_HEAD,
+            "tests/test_needs_change.py": _NEEDS_CHANGE,
+        },
+    )
+    result = _check(root)
+
+    assert result.line == "RSD-HANDOVER READY", result
+    assert any("base control controlled" in note for note in result.notes), result
+
+
+def test_merge_base_control_it_cannot_run_is_could_not_check(tmp_path: Path) -> None:
+    root = _repo(
+        tmp_path,
+        contract=_wrapped_contract(f"true && {PYTEST}"),
+        base_files=_SOURCE_AT_BASE,
+        change_files=_SOURCE_AT_HEAD,
+    )
+    result = _check(root)
+
+    assert result.verdict is EnumHandoverVerdict.CANNOT_CHECK, result
+    assert "no control on the base for dod-fixture-value" in result.why
