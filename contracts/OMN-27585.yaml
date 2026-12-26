@@ -34,6 +34,16 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_projection_delegation/test_cloud_dev_byok_terminal_spend_fold_omn27585.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27585-shipped-models-fold-with-spend"
+    description: >-
+      The falsifier AC1 names: each paid OpenRouter model on the shipped price list, the two AC1 names among them,
+      goes from a customer-key terminal through the cost step and the fold and reads one measured run with spend.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_projection_delegation/test_cloud_dev_byok_terminal_spend_fold_omn27553.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn27585-unpriced-stays-unknown"
     description: >-
       A zero-priced model and a run with no price source stay unknown spend. This is an unchanged guard: it passes
