@@ -4,7 +4,7 @@
 
 The test starts from the capture node's own declaration and runs the chain it names: the installer
 registry's unit, that unit's module, the serve command it builds, and the serve itself, which takes
-one operator prompt off the bus and lands its raw row. Only the outer world is replaced: the bus is
+two operator prompts off the bus and lands a raw row for each. Only the outer world is replaced: the bus is
 in memory, the database is an in-memory table, and the model and the ledger reader answer locally.
 """
 
@@ -51,6 +51,8 @@ pytestmark = pytest.mark.unit
 _NODE = "node_operator_capture_effect"
 _UNIT = "work-ledger-serve-systemd"
 _WORDS = "Always keep the raw words of this prompt."
+# AC2 says "each operator prompt": a serve that stops after the first must not pass.
+_PROMPTS = (_WORDS, "Keep the second prompt of the session too.")
 
 
 class _Bus(EventBusInmemory):
@@ -146,26 +148,28 @@ def test_capture_has_a_declared_trigger(
         handler.bind_bus(InMemoryBusLedgerStore(), InMemoryBusLedgerJudge(), sink)
         return handler
 
-    async def operator_says_one_prompt() -> None:
+    async def operator_says_two_prompts() -> None:
         topic = load_operator_capture_topics().prompts
         try:
             for _ in range(100):
                 if topic in bus.topics:
                     break
                 await asyncio.sleep(0.02)
-            envelope = ModelEventEnvelope[dict[str, object]](
-                payload={
-                    "session_id": "sess-op",
-                    "content_kind": OPERATOR_PROMPT_KIND,
-                    "content": _WORDS,
-                    "prompt_id": "prompt-1",
-                    "said_at": "2026-10-10T22:59:00+00:00",
-                },
-                event_type="content.captured",
-            )
-            await bus.publish(topic, b"sess-op", envelope.model_dump_json().encode())
+            for number, words in enumerate(_PROMPTS, start=1):
+                envelope = ModelEventEnvelope[dict[str, object]](
+                    payload={
+                        "session_id": "sess-op",
+                        "content_kind": OPERATOR_PROMPT_KIND,
+                        "content": words,
+                        "prompt_id": f"prompt-{number}",
+                        "said_at": f"2026-10-10T22:59:0{number}+00:00",
+                    },
+                    event_type="content.captured",
+                )
+                value = envelope.model_dump_json().encode()
+                await bus.publish(topic, b"sess-op", value)
             for _ in range(250):
-                if sink.rows:
+                if sum("kind=raw" in row for row in sink.rows) >= len(_PROMPTS):
                     break
                 await asyncio.sleep(0.02)
         finally:
@@ -174,7 +178,7 @@ def test_capture_has_a_declared_trigger(
     @contextlib.asynccontextmanager
     async def open_bus(**kwargs: object) -> AsyncIterator[_Bus]:
         await bus.start()
-        said = asyncio.create_task(operator_says_one_prompt())
+        said = asyncio.create_task(operator_says_two_prompts())
         try:
             yield bus
         finally:
@@ -206,5 +210,6 @@ def test_capture_has_a_declared_trigger(
 
     assert stopped.value.code == 0
     raw = [row for row in sink.rows if "kind=raw" in row]
-    assert len(raw) == 1, f"the prompt got no raw row: {sink.rows}"
-    assert _WORDS in raw[0]
+    assert len(raw) == len(_PROMPTS), f"each prompt needs one raw row: {sink.rows}"
+    for words in _PROMPTS:
+        assert sum(words in row for row in raw) == 1, f"no raw row for: {words}"
