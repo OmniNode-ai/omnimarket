@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-24900
 title: Temporal server and worker run on h051 under a health alarm
 summary: A scheduled health check node, node_temporal_health_alarm_effect, reads whether the self-hosted Temporal server answers, whether a worker polls its task queue and whether the newest task poll is under 10 minutes old, and appends one alarm row per episode and one recovery row; its 60 s registry_module_tick unit is declared in node_host_installer_registry_units. The server and worker units are not installed by this change; the reason is in the pull request body.
+delivers:
+- AC7
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -19,6 +21,8 @@ requirements:
     statement: 'AC4: the health check runs once and alarms exactly once on a stopped worker, then recovers when the worker restarts -- falsifier: the alarm row count read before the stop, during it and after the restart on the lab'
   - id: AC5
     statement: 'AC5: a STATUS row on the rolling ledger carries installed=h051:<revision> and observed=<what ran> -- falsifier: grep -F ''installed=h051:'' on the ledger finds the STATUS row for this ticket'
+  - id: AC7
+    statement: 'AC7: isolated: a health alarm tick that is cut at any point of its alarm append leaves an episode from which the next healthy tick writes the recovered row, and a task-queue read that exits non-zero while the server answers health writes no alarm row until the next tick reads it failing too -- falsifier: uv run pytest tests/nodes/node_temporal_health_alarm_effect/test_alarm_cut_tick_omn24900.py -q fails at the merge base and passes on the change.'
 evidence_requirements:
 - kind: tests
   description: The health alarm node's tests pass at the pushed head.
@@ -72,6 +76,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_temporal_health_alarm_effect/test_temporal_health_alarm.py -q --no-cov -n 0 -p no:randomly -k healthy_writes_nothing
+    cwd: .
+- id: dod-omn24900-ac7
+  description: A tick cut during its alarm append is finished by the next tick with a recovery row, and one failed task-queue read raises no alarm row.
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_temporal_health_alarm_effect/test_alarm_cut_tick_omn24900.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn24900-integration-proof
   description: Run the node's tests on a lab host at the pushed head. Hosted CI cannot reach the lab hosts, so only the local Done gate runs this unbound check.

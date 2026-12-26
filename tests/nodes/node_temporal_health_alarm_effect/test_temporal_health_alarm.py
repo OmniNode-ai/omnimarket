@@ -157,7 +157,7 @@ def test_unappended_alarm_is_retried_next_tick(tmp_path: Path) -> None:
     handler = HandlerTemporalHealthAlarm(settings=SETTINGS, append=failing)
     result = _tick(handler, _facts(worker=False, poll_age_s=None), tmp_path)
     assert result.outcome == "unappended"
-    assert not (tmp_path / "episode.json").exists()
+    assert "unsent_row" in json.loads((tmp_path / "episode.json").read_text())
     rec = Recorder()
     handler = HandlerTemporalHealthAlarm(settings=SETTINGS, append=rec)
     _tick(handler, _facts(worker=False, poll_age_s=None), tmp_path)
@@ -226,4 +226,4 @@ def test_routed_handler_boots_without_arguments_and_reports_an_unappended_row(
     assert result.verdict == "unhealthy"
     assert result.outcome == "unappended"
     assert "no appender" in result.error
-    assert not (tmp_path / "episode.json").exists()
+    assert "unsent_row" in json.loads((tmp_path / "episode.json").read_text())
