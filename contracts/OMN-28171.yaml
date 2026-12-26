@@ -2,7 +2,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-28171
 title: "The disk alarm writes one ledger row per fault and names the folder that grows"
 summary: A volume past its page mark, a volume that passes it within three days at its growth over the last day, and a dead cleanup unit each append one FRICTION row on the work ledger, once until the fault clears. The page used to reach only the host's own journal. A run that finds several faults reports every one.
-delivers: [AC1, AC2, AC3]
+delivers: [AC76]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -16,6 +16,11 @@ requirements:
         statement: "AC2: the row for a volume names the declared folder class that grew most since the day before, or says which classes could not be measured -- falsifier: uv run pytest tests/nodes/node_lab_disk_watermark_effect -k names_the_folder fails when the row names no class"
       - id: AC3
         statement: "AC3: one run that finds several faults reports every one -- falsifier: uv run pytest tests/nodes/node_lab_disk_watermark_effect -k reports_every_fault fails when only the first is printed"
+  - id: req-omn28171-sudden-drop
+    statement: A fall of free space inside the hour is alarmed and the folder classes it moves in are sized.
+    acceptance:
+      - id: AC76
+        statement: "AC76: a fall of a declared size inside a declared window appends one row naming the folder class that grew, and the lab database, temp and user cache folders are sized or reported unread, never read as small -- falsifier: uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_sudden_drop_omn28171.py -q fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: The disk alarm tests pass; at the merge base the file does not exist.
@@ -65,4 +70,12 @@ dod_evidence:
       - check_type: command
         check_value: |-
           bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_disk_watermark_effect/contract.yaml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -E "^disk_alarm:" > /dev/null'
+        cwd: .
+  - id: dod-omn28171-sudden-drop
+    description: A fall inside the window alarms once, and an unreadable database folder is unread.
+    source: manual
+    binds_ac: [AC76]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_sudden_drop_omn28171.py -q --no-cov -p no:cacheprovider
         cwd: .

@@ -38,6 +38,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.inode_alarm import
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
     ModelDiskAlarm,
     ModelDiskAlarmDeclaration,
+    ModelSuddenDrop,
     ModelVolumeReading,
 )
 from omnimarket.nodes.node_reading_writer_effect.protocols import (
@@ -149,6 +150,50 @@ def volume_faults(
                     f"{rate * hours:.0f} GiB in {hours:.0f} hours and has {free:.0f} GiB free; {folder}",
                 )
             )
+    return faults
+
+
+def drop_faults(
+    host_name: str,
+    volumes: Sequence[ModelVolumeReading],
+    history: Sequence[HistoryEntry],
+    folders: Sequence[HistoryEntry],
+    sizes: Mapping[str, int],
+    unread: Iterable[str],
+    now: datetime,
+    drop: ModelSuddenDrop | None,
+) -> list[DiskFault]:
+    """A volume whose free space fell by the declared size from the most it had inside the declared window.
+
+    The folder class named is the one that grew since the last scan at or before that reading.
+    """
+    if drop is None:
+        return []
+    window = timedelta(minutes=drop.window_minutes)
+    missing = tuple(unread)
+    faults: list[DiskFault] = []
+    for volume in volumes:
+        kept = [
+            (at, values[volume.path])
+            for at, values in history
+            if volume.path in values and timedelta(0) <= now - at <= window
+        ]
+        if not kept:
+            continue
+        high_at, high = max(kept, key=lambda item: (item[1], item[0]))
+        lost = (high - volume.free_bytes) / _GIB
+        if lost < drop.free_gb:
+            continue
+        before = [entry for entry in folders if entry[0] <= high_at]
+        baseline = before[-1] if before else (folders[0] if folders else None)
+        folder = grower(baseline, sizes, missing)
+        faults.append(
+            DiskFault(
+                f"drop:{volume.path}",
+                f"{volume.path} on {host_name} lost {lost:.0f} GiB in {(now - high_at).total_seconds() / 60:.0f} minutes "
+                f"and has {volume.free_bytes / _GIB:.0f} GiB free; since then {folder}",
+            )
+        )
     return faults
 
 

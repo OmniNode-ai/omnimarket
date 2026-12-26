@@ -23,6 +23,8 @@ from typing import NamedTuple
 
 from omnimarket.models.model_host_disk_reading import (
     ALL_CLASSES,
+    FILESYSTEM_CLASSES,
+    OPTIONAL_CLASSES,
     ModelDiskClassReading,
     ModelDiskGroup,
 )
@@ -146,7 +148,7 @@ def _owner_name(uid: int) -> str:
 
 #: The classes whose walks are kept between runs. A uv-cache entry is written once. A lab_run folder is written while its
 #: run lives and then left (OMN-28167). Worktrees are edited deep inside at any time, so they are walked on every run.
-_KEPT_CLASSES = ("uv_cache", "lab_run")
+_KEPT_CLASSES = ("uv_cache", "lab_run", "temp")
 
 
 def _change_time_ns(entry: Path, info: os.stat_result, name: str) -> int | None:
@@ -155,7 +157,7 @@ def _change_time_ns(entry: Path, info: os.stat_result, name: str) -> int | None:
     A lab_run folder takes the newest of its own change time and its direct children's: a venv or checkout directly under
     it that gains or loses a name changes the child's time, not the folder's.
     """
-    if name != "lab_run":
+    if name == "uv_cache":
         return info.st_ctime_ns
     newest = info.st_ctime_ns
     try:
@@ -284,7 +286,13 @@ class HostDiskClassReader:
         )
         self._entry_cache_file = entry_cache_file
         self._persist_entry_cache = persist_entry_cache
-        return tuple(self._class(name, row, settings, refs) for name in ALL_CLASSES)
+        declared = {root.name for root in row.class_roots}
+        names = (
+            *FILESYSTEM_CLASSES,
+            *(name for name in OPTIONAL_CLASSES if name in declared),
+            *(name for name in ALL_CLASSES if name not in FILESYSTEM_CLASSES),
+        )
+        return tuple(self._class(name, row, settings, refs) for name in names)
 
     def _class(
         self,
@@ -293,7 +301,7 @@ class HostDiskClassReader:
         settings: ModelHostDiskReadingSettings,
         refs: ProcessReferences | None,
     ) -> ModelDiskClassReading:
-        if name in ("uv_cache", "worktrees", "lab_run"):
+        if name in FILESYSTEM_CLASSES or name in OPTIONAL_CLASSES:
             return self._filesystem(name, row, settings, refs)
         return self._docker(name, row, settings, refs)
 
@@ -320,7 +328,9 @@ class HostDiskClassReader:
             entries = [
                 child
                 for child in entries_dir.iterdir()
-                if child.is_dir() and not child.is_symlink()
+                # A temp folder's large entries are as often single files (lane logs) as folders.
+                if not child.is_symlink()
+                and (child.is_dir() or (name == "temp" and child.is_file()))
             ]
         except OSError as exc:
             return ModelDiskClassReading(
@@ -328,6 +338,15 @@ class HostDiskClassReader:
                 status="unread",
                 unread_reason=f"root {root.path} unreadable ({type(exc).__name__})",
             )
+        if name == "lab_database":
+            # A database folder belongs to the database's own user: walked by another, it reads as a few kilobytes.
+            closed = sum(1 for child in entries if not os.access(child, os.R_OK))
+            if closed:
+                return ModelDiskClassReading(
+                    class_name=name,
+                    status="unread",
+                    unread_reason=f"{closed} of {len(entries)} entries not readable by this user",
+                )
         held = _held_names(entries_dir, refs) if refs is not None else set()
         groups: dict[tuple[str, str], list[_Item]] = {}
         total = 0

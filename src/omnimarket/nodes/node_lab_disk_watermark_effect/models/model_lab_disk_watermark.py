@@ -33,7 +33,9 @@ class ModelWatermarkVolume(_Frozen):
         return self
 
 
-FilesystemClassName = Literal["uv_cache", "worktrees", "lab_run"]
+FilesystemClassName = Literal[
+    "uv_cache", "worktrees", "lab_run", "lab_database", "temp", "user_cache"
+]
 
 
 class ModelClassRoot(_Frozen):
@@ -75,6 +77,13 @@ class ModelWatermarkGrowth(_Frozen):
     min_span_minutes: int = Field(gt=0)
 
 
+class ModelSuddenDrop(_Frozen):
+    """A fall of free space of ``free_gb`` inside ``window_minutes`` raises an alarm (OMN-28171); both are settings."""
+
+    free_gb: float = Field(gt=0)
+    window_minutes: int = Field(gt=0)
+
+
 class ModelVolumeGrowth(_Frozen):
     path: str
     free_gb_per_hour: float
@@ -105,6 +114,8 @@ class ModelWatermarkHost(_Frozen):
     class_roots: tuple[ModelClassRoot, ...] = ()
     docker: ModelDockerReader | None = None
     growth: ModelWatermarkGrowth | None = None
+    #: Unset: only the day-old baseline is compared.
+    sudden_drop: ModelSuddenDrop | None = None
     #: Set on the one host that writes the lab's daily disk verdict.
     day_verdict: ModelDayVerdictSettings | None = None
 
