@@ -5,6 +5,7 @@
 from omnimarket.models.lab_dev_build.model_lab_dev_build_decision import (
     EnumDevBuildAction,
     ModelDevBuild,
+    ModelInfraBaseReading,
     ModelLabDevBuildDecisionRequest,
     ModelLabDevBuildDecisionResult,
     ModelRegistryReading,
@@ -13,6 +14,7 @@ from omnimarket.models.lab_dev_build.model_lab_dev_build_decision import (
 __all__: list[str] = [
     "EnumDevBuildAction",
     "ModelDevBuild",
+    "ModelInfraBaseReading",
     "ModelLabDevBuildDecisionRequest",
     "ModelLabDevBuildDecisionResult",
     "ModelRegistryReading",
