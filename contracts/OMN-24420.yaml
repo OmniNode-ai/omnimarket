@@ -65,6 +65,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_merged_change_reading_effect -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24420-ac3-deployed-log
+  description: consumer groups under a deployed environment prefix read as joins, and a log with no publish line reads published unread
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_merged_change_reading_effect/test_runtime_log_source.py::test_dev_runtime_consumer_groups_read_as_joins tests/nodes/node_merged_change_reading_effect/test_runtime_log_source.py::test_failing_control_a_healthy_log_with_no_publish_line_reads_published_unread -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn24420-integration-proof
   description: the reading nodes' focused tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
   source: manual
