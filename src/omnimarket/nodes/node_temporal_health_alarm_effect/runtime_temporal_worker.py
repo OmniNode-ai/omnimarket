@@ -4,8 +4,9 @@
 
 One persistent unit serves every task queue the ``worker`` block of this node's contract declares: workflow 1 (the
 primary, ``worker.module``) and each ``worker.also_serves`` entry (the reader, the closer and the prune workflow). Each is
-started as a child, ``python -m <module> <args>`` run in the environment of the checkout the unit names in
-``$<worker.project_environment>`` (``uv run --frozen --project``), against the address in the contract
+started as a child, ``python -m <module> <args>`` run with the interpreter at the real path of the environment of the
+checkout the unit names in ``$<worker.project_environment>`` (``<checkout>/.venv``, resolved once at start, never
+``uv run``), so a switch of ``.venv`` while the worker runs changes nothing for its children; against the address in the contract
 (``ONEX_TEMPORAL_ADDRESS`` and ``ONEX_TEMPORAL_NAMESPACE`` override it). When any child ends, the others are ended and
 this process exits non-zero, so the unit's ``Restart=on-failure`` starts every queue again; a worker that cannot reach the
 server ends the same way. One exit is not a failure of the unit: a child that ends with ``EXIT_UNCONFIGURED`` (78, its
@@ -33,7 +34,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import signal
 import socket
 import subprocess
@@ -47,6 +47,7 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.process_environment import process_environment
 from omnimarket.nodes.node_temporal_health_alarm_effect.handlers.handler_temporal_unconfigured_worker import (
     HandlerTemporalUnconfiguredWorker,
 )
@@ -157,16 +158,27 @@ def module_present(project: Path, module: str) -> bool:
     return path.is_dir() or path.with_suffix(".py").is_file()
 
 
+def environment_root(project: Path) -> Path:
+    """The real folder of the checkout's environment; refused when it holds no interpreter."""
+    root = (project / ".venv").resolve()
+    if not (root / "bin" / "python").exists():
+        raise ValueError(f"{project} has no environment: {root}/bin/python is missing")
+    return root
+
+
+def child_environment(environment: Path, environ: dict[str, str]) -> dict[str, str]:
+    """The children's environment: the pinned environment's programs first on PATH, as ``uv run`` put them."""
+    path = str(environment / "bin")
+    if environ.get("PATH"):
+        path = f"{path}{os.pathsep}{environ['PATH']}"
+    return {**environ, "PATH": path, "VIRTUAL_ENV": str(environment)}
+
+
 def worker_argv(
-    project: Path, uv: str, module: str, args: list[str], values: dict[str, str]
+    environment: Path, module: str, args: list[str], values: dict[str, str]
 ) -> list[str]:
     return [
-        uv,
-        "run",
-        "--frozen",
-        "--project",
-        str(project),
-        "python",
+        str(environment / "bin" / "python"),
         "-m",
         module,
         *[str(arg).format(**values) for arg in args],
@@ -176,7 +188,7 @@ def worker_argv(
 def worker_commands(
     settings: dict[str, Any],
     project: Path,
-    uv: str,
+    environment: Path,
     registry_root: str,
     queues: list[str] | None = None,
 ) -> tuple[list[list[str]], list[str]]:
@@ -207,7 +219,7 @@ def worker_commands(
         pass
     elif module_present(project, str(settings["module"])):
         commands.append(
-            worker_argv(project, uv, str(settings["module"]), primary_args, values)
+            worker_argv(environment, str(settings["module"]), primary_args, values)
         )
     else:
         skipped.append(str(settings["module"]))
@@ -217,7 +229,7 @@ def worker_commands(
             continue
         if module_present(project, module):
             commands.append(
-                worker_argv(project, uv, module, list(entry.get("args") or []), values)
+                worker_argv(environment, module, list(entry.get("args") or []), values)
             )
         else:
             skipped.append(module)
@@ -461,11 +473,11 @@ def main(argv: list[str] | None = None) -> int:
             )
             return EXIT_UNKNOWN_QUEUE
     project = worker_project(settings)
-    uv = shutil.which("uv")
-    if uv is None:
-        raise ValueError("uv is not on PATH")
+    environment = (
+        (project / ".venv").resolve() if args.probe else environment_root(project)
+    )
     commands, skipped = worker_commands(
-        settings, project, uv, args.registry_root, selected
+        settings, project, environment, args.registry_root, selected
     )
     served = [command[command.index("-m") + 1] for command in commands]
     subset: dict[str, Any] = {}
@@ -489,7 +501,7 @@ def main(argv: list[str] | None = None) -> int:
             + "\n"
         )
         return 0
-    environ = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+    environ = child_environment(environment, dict(process_environment()))
     sys.stdout.write(
         json.dumps({"start": commands, "skipped": skipped, **subset}) + "\n"
     )

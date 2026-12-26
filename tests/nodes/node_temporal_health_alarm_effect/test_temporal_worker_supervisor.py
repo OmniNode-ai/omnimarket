@@ -96,7 +96,9 @@ def test_one_command_per_declared_worker_the_checkout_carries(
         LANDING,
     )
     settings = _settings(monkeypatch)
-    commands, skipped = worker.worker_commands(settings, project, "uv", "/omni")
+    commands, skipped = worker.worker_commands(
+        settings, project, project / ".venv", "/omni"
+    )
     assert skipped == []
     assert [c[c.index("-m") + 1] for c in commands] == [
         PRIMARY,
@@ -109,7 +111,7 @@ def test_one_command_per_declared_worker_the_checkout_carries(
         LANDING,
     ]
     for command in commands:
-        assert command[:5] == ["uv", "run", "--frozen", "--project", str(project)]
+        assert command[:2] == [str(project / ".venv" / "bin" / "python"), "-m"]
     closer = commands[2]
     assert closer[closer.index("-m") + 2] == "worker"
     assert closer[closer.index("--target-host") + 1] == "127.0.0.1:7233"
@@ -122,7 +124,7 @@ def test_a_worker_whose_module_the_checkout_lacks_is_left_out_and_named(
 ) -> None:
     project = _project(tmp_path, PRIMARY, CLOSER)
     commands, skipped = worker.worker_commands(
-        _settings(monkeypatch), project, "uv", "/omni"
+        _settings(monkeypatch), project, project / ".venv", "/omni"
     )
     assert [c[c.index("-m") + 1] for c in commands] == [PRIMARY, CLOSER]
     assert sorted(skipped) == sorted(
@@ -139,7 +141,9 @@ def test_a_checkout_without_the_primary_still_serves_the_other_queues(
     monkeypatch.setenv("ONEX_TEMPORAL_WORKER_PROJECT", str(project))
     settings = _settings(monkeypatch)
     assert worker.worker_project(settings) == project
-    commands, skipped = worker.worker_commands(settings, project, "uv", "/omni")
+    commands, skipped = worker.worker_commands(
+        settings, project, project / ".venv", "/omni"
+    )
     assert [c[c.index("-m") + 1] for c in commands] == [
         READER,
         CLOSER,

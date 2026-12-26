@@ -122,6 +122,11 @@ command_line:
 # kept previous copy or live process names are removed; this many of the newest of them are kept besides (OMN-26097).
 branch_installs:
   extra_revisions_kept: 0
+# A project with a lock runs from <project>/.venvs/<fingerprint of lock, project file and interpreter>, built once, made
+# read-only and linked as <project>/.venv (OMN-28506). Each optional dependency group below that the project declares is
+# built into it.
+environment:
+  extras: [temporal]
 # The registry_module_tick units this node renders. Placeholders in `environment` values: {home}, {registry_root},
 # {workspace_config_root}, {plans_path}, {marketplace_root} (request inputs, refused when named and not given), and
 # {overlays_root}: the overlays directory of the clone the lab_hosts overlay declares for the host the request names
