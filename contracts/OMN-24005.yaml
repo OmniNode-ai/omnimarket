@@ -8,6 +8,14 @@ is_seam_ticket: true
 interface_change: true
 interfaces_touched:
 - topics
+context:
+  ac_binding_provenance:
+    dod-omn24005-ac6:
+    - label: AC6
+      criterion_hash: a18cb10a46d27003a0546e50cc0047557663d957edf0fcc22c949cb1c2b4d835
+      proposed_by: lane=q-brokerread24005-0425
+      accepted_by: lane=q-accept9159acl-0850
+      accepted_at: '2026-12-26T09:07:37Z'
 requirements:
 - id: req-omn24005-coverage-readiness
   statement: A new contract topic with no declared grant and no baseline entry is refused by name; a node asks whether the broker holds its derived rows and is told the missing rows or ready.
@@ -87,12 +95,6 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC6
-  ac_bindings:
-  - label: AC6
-    criterion_hash: a18cb10a46d27003a0546e50cc0047557663d957edf0fcc22c949cb1c2b4d835
-    proposed_by: lane=q-brokerread24005-0425
-    accepted_by: lane=q-accept9159acl-0850
-    accepted_at: '2026-12-26T09:07:37Z'
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_broker_acl_reconcile_effect/test_scheduled_check_omn24005.py -q -p no:randomly --no-cov
