@@ -11,7 +11,7 @@ resolution-markers = [
 [manifest]
 overrides = [
     { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261225082526-7225d4e68f40" },
-    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261226165203-dae0c131db9f" },
+    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261226212622-c6ca0d719568" },
     { name = "omnibase-spi", git = "https://github.com/OmniNode-ai/omnibase_spi.git?tag=dev-20261108170744-52946639a23a" },
     { name = "websockets", specifier = ">=17.4" },
 ]
@@ -3086,7 +3086,7 @@ dependencies = [
 [[package]]
 name = "omnibase-infra"
 version = "0.38.113"
-source = { git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261226165203-dae0c131db9f#dae0c131db9f7a9e29ed0d7a47a4f512d820e63c" }
+source = { git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261226212622-c6ca0d719568#c6ca0d719568ab938e876fb911195fc906dd6eae" }
 dependencies = [
     { name = "a2a-sdk" },
     { name = "aiofiles" },
@@ -3238,7 +3238,7 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.18.0" },
     { name = "mcp", specifier = ">=2.3.0,<3" },
     { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261225082526-7225d4e68f40" },
-    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261226165203-dae0c131db9f" },
+    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261226212622-c6ca0d719568" },
     { name = "omnibase-spi", git = "https://github.com/OmniNode-ai/omnibase_spi.git?tag=dev-20261108170744-52946639a23a" },
     { name = "omninode-memory", git = "https://github.com/OmniNode-ai/omnimemory.git?tag=dev-20261226030449-f8d86809fb51" },
     { name = "packaging", specifier = ">=24.0" },
