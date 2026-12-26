@@ -36,6 +36,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct typed handler invocation or package command entry point.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_provider_model_catalogue_effect, run by the Routing Tier Bindability workflow on each pull request
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: impure

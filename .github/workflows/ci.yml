@@ -673,13 +673,18 @@ jobs:
       # not touch are not scanned, so the findings that predate the gate stay
       # visible in a full scan without blocking unrelated PRs.
       # SYNC with pre-commit hook 'contract-overlay-boundary'.
+      # OMN-28399: this step and the contract lab surface, broker permission and seam field diff steps below compare with the
+      # commit the checked-out merge was made on (the common commit of the base branch and HEAD), never with the branch's
+      # newest commit, which may have moved since.
       - name: Contract overlay boundary gate (changed contracts)
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
           if [ -n "$BASE_REF" ]; then
-            git fetch origin "$BASE_REF" --no-tags
-            REF="origin/$BASE_REF"
+            if ! git fetch origin "$BASE_REF" --no-tags || ! REF="$(git merge-base "origin/$BASE_REF" HEAD)"; then
+              echo "::error::git gave no common commit of origin/$BASE_REF and the checked-out tree, so there is no base to compare with"
+              exit 1
+            fi
           else
             REF="HEAD~1"
           fi
@@ -691,8 +696,10 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           if [ -n "$BASE_REF" ]; then
-            git fetch origin "$BASE_REF" --no-tags
-            REF="origin/$BASE_REF"
+            if ! git fetch origin "$BASE_REF" --no-tags || ! REF="$(git merge-base "origin/$BASE_REF" HEAD)"; then
+              echo "::error::git gave no common commit of origin/$BASE_REF and the checked-out tree, so there is no base to compare with"
+              exit 1
+            fi
           else
             REF="HEAD~1"
           fi
@@ -789,8 +796,10 @@ jobs:
         run: |
           uv run pytest tests/nodes/node_broker_acl_overlay_render_compute/test_coverage_gate.py -q -n 0 -p no:randomly --no-cov
           if [ -n "$BASE_REF" ]; then
-            git fetch origin "$BASE_REF" --no-tags
-            REF="origin/$BASE_REF"
+            if ! git fetch origin "$BASE_REF" --no-tags || ! REF="$(git merge-base "origin/$BASE_REF" HEAD)"; then
+              echo "::error::git gave no common commit of origin/$BASE_REF and the checked-out tree, so there is no base to compare with"
+              exit 1
+            fi
           else
             REF="HEAD~1"
           fi
@@ -803,8 +812,10 @@ jobs:
         run: |
           uv run pytest tests/nodes/node_seam_field_diff_compute tests/nodes/node_seam_field_diff_check_effect -q -n 0 -p no:randomly --no-cov
           if [ -n "$BASE_REF" ]; then
-            git fetch origin "$BASE_REF" --no-tags
-            REF="origin/$BASE_REF"
+            if ! git fetch origin "$BASE_REF" --no-tags || ! REF="$(git merge-base "origin/$BASE_REF" HEAD)"; then
+              echo "::error::git gave no common commit of origin/$BASE_REF and the checked-out tree, so there is no base to compare with"
+              exit 1
+            fi
           else
             REF="HEAD~1"
           fi
@@ -1770,8 +1781,11 @@ jobs:
     # OMN-26446: detect-changes now needs dev-tree-pass-probe, which is skipped on a pull
     # request. A skipped ancestor skips this job under the implicit success(), so no shard
     # ran and Coverage Sweep Gate found no artifacts. Name the two results this job needs.
+    # OMN-26094: not always(). GitHub lets an always() job run on after its run is cancelled,
+    # so a newer push left up to 20 machines testing the old head, and the new run waited for
+    # them. !cancelled() still starts the job after a skipped ancestor.
     if: >-
-      always() && needs.repo-evidence-preflight.result == 'success' && needs.detect-changes.result == 'success' && !github.event.pull_request.draft
+      !cancelled() && needs.repo-evidence-preflight.result == 'success' && needs.detect-changes.result == 'success' && !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     # OMN-18405: no timeout-minutes meant a stuck shard fell back to GitHub's
     # implicit 360m job default. Measured p95 across 524 successful shards

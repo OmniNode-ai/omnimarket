@@ -76,6 +76,14 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-28167: the power limit of each GPU of a lab host, by host and card name. The net unit installer writes it into the
+  # boot unit that applies the limits; no file of record holds it.
+  - overlay_id: gpu_power_limits
+    loader_asserted: false
+    key: hosts
+    path: hosts
+    document_model: "omnimarket.nodes.node_host_installer_net_units.models.model_gpu_power_limits:ModelGpuPowerLimitsOverlay"
+    first_document: {}
   # OMN-17427: the Concord bridge's settings (namespace, images, delivery and reconnect times, backup). The node's contract
   # holds the defaults; the document holds only what differs from them.
   - overlay_id: node_concord_bridge_effect
@@ -991,6 +999,14 @@ settable_settings:
     key: lab_fallback_dns_hosts
     path: lab_fallback_dns_hosts
     document_model: "omnimarket.nodes.node_host_installer_net_units.models.model_lab_fallback_dns:ModelLabFallbackDnsOverlay"
+    first_document: {}
+  # OMN-28167: when each lab host that monitors its own UPS stops itself on battery: charge and runtime limits and the measured
+  # time the host needs to stop. The net unit installer writes them into ups.conf; no file holds them.
+  - overlay_id: nut_ups_limits
+    loader_asserted: false
+    key: hosts
+    path: hosts
+    document_model: "omnimarket.nodes.node_host_installer_net_units.models.model_nut_low_battery:ModelNutLowBatteryOverlay"
     first_document: {}
   # OMN-26484: the age past which a held dev deploy command raises its alarm. The dev roll window gate reads its policy from this
   # overlay on every tick, so a value set here moves the alarm on the next tick; an unset value (null) switches the alarm off.
