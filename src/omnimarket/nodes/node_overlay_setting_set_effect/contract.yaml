@@ -364,6 +364,15 @@ settable_settings:
     # The gateway document has required keys with no default, so the value is the whole document; the first set creates the record.
     first_document: {}
     whole_document: true
+  # OMN-18873: how many delegation runs one job (caller lane) may have in flight on one host. The number lives only in
+  # the store; handlers/delegation_caller_bound_reader.py reads it.
+  - overlay_id: delegate_caller_bound
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.overlay_documents.model_delegate_caller_bound_overlay:ModelDelegateCallerBoundOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-27115: the cloud dev check target's gateway row, the same shape as delegation_check_gateway (gateway URL, tenant slug, credential
   # secret name, chosen provider and model). The lab row is untouched; the probe reads this row only for the cloud_dev check target.
   - overlay_id: delegation_check_gateway_cloud_dev
@@ -1101,6 +1110,15 @@ settable_settings:
     path: excluded_ticket_ids
     document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer:ModelSprintCloserExclusions"
     first_document: {}
+  # OMN-28279: where a code job publishes its planned and ended events (one of bus_lane and kafka_bootstrap) and how long a publish may
+  # take. A store without the record publishes nothing, so the first ``document`` set creates it. The document holds no secret.
+  - overlay_id: node_delegated_code_edit_orchestrator_events
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.handlers.code_job_event_publisher:CodeJobEventSettings"
+    first_document: {}
+    whole_document: true
   # OMN-28343: the bar a judgement trial is read against. The set value replaces the record whole, and the model needs all
   # its keys, so a record that lacks one is refused. No file and no code holds a value.
   - overlay_id: judgement_trial_bar
