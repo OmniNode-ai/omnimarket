@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -36,9 +37,12 @@ def walks(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     seen: list[str] = []
     real_walk = host_disk_classes.walk_entry
 
-    def counting_walk(path: Path) -> host_disk_classes._Walk:
+    def counting_walk(
+        path: Path, spent: Callable[[], bool] | None = None
+    ) -> host_disk_classes._Walk:
+        walked = real_walk(path, spent)
         seen.append(path.name)
-        return real_walk(path)
+        return walked
 
     monkeypatch.setattr(host_disk_classes, "walk_entry", counting_walk)
     return seen

@@ -2,7 +2,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-28174
 title: "A daily disk check goes red by itself and a drill proves the disk alarms"
 summary: The watermark node gets a drill that makes three disk faults on a small volume and a timer of its own and asks whether each wrote its ledger row and reached the alert channel. An alarm is now posted to the channel when it begins and when it ends, a stopped upkeep timer, a unit that fails every run and a mounted volume no setting declares are faults, and one host writes a daily verdict over every host whose week stays red until seven days in a row were green.
-delivers: [AC8]
+delivers: [AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -22,6 +22,11 @@ requirements:
     acceptance:
       - id: AC4
         statement: "AC4: a disk watermark run stopped by its start timeout during the folder scan has already noted its reading in the host's day file and judged the day before -- falsifier: uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_day_noted_before_scan.py fails when a scan that never returns leaves no reading in the day file"
+  - id: req-omn28174-scan-inside-entry
+    statement: One large entry does not carry the folder scan past its share of the start timeout.
+    acceptance:
+      - id: AC5
+        statement: "AC5: the folder class scan of a disk watermark run ends within its share of the start timeout even when one entry of a class root takes longer than that share to walk, naming the class as partly read, so a run over a large runs folder publishes its reading -- falsifier: uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_scan_stops_inside_one_entry.py fails when one slow entry makes the scan run past its share"
   - id: req-omn28174-stopped-run-alarm
     statement: A run the start timeout ends in the folder scan has already raised a volume past its mark.
     acceptance:
@@ -69,6 +74,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_day_noted_before_scan.py -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn28174-scan-inside-entry
+    description: A run whose one slow entry alone spends the scan budget stops inside it, reads the class as unread with the count, and publishes the reading.
+    source: manual
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_scan_stops_inside_one_entry.py -q -n 0 --no-cov
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn28174-alarm-before-scan
     description: A scan that never returns leaves the ledger row and the channel post of a volume past its page mark.
