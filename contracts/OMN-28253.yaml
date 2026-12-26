@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: "1.0.0"
+ticket_id: "OMN-28253"
+title: "Concord work and messages are published on the bus"
+summary: >-
+  node_concord_row_publish_effect reads the work and message rows of a Concord store named by a setting and publishes
+  each once with its full text. AC2, the read-back from a real store and bus, stays open: it is bound by no check here.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-concord-row-publish"
+    statement: >-
+      Each work and message row of the Concord store the settings name reaches the bus once with its full text.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a new node node_concord_row_publish_effect reads new work and message rows from the Concord store named by a setting and publishes each once with its full text, keeping its read position across restarts -- falsifier: uv run pytest tests/unit/nodes/node_concord_row_publish_effect -q with a recorded store fixture fails at the merge base"
+evidence_requirements:
+  - kind: "tests"
+    description: "The publisher's cases pass at the pushed head."
+    command: "uv run pytest tests/unit/nodes/node_concord_row_publish_effect -q --no-cov -p no:randomly"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28253-concord-row-publish"
+    description: "AC1: each work and message row of a recorded store fixture is published once with its full text and a restart publishes only new rows. The node does not exist at the merge base, so every case fails there."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_concord_row_publish_effect -q --no-cov -p no:randomly --refuse-skips"
+        cwd: "."
+  - id: "dod-omn28253-integration-proof"
+    description: "Run the publisher tests at the pushed revision on a lab worker. It binds no criterion."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28253 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_concord_row_publish_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: "."
