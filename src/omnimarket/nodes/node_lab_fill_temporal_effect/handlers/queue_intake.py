@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
@@ -1152,6 +1153,70 @@ def reading_trigger_refusals(ticket: str, brief: str) -> tuple[str, ...]:
     )
 
 
+class DeliversComparison(NamedTuple):
+    """A continued line's labels, the labels its pull request's head delivers, and the ticket's open labels."""
+
+    proves: tuple[str, ...]
+    delivered: tuple[str, ...]
+    open_on_ticket: tuple[str, ...]
+
+
+class DeliversGap(NamedTuple):
+    """The delivered labels the line leaves out, and the labels its ``proves:`` cell has to name."""
+
+    left_out: tuple[str, ...]
+    cell: tuple[str, ...]
+
+
+def _label_number(label: str) -> int:
+    """The number of ``AC<n>``; 0 for a label of another shape."""
+    return int(label[2:]) if label.startswith("AC") and label[2:].isdigit() else 0
+
+
+def compare_delivers(asked: DeliversComparison) -> DeliversGap:
+    """The delivered labels the line leaves out, and the cell its ``proves:`` line has to name."""
+    proves = tuple(dict.fromkeys(label.upper() for label in asked.proves))
+    delivered = tuple(dict.fromkeys(label.upper() for label in asked.delivered))
+    open_on_ticket = {label.upper() for label in asked.open_on_ticket}
+    left_out = tuple(label for label in delivered if label not in proves)
+    if not left_out:
+        return DeliversGap((), ())
+    cell = tuple(
+        sorted(
+            dict.fromkeys(
+                [*delivered, *(label for label in proves if label in open_on_ticket)]
+            ),
+            key=_label_number,
+        )
+    )
+    return DeliversGap(left_out, cell)
+
+
+DELIVERS_LEFT_OUT = "DELIVERS-LEFT-OUT"
+#: Told each thing the door could not read, which refuses nothing.
+Say = Callable[[str], None]
+
+
+def _say_to_stderr(note: str) -> None:
+    sys.stderr.write(f"lane-queue {note}\n")
+
+
+def _left_out_refusals(
+    ticket: str, pr: str, brief: str, delivered: tuple[str, ...]
+) -> list[str]:
+    """The refusal of a continued line whose ``proves:`` leaves out a label its pull request's head delivers."""
+    gap = compare_delivers(
+        DeliversComparison(delivers_of(brief), delivered, open_labels(ticket, brief))
+    )
+    if not gap.left_out:
+        return []
+    return [
+        f"{DELIVERS_LEFT_OUT} {pr} on {ticket}: `proves:` leaves out {', '.join(gap.left_out)}, which `delivers:` of "
+        f"contracts/{ticket}.yaml at its head names, and the check before the pull request refuses that list; fix: "
+        f"put `proves: {', '.join(gap.cell)}` in place of the line's `proves:`"
+    ]
+
+
 def row_verdict(
     ticket: str,
     repo: str,
@@ -1169,13 +1234,35 @@ def row_verdict(
     last_partial_at: PartialAt | None = None,
     latest_roll_at: RollAt | None = None,
     host: str = "",
+    head_delivers: HeadDeliversReader | None = None,
+    say: Say = _say_to_stderr,
 ) -> tuple[str, ...]:
-    """Every refusal of one line, none when it may be sent; a row parked within 24 hours and still refused is one ``PARKED``."""
+    """Every refusal of one line, none when it may be sent; a row parked within 24 hours and still refused is one ``PARKED``.
+
+    ``head_delivers`` is asked only about a code line that continues the pull request of its ``pr`` cell.
+    """
+    left_out: list[str] = []
+    claimed = brief
+    if (
+        head_delivers is not None
+        and not is_read_only(brief)
+        and continues_change(pr, brief)
+    ):
+        found = head_delivers(pr, ticket)
+        if found.unread:
+            say(
+                f"HEAD-DELIVERS-UNREAD {pr} on {ticket}: {found.unread}; `proves:` was not compared"
+            )
+        else:
+            left_out = _left_out_refusals(ticket, pr, brief, found.labels)
+            # The head's labels are claimed by the change already, so one a lane cannot show refuses nothing.
+            claimed = f"{without_head_delivers(brief)}\nhead-delivers: {', '.join(found.labels)}"
     refusals = [
+        *left_out,
         *intake_problems(
             ticket,
             pr,
-            brief,
+            claimed,
             kept_out=kept_out,
             environ=environ,
             repo=repo,
@@ -1206,6 +1293,8 @@ def batch_verdicts(
     environ: Mapping[str, str] | None = None,
     last_partial_at: PartialAt | None = None,
     latest_roll_at: RollAt | None = None,
+    head_delivers: HeadDeliversReader | None = None,
+    say: Say = _say_to_stderr,
 ) -> list[tuple[str, tuple[str, ...]]]:
     """Exactly one ``(name, refusals)`` pair per input row, in order; a short row, blank name, comment or repeat is refused."""
     out: list[tuple[str, tuple[str, ...]]] = []
@@ -1243,6 +1332,8 @@ def batch_verdicts(
                         last_partial_at=last_partial_at,
                         latest_roll_at=latest_roll_at,
                         host=host,
+                        head_delivers=head_delivers,
+                        say=say,
                     ),
                 )
             )
@@ -1500,6 +1591,7 @@ def build_producer_row(
     last_partial_at: PartialAt | None = None,
     latest_roll_at: RollAt | None = None,
     base: str = SITE_BASE,
+    head_delivers: HeadDeliversReader | None = None,
 ) -> ProducerRow:
     """The one call a fill producer makes per row: declare the site, quote the live criteria, name what it proves, ask the door.
 
@@ -1547,6 +1639,7 @@ def build_producer_row(
         environ=environ,
         last_partial_at=last_partial_at,
         latest_roll_at=latest_roll_at,
+        head_delivers=head_delivers,
     )
     if refusals:
         return ProducerRow(ROW_REFUSED, "", refusals)

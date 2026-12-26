@@ -10,7 +10,10 @@ from typing import Any
 import pytest
 
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    HeadDelivers,
     ProvesDecision,
+    batch_verdicts,
+    build_producer_row,
     declare_or_park,
     declare_row_proves,
     delivers_line,
@@ -245,3 +248,176 @@ def test_fill_line_proves_door_code_row_never_binds_an_unshowable_criterion(
         now=NOW,
     )
     assert not [r for r in refusals if r.startswith("CRITERIA-FIT")]
+
+
+# A continued change whose line leaves a delivered label out (OMN-28196 AC4).
+EIGHT = ("AC1", "AC2", "AC3", "AC4", "AC6", "AC7", "AC8", "AC9")
+MANY = [f"AC{n}: criterion {n} -- falsifier: pytest tests/a.py" for n in range(1, 10)]
+MARK = "DELIVERS-LEFT-OUT"
+
+
+def _continued(
+    proves: str,
+    head: HeadDelivers,
+    *said: str,
+    pr: str = PR,
+    criteria: list[str] = MANY,
+    kind: str = "code",
+    heads: dict[str, HeadDelivers] | None = None,
+) -> tuple[tuple[str, ...], list[tuple[str, str]], list[str]]:
+    """``(refusals, heads read, notes said)`` of one line at the door."""
+    asked: list[tuple[str, str]] = []
+    notes: list[str] = []
+
+    def read(ref: str, ticket: str) -> HeadDelivers:
+        asked.append((ref, ticket))
+        return head if heads is None else heads[ref]
+
+    quote = "\n".join([f"ticket-criteria: {TICKET}", *(f"> {c}" for c in criteria)])
+    brief = "\n".join(
+        [
+            f"kind: {kind}",
+            "fix-site: pkg@dev:src/pkg/app.py",
+            quote,
+            f"proves: {proves}",
+            *said,
+        ]
+    )
+    refusals = row_verdict(
+        TICKET,
+        "pkg",
+        pr,
+        brief,
+        live_criteria=criteria,
+        base_tree=_tree,
+        public_repos=frozenset(),
+        parked={},
+        now=NOW,
+        head_delivers=read,
+        say=notes.append,
+    )
+    return refusals, asked, notes
+
+
+def _cell(refusals: tuple[str, ...]) -> str:
+    (only,) = [r for r in refusals if r.startswith(MARK)]
+    return only.partition("`proves: ")[2].partition("`")[0]
+
+
+@pytest.mark.parametrize(
+    ("proves", "head", "cell"),
+    [
+        ("AC1", ("AC1", "AC2"), "AC1, AC2"),
+        ("AC8, AC9", EIGHT, ", ".join(EIGHT)),
+        ("AC8, AC9", EIGHT[:6], ", ".join(EIGHT)),
+        ("AC1, AC3", ("AC1", "AC2"), "AC1, AC2, AC3"),
+        ("AC10", ("AC2",), "AC2"),
+        ("AC2", ("AC10", "AC2"), "AC2, AC10"),
+    ],
+)
+def test_delivers_differs_refused_with_the_cell_to_use(
+    proves: str, head: tuple[str, ...], cell: str
+) -> None:
+    refusals, asked, _ = _continued(proves, HeadDelivers(head))
+    assert _cell(refusals) == cell
+    assert asked == [(PR, TICKET)]
+    again, _, _ = _continued(cell, HeadDelivers(head))
+    assert again == ()
+
+
+@pytest.mark.parametrize("proves", ["AC2, AC1", "AC1 AC2", "AC2, AC1, AC3"])
+def test_delivers_differs_kept_when_nothing_is_left_out(proves: str) -> None:
+    refusals, _, _ = _continued(proves, HeadDelivers(("AC1", "AC2")))
+    assert not [r for r in refusals if r.startswith(MARK)]
+
+
+def test_delivers_differs_label_off_the_ticket_is_refused_once() -> None:
+    refusals, _, _ = _continued("AC1, AC12", HeadDelivers(("AC1",)))
+    assert len(refusals) == 1
+    assert refusals[0].startswith("CRITERIA-FIT")
+
+
+def test_delivers_differs_printed_cell_passes_with_a_label_no_lane_shows() -> None:
+    head = HeadDelivers(("AC1", "AC4"))
+    refusals, _, _ = _continued("AC1", head, criteria=CRITERIA)
+    assert _cell(refusals) == "AC1, AC4"
+    assert len(refusals) == 1
+    assert _continued("AC1, AC4", head, criteria=CRITERIA)[0] == ()
+
+
+def test_delivers_differs_unread_contract_is_said_and_not_taken_as_empty() -> None:
+    why = "head abc of pkg#7 cannot be read in the local clone"
+    refusals, _, notes = _continued("AC1", HeadDelivers((), why))
+    assert refusals == ()
+    (note,) = notes
+    assert why in note
+    assert "not compared" in note
+    assert _continued("AC1", HeadDelivers(("AC1",)))[2] == []
+
+
+@pytest.mark.parametrize(
+    ("said", "pr", "kind"),
+    [
+        ((), "-", "code"),
+        ((f"cites-pr={PR}",), PR, "code"),
+        ((f"supersedes-pr={PR}",), PR, "code"),
+        ((), PR, "analysis"),
+    ],
+)
+def test_delivers_differs_line_that_delivers_no_continued_change_is_not_read(
+    said: tuple[str, ...], pr: str, kind: str
+) -> None:
+    refusals, asked, notes = _continued(
+        "AC1", HeadDelivers(("AC1", "AC2")), *said, pr=pr, kind=kind
+    )
+    assert asked == []
+    assert notes == []
+    assert not [r for r in refusals if r.startswith(MARK)]
+
+
+def test_delivers_differs_two_pull_requests_compare_the_pr_cell_only() -> None:
+    heads = {PR: HeadDelivers(("AC1",)), "pkg#8": HeadDelivers(("AC1", "AC2"))}
+    refusals, asked, _ = _continued("AC1", heads[PR], "cites-pr=pkg#8", heads=heads)
+    assert refusals == ()
+    assert asked == [(PR, TICKET)]
+
+
+def test_delivers_differs_batch_hands_the_reader_to_each_line() -> None:
+    quote = "\n".join([f"ticket-criteria: {TICKET}", *(f"> {c}" for c in MANY)])
+    brief = f"kind: code\nfix-site: pkg@dev:src/pkg/app.py\n{quote}\nproves: AC1"
+    ((_, refusals),) = batch_verdicts(
+        [["q-a", TICKET, "pkg", "lab", PR, brief, "sonnet"]],
+        live_criteria=MANY,
+        base_tree=_tree,
+        public_repos=frozenset(),
+        parked={},
+        now=NOW,
+        head_delivers=lambda *_: HeadDelivers(("AC1", "AC2")),
+    )
+    assert _cell(refusals) == "AC1, AC2"
+
+
+def test_delivers_differs_producer_row_that_drops_a_delivered_label_is_refused() -> (
+    None
+):
+    """The producer names only what one lane shows; the pre-pull-request check wants the whole list."""
+    row = build_producer_row(
+        TICKET,
+        "pkg",
+        PR,
+        f"kind: code\ncontinues-pr={PR}",
+        ticket_title="Ticket title",
+        ticket_text="src/pkg/app.py",
+        ticket_state="Backlog",
+        live_criteria=CRITERIA,
+        pr_files=["src/pkg/app.py"],
+        pr_title="Change the thing",
+        contract={"delivers": ["AC1", "AC4"]},
+        tree_for=_tree,
+        public_repos=frozenset(),
+        parked={},
+        now=NOW,
+        head_delivers=lambda *_: HeadDelivers(("AC1", "AC4")),
+    )
+    assert (row.status, row.brief) == ("refused", "")
+    assert _cell(row.refusals) == "AC1, AC4"
