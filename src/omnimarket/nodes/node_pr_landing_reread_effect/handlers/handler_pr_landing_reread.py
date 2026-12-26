@@ -33,7 +33,6 @@ from omnimarket.handlers.pr_landing_reading_due import (
     interval_number,
     reading_is_due,
 )
-from omnimarket.handlers.pr_landing_reading_rows import read_reading_rows
 from omnimarket.handlers.pr_landing_reading_setting import load_reading_interval
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
 from omnimarket.models.model_pr_landing_reading_due import (
@@ -43,6 +42,9 @@ from omnimarket.models.model_pr_landing_reconcile_command import (
     ModelPrLandingReconcileCommand,
 )
 from omnimarket.models.model_runtime_tick_schedule import ModelRuntimeTickScheduleConfig
+from omnimarket.nodes.node_pr_landing_reread_effect.handlers.pr_landing_reading_rows import (
+    read_reading_rows,
+)
 
 NODE_NAME = "node_pr_landing_reread_effect"
 

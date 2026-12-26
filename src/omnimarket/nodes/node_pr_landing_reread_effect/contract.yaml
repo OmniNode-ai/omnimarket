@@ -66,9 +66,9 @@ published_events:
     topic: onex.cmd.omnimarket.pr-landing-reconcile-requested.v1
     description: "Ask for one reading of one due landing row."
 
-# The database the unfinished landing rows are read from, by the name of its variable.
+# The database the unfinished landing rows are read from, by secret ref.
 row_source:
-  dsn_env: OMNIBASE_INFRA_DB_URL
+  database_url_secret_ref: env:OMNIBASE_INFRA_DB_URL
   table: pr_landing_workflow_state
   access: read
 
@@ -90,6 +90,8 @@ broker_acl_grants:
 
 metadata:
   description: "Runtime-tick prompt that reads held pull requests again"
+  # The row reader in handlers/ opens a database connection, read only.
+  transport_type: DATABASE
   author: "OmniNode Team"
   license: MIT
   created: "2026-12-26"

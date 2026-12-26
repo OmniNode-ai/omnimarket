@@ -2,19 +2,20 @@
 # SPDX-License-Identifier: MIT
 """Read-only: the unfinished landing rows the reread node looks at (OMN-28437).
 
-One connection per read, closed again. The variable that names the database is
-declared in the reread node's contract, as the landing orchestrator declares the
-one its gate facts are read from.
+One connection per read, closed again. The reread node's contract declares the
+database by secret ref, and the projection runtime's resolver turns the ref into
+the address, so no setting is read here.
 """
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from importlib import resources
 from typing import Any
 
 import yaml
+
+from omnimarket.projection.runner import _resolve_database_url_secret_ref
 
 _NODE_PACKAGE = "omnimarket.nodes.node_pr_landing_reread_effect"
 _ROWS_SQL = (
@@ -23,23 +24,16 @@ _ROWS_SQL = (
 )
 
 
-class PrLandingReadingRowsError(RuntimeError):
-    """The landing rows cannot be read: the database is not named."""
-
-
-def _dsn_env() -> str:
+def _database_url_secret_ref() -> str:
     text = resources.files(_NODE_PACKAGE).joinpath("contract.yaml").read_text()
-    return str(yaml.safe_load(text)["row_source"]["dsn_env"])
+    return str(yaml.safe_load(text)["row_source"]["database_url_secret_ref"])
 
 
 async def read_reading_rows() -> list[Mapping[str, Any]]:
     """Every row that is not finished."""
     import asyncpg
 
-    name = _dsn_env()
-    dsn = os.environ.get(name, "")
-    if not dsn.strip():
-        raise PrLandingReadingRowsError(f"{name} is unset or empty")
+    dsn = _resolve_database_url_secret_ref(_database_url_secret_ref())
     connection = await asyncpg.connect(  # read-only projection of the state rows
         dsn
     )
@@ -49,4 +43,4 @@ async def read_reading_rows() -> list[Mapping[str, Any]]:
         await connection.close()
 
 
-__all__: list[str] = ["PrLandingReadingRowsError", "read_reading_rows"]
+__all__: list[str] = ["read_reading_rows"]

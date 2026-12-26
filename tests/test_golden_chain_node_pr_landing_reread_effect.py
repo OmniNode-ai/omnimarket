@@ -16,6 +16,9 @@ from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 from omnimarket.nodes.node_pr_landing_reread_effect.handlers.handler_pr_landing_reread import (
     HandlerPrLandingReread,
 )
+from omnimarket.nodes.node_pr_landing_reread_effect.handlers.pr_landing_reading_rows import (
+    read_reading_rows,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -60,3 +63,13 @@ async def test_a_tick_that_opens_an_interval_asks_for_each_due_row() -> None:
     assert command.tick_id.startswith("OmniNode-ai/omnimarket#7@")
     published = yaml.safe_load(_NODE.read_text())["event_bus"]["publish_topics"]
     assert published == [_RECONCILE_TOPIC]
+
+
+async def test_the_row_reader_refuses_an_unresolved_database_secret_ref(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ref = yaml.safe_load(_NODE.read_text())["row_source"]["database_url_secret_ref"]
+    assert ref.startswith("env:")
+    monkeypatch.delenv(ref.removeprefix("env:"), raising=False)
+    with pytest.raises(RuntimeError, match=ref):
+        await read_reading_rows()
