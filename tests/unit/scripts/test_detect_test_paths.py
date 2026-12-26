@@ -1123,6 +1123,13 @@ def test_split_count_by_duration_no_narrowed_shard_past_target() -> None:
     assert narrowed > 0
 
 
+def test_selector_shard_bound_test_carries_its_own_time_limit() -> None:
+    marks = getattr(
+        test_split_count_by_duration_no_narrowed_shard_past_target, "pytestmark", []
+    )
+    assert [mark.args for mark in marks if mark.name == "timeout"] == [(900,)]
+
+
 def test_shards_fit_target_heavy_selection_is_the_planned_matrix(
     tmp_path: Path,
 ) -> None:
