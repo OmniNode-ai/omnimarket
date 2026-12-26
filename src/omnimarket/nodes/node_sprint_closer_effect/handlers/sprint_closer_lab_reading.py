@@ -1,6 +1,10 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Whether a second worker's lab reading answers an "integrated:" requirement (OMN-28327).
+"""Whether a second worker's reading answers a requirement no check answers by itself (OMN-28327, OMN-28336).
+
+An "integrated:" requirement is answered by a reading of a running system. A requirement whose words cannot be read
+as a test run, or whose named test no passing check covers, is answered by a reading that judges a passing behaviour
+check bound to it.
 
 The judging half is pure and reads only the ticket's evidence. The collecting half reads the publications the sources
 hand it, the ticket's merged changes and what each read revision contains, and reports what it could not read as
@@ -23,9 +27,18 @@ from omnimarket.models.criterion_reading import (
     EnumReadingVerdict,
     ModelCriterionReading,
 )
+from omnimarket.models.criterion_reading.model_recorded_check_run import (
+    EnumRecordedRunReason,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_falsifier import (
+    BEHAVIOR_PROOF_CLASS,
+    answering_checks,
+)
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+    EnumCheckStatus,
     EnumFalsifierKind,
     EnumLabReadingHold,
+    EnumReadingKind,
     ModelChangeContainment,
     ModelCriterionFalsifier,
     ModelEligibility,
@@ -189,6 +202,122 @@ def _change_hold(
     return None
 
 
+def with_recorded_runs(ev: ModelTicketEvidence) -> ModelTicketEvidence:
+    """A lab check passes when every label of it has a recorded run that answers, and is otherwise unrun.
+
+    Its detail is then the reason of each label that has none, so it is never reported as failed or passed.
+    """
+    checks = []
+    for check in ev.checks:
+        if not check.lab_commands:
+            checks.append(check)
+            continue
+        labels = check.lab_labels
+        found = {
+            a.label: a for a in ev.recorded_runs if a.evidence_id == check.evidence_id
+        }
+        reasons = dict.fromkeys(
+            found[label].detail if label in found else "no recorded result"
+            for label in labels
+            if label not in found
+            or found[label].reason is not EnumRecordedRunReason.ANSWERED
+        )
+        checks.append(
+            check.model_copy(
+                update={"status": EnumCheckStatus.NOT_RUN, "detail": "; ".join(reasons)}
+                if reasons
+                else {
+                    "status": EnumCheckStatus.PASS,
+                    "detail": "",
+                    "test_commands": check.lab_commands,
+                }
+            )
+        )
+    return ev.model_copy(update={"checks": tuple(checks)})
+
+
+def second_reading_checks(ev: ModelTicketEvidence) -> dict[str, tuple[str, ...]]:
+    """For each requirement a second reading may answer: the passing checks such a reading may name.
+
+    Those are the requirements the closer cannot read as a test run, or whose named test no passing check covers,
+    that a behaviour check which passed in this run is bound to. A falsifier that names a repository admits only a
+    check that ran there.
+    """
+    ev = with_recorded_runs(ev)
+    typed = {f.label: f for f in ev.falsifiers}
+    found: dict[str, tuple[str, ...]] = {}
+    for label in ev.criteria:
+        falsifier = typed.get(label)
+        if falsifier is None or falsifier.kind is EnumFalsifierKind.LAB_READING:
+            continue
+        if answering_checks(falsifier, ev.checks) is not None:
+            continue
+        ids = tuple(
+            dict.fromkeys(
+                check.evidence_id
+                for check in ev.checks
+                if check.status is EnumCheckStatus.PASS
+                and check.proof_class == BEHAVIOR_PROOF_CLASS
+                and label in check.binds
+                and (
+                    not falsifier.repository
+                    or falsifier.repository in check.repositories
+                )
+            )
+        )
+        if ids:
+            found[label] = ids
+    return found
+
+
+def _second_hold_of(
+    ev: ModelTicketEvidence,
+    label: str,
+    reading: ModelCriterionReading | None,
+    checks: tuple[str, ...],
+) -> tuple[EnumLabReadingHold, str] | None:
+    held = _hold_of(ev, label, reading)
+    if held is not None or reading is None:
+        return held
+    if reading.bound_check not in checks:
+        return (
+            EnumLabReadingHold.CHECK_NOT_NAMED,
+            f"the reading names no passing behaviour check bound to it (it may name {', '.join(checks)})",
+        )
+    if ev.contract_changed_at is None:
+        return (
+            EnumLabReadingHold.CONTRACT_TIME_UNREAD,
+            "the last change of the contract file could not be read",
+        )
+    if not reading.reader_started_at > ev.contract_changed_at:
+        return (
+            EnumLabReadingHold.READER_STARTED_BEFORE_CONTRACT_CHANGE,
+            "the reader started before the last change of the contract file",
+        )
+    return None
+
+
+def judge_second_readings(ev: ModelTicketEvidence) -> LabJudgment:
+    askable = second_reading_checks(ev)
+    answered: list[str] = []
+    answers: list[str] = []
+    holds: list[ModelLabReadingHold] = []
+    for label, checks in askable.items():
+        reading = _newest(ev, label)
+        held = _second_hold_of(ev, label, reading, checks)
+        if held is not None:
+            holds.append(
+                ModelLabReadingHold(label=label, reason=held[0], detail=held[1])
+            )
+        elif reading is not None:
+            answered.append(label)
+            answers.append(
+                f"{label} answered by the second reading of {reading.reader_lane} run "
+                f"{reading.reader_run} on check {reading.bound_check}"
+            )
+    return LabJudgment(tuple(askable), tuple(answered), tuple(answers), tuple(holds))
+
+
 def judge_lab_readings(ev: ModelTicketEvidence) -> LabJudgment:
     asked = lab_reading_labels(ev.falsifiers)
     labels = tuple(c for c in ev.criteria if c in asked)
@@ -213,7 +342,7 @@ def judge_lab_readings(ev: ModelTicketEvidence) -> LabJudgment:
 def readings_owed(
     ev: ModelTicketEvidence, eligibility: ModelEligibility
 ) -> tuple[ModelReadingOwed, ...]:
-    """The readings owed, when the ticket's open "integrated:" requirements are all that stops it."""
+    """The readings owed, when requirements a second reading may answer are all that stops the ticket."""
     holds = eligibility.lab_holds
     if not holds or ev.open_prs or len(eligibility.missing) != len(holds):
         return ()
@@ -222,12 +351,17 @@ def readings_owed(
     repositories = tuple(sorted({c.repository for c in ev.merged_changes or ()}))
     if not repositories:
         return ()
+    askable = second_reading_checks(ev)
     return tuple(
         ModelReadingOwed(
             ticket_id=ev.ticket_id,
             label=h.label,
             criterion_hash=ev.criterion_hashes[h.label],
             repositories=repositories,
+            kind=EnumReadingKind.JUDGE_BOUND_TEST
+            if h.label in askable
+            else EnumReadingKind.READ_RUNNING_SYSTEM,
+            checks=askable.get(h.label, ()),
         )
         for h in holds
         if h.label in ev.criterion_hashes
@@ -310,6 +444,49 @@ def merged_changes_of(
             merged_at=None if found is None else found[1],
         )
     return tuple(changes[key] for key in sorted(changes))
+
+
+def contract_changed_at(
+    ticket_id: str,
+    contract_ref: str | None,
+    check_ids: Sequence[str],
+    home: Path | None,
+    overlay: ModelCloseoutScopeOverlay | None,
+) -> datetime | None:
+    """When the contract dod_verify ran, ``<owner>/<repo>@<sha>:<path>``, last changed on its default branch.
+
+    A check id ``<repo>:<id>`` says that repository holds a contract of the ticket too; the latest change counts.
+    None when any of them could not be read.
+    """
+    if contract_ref is None or home is None or overlay is None:
+        return None
+    where, _, rest = contract_ref.partition("@")
+    path = rest.partition(":")[2]
+    name = where.rstrip("/").rpartition("/")[2]
+    if not name or not path:
+        return None
+    files = {(name, path)}
+    files.update(
+        (repository, f"contracts/{ticket_id}.yaml")
+        for repository, separator, _ in (i.partition(":") for i in check_ids)
+        if separator
+    )
+    declared = {r.name: r for r in overlay.pr_repositories}
+    times: list[datetime] = []
+    for repository, file in sorted(files):
+        if repository in declared:
+            clone = clone_path(home, declared[repository])
+            branch = f"origin/{declared[repository].default_branch}"
+        elif repository == overlay.evidence_repository:
+            clone, branch = home / repository, "origin/HEAD"
+        else:
+            return None
+        try:
+            done = git(clone, "log", "-1", "--format=%cI", branch, "--", file)
+            times.append(datetime.fromisoformat(done.stdout.decode().strip()))
+        except (SupersetError, ValueError):
+            return None
+    return max(times)
 
 
 def containments_of(
@@ -413,11 +590,15 @@ def read_containments(
 __all__ = [
     "LabJudgment",
     "containments_of",
+    "contract_changed_at",
     "judge_lab_readings",
+    "judge_second_readings",
     "lab_reading_labels",
     "merged_changes_of",
     "merged_states_of",
     "read_containments",
     "read_criterion_readings",
     "readings_owed",
+    "second_reading_checks",
+    "with_recorded_runs",
 ]

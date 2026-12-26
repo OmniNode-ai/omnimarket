@@ -72,6 +72,17 @@ class EnumLabReadingHold(StrEnum):
     CONTAINMENT_UNREAD = "containment_unread"
     MERGE_TIME_UNREAD = "merge_time_unread"
     READER_STARTED_BEFORE_MERGE = "reader_started_before_merge"
+    # A second reading of a requirement the closer cannot read as a test run (OMN-28336).
+    CHECK_NOT_NAMED = "check_not_named"
+    CONTRACT_TIME_UNREAD = "contract_time_unread"
+    READER_STARTED_BEFORE_CONTRACT_CHANGE = "reader_started_before_contract_change"
+
+
+class EnumReadingKind(StrEnum):
+    """What a second worker has to do to answer an owed requirement."""
+
+    JUDGE_BOUND_TEST = "judge_bound_test"
+    READ_RUNNING_SYSTEM = "read_running_system"
 
 
 class ModelLabReadingHold(BaseModel):
@@ -121,7 +132,7 @@ class ModelMergedState(BaseModel):
 
 
 class ModelReadingOwed(BaseModel):
-    """One requirement that only a lab reading stands between and its ticket."""
+    """One requirement that only a second worker's reading stands between and its ticket."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -129,6 +140,11 @@ class ModelReadingOwed(BaseModel):
     label: str
     criterion_hash: str
     repositories: tuple[str, ...]
+    kind: EnumReadingKind = EnumReadingKind.READ_RUNNING_SYSTEM
+    checks: tuple[str, ...] = Field(
+        default=(),
+        description="The passing checks a reading that judges the bound test may name.",
+    )
 
 
 def _owed_order(owed: ModelReadingOwed) -> tuple[int, str, int, str]:
@@ -274,6 +290,10 @@ class ModelTicketEvidence(BaseModel):
         description="The ticket's merged changes; None when they could not be listed.",
     )
     containments: tuple[ModelChangeContainment, ...] = ()
+    contract_changed_at: datetime | None = Field(
+        default=None,
+        description="Committer time of the last change of the contract file; None when it could not be read.",
+    )
     recorded_runs: tuple[ModelRecordedRunAnswer, ...] = Field(
         default=(),
         description="One answer per lab check and label, from the recorded runs.",
