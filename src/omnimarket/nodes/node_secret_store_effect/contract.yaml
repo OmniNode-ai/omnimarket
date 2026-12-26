@@ -167,13 +167,6 @@ secret_files:
     key: LAB_DEV_DATABASE_STANDBY_PASSWORD
     encoding: raw
     home_relative_path: .standby/password
-  # OMN-28366: the password of the read-only size login of the lab dev database (generated_keys below): sizes and row estimates,
-  # no table. Written into a memory volume by the size-reading pod, so no Kubernetes Secret and no host holds it.
-  lab_dev_database_size_reader_password:
-    folder: /shared/env
-    key: LAB_DEV_DATABASE_SIZE_READER_PASSWORD
-    encoding: raw
-    home_relative_path: .size-reader/password
 
 # Credential maps the bus forwarder reads its logins from (OMN-24239): one YAML mapping of credential ref to username and password.
 # `setting` is the settings store record whose section lane_credential_names gives each ref its two stored names,
@@ -221,8 +214,6 @@ generated_keys:
   deploy_agent_dev_signing_key: {folder: /shared/env, key: DEPLOY_AGENT_DEV_HMAC_SECRET, bytes: 32, prefix: ""}
   # (OMN-28366) the password of the lab dev database's replication login, read only by the standby pod (secret_files above).
   lab_dev_database_standby_password: {folder: /shared/env, key: LAB_DEV_DATABASE_STANDBY_PASSWORD, bytes: 32, prefix: ""}
-  # (OMN-28366) the password of the lab dev database's size-reading login, read only by the size-reading pod (secret_files above).
-  lab_dev_database_size_reader_password: {folder: /shared/env, key: LAB_DEV_DATABASE_SIZE_READER_PASSWORD, bytes: 32, prefix: ""}
 
 # No delivery is declared; the dev deploy agent reads its key from the store (OMN-27053);
 # an entry here must not target a file the host drift settings-file check flags (OMN-24239).
