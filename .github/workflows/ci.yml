@@ -4765,6 +4765,13 @@ jobs:
               )
           print(f"omnibase_infra overlay import path: {package_path}")
           PY
+      # OMN-24239: the lab proof lane list may name no lane only because every reader of it refuses an empty one.
+      # The readers are workflows and a resolver action of omnibase_infra, so they are read from the checkout above.
+      - name: Every reader of the lab proof lane list refuses a list with no lane (OMN-24239)
+        env:
+          OMNIMARKET_ALLOW_PYTHONPATH_OVERRIDE: "1"
+          LANE_LIST_READER_CHECKOUT: ${{ github.workspace }}/.sibling/omnibase_infra
+        run: uv run --no-sync pytest tests/unit/models/overlay_documents/test_lab_proof_lanes_empty_omn24239.py -q --no-cov --refuse-skips
       - name: Verify catalog HTTP mounts and in-memory runtime profile
         env:
           OMNIMARKET_ALLOW_PYTHONPATH_OVERRIDE: "1"

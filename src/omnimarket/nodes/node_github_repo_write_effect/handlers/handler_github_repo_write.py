@@ -685,6 +685,7 @@ class HandlerGithubRepoWriteEffect:
                     name=entry.name,
                     repository=entry.repository,
                     max_chars=MAX_VARIABLE_CHARS,
+                    allow_empty_list=entry.allow_empty_list,
                 )
         except ValueError:
             # The declared source cannot be read: a set refuses before any

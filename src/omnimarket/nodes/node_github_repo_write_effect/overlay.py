@@ -87,6 +87,10 @@ class ModelRepoVariablesEntry(BaseModel):
     ``json_compact`` renders the JSON value as compact JSON, ``text`` takes a string as it
     is. Exactly one of ``source`` and ``value`` is given, and an inline entry carries no
     ``select``. The value rides in the audit row of the set and holds no secret.
+
+    ``allow_empty_list`` (``json_compact`` only, OMN-24239) lets a list be shortened to
+    nothing: an empty list is then written as ``[]``. Without it, and for every other
+    empty or absent value, the set is refused.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -97,9 +101,12 @@ class ModelRepoVariablesEntry(BaseModel):
     format: Literal["text", "json_compact", "scalar"] = "text"
     select: str | None = None
     value: JsonValue | None = None
+    allow_empty_list: bool = False
 
     @model_validator(mode="after")
     def _shape(self) -> ModelRepoVariablesEntry:
+        if self.allow_empty_list and self.format != "json_compact":
+            raise ValueError("allow_empty_list is only for a json_compact entry")
         if (self.source is None) == (self.value is None):
             raise ValueError(
                 "a repository variable names exactly one of source and value"
@@ -113,8 +120,11 @@ class ModelRepoVariablesEntry(BaseModel):
                 )
             if self.format == "text" and not isinstance(self.value, str):
                 raise ValueError("an inline text repository variable is a string")
-            if self.format == "json_compact" and (
-                isinstance(self.value, str | list | dict) and not self.value
+            if (
+                self.format == "json_compact"
+                and isinstance(self.value, str | list | dict)
+                and not self.value
+                and not (self.allow_empty_list and isinstance(self.value, list))
             ):
                 raise ValueError("an inline repository variable value is empty")
             return self

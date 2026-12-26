@@ -139,7 +139,9 @@ class ModelLabProofLanesOverlay(BaseModel):
     schema_version: Literal[1]
     variable: Literal["LAB_PROOF_LANES_JSON"]
     repository: Literal["OmniNode-ai/omnibase_infra"]
-    lanes: list[ModelLabProofLane] = Field(min_length=1)
+    # OMN-24239: the key is required, the list may be empty, so the last lane can be
+    # taken out of the declaration; the readers of the variable refuse "[]".
+    lanes: list[ModelLabProofLane]
 
     @model_validator(mode="after")
     def _validate_unique_lane_names(self) -> ModelLabProofLanesOverlay:

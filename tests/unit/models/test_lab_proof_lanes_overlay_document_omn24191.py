@@ -71,7 +71,6 @@ def _build_wrong_documents() -> list[dict[str, object]]:
     docs.append(
         {**copy.deepcopy(GOOD_DOCUMENT), "repository": "OmniNode-ai/other_repository"}
     )
-    docs.append({**copy.deepcopy(GOOD_DOCUMENT), "lanes": []})
     doc = copy.deepcopy(GOOD_DOCUMENT)
     doc["lanes"].append(copy.deepcopy(GOOD_LANE))
     docs.append(doc)
