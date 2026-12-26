@@ -4845,6 +4845,8 @@ class HandlerDelegationWorkflow:
                 routing_decision_id=workflow.routing_decision.selected_backend_id,
                 acceptance_decision=EnumDelegationAcceptanceDecision.TERMINATE,
                 acceptance_reason=EnumDelegationAcceptanceReason.COMPLETION_BOUND_EXPIRED,
+                # OMN-27504: no gate ran, so the receipt names the time limit.
+                failure_class=EnumDelegationFailureClass.TIMEOUT.value,
             ),
             prompt_tokens=response.prompt_tokens,
             completion_tokens=response.completion_tokens,
