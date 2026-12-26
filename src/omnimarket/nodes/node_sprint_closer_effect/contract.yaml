@@ -18,7 +18,8 @@ description: >-
   comment naming what is missing, written again only when that changes. The rule lives
   once, in handler_sprint_closer_eligibility.decide_eligibility. On Temporal the run is one workflow: one activity
   lists the tickets, then one activity per ticket, read in batches within a run budget; a schedule starts it every 2 hours and a SEEN RUNNING mark starts
-  one run per change.
+  one run per change. At its end the run asks node_closer_run_verdict_compute whether it is completed, degraded or
+  failed, carries the answer in its result, and ends the workflow as failed when the answer is failed.
 input_model:
   name: ModelTicketEvidence
   module: omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer
@@ -44,6 +45,10 @@ dependencies:
   - name: omnimarket.nodes.node_ticket_closer_scheduled_effect
     dependency_type: internal
     description: "the merge reader, the verifier reading and the runtime receipts the decision request is made from."
+    required: true
+  - name: omnimarket.nodes.node_closer_run_verdict_compute
+    dependency_type: internal
+    description: "the run's end answer: completed, degraded or failed, from the listed, errored and unreached tickets."
     required: true
   - name: temporalio
     dependency_type: library
