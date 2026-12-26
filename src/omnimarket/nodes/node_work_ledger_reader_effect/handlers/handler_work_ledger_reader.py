@@ -114,6 +114,18 @@ _RULING_LOOKUPS = frozenset({EnumReaderQuery.RULING_SINCE, EnumReaderQuery.RULIN
 _REFUSED = re.compile(r"refused the request: (?P<why>.+)$", re.S)
 # A failed bus session, as the session read port words it: the error class, then its message.
 _SESSION = re.compile(r"^bus-session-failed:(?P<name>\w+):(?P<rest>.*)$", re.S)
+# Errors that are a settled outcome, which the same read would repeat: the node answered with an
+# error, or one of the reader's own bounds ended the read.
+_SETTLED = (
+    "node-error:",
+    "open-set-longer-than-",
+    "read-window-over-row-bound:",
+    "page-over-answer-bound-",
+)
+
+
+def _is_settled(error: str) -> bool:
+    return error.startswith(_SETTLED) or _REFUSED.search(error) is not None
 
 
 def failure_reason(error: str) -> str:
@@ -287,11 +299,11 @@ class HandlerWorkLedgerReader:
         since: datetime | None,
         until: datetime | None,
     ) -> ModelPointAnswer:
-        """One rows read, whether a part, a window or a named range, asked until it is read or the
-        overlay's rows_part_attempts are used (OMN-24239)."""
+        """One rows read, whether a part, a window or a named range: a read that failed is asked again
+        until the overlay's rows_part_attempts are used; a settled error is not (OMN-24239)."""
         answer = self._read_slice(request, now, since, until, [0])
         for _ in range(self._overlay.rows_part_attempts - 1):
-            if answer.error is None:
+            if answer.error is None or _is_settled(answer.error):
                 break
             answer = self._read_slice(request, now, since, until, [0])
         return answer

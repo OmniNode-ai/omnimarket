@@ -16,7 +16,11 @@ import pytest
 from omnimarket.nodes.node_work_ledger_reader_effect.handlers.handler_work_ledger_reader import (
     failure_reason,
 )
-from omnimarket.nodes.node_work_ledger_reader_effect.models import EnumReaderStatus
+from omnimarket.nodes.node_work_ledger_reader_effect.models import (
+    EnumReaderStatus,
+    ModelPointAnswer,
+    ModelPointQuery,
+)
 from tests.unit.nodes.node_work_ledger_query_effect.state_fixtures import NOW
 from tests.unit.nodes.node_work_ledger_reader_effect.test_reader_rows_parts_omn24239 import (
     ROWS,
@@ -86,3 +90,26 @@ def test_a_failed_session_names_its_error_class_first(error_class: str) -> None:
     assert reason.startswith("node-read-failed-timeout-") == (
         error_class == "TimeoutError"
     )
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "node-error:node refused the request: missing table",
+        "bus-session-failed:WorkLedgerQueryError:Ledger node refused the request: no index",
+        "node-error:projection unavailable",
+    ],
+)
+def test_an_error_the_node_answered_is_not_asked_again(error: str) -> None:
+    class Answers:
+        calls = 0
+
+        def read(self, query: ModelPointQuery) -> ModelPointAnswer:
+            self.calls += 1
+            return ModelPointAnswer(error=error)
+
+    node = Answers()
+    result = reader(node).handle(rows_request(window_hours=168))
+
+    assert result.status is EnumReaderStatus.UNREADABLE
+    assert node.calls == 1
