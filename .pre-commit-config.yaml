@@ -2905,7 +2905,7 @@ repos:
       - id: node-ticket-closer-frozen
         name: No new features on the node ticket closer while the Temporal schedule is declared (OMN-27518)
         language: system
-        entry: uv run python -m omnimarket.validation.checker_node_ticket_closer_frozen
+        entry: uv run python -m omnimarket.validation.checker_node_ticket_closer_frozen --staged
         files: ^(src/omnimarket/nodes/node_ticket_closer_scheduled_effect/.*|src/omnimarket/validation/checker_node_ticket_closer_frozen\.py)$
         pass_filenames: false
         stages: [pre-commit]
