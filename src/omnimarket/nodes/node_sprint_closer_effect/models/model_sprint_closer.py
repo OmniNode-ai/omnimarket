@@ -20,6 +20,7 @@ from omnimarket.models.criterion_reading.model_recorded_check_run import (
     UNBOUND_LABEL,
     ModelRecordedRunAnswer,
 )
+from omnimarket.models.model_operating_limits import ModelSprintCloserLimits
 
 
 class EnumCheckStatus(StrEnum):
@@ -381,6 +382,10 @@ class ModelSprintCloserPlan(BaseModel):
     activity_timeout_seconds: int = 1200
     activity_max_attempts: int = 3
     retry_initial_seconds: int = 10
+    limits: ModelSprintCloserLimits | None = Field(
+        default=None,
+        description="The stored limits this run read; None before the list activity has read them.",
+    )
 
 
 class ModelSprintCloserTicketList(BaseModel):
@@ -392,6 +397,9 @@ class ModelSprintCloserTicketList(BaseModel):
     batch_width: int = Field(ge=1, description="Tickets read at once.")
     run_budget_seconds: int = Field(
         ge=1, description="No batch starts after this long."
+    )
+    limits: ModelSprintCloserLimits | None = Field(
+        default=None, description="The stored limits the run's tickets are read under."
     )
 
 

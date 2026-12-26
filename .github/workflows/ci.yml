@@ -1062,6 +1062,17 @@ jobs:
             args+=(--base-list-dir "$RUNNER_TEMP/node-shape-base")
           fi
           uv run python -m omnimarket.nodes.node_shape_ratchet_effect.runtime_shape_ratchet check "${args[@]}"
+      # OMN-28340: a factory node writes no new number under a limit's name, and the list of the old ones only shrinks
+      # against the merge base's copy. SYNC with pre-commit hook 'code-written-limit-list'.
+      - name: Code-written limit list (OMN-28340)
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          CODE_WRITTEN_LIMIT_REQUIRE_BASE: "1"
+        run: |
+          export CODE_WRITTEN_LIMIT_BASE="${PR_BASE:-${MQ_BASE:-${PUSH_BEFORE:-}}}"
+          uv run pytest tests/ci/test_code_written_limit_list.py -q -n 0 -p no:randomly --no-cov
 
   lint-group-5:
     needs: repo-evidence-preflight

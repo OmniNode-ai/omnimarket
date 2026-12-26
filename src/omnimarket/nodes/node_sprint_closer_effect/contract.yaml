@@ -104,6 +104,8 @@ sprint_closer:
   actor: "sprint-closer-workflow (no model)"
   activity_timeout_seconds: 1200
   activity_max_attempts: 3
+  # How often a worker's waiting activity slot reservation looks again.
+  slot_recheck_seconds: 0.2
   # Where the host keeps its copies of the settings store's records; the exclusion list is read from its copy there when
   # the process declares no store. How old a copy may be is its stale_after_s in the host's keep list record.
   store_snapshot_root: ~/.local/state/onex/overlay-store
@@ -129,10 +131,6 @@ env_dependencies:
       whole seconds) is the store's sprint_closer_recorded_run record; unread, every lab check is held. With none declared, the host's copy of the record under
       sprint_closer.store_snapshot_root is read; no copy, a damaged copy, a copy the host's keep list gives no bound, or
       one last refreshed longer ago than that bound is unread. An unread list holds every Done.
-  DOD_VERIFY_CHECK_TIMEOUT_S:
-    required: false
-    default: "240"
-    description: "Seconds each dod_verify check may run before it is killed; the closer hands it to dod_verify."
   ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_TOPIC:
     required: false
     default: onex.snapshot.projection.floor-integration-rows.v1  # onex-topic-allow: the projection's snapshot topic
@@ -145,40 +143,10 @@ env_dependencies:
     required: false
     default: ""
     description: "Explicit broker bootstrap; empty means the lane's broker."
-  ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_WINDOW_S:
-    required: false
-    default: "5"
-    description: "Seconds one read of the projection topic to its end may take."
-  ONEX_SPRINT_CLOSER_BATCH_WIDTH:
-    required: false
-    default: "4"
-    description: >-
-      Tickets one run reads at once, and the worker's activity slots; read by the worker. Measured on the Temporal worker host 2026-12-23: one ticket takes 40 s to 210 s, the unit has a
-      CPUQuota of 800%.
-  ONEX_SPRINT_CLOSER_UNRUN_RETRY_WAIT_S:
-    required: false
-    default: "200"
-    description: >-
-      Read by the worker. Seconds before a ticket is read again when every unrun check of its verdict is unrun because
-      a product clone was behind its remote or the ticket read passed its bound, and no check failed. Measured on the
-      Temporal worker host 2026-12-23 over 183 omnimarket merges in 24 h: the clone held the merge after a median 67 s,
-      p95 171 s, longest 185 s.
-  ONEX_SPRINT_CLOSER_UNRUN_MAX_TRIES:
-    required: false
-    default: "3"
-    description: >-
-      Read by the worker. Reads of one ticket's checks in all, the first included. A further read starts only when the
-      wait and a read as long as the longest so far end inside the activity limit.
-  ONEX_SPRINT_CLOSER_UNRUN_WRITE_RESERVE_S:
-    required: false
-    default: "150"
-    description: "Read by the worker. Seconds of the activity limit no further read may use, kept for the ticket's writes."
-  ONEX_SPRINT_CLOSER_RUN_BUDGET_S:
-    required: false
-    default: "4320"
-    description: >-
-      Read by the worker. Seconds after which a run starts no new batch: two thirds of the 6480 s execution timeout of the 2-hour
-      schedule. The tickets not reached are named in the result and read in the next run, after any unread ticket.
+
+# The limits of a run (check time, verification time, ticket call time, projection read time, tickets at once, run
+# budget, retry wait, reads per ticket, write reserve) are the settings store's sprint_closer_limits record, read at
+# the start of each run (OMN-28340). No value is declared here; unread, the run ends before any ticket is read.
 
 # The closer reads the requests and the receipts of the lab runs.
 broker_acl_grants:

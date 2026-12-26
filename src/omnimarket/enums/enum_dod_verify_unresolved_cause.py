@@ -91,6 +91,10 @@ class EnumDodVerifyUnresolvedCause(StrEnum):
     #: absent, malformed, or not below the dispatch deadline). A configuration
     #: defect, reproduced exactly by a retry.
     DISPATCH_BUDGET_NOT_DECLARED = "dispatch_budget_not_declared"
+    #: OMN-28340. The local Done gate could not read its bounds from the
+    #: ``dod_verify_gate_limits`` store record, so it ran no check. The message
+    #: names the unread keys. Not retry-eligible: the record is written, not waited for.
+    GATE_BOUNDS_UNREAD = "gate_bounds_unread"
     #: The cause could not be classified. Escalates to a human. It must
     #: never default to "retry" and must never read as healthy — an
     #: unclassified unresolved item is the state this taxonomy exists to

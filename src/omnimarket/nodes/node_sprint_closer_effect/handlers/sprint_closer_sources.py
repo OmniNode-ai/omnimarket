@@ -43,6 +43,7 @@ from omnimarket.handlers.floor_projection.snapshot_source import (
     OpenBus,
     ProtocolTopicEndReader,
 )
+from omnimarket.handlers.operating_limits import read_limits
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
 from omnimarket.handlers.process_environment import process_environment
 from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
@@ -57,6 +58,7 @@ from omnimarket.models.model_dod_verify_state import (
     EnumEvidenceCheckStatus,
     EnumEvidenceUnverifiableCause,
 )
+from omnimarket.models.model_operating_limits import ModelSprintCloserLimits
 from omnimarket.models.model_ticket_io import ModelCreateTicketResult
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_by_pr_rules import (
@@ -229,6 +231,14 @@ class DodReading(tuple[str | None, str | None, tuple[ModelCheckResult, ...]]):
 def _state_unread_reason(state: Mapping[str, object]) -> str | None:
     """Why dod_verify says it could not read the ticket: a check's cause, else the run's."""
     raw = state.get("checks")
+    # OMN-28340: a gate that read no bounds ran no check, so the ticket was not judged.
+    for item in raw if isinstance(raw, list) else []:
+        if (
+            isinstance(item, Mapping)
+            and item.get("unverifiable_cause")
+            == EnumEvidenceUnverifiableCause.GATE_BOUNDS_UNREAD
+        ):
+            return str(item.get("message") or "the gate's bounds were not read")[:300]
     for item in raw if isinstance(raw, list) else []:
         if (
             isinstance(item, Mapping)
@@ -335,9 +345,16 @@ def _error_name(exc: BaseException) -> str:
     return name if root is exc else f"{name}: {type(root).__name__}"
 
 
+LIMITS_RECORD = "sprint_closer_limits"
+
+
+def read_closer_limits() -> ModelSprintCloserLimits:
+    """The closer's limits, read now; :class:`LimitsUnreadError` names what was not read."""
+    return read_limits(LIMITS_RECORD, ModelSprintCloserLimits)
+
+
 class ProtocolSprintCloserSources(Protocol):
-    batch_width: int
-    run_budget_seconds: int
+    def start_run(self) -> ModelSprintCloserLimits: ...
 
     def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]: ...
 
@@ -475,12 +492,15 @@ class BusTicketCall:
 
     bus_lane: str = "dev"
     lane: str = "sprint-closer-workflow"
-    timeout_seconds: float = 90.0
+    # The stored ticket call time; None until a run has read it.
+    timeout_seconds: float | None = None
     call: ProtocolTicketWriteCall | None = None
 
     def _call(self) -> ProtocolTicketWriteCall:
         if self.call is not None:
             return self.call
+        if self.timeout_seconds is None:
+            raise RuntimeError(f"the ticket call time of {LIMITS_RECORD} was not read")
         return bus_ticket_call(bus_lane=self.bus_lane, timeout_s=self.timeout_seconds)
 
     def __call__(self, payload: dict[str, object]) -> dict[str, object]:
@@ -605,7 +625,8 @@ class DodVerifyCall:
     home_root: Path
     python: str = sys.executable
     extra_pythonpath: str | None = None
-    timeout_seconds: int = 900
+    # The stored verification time; None until a run has read it.
+    timeout_seconds: int | None = None
     # Contract-declared settings handed to the dod_verify process over this process's environment.
     child_env: Mapping[str, str] | None = None
     # A lab check is answered from its recorded run, so the verifier is told to start none.
@@ -622,6 +643,8 @@ class DodVerifyCall:
     def _run(
         self, ticket_id: str, cwd: Path
     ) -> tuple[int, dict[str, object] | None, str]:
+        if self.timeout_seconds is None:
+            raise RuntimeError(f"the verification time of {LIMITS_RECORD} was not read")
         env = dict(os.environ)
         # The hosted verifier refuses without the overlay's DOD_VERIFY_START_BUDGET_S
         # (no default); this copy of the runtime's environment carries it to the child.
@@ -710,32 +733,32 @@ class LiveSprintCloserSources:
     read_order: TicketReadOrder | None = None
     # Asked before any Done; None: nothing answers, so no ticket is set Done.
     closeout: ProtocolCloseoutDecision | None = None
-    # Tickets read at once, and the seconds after which a run starts no new batch.
-    batch_width: int = field(
-        default_factory=lambda: int(_contract_default("ONEX_SPRINT_CLOSER_BATCH_WIDTH"))
+    # Reads the stored limits; called at the start of every run, never at construction.
+    limits_reader: Callable[[], ModelSprintCloserLimits] = field(
+        default=lambda: read_closer_limits()
     )
-    run_budget_seconds: int = field(
-        default_factory=lambda: int(
-            _contract_default("ONEX_SPRINT_CLOSER_RUN_BUDGET_S")
-        )
-    )
-    # A ticket left only by checks that can run later is read again: the wait before each new read, the reads in
-    # all, and the seconds of the activity limit no read may use, kept for the ticket's writes.
-    unrun_retry_wait_seconds: int = field(
-        default_factory=lambda: int(
-            _contract_default("ONEX_SPRINT_CLOSER_UNRUN_RETRY_WAIT_S")
-        )
-    )
-    unrun_max_tries: int = field(
-        default_factory=lambda: int(
-            _contract_default("ONEX_SPRINT_CLOSER_UNRUN_MAX_TRIES")
-        )
-    )
-    unrun_write_reserve_seconds: int = field(
-        default_factory=lambda: int(
-            _contract_default("ONEX_SPRINT_CLOSER_UNRUN_WRITE_RESERVE_S")
-        )
-    )
+    # The limits of the latest run; None until one has read them.
+    limits: ModelSprintCloserLimits | None = None
+
+    def use_limits(self, limits: ModelSprintCloserLimits) -> None:
+        """Hand a run's limits to the readers that enforce them."""
+        self.limits = limits
+        if isinstance(self.dod, DodVerifyCall):
+            self.dod.timeout_seconds = limits.verify_timeout_s
+            self.dod.child_env = {
+                **(self.dod.child_env or {}),
+                "DOD_VERIFY_CHECK_TIMEOUT_S": str(limits.check_timeout_s),
+            }
+        if isinstance(self.linear, LinearTicketNode) and isinstance(
+            self.linear.run, BusTicketCall
+        ):
+            self.linear.run.timeout_seconds = limits.ticket_call_timeout_s
+
+    def start_run(self) -> ModelSprintCloserLimits:
+        """Read the limits from the store and use them; raises before anything is read of a ticket."""
+        limits = self.limits_reader()
+        self.use_limits(limits)
+        return limits
 
     def _pr_facts(
         self, ticket_id: str, state: Mapping[str, object] | None
@@ -846,6 +869,10 @@ class LiveSprintCloserSources:
         )
 
     def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
+        if plan.limits is None:
+            self.start_run()
+        else:
+            self.use_limits(plan.limits)
         if plan.ticket_ids:
             return list(plan.ticket_ids)
         ids = self.linear.open_issue_ids(plan.project_id)
@@ -860,26 +887,28 @@ class LiveSprintCloserSources:
         and its processes are cut at that limit. A new read that returns no check keeps the earlier reading, so the
         ticket is left naming why its checks did not run.
         """
+        limits = self.limits
+        assert limits is not None  # run_ticket reads them first
         deadline = (
-            started + plan.activity_timeout_seconds - self.unrun_write_reserve_seconds
+            started + plan.activity_timeout_seconds - limits.unrun_write_reserve_s
         )
         before = time.monotonic()
         reading = self.dod.run(ticket_id)
         longest = time.monotonic() - before
         waited = False
-        for attempt in range(2, self.unrun_max_tries + 1):
+        for attempt in range(2, limits.unrun_max_tries + 1):
             if not only_retryable_unrun(reading[2]):
                 break
-            if time.monotonic() + self.unrun_retry_wait_seconds + longest > deadline:
+            if time.monotonic() + limits.unrun_retry_wait_s + longest > deadline:
                 break
             logger.info(
                 "%s: checks unrun for a passing cause; read %d of %d after %ds",
                 ticket_id,
                 attempt,
-                self.unrun_max_tries,
-                self.unrun_retry_wait_seconds,
+                limits.unrun_max_tries,
+                limits.unrun_retry_wait_s,
             )
-            time.sleep(self.unrun_retry_wait_seconds)
+            time.sleep(limits.unrun_retry_wait_s)
             waited = True
             before = time.monotonic()
             again = self.dod.run(ticket_id, deadline=deadline)
@@ -970,6 +999,10 @@ class LiveSprintCloserSources:
     def run_ticket(
         self, plan: ModelSprintCloserPlan, ticket_id: str
     ) -> ModelTicketOutcome:
+        if plan.limits is None:
+            self.start_run()
+        else:
+            self.use_limits(plan.limits)
         started = time.monotonic()
         # Numbered before the read, so a ticket whose activity fails does not stay first.
         if self.read_order:
@@ -1135,10 +1168,16 @@ def live_sources_from_env(
     def setting(name: str) -> str:
         return os.environ.get(name, "").strip() or _contract_default(name)
 
+    def window() -> float:
+        if sources.limits is None:
+            raise RuntimeError(
+                f"the projection read time of {LIMITS_RECORD} was not read"
+            )
+        return sources.limits.projection_read_timeout_s
+
     topic = setting("ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_TOPIC")
     bus_lane = setting("ONEX_SPRINT_CLOSER_BUS_LANE")
     bootstrap = os.environ.get("ONEX_SPRINT_CLOSER_KAFKA_BOOTSTRAP", "").strip() or None
-    window_s = float(setting("ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_WINDOW_S"))
     state_dir = Path(
         os.environ.get(
             "ONEX_SPRINT_CLOSER_STATE_DIR",
@@ -1152,7 +1191,7 @@ def live_sources_from_env(
             bus_lane=bus_lane,
             kafka_bootstrap=bootstrap,
             root=workspace_root(os.environ),
-            window_s=window_s,
+            window_s=window(),
         )
 
     overlay = load_scope_overlay()
@@ -1182,18 +1221,17 @@ def live_sources_from_env(
                 root=workspace_root(process_environment()),
             ),
             record_topics(),
-            window_s,
+            window(),
         )
         return receipts, requests
 
-    return LiveSprintCloserSources(
+    sources = LiveSprintCloserSources(
         recorded_runs=read_runs,
         linear=LinearTicketNode(BusTicketCall(), state_dir),
         dod=DodVerifyCall(
             home_root=home_root,
             python=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHON", sys.executable),
             extra_pythonpath=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHONPATH"),
-            child_env={name: setting(name) for name in ("DOD_VERIFY_CHECK_TIMEOUT_S",)},
             lab_checks_by_record=True,
         ),
         integration_rows=read_rows,
@@ -1201,11 +1239,5 @@ def live_sources_from_env(
         overlay=overlay,
         read_order=TicketReadOrder(state_dir),
         closeout=closeout,
-        batch_width=int(setting("ONEX_SPRINT_CLOSER_BATCH_WIDTH")),
-        run_budget_seconds=int(setting("ONEX_SPRINT_CLOSER_RUN_BUDGET_S")),
-        unrun_retry_wait_seconds=int(setting("ONEX_SPRINT_CLOSER_UNRUN_RETRY_WAIT_S")),
-        unrun_max_tries=int(setting("ONEX_SPRINT_CLOSER_UNRUN_MAX_TRIES")),
-        unrun_write_reserve_seconds=int(
-            setting("ONEX_SPRINT_CLOSER_UNRUN_WRITE_RESERVE_S")
-        ),
     )
+    return sources

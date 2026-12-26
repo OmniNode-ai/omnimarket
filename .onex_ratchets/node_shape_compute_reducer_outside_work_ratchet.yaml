@@ -1333,9 +1333,6 @@ entries:
   - path: src/omnimarket/nodes/node_dod_verify/services/gate_phase_trace.py
     rule: clock
     text: time.monotonic(...)
-  - path: src/omnimarket/nodes/node_dod_verify/services/gate_phase_trace.py
-    rule: env_read
-    text: os.environ.get(...)
   - path: src/omnimarket/nodes/node_dod_verify/services/local_gh_reads.py
     rule: env_read
     text: os.environ.get(...)
