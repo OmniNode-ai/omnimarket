@@ -15,14 +15,20 @@ from omnimarket.models.delegation.wire.model_delegation_request import (
     ModelDelegationRequest,
 )
 from omnimarket.models.function_generation import (
+    EnumGenerationLevel,
     EnumRunOutcome,
     ModelGenerationAnswered,
     ModelGenerationEnded,
+    ModelGenerationRunAdmitted,
+    ModelGenerationStateReduced,
     ModelGenerationTaskRequested,
     ModelGenerationVerdict,
     ModelTestRunRequest,
 )
 from omnimarket.nodes.node_function_generation_orchestrator import overlay
+from omnimarket.nodes.node_function_generation_orchestrator.handlers.handler_function_generation_orchestrator import (
+    HandlerFunctionGenerationOrchestrator,
+)
 from tests.nodes.node_function_generation_orchestrator.loop_bus import LoopBus
 from tests.nodes.node_function_generation_reducer.generation_fixtures import (
     RIGHT,
@@ -30,6 +36,7 @@ from tests.nodes.node_function_generation_reducer.generation_fixtures import (
     run_request,
     run_tests,
 )
+from tests.nodes.node_function_generation_reducer.test_function_loop import Run
 
 _CONTRACT = yaml.safe_load(
     (Path(overlay.__file__).parent / "contract.yaml").read_text(encoding="utf-8")
@@ -179,3 +186,34 @@ def test_the_reducer_publishes_its_two_events_on_their_declared_topics() -> None
         == "onex.evt.omnimarket.function-generation-check-due.v1"
     )
     assert sorted(declared.values()) == sorted(_REDUCER["event_bus"]["publish_topics"])
+
+
+def test_next_part_starts_only_by_passing_what_it_was_given() -> None:
+    orchestrator = HandlerFunctionGenerationOrchestrator(limits=lambda: None)
+    request = run_request()
+    for _ in range(2):
+        admitted = orchestrator.handle(request)
+        assert len(admitted) == 1
+        assert isinstance(admitted[0], ModelGenerationRunAdmitted)
+        assert admitted[0].request == request
+        assert admitted[0].limits is None
+    out = Run().feed(run_request())
+    emissions = (
+        *out.emissions,
+        ModelGenerationVerdict(
+            run_id=request.correlation_id,
+            contract_hash="h",
+            level=EnumGenerationLevel.FUNCTION,
+            item="line_total",
+            passed=(),
+            failed=("line_two",),
+            kept=False,
+            tries=1,
+        ),
+    )
+    for open_ in (True, False):
+        state = ModelGenerationStateReduced(
+            run_id=request.correlation_id, open=open_, emissions=emissions
+        )
+        assert orchestrator.handle(state) == list(emissions)
+        assert orchestrator.handle(state) == list(emissions)

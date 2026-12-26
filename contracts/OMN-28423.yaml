@@ -9,6 +9,86 @@ summary: >-
   part and as a workflow. A test effect node serves the test run command. The reducer
   keeps the run in a table row, so a restart does not lose it. The integrated runtime proof (AC5) is not
   bound here: it is a lab run read back from a bus that no hosted check can reach.
+context:
+  ac_binding_provenance:
+    dod-omn28423-one-task:
+      - label: AC1
+        criterion_hash: "944aa019b868c698d8dc030a1b5d24e2a742e133f000de86ab5e042718ff9d03"
+        proposed_by: "lane=q-rsd-funcloop-0225"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-progress:
+      - label: AC2
+        criterion_hash: "5ad8e15cbbe474730774f8231dcea25f2a9aeec0d99fa3fd48598df5fc38db44"
+        proposed_by: "lane=q-rsd-funcloop-0225"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-stuck:
+      - label: AC3
+        criterion_hash: "5074d440414ca610195a595390a85adb6545bc5856c62d3f93a4ce96e4d46f3a"
+        proposed_by: "lane=q-rsd-funcloop-0225"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-flow:
+      - label: AC4
+        criterion_hash: "1cd862b482e056631449b73c04c13fe2b4b8036af1dbfa0a196d32e22105e2e3"
+        proposed_by: "lane=q-rsd-funcloop-0225"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-levels:
+      - label: AC6
+        criterion_hash: "93b2f98dd24d811733b9e9c431484998f582b80a7f19829f5d8de2a4042b51f5"
+        proposed_by: "lane=q-rsd-funcloop-0225"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-contract:
+      - label: AC7
+        criterion_hash: "71b815fa95e378688005c04f8e06ccbc1f29e4a921ec92572c72f96559500ca4"
+        proposed_by: "lane=q-rsd-funcloop-0225"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-stated-calls:
+      - label: AC8
+        criterion_hash: "869c63b67ae0efdd62d03161e208a865eb3b59bb87a417d9834b66e568175069"
+        proposed_by: "lane=q-sprint-omn-28423"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-record-types:
+      - label: AC9
+        criterion_hash: "aa58d040dad493ae57b17f57819185f7e8f96d95761743402cf6a3bf52ea5221"
+        proposed_by: "lane=q-sprint-omn-28423"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-proof:
+      - label: AC10
+        criterion_hash: "83c55eac4d2f49db28fc87a7e6022535a97b4c93b780f3fdc817ca2e030a1b73"
+        proposed_by: "lane=q-rsd-looprepair-1505"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-calls-happen:
+      - label: AC11
+        criterion_hash: "4349ebdf1863d3ce369349a68d1079b7dde64e0391a461ae7bda30350244abc7"
+        proposed_by: "lane=q-rsd-looprepair-1505"
+        accepted_by: "lane=q-rsd-loopreader2-1755"
+        accepted_at: "2026-12-26T18:27:41Z"
+    dod-omn28423-level-check-calls:
+      - label: AC11
+        criterion_hash: "4349ebdf1863d3ce369349a68d1079b7dde64e0391a461ae7bda30350244abc7"
+        proposed_by: "lane=q-rsd-loopreader-1615"
+        accepted_by: "lane=q-rsd-loopreader2-1755"
+        accepted_at: "2026-12-26T18:27:41Z"
+    dod-omn28423-dependants:
+      - label: AC12
+        criterion_hash: "49f5aa40a9c41e80007acf0a0efa2f6ee319c78010f9e62c03cf46b29df3ca2f"
+        proposed_by: "lane=q-rsd-looprepair-1505"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-runtime-proof:
+      - label: AC13
+        criterion_hash: "b9aa7eadd3556adf9c23edf5fede32e891e57bbd532bee0e167d39ec50b3d09f"
+        proposed_by: "lane=q-rsd-looprepair-1505"
+        accepted_by: "lane=q-rsd-loopreader-1615"
+        accepted_at: "2026-12-26T17:42:00Z"
 delivers: [AC1, AC2, AC3, AC4, AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13]
 is_seam_ticket: false
 interface_change: true

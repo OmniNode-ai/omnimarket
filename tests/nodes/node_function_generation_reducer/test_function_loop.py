@@ -34,6 +34,9 @@ from omnimarket.models.overlay_documents.model_function_generation_overlay impor
 from omnimarket.models.overlay_documents.model_function_generation_test_overlay import (
     ModelFunctionGenerationTestOverlay,
 )
+from omnimarket.nodes.node_function_generation_orchestrator.handlers.handler_function_generation_orchestrator import (
+    HandlerFunctionGenerationOrchestrator,
+)
 from omnimarket.nodes.node_function_generation_orchestrator.overlay import (
     load_limits,
 )
@@ -1121,3 +1124,64 @@ def test_stated_calls_must_happen_so_a_level_that_asserts_none_states_none(
     spec["done"][0]["calls"] = []
     with pytest.raises(ValidationError, match="states calls"):
         ModelGenerationContract.model_validate(data)
+
+
+@pytest.mark.parametrize("level", ["part", "workflow", "runtime"])
+def test_contract_without_done_is_refused_for_every_level_above(level: str) -> None:
+    data = contract_data()
+    if level == "part":
+        data["parts"][0]["level"]["done"] = []
+    elif level == "workflow":
+        data["workflow"]["done"] = []
+    else:
+        data["runtime"]["done"] = []
+    with pytest.raises(ValidationError, match="has no check"):
+        ModelGenerationContract.model_validate(data)
+
+
+def test_one_task_per_function_holds_every_signature_and_rule() -> None:
+    _run, tasks = start()
+    data = contract_data()
+    functions: list[dict[str, Any]] = data["parts"][0]["functions"]
+    assert sorted(tasks) == sorted(f["name"] for f in functions)
+    for function in functions:
+        prompt = tasks[function["name"]].prompt
+        assert f"def {function['name']}(" in prompt
+        for requirement in function["requirements"]:
+            assert f"{requirement['number']}. {requirement['text']}" in prompt
+
+
+def test_stuck_is_named_because_the_orchestrator_reads_the_store_by_default() -> None:
+    assert (
+        HandlerFunctionGenerationOrchestrator.__init__.__kwdefaults__["limits"]
+        is load_limits
+    )
+
+
+def test_one_task_per_function_is_judged_by_every_test_of_the_request() -> None:
+    run = Run()
+    out = run.feed(run_request())
+    tests = run.tests(out)
+    for function in contract_data()["parts"][0]["functions"]:
+        matching = [t for t in tests if t.item == function["name"]]
+        assert len(matching) == 1
+        assert set(matching[0].check_ids) == {c["id"] for c in function["done"]}
+    run, tasks = start()
+    for function in contract_data()["parts"][0]["functions"]:
+        name = function["name"]
+        (judging,) = run.tests(run.answer(tasks[name], RIGHT[name]))
+        assert set(judging.check_ids) == {c["id"] for c in function["done"]}
+
+
+def test_works_needs_runtime_proof_a_late_verdict_of_an_older_artifact_promotes_nothing() -> (
+    None
+):
+    run, tasks = start()
+    _complete(run, tasks)
+    (end,) = run.ended()
+    assert isinstance(end, ModelGenerationEnded)
+    from omnimarket.models.function_generation import run_reading
+
+    failed = _verdict_for(end, passed=False)
+    late = _verdict_for(end, artifact_digest="older")
+    assert run_reading(end, [failed, late]) == "tests_passed"
