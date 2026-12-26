@@ -805,9 +805,12 @@ def task(machine: Machine) -> Iterator[Callable[[], None]]:
     """A task that runs with the installed onex, as onex holds its files; call to end it."""
     _had(machine)
     publish(machine.index, NEW)
-    with machine.live.open("rb") as held:
-        fcntl.flock(held, fcntl.LOCK_SH)
-        yield held.close
+    folder = os.open(machine.live, os.O_RDONLY)
+    try:
+        fcntl.flock(folder, fcntl.LOCK_SH)
+        yield lambda: fcntl.flock(folder, fcntl.LOCK_UN)
+    finally:
+        os.close(folder)
 
 
 _WAITS = "Waiting until your running task is done"
