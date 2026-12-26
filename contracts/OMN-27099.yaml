@@ -121,3 +121,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/delegation/test_claude_api_bus_route_omn27099.py -q --no-cov -n 0
         cwd: .
+  - id: dod-omn27099-no-record-no-call
+    description: "A process that finds no claude_api_credits setting makes no call on a house Claude key, a single key included, while a customer's own key still works. Fails at the merge base, where a single house key was sent without a count."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_claude_credit_guard_omn27099.py -q --no-cov -n 0 -k with_no_setting
+        cwd: .

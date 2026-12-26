@@ -14,8 +14,8 @@ has no price, when the request holds an option that can add a charge the price d
 state, and when the setting or the counter cannot be read. A call whose outcome is not
 known keeps its worst cost on the counter: the counter can read high, never low.
 
-A customer's key is not counted. With no ``claude_api_credits`` setting at all, a caller's
-single key works as before and an ordered request (the ``claude_api`` backends) is refused.
+A customer's key is not counted and does not need the setting. A process that finds no
+``claude_api_credits`` setting makes no call on a house key: it cannot know the limit.
 """
 
 from __future__ import annotations
@@ -68,6 +68,7 @@ GUARD_PREFIX = "claude_credit_"
 LIMIT_REFUSAL = f"{GUARD_PREFIX}limit"
 UNAVAILABLE_REFUSAL = f"{GUARD_PREFIX}counter_unavailable"
 UNBOUNDED_REFUSAL = f"{GUARD_PREFIX}cost_not_bounded"
+_NOT_SET = f"the {OVERLAY_ID} setting is not set"
 
 # The request fields whose cost the token prices state. Anything else (a faster service, a
 # region, a tool the provider runs and bills) can add a charge, so it is not sent.
@@ -201,7 +202,7 @@ class ClaudeCreditGuard:
         try:
             keys = self._credits().ordered_keys()
         except NodeOverlayNotFoundError:
-            return self._unavailable(request, f"the {OVERLAY_ID} setting is not set")
+            return self._unavailable(request, _NOT_SET)
         except Exception as exc:
             return self._unavailable(request, f"{OVERLAY_ID}: {type(exc).__name__}")
         if not keys:
@@ -230,7 +231,7 @@ class ClaudeCreditGuard:
             credits = self._credits()
             policy_version = credits.policy().version
         except NodeOverlayNotFoundError:
-            return post()
+            return self._unavailable(request, _NOT_SET)
         except Exception as exc:  # an unreadable limit is a refusal, never a pass
             return self._unavailable(request, f"{OVERLAY_ID}: {type(exc).__name__}")
         account = credits.account_of(key_ref)
