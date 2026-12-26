@@ -23,6 +23,7 @@ from omnimarket.nodes.node_hourly_tick_effect.handlers.handler_hourly_tick impor
 )
 from omnimarket.nodes.node_hourly_tick_effect.models.model_hourly_tick import (
     ModelHourlyTickRequest,
+    ModelNewComments,
 )
 from omnimarket.nodes.node_linear_snapshot_effect.handlers import (
     handler_linear_snapshot as handler_module,
@@ -201,7 +202,13 @@ def test_tick_given_a_failed_sweep_result_keeps_its_window_pointer(
 
     def tick(**extra: object) -> Any:
         return asyncio.run(
-            HandlerHourlyTick(read_rows=lambda _reader, _hours: bus_rows).handle(
+            HandlerHourlyTick(
+                read_rows=lambda _reader, _hours: bus_rows,
+                # A person's comment is waiting, supplied by hand like the sweep result.
+                read_comments=lambda _since, _root: ModelNewComments(
+                    total=1, unattributed=1, complete=True
+                ),
+            ).handle(
                 ModelHourlyTickRequest.model_validate(
                     {
                         "registry_root": str(home),
