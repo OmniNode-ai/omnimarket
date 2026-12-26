@@ -118,6 +118,18 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_recorded_lab_run.py -q --no-cov
       -n 0 -p no:randomly -k "by_the_run_that_ended_last or by_no_other_repositorys_files or unless_every_label"
     cwd: .
+- id: dod-omn28442-unread-topic-cases
+  description: A failed read of either topic ends as records unread, never as no recorded run, and no record answers an
+    item that also holds a docker check, in either order. No second worker has checked this item.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_recorded_lab_run.py -q --no-cov
+      -n 0 -p no:randomly -k "failed_topic_read or no_record_answers_a_mixed"
+    cwd: .
 - id: dod-omn28442-deploy-head-content
   description: 'Deploy-gate evidence, read from the pushed head on GitHub: the head carries the recorded-run decision.'
   source: manual

@@ -1193,6 +1193,63 @@ def test_absent_record_is_not_a_failure_and_an_unread_topic_is_named(
     )
 
 
+@pytest.mark.parametrize("unreadable", [0, 1], ids=["receipts", "requests"])
+def test_absent_record_is_not_a_failure_and_a_failed_topic_read_is_unread(
+    monkeypatch: pytest.MonkeyPatch, unreadable: int
+) -> None:
+    """The reader hands a failed read on: hidden, it would read as a check that was never run."""
+    topics = recorded.record_topics()
+
+    class _Reader:
+        async def read_to_end(self, topic: str) -> tuple[ModelBusRecord, ...]:
+            if topic == topics[unreadable]:
+                raise ConnectionError("broker gone")
+            return ()
+
+    @asynccontextmanager
+    async def bus() -> AsyncIterator[object]:
+        yield object()
+
+    monkeypatch.setattr(sources, "bind_bus_record_reader", lambda _: _Reader())
+    monkeypatch.setattr(sources, "read_recorded_run_settings", lambda: (SETTINGS, None))
+    monkeypatch.setattr(sources, "merged_changes_of", _returns(()))
+    monkeypatch.setattr(sources, "merged_states_of", _returns(()))
+    monkeypatch.setattr(sources, "containments_of", _returns(()))
+    live: Any = SimpleNamespace(
+        recorded_runs=lambda: sources.read_every_record(bus, topics, 5.0),
+        closeout=None,
+        overlay=None,
+    )
+    (answer,) = sources.LiveSprintCloserSources._recorded_facts(
+        live, TICKET, (CHECK,), ()
+    )
+    assert answer.reason == EnumRecordedRunReason.RECORDS_UNREAD
+    assert "ConnectionError" in answer.detail
+
+
+@pytest.mark.parametrize("lab_first", [True, False])
+def test_absent_record_is_not_a_failure_and_no_record_answers_a_mixed_item(
+    monkeypatch: pytest.MonkeyPatch, lab_first: bool
+) -> None:
+    """A lab check beside a docker check, in either order: the item stays unrun and holds the ticket."""
+    monkeypatch.setattr(EvidenceCollector, "lab_checks_by_record", True)
+    pair = [{"check_value": COMMAND}, {"check_value": "docker compose ps"}]
+    result = EvidenceCollector()._left_to_recorded_run(
+        {"id": CHECK.evidence_id, "checks": pair if lab_first else pair[::-1]}, 0
+    )
+    assert result is not None
+    item = {**result.model_dump(mode="json"), "binds_ac": ["AC1"]}
+    (check,) = map_dod_checks({"checks": [item]})[2]
+    assert check.lab_commands == ()
+    good = _answers((ModelRecordedCheckRun.model_validate(_fields()),))
+    assert good[0].reason == EnumRecordedRunReason.ANSWERED
+    eligibility = decide_eligibility(
+        ModelTicketEvidence(ticket_id=TICKET, checks=(check,), recorded_runs=good)
+    )
+    assert eligibility.verdict is EnumCloserVerdict.LEAVE
+    assert any("did not run" in reason for reason in eligibility.missing)
+
+
 def test_age_limit_is_a_setting_with_no_value_of_its_own() -> None:
     with pytest.raises(ValidationError, match="recorded_run_max_age_s"):
         ModelRecordedRunSettings.model_validate({})
