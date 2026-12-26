@@ -2006,6 +2006,7 @@ jobs:
         run: |
           set -o pipefail
           rc=0
+          alone_rc=0
           paths=$(echo '${{ needs.detect-changes.outputs.selected_paths }}' | python -c "import json,sys; print(' '.join(json.load(sys.stdin)))")
           # OMN-19684: a test that asserts a wall-clock limit cannot share its processor with
           # three busy workers. Every file that reads a clock, or makes threads meet at a
@@ -2026,21 +2027,23 @@ jobs:
               -v --tb=short -m "not kafka and not release_proof and not tui_pilot" \
               --timeout=300 --timeout-method=thread \
               --junitxml=junit-${{ matrix.split }}-alone.xml 2>&1 \
-              | tee "$RUNNER_TEMP/pytest-${{ matrix.split }}.log" || rc=$?
+              | tee "$RUNNER_TEMP/pytest-${{ matrix.split }}-alone.log" || alone_rc=$?
             # 0 passed, 1 tests failed, 5 none selected: run the rest. Any other status is a
             # crash, and its log stays for the step that names the test.
-            case "$rc" in
+            case "$alone_rc" in
               0 | 1) ;;
-              5) rc=0 ;;
+              5) alone_rc=0 ;;
               *)
-                echo "$rc" > "$RUNNER_TEMP/pytest-${{ matrix.split }}.rc"
-                exit "$rc"
+                cp "$RUNNER_TEMP/pytest-${{ matrix.split }}-alone.log" "$RUNNER_TEMP/pytest-${{ matrix.split }}.log"
+                echo "$alone_rc" > "$RUNNER_TEMP/pytest-${{ matrix.split }}.rc"
+                exit "$alone_rc"
                 ;;
             esac
           fi
           if (( ! ${#together[@]} )); then
-            echo "$rc" > "$RUNNER_TEMP/pytest-${{ matrix.split }}.rc"
-            exit "$rc"
+            cp "$RUNNER_TEMP/pytest-${{ matrix.split }}-alone.log" "$RUNNER_TEMP/pytest-${{ matrix.split }}.log"
+            echo "$alone_rc" > "$RUNNER_TEMP/pytest-${{ matrix.split }}.rc"
+            exit "$alone_rc"
           fi
           uv run pytest "${together[@]}" "${ignored[@]}" \
             --splits ${{ needs.detect-changes.outputs.split_count }} \
@@ -2051,6 +2054,13 @@ jobs:
             --timeout=300 --timeout-method=thread \
             --junitxml=junit-${{ matrix.split }}.xml 2>&1 \
             | tee "$RUNNER_TEMP/pytest-${{ matrix.split }}.log" || rc=$?
+          # The second summary must not bury a failure of the alone pass: its
+          # failed tests are the step's last lines and its status is kept.
+          if (( alone_rc )); then
+            echo "--- the alone pass failed (exit $alone_rc); its failed tests ---"
+            grep -aE '^(FAILED|ERROR) [^ ]' "$RUNNER_TEMP/pytest-${{ matrix.split }}-alone.log" || echo "no FAILED line in the alone pass log"
+            (( rc )) || rc=$alone_rc
+          fi
           echo "$rc" > "$RUNNER_TEMP/pytest-${{ matrix.split }}.rc"
           exit "$rc"
 
@@ -2087,6 +2097,7 @@ jobs:
         run: |
           set -o pipefail
           rc=0
+          alone_rc=0
           mapfile -t shard_files < .shard_test_files
           test "${#shard_files[@]}" -gt 0
           # OMN-19684: a test that asserts a wall-clock limit cannot share its processor with
@@ -2104,21 +2115,23 @@ jobs:
               -v --tb=short -m "not kafka and not release_proof and not tui_pilot" \
               --timeout=300 --timeout-method=thread \
               --junitxml=junit-${{ matrix.split }}-alone.xml 2>&1 \
-              | tee "$RUNNER_TEMP/pytest-${{ matrix.split }}.log" || rc=$?
+              | tee "$RUNNER_TEMP/pytest-${{ matrix.split }}-alone.log" || alone_rc=$?
             # 0 passed, 1 tests failed, 5 none selected: run the rest. Any other status is a
             # crash, and its log stays for the step that names the test.
-            case "$rc" in
+            case "$alone_rc" in
               0 | 1) ;;
-              5) rc=0 ;;
+              5) alone_rc=0 ;;
               *)
-                echo "$rc" > "$RUNNER_TEMP/pytest-${{ matrix.split }}.rc"
-                exit "$rc"
+                cp "$RUNNER_TEMP/pytest-${{ matrix.split }}-alone.log" "$RUNNER_TEMP/pytest-${{ matrix.split }}.log"
+                echo "$alone_rc" > "$RUNNER_TEMP/pytest-${{ matrix.split }}.rc"
+                exit "$alone_rc"
                 ;;
             esac
           fi
           if (( ! ${#together[@]} )); then
-            echo "$rc" > "$RUNNER_TEMP/pytest-${{ matrix.split }}.rc"
-            exit "$rc"
+            cp "$RUNNER_TEMP/pytest-${{ matrix.split }}-alone.log" "$RUNNER_TEMP/pytest-${{ matrix.split }}.log"
+            echo "$alone_rc" > "$RUNNER_TEMP/pytest-${{ matrix.split }}.rc"
+            exit "$alone_rc"
           fi
           uv run pytest "${together[@]}" \
             --store-durations \
@@ -2129,6 +2142,13 @@ jobs:
             --timeout=300 --timeout-method=thread \
             --junitxml=junit-${{ matrix.split }}.xml 2>&1 \
             | tee "$RUNNER_TEMP/pytest-${{ matrix.split }}.log" || rc=$?
+          # The second summary must not bury a failure of the alone pass: its
+          # failed tests are the step's last lines and its status is kept.
+          if (( alone_rc )); then
+            echo "--- the alone pass failed (exit $alone_rc); its failed tests ---"
+            grep -aE '^(FAILED|ERROR) [^ ]' "$RUNNER_TEMP/pytest-${{ matrix.split }}-alone.log" || echo "no FAILED line in the alone pass log"
+            (( rc )) || rc=$alone_rc
+          fi
           echo "$rc" > "$RUNNER_TEMP/pytest-${{ matrix.split }}.rc"
           exit "$rc"
 

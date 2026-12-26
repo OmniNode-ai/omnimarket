@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -279,3 +280,116 @@ def test_exit_code_predicate_control() -> None:
     real = _step_run(FULL)
     assert _keeps_exit_code(real) is True
     assert _keeps_exit_code(_without_pipefail(real)) is False
+
+
+# OMN-19684 AC7: each pytest step runs its files in two passes, and the second
+# pass's summary used to be the only one at the end of the job log, over a
+# failure of the first. These tests run the step's own script with a stand-in
+# `uv` that plays both passes.
+
+_UV_STUB = """#!/bin/sh
+case " $* " in
+  *" -n 0 "*) pass=ALONE ;;
+  *) pass=TOGETHER ;;
+esac
+eval "rc=\\$${pass}_RC"
+if test "$rc" -eq 1; then
+  echo "FAILED tests/$pass.py::test_bad - assert 2 == 1"
+  echo "=== 1 failed, 8 passed in 1.00s ==="
+elif test "$rc" -eq 0; then
+  echo "=== 9 passed in 1.00s ==="
+else
+  echo "tests/$pass.py::test_dies "
+fi
+exit "$rc"
+"""
+
+
+def _run_pytest_step(
+    step_name: str, tmp_path: Path, *, alone_rc: int, together_rc: int
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    runner_temp = tmp_path / "runner-temp"
+    bin_dir = tmp_path / "stub-bin"
+    runner_temp.mkdir()
+    bin_dir.mkdir()
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_clock.py").write_text("# perf_counter()\n")
+    (tmp_path / "tests" / "test_plain.py").write_text("# nothing timed\n")
+    (tmp_path / ".shard_test_files").write_text(
+        "tests/test_clock.py\ntests/test_plain.py\n"
+    )
+    stub = bin_dir / "uv"
+    stub.write_text(_UV_STUB)
+    stub.chmod(0o755)
+    python = bin_dir / "python"
+    python.symlink_to(sys.executable)
+    script = (
+        _step_run(step_name)
+        .replace("${{ matrix.split }}", "3")
+        .replace("${{ needs.detect-changes.outputs.split_count }}", "12")
+        .replace("${{ needs.detect-changes.outputs.selected_paths }}", '["tests"]')
+    )
+    env = dict(os.environ)
+    env["RUNNER_TEMP"] = str(runner_temp)
+    env["ALONE_RC"] = str(alone_rc)
+    env["TOGETHER_RC"] = str(together_rc)
+    env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+    proc = subprocess.run(
+        ["bash", "-e", "-c", script],
+        env=env,
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        check=False,
+    )
+    return proc, runner_temp
+
+
+@pytest.mark.parametrize("step_name", PYTEST_STEPS)
+@pytest.mark.parametrize("together_rc", [0, 1])
+def test_a_failure_of_the_alone_pass_is_printed_last(
+    step_name: str, together_rc: int, tmp_path: Path
+) -> None:
+    proc, runner_temp = _run_pytest_step(
+        step_name, tmp_path, alone_rc=1, together_rc=together_rc
+    )
+    assert proc.returncode == 1, proc.stderr
+    assert proc.stdout.splitlines()[-2:] == [
+        "--- the alone pass failed (exit 1); its failed tests ---",
+        "FAILED tests/ALONE.py::test_bad - assert 2 == 1",
+    ]
+    alone_log = (runner_temp / "pytest-3-alone.log").read_text()
+    assert "tests/ALONE.py::test_bad" in alone_log
+    assert "TOGETHER" not in alone_log
+    assert "ALONE" not in (runner_temp / "pytest-3.log").read_text()
+    assert (runner_temp / "pytest-3.rc").read_text().strip() == "1"
+
+
+@pytest.mark.parametrize("step_name", PYTEST_STEPS)
+@pytest.mark.parametrize(
+    ("alone_rc", "together_rc", "expected"),
+    [(0, 0, 0), (5, 0, 0), (0, 1, 1), (0, 139, 139), (1, 139, 139), (1, 5, 5)],
+)
+def test_the_step_status_covers_the_alone_pass_and_the_rest(
+    step_name: str, alone_rc: int, together_rc: int, expected: int, tmp_path: Path
+) -> None:
+    proc, runner_temp = _run_pytest_step(
+        step_name, tmp_path, alone_rc=alone_rc, together_rc=together_rc
+    )
+    assert proc.returncode == expected, proc.stderr
+    assert (runner_temp / "pytest-3.rc").read_text().strip() == str(expected)
+    assert ("the alone pass failed" in proc.stdout) is (alone_rc == 1)
+
+
+@pytest.mark.parametrize("step_name", PYTEST_STEPS)
+def test_a_crash_of_the_alone_pass_leaves_its_log_for_the_diagnostic(
+    step_name: str, tmp_path: Path
+) -> None:
+    proc, runner_temp = _run_pytest_step(
+        step_name, tmp_path, alone_rc=139, together_rc=0
+    )
+    assert proc.returncode == 139, proc.stderr
+    log = (runner_temp / "pytest-3.log").read_text()
+    assert "tests/ALONE.py::test_dies" in log
+    assert "TOGETHER" not in log
+    assert (runner_temp / "pytest-3.rc").read_text().strip() == "139"
