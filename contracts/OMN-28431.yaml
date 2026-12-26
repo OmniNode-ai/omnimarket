@@ -4,15 +4,21 @@ schema_version: "1.0.0"
 ticket_id: OMN-28431
 title: "A decided placement plan starts its job by events, once, and says when it could not"
 summary: >-
-  The lab-fill orchestrator turns a decided plan into one unit command for each item that declares a work unit, and
-  one refused event with its reason for each item it cannot start. A new reducer folds these into sent, finished,
-  failed or refused. No state says a unit started. The memory against a second command lives in one process and is
-  lost on restart, and a command nobody takes stays sent; those criteria stay open.
-delivers: [AC2]
+  The lab-fill orchestrator turns a decided plan into one planned-unit event for each item that declares a work unit,
+  and one refused event with its reason for each item it cannot start. The unit reducer keeps one stored row per plan,
+  ticket, host and revision, stored with its pending state event; the orchestrator sends the command when the reducer
+  says sent, which it says once per row, also after a restart. No state says a unit was taken, and a command nobody takes stays sent;
+  those criteria stay open.
+delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
+  - id: req-omn28431-one-start
+    statement: A decided plan sends one start command per planned item, also after a restart.
+    acceptance:
+      - id: AC1
+        statement: "AC1: one decided plan sends exactly one start command for each planned item that names its work, and the same plan sent again sends none, also after the process was restarted in between"
   - id: req-omn28431-refusals
     statement: Every planned item that gets no unit command is recorded with its reason.
     acceptance:
@@ -27,6 +33,17 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: dod-omn28431-one-start-after-restart
+    description: >-
+      A second delivery through a fresh process over the same rows sends no second command, and of two dispatches
+      that both read no row only one write wins.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/chains/test_lab_fill_plan_starts_one_unit.py -q -k one_start_after_restart
+        cwd: .
   - id: dod-omn28431-refused-is-recorded
     description: Each item that cannot be started gets a refused event naming why, and the other items are still sent.
     source: manual

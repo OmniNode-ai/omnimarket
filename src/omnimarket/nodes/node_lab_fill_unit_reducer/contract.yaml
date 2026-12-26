@@ -5,13 +5,21 @@ contract_version: {major: 1, minor: 0, patch: 0}
 node_type: reducer
 node_version: {major: 1, minor: 0, patch: 0}
 description: >
-  Folds the events of a unit the lab-fill orchestrator placed into sent, finished,
-  failed or refused. Pure; keeps nothing between events.
+  Keeps one stored row per unit the lab-fill orchestrator planned, and returns its state:
+  sent once, also after a restart, then finished, failed or refused.
+# One row per unit key: plan lane, ticket, host and revision. The table is an omnibase_infra migration.
+state_io:
+  database: "omnibase_infra"
+  table: "lab_fill_workflow_state"
+  key: "plan_unit_key"
+  codec:
+    module: "omnimarket.nodes.node_lab_fill_unit_reducer.state_codec"
+    name: "StateIoCodec"
 handler_routing:
   routing_strategy: operation_match
   handlers:
-  - operation: fold_unit_dispatched
-    topic: onex.evt.omnimarket.lab-fill-unit-dispatched.v1
+  - operation: fold_unit_planned
+    topic: onex.evt.omnimarket.lab-fill-unit-planned.v1
     message_category: event
     handler:
       name: HandlerLabFillUnitReducer
@@ -54,7 +62,7 @@ descriptor:
   runtime_profiles: [main]
 event_bus:
   subscribe_topics:
-  - onex.evt.omnimarket.lab-fill-unit-dispatched.v1
+  - onex.evt.omnimarket.lab-fill-unit-planned.v1
   - onex.evt.omnimarket.lab-fill-unit-refused.v1
   - onex.evt.omnimarket.lab-work-unit-completed.v1
   - onex.evt.omnimarket.lab-work-unit-failed.v1
@@ -64,13 +72,11 @@ terminal_event: onex.evt.omnimarket.lab-fill-unit-state-reduced.v1
 published_events:
 - event_type: ModelLabFillUnitState
   topic: onex.evt.omnimarket.lab-fill-unit-state-reduced.v1
-externally_consumed_topics:
-- onex.evt.omnimarket.lab-fill-unit-state-reduced.v1
 broker_acl_grants:
 - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
   grants:
-  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-dispatched.v1, operation: READ}
-  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-dispatched.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-planned.v1, operation: READ}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-planned.v1, operation: DESCRIBE}
   - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-refused.v1, operation: READ}
   - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-fill-unit-refused.v1, operation: DESCRIBE}
   - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-work-unit-completed.v1, operation: READ}

@@ -25,10 +25,11 @@ The rule for one planned item is a table, tried in order:
 3. its work unit does not validate: refused;
 4. it names no lane or no host: refused;
 5. the unit command does not validate: refused;
-6. otherwise: one unit command and its dispatched event.
+6. otherwise: one planned-unit event carrying the unit command.
 
-The id is derived from the item's own facts, so a plan delivered again to the same
-process emits nothing. The memory is this process's own and is empty after a restart.
+The id is derived from the item's own facts. This process emits a unit once; after a
+restart it emits it again, and node_lab_fill_unit_reducer, which keeps a row per
+unit, says ``sent`` once, so no second command is sent.
 """
 
 from __future__ import annotations
@@ -49,7 +50,7 @@ from omnimarket.models.model_lab_fill_fire_headroom import (
     ModelLabFillFireHeadroomRequest,
 )
 from omnimarket.models.model_lab_fill_work_unit import (
-    ModelLabFillUnitDispatched,
+    ModelLabFillUnitPlanned,
     ModelLabFillUnitRefused,
     ModelLabFillWorkUnit,
 )
@@ -57,11 +58,10 @@ from omnimarket.models.model_lab_work_unit import ModelLabWorkUnitRequest
 
 from ..models import ModelLabFillOrchestratorConfig
 from .contract_config import (
-    dispatched_topic,
     fire_plan_topic,
     orchestrator_config,
+    planned_topic,
     refused_topic,
-    work_unit_command_topic,
 )
 from .handler_lab_fill_host_readings import LAB_HOST_READINGS, LabHostReadings
 
@@ -71,9 +71,11 @@ def fire_correlation_id(fire_id: str) -> uuid.UUID:
     return uuid.uuid5(uuid.NAMESPACE_URL, f"omnimarket:lab-fill-fire:{fire_id}")
 
 
-def unit_id(lane: str, unit: ModelLabFillWorkUnit) -> str:
-    """The same planned item always names the same unit."""
-    name = f"omnimarket:lab-fill-unit:{lane}:{unit.model_dump_json()}"
+def unit_id(lane: str, ticket: str, host: str, revision: str) -> str:
+    """The unit key: plan, ticket, host and revision. The plan is named by the lane,
+    which carries its run tag; a dispatch plan has no id of its own.
+    """
+    name = f"omnimarket:lab-fill-unit:{json.dumps([lane, ticket, host, revision])}"
     return f"lf-{uuid.uuid5(uuid.NAMESPACE_URL, name).hex}"
 
 
@@ -122,7 +124,9 @@ def start_or_refusal(
         return refused(f"the planned item names no {' and no '.join(missing)}")
     try:
         return ModelLabWorkUnitRequest(
-            work_unit_id=unit_id(lane, unit),
+            work_unit_id=unit_id(
+                lane, str(facts.get("ticket") or ""), host, unit.commit_sha
+            ),
             target_host=host,
             repo=unit.repo,
             commit_sha=unit.commit_sha,
@@ -163,7 +167,7 @@ class HandlerLabFillFireHeadroom:
             return True
 
     def _unit_events(self, plan: object) -> tuple[ModelEventEnvelope[object], ...]:
-        """Each planned item's command or refusal, once per process."""
+        """Each planned item's unit or refusal, once per process."""
         items = plan if isinstance(plan, (list, tuple)) else ()
         out: list[ModelEventEnvelope[object]] = []
         for item in items:
@@ -174,16 +178,12 @@ class HandlerLabFillFireHeadroom:
             if isinstance(decided, ModelLabFillUnitRefused):
                 payloads = ((decided, refused_topic()),)
             else:
-                dispatched = ModelLabFillUnitDispatched(
+                planned = ModelLabFillUnitPlanned(
                     work_unit_id=decided.work_unit_id,
-                    lane=decided.lane,
                     ticket=str(item.get("ticket") or ""),
-                    dispatched_to=decided.target_host,
+                    command=decided,
                 )
-                payloads = (
-                    (dispatched, dispatched_topic()),
-                    (decided, work_unit_command_topic()),
-                )
+                payloads = ((planned, planned_topic()),)
             correlation_id = uuid.uuid5(uuid.NAMESPACE_URL, decided.work_unit_id)
             out.extend(
                 ModelEventEnvelope(

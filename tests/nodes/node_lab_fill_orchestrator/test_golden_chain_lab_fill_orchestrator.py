@@ -173,9 +173,14 @@ def test_orchestrator_emits_the_fire_plan_and_the_unit_start() -> None:
         FIRE_PLAN,
         "onex.cmd.omnimarket.lab-work-unit-requested.v1",
         "onex.evt.omnimarket.lab-fill-unit-dispatched.v1",
+        "onex.evt.omnimarket.lab-fill-unit-planned.v1",
         "onex.evt.omnimarket.lab-fill-unit-refused.v1",
     ]
-    assert orchestrator["event_bus"]["subscribe_topics"] == [CAPACITY_TOPIC, DECIDED]
+    assert orchestrator["event_bus"]["subscribe_topics"] == [
+        CAPACITY_TOPIC,
+        DECIDED,
+        "onex.evt.omnimarket.lab-fill-unit-state-reduced.v1",
+    ]
     fire_route = [
         entry
         for entry in COMPUTE_CONTRACT["handler_routing"]["handlers"]

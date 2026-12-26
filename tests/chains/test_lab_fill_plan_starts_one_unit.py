@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""A decided lab-fill plan sends one unit command or records why not (OMN-28431).
+"""A decided lab-fill plan sends one unit command, once, or records why not (OMN-28431).
 
 Cases whose right answer is written down before the run: the item of ``_ITEM`` with
 ``_UNIT`` must send one command to host h1; the same item without ``_UNIT`` must be
@@ -14,10 +14,25 @@ from pathlib import Path
 
 import pytest
 import yaml
+from omnibase_infra.runtime.state_io.state_store_adapter import (
+    CONTEXTVAR_STATE_IO_ROWS,
+)
 
 from omnimarket.models.model_lab_fill_fire_headroom import ModelLabFillDecidedRecord
 from omnimarket.nodes.node_lab_fill_orchestrator.handlers.handler_lab_fill_fire_headroom import (
     HandlerLabFillFireHeadroom,
+)
+from omnimarket.nodes.node_lab_fill_orchestrator.handlers.handler_lab_fill_unit_start import (
+    HandlerLabFillUnitStart,
+)
+from omnimarket.nodes.node_lab_fill_unit_reducer.handlers.handler_lab_fill_unit_reducer import (
+    HandlerLabFillUnitReducer,
+    ModelLabFillUnitEvent,
+    next_row,
+)
+from omnimarket.nodes.node_lab_fill_unit_reducer.state_codec import (
+    StateIoCodec,
+    stage_row,
 )
 
 _NODES = Path(__file__).parents[2] / "src" / "omnimarket" / "nodes"
@@ -66,21 +81,100 @@ def test_a_missing_input_is_not_judged_and_named() -> None:
         _need(planted, "commit_sha")
 
 
-def test_a_plan_delivered_twice_starts_one_unit() -> None:
+def _planned(item: object) -> object:
+    """The planned-unit event a fresh orchestrator process emits for one item."""
+    events = HandlerLabFillFireHeadroom().handle(_plan(item)).events
+    assert [e.event_type for e in events] == [_topic("planned_topic")]
+    return events[0].payload
+
+
+class _Table:
+    """The runtime's side of state_io: versioned rows and a compare-and-set write."""
+
+    def __init__(self) -> None:
+        self.rows: dict[str, tuple[str, int]] = {}
+
+    def run(self, event: ModelLabFillUnitEvent) -> tuple[int, object]:
+        """One dispatch: the version it read, and what the handler returned."""
+        key = event.plan_unit_key
+        stored = self.rows.get(key)
+        payload, version = stored if stored else (None, -1)
+        bound = CONTEXTVAR_STATE_IO_ROWS.set({key: (payload, version)})
+        try:
+            return version, HandlerLabFillUnitReducer().handle(event)
+        finally:
+            CONTEXTVAR_STATE_IO_ROWS.reset(bound)
+
+    def write(self, key: str, read_version: int) -> bool:
+        """Persist what the dispatch staged; False when another write won."""
+        staged = StateIoCodec().flush(key)
+        current = self.rows.get(key)
+        if staged is None or (current[1] if current else -1) != read_version:
+            return False
+        self.rows[key] = (staged, read_version + 1)
+        return True
+
+
+def _event(planned: object) -> ModelLabFillUnitEvent:
+    return ModelLabFillUnitEvent.model_validate(planned.model_dump(mode="json"))
+
+
+def _start(table: _Table, planned: object) -> list[str]:
+    """What one plan delivery ends up sending, by class name."""
+    event = _event(planned)
+    version, state = table.run(event)
+    if state is None or not table.write(event.plan_unit_key, version):
+        return []
+    sent = HandlerLabFillUnitStart().handle(state).events
+    return [type(e.payload).__name__ for e in sent]
+
+
+def test_a_plan_has_one_start_after_restart() -> None:
+    item = {**_ITEM, "workUnit": _UNIT}
+    table = _Table()
+
+    sent = ["ModelLabFillUnitDispatched", "ModelLabWorkUnitRequest"]
+    assert _start(table, _planned(item)) == sent
+    assert _start(table, _planned(item)) == []
+    payload, version = table.rows[_planned(item).work_unit_id]
+    row = StateIoCodec().decode(payload)
+    assert (row.state, version) == ("sent", 0)
+    assert (row.host, row.revision, row.ticket) == ("h1", _SHA, "OMN-1")
+
+
+def test_two_copies_that_read_no_row_make_one_start_after_restart() -> None:
+    table = _Table()
+    event = _event(_planned({**_ITEM, "workUnit": _UNIT}))
+    key = event.plan_unit_key
+    first_version, first = table.run(event)
+    first_staged = StateIoCodec().flush(key)
+    second_version, second = table.run(event)
+    second_staged = StateIoCodec().flush(key)
+    assert first is not None
+    assert second is not None
+
+    won = []
+    for staged, version in (
+        (first_staged, first_version),
+        (second_staged, second_version),
+    ):
+        stage_row(StateIoCodec().decode(staged or ""))
+        won.append(table.write(key, version))
+
+    assert won == [True, False]
+    assert table.run(event)[1] is None
+
+
+def test_a_plan_delivered_twice_is_planned_once() -> None:
     handler = HandlerLabFillFireHeadroom()
     plan = _plan({**_ITEM, "workUnit": _UNIT})
     first = handler.handle(plan).events
-    again = handler.handle(plan).events
 
-    commands = [e for e in first if e.event_type == _topic("command_topic")]
-    assert len(commands) == 1
-    assert commands[0].payload.target_host == _need(_ITEM, "host")
-    assert commands[0].payload.commit_sha == _need(_UNIT, "commit_sha")
-    assert [e.event_type for e in first] == [
-        _topic("dispatched_topic"),
-        _topic("command_topic"),
-    ]
-    assert again == ()
+    assert [e.event_type for e in first] == [_topic("planned_topic")]
+    command = first[0].payload.command
+    assert command.target_host == _need(_ITEM, "host")
+    assert command.commit_sha == _need(_UNIT, "commit_sha")
+    assert handler.handle(plan).events == ()
 
 
 @pytest.mark.parametrize(
@@ -126,32 +220,34 @@ def test_the_others_are_sent_when_one_item_is_refused_is_recorded() -> None:
 
     assert [e.event_type for e in events] == [
         _topic("refused_topic"),
-        _topic("dispatched_topic"),
-        _topic("command_topic"),
+        _topic("planned_topic"),
     ]
 
 
-def test_a_sent_unit_is_not_shown_as_started_and_its_end_is_folded() -> None:
-    from omnimarket.nodes.node_lab_fill_unit_reducer.handlers.handler_lab_fill_unit_reducer import (
-        HandlerLabFillUnitReducer,
-        ModelLabFillUnitEvent,
-    )
+def test_a_sent_unit_is_not_shown_as_started_and_its_end_is_stored() -> None:
+    sent = next_row(None, _event(_planned({**_ITEM, "workUnit": _UNIT})))
+    assert sent is not None
+    assert sent.state == "sent"
 
-    reducer = HandlerLabFillUnitReducer()
-
-    def state(**fields: object) -> str | None:
+    def ended(row: object, **fields: object) -> str | None:
         event = ModelLabFillUnitEvent.model_validate(
-            {"work_unit_id": "lf-12345678", **fields}
+            {"work_unit_id": sent.plan_unit_key, **fields}
         )
-        result = reducer.handle(event)
-        return None if result is None else result.state
+        new_row = next_row(row, event)
+        return None if new_row is None else new_row.state
 
-    assert state(dispatched_to="h1") == "sent"
-    assert state(refused_reason="the planned item names no work unit") == "refused"
-    assert state(status="completed", exit_code=0) == "finished"
-    assert state(status="completed", exit_code=1) == "failed"
-    assert state(status="timed_out") == "failed"
-    assert state(status="infra_error") == "failed"
-    assert state(status="refused") == "refused"
-    assert state(error_message="boom") == "failed"
-    assert state(work_unit_id="someone-elses", status="completed") is None
+    assert ended(sent, status="completed", exit_code=0) == "finished"
+    assert ended(sent, status="completed", exit_code=1) == "failed"
+    assert ended(sent, status="timed_out") == "failed"
+    assert ended(sent, status="infra_error") == "failed"
+    assert ended(sent, status="refused") == "refused"
+    assert ended(sent, error_message="boom") == "failed"
+    assert ended(None, status="completed", exit_code=0) is None
+    done = sent.model_copy(update={"state": "finished"})
+    assert ended(done, status="completed", exit_code=1) is None
+    refusal = ModelLabFillUnitEvent.model_validate(
+        {"work_unit_id": "lf-12345678", "refused_reason": "names no work unit"}
+    )
+    row = next_row(None, refusal)
+    assert row is not None
+    assert row.state == "refused"

@@ -3,9 +3,9 @@
 """The work unit a planned lab-fill item declares, and what its start emits (OMN-27841).
 
 node_lab_fill_plan_compute carries it from a candidate to the dispatch item,
-node_lab_fill_orchestrator turns it into one lab work unit command and a dispatched
-event, An item it cannot start gets a refused event instead. node_lab_fill_unit_reducer folds
-both. None imports another's models.
+node_lab_fill_orchestrator turns it into one planned-unit event carrying the lab work
+unit command, or a refused event. node_lab_fill_unit_reducer stores one row per
+unit, and the orchestrator sends the command when the row is new. None imports another's models.
 """
 
 from __future__ import annotations
@@ -13,6 +13,8 @@ from __future__ import annotations
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from omnimarket.models.model_lab_work_unit import ModelLabWorkUnitRequest
 
 
 class ModelLabFillWorkUnit(BaseModel):
@@ -39,6 +41,31 @@ class ModelLabFillUnitDispatched(BaseModel):
     dispatched_to: str
 
 
+class ModelLabFillUnitPlanned(BaseModel):
+    """One planned item that has a unit command, not yet sent."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    work_unit_id: str
+    ticket: str
+    command: ModelLabWorkUnitRequest
+
+
+class ModelLabFillUnitState(BaseModel):
+    """The state one event left a stored unit in; ``sent`` carries its command."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    work_unit_id: str
+    lane: str
+    ticket: str
+    host: str
+    state: Literal["sent", "finished", "failed", "refused"]
+    exit_code: int | None = None
+    detail: str = ""
+    command: ModelLabWorkUnitRequest | None = None
+
+
 class ModelLabFillUnitRefused(BaseModel):
     """One planned item got no unit command, and why."""
 
@@ -53,6 +80,8 @@ class ModelLabFillUnitRefused(BaseModel):
 
 __all__: list[str] = [
     "ModelLabFillUnitDispatched",
+    "ModelLabFillUnitPlanned",
     "ModelLabFillUnitRefused",
+    "ModelLabFillUnitState",
     "ModelLabFillWorkUnit",
 ]

@@ -37,6 +37,11 @@ def dispatched_topic() -> str:
     return str(_contract()["lab_work_seam"]["dispatched_topic"])
 
 
+def planned_topic() -> str:
+    """Where the node hands a planned unit to node_lab_fill_unit_reducer."""
+    return str(_contract()["lab_work_seam"]["planned_topic"])
+
+
 def refused_topic() -> str:
     """Where the node says which item it did not start, and why."""
     return str(_contract()["lab_work_seam"]["refused_topic"])
@@ -44,7 +49,12 @@ def refused_topic() -> str:
 
 def fire_plan_topic() -> str:
     """The publish topic that is node_lab_fill_plan_compute's fire-plan route."""
-    seam = {work_unit_command_topic(), dispatched_topic(), refused_topic()}
+    seam = {
+        work_unit_command_topic(),
+        dispatched_topic(),
+        planned_topic(),
+        refused_topic(),
+    }
     topics = [t for t in _contract()["event_bus"]["publish_topics"] if t not in seam]
     if len(topics) != 1:
         raise ValueError(
@@ -57,6 +67,7 @@ __all__: list[str] = [
     "dispatched_topic",
     "fire_plan_topic",
     "orchestrator_config",
+    "planned_topic",
     "refused_topic",
     "work_unit_command_topic",
 ]

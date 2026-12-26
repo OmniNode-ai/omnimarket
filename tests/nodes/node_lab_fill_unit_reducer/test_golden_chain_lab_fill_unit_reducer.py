@@ -20,3 +20,5 @@ def test_the_state_topic_and_the_refused_route() -> None:
     ]
     routed = {route["topic"] for route in contract["handler_routing"]["handlers"]}
     assert routed == set(contract["event_bus"]["subscribe_topics"])
+    assert contract["state_io"]["table"] == "lab_fill_workflow_state"
+    assert contract["state_io"]["key"] == "plan_unit_key"
