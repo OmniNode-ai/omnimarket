@@ -4,12 +4,17 @@
 schema_version: 1.0.0
 ticket_id: OMN-25556
 title: "The lane-brief context pack names the delegation rung that assembled each judgement tier, refuses a Claude rung, and fills its ledger tier from node_context_source_ledger_effect"
-summary: "node_enola_graph_effect says where the first-party names that named files import are defined, and the lane-brief context pack carries those as file and line ranges, marking the names the graph did not link. AC1 to AC4 are not delivered here."
-delivers: [AC5]
+summary: "The lane-brief context pack names the rung per judgement tier and refuses a walk that reaches a Claude rung before the pack is hashed. The contract ranges of AC5 were delivered by an earlier change. AC2 to AC4 are not delivered here."
+delivers: [AC1]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [public_api]
 requirements:
+  - id: req-no-claude-judgement-tier
+    statement: A judgement tier of the lane-brief pack names its rung and is never assembled by a Claude rung.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a pack built for a lane records, per judgement tier, the delegation rung that assembled it, and a pack whose judgement tier was assembled by a Claude rung is refused with a typed refusal before the pack hash is computed -- falsifier: uv run pytest tests/nodes/node_context_pack_orchestrator -q -k lane_brief_rung_binding in omnimarket, with one test that names the rung per tier and one that feeds a Claude rung and expects the refusal, red before the change and green after"
   - id: req-contract-ranges-in-the-pack
     statement: A lane-brief context pack carries the contracts of the parts the named files work with as ranges from a graph reading.
     acceptance:
@@ -40,4 +45,21 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25556 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_context_pack_orchestrator/test_lane_brief_contract_ranges.py -q --no-cov
+        cwd: .
+  - id: dod-omn25556-rung-binding
+    description: "AC1: the built pack names the rung of each judgement tier, and a walk that reaches a Claude rung is refused, typed, with no rung call and no pack hash."
+    source: manual
+    binds_ac: [AC1]
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_context_pack_orchestrator -q -k lane_brief_rung_binding --no-cov -p no:randomly
+        cwd: .
+  - id: dod-omn25556-rung-integration-proof
+    description: "On a lab host, at the pushed sha, the rung binding cases run through the lab work unit."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-rung-proof-25556 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_context_pack_orchestrator -q -k lane_brief_rung_binding --no-cov
         cwd: .

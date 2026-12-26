@@ -7,8 +7,9 @@ injected readers (the graph query nodes, the repository; the graph answers also 
 reading as file and line ranges), review findings from the posted review text (whole,
 never cut: one that outgrows its budget refuses the pack), the files to touch, the lane history from the
 ledger rows that name the ticket or a file, and the risks from ``lane_brief_risks.yaml``. The exemplar is
-model-selected: the rungs run local first, then GLM, then Sonnet, and each fallback is recorded on the pack
-with the rung and why. A choice a rung makes is checked against the candidates it was given: a path that is
+model-selected: the rungs run local first, then GLM, and each fallback is recorded on the pack
+with the rung and why. Sonnet closes the chain and is never called: a judgement tier is never assembled by a
+Claude rung, so a walk that reaches it refuses the pack before the pack hash is computed. A choice a rung makes is checked against the candidates it was given: a path that is
 not a candidate, or an excerpt the file never held, falls back like a failed call.
 """
 
@@ -23,6 +24,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from omnimarket.enums.enum_lane_brief_tier import (
+    CLAUDE_LANE_BRIEF_RUNGS,
     EnumLaneBriefRung,
     EnumLaneBriefTier,
     EnumLaneBriefTierMode,
@@ -57,6 +59,25 @@ _REQUIRED_RISK_CLASSES = frozenset(
 
 class LaneBriefContextRefusedError(ValueError):
     """The pack is refused: a tier, a reader, a rung, a budget or the profile is missing or wrong."""
+
+
+class LaneBriefClaudeRungRefusedError(LaneBriefContextRefusedError):
+    """A judgement tier would have been assembled by a Claude rung; no pack is hashed or returned."""
+
+    def __init__(
+        self,
+        tier: EnumLaneBriefTier,
+        rung: EnumLaneBriefRung,
+        attempts: Sequence[ModelLaneBriefRungAttempt],
+    ) -> None:
+        self.tier = tier
+        self.rung = rung
+        self.attempts = tuple(attempts)
+        fell_back = "; ".join(f"{a.rung.value}: {a.reason}" for a in self.attempts)
+        super().__init__(
+            f"tier {tier.value}: {rung.value} is a Claude rung and never assembles "
+            f"a judgement tier; every rung fell back before it: {fell_back}"
+        )
 
 
 class LaneBriefRungError(Exception):
@@ -235,7 +256,9 @@ class HandlerLaneBriefContextPack:
         for spec in profile.tier_specs:
             rungs: tuple[ModelLaneBriefRungAttempt, ...] = ()
             if spec.mode is EnumLaneBriefTierMode.MODEL_SELECTED:
-                text, rungs = self._select_exemplar(request, spec.token_budget)
+                text, rungs = self._select_exemplar(
+                    request, spec.tier, spec.token_budget
+                )
             else:
                 text = self._read(spec.tier, request)
             if not text.strip():
@@ -295,7 +318,10 @@ class HandlerLaneBriefContextPack:
         return text
 
     def _select_exemplar(
-        self, request: ModelLaneBriefContextRequest, budget: int
+        self,
+        request: ModelLaneBriefContextRequest,
+        tier: EnumLaneBriefTier,
+        budget: int,
     ) -> tuple[str, tuple[ModelLaneBriefRungAttempt, ...]]:
         if not request.exemplar_candidates:
             raise LaneBriefContextRefusedError(
@@ -304,6 +330,9 @@ class HandlerLaneBriefContextPack:
         by_path = {c.path: c.text for c in request.exemplar_candidates}
         attempts: list[ModelLaneBriefRungAttempt] = []
         for rung in self._rungs:
+            # Outside the try: the refusal is a ValueError and must not count as a fallback.
+            if rung.name in CLAUDE_LANE_BRIEF_RUNGS:
+                raise LaneBriefClaudeRungRefusedError(tier, rung.name, attempts)
             try:
                 choice = rung.select(request, request.exemplar_candidates)
                 self._check_choice(choice, by_path, budget)
@@ -342,6 +371,7 @@ class HandlerLaneBriefContextPack:
 
 __all__ = [
     "HandlerLaneBriefContextPack",
+    "LaneBriefClaudeRungRefusedError",
     "LaneBriefContextRefusedError",
     "LaneBriefRungError",
     "ModelLaneBriefRisk",
