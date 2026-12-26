@@ -78,6 +78,8 @@ outputs:
       # OMN-21264: every model the developer chose failed; the session does
       # the task itself and the run books zero savings.
       - returned_to_caller
+      # OMN-21370: the settings store did not answer, so no backend was routed.
+      - settings_store_unavailable
     description: Stable machine-readable terminal failure cause when known.
   credential_refusal:
     type: dict
