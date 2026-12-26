@@ -2,7 +2,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-28197
 title: "A CI job cut by its time limit is recorded, sized from durations and classed as load, not as a wrong change"
 summary: The landing red classifier reads a head red only on aggregate jobs, with a cancelled job and no failed one, as load, and a scheduled node collects runner job records and alarms jobs cut at their limit. The job limit sizing criteria of the ticket are delivered separately.
-delivers: [AC3, AC6, AC7, AC8]
+delivers: [AC3, AC6, AC7, AC8, AC12]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -21,6 +21,8 @@ requirements:
         statement: "AC7: a scheduled effect node reads finished lab runner job records, stores one typed record per job (repository, job, start, end, conclusion, declared limit) and raises one alarm per job ended at its declared limit, once per job -- falsifier: `uv run pytest tests/nodes/node_ci_job_record_collect_effect -q` fails at the merge base"
       - id: AC8
         statement: "AC8: a check per repository names every declared job limit below the limit computed from the collected records, and names the repository and job -- falsifier: `uv run pytest tests/nodes/node_ci_job_record_collect_effect -q -k declared_below_computed` fails at the merge base"
+      - id: AC12
+        statement: "AC12: the collector's install probe finishes inside the installer's start check on a runner host holding more than 1000 worker logs -- falsifier: uv run pytest tests/nodes/node_ci_job_record_collect_effect -q -k probe_reads_bounded"
 evidence_requirements:
   - kind: tests
     description: The classifier is asked through its typed request about the recorded head and about counterexamples; no lab host is touched.
@@ -61,6 +63,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_ci_job_record_collect_effect -k declared_below_computed -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn28197-probe-reads-bounded
+    description: "AC12: on a host holding 1200 worker logs the install probe reads one log and writes nothing. Fails at the merge base."
+    source: manual
+    binds_ac: [AC12]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_ci_job_record_collect_effect -k probe_reads_bounded -q -n 0 --no-cov
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn28197-integration-proof
     description: On a lab host, at the pushed sha, the classifier tests run through the lab work unit. It needs the lab bus, so only the local Done gate runs it and it binds no criterion.

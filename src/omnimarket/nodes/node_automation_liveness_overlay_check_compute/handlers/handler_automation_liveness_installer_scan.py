@@ -141,7 +141,10 @@ def _names_a_unit_directory(code: str) -> bool:
 _ASSIGNMENT = re.compile(
     r"^\s*(?:export\s+|local\s+)?(?P<name>[A-Za-z_][\w.]*)\s*(?::[^=]+)?=(?!=)"
 )
-_FOR_LOOP = re.compile(r"^\s*for\s+(?P<name>[A-Za-z_]\w*)\s+in\s+(?P<source>.+)")
+# A loop may unpack each item (``for path, body in ...``): every target takes what the loop reads.
+_FOR_LOOP = re.compile(
+    r"^\s*for\s+(?P<names>[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s+in\s+(?P<source>.+)"
+)
 _OPENERS = "([{"
 _CLOSERS = ")]}"
 
@@ -176,12 +179,21 @@ def _unit_path_names(statements: list[str]) -> set[str]:
     while changed:
         changed = False
         for statement in statements:
-            match = _ASSIGNMENT.match(statement) or _FOR_LOOP.match(statement)
-            if match is None or match.group("name") in held:
+            if assigned := _ASSIGNMENT.match(statement):
+                names = {assigned.group("name")}
+                body = statement[assigned.end() :]
+            elif loop := _FOR_LOOP.match(statement):
+                names = {name.strip() for name in loop.group("names").split(",")}
+                # A tuple or list written in the loop header is read from that line on. Any other
+                # source is not: a call over a unit path would mark every name downstream of it.
+                literal = loop.group("source").startswith(("(", "["))
+                body = statement[loop.start("source") if literal else loop.end() :]
+            else:
                 continue
-            body = statement[match.end() :]
+            if names <= held:
+                continue
             if _names_a_unit_directory(body) or _mentions(body, held):
-                held.add(match.group("name"))
+                held |= names
                 changed = True
     return held
 

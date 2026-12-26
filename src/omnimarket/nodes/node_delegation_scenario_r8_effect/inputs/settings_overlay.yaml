@@ -7,3 +7,6 @@ folder: /shared/env
 host_env_file: .omnibase/.env
 settings:
   - {env: R8_PROBE_TENANT_API_KEY, secret: R8_PROBE_TENANT_API_KEY}
+  # The lab host-table row name of the dev host the readiness wait polls (the contract's runtime.dev_readiness.host_env). A host
+  # whose overlay or host environment file names it needs no bare environment variable; with none the run refuses naming it.
+  - {env: ONEX_DEV_READINESS_HOST, secret: ONEX_DEV_READINESS_HOST}

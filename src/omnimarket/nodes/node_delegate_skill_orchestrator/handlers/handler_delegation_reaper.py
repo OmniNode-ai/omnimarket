@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
+from functools import partial
 
 from omnibase_core.models.delegation.wire import EnumDelegationTerminalFailureCause
 from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutput
@@ -27,6 +28,7 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_handler_exec
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_claim import (
     ProtocolDelegationReaperPort,
+    claim_store_call,
     resolve_delegation_claim_store,
 )
 
@@ -71,7 +73,9 @@ class HandlerDelegationReaper:
                 self._config.max_reaps_per_tick,
             )
         self._last_scan = now
-        stalled = port.stalled_claims(now=now, limit=self._config.max_reaps_per_tick)
+        stalled, _ = await claim_store_call(
+            partial(port.stalled_claims, now=now, limit=self._config.max_reaps_per_tick)
+        )
         terminals: list[ModelDelegateSkillCompleted | ModelDelegateSkillFailed] = []
         won = healed = failed = unreadable = 0
         for claim in stalled:
@@ -83,6 +87,7 @@ class HandlerDelegationReaper:
                 )
                 terminal = ModelDelegateSkillFailed(
                     status="failed",
+                    prompt_text="" if ctx.request is None else ctx.request.prompt,
                     correlation_id=ctx.correlation_id,
                     command_id=claim.delivery_id,
                     task_type=ctx.task_type,
@@ -91,6 +96,8 @@ class HandlerDelegationReaper:
                     ticket_id=ctx.ticket_id,
                     caller_lane=ctx.caller_lane,
                     session_id=ctx.session_id,
+                    budget_evidence=ctx.budget_evidence,
+                    budget_source=ctx.budget_source,
                     terminal_failure_cause=(
                         EnumDelegationTerminalFailureCause.RUNTIME_SHUTDOWN
                         if restarted
@@ -102,6 +109,12 @@ class HandlerDelegationReaper:
                             if restarted
                             else ""
                         )
+                        + (
+                            f"Runtime stops handed this run back {claim.hand_backs} "
+                            "time(s) and it did not finish. "
+                            if claim.hand_backs
+                            else ""
+                        )
                         + f"Claimed at {claim.claimed_at.isoformat()}, no terminal by "
                         f"{ctx.deadline_at.isoformat()}, closed by the delegation reaper; "
                         "the command may or may not have run, its late result is kept "
@@ -111,12 +124,12 @@ class HandlerDelegationReaper:
                         0, int((now - claim.claimed_at).total_seconds() * 1000)
                     ),
                 )
-                outcome = port.reap(
-                    delivery_id=claim.delivery_id,
-                    terminal={
-                        "cls": type(terminal).__name__,
-                        "data": terminal.model_dump(mode="json"),
-                    },
+                record: dict[str, object] = {
+                    "cls": type(terminal).__name__,
+                    "data": terminal.model_dump(mode="json"),
+                }
+                outcome, _ = await claim_store_call(
+                    partial(port.reap, delivery_id=claim.delivery_id, terminal=record)
                 )
                 held = terminal_from_record(outcome.terminal)
                 if held is None:

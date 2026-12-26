@@ -106,7 +106,7 @@ def request_model(
     return ModelLabHostDeclaredHostKeysInstallRequest(table=table)
 
 
-def test_declared_host_keys_install_writes_one_line_per_destination_peer_key(
+def test_declared_host_keys_install_writes_one_line_per_destination_and_declared_key(
     request_model: ModelLabHostDeclaredHostKeysInstallRequest,
 ) -> None:
     fake = FakeTransport()
@@ -117,17 +117,20 @@ def test_declared_host_keys_install_writes_one_line_per_destination_peer_key(
         ("beta", EnumHostInstallStatus.OK),
         ("gamma", EnumHostInstallStatus.SKIPPED),
     ]
-    assert first.hosts[0].keys_added == 1
+    assert first.hosts[0].keys_added == 3
     assert first.hosts[0].keys_present == 0
-    assert first.hosts[1].keys_added == 2
+    assert first.hosts[1].keys_added == 3
     assert first.hosts[1].keys_present == 0
     assert fake.lines == {
         ("alpha", EnumKeyFile.KNOWN_HOSTS): [
-            f"beta,beta.example.invalid,beta-fallback {_key()}"
+            f"alpha,alpha.example.invalid {_key()}",
+            f"alpha,alpha.example.invalid {_key('ecdsa-sha2-nistp256')}",
+            f"beta,beta.example.invalid,beta-fallback {_key()}",
         ],
         ("beta", EnumKeyFile.KNOWN_HOSTS): [
             f"alpha,alpha.example.invalid {_key()}",
             f"alpha,alpha.example.invalid {_key('ecdsa-sha2-nistp256')}",
+            f"beta,beta.example.invalid,beta-fallback {_key()}",
         ],
     }
 
@@ -143,9 +146,9 @@ def test_declared_host_keys_install_second_run_adds_nothing(
     assert second.exit_code == 0
     assert fake.lines == before
     assert second.hosts[0].keys_added == 0
-    assert second.hosts[0].keys_present == 1
+    assert second.hosts[0].keys_present == 3
     assert second.hosts[1].keys_added == 0
-    assert second.hosts[1].keys_present == 2
+    assert second.hosts[1].keys_present == 3
 
 
 def test_declared_host_keys_install_dry_run_writes_nothing(
@@ -161,8 +164,8 @@ def test_declared_host_keys_install_dry_run_writes_nothing(
         EnumHostInstallStatus.PLANNED,
         EnumHostInstallStatus.SKIPPED,
     ]
-    assert result.hosts[0].keys_added == 1
-    assert result.lines()[0] == "alpha planned would-add=1 present=0"
+    assert result.hosts[0].keys_added == 3
+    assert result.lines()[0] == "alpha planned would-add=3 present=0"
     assert all(not written for written in fake.lines.values())
 
 
@@ -303,6 +306,28 @@ def test_a_fallback_target_with_a_login_is_matched_by_its_host_name_only() -> No
     ]
 
 
+def test_a_destination_gets_its_own_declared_key_under_every_one_of_its_names() -> None:
+    # A scheduled job on a host that reaches that host by its declared tailnet name needs the line for itself.
+    table = ModelLabHostsTable(
+        hosts=(
+            ModelLabHostRow(
+                name="alpha",
+                target="alpha.example.invalid",
+                fallback_targets=("ops@alpha-fallback",),
+                host_keys=(_key(),),
+            ),
+        )
+    )
+    fake = FakeTransport()
+    result = HandlerLabHostDeclaredHostKeysInstall(fake).handle(
+        ModelLabHostDeclaredHostKeysInstallRequest(table=table, hosts=("alpha",))
+    )
+    assert result.exit_code == 0
+    assert fake.lines[("alpha", EnumKeyFile.KNOWN_HOSTS)] == [
+        f"alpha,alpha.example.invalid,alpha-fallback {_key()}"
+    ]
+
+
 def test_declared_host_keys_parser_refuses_bad_flag_combinations() -> None:
     with pytest.raises(SystemExit) as exc:
         main(["--declared-keys", "--declared-host-keys"])
@@ -384,7 +409,7 @@ def test_cli_declared_host_keys_writes_known_hosts(
     planned = run("--dry-run")
     assert planned.returncode == 0, planned.stderr
     assert planned.stdout.splitlines() == [
-        "alpha planned would-add=1 present=0",
+        "alpha planned would-add=2 present=0",
         "beta skipped would-add=0 present=0 unavailable: off the pool",
     ]
     known = home / ".ssh" / "known_hosts"
@@ -393,18 +418,19 @@ def test_cli_declared_host_keys_writes_known_hosts(
     first = run()
     assert first.returncode == 0, first.stderr
     assert first.stdout.splitlines() == [
-        "alpha ok added=1 present=0",
+        "alpha ok added=2 present=0",
         "beta skipped added=0 present=0 unavailable: off the pool",
     ]
     assert known.read_text().splitlines() == [
-        f"beta,beta.example.invalid {_key('ecdsa-sha2-nistp256')}"
+        f"alpha,alpha.example.invalid {_key()}",
+        f"beta,beta.example.invalid {_key('ecdsa-sha2-nistp256')}",
     ]
     assert stat.S_IMODE(known.stat().st_mode) == 0o600
     assert stat.S_IMODE(known.parent.stat().st_mode) == 0o700
     before = known.read_bytes()
     second = run()
     assert second.returncode == 0, second.stderr
-    assert "alpha ok added=0 present=1" in second.stdout
+    assert "alpha ok added=0 present=2" in second.stdout
     assert known.read_bytes() == before
     for result in (planned, first, second):
         assert result.stderr == ""
@@ -413,7 +439,7 @@ def test_cli_declared_host_keys_writes_known_hosts(
         assert "example.invalid" not in result.stdout
     if remote:
         calls = [json.loads(line) for line in ssh_log.read_text().splitlines()]
-        assert len(calls) == 3
+        assert len(calls) == 6
         assert all(call[4] == "alpha.example.invalid" for call in calls)
         text = json.dumps(calls)
         assert _key() not in text

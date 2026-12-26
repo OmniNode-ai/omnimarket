@@ -3,22 +3,37 @@
 """The parts of one hand-over check that run side by side (OMN-28204).
 
 Each part answers the reds it found. A red test or hook is read again on the base: what is red
-there too is not this change's. A hook reads the whole change as a commit would: the base checked
+there too is not this change's. A test the change offers as evidence is the other way round: it
+must fail on the base with the change's test files, or it does not show the change. A hook reads the whole change as a commit would: the base checked
 out in a scratch tree with the change staged, because the hooks compare the index with HEAD.
 """
 
 from __future__ import annotations
 
+import os
 import re
+import shlex
 import sys
-from collections.abc import Mapping, Sequence
-from functools import cached_property
+from collections.abc import Callable, Mapping, Sequence
+from functools import cached_property, partial
 from pathlib import Path
 from threading import Lock
 from typing import Any, NamedTuple
+from uuid import uuid4
 
 import yaml
 
+from omnimarket.delegated_test_loop.must_fail_control import (
+    ModelMustFailRunRequest,
+    ModelMustFailRunResult,
+    evaluate_must_fail_control,
+    is_test_side_path,
+)
+from omnimarket.delegated_test_loop.must_fail_models import (
+    EnumMustFailControlOutcome,
+    ModelPrChangedFile,
+    ModelPrDiffFacts,
+)
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     ModelRsdRepositoryChecks,
 )
@@ -33,6 +48,31 @@ _LOCAL_DONE_GATE = "local_done_gate"
 _TEST_CHECK = "test_passes"
 # A shell's exit codes for a command it could not start.
 _NOT_STARTED = (126, 127)
+# A command holding one of these is a shell script, not one pytest run to repeat elsewhere.
+_SHELL_SYNTAX = re.compile(r"[$`;&|<>\n]")
+_UV_RUN_FLAGS = ("--frozen", "--offline", "--no-sync", "--locked")
+# The control takes a list of changed test files. The item's own pytest arguments, which may select
+# by ``-k`` or name a directory or an unchanged file, stand behind this one name instead.
+_SELECTION = "tests/evidence_selection.py"
+# git's status letters of a file the head holds; any other letter is read as a removal.
+_STATUS = {"A": "added", "M": "modified", "T": "changed"}
+
+
+def pytest_arguments(command: str) -> list[str] | None:
+    """What follows ``pytest`` in one ``[uv run] [python -m] pytest ...`` command, else None."""
+    if _SHELL_SYNTAX.search(command):
+        return None
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return None
+    if tokens[:2] == ["uv", "run"]:
+        tokens = tokens[2:]
+        while tokens and tokens[0] in _UV_RUN_FLAGS:
+            tokens = tokens[1:]
+    if len(tokens) > 2 and Path(tokens[0]).name.startswith("python"):
+        tokens = tokens[2:] if tokens[1] == "-m" else tokens
+    return tokens[1:] if tokens and tokens[0] == "pytest" else None
 
 
 class Red(NamedTuple):
@@ -43,7 +83,7 @@ class Red(NamedTuple):
 
 
 class ChangeParts:
-    """The commands of one change, in the job's own environment and in two scratch trees."""
+    """The commands of one change, in the job's own environment and in scratch trees."""
 
     def __init__(
         self,
@@ -59,6 +99,8 @@ class ChangeParts:
         self.notes = notes
         self._scratch = scratch
         self._lock = Lock()
+        self._items: dict[str, dict[str, Any]] = {}
+        self._shadow: str | None = None
         venv = runner.root / ".venv" / "bin" / "python"
         self.python = str(venv) if venv.is_file() else sys.executable
 
@@ -81,6 +123,74 @@ class ChangeParts:
     def _base_tree(self) -> Path:
         return self._tree("base")
 
+    @cached_property
+    def _control_tree(self) -> Path:
+        """The base with the change's test files, apart from the tree the base reds are read on."""
+        path = self._tree("control")
+        overlay = [
+            f.path
+            for f in self._diff_facts.changed_files
+            if f.status != "removed" and is_test_side_path(f.path)
+        ]
+        if overlay:
+            head = self.runner.git("rev-parse", "HEAD")
+            self.runner.git("checkout", "-q", head, "--", *overlay, cwd=path)
+        self._shadow = self._shadowed_in(path)
+        return path
+
+    @cached_property
+    def _diff_facts(self) -> ModelPrDiffFacts:
+        """The change as the control reads it; the ticket's contract is not the thing under test."""
+        listed = self.runner.git(
+            "diff", "--name-status", "--no-renames", self.base, "HEAD"
+        )
+        return ModelPrDiffFacts(
+            repo=self._repository,
+            pr_number=0,
+            merge_commit_sha=self.runner.git("rev-parse", "HEAD"),
+            parent_commit_sha=self.base,
+            changed_files=tuple(
+                ModelPrChangedFile(path=path, status=_STATUS.get(status, "removed"))
+                for status, path in (
+                    line.split("\t", 1) for line in listed.splitlines()
+                )
+                if not path.startswith("contracts/")
+            ),
+        )
+
+    @cached_property
+    def _repository(self) -> str:
+        url = self.runner.git("remote", "get-url", "origin")
+        return url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+
+    def _control_env(self, tree: Path) -> dict[str, str]:
+        """The control's import path: the earlier tree before the job's editable install."""
+        src = tree / "src"
+        roots = [src, tree] if src.is_dir() else [tree]
+        return {**self._env, "PYTHONPATH": os.pathsep.join(map(str, roots))}
+
+    def _shadowed_in(self, tree: Path) -> str | None:
+        """Why the control tree's package would not be the one imported, else None."""
+        src = tree / "src"
+        packages = sorted(
+            p.name for p in src.glob("*") if (p / "__init__.py").is_file()
+        )
+        if not packages:
+            return None
+        probe = (
+            "import importlib,sys;print(importlib.import_module(sys.argv[1]).__file__)"
+        )
+        code, output = self.runner.run(
+            [self.python, "-c", probe, packages[0]],
+            "base control import probe",
+            cwd=tree,
+            env=self._control_env(tree),
+        )
+        lines = output.strip().splitlines()
+        if code == 0 and lines and Path(lines[-1]).resolve().is_relative_to(tree):
+            return None
+        return f"{packages[0]} does not import from the base tree: {self.runner.tail(output)}"
+
     def _tree(self, name: str) -> Path:
         path = self._scratch / name
         self.runner.git("worktree", "add", "-q", "--detach", str(path), self.base)
@@ -88,7 +198,7 @@ class ChangeParts:
 
     def close(self) -> None:
         """Remove the scratch trees, also when the time limit has passed."""
-        for name in ("staged", "base"):
+        for name in ("staged", "base", "control"):
             if (self._scratch / name).exists():
                 self.runner.git_unbounded(
                     "worktree", "remove", "--force", str(self._scratch / name)
@@ -213,12 +323,77 @@ class ChangeParts:
             ["bash", "-c", value], f"evidence {item}", env=self._env
         )
         if code == 0:
-            return []
+            return self._must_fail_at_base(item, value)
         if code in _NOT_STARTED:
             raise CannotCheckError(
                 f"evidence item did not run: {item}: {output[-300:]}"
             )
         return [Red(item, self.runner.tail(output))]
+
+    def _must_fail_at_base(self, item: str, value: str) -> list[Red]:
+        """The must-fail control of one evidence command that passed at the head."""
+        arguments = pytest_arguments(value)
+        if arguments is None:
+            self.notes.append(f"{item}: not one pytest run, no control on the base")
+            return []
+        with self._lock:
+            tree, facts = self._control_tree, self._diff_facts
+        control = evaluate_must_fail_control(
+            item=self._items[item],
+            command=f"pytest {_SELECTION} -q",
+            facts=facts.model_copy(
+                update={
+                    "changed_files": (
+                        *facts.changed_files,
+                        ModelPrChangedFile(path=_SELECTION, status="modified"),
+                    )
+                }
+            ),
+            runner=_ControlRun(partial(self.control_run, arguments)),
+            repo_dir=tree,
+            timeout_seconds=max(1, int(self.runner.budget.remaining_s())),
+        )
+        if control.outcome is EnumMustFailControlOutcome.VACUOUS:
+            return [
+                Red(
+                    item,
+                    f"{value}\npasses on the merge base with this change's test files, "
+                    "so it does not show the change",
+                )
+            ]
+        if control.outcome is EnumMustFailControlOutcome.UNAVAILABLE:
+            raise CannotCheckError(
+                f"no control on the base for {item}: {self._shadow or control.reason}"
+            )
+        self.notes.append(f"{item}: base control {control.outcome}: {control.reason}")
+        return []
+
+    def control_run(
+        self, arguments: Sequence[str], request: ModelMustFailRunRequest
+    ) -> ModelMustFailRunResult:
+        """The item's own pytest run in the control tree."""
+        if self._shadow is not None:
+            return ModelMustFailRunResult(detail=self._shadow[:300])
+        report = self._scratch / f"control-{uuid4().hex}.xml"
+        code, _ = self.runner.run(
+            [
+                self.python,
+                "-m",
+                "pytest",
+                *arguments,
+                "-p",
+                "no:cacheprovider",
+                f"--junitxml={report}",
+            ],
+            "base control",
+            cwd=request.repo_dir,
+            env={
+                **self._env,
+                "PYTHONPATH": self._control_env(request.repo_dir)["PYTHONPATH"],
+            },
+        )
+        xml = report.read_text(encoding="utf-8") if report.is_file() else ""
+        return ModelMustFailRunResult(junit_xml=xml, exit_code=code)
 
     def evidence_tests(self, contract: str) -> list[tuple[str, str]]:
         """The test commands of the evidence items the change adds or edits.
@@ -237,12 +412,15 @@ class ChangeParts:
             if item in old:
                 continue
             name = str(item.get("id"))
+            self._items[name] = item
             if item.get("execution_scope") == _LOCAL_DONE_GATE:
                 self.notes.append(f"{name}: local Done gate item, not run")
                 continue
             for check in item.get("checks") or ():
                 value = check.get("check_value")
-                here = check.get("cwd") in (None, ".")
+                cwd = check.get("cwd")
+                # ``${OMNI_HOME}/<this repository>`` is the job's own tree, as CI reads it.
+                here = cwd in (None, ".") or cwd == f"${{OMNI_HOME}}/{self._repository}"
                 if (
                     check.get("check_type") == _TEST_CHECK
                     and here
@@ -252,6 +430,12 @@ class ChangeParts:
                 else:
                     self.notes.append(f"{name}: not a test of this tree, left to CI")
         return commands
+
+
+class _ControlRun(NamedTuple):
+    """The control's runner (``ProtocolMustFailTreeRunner``) over this check's control tree."""
+
+    handle: Callable[[ModelMustFailRunRequest], ModelMustFailRunResult]
 
 
 def _evidence_of(text: str) -> list[dict[str, Any]]:

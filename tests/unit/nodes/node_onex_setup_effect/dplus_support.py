@@ -21,13 +21,14 @@ import inspect
 import json
 import threading
 from collections.abc import Callable
-from datetime import date, datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
 import pytest
 from textual.pilot import Pilot
 from textual.widget import Widget
+from textual.widgets import OptionList
 
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
@@ -53,15 +54,6 @@ AION2 = "aion-labs/aion-2.0"
 AION3 = "aion-labs/aion-3.0"
 GEMINI = "google/gemini-3-flash"
 LOCAL_URL = "http://127.0.0.1:8000"
-SAVED = ("0.38", "0.71", "0.47", "0.92", "0.27", "0.58", "0.79")
-TASKS = (4, 7, 5, 9, 3, 6, 8)
-RECENT = (
-    ("16:38", "add a function and its check", QWEN, "0.08"),
-    ("15:02", "compare two config layouts", GEMINI, "0.10"),
-    ("14:20", "add type hints to a module", QWEN, "0.08"),
-    ("13:05", "explain a regular expression", QWEN, "0.11"),
-    ("11:47", "draft a commit message", QWEN, "0.07"),
-)
 
 
 def model_entry(
@@ -101,52 +93,11 @@ def selection(*, first_name: str = QWEN) -> ModelTuiSelection:
     )
 
 
-def usage(*, task_title: str | None = None) -> ModelTuiUsage:
-    """Seven measured days and five recent tasks: 42 tasks, $4.12 saved."""
-    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
-        ModelTuiDay,
-        ModelTuiModelUse,
-        ModelTuiTask,
-    )
-
-    today = date(2026, 12, 4)
-    days = []
-    for offset, (count, saved) in enumerate(zip(TASKS, SAVED, strict=True)):
-        days.append(
-            ModelTuiDay(
-                day=today - timedelta(days=6 - offset),
-                tasks=count,
-                tokens=count * 1000,
-                spent_usd=Decimal("0.01") * count,
-                saved_usd=Decimal(saved),
-                by_model=(
-                    ModelTuiModelUse(
-                        model=QWEN,
-                        tasks=count,
-                        tokens=count * 1000,
-                        spent_usd=Decimal("0"),
-                        saved_usd=Decimal(saved),
-                    ),
-                ),
-            )
-        )
-    recent = tuple(
-        ModelTuiTask(
-            at=datetime(2026, 12, 4, *map(int, clock.split(":"))).astimezone(),
-            title=task_title if task_title and not at else title,
-            model=model,
-            ok=True,
-            saved_usd=Decimal(saved),
-        )
-        for at, (clock, title, model, saved) in enumerate(RECENT)
-    )
+def usage() -> ModelTuiUsage:
+    """The order the models are tried in, a test, and a dashboard that runs."""
     return ModelTuiUsage(
         # Delegation's order: a model not yet tested is not skipped.
         order=(QWEN, AION3, GEMINI),
-        days=tuple(days),
-        recent=recent,
-        handled_today=8,
-        kept_today=5,
         dashboard_since=datetime(2026, 12, 4, 8, 55).astimezone(),
         tested_at={"openrouter": datetime(2026, 12, 4, 9, 12).astimezone()},
     )
@@ -413,6 +364,18 @@ async def click_when_shown(
     found = await until(pilot, lambda: bool(pilot.app.screen.query(selector)), seconds)
     assert found, f"{selector} never showed on {pilot.app.screen!r}"
     await pilot.click(selector)
+
+
+def mark(the_app: OnexTui, way: str) -> None:
+    """Move the mark to a choice by its name, wherever it stands in the list."""
+    choices = the_app.screen.query_one(OptionList)
+    choices.highlighted = choices.get_option_index(way)
+
+
+async def choose(pilot: Pilot[int], the_app: OnexTui, way: str) -> None:
+    """Take a choice of the window on top by its name."""
+    mark(the_app, way)
+    await pilot.press("enter")
 
 
 async def start(pilot: Pilot[int], theme: str = "onex-dark") -> None:

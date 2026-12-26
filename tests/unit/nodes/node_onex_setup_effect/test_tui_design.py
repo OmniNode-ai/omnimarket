@@ -25,6 +25,7 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     load_tui_design,
     tui_design,
 )
+from tests.unit.nodes.node_onex_setup_effect import tui_parts
 
 pytestmark = pytest.mark.unit
 
@@ -35,7 +36,7 @@ _NODE = (
 
 def test_the_tui_source_holds_no_colour_or_glyph_literals() -> None:
     """F1."""
-    source = (_NODE / "cli_tui.py").read_text()
+    source = tui_parts.source()
     assert re.findall(r"#[0-9a-fA-F]{6}\b", source) == []
     glyphs = tui_design().glyphs
     for mark in (glyphs.task, glyphs.tip, glyphs.done, glyphs.failed):
@@ -57,6 +58,9 @@ def test_the_shipped_design_loads_and_names_every_shortcut_action() -> None:
             "update",  # Amended 2026-12-08 (OMN-25070 amendment 6, AC33): /update after /theme.
             "resume",  # AC32
             "settings",
+            # Amended 2026-12-24 (OMN-26620 AC220, AC226): /privacy after /settings, /feedback after /help.
+            "privacy",
+            "feedback",
             "login",
             "logout",
             "debug",

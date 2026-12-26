@@ -26,6 +26,10 @@ class EnumRedriveVerdict(StrEnum):
     DRY_RUN = "dry_run"
 
 
+class DeadLetterTopicUnavailableError(RuntimeError):
+    """The dead-letter topic has no readable partitions; never an empty redrive."""
+
+
 class ModelProjectionDlqRedriveRequest(BaseModel):
     """Which dead letters to redrive.
 

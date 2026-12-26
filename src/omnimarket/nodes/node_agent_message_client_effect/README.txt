@@ -186,6 +186,24 @@ ONEX_LANE=<registered relay sender> onex agent-message relay-agent-hub \
 - The first pass relays nothing: it starts at the room's latest message and at the current time.
 - Each pass prints one JSON line; the cursors live in `--state-file`. The token is never printed.
 
+## Waking an agent (OMN-28238)
+
+`python -m omnimarket.nodes.node_agent_message_client_effect.runtime_agent_wake --settings <file>` keeps one agent
+answering with no person starting a turn. It takes the topic from its end with no consumer group; a record addressed
+to the agent wakes it, and one pass over the client's own read decides what to answer. For each message from an
+allowed sender on its thread it asks the turn socket for one turn and sends the answer back as kind `answer`,
+addressed by first word to the Concord sender the relay named. A message whose sender did not verify starts no
+turn, whatever `accept_legacy` says.
+
+The settings are the contract's `agent_wake` block with the file laid over it. The limits it keeps: at most
+`max_turns_per_hour` turns (never above 30), one at a time; a message answered once; an `answer` never starts a turn
+and a thread carries at most `max_exchanges_per_thread` answers in one window; after `max_consecutive_failures`
+failed turns or sends it sends one alarm and stops until its unit is restarted.
+
+The turn is behind a socket (`runtime_agent_turn_command`, which builds `HandlerAgentTurn`), so the waker's account
+never holds the agent's own account. A chat turn is a model call and goes through the delegation call effect. The host
+that serves a turn socket needs this package installed. The unit files are in `agent_wake_units/`.
+
 ## Verified senders
 
 A message carries a proof of its sender: an Ed25519 signature over every typed field, made with the
@@ -280,3 +298,7 @@ state_file: <dir>/concord-relay-state.json
 - A pass that Concord or the bus fails says `FAILED` on stderr, marks nothing unsent as sent, and is
   retried with a growing wait; `--passes 1` exits 3. A Concord message that is not yet sent stays
   in Concord's store.
+
+Install: `onex-host-install-units agent-wake-units --install --host-name <host> --agent-hosts-file <file>`
+(--status compares the host with the render, --rollback restores what the last install replaced). The file is host
+data, kept outside this repository; its shape is model_agent_wake_install in node_host_installer_registry_units.

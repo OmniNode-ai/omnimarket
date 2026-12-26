@@ -21,7 +21,7 @@ VENV_DIRNAME = ".venv"
 # OMN-21718: the three ticks that read the PR watcher's state file are gated on the watcher serve unit (ExecCondition in
 # the registry units), so a host that carries the serve unit must carry them. The labels are the registry units
 # job-log-filler-systemd, review-gate-context-probe-systemd and landing-join-j8-systemd; a test keeps this list equal
-# to the registry units that name the serve unit.
+# to the registry units that name the serve unit or start only where the host writes the state file.
 WATCHER_SERVE_UNIT = "onex-pr-watcher-serve.service"
 WATCHER_READER_TWIN_LABELS = (
     "onex-job-log-filler",

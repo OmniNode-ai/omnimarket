@@ -1,0 +1,99 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28278"
+title: "The event chain check refuses a command topic that no contract reads"
+summary: >-
+  A compute node judges, from contract graph facts, which command topics no contract reads, whether or not a contract marks
+  them as read elsewhere. The contract topic graph tests compare its findings with a list that can only shrink. PR polish and
+  the dispatch worker payload now use the coordinator's topic and request shape, and PR polish waits for the answer to its
+  own request. The build loop sender is unchanged and no request was answered on a lane.
+delivers: ["AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28278-command-topic-has-a-reader"
+    statement: >-
+      a command topic with no reader is refused unless it is on the list, and the list only shrinks
+    acceptance:
+      - id: "AC3"
+        statement: >-
+          AC3: the event chain check refuses a command topic that a contract declares as a sink while no contract subscribes
+          to it; cases that exist today are held in one list that only shrinks -- falsifier: uv run pytest tests -k
+          command_topic_without_reader -v in omnimarket with a planted contract, failing at the merge base
+  - id: "req-omn28278-sender-reads-its-answer"
+    statement: >-
+      a sender that waits for an answer reads the coordinator's completed or failed event by its own correlation id
+    acceptance:
+      - id: "AC2"
+        statement: >-
+          AC2: a sender that waits for an answer reads the coordinator's completed or failed event by its own correlation
+          id, and a request with no answer in the declared time is reported as failed, never as done -- falsifier: uv run
+          pytest tests/chains -k delegation_request_answer -v in omnimarket
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28278-command-topic-without-reader"
+    description: >-
+      A planted contract that marks a sent command topic as read elsewhere, with no reader, is refused; the same with a reader
+      passes; an event topic passes; a new or stale list entry is refused; this repository's contracts agree with the list.
+      Deploy-gate evidence, read from the checked-out head: the new compute node declares a local invocation with no
+      bus topic and is registered as a node entry point. No migration or image is added.
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/validators/test_contract_topic_graph.py -q -k command_topic_without_reader --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "command"
+        check_value: "grep -F 'node_command_topic_reader_check_compute = ' pyproject.toml"
+      - check_type: "command"
+        check_value: "grep -F 'invocation_mode: local' src/omnimarket/nodes/node_command_topic_reader_check_compute/contract.yaml"
+  - id: "dod-omn28278-ceiling-shrinks-with-the-list"
+    description: >-
+      The ceiling of the list holds only pairs that are still listed, so an entry that was removed cannot come back; an entry
+      that lacks its senders, owner, reason or reading is refused.
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/validators/test_contract_topic_graph.py -q -k 'command_topic_without_reader_ceiling or command_topic_without_reader_entry' --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28278-integration-proof"
+    description: >-
+      At the pushed revision a lab host runs the planted cases and the list comparison of this repository through the dev lab
+      work runner and reports success.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "onex lab-work run --bus-lane dev --kind test -- uv run pytest tests/validators/test_contract_topic_graph.py -q -k command_topic_without_reader"
+  - id: "dod-omn28278-repair-request-answer"
+    description: >-
+      PR polish sends its repair request on the coordinator's topic and reads the answer by the request's own correlation
+      id. A failed terminal, no answer, a reply for another id, an empty answer and an unset wait setting each end the run
+      failed with the reason. The coordinator and the settings store are faked. Deploy-gate evidence, read from the
+      checked-out head: the node contract declares the request on the coordinator's topic. No migration or image is added.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/chains/test_delegation_request_chain_omn28278.py -q -k delegation_request_answer --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "command"
+        check_value: "grep -F 'request_topic: onex.cmd.omnibase-infra.delegation-request.v1' src/omnimarket/nodes/node_pr_polish/contract.yaml"
+  - id: "dod-omn28278-repair-request-integration-proof"
+    description: >-
+      At the pushed revision a lab host runs the sender chain cases through the dev lab work runner and reports success.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "onex lab-work run --bus-lane dev --kind test -- uv run pytest tests/chains/test_delegation_request_chain_omn28278.py -q"

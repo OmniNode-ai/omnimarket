@@ -1,0 +1,138 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28283"
+title: "The RSD settings records are settable and an unsettable record fails a test"
+summary: >-
+  Four settable_settings rows declare the three RSD settings records, and a test names any settings record that product
+  code reads and nothing declares settable.
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: [public_api]
+delivers: [AC6]
+requirements:
+  - id: req-omn28283-rsd-settings-settable
+    statement: The settings records the RSD steps read can be set with the settings command.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: the settings of lane_queue_read_first (host and time_limit_seconds), the node_rsd_read_first_effect record and the code_answer_size_limits record are settable: a value set through the setter''s handler is read back by the code that uses it, and a value of the wrong shape is refused -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k rsd_settings in omnimarket, failing at the merge base'
+      - id: AC2
+        statement: 'AC2: a settings record that product code reads and no row declares settable fails a test that names the record and the file that reads it; the ones that exist today are held in one list, each with its reason, that only shrinks -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k unsettable_record in omnimarket, with a planted reader'
+      - id: AC4
+        statement: 'AC4: the test of AC2 also covers every other reader that asks the settings store first (today load_structured_overlay: 286 records, 250 without a row at dd92c52d04) and a reader called under another name, through its module or through partial; the records without a row are held in the one list, which only shrinks -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k unsettable_record in omnimarket, with a planted call of each kind'
+      - id: AC5
+        statement: 'AC5: merged_change_runners, node_claude_token_pool_effect, node_host_drain_effect and node_host_observability_install_effect are settable: a whole document set through the setter''s handler is read back by the code that reads each record, a wrong document is refused with nothing written, and none of the four stays on the list of records without a row -- falsifier: `uv run pytest tests/nodes/node_overlay_setting_set_effect/test_operating_records_settable.py -q -k operating_records` fails at the merge base'
+      - id: AC6
+        statement: 'AC6: runtime_consume_concurrency, the record from which the runtime reads how many records a node works on at once, is settable: the first whole document set through the setter''s handler validates against the runtime''s own model entry by entry, and an empty document, an entry without its number and a number outside the runtime''s limits are refused with nothing written -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect/test_consume_concurrency_setting_omn25856.py -q --no-cov fails, or passes at the merge base'
+      # AC3 of the ticket is not listed here: it needs a value set on the running lab queue, which this change does not do.
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28283-rsd-settings
+    description: >-
+      A value set through the setter's handler on an empty in-memory store is read back by the product reader of each
+      record, and wrong shapes are refused. This does not set a value on any running store.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect -q -k rsd_settings --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28283-unsettable-record
+    description: >-
+      The reading of product code finds no unlisted record without a row, and finds a planted one.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect -q -k unsettable_record --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28283-every-store-reader
+    description: >-
+      The reading watches both readers that ask the settings store first and finds a planted call of each kind; the list
+      of records without a row may not grow or take a new name.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect -q -k unsettable_record --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28283-every-store-reader-head-content
+    description: >-
+      Hosted deploy check with no lab route: gh api reads the list at the checked-out commit and finds that it names both
+      readers; the line is not in it at the merge base.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: >-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/tests/nodes/node_overlay_setting_set_effect/unsettable_records.yaml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -xF "readers: [load_store_setting, load_structured_overlay]" > /dev/null'
+        cwd: .
+  - id: dod-omn28283-deploy-read
+    description: >-
+      Hosted deploy check with no lab route: gh api reads the setter contract at the checked-out commit and finds the four
+      rows' records; they are not in it at the merge base.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: >-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -cE "overlay_id: (lane_queue_read_first|node_rsd_read_first_effect|code_answer_size_limits)$" | grep -qx 4'
+        cwd: .
+  - id: dod-omn28283-integration-proof
+    description: >-
+      The setter, reader and reading tests run on a lab host at the head under check. This does not set a value on any
+      running store.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28283 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28283-operating-records
+    description: >-
+      A whole document of each of the four operating records, set through the setter's handler on an in-memory store, is
+      read back by the product reader, and wrong documents are refused with nothing published. This does not set a value
+      on any running store.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_operating_records_settable.py -q -k operating_records --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28283-operating-records-deploy-read
+    description: >-
+      Hosted deploy check with no lab route: gh api reads the setter contract at the checked-out commit and finds rows
+      for the four operating records; they are not in it at the merge base.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: >-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -E "overlay_id: (merged_change_runners|node_claude_token_pool_effect|node_host_drain_effect|node_host_observability_install_effect)$" | sort -u | wc -l | grep -qx 4'
+        cwd: .
+  - id: dod-omn28283-consume-concurrency
+    description: >-
+      The first whole document of runtime_consume_concurrency, set through the setter's handler on an in-memory store,
+      validates against the runtime's own model, and documents the runtime cannot use are refused with nothing published.
+      This does not set a value on any running store.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_consume_concurrency_setting_omn25856.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28283-consume-concurrency-deploy-read
+    description: >-
+      Hosted deploy check with no lab route: gh api reads the setter contract at the checked-out commit and finds the
+      row; it is not in it at the merge base.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: >-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -E "overlay_id: runtime_consume_concurrency$" > /dev/null'
+        cwd: .

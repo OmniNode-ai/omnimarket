@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-28126
 title: "pr-handoff refuses a needs=land hand-off whose head the watcher reads red, naming the failing checks"
 summary: "The hand-off decision node reads the watcher observation's ci_verdict and refuses a needs=land hand-off of a head read RED with the code ci_red and the red checks named, so the lane that owns the red keeps it."
-delivers: [AC1, AC2, AC3]
+delivers: [AC10]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -16,6 +16,21 @@ requirements:
         statement: "AC2: a regression test built from the recorded red checks of omnimarket#8411 at the head handed off at 17:27:02Z fails on the current decision node and passes on the fix -- falsifier: uv run pytest tests/unit/nodes/node_pr_handoff_decision_compute/test_handoff_ci_red.py -q"
       - id: AC3
         statement: "AC3: needs=companion and a green, pending or none CI verdict are still ready exactly as before -- falsifier: uv run pytest tests/unit/nodes/node_pr_handoff_decision_compute -q"
+  - id: req-omn28126-pending-required-bound
+    statement: A red pull request head is held by pending required checks no longer than a bound declared in the triage node contract, counted also for a queued check with no start time.
+    acceptance:
+      - id: AC9
+        statement: "AC9: one failed required check and one queued check past the bound return no pending check, the queued check having no start stamp and aged from the failed run's completion time -- falsifier: uv run pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py -q fails at the merge base and passes on the change"
+  - id: req-omn28126-unworked-repair-line
+    statement: A handed-off change the landing controller says nobody works gets one repair queue line for each head, naming the refusing check.
+    acceptance:
+      - id: AC8
+        statement: "AC8: an unworked red or conflicted handed-off change gets one repair line for each head -- falsifier: a controller test with a recorded notice, where a second tick adds nothing"
+  - id: req-omn28126-unworked-red-head-worker
+    statement: A red head past the unworked bound declared in the landing decision node contract is given its fix worker instead of the same deferred base update.
+    acceptance:
+      - id: AC10
+        statement: "AC10: the landing decision gives a red head past the unworked bound a fix worker instead of a deferred branch update -- falsifier: the omnimarket decision test on the recorded red head fails at the merge base"
 evidence_requirements:
   - kind: tests
     description: The hand-off decision and chain tests pass at the pushed head.
@@ -25,6 +40,46 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: dod-omn28126-unworked-red-worker
+    description: "AC10: a recorded red head whose base update is deferred gets a worker past the contract bound. The hosted verifier runs these tests at the head and at the merge base, where they fail."
+    source: manual
+    binds_ac: [AC10]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_unworked_red_head_omn28126.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28126-unworked-red-proof
+    description: "Run the landing decision tests on a lab host at the pushed head; the local Done gate runs this unbound check."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28126 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute -q --no-cov
+        cwd: .
+  - id: dod-omn28126-unworked-repair-line
+    description: "AC8: the fill tick, run through its own entry with a recorded UNWORKED notice, stores one line naming the failed check, and the second tick stores nothing. The hosted verifier runs these tests at the head and at the merge base, where they fail."
+    source: manual
+    binds_ac: [AC8]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lane_fill_tick_effect/test_unworked_repair_lines_omn28126.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28126-unworked-repair-line-proof
+    description: "Run the fill tick tests on a lab host at the pushed head; the local Done gate runs this unbound check."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28126 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov
+        cwd: .
+  - id: dod-omn28126-pending-required-bound
+    description: "AC9: the pending-required rule frees a context past the contract bound, with or without a start stamp, and keeps the unread-required-set rule. The hosted verifier runs these tests at the head and at the merge base, where they fail."
+    source: manual
+    binds_ac: [AC9]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn28126-handoff-refuses-red-head
     description: "AC1, AC2 and AC3: a red head is refused ci_red with its checks named, the chain path is bound once, a green, pending, none or companion hand-off is ready. The hosted verifier runs these tests at the head and at the merge base, where they fail."
     source: manual

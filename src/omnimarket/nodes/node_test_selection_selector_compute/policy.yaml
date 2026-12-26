@@ -67,7 +67,7 @@
 #                           report refuses, rather than truncates, when the first pull request is not inside.
 #   savings_report_artifact_max_bytes
 #                           largest selection record archive the report fetches (a record is under 1 KiB).
-target_shard_seconds: 571
+target_shard_seconds: 1171
 max_narrowed_shards: 5
 narrowed_bound_seconds: 1800
 untimed_file_seconds: 4.22

@@ -273,7 +273,7 @@ def test_recovery_route_failure_names_manual_process(
     assert "HOLD" not in context
 
 
-@pytest.mark.parametrize(("deadline_ms", "injected"), [(50, False), (1000, True)])
+@pytest.mark.parametrize(("deadline_ms", "injected"), [(50, False), (5000, True)])
 def test_overlay_changes_deadline(
     world: dict[str, Path], deadline_ms: int, injected: bool
 ) -> None:

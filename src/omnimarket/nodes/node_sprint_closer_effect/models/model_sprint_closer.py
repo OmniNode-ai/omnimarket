@@ -4,9 +4,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from datetime import datetime
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
+from omnimarket.models.criterion_reading import ModelCriterionReading
 
 
 class EnumCheckStatus(StrEnum):
@@ -34,6 +39,116 @@ class EnumCloserAction(StrEnum):
     NO_CHANGE = "no_change"
 
 
+class EnumFalsifierKind(StrEnum):
+    """What evidence a criterion's falsifier asks for, as far as the closer can tell."""
+
+    TEST_RUN = "test_run"
+    UNDETERMINED = "undetermined"
+    # An "integrated:" requirement: answered only by a second worker's lab reading of its current text.
+    LAB_READING = "lab_reading"
+
+
+class EnumLabReadingHold(StrEnum):
+    """Why an "integrated:" requirement stays open. Unread is never reported as absent."""
+
+    NO_SOURCE = "no_source"
+    READINGS_UNREAD = "readings_unread"
+    NO_READING = "no_reading"
+    OLDER_TEXT = "older_text"
+    NOT_MET = "not_met"
+    READER_COULD_NOT_READ = "reader_could_not_read"
+    CHANGES_UNREAD = "changes_unread"
+    NO_MERGED_CHANGE = "no_merged_change"
+    NO_REVISION = "no_revision"
+    REVISION_LACKS_CHANGE = "revision_lacks_change"
+    CONTAINMENT_UNREAD = "containment_unread"
+    MERGE_TIME_UNREAD = "merge_time_unread"
+    READER_STARTED_BEFORE_MERGE = "reader_started_before_merge"
+
+
+class ModelLabReadingHold(BaseModel):
+    """One open "integrated:" requirement and its typed reason."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    label: str
+    reason: EnumLabReadingHold
+    detail: str
+
+
+class ModelMergedChange(BaseModel):
+    """One merged change of the ticket; a part that could not be read is None."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    repository: str
+    name: str = Field(description="<repo>#<n>, or <repo>@<sha> for a commit.")
+    commit: str | None = None
+    merged_at: datetime | None = Field(
+        default=None, description="The merge commit's committer time."
+    )
+
+
+class ModelChangeContainment(BaseModel):
+    """Whether one read revision contains one merge commit; None when that cannot be read."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    repository: str
+    commit: str
+    revision: str
+    contained: bool | None
+
+
+class ModelReadingOwed(BaseModel):
+    """One requirement that only a lab reading stands between and its ticket."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_id: str
+    label: str
+    criterion_hash: str
+    repositories: tuple[str, ...]
+
+
+def _owed_order(owed: ModelReadingOwed) -> tuple[int, str, int, str]:
+    number = owed.ticket_id.rpartition("-")[2]
+    label = owed.label.removeprefix("AC")
+    return (
+        int(number) if number.isdigit() else 0,
+        owed.ticket_id,
+        int(label) if label.isdigit() else 0,
+        owed.label,
+    )
+
+
+class ModelTestTarget(BaseModel):
+    """One test file or directory a test command runs, with its selection."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    path: str
+    node: str = ""
+    keyword: str = Field(default="", description="The -k expression, empty for none.")
+    marker: str = Field(default="", description="The -m expression, empty for none.")
+
+
+class ModelCriterionFalsifier(BaseModel):
+    """One labelled criterion's falsifier, typed."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    label: str
+    kind: EnumFalsifierKind = EnumFalsifierKind.UNDETERMINED
+    targets: tuple[ModelTestTarget, ...] = ()
+    repository: str = Field(
+        default="", description="The repository the falsifier says it runs in."
+    )
+    reason: str = Field(
+        default="", description="Why the kind is undetermined; empty for a test run."
+    )
+
+
 class ModelCheckResult(BaseModel):
     """One dod_verify check as the verifier reported it."""
 
@@ -44,6 +159,15 @@ class ModelCheckResult(BaseModel):
     binds: tuple[str, ...] = ()
     detail: str = ""
     retry_cause: EnumCheckRetryCause | None = None
+    proof_class: str = Field(
+        default="", description="What dod_verify says a pass of this check bound."
+    )
+    test_commands: tuple[str, ...] = Field(
+        default=(), description="The commands the passing check ran."
+    )
+    repositories: tuple[str, ...] = Field(
+        default=(), description="Repository names the check ran in."
+    )
 
 
 class ModelTicketEvidence(BaseModel):
@@ -61,6 +185,13 @@ class ModelTicketEvidence(BaseModel):
     )
     criteria_ticked: tuple[str, ...] = Field(
         default=(), description="AC labels whose checkbox is ticked."
+    )
+    falsifiers: tuple[ModelCriterionFalsifier, ...] = Field(
+        default=(), description="The typed falsifier of each labelled criterion."
+    )
+    requirement_holds: tuple[str, ...] = Field(
+        default=(),
+        description="Each requirement number the closer cannot judge, with the reason.",
     )
     contract_ref: str | None = Field(
         default=None, description="repo@sha:path of the contract dod_verify ran."
@@ -86,6 +217,29 @@ class ModelTicketEvidence(BaseModel):
     child_count: int | None = Field(
         default=None, description="Child tickets of the ticket; None when not read."
     )
+    criterion_hashes: dict[str, str] = Field(
+        default_factory=dict,
+        description="The hash of each labelled requirement's text as this read of the ticket shows it.",
+    )
+    readings: tuple[ModelCriterionReading, ...] | None = Field(
+        default=None,
+        description="The ticket's lab readings; None when no source is declared or it could not be read.",
+    )
+    readings_error: str | None = Field(
+        default=None,
+        description="Why the declared source of readings could not be read.",
+    )
+    merged_changes: tuple[ModelMergedChange, ...] | None = Field(
+        default=None,
+        description="The ticket's merged changes; None when they could not be listed.",
+    )
+    containments: tuple[ModelChangeContainment, ...] = ()
+
+
+class EnumCloserRefusal(StrEnum):
+    """A refusal the closer names by type, beside the text in ``missing``."""
+
+    MERGED_NOT_PROVEN_RUNNING = "merged_not_proven_running"
 
 
 class ModelEligibility(BaseModel):
@@ -93,11 +247,37 @@ class ModelEligibility(BaseModel):
 
     ticket_id: str
     verdict: EnumCloserVerdict
-    basis: str = Field(
-        default="", description="checks | seen_running | merged_pr | empty when left."
-    )
+    basis: str = Field(default="", description="checks | empty when left.")
+    refusal: EnumCloserRefusal | None = None
     evidence: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
+    lab_answered: tuple[str, ...] = Field(
+        default=(), description="Requirements a lab reading answers."
+    )
+    lab_holds: tuple[ModelLabReadingHold, ...] = ()
+
+
+class ModelSprintCloserExclusions(BaseModel):
+    """The ``sprint_closer_exclusions`` overlay: the tickets the closer never sets Done.
+
+    The key is required: a deployment that excludes nothing says so with an empty list.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    excluded_ticket_ids: tuple[str, ...]
+
+
+class ModelCloseoutRuling(BaseModel):
+    """What the closeout decision node answered about one ticket the eligibility rule would close."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    may_close: bool
+    missing: tuple[str, ...] = ()
+    verdict: ModelCloserVerdictCounts | None = Field(
+        default=None, description="The verifier counters the answer rests on."
+    )
 
 
 class ModelTicketDecision(BaseModel):
@@ -133,6 +313,11 @@ class ModelTicketOutcome(BaseModel):
     integration_rows_error: str | None = Field(
         default=None,
         description="Error class of a refused or failed integration-rows read; the verdict rests on the other bases.",
+    )
+    readings_owed: tuple[ModelReadingOwed, ...] = ()
+    unread_reason: str | None = Field(
+        default=None,
+        description="Why the ticket was not read; it is not judged, nothing is written, and the next run takes it first.",
     )
 
 
@@ -175,5 +360,21 @@ class ModelSprintCloserRunResult(BaseModel):
     outcomes: tuple[ModelTicketOutcome, ...] = ()
     not_reached: tuple[str, ...] = Field(
         default=(),
-        description="Tickets no batch started before the run budget ran out; the next run reads them first.",
+        description="Tickets no batch started before the run budget ran out; the next run reads them after the unread ones.",
+    )
+    readings_owed: tuple[ModelReadingOwed, ...] = Field(
+        default=(),
+        description="Every requirement of a ticket that nothing but lab readings stops, sorted.",
+    )
+
+
+def readings_owed_of(
+    outcomes: Iterable[ModelTicketOutcome],
+) -> tuple[ModelReadingOwed, ...]:
+    """The readings owed by one run's tickets, in an order that does not depend on the order they were read."""
+    return tuple(
+        sorted(
+            (owed for outcome in outcomes for owed in outcome.readings_owed),
+            key=_owed_order,
+        )
     )
