@@ -317,6 +317,16 @@ jobs:
             attempt=$((attempt + 1))
           done
 
+      # OMN-20785: the review runs with this repository's standing rules or not at
+      # all. A missing or invalid file fails the job here, as a failed step, so no
+      # later step (the agent review receipt included) can turn it into a pass.
+      - name: Refuse a missing or invalid standing rules file (OMN-20785)
+        working-directory: ../omniintelligence
+        run: |
+          set -euo pipefail
+          uv run --no-sync python -m omniintelligence.review_pairing.cli_review validate-rules \
+            --rules-file "$GITHUB_WORKSPACE/.onex/review/standing_rules.yaml"
+
       - name: Preflight — probe review endpoint reachability
         id: preflight
         working-directory: ../omniintelligence
@@ -573,6 +583,11 @@ jobs:
             --repo "$REPO" \
             --head-sha "$HEAD_SHA" \
             --voters-overlay "$REVIEW_VOTERS_OVERLAY" \
+            --gated \
+            --rules-file .onex/review/standing_rules.yaml \
+            --rules-base-ref "$BASE_SHA" \
+            --rules-head-ref "$HEAD_SHA" \
+            --rules-repo-dir "$GITHUB_WORKSPACE" \
             > "$REVIEW_JSON_FILE" \
             2> >(tee hostile-reviewer-stderr.log >&2) || REVIEW_EXIT=$?
 

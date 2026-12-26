@@ -15,11 +15,17 @@ from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_locat
 from pydantic import JsonValue
 
 from omnimarket.handlers.rsd_version import contract_default_settings
+from omnimarket.nodes.node_dod_verify.models.model_ticket_criteria_read import (
+    ModelTicketCriteriaRead,
+)
 from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
     ModelOverlaySettingSetRequest,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect import (
     runtime_rsd_handover_check as runtime,
+)
+from omnimarket.nodes.node_rsd_handover_check_effect.handlers import (
+    handler_rsd_handover_check as handler_module,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
     HandlerRsdHandoverCheck,
@@ -147,6 +153,26 @@ class _Store:
         return None if self._document is None else {"document": self._document}
 
 
+class _Ticket:
+    """The live ticket's read side: the given criteria, or the reason it is unreadable."""
+
+    def __init__(self, *criteria: str, reason: str = "") -> None:
+        self._criteria = criteria or ("AC1: the file holds the value",)
+        self._reason = reason
+        self.reads: list[str] = []
+
+    def read(self, ticket_id: str) -> ModelTicketCriteriaRead:
+        self.reads.append(ticket_id)
+        if self._reason:
+            return ModelTicketCriteriaRead(
+                ticket_id=ticket_id, unavailable_reason=self._reason
+            )
+        lines = "".join(f"- [ ] {text}\n" for text in self._criteria)
+        return ModelTicketCriteriaRead(
+            ticket_id=ticket_id, description=f"## Acceptance criteria\n\n{lines}"
+        )
+
+
 def _checks(**update: object) -> ModelRsdRepositoryChecks:
     """No hook and no command: the fixture repository has neither, unless a test adds one."""
     return ModelRsdRepositoryChecks.model_validate(update)
@@ -160,11 +186,18 @@ def _policy(
 
 
 def _check(
-    root: Path, *, policy: ModelRsdHandoverCheckPolicy | None = None
+    root: Path,
+    *,
+    policy: ModelRsdHandoverCheckPolicy | None = None,
+    ticket: _Ticket | None = None,
 ) -> ModelRsdHandoverCheckResult:
-    return HandlerRsdHandoverCheck().handle(
-        build_request("OMN-1", str(root), "origin/dev", policy or _policy(), _Store())
+    request = build_request(
+        "OMN-1", str(root), "origin/dev", policy or _policy(), _Store()
     )
+    reader = ticket or _Ticket()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(handler_module, "BusTicketReader", lambda **_: reader)
+        return HandlerRsdHandoverCheck().handle(request)
 
 
 def _ran(result: ModelRsdHandoverCheckResult) -> str:

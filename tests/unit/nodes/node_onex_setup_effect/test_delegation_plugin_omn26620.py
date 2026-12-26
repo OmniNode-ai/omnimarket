@@ -861,8 +861,8 @@ async def test_plugin_states_on_delegation(machine, size, scenario, monkeypatch)
             return " ".join(screen_text(made).replace("│", " ").split())
 
         async def panel_words():
-            # At 80x24 the words beside the switch scroll while the note and
-            # Recent tasks stay in view: read each one scrolled into view.
+            # In a short window the words beside the switch scroll while the note
+            # and the links stay in view: read each one scrolled into view.
             panel = made.screen.query_one("#claude-panel")
 
             def painted(widget):

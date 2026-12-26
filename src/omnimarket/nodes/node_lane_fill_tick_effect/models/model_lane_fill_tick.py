@@ -86,6 +86,13 @@ class ModelPreviousPass(BaseModel):
     settled: tuple[str, ...] = ()
 
 
+class EnumLaneBoundSource(StrEnum):
+    """Where a floor or ceiling in force came from."""
+
+    STORE = "store"
+    COMMAND_LINE = "command-line"
+
+
 class ModelLaneFillTickRequest(BaseModel):
     """One pass: the floor and ceiling on running lanes and how long the pass may run."""
 
@@ -113,7 +120,9 @@ class ModelLaneFillTickResult(BaseModel):
     model_config = _FROZEN
 
     min_lanes: int = Field(ge=0)
-    #: The ceiling in force: the smaller of the request's and the settings' ``max_running_lanes``.
+    floor_source: EnumLaneBoundSource = EnumLaneBoundSource.COMMAND_LINE
+    ceiling_source: EnumLaneBoundSource = EnumLaneBoundSource.COMMAND_LINE
+    #: The ceiling in force: the smaller of the store's (else the request's) and the settings' ``max_running_lanes``.
     ceiling: int = Field(ge=0)
     running: int = Field(ge=0)
     room: int = Field(ge=0)
@@ -169,6 +178,7 @@ class ModelLaneFillTickResult(BaseModel):
             line += " lanes=" + ",".join(self.placed_lanes)
         if self.unread_hosts:
             line += " unread=" + ",".join(self.unread_hosts)
+        line += f" floor-source={self.floor_source.value} ceiling-source={self.ceiling_source.value}"
         if self.settled_lanes:
             line += "\nSETTLED " + ",".join(self.settled_lanes)
         if self.queue_empty:

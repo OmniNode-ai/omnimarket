@@ -196,8 +196,10 @@ customer_slot_reserve:
   no_slot_count_cache_seconds: 60
 
 # Transport default; a "transport" overlay document overrides runtime_profile.
+# report_every_seconds is the shortest time between two reports of an answer read while it is written (OMN-26620).
 transport:
   runtime_profile: main
+  report_every_seconds: 0.1
 
 config_dependencies:
   - key: "INFERENCE_PROTOCOL_CONFIG_PATH"
@@ -665,3 +667,9 @@ harness_lab_agent_local_rung:
   handler:
     name: "HandlerLabAgentLocalRung"
     module: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_lab_agent_local_rung"
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run calls the model provider again and pays again: an inference request has no claim on its attempt id, and dropping the second answer does not return the charge."

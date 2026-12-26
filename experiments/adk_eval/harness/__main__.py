@@ -7,11 +7,6 @@ Writes `measurements.json` into the shared evidence directory. Defaults
 to the canonical `$OMNI_HOME/.onex_state/evidence/adk-eval/` location
 (overridable via env var or flag) so Track A, Track B, scorer, and harness
 all converge on a single artifact tree.
-
-Dev-time rough wall-clock estimates (per P8 contract) are hardcoded here;
-they trace back to the worker-dispatch runtime the team lead observed:
-  - Track A: ~60 min (scaffold + 2 retries + commit)
-  - Track B: ~40 min (infra reuse, faster path)
 """
 
 from __future__ import annotations
@@ -22,10 +17,15 @@ import os
 import sys
 from pathlib import Path
 
+import yaml
+
 from experiments.adk_eval.harness.aggregator import aggregate
 
-_DEFAULT_DEV_TIME_MINUTES_A = 60
-_DEFAULT_DEV_TIME_MINUTES_B = 40
+_DEV_TIME = yaml.safe_load(
+    (Path(__file__).resolve().parents[1] / "contract.yaml").read_text(encoding="utf-8")
+)["dev_time_minutes"]
+_DEFAULT_DEV_TIME_MINUTES_A: int = _DEV_TIME["track_a"]
+_DEFAULT_DEV_TIME_MINUTES_B: int = _DEV_TIME["track_b"]
 
 
 def _default_evidence_dir() -> Path:

@@ -46,11 +46,20 @@ from __future__ import annotations
 import copy
 import os
 import re
+import ssl
 import subprocess
 import sys
+import threading
+import time
 import urllib.request
+from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.client import IncompleteRead
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.error import HTTPError, URLError
 
 import pytest
 import yaml
@@ -107,6 +116,10 @@ READINESS_HOME = "src/omnimarket/models/evidence_pipeline/wire/types.py"
 READINESS_HOME_COMMIT = "ebb006955dd0301ecbd29974fa321682c359f5f8"
 #: Where the CI gate step reads each consumer's own pin files from, per consumer.
 CONSUMER_PIN_URL = "https://raw.githubusercontent.com/OmniNode-ai/{consumer}/dev/{name}"
+#: The waits before each further try of one pin file download: eight, growing.
+PIN_FETCH_WAITS_S = (1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0)
+#: The answers of a file host that is briefly unable to serve.
+TRANSIENT_PIN_FETCH_CODES = frozenset({429, 500, 502, 503, 504})
 WIRE_MODULE_DOTTED = "omnimarket.models.delegation.wire.model_delegate_skill_request"
 READINESS_HOME_MODULE = "omnimarket.models.evidence_pipeline.wire.types"
 READINESS_IMPORTER = "src/omnimarket/events/runtime_deployment.py"
@@ -759,7 +772,9 @@ def assert_gate_job_wired(
     conditional = "the gate job became conditional; a skipped conclusion is then "
     conditional += "indistinguishable from a pass"
     assert "needs" not in job, conditional
-    assert "if" not in job, conditional
+    assert job.get("if") in (None, "${{ !github.event.pull_request.draft }}"), (
+        conditional
+    )
 
     checkouts = [
         step.get("with") or {}
@@ -812,7 +827,9 @@ def test_the_gate_job_runs_the_real_history_controls() -> None:
             id="made-conditional",
         ),
         pytest.param(
-            lambda job: job["steps"][0]["with"].__setitem__("fetch-depth", 1),
+            lambda job: next(s for s in job["steps"] if "with" in s)[
+                "with"
+            ].__setitem__("fetch-depth", 1),
             id="checkout-thinned",
         ),
         pytest.param(
@@ -1403,16 +1420,147 @@ def test_the_replay_clone_commits_under_its_own_identity(
     )
 
 
+@contextmanager
+def _pin_file_host(
+    monkeypatch: pytest.MonkeyPatch, answers: list[int]
+) -> Iterator[tuple[Counter[str], list[float]]]:
+    """A local file host that gives each path the *answers* in turn, then the file.
+
+    An answer of ``0`` drops the connection without a response. The waits between
+    tries are recorded instead of slept.
+    """
+    asked: Counter[str] = Counter()
+    waits: list[float] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            asked[self.path] += 1
+            turn = asked[self.path]
+            status = answers[turn - 1] if turn <= len(answers) else 200
+            if status == 0:
+                self.close_connection = True
+                return
+            body = self.path.encode() if status == 200 else b""
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "CONSUMER_PIN_URL",
+        f"http://127.0.0.1:{server.server_address[1]}/{{consumer}}/{{name}}",
+    )
+    monkeypatch.setattr("time.sleep", waits.append)
+    try:
+        yield asked, waits
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "answers",
+    [[503] * 4, [429], [500], [502], [504], [0] * 4],
+    ids=["503x4", "429", "500", "502", "504", "lost-connection-x4"],
+)
+def test_pin_files_outlast_a_short_outage(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, answers: list[int]
+) -> None:
+    """OMN-21901: a short outage of the file host does not fail the gate's own test."""
+    with _pin_file_host(monkeypatch, answers) as (asked, waits):
+        pyproject, lock = _fetch_consumer_pin_files("planted", tmp_path)
+
+    assert pyproject.read_bytes() == b"/planted/pyproject.toml"
+    assert lock.read_bytes() == b"/planted/uv.lock"
+    assert sorted(asked.values()) == [len(answers) + 1] * 2
+    assert len(waits) == 2 * len(answers)
+    per_file = waits[: len(answers)]
+    assert per_file == sorted(set(per_file))
+
+
+@pytest.mark.unit
+def test_pin_files_outlast_nothing_on_a_404(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A missing file is not an outage: one request, and the answer is raised."""
+    with (
+        _pin_file_host(monkeypatch, [404]) as (asked, waits),
+        pytest.raises(HTTPError) as refusal,
+    ):
+        _fetch_consumer_pin_files("planted", tmp_path)
+
+    assert refusal.value.code == 404
+    assert list(asked.values()) == [1]
+    assert waits == []
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.unit
+def test_pin_files_outlast_only_a_bounded_outage(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An outage that does not end raises the last answer and names the address."""
+    with (
+        _pin_file_host(monkeypatch, [503] * 100) as (asked, waits),
+        pytest.raises(HTTPError) as refusal,
+    ):
+        _fetch_consumer_pin_files("planted", tmp_path)
+
+    assert refusal.value.code == 503
+    assert list(asked.values()) == [9]
+    assert len(waits) == 8
+    assert any("/planted/pyproject.toml" in note for note in refusal.value.__notes__)
+    assert not list(tmp_path.iterdir())
+
+
 def _fetch_consumer_pin_files(consumer: str, into: Path) -> tuple[Path, Path]:
     """The consumer's own pin files, read the way the CI gate step reads them."""
     paths: list[Path] = []
     for name in ("pyproject.toml", "uv.lock"):
         target = into / f"{consumer}.{name}"
         url = CONSUMER_PIN_URL.format(consumer=consumer, name=name)
-        with urllib.request.urlopen(url, timeout=60) as response:
-            target.write_bytes(response.read())
+        target.write_bytes(_download_pin_file(url))
         paths.append(target)
     return paths[0], paths[1]
+
+
+def _download_pin_file(url: str) -> bytes:
+    """One pin file, tried again past a short outage of the file host.
+
+    A passing answer (``TRANSIENT_PIN_FETCH_CODES``) or a lost connection is tried
+    again after each wait in ``PIN_FETCH_WAITS_S``. Every other failure, and the
+    last one, is raised as it came, with a note naming the address.
+    """
+    waits = iter(PIN_FETCH_WAITS_S)
+    while True:
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                body: bytes = response.read()
+                return body
+        except (OSError, IncompleteRead) as exc:
+            wait = next(waits, None) if _is_transient_fetch_failure(exc) else None
+            if wait is None:
+                exc.add_note(f"pin file address: {url}")
+                raise
+            time.sleep(wait)
+
+
+def _is_transient_fetch_failure(exc: BaseException) -> bool:
+    """Whether another request may be answered where this one was not."""
+    if isinstance(exc, HTTPError):
+        return exc.code in TRANSIENT_PIN_FETCH_CODES
+    cause = exc.reason if isinstance(exc, URLError) else exc
+    return isinstance(
+        cause, (ConnectionError, TimeoutError, IncompleteRead, ssl.SSLEOFError)
+    )
 
 
 def _assert_every_required_consumers_pinned_tag_imports(

@@ -30,6 +30,7 @@ from omnimarket.models.model_brief_prerequisites import (
 from omnimarket.models.model_repo_commit_checks import (
     ModelRepoCommitChecksRequest,
 )
+from omnimarket.models.model_ticket_io import CRITERION_LINE_RE
 from omnimarket.models.model_umbrella_ticket import (
     ModelUmbrellaTicketRequest,
 )
@@ -39,6 +40,7 @@ from omnimarket.nodes.node_brief_prerequisites_compute.container.container_brief
 from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import (
     contract_delivers,
 )
+from omnimarket.nodes.node_dod_verify.services.criteria_drift import doubled_labels
 from omnimarket.nodes.node_floor_simple_effect.handlers.sources import read_admissions
 from omnimarket.nodes.node_repo_commit_checks_compute.container.container_repo_commit_checks_compute import (
     create_handler_repo_commit_checks,
@@ -46,6 +48,7 @@ from omnimarket.nodes.node_repo_commit_checks_compute.container.container_repo_c
 from omnimarket.nodes.node_umbrella_ticket_compute.container.container_umbrella_ticket_compute import (
     create_handler_umbrella_ticket,
 )
+from omnimarket.occ_contract_pin import canonical_ac_label, item_text
 
 LAB_INPUT_FIX = "inline the content into the brief or the ticket comment, or run the line where it exists"
 _CONTINUES = re.compile(r"continues-pr=([\w.-]+#\d+)")
@@ -333,17 +336,23 @@ def base_config_reader(clone_root: Path, timeout_seconds: int) -> ConfigReader:
     return lambda repo, base: read(repo, base, ".pre-commit-config.yaml")
 
 
-def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
+def repo_checks_block(brief: str, read_config: ConfigReader, ticket: str) -> str:
     """The block a code line's stored brief gains: each commit-stage ratchet covering a declared site, or why unread.
 
+    The line's ticket contract counts as a declared path beside each site: a code lane writes it, so the hooks that
+    judge it are told before the first commit although no ``fix-site`` or ``creates`` line names it.
+
     Empty for a read-only line, a line that declares no site, a brief that already carries the block and a config with
-    no covering ratchet. It refuses nothing. The comments are fenced, so no intake rule reads them as the line's words.
+    no covering ratchet. It refuses nothing. The comments are fenced, so no intake rule reads them as the line's words,
+    and each is a quoted line, so a premise check that skips quotes but not fences reads no ticket id in them.
     """
     if is_read_only(brief) or REPO_CHECKS_SENTENCE in brief:
         return ""
     declared: dict[tuple[str, str], list[str]] = {}
     for found in _SITE_LINE.finditer(_own_lines(brief)):
         declared.setdefault((found["repo"], found["base"]), []).append(found["path"])
+    for paths in declared.values():
+        paths.append(f"contracts/{ticket}.yaml")
     handler = create_handler_repo_commit_checks()
     said: list[str] = []
     for (repo, base), paths in declared.items():
@@ -353,7 +362,9 @@ def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
             if text is None
             else handler.handle(
                 ModelRepoCommitChecksRequest(
-                    config_text=text, paths=tuple(dict.fromkeys(paths))
+                    config_text=text,
+                    paths=tuple(dict.fromkeys(paths)),
+                    contract_path=f"contracts/{ticket}.yaml",
                 )
             )
         )
@@ -367,7 +378,7 @@ def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
             said.append(
                 f"- {check.hook_id} ({', '.join(f'{repo}@{base}:{p}' for p in check.paths)})"
             )
-            said.extend(f"  {_COMMENT_REF.sub(' #', line)}" for line in check.comment)
+            said.extend(f"  > {_COMMENT_REF.sub(' #', line)}" for line in check.comment)
     if not said:
         return ""
     return "\n".join([f"{REPO_CHECKS_SENTENCE}:", "```text", *said, "```"])
@@ -417,6 +428,11 @@ _PROVES_LINE = re.compile(
 )
 _APPENDS = re.compile(r"^[ \t]*appends-criterion:[ \t]*(AC\d+)\b", re.MULTILINE)
 _LABEL = re.compile(r"\bAC\d+\b")
+#: The label a criterion's text opens with, and its separator: what the repair line writes again in one form.
+_LABEL_PREFIX = re.compile(
+    r"^[\s*_]*AC[-_ .]?\d+[a-zA-Z]?\b[*_]*\s*(?:(?::|\.|\)|\]|--|-|\u2014|\u2013)[*_]*\s*)?",
+    re.IGNORECASE,
+)
 #: The ``proves:`` line as the remote-lane runner reads it for the CLAIM's ``delivers=`` cell: commas only.
 _RUNNER_PROVES = re.compile(
     r"^[ \t]*[-*]?[ \t]*proves:[ \t]*(AC\d+(?:[ \t]*,[ \t]*AC\d+)*)[ \t]*$",
@@ -625,6 +641,41 @@ def _criteria_refusals(
             "live criterion; fix: copy the criteria from the live ticket"
         ]
     return []
+
+
+def _repair(ticket: str, label: str, description: str) -> str:
+    """The command that leaves ``label`` one text, or that the ticket is edited by hand.
+
+    ``replace-criterion`` changes a checkbox line only, so a command is offered when replacing one such line with the
+    later text of the body leaves one text."""
+    said = [
+        (line, text)
+        for line in description.splitlines()
+        if (text := item_text(line)) and canonical_ac_label(text) == label
+    ]
+    if said:
+        newer = _LABEL_PREFIX.sub("", " ".join(said[-1][1].split()), count=1)
+        replacement = f"- [ ] {label}: {newer}"
+        for old, _text in said[:-1]:
+            repaired = description.replace(old, replacement)
+            if CRITERION_LINE_RE.match(old) and label not in doubled_labels(repaired):
+                return (
+                    f"fix: onex ticket replace-criterion {ticket} --line-file <old> "
+                    f"--replacement-line-file <new>, with these two lines as <old> and <new>:\n{old}\n{replacement}"
+                )
+    return f"fix: edit {ticket} by hand so that one line carries {label}"
+
+
+def doubled_label_refusals(ticket: str, brief: str, description: str) -> list[str]:
+    """One refusal for each label the job proves that has two texts on its ticket; none for a read-only brief."""
+    if is_read_only(brief):
+        return []
+    doubled = doubled_labels(description)
+    return [
+        f"DOUBLED-LABEL {ticket} {label}: two texts; {_repair(ticket, label, description)}"
+        for label in delivers_of(brief)
+        if label in doubled
+    ]
 
 
 def _own_lines(brief: str) -> str:
@@ -958,6 +1009,41 @@ def _text_refusals(
                 "fix: inline the content into the brief"
             )
     return out
+
+
+def public_lab_refusals(
+    brief: str, repo: str, public_repos: Collection[str], base_file: BaseFileReader
+) -> tuple[str, ...]:
+    """What a public repository's line may not carry at queue-load (OMN-27340): a lab host name outside the exempt
+    lines, or a lab node no public repository's base branch holds, anywhere but a quote line (a ``creates:`` line adds it)."""
+    if repo not in public_repos:
+        return ()
+
+    def on_base(node: str) -> bool:
+        return any(
+            base_file(name, base, f"src/{name}/nodes/{node}/contract.yaml") is not None
+            for name in public_repos
+            for base in (SITE_BASE, "main")
+        )
+
+    out: list[str] = []
+    for number, line in enumerate(brief.splitlines(), 1):
+        text = line.strip()
+        if text.startswith(">"):
+            continue
+        for name in dict.fromkeys(found[0] for found in _LAB_NAME.finditer(text)):
+            if name.startswith("node_lab_"):
+                if not on_base(name):
+                    out.append(
+                        f"PUBLIC-LAB: line {number} adds a lab node ({name}) to a public repository; "
+                        "fix: put the node in a private repository or give it a name outside the lab pattern"
+                    )
+            elif not text.startswith(_PUBLIC_EXEMPT):
+                out.append(
+                    f"PUBLIC-LAB: line {number} names a lab host ({name}) in a public repository; "
+                    "fix: write `a lab host`, or say it in an Evidence or quote line"
+                )
+    return tuple(out)
 
 
 def _parked_within_window(parked: Mapping[str, str], key: str, now: str) -> bool:

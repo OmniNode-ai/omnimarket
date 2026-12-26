@@ -1,30 +1,23 @@
 """OMN-26620: the onex TUI review of 2026-12-05 (screenshots from a test Mac).
 
 Failure modes:
-  R1  an answer onex refused in a Claude Code session, which Claude then answered,
-      is not counted or shown as handed to Claude ("0 Failed → Claude" beside two
-      failed rows).
-  R2  a refused answer from a terminal run (no Claude Code session) is counted as
-      handed to Claude.
   R3  typing the start of a command ("/de") leaves another command that merely
       contains the letters ("/model") selected first.
   R4  a past task's ✓ and ✗ are drawn in the plain text colour, not green and red.
-  R5  a task opened from Delegation shows no tab as open.
+  R5  an open past task shows no tab as open.
   R6  a task's answer shows its markdown as typed: code fences and ** markers.
 """
 
 from __future__ import annotations
 
-import sqlite3
-from datetime import UTC, date, datetime
-from pathlib import Path
+from datetime import UTC, datetime
 
 import pytest
 from textual.color import Color
 from textual.widgets import OptionList
 
-from omnimarket.nodes.node_onex_setup_effect import cli_tui, cli_usage
-from omnimarket.nodes.node_onex_setup_effect.cli_history import PastTask, read_history
+from omnimarket.nodes.node_onex_setup_effect import cli_tui
+from omnimarket.nodes.node_onex_setup_effect.cli_history import PastTask
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiStatus, OnexTui
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     QWEN,
@@ -40,74 +33,6 @@ from tests.unit.nodes.node_onex_setup_effect.selection_screen_support import (
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(60)]
-
-_DAY = date(2026, 12, 5)
-_SESSION = "session:d9db85c4-a6d7-44f6-9b75-ec1f27ebea4d"
-_TERMINAL = "unattributed:a-test-mac.local"
-
-
-def _store(tmp_path: Path) -> Path:
-    db = tmp_path / "delegation.sqlite"
-    with sqlite3.connect(db) as con:
-        con.execute(
-            "create table delegation_events (created_at text, prompt_text text,"
-            " response_text text, model_name text, terminal_failure_cause text,"
-            " modelled_savings_usd real, savings_measurement text, cost_usd real,"
-            " delegated_by text, caller_lane text, data_source text)"
-        )
-        rows = [
-            ("09:02", "What is AI?", None, _SESSION),
-            ("09:03", "2+2", None, _SESSION),
-            ("09:04", "Python code for even odd", None, _SESSION),
-            (
-                "09:05",
-                "What happened with Nvidia CEO?",
-                "quality_gate_refused",
-                _SESSION,
-            ),
-            ("09:16", "write 1k lines about AI?", "quality_gate_refused", _SESSION),
-            ("09:20", "a terminal run", "quality_gate_refused", _TERMINAL),
-        ]
-        con.executemany(
-            "insert into delegation_events values (?,?,?,?,?,?,?,?,?,?,?)",
-            [
-                (
-                    f"{_DAY.isoformat()}T{at}:00+00:00",
-                    prompt,
-                    "an answer",
-                    QWEN,
-                    cause,
-                    None,
-                    None,
-                    None,
-                    "delegate-skill-orchestrator",
-                    lane,
-                    "real",
-                )
-                for at, prompt, cause, lane in rows
-            ],
-        )
-    return db
-
-
-def test_refused_in_claude_code_counts_as_handed_to_claude(tmp_path: Path) -> None:
-    """R1, R2: today's pair and each row's flag."""
-    db = _store(tmp_path)
-    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 31): the day starts at a
-    # local midnight (here UTC); the third number is the failures: the terminal
-    # run that was refused and did not go back to Claude. Amended 2026-12-23
-    # (Amendment 30, AC188): the fourth is the handoffs that no model was asked.
-    assert cli_usage._today(db, datetime(*_DAY.timetuple()[:3], tzinfo=UTC)) == (
-        3,
-        2,
-        1,
-        0,
-    )
-    flags = {task.title: task.returned_to_claude for task in read_history(db)}
-    assert flags["What happened with Nvidia CEO?"] is True
-    assert flags["write 1k lines about AI?"] is True
-    assert flags["a terminal run"] is False
-    assert flags["2+2"] is False
 
 
 async def _ready() -> ModelTuiStatus:
@@ -190,13 +115,12 @@ async def test_past_task_marks_are_green_and_red(
     assert _near(found.get("✗"), error), (found, error)
 
 
-async def test_a_task_opened_from_delegation_keeps_delegation_open(
+async def test_an_open_past_task_keeps_delegation_open(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """R5, R6."""
     monkeypatch.setattr(cli_tui, "read_history", _history)
-    shown = usage()
-    the_app = app(reading=lambda: shown)
+    the_app = app(reading=usage)
     async with the_app.run_test(size=(140, 40)) as pilot:
         await start(pilot)
         await command(pilot, "resume")

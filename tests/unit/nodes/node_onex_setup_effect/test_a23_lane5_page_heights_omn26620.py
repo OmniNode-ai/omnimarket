@@ -4,8 +4,8 @@
 above the key line; below 30 rows the blank rows around the title go.
 
 Failure modes:
-  H40a  Providers, Models, Docker and Settings stop short (Models at 200x50
-        ends on row 19, rows 20-48 empty) while Delegation stretches.
+  H40a  Providers, Models and the lists stop short (Models at 200x50 ends on
+        row 19, rows 20-48 empty).
   H40b  at 80x24 the tabs, a blank row, the title and a blank row take 6 of
         the 24 rows.
   H40c  a taller window loses the blank rows around the title too.
@@ -65,9 +65,10 @@ async def test_panels_reach_the_row_above_the_key_line(
         await command(pilot, page)
         lines = screen_lines(the_app)
         hint_y = one(the_app, "#hint").region.y
-        # Amended 2026-12-06 (OMN-26620, screen review R1-13): Docker and
-        # Settings hold no rows, so their panels fit their content.
-        assert page in ("docker", "settings") or _lowest(the_app) >= hint_y - 1, (
+        # Amended 2026-12-06 (OMN-26620, screen review R1-13): a page that holds no
+        # rows fits its panels to their content (AC205, AC206: these two as well).
+        no_rows = ("docker", "settings", "delegation", "dashboard")
+        assert page in no_rows or _lowest(the_app) >= hint_y - 1, (
             page,
             _lowest(the_app),
             hint_y,
