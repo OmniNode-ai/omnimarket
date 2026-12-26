@@ -64,13 +64,7 @@ handler_routing:
         module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_eligibility
 event_bus:
   subscribe_topics: []
-  # One recorded run of one lab check, published by the record-run verb on a lab host and read by the closer.
-  publish_topics:
-    - onex.evt.omnimarket.lab-check-run-recorded.v1
-# The closer reads this topic itself when it runs as a command, so no contract subscribes to it.
-externally_consumed_topics:
-  - onex.evt.omnimarket.lab-check-run-recorded.v1
-# The node subscribes to no topic: the closer and its record-run verb are run as commands.
+  publish_topics: []
 lab_proof_surface:
   runs_by: command
   reason: "The Temporal worker, the schedule or a lab host runs this node's verbs; the node subscribes to no topic."
@@ -92,7 +86,7 @@ descriptor:
   idempotent: true
   timeout_ms: 1200000
 metadata:
-  transport_type: kafka
+  transport_type: local
   description: Close finished sprint tickets on passing checks only, one durable activity per ticket.
   author: OmniNode Team
   created: '2026-11-17'
@@ -116,6 +110,8 @@ sprint_closer:
   # The reader name the claim rows of a ticket are asked under, to know which lanes wrote its change; the work ledger
   # reader overlay's moved_readers must list it.
   claim_rows_reader: sprint-closer
+  # Where node_lab_check_record_effect publishes one run of one lab check; the closer reads the newest one back.
+  recorded_runs_topic: onex.evt.omnimarket.lab-check-run-recorded.v1
 # The closer reads SEEN RUNNING from the floor_integration_rows snapshot topic on the bus (no ledger file, no host-declared reader).
 env_dependencies:
   ONEX_PR_WATCHER_STATE:
@@ -186,10 +182,9 @@ env_dependencies:
       Read by the worker. Seconds after which a run starts no new batch: two thirds of the 6480 s execution timeout of the 2-hour
       schedule. The tickets not reached are named in the result and read in the next run, after any unread ticket.
 
-# The recorder writes a lab check's run and the closer reads the newest one back.
+# The closer reads the newest recorded run of a lab check back.
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
     grants:
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-check-run-recorded.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-check-run-recorded.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-check-run-recorded.v1, operation: DESCRIBE}

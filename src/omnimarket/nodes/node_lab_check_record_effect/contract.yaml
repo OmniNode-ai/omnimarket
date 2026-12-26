@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# One lab check of a ticket's contract is run at a merged revision on a lab host, and what ran is published whatever the
+# exit code (OMN-28442). The ticket closer answers a lab check from the newest such record and starts none itself.
+name: node_lab_check_record_effect
+contract_name: node_lab_check_record_effect
+node_name: node_lab_check_record_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: []
+description: >
+  Runs one lab check of a ticket's contract in a throwaway checkout of the named revision and publishes the run: ticket,
+  criterion label, command, repository, revision, host, times, exit code and the lane that ran it.
+handler:
+  module: omnimarket.nodes.node_lab_check_record_effect.handlers.handler_lab_check_record
+  class: HandlerLabCheckRecord
+  input_model: omnimarket.nodes.node_lab_check_record_effect.models.model_lab_check_record.ModelLabCheckRecordRequest
+  output_model: omnimarket.nodes.node_lab_check_record_effect.models.model_lab_check_record.ModelLabCheckRecordResult
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: record_lab_check
+      handler:
+        name: HandlerLabCheckRecord
+        module: omnimarket.nodes.node_lab_check_record_effect.handlers.handler_lab_check_record
+      input_model: omnimarket.nodes.node_lab_check_record_effect.models.model_lab_check_record.ModelLabCheckRecordRequest
+      output_model: omnimarket.nodes.node_lab_check_record_effect.models.model_lab_check_record.ModelLabCheckRecordResult
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: false
+  timeout_ms: 1200000
+  side_effects:
+    - makes a throwaway checkout of the revision and runs the check's command in it
+    - publishes one record per criterion label of the check
+input_model:
+  name: ModelLabCheckRecordRequest
+  module: omnimarket.nodes.node_lab_check_record_effect.models.model_lab_check_record
+  description: The ticket, the clone, the revision and the check to run.
+output_model:
+  name: ModelLabCheckRecordResult
+  module: omnimarket.nodes.node_lab_check_record_effect.models.model_lab_check_record
+  description: The records that were published.
+terminal_event: onex.evt.omnimarket.lab-check-run-recorded.v1
+# A lab host runs the command. The command topic is declared and never subscribed: a runtime pod holds no clone to check out.
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.lab-check-record-requested.v1
+  external_trigger: python -m omnimarket.nodes.node_lab_check_record_effect.runtime_lab_check_record on a lab host, after the change is merged
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_lab_check_record_effect.runtime_lab_check_record --ticket <id> --repo-dir <clone> --revision <sha>
+    owner: OmniNode Platform Team
+lab_proof_surface:
+  runs_by: command
+  reason: "A lab host runs this node's command; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, and one recorded run read back from the topic"
+    host_classes: [lab]
+event_bus:
+  subscribe_topics: []
+  publish_topics:
+    - onex.evt.omnimarket.lab-check-run-recorded.v1
+# The ticket closer reads this topic itself when it runs as a command, so no contract subscribes to it.
+externally_consumed_topics:
+  - onex.evt.omnimarket.lab-check-run-recorded.v1
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-check-run-recorded.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-check-run-recorded.v1, operation: DESCRIBE}
+metadata:
+  ticket: OMN-28442
+  transport_type: kafka

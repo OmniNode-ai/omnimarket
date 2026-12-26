@@ -38,7 +38,12 @@ from omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command impo
 from omnimarket.nodes.node_dod_verify.services.evidence_collector import (
     EvidenceCollector,
 )
-from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
+from omnimarket.nodes.node_lab_check_record_effect import (
+    runtime_lab_check_record as recorder_cli,
+)
+from omnimarket.nodes.node_lab_check_record_effect.handlers import (
+    handler_lab_check_record as recorder,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers import (
     sprint_closer_recorded_run as recorded,
 )
@@ -337,7 +342,7 @@ def _discard(run: ModelRecordedCheckRun) -> None:
 def test_recorder_publishes_what_ran(tmp_path: Path, code: int) -> None:
     repo, head = _repository(tmp_path)
     published: list[ModelRecordedCheckRun] = []
-    runs = recorded.record_run(
+    runs = recorder.record_run(
         ticket_id=TICKET,
         repo_dir=repo,
         revision=head,
@@ -356,7 +361,7 @@ def test_recorder_publishes_what_ran(tmp_path: Path, code: int) -> None:
 def test_recorder_publishes_what_ran_only_with_every_input(tmp_path: Path) -> None:
     repo, head = _repository(tmp_path)
     with pytest.raises(ValueError, match="ONEX_LANE"):
-        recorded.record_run(
+        recorder.record_run(
             ticket_id=TICKET,
             repo_dir=repo,
             revision=head,
@@ -371,11 +376,12 @@ def test_recorder_publishes_what_ran_in_a_checkout_of_the_revision(
 ) -> None:
     repo, head = _repository(tmp_path)
     command = f'test "$(git rev-parse HEAD)" = {head}; exit 5'
-    assert recorded.run_in_checkout(command, repo, head, {"PATH": "/usr/bin:/bin"}) == 5
+    assert recorder.run_in_checkout(command, repo, head, {"PATH": "/usr/bin:/bin"}) == 5
 
 
 def test_record_topic_is_the_declared_one() -> None:
     assert recorded.record_topic() == "onex.evt.omnimarket.lab-check-run-recorded.v1"
+    assert recorder.record_topic() == recorded.record_topic()
 
 
 def test_run_answers_or_names_why_not_under_a_repository_prefixed_id() -> None:
@@ -841,7 +847,7 @@ def test_recorder_publishes_what_ran_at_the_named_revision(tmp_path: Path) -> No
     )
     command = f'test "$(git rev-parse HEAD)" = {first}; exit $((5 + $?))'
     assert (
-        recorded.run_in_checkout(command, repo, first, {"PATH": "/usr/bin:/bin"}) == 5
+        recorder.run_in_checkout(command, repo, first, {"PATH": "/usr/bin:/bin"}) == 5
     )
 
 
@@ -874,7 +880,7 @@ def test_recorder_publishes_what_ran_under_every_label(tmp_path: Path) -> None:
         env=scrub_git_location_env(os.environ),
     ).stdout.strip()
     published: list[ModelRecordedCheckRun] = []
-    recorded.record_run(
+    recorder.record_run(
         ticket_id=TICKET,
         repo_dir=repo,
         revision=head,
@@ -892,18 +898,20 @@ def test_recorder_publishes_what_ran_from_the_command_line(
     repo, head = _repository(tmp_path)
     monkeypatch.setenv("ONEX_LANE", "recorder-lane")
     monkeypatch.setattr(
-        recorded,
+        recorder,
         "record_run",
-        functools.partial(recorded.record_run, execute=_exits(7), host="a-lab-host"),
+        functools.partial(recorder.record_run, execute=_exits(7), host="a-lab-host"),
     )
     published: list[ModelRecordedCheckRun] = []
 
     def publish(run: ModelRecordedCheckRun, **target: object) -> None:
         published.append(run)
 
-    monkeypatch.setattr(recorded, "publish_recorded_run", publish)
-    result = runtime_sprint_closer.main(
-        ["record-run", "--ticket", "OMN-1", "--repo-dir", str(repo), "--revision", head]
+    monkeypatch.setattr(recorder, "publish_recorded_run", publish)
+    result = recorder_cli.main(
+        [
+            *("--ticket", "OMN-1", "--repo-dir", str(repo), "--revision", head),
+        ]
     )
 
     assert result == 7
