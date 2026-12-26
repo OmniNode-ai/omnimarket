@@ -2065,6 +2065,9 @@ class LocalDelegationDispatchPort:
     handler's call site can send to the runtime port's signature.
     """
 
+    # OMN-21365: it names its own stages, so the handler names none for it.
+    records_dispatch_stages = True
+
     reads_session_model: ClassVar[bool] = True
 
     def __init__(

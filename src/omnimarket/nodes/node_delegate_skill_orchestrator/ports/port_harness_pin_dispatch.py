@@ -95,6 +95,11 @@ class HarnessPinDispatchPort:
     def inner(self) -> Any:
         return self._inner
 
+    @property
+    def records_dispatch_stages(self) -> bool:
+        """Whether the wrapped port names its own stages (OMN-21365)."""
+        return bool(getattr(self._inner, "records_dispatch_stages", False))
+
     def _overlay(self) -> ModelDelegationRoutingOverlay:
         return (
             self._harness_overlay

@@ -2377,6 +2377,15 @@ class HandlerDelegateSkill:
             # run 37977092319 lost all of it and its receipt named no backend,
             # model, key source or attempt.
             cancelled_stage = progress.cancelled_stage or progress.stage
+            # OMN-21365: a port that records no stage, like the one the deployed
+            # runtime injects, publishes the command and then only waits for its
+            # terminal, so that wait is what held the budget, not "dispatch".
+            if (
+                cancelled_stage == "dispatch"
+                and harness is None
+                and not getattr(self._dispatch_port, "records_dispatch_stages", False)
+            ):
+                cancelled_stage = "terminal_wait"
             progress.finalize_run_steps(
                 "timeout",
                 f"handler execution budget expired at stage={cancelled_stage}",

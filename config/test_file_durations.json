@@ -5450,6 +5450,7 @@
   "tests/unit/delegation/test_base_contract_agrees_with_installed_lab_bindings_omn18626.py": 0.83,
   "tests/unit/delegation/test_bifrost_local_runtime_contract.py": 0.32,
   "tests/unit/delegation/test_brief_drafting_class_omn17427.py": 1.51,
+  "tests/unit/delegation/test_budget_cancel_names_held_step_omn21365.py": 17.12,
   "tests/unit/delegation/test_byok_models_dev_price_omn23413.py": 1.81,
   "tests/unit/delegation/test_caller_wait_deducts_queue_wait.py": 2.83,
   "tests/unit/delegation/test_canonical_failed_terminal_cost_projection_omn13408.py": 0.04,
