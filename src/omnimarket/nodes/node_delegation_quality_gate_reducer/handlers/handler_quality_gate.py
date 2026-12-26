@@ -172,6 +172,9 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.grounding_ch
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.grounding_checks import (
     check_claims_grounded as _check_claims_grounded,
 )
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.grounding_checks import (
+    refuse_unanswered_cause as _refuse_unanswered_cause,
+)
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.operator_voice_check import (
     check_operator_voice,
     operator_voice_check_name,
@@ -2374,9 +2377,11 @@ def _evaluate_heuristic_checks(
 
     known_checks = set(_HEURISTIC_SIMPLE_CHECKS) | set(_HEURISTIC_CONTAINS_ANY_CHECKS)
     grounding_check = _identifier_grounding_check_name()
-    numbers_check = _numeric_grounding_check_name()
-    claims_check = _claim_grounding_check_name()
-    causes_check = _cause_grounding_check_name()
+    row_checks = {
+        _claim_grounding_check_name(): _check_claims_grounded,
+        _cause_grounding_check_name(): _check_causes_grounded,
+        _numeric_grounding_check_name(): _check_numbers_grounded,
+    }
     operator_voice_check = operator_voice_check_name()
     evidence_policy = resolve_evidence_comment_policy()
     evidence_checks = {
@@ -2424,36 +2429,12 @@ def _evaluate_heuristic_checks(
             _record_failure(check, reason)
             evaluations.append(_rule_evaluation(check, reason))
             continue
-        if check == claims_check:
-            reason, evaluated, claim_rows = _check_claims_grounded(
-                content, grounding_source
-            )
+        if check in row_checks:
+            reason, evaluated, rows = row_checks[check](content, grounding_source)
             if not evaluated:
                 skipped_heuristic.append(check)
                 continue
-            ungrounded = ungrounded + claim_rows
-            _record_failure(check, reason)
-            evaluations.append(_rule_evaluation(check, reason))
-            continue
-        if check == causes_check:
-            reason, evaluated, cause_rows = _check_causes_grounded(
-                content, grounding_source
-            )
-            if not evaluated:
-                skipped_heuristic.append(check)
-                continue
-            ungrounded = ungrounded + cause_rows
-            _record_failure(check, reason)
-            evaluations.append(_rule_evaluation(check, reason))
-            continue
-        if check == numbers_check:
-            reason, evaluated, number_rows = _check_numbers_grounded(
-                content, grounding_source
-            )
-            if not evaluated:
-                skipped_heuristic.append(check)
-                continue
-            ungrounded = ungrounded + number_rows
+            ungrounded = ungrounded + rows
             _record_failure(check, reason)
             evaluations.append(_rule_evaluation(check, reason))
             continue
@@ -3520,6 +3501,9 @@ def delta(
             grounding_source=grounding_source,
             named_test_run=named_test_run,
             named_tests_requested=named_tests_requested,
+        )
+        result = _refuse_unanswered_cause(
+            result, segmented_input.llm_response_content, grounding_source
         )
     return result.model_copy(
         update={

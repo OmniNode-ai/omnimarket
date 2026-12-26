@@ -100,9 +100,14 @@ def test_each_rule_declares_its_trigger_in_the_contract(rule: str) -> None:
         ("Name three colors", False),
         ("Summarize: the sky is blue", False),
         ("Describe the history of the printing press in Europe.", False),
-        (_WHY_PROMPT, True),
+        # OMN-19432: asking why with nothing attached keeps no cause rule.
+        (_WHY_PROMPT, False),
         (_CAUSE_PROMPT, True),
-        ("Find out the root cause of the 502s on the gateway.", True),
+        ("Find out the root cause of the 502s on the gateway.", False),
+        (
+            "Find out the root cause of the 502s.\nupstream timed out (110)",
+            True,
+        ),
     ],
 )
 def test_causes_grounded_applies_only_to_a_prompt_that_asks_why(

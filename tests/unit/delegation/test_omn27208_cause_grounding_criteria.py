@@ -58,7 +58,7 @@ def _gate(content: str, source: str):
 
 def test_invented_cause_refused() -> None:
     content = _read("yellow_invented_response.txt")
-    source = _read("yellow_question_only_source.txt")
+    source = _read("yellow_question_with_material_source.txt")
     deterministic, heuristic = resolve_task_class_dod_checks(_TASK_CLASS, source)
     result = delta(
         ModelQualityGateInput(
@@ -99,7 +99,7 @@ def test_invented_cause_refused() -> None:
 @pytest.mark.parametrize(
     ("response_name", "source_name"),
     [
-        ("yellow_unknown_response.txt", "yellow_question_only_source.txt"),
+        ("yellow_unknown_response.txt", "yellow_question_with_material_source.txt"),
         ("yellow_real_cause_response.txt", "yellow_source.txt"),
     ],
 )
@@ -115,6 +115,8 @@ def test_faithful_answer_passes(response_name: str, source_name: str) -> None:
 
 def test_contract_binds_cause_check_to_question_answer() -> None:
     task_class = TASK_CLASS_BY_INTENT["research"]
-    _, heuristic = resolve_task_class_dod_checks(task_class, "why yellow answer text")
+    _, heuristic = resolve_task_class_dod_checks(
+        task_class, _read("yellow_question_with_material_source.txt")
+    )
 
     assert resolve_cause_grounding_policy().check_name in heuristic

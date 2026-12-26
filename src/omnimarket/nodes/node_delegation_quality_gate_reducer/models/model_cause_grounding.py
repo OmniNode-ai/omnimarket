@@ -60,6 +60,27 @@ class ModelCauseGroundingPolicy(BaseModel):
             "cause is not known or not given, so it states no cause."
         ),
     )
+    stated_task_marker: str | None = Field(
+        default=None,
+        description=(
+            "The line before the task in a prompt stated with computed facts. "
+            "Only the text after it is read for material (OMN-19432)."
+        ),
+    )
+    unanswered_markers: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "Python re patterns. A statement that matches one only says the cause "
+            "is not known or asks for more input (OMN-19432)."
+        ),
+    )
+    unanswered_contrast_patterns: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "Python re patterns. A statement that matches one goes on to say "
+            "something, so it is not only a disclosure."
+        ),
+    )
     stop_words: tuple[str, ...] = Field(
         default=(),
         description="Lowercase words that carry no content and are not looked up.",
@@ -83,7 +104,13 @@ class ModelCauseGroundingPolicy(BaseModel):
         default_factory=ModelIdentifierGroundingFailurePolicy
     )
 
-    @field_validator("excluded_answer_spans", "disclosure_markers", "statement_split")
+    @field_validator(
+        "excluded_answer_spans",
+        "disclosure_markers",
+        "unanswered_markers",
+        "unanswered_contrast_patterns",
+        "statement_split",
+    )
     @classmethod
     def _patterns_compile(
         cls, patterns: tuple[str, ...] | str
