@@ -51,6 +51,7 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_d
     HandlerLabAlarmDeliverRoute,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    drafts_from_config,
     reader_from_config,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
@@ -314,6 +315,7 @@ def lane_planner(
             now=now(),
             bounds=bounds,
             gone_pr=reader_from_config(config["pr_state"]),
+            draft_pr=drafts_from_config(config["pr_state"]),
             on_refused=report.closing(batch.refused()),
             busy_tickets=running_tickets(lanes),
             no_host=lanes.no_host,
