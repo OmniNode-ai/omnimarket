@@ -19,7 +19,9 @@ description: >
   --version, stores a test sign-in with the installed onex's own sign-in store, runs onex local init, starts a
   loopback stub model, points delegation at it, delegates one prompt and checks the run files. Each stage is
   recorded and the first failure names the run. Standard library only, so the canary needs nothing of the
-  repository installed.
+  repository installed. Given a model server address and its model it runs onex setup unattended against that model, asks one
+  question and checks the receipt instead (stages setup, answer, receipt), inside a new container when an image
+  is named. No scheduled lab run passes either value yet.
 
 handler:
   module: omnimarket.nodes.node_onex_install_canary_effect.handlers.handler_onex_install_canary

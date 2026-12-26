@@ -532,3 +532,148 @@ def test_canary_imports_only_the_standard_library() -> None:
     )
     assert done.returncode == 0, done.stdout + done.stderr
     assert done.stdout.strip() == "[]", done.stdout
+
+
+MODEL_URL = "http://model.example.test:9000/v1"
+
+
+def run_install_canary_setup(
+    tmp_path: Path,
+    marketplace: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+    broken: str | None = None,
+) -> tuple[dict[str, object], list[list[str]]]:
+    """The real-model run with a faked install and CLI; ``broken`` names the fault."""
+    market = tmp_path / "marketplace.json"
+    market.write_text(json.dumps(marketplace))
+    commands: list[list[str]] = []
+
+    def fake_command(
+        command: list[str], env: dict[str, str], cwd: Path, timeout: int
+    ) -> str:
+        commands.append(command)
+        if command[0] == "bash":
+            home = Path(env["HOME"])
+            for path in (home / ".local/bin/onex", canary.tool_python(home)):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+        elif command[1] == "setup":
+            if broken == "setup":
+                raise canary.CanaryError(f"command exited 1: {MODEL_URL} refused")
+        elif command[1] == "delegate":
+            run = Path(command[command.index("--state-root") + 1]) / "runs/one"
+            run.mkdir(parents=True)
+            if broken != "answer":
+                (run / "result.txt").write_text("Short waves scatter more.\n")
+            if broken != "receipt":
+                (run / "receipt.json").write_text(
+                    json.dumps(
+                        {
+                            "status": "success",
+                            "model": "served-model",
+                            "endpoint": "http://elsewhere.example.test/v1"
+                            if broken == "endpoint"
+                            else MODEL_URL + "/chat/completions",
+                        }
+                    )
+                )
+        return "ok\n"
+
+    monkeypatch.setattr(canary, "run_command", fake_command)
+    summary = canary.run_canary(
+        market,
+        tmp_path / "work",
+        model_url=MODEL_URL,
+        model=None if broken == "no_model" else "served-model",
+    )
+    return summary, commands
+
+
+def test_install_canary_setup_runs_setup_and_asks_the_model(
+    tmp_path: Path,
+    marketplace: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    summary, commands = run_install_canary_setup(tmp_path, marketplace, monkeypatch)
+    assert summary["failed_stage"] is None
+    assert [entry["stage"] for entry in summary["stages"]] == [
+        "install",
+        "version",
+        "sign_in",
+        "setup",
+        "answer",
+        "receipt",
+    ]
+    setup = next(c for c in commands if c[1] == "setup")
+    assert setup == [
+        "onex",
+        "setup",
+        "--no-interactive",
+        "--yes",
+        "--workspace",
+        str(tmp_path / "work" / "workspace"),
+        "--provider",
+        "local",
+        "--url",
+        MODEL_URL,
+        "--model",
+        "served-model",
+    ]
+    assert "model.example.test" not in json.dumps(summary)
+
+
+@pytest.mark.parametrize(
+    ("broken", "stage"),
+    [
+        ("setup", "setup"),
+        ("no_model", "setup"),
+        ("answer", "answer"),
+        ("receipt", "receipt"),
+        ("endpoint", "receipt"),
+    ],
+)
+def test_install_canary_setup_names_the_failed_stage_and_exits_nonzero(
+    tmp_path: Path,
+    marketplace: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+    broken: str,
+    stage: str,
+) -> None:
+    summary, _ = run_install_canary_setup(tmp_path, marketplace, monkeypatch, broken)
+    assert summary["failed_stage"] == stage
+    assert "model.example.test" not in json.dumps(summary)
+    monkeypatch.setattr(canary, "run_canary", lambda *_a, **_k: summary)
+    argv = ["--marketplace-json", "m.json", "--summary-json", str(tmp_path / "s.json")]
+    assert runtime.main(argv) == 1
+
+
+@pytest.mark.parametrize("writes_summary", [True, False])
+def test_install_canary_setup_runs_inside_a_clean_container(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writes_summary: bool
+) -> None:
+    market = tmp_path / "marketplace.json"
+    market.write_text("{}")
+    seen: list[list[str]] = []
+
+    def fake_command(
+        command: list[str], env: dict[str, str] | None, cwd: Path, timeout: int
+    ) -> str:
+        seen.append(command)
+        if not writes_summary:
+            raise canary.CanaryError(f"command exited 125: no image {MODEL_URL}")
+        (cwd / "summary.json").write_text(
+            json.dumps({"failed_stage": "setup", "stages": []})
+        )
+        raise canary.CanaryError("command exited 1")
+
+    monkeypatch.setattr(canary, "run_command", fake_command)
+    summary = canary.run_canary(
+        market, tmp_path / "work", model_url=MODEL_URL, container_image="an-image"
+    )
+    command = seen[0]
+    assert command[:3] == ["docker", "run", "--rm"]
+    inner = command[command.index("an-image") + 1 :]
+    assert inner[inner.index("--model-url") + 1] == MODEL_URL
+    assert "--container-image" not in inner
+    assert summary["failed_stage"] == ("setup" if writes_summary else "container")
+    assert "model.example.test" not in json.dumps(summary)

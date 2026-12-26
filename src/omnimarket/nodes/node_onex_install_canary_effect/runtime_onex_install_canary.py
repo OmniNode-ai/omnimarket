@@ -3,7 +3,7 @@
 """``python -m omnimarket.nodes.node_onex_install_canary_effect`` - the nightly install canary (OMN-19454, OMN-25070).
 
 Installs onex in an empty HOME with the marketplace file's install line and runs the canary's stages through
-``run_canary``. The summary is written to ``--summary-json`` and printed. Exit 0 when every stage passed, 1 when one
+``run_canary``; ``--model-url`` and ``--container-image`` select the real-model run in a clean container. The summary is written to ``--summary-json`` and printed. Exit 0 when every stage passed, 1 when one
 failed. Standard library only: the nightly workflow runs it with the runner's plain ``python3`` and this checkout's
 ``src`` on ``PYTHONPATH``.
 """
@@ -33,10 +33,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         metavar="NAME",
         help="copy this variable into the install environment (repeatable)",
     )
+    parser.add_argument(
+        "--model-url",
+        help="a model server's address: run onex setup against it and ask it one question, in place of the stub",
+    )
+    parser.add_argument("--model", help="the model that server runs")
+    parser.add_argument(
+        "--container-image",
+        help="run the whole canary inside a new container of this image (Ubuntu with uv)",
+    )
     parser.add_argument("--summary-json", required=True, type=Path)
     args = parser.parse_args(argv)
     summary = canary.run_canary(
-        args.marketplace_json, args.work_dir, args.plant_bad_pin, args.pass_env
+        args.marketplace_json,
+        args.work_dir,
+        args.plant_bad_pin,
+        args.pass_env,
+        args.model_url,
+        args.container_image,
+        args.model,
     )
     rendered = json.dumps(summary, indent=2) + "\n"
     args.summary_json.parent.mkdir(parents=True, exist_ok=True)

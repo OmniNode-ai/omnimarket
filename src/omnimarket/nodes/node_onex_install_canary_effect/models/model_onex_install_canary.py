@@ -28,6 +28,18 @@ class ModelOnexInstallCanaryRequest(BaseModel):
     pass_env: tuple[str, ...] = Field(
         default=(), description="Runner variables copied into the install environment"
     )
+    model_url: str | None = Field(
+        default=None,
+        description="A model server's address; set, the run does onex setup against it and asks it one question",
+    )
+    model: str | None = Field(
+        default=None,
+        description="The model the server at model_url runs; required with it",
+    )
+    container_image: str | None = Field(
+        default=None,
+        description="Run inside a new container of this image (Ubuntu with uv); unset, run on this machine",
+    )
 
 
 class ModelOnexInstallCanaryStage(BaseModel):

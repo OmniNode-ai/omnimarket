@@ -6,6 +6,10 @@ The nightly canary installs onex with the line omniclaude's marketplace file pub
 sign-in, runs ``onex local init``, points delegation at a loopback stub model and delegates one prompt, then checks the
 run files the delegate wrote. Each stage is recorded; the first that fails names the run.
 
+Given a model server address and the model it runs, the run uses that real model in place of the stub: after the sign-in it runs
+``onex setup`` unattended, asks one question and checks the receipt. Given a container image as well, the whole run
+happens inside a new container of that image.
+
 This module imports only the standard library, so the canary runs under the runner's plain ``python3`` with nothing
 of the repository installed. HandlerOnexInstallCanary wraps ``run_canary`` with the contract's typed request and result.
 Moved from scripts/ci/install_canary/run_install_canary.py, which the file-shape ruling of 2026-10-01 lets only shrink.
@@ -24,9 +28,12 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TypedDict
+from urllib.parse import urlsplit
 
 PROMPT = "say hello in one word"
 MODEL = "canary-stub-model"
+# A question whose answer is a sentence: a bare one-word reply is refused by delegation's quality check.
+REAL_QUESTION = "Explain in two sentences why the sky looks blue during the day."
 STUB_HOST = "127.0.0.1"
 STUB_ROUTE = "/v1/chat/completions"
 
@@ -36,6 +43,7 @@ def loopback_chat_url(port: int) -> str:
     return f"http://{STUB_HOST}:{port}{STUB_ROUTE}"
 
 
+CANARY_SOURCE = Path(__file__).resolve().parents[4]
 STUB_SERVER = Path(__file__).resolve().parents[1] / "runtime_canary_stub_model.py"
 
 
@@ -192,8 +200,119 @@ def assert_run_artifacts(cwd: Path) -> None:
         raise CanaryError("run.json prompt: missing expected prompt text")
 
 
+def hide_url(text: str, url: str | None) -> str:
+    """The text with the model server's address taken out, so no summary names a host."""
+    if not url:
+        return text
+    for part in (url, urlsplit(url).netloc, urlsplit(url).hostname):
+        if part:
+            text = text.replace(part, "<model-server>")
+    return text
+
+
+def single_run(state_root: Path) -> Path:
+    runs = [path for path in (state_root / "runs").glob("*") if path.is_dir()]
+    if len(runs) != 1:
+        raise CanaryError(
+            f"run count: expected exactly one directory, found {len(runs)}"
+        )
+    return runs[0]
+
+
+def read_answer(state_root: Path) -> str:
+    path = single_run(state_root) / "result.txt"
+    answer = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+    if not answer:
+        raise CanaryError("answer: result.txt is missing or empty")
+    return answer
+
+
+def check_receipt(state_root: Path, url: str, model: str) -> str:
+    """The receipt of the one question: it succeeded, on the model and the server named."""
+    path = single_run(state_root) / "receipt.json"
+    if not path.is_file():
+        raise CanaryError("receipt.json: missing artifact")
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(receipt, dict) or receipt.get("status") != "success":
+        raise CanaryError("receipt.json status: expected success")
+    if receipt.get("model") != model:
+        raise CanaryError(f"receipt.json model: expected {model}")
+    if urlsplit(str(receipt.get("endpoint"))).netloc != urlsplit(url).netloc:
+        raise CanaryError("receipt.json endpoint: not the model server given")
+    return f"status=success model={model} endpoint is the model server given"
+
+
+def run_in_container(
+    marketplace_json: Path,
+    work: Path,
+    image: str,
+    model_url: str | None,
+    model: str | None,
+    plant: bool,
+) -> dict[str, object]:
+    """Run the canary inside a new container of ``image`` (Ubuntu with uv) and return its summary."""
+    out = Path(tempfile.mkdtemp(prefix="container-", dir=work))
+    command = [
+        "docker",
+        "run",
+        "--rm",
+        "--volume",
+        f"{CANARY_SOURCE}:/canary/src:ro",
+        "--volume",
+        f"{marketplace_json.resolve()}:/canary/marketplace.json:ro",
+        "--volume",
+        f"{out}:/canary/out",
+        "--env",
+        "PYTHONPATH=/canary/src",
+        image,
+        "uv",
+        "run",
+        "--no-project",
+        "--python",
+        "3.12",
+        "python",
+        "-m",
+        "omnimarket.nodes.node_onex_install_canary_effect",
+        "--marketplace-json",
+        "/canary/marketplace.json",
+        "--summary-json",
+        "/canary/out/summary.json",
+    ]
+    if model_url:
+        command += ["--model-url", model_url]
+    if model:
+        command += ["--model", model]
+    if plant:
+        command.append("--plant-bad-pin")
+    error = "the container wrote no summary"
+    try:
+        run_command(command, None, out, 1800)
+    except (CanaryError, OSError) as exc:
+        # A failed stage also exits non-zero; the summary then names it.
+        error = str(exc)
+    try:
+        summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+        if not isinstance(summary, dict) or "failed_stage" not in summary:
+            raise ValueError("summary.json: not a canary summary")
+    except (OSError, ValueError):
+        summary = {
+            "hint": "",
+            "plant_bad_pin": plant,
+            "platform": f"{platform.system()} {platform.machine()}",
+            "stages": [
+                {
+                    "stage": "container",
+                    "status": "failed",
+                    "detail": hide_url(error, model_url),
+                }
+            ],
+            "failed_stage": "container",
+        }
+    return summary
+
+
 def run_command(
-    command: list[str], env: dict[str, str], cwd: Path, timeout: int
+    command: list[str], env: dict[str, str] | None, cwd: Path, timeout: int
 ) -> str:
     try:
         result = subprocess.run(
@@ -247,8 +366,17 @@ def run_canary(
     work_dir: Path | None = None,
     plant: bool = False,
     pass_env: Sequence[str] = (),
+    model_url: str | None = None,
+    container_image: str | None = None,
+    model: str | None = None,
 ) -> dict[str, object]:
     """Run every stage in a fresh HOME and return the summary; ``failed_stage`` is None only when all passed."""
+    if container_image:
+        work = (work_dir or Path(tempfile.mkdtemp(prefix="install-canary-"))).resolve()
+        work.mkdir(parents=True, exist_ok=True)
+        return run_in_container(
+            marketplace_json, work, container_image, model_url, model, plant
+        )
     stages: list[Stage] = []
     summary: dict[str, object] = {
         "hint": "",
@@ -261,7 +389,13 @@ def run_canary(
     stub: subprocess.Popen[bytes] | None = None
 
     def passed(detail: str) -> None:
-        stages.append({"stage": stage, "status": "passed", "detail": detail})
+        stages.append(
+            {
+                "stage": stage,
+                "status": "passed",
+                "detail": hide_url(detail, model_url),
+            }
+        )
 
     try:
         work = (work_dir or Path(tempfile.mkdtemp(prefix="install-canary-"))).resolve()
@@ -297,6 +431,53 @@ def run_canary(
             )
             or "stored a test sign-in"
         )
+        if model_url:
+            stage = "setup"
+            if not model:
+                raise CanaryError("setup: no model was named for the model server")
+            passed(
+                run_command(
+                    [
+                        "onex",
+                        "setup",
+                        "--no-interactive",
+                        "--yes",
+                        "--workspace",
+                        str(work / "workspace"),
+                        "--provider",
+                        "local",
+                        "--url",
+                        model_url,
+                        "--model",
+                        model,
+                    ],
+                    env,
+                    work,
+                    600,
+                )
+            )
+            stage = "answer"
+            run_dir = work / "run"
+            run_dir.mkdir()  # Refuse reused run artifacts.
+            state_root = run_dir / ".onex_state"
+            run_command(
+                [
+                    "onex",
+                    "delegate",
+                    "--task-type",
+                    "research",
+                    "--state-root",
+                    str(state_root),
+                    REAL_QUESTION,
+                ],
+                env,
+                run_dir,
+                300,
+            )
+            passed(read_answer(state_root))
+            stage = "receipt"
+            passed(check_receipt(state_root, model_url, model))
+            return summary
         stage = "local_init"
         output = run_command(["onex", "local", "init"], env, work, 60)
         if "tenant_id" not in output:
@@ -350,7 +531,13 @@ def run_canary(
         assert_run_artifacts(run_dir)
         passed("result, receipt and run checks passed")
     except (CanaryError, OSError, ValueError) as exc:
-        stages.append({"stage": stage, "status": "failed", "detail": str(exc)})
+        stages.append(
+            {
+                "stage": stage,
+                "status": "failed",
+                "detail": hide_url(str(exc), model_url),
+            }
+        )
         summary["failed_stage"] = stage
     finally:
         if stub is not None:
