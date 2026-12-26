@@ -357,6 +357,7 @@ class ModelGenerationContract(BaseModel):
                 raise ValueError(
                     f"function {function.name} calls what the contract does not hold: {unknown}"
                 )
+        self._refuse_level_calls()
         self._refuse_wrong_types({f.name: f for f in functions})
         self._refuse_wrong_calls({f.name: f for f in functions})
         return self
@@ -404,6 +405,16 @@ class ModelGenerationContract(BaseModel):
                     f"check {check.id} expects {check.expected.type}, "
                     f"{spec.name} returns {spec.result}"
                 )
+
+    def _refuse_level_calls(self) -> None:
+        """A level above the function runs real callees, so no test there can assert a call."""
+        levels = (*(p.level for p in self.parts), self.workflow, self.runtime)
+        for spec in levels:
+            for check in spec.done:
+                if check.calls is not None:
+                    raise ValueError(
+                        f"check {check.id} states calls; only a function check asserts them"
+                    )
 
     def _refuse_wrong_calls(self, specs: dict[str, ModelFunctionSpec]) -> None:
         for spec in specs.values():

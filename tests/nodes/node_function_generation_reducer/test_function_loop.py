@@ -31,12 +31,21 @@ from omnimarket.models.function_generation import (
 from omnimarket.models.overlay_documents.model_function_generation_overlay import (
     ModelFunctionGenerationOverlay,
 )
+from omnimarket.models.overlay_documents.model_function_generation_test_overlay import (
+    ModelFunctionGenerationTestOverlay,
+)
+from omnimarket.nodes.node_function_generation_orchestrator.overlay import (
+    load_limits,
+)
 from omnimarket.nodes.node_function_generation_reducer.handlers import (
     HandlerFunctionGenerationReducer,
 )
 from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import (
     proven_by,
     reaching,
+)
+from omnimarket.nodes.node_function_generation_test_effect.handlers import (
+    HandlerFunctionGenerationTest,
 )
 from tests.nodes.node_function_generation_reducer.generation_fixtures import (
     AT,
@@ -1040,3 +1049,75 @@ def test_dependants_are_tested_again_through_every_step_of_the_calls() -> None:
     calls = {"a": [], "b": ["a"], "c": ["b"], "d": ["e"], "e": ["d"]}
     assert reaching("a", calls) == {"a", "b", "c"}
     assert reaching("d", calls) == {"d", "e"}
+
+
+def test_keeps_only_progress_drops_an_equal_count_without_the_asked_test() -> None:
+    run, tasks = start()
+    out = judged(
+        run, tasks["line_total"], "return price * quantity if quantity > 1 else 0"
+    )
+    repair = run.tasks(out)["line_total"]
+    assert run.state is not None
+    assert run.state.gates["function:line_total"].asked == {"line_one": 1}
+    out = judged(run, repair, "return 50 if price == 50 else 0")
+    gate = run.state.gates["function:line_total"]
+    assert gate.passing == {"line_two"}
+    assert gate.tries == 1
+    (again,) = [e for e in out.emissions if isinstance(e, ModelDelegationRequest)]
+    assert "def test_line_one" in again.prompt
+    assert "Its error: AssertionError" in again.prompt
+
+
+class _Store:
+    """A settings store that holds the given record, or none."""
+
+    def __init__(self, document: dict[str, int] | None) -> None:
+        self.document = document
+
+    async def read_current(self, overlay_id: str) -> dict[str, object] | None:
+        if self.document is None:
+            return None
+        return {"overlay_id": overlay_id, "revision": 1, "document": self.document}
+
+
+def test_stuck_is_named_by_the_limit_the_settings_store_holds() -> None:
+    held = {
+        "max_tries_without_progress": 7,
+        "max_unserved_calls": 5,
+        "max_call_wait_seconds": 11,
+    }
+    read = load_limits({}, store=_Store(held))
+    assert read is not None
+    assert read.model_dump() == held
+    assert load_limits({}, store=_Store(None)) is None
+
+
+def test_only_its_own_failure_proves_and_a_timeout_is_not_an_assertion() -> None:
+    data = _cart_data()
+    data["parts"][0]["functions"][0]["wrong_body"] = "while True:\n    pass"
+    run = Run()
+    out = run.feed(
+        run_request().model_copy(
+            update={"contract": ModelGenerationContract.model_validate(data)}
+        )
+    )
+    planted = next(t for t in run.tests(out) if t.item == "line_total")
+    runner = HandlerFunctionGenerationTest(
+        time_limit=lambda: ModelFunctionGenerationTestOverlay(test_timeout_seconds=2)
+    )
+    results = runner.handle(planted).results
+    assert {r.failure.value for r in results} == {"timeout"}
+    assert not proven_by(
+        frozenset(planted.check_ids), {r.check_id: r.failure for r in results}
+    )
+
+
+@pytest.mark.parametrize("level", ["part", "workflow", "runtime"])
+def test_stated_calls_must_happen_so_a_level_that_asserts_none_states_none(
+    level: str,
+) -> None:
+    data = _cart_data()
+    spec = data["parts"][0]["level"] if level == "part" else data[level]
+    spec["done"][0]["calls"] = []
+    with pytest.raises(ValidationError, match="states calls"):
+        ModelGenerationContract.model_validate(data)

@@ -147,6 +147,16 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k stated_calls_must_happen
         cwd: .
+  - id: dod-omn28423-level-check-calls
+    description: >-
+      A part, workflow or runtime check that states calls refuses the contract, since no test there can assert them.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC11]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k states_none
+        cwd: .
   - id: dod-omn28423-dependants
     description: >-
       After a repair every part whose stated calls reach the repaired function is tested again before the workflow.
