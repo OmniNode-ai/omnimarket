@@ -15,8 +15,14 @@ the in-memory derivation cannot drift into disagreeing about what a
 The accumulation rule is enforced in SQL rather than read-then-write for the
 count, and read-then-derive only for the facts the pure handler needs: an
 ``ON CONFLICT ... DO UPDATE`` adds a new event's occurrences to the stored total
-atomically, while ``last_applied_event_id`` makes a broker redelivery a zero
-delta. ``last_seen_at``/``correlation_id`` advance only when the arriving event
+atomically, while ``applied_places`` (and ``last_applied_event_id``) make a
+redelivery a zero delta. ``applied_places`` keeps, per topic partition, the
+offset and event time of the last ``config.applied_place_window`` records applied to
+the row, so a record read again adds nothing however many others came between,
+and a different record at a reused offset (a topic whose offsets started again,
+so its event time differs) still counts. Older entries are folded into a floor:
+a record at or below both the floor's offset and its time is one already
+counted. ``last_seen_at``/``correlation_id`` advance only when the arriving event
 is NEWER, so a redelivered older occurrence cannot hand the trace widget a
 correlation id that has already aged out.
 """
@@ -67,22 +73,81 @@ _SELECT_PRIOR = f"""
 # earlier, and between that read and this write a concurrent consumer may have
 # added its own. `EXCLUDED.occurrence_count` carries only THIS event's
 # occurrences, so the addition is atomic and no count is lost. The increment
-# is zero when the row already records this event_id, which makes an immediate
-# broker redelivery idempotent without turning fingerprint identity into event
-# identity.
+# is zero when applied_places already holds the delivery's place, or when the
+# row already records this non-empty event_id. Both are read under the row lock
+# the conflict takes, so two consumers cannot both count a record. $15 is
+# "<topic>/<partition>" (NULL when the delivery carries no coordinates or the
+# event no time), $16 the offset, $17 the window size.
 #
 # Everything describing the LATEST occurrence — correlation_id, severity,
 # hostname, service, exception — advances only when the arriving event is at
 # least as new as what is stored. A distinct older occurrence still counts (it
 # happened) but must not overwrite a live correlation id with a dead one.
+_ALREADY_APPLIED = f"""(
+    $15::text IS NOT NULL
+    AND (
+        COALESCE(
+            ({TABLE}.applied_places -> $15::text -> 'seen' ->> ($16::bigint)::text)::timestamptz
+                = $13::timestamptz,
+            FALSE
+        )
+        OR COALESCE(
+            $16::bigint <= ({TABLE}.applied_places -> $15::text ->> 'floor_offset')::bigint
+            AND $13::timestamptz
+                <= ({TABLE}.applied_places -> $15::text ->> 'floor_seen_at')::timestamptz,
+            FALSE
+        )
+    )
+)"""
+
+# The partition's state with this record added, the oldest entries past the
+# window folded into the floor. GREATEST ignores NULL, so a floor only rises.
+_PLACES_WITH_THIS_RECORD = f"""(
+    SELECT jsonb_build_object(
+        $15::text,
+        jsonb_strip_nulls(jsonb_build_object(
+            'seen', jsonb_object_agg(entry.place, entry.at)
+                    FILTER (WHERE entry.age <= $17::int),
+            'floor_offset', GREATEST(
+                ({TABLE}.applied_places -> $15::text ->> 'floor_offset')::bigint,
+                max(entry.place::bigint) FILTER (WHERE entry.age > $17::int)
+            ),
+            'floor_seen_at', GREATEST(
+                ({TABLE}.applied_places -> $15::text ->> 'floor_seen_at')::timestamptz,
+                max(entry.at::timestamptz) FILTER (WHERE entry.age > $17::int)
+            )
+        ))
+    )
+    FROM (
+        SELECT held.key AS place, held.value AS at,
+               row_number() OVER (
+                   ORDER BY held.value::timestamptz DESC, held.key::bigint DESC
+               ) AS age
+        FROM jsonb_each_text(
+            COALESCE({TABLE}.applied_places -> $15::text -> 'seen', '{{}}'::jsonb)
+            || jsonb_build_object(($16::bigint)::text, $13::timestamptz)
+        ) AS held
+    ) AS entry
+)"""
+
 _UPSERT = f"""
     INSERT INTO {TABLE} (
         fingerprint, logger_name, error_category, category_evidence, severity,
         message_template, exception_type, occurrence_count, correlation_id,
         service_name, hostname, first_seen_at, last_seen_at,
-        last_applied_event_id
+        last_applied_event_id, applied_places
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+    VALUES (
+        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+        CASE WHEN $15::text IS NULL THEN '{{}}'::jsonb
+             ELSE jsonb_build_object(
+                 $15::text,
+                 jsonb_build_object(
+                     'seen', jsonb_build_object(($16::bigint)::text, $13::timestamptz)
+                 )
+             )
+        END
+    )
     ON CONFLICT (fingerprint) DO UPDATE SET
         -- $8/EXCLUDED.occurrence_count is THIS EVENT'S DELTA, never a running
         -- total: the only caller builds the row with prior_occurrence_count=0
@@ -92,10 +157,15 @@ _UPSERT = f"""
         -- 2026-09-20 adversarial pass, so the invariant is stated where the
         -- statement is rather than only at the call site.
         occurrence_count = {TABLE}.occurrence_count + CASE
-            WHEN {TABLE}.last_applied_event_id
-                 IS DISTINCT FROM EXCLUDED.last_applied_event_id
-            THEN EXCLUDED.occurrence_count
-            ELSE 0
+            WHEN {_ALREADY_APPLIED} THEN 0
+            WHEN EXCLUDED.last_applied_event_id <> ''
+                 AND {TABLE}.last_applied_event_id = EXCLUDED.last_applied_event_id
+            THEN 0
+            ELSE EXCLUDED.occurrence_count
+        END,
+        applied_places = CASE
+            WHEN $15::text IS NULL OR {_ALREADY_APPLIED} THEN {TABLE}.applied_places
+            ELSE {TABLE}.applied_places || {_PLACES_WITH_THIS_RECORD}
         END,
         last_applied_event_id = EXCLUDED.last_applied_event_id,
         first_seen_at = LEAST({TABLE}.first_seen_at, EXCLUDED.first_seen_at),
@@ -171,12 +241,18 @@ class RuntimeErrorFingerprintProjectionWriter(BaseProjectionRunner):
     #: closed" while offsets keep advancing (OMN-16874, 34 of them on the dev
     #: lane, zero rows written).
     onex_runtime_inprocess_dispatch = True
+    #: Applied records kept per fingerprint and partition before the oldest are
+    #: folded into the floor; ``config.applied_place_window`` in the contract.
+    applied_place_window: int
 
     def __init__(self, contract_path: Path | None = None) -> None:
         super().__init__()
         _path = contract_path or Path(__file__).parent.parent / "contract.yaml"
         with open(_path) as handle:
             self._contract: dict[str, Any] = yaml.safe_load(handle)
+        self.applied_place_window = int(
+            self._contract["config"]["applied_place_window"]
+        )
 
         node_name = str(
             self._contract.get("name", "projection_runtime_error_fingerprints")
@@ -233,10 +309,19 @@ class RuntimeErrorFingerprintProjectionWriter(BaseProjectionRunner):
         topics = self.subscribe_topics
         topic = request.topic_or(topics[0] if topics else "")
         meta = request.message_meta(topic)
-        return asyncio.run(self._project_one_message(topic, request.payload, meta))
+        return asyncio.run(
+            self._project_one_message(
+                topic, request.payload, meta, placed=request.has_coordinates
+            )
+        )
 
     async def _project_one_message(
-        self, topic: str, data: dict[str, Any], meta: MessageMeta
+        self,
+        topic: str,
+        data: dict[str, Any],
+        meta: MessageMeta,
+        *,
+        placed: bool = True,
     ) -> dict[str, Any]:
         """Project one runtime-dispatched message and report what was written.
 
@@ -246,7 +331,7 @@ class RuntimeErrorFingerprintProjectionWriter(BaseProjectionRunner):
         """
         await self.db.connect()
         try:
-            written = await self._project_error(topic, data, meta)
+            written = await self._project_error(topic, data, meta, placed=placed)
         finally:
             await self._stop_producer()
             await self.db.close()
@@ -267,7 +352,12 @@ class RuntimeErrorFingerprintProjectionWriter(BaseProjectionRunner):
         return True
 
     async def _project_error(
-        self, topic: str, data: dict[str, Any], meta: MessageMeta
+        self,
+        topic: str,
+        data: dict[str, Any],
+        meta: MessageMeta,
+        *,
+        placed: bool = True,
     ) -> dict[str, Any] | None:
         """Derive, persist, and publish one fingerprint row.
 
@@ -294,6 +384,13 @@ class RuntimeErrorFingerprintProjectionWriter(BaseProjectionRunner):
             )
         )
         row = result.row
+        # A delivery with no coordinates, or an event with no time, has no place
+        # to compare; the event_id guard alone applies to it.
+        place = (
+            f"{topic}/{meta.partition}"
+            if placed and event.event_time is not None
+            else None
+        )
 
         written = await self.db.execute(
             _UPSERT,
@@ -311,6 +408,9 @@ class RuntimeErrorFingerprintProjectionWriter(BaseProjectionRunner):
             row.first_seen_at,
             row.last_seen_at,
             event.event_id,
+            place,
+            meta.offset,
+            self.applied_place_window,
         )
         if not written:
             return None

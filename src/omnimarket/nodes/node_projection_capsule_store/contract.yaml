@@ -8,7 +8,8 @@ description: >
   Materializes a durable, scored capsule/exemplar store from context-ROI score
   events. Each scored event is folded into a row keyed by the deterministic
   capsule_hash; effectiveness is populated from the ROI metrics (never empty),
-  hit_count increments idempotently on replay, and staleness decay is applied
+  a score no later than
+  the row's last_scored writes nothing, so hit_count counts later scores only, and staleness decay is applied
   at read time from contract-declared decay parameters (OMN-12842 / M2).
 
 handler:
@@ -24,6 +25,12 @@ handler_routing:
         module: omnimarket.nodes.node_projection_capsule_store.handlers.handler_capsule_store_projection
       handler_module: omnimarket.nodes.node_projection_capsule_store.handlers.handler_capsule_store_projection
       event_model: omnimarket.nodes.node_projection_capsule_store.handlers.handler_capsule_store_projection.ModelCapsuleScoredEvent
+
+descriptor:
+  node_archetype: reducer
+  purity: effectful
+  idempotent: true
+  timeout_ms: 30000
 
 terminal_event: onex.evt.omnimarket.capsule-store-applied.v1
 

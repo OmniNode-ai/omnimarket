@@ -67,7 +67,6 @@ _UPSERT = (
         for col in _COLUMNS
         if col not in CONFLICT_KEY.split(",")
     )
-    + " RETURNING tenant_id"
 )
 
 
@@ -414,23 +413,30 @@ class MeteringSummaryProjectionWriter(BaseProjectionRunner):
         }
 
     async def _store_rows(self, rows: Sequence[ModelMeteringSummaryRow]) -> int:
-        """Upsert the rows under their own tenants; the count the store returned."""
-        count = 0
+        """Upsert each tenant's rows in one transaction; the count of rows stored.
+
+        OMN-28338: the all row is the point the next refresh continues from, so it
+        must not be stored unless the day rows are. A failure leaves none of the
+        tenant's rows, and the redelivered command folds the same runs again.
+        """
+        by_tenant: dict[str, list[tuple[str, tuple[Any, ...]]]] = {}
         for row in rows:
             values = row.model_dump(mode="json")
+            by_tenant.setdefault(values["tenant_id"], []).append(
+                (_UPSERT, tuple(values[col] for col in _COLUMNS))
+            )
+        count = 0
+        for tenant_id, statements in by_tenant.items():
             # OMN-19513: the upsert names tenant_id, so the adapter refuses it
-            # without the row's own tenant (OMN-15919). Unbound, every refresh
+            # without the rows' own tenant (OMN-15919). Unbound, every refresh
             # on the dev lane raised after folding, was redelivered, and, with
             # no `all` row ever stored, refolded every day of the tenant's runs
             # again: that loop held the main runtime's GIL ~70% of wall time
             # and starved every other projection on it, the hook-event
             # projection first (py-spy on the dev runtime, 2026-10-22T03:25Z).
-            returned = await self.db_for("metering_summary").execute(
-                _UPSERT,
-                *(values[col] for col in _COLUMNS),
-                tenant=resolve_write_tenant(
-                    values["tenant_id"], table="metering_summary"
-                ),
+            await self.db_for("metering_summary").execute_in_transaction(
+                statements,
+                tenant=resolve_write_tenant(tenant_id, table="metering_summary"),
             )
-            count += len(returned)
+            count += len(statements)
         return count
