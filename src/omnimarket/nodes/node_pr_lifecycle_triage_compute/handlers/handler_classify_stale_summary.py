@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Whether a head's red is only a CI Summary left red by cancelled or skipped siblings (pure, definition-B).
+"""Whether a head's red is only a CI Summary left stale by its siblings (pure, definition-B).
 
 Stale summary: ``CI Summary`` is red, nothing else failed or is still running, and a sibling was cancelled or
-skipped (omnimarket#3423, #3424, omniclaude#2551 landed 4 to 25 minutes after a failed-jobs rerun). One failed-jobs
+skipped, or passed after the Summary completed (OMN-20497) (omnimarket#3423, #3424, omniclaude#2551 landed 4 to 25 minutes after a failed-jobs rerun). One failed-jobs
 rerun per head, then one update-branch per head; a skipped matrix row whose name was never expanded
 (omnibase_infra#4576) clears only on a fresh head, so it starts at the update-branch, then the one rerun when that
 left the head unchanged (omnibase_infra#4745, OMN-20413). Update-branches are counted per PR, so new heads cannot loop.
@@ -58,9 +58,27 @@ def _newest_copies(runs: Iterable[Any]) -> dict[str, list[tuple[str, str]]]:
     return out
 
 
+def _passed_after_summary(runs: Iterable[Any]) -> bool:
+    """Whether a sibling's newest copies all passed, later than every newest CI Summary copy completed: the
+    Summary was judged before that result existed. A row with no stamp proves nothing."""
+    newest: dict[str, str] = {}
+    conclusions: dict[tuple[str, str], set[str]] = {}
+    for r in runs:
+        if isinstance(r, (list, tuple)) and len(r) > 3 and r[3]:
+            name, stamp = str(r[0]), str(r[3])
+            newest[name] = max(stamp, newest.get(name, ""))
+            conclusions.setdefault((name, stamp), set()).add(str(r[2] or "").lower())
+    summary = [t for n, t in newest.items() if SUMMARY_CHECK_RE.match(n)]
+    return bool(summary) and any(
+        t > max(summary) and conclusions[(n, t)] == {"success"}
+        for n, t in newest.items()
+        if not SUMMARY_CHECK_RE.match(n)
+    )
+
+
 def stale_summary_of(ci: Mapping[str, Any], head: str) -> str | None:
     """``rerun``, ``refresh``, ``refresh_first`` or None: whether this head's red is only a CI Summary left red by
-    cancelled or skipped siblings, read from the watcher record at ``head`` (any other head is never guessed at).
+    cancelled or skipped siblings (or by one that passed after it), read from the watcher record at ``head`` (any other head is never guessed at).
     ``refresh_first``: ``INCIDENT_MIN_RUNS`` or more checks were cancelled or had no runner, a provider incident
     the one rerun can itself land inside, so the update-branch goes first and the rerun is kept behind it."""
     if not head or ci.get("sha") != head or ci.get("pending"):
@@ -93,7 +111,7 @@ def stale_summary_of(ci: Mapping[str, Any], head: str) -> str | None:
     stale = [
         n for n, cs in others.items() if any(c in stale_conclusions for _s, c in cs)
     ]
-    if not stale:
+    if not stale and not _passed_after_summary(ci.get("runs") or ()):
         return None
     if any(UNEXPANDED_RE.search(n) for n in stale):
         return "refresh"

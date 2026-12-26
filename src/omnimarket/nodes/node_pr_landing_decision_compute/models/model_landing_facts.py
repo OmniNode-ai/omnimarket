@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -205,6 +206,14 @@ class ModelLandingPrFacts(BaseModel):
             "Names of the check-runs on the head whose newest copy is cancelled "
             "(not failed). With merge_state blocked, no red_checks and ci not "
             "pending, a stale cancelled copy holds the merge: refresh once."
+        ),
+    )
+    stale_summary_kind: Literal["rerun", "refresh", "refresh_first"] | None = Field(
+        default=None,
+        description=(
+            "What classify_stale_summary (node_pr_lifecycle_triage_compute) answered for this head, "
+            "sent by the snapshot's producer: a red head whose CI Summary is stale gets one rerun "
+            "before any fix worker (OMN-20497). Absent: decided as before."
         ),
     )
     required_contexts: tuple[str, ...] | None = Field(
