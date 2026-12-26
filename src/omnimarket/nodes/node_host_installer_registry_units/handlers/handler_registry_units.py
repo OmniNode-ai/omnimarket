@@ -34,6 +34,10 @@ from xml.sax.saxutils import escape
 
 import yaml
 
+from omnimarket.handlers.lock_environment import (
+    ensure_environment,
+    environment_fingerprint,
+)
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.handlers.overlay_keys import resolve_lab_hosts_table
 from omnimarket.handlers.rules_overlay_root_declared import declared_overlay_root
@@ -52,12 +56,12 @@ from omnimarket.handlers.scm.scm_branch_checkout import (
     pushed_revision,
     require_entry_file,
 )
-from omnimarket.handlers.venv_build_aside import fingerprint, refresh_aside
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 from omnimarket.nodes.node_host_installer_registry_units.handlers.agent_wake_unit import (
     run_agent_wake,
 )
 from omnimarket.nodes.node_host_installer_registry_units.handlers.branch_install_prune import (
+    process_texts,
     prune_branch_installs,
 )
 from omnimarket.nodes.node_host_installer_registry_units.handlers.dev_host_unit import (
@@ -316,6 +320,19 @@ def load_units(contract_path: Path | None = None) -> dict[str, dict[str, Any]]:
 def default_hosts() -> ModelLabHostsTable:
     """The lab host table the installing shell's overlay roots serve (looked up at call time)."""
     return resolve_lab_hosts_table()
+
+
+def _carries(source: Path, module: str) -> bool:
+    path = source.joinpath(*module.split("."))
+    return path.is_dir() or path.with_suffix(".py").is_file()
+
+
+def load_environment_extras(contract_path: Path | None = None) -> list[str]:
+    """The optional dependency groups every built unit environment carries (contract ``environment.extras``)."""
+    document = yaml.safe_load(
+        (contract_path or NODE_DIR / "contract.yaml").read_text(encoding="utf-8")
+    )
+    return [str(name) for name in (document.get("environment") or {}).get("extras", [])]
 
 
 def load_extra_branch_revisions(contract_path: Path | None = None) -> int:
@@ -927,14 +944,22 @@ class HandlerRegistryUnits:
         rendered = [
             f"{name}={value}" for name, value in self.environment(request, unit).items()
         ]
-        # OMN-19998: ``uv run`` syncs <project>/.venv in place, and a process importing mid-sync fails with
-        # ModuleNotFoundError. A project with a lock gets its environment built beside the live one and swapped in; the
-        # probe then runs against it without syncing.
-        managed = fingerprint(project, python) is not None
+        # OMN-28506: ``uv run`` syncs <project>/.venv in place, and a process importing mid-sync fails with
+        # ModuleNotFoundError. A project with a lock runs from an environment built once for that lock, which ``.venv``
+        # links to; the probe then runs against it without syncing.
+        managed = environment_fingerprint(project, python) is not None
         if managed:
-            failed = refresh_aside(self.run, uv, python, project)
-            if failed is not None:
-                return failed
+            built = ensure_environment(
+                self.run,
+                uv,
+                python,
+                project,
+                programs=self.unit_programs(project),
+                processes=lambda: process_texts(self.run, Path("/proc")),
+                extras=load_environment_extras(),
+            )
+            if built.cause:
+                return subprocess.CompletedProcess([uv, "sync"], 1, "", built.cause)
         live = canonical and (project / ".venv" / "bin" / "python").exists()
 
         def check(argv: list[str]) -> subprocess.CompletedProcess[str]:
@@ -964,6 +989,34 @@ class HandlerRegistryUnits:
             return probe
         # The unit's install proof is also one pass that must exit 0: a unit whose inputs do not exist on this host is not loaded.
         return check(list(pass_argv))
+
+    def unit_programs(self, project: Path) -> list[str]:
+        """The modules the units start that this project carries, with the workers a unit's own contract declares."""
+        source = project / "src"
+        found: set[str] = set()
+        for unit in self.units.values():
+            module = str(unit.get("module") or "")
+            parts = module.split(".")
+            if not module or not _carries(source, module):
+                continue
+            found.add(module)
+            for end in range(len(parts), 1, -1):
+                contract = source.joinpath(*parts[:end]) / "contract.yaml"
+                if not contract.is_file():
+                    continue
+                document = yaml.safe_load(contract.read_text(encoding="utf-8")) or {}
+                worker = document.get("worker") or {}
+                declared = [
+                    worker.get("module"),
+                    *(e.get("module") for e in worker.get("also_serves") or []),
+                ]
+                found.update(
+                    str(name)
+                    for name in declared
+                    if name and _carries(source, str(name))
+                )
+                break
+        return sorted(found)
 
     def config_target(
         self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
@@ -1844,16 +1897,31 @@ class HandlerRegistryUnits:
             path: (path.read_bytes() if path.exists() else None)
             for path in (service_path, timer_path)
         }
+        drop_ins = {
+            f"drop_in_{name}": unit_dir / f"{label}.service.d" / name
+            for name in unit.get("retired_drop_ins") or []
+        }
+        for path in drop_ins.values():
+            if path.is_file():
+                previous[path] = path.read_bytes()
         changed = (
             previous[service_path] != service.encode()
             or previous[timer_path] != timer.encode()
+            or any(path.is_file() for path in drop_ins.values())
         )
         if changed:
             keep_previous(
                 state,
                 request.unit,
-                {"service": service_path, "timer": timer_path, "record": record},
+                {
+                    "service": service_path,
+                    "timer": timer_path,
+                    "record": record,
+                    **drop_ins,
+                },
             )
+        for path in drop_ins.values():
+            path.unlink(missing_ok=True)
         for path, body in ((service_path, service), (timer_path, timer)):
             staged = path.with_name(f".{path.name}.staged")
             staged.write_text(body, encoding="utf-8")
