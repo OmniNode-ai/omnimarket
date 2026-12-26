@@ -35,6 +35,7 @@ import click
 from omnimarket.handlers.container.container_overlay_dependencies import (
     packaged_contract_value,
 )
+from omnimarket.handlers.delegate_in_this_process import in_this_process
 from omnimarket.handlers.onex_launcher import onex_argv
 from omnimarket.handlers.run_progress import LISTENER, RunProgress, from_line
 from omnimarket.handlers.task_context import ON_STDIN, TaskContext
@@ -412,6 +413,8 @@ class HandlerOnexCommand:
                 stderr=stderr,
                 start_new_session=True,
                 env=_env()
+                # Esc ends the run's process group, so the run stays in it.
+                | (in_this_process() if argv[:1] == ("delegate",) else {})
                 | ({} if tells is None else {LISTENER: str(tells.fileno())})
                 | ({ON_STDIN: "1"} if isinstance(stdin, TaskContext) else {}),
                 pass_fds=() if tells is None else (tells.fileno(),),
