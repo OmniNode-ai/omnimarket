@@ -274,6 +274,22 @@ def test_tags_unread_when_git_cannot_read_a_tag_of_the_clone(
     assert "canonical clone tags not read" in receipt.detail
 
 
+def test_tags_unread_when_the_copy_rejects_tags_of_a_shallow_clone(
+    tmp_path: Path, origin: Path, registry_root: Path
+) -> None:
+    clone = _clone(origin, registry_root, "--depth", "1")
+    sha = _git("rev-parse", "HEAD", cwd=origin)
+    _git("tag", "v-shallow", sha, cwd=clone)
+
+    receipt = _run(tmp_path, sha, reachable=True)
+
+    assert receipt.status is EnumLabWorkUnitStatus.COMPLETED, receipt.detail
+    assert receipt.exit_code == 0
+    assert _tag_names(receipt) == []
+    assert "canonical clone tags not read" in receipt.detail
+    assert "v-shallow" in receipt.detail
+
+
 def test_tags_unread_is_named_on_a_receipt_that_also_reports_its_own_failure(
     tmp_path: Path, origin: Path, registry_root: Path
 ) -> None:

@@ -200,6 +200,9 @@ class LocalShellLabWorkExecutor:
         git_dir = Path(registry_root).resolve() / name / ".git"
         if not git_dir.is_dir():
             return f"canonical clone tags not read: {git_dir} is missing"
+        before, failure = self._tag_listing(git_dir, env)
+        if failure:
+            return failure
         fetch_env = dict(env)
         fetch_env["GIT_NO_LAZY_FETCH"] = "1"
         fetched = self._git(
@@ -215,7 +218,41 @@ class LocalShellLabWorkExecutor:
         )
         if fetched.returncode != 0:
             return f"canonical clone tags not read: {fetched.stderr.strip()[:500]}"
-        return ""
+        after, failure = self._tag_listing(git_dir, env)
+        if failure:
+            return failure
+        bare_tags, failure = self._tag_listing(bare, env)
+        if failure:
+            return failure
+        common = before & after
+        missing = common - bare_tags
+        if not missing:
+            return ""
+        examples = sorted(
+            line.split(" ", 1)[1].removeprefix("refs/tags/")
+            for line in missing
+            if " " in line
+        )[:3]
+        return (
+            f"canonical clone tags not read: the copy lacks {len(missing)} "
+            f"of {len(common)} tags (e.g. {', '.join(examples)})"
+        )
+
+    def _tag_listing(self, path: Path, env: dict[str, str]) -> tuple[set[str], str]:
+        """Tag lines ``<objectname> <refname>`` at ``path``, or a failure."""
+        listed = self._git(
+            "-C",
+            str(path),
+            "for-each-ref",
+            "--format=%(objectname) %(refname)",
+            "refs/tags",
+            env=env,
+        )
+        if listed.returncode != 0:
+            return set(), (
+                f"canonical clone tags not read: {listed.stderr.strip()[:500]}"
+            )
+        return {line for line in listed.stdout.splitlines() if line.strip()}, ""
 
     def _staged_diff(
         self,
