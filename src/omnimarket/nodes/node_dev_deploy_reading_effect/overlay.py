@@ -116,6 +116,20 @@ class ModelDeployAgentSettings(BaseModel):
     )
 
 
+class ModelRecordedOffSettings(BaseModel):
+    """Where the lab manifests that switch nodes off are read: a clone, its ref and the directory in it (OMN-27589)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The variable that holds the manifest clone's path on the host.
+    clone_path_env: str = Field(min_length=1)
+    ref: str = Field(min_length=1)
+    manifest_path: str = Field(min_length=1)
+    #: The two node lists a runtime member holds.
+    exclusion_env: str = Field(default="ONEX_RUNTIME_NODE_EXCLUSION", min_length=1)
+    selection_env: str = Field(default="ONEX_RUNTIME_NODE_SELECTION", min_length=1)
+
+
 class ModelProbeSettings(BaseModel):
     """The functional probe of the running runtime: its health answer and the commit its build recorded."""
 
@@ -177,6 +191,8 @@ class ModelDevDeployReadingOverlay(BaseModel):
         default_factory=ModelDeployAgentSettings
     )
     probe: ModelProbeSettings
+    #: The manifests the running members are compared with; absent, that comparison reads unknown.
+    recorded_off: ModelRecordedOffSettings | None = None
     #: Applied only by the drill verb, whose rows are tagged so no operational read counts them.
     drill_fault: ModelDrillFault
     injected_fault: str = Field(min_length=1)
@@ -231,6 +247,7 @@ __all__ = [
     "ModelMergeSettings",
     "ModelProbeSettings",
     "ModelReceiptSettings",
+    "ModelRecordedOffSettings",
     "ModelScheduleUnits",
     "load_overlay",
 ]

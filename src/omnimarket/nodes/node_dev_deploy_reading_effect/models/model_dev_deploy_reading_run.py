@@ -27,6 +27,25 @@ class ModelDevDeployReadingCommand(BaseModel):
     write: bool
 
 
+class ModelStillLoadedNode(BaseModel):
+    """One node the manifests exclude on a member that still selects it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    member: str = Field(min_length=1)
+    node: str = Field(min_length=1)
+
+
+class ModelRecordedOffReading(BaseModel):
+    """``unknown`` carries its cause and names nothing; an empty ``still_loaded`` means something only under ``read``."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    state: Literal["read", "unknown"]
+    still_loaded: tuple[ModelStillLoadedNode, ...] = ()
+    unread_reason: str | None = None
+
+
 class ModelDevDeployFacts(BaseModel):
     """What the sources gathered. A source that could not be read names why, and its facts are empty."""
 
@@ -41,6 +60,8 @@ class ModelDevDeployFacts(BaseModel):
     probes_unread_reason: str | None = None
     #: The deploy agent's own report, when the overlay's source rule is deploy_agent; absent for the lab pass receipt rule.
     deploy_source: ModelDeploySource | None = None
+    #: The manifests' exclusions against the running members; absent when the run did not read them.
+    recorded_off: ModelRecordedOffReading | None = None
 
 
 class ModelDevDeployReadingResult(BaseModel):
@@ -59,10 +80,13 @@ class ModelDevDeployReadingResult(BaseModel):
     row_key: str | None = None
     ledger: str | None = None
     row: str | None = None
+    recorded_off: ModelRecordedOffReading | None = None
 
 
 __all__ = [
     "ModelDevDeployFacts",
     "ModelDevDeployReadingCommand",
     "ModelDevDeployReadingResult",
+    "ModelRecordedOffReading",
+    "ModelStillLoadedNode",
 ]

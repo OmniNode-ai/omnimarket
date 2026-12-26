@@ -32,6 +32,13 @@ from omnimarket.models.model_dev_deploy_reading import (
     ModelRuntimeMerge,
     ModelRuntimeProbeFact,
 )
+from omnimarket.nodes.node_dev_deploy_reading_effect.adapters.adapter_process import (
+    Runner,
+    run_process,
+)
+from omnimarket.nodes.node_dev_deploy_reading_effect.adapters.adapter_recorded_off import (
+    RecordedOffSource,
+)
 from omnimarket.nodes.node_dev_deploy_reading_effect.models.model_dev_deploy_reading_run import (
     ModelDevDeployFacts,
 )
@@ -43,20 +50,8 @@ from omnimarket.nodes.node_dev_deploy_reading_effect.overlay import (
     ModelReceiptSettings,
 )
 
-Runner = Callable[
-    [Sequence[str], bytes | None, int], "subprocess.CompletedProcess[bytes]"
-]
 Fetch = Callable[[str, int], str]
 _START = "\x01"
-
-
-def run_process(
-    argv: Sequence[str], stdin: bytes | None, timeout: int
-) -> subprocess.CompletedProcess[bytes]:
-    """The one subprocess boundary of these sources; tests replace it."""
-    return subprocess.run(
-        list(argv), input=stdin, capture_output=True, timeout=timeout, check=False
-    )
 
 
 def http_get(url: str, timeout: int) -> str:
@@ -600,6 +595,9 @@ class LabDevDeployFacts:
         run: Runner = run_process,
         fetch: Fetch = http_get,
     ) -> None:
+        self._recorded_off = RecordedOffSource(
+            overlay.recorded_off, overlay.deploy_agent, environ, run
+        )
         self._deadline = timedelta(seconds=overlay.thresholds.receipt_deadline_seconds)
         self._merges = GitRuntimeMergeSource(overlay.merges, environ, run)
         self._receipts = LaneHealthReceiptSource(
@@ -656,6 +654,11 @@ class LabDevDeployFacts:
         )
 
     def read(self, now: datetime) -> ModelDevDeployFacts:
+        return self._read_deploy_facts(now).model_copy(
+            update={"recorded_off": self._recorded_off.read()}
+        )
+
+    def _read_deploy_facts(self, now: datetime) -> ModelDevDeployFacts:
         if self._overlay.source_rule == "deploy_agent":
             return self._read_deploy_agent(now)
         merges, merges_error = self._merges.read(now)
@@ -722,6 +725,8 @@ __all__ = [
     "LabDevDeployFacts",
     "LaneHealthReceiptSource",
     "OnexDevDeploySource",
+    "Runner",
     "RuntimeProbeSource",
     "glob_regex",
+    "run_process",
 ]

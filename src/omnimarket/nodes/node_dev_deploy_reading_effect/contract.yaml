@@ -25,6 +25,8 @@ description: >
   the running build contains, with the agent's newest finished job succeeded, is deployed; a merge still queued behind the
   agent reads UNKNOWN with its queue position; a failed roll reads NOT WORKING with the job id. The probe-merge verb reads
   named dev merges the same way and appends nothing.
+  Beside the verdict, which it does not move, the run names each node the lab manifests exclude while the running member
+  still selects it (OMN-27589), and reads unknown with the cause when either side cannot be read.
 
 handler:
   module: omnimarket.nodes.node_dev_deploy_reading_effect.handlers.handler_dev_deploy_reading_run
@@ -41,6 +43,13 @@ in_process_handlers:
 
 # HandlerDevDeployReadingRun takes the overlay, fact source, appender, clock and host as constructor
 # parameters, so the node runs through its own CLI, not handler_routing.
+
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The node's own hourly user unit on one lab host runs its command; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one hourly reading row read back from the ledger"
+    host_classes: [lab]
 
 descriptor:
   node_archetype: effect

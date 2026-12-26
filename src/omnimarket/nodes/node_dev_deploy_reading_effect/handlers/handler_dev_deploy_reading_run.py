@@ -32,6 +32,7 @@ from omnimarket.nodes.node_dev_deploy_reading_effect.models.model_dev_deploy_rea
     ModelDevDeployFacts,
     ModelDevDeployReadingCommand,
     ModelDevDeployReadingResult,
+    ModelRecordedOffReading,
 )
 from omnimarket.nodes.node_dev_deploy_reading_effect.overlay import (
     ModelDevDeployReadingOverlay,
@@ -67,6 +68,18 @@ def _clean(text: str) -> str:
 
 def _is_receipt_reason(reason: str) -> bool:
     return not reason.startswith(("probe-", "probes-unreadable"))
+
+
+def _recorded_off_cells(reading: ModelRecordedOffReading | None) -> list[str]:
+    if reading is None:
+        return []
+    if reading.state == "unknown":
+        return [
+            "recorded_off=unknown",
+            f"recorded_off_unread={_clean(reading.unread_reason or 'no cause')}",
+        ]
+    named = ",".join(f"{f.member}:{f.node}" for f in reading.still_loaded)
+    return [f"recorded_off={named or 'none'}"]
 
 
 class HandlerDevDeployReadingRun:
@@ -164,6 +177,7 @@ class HandlerDevDeployReadingRun:
             merges_receipted=reading.merges_receipted,
             probe_age_seconds=reading.probe_age_seconds,
             row_key=key,
+            recorded_off=facts.recorded_off,
         )
         if not command.write:
             return result
@@ -178,7 +192,12 @@ class HandlerDevDeployReadingRun:
         publish = self._overlay.publish
         content = _sha(
             json.dumps(
-                [result.verdict.value, list(result.reasons), list(result.pending)],
+                [
+                    result.verdict.value,
+                    list(result.reasons),
+                    list(result.pending),
+                    _recorded_off_cells(result.recorded_off),
+                ],
                 sort_keys=True,
             )
         )[:32]
@@ -198,6 +217,7 @@ class HandlerDevDeployReadingRun:
             f"pending={','.join(result.pending) or 'none'}",
             f"merges_checked={result.merges_checked}",
             f"merges_receipted={result.merges_receipted}",
+            *_recorded_off_cells(result.recorded_off),
             "probe_age_s="
             + (
                 "none"
@@ -277,6 +297,9 @@ def events_of(
                 "merges_receipted": result.merges_receipted,
                 "row_key": result.row_key,
                 "ledger": result.ledger,
+                "recorded_off": None
+                if result.recorded_off is None
+                else result.recorded_off.model_dump(mode="json"),
             },
         )
     )
