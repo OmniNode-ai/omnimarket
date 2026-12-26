@@ -4,10 +4,10 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
 from omnimarket.models.landing_priority import ModelLandingPriority
 
@@ -47,7 +47,12 @@ class ModelTicketParents(BaseModel):
     unread: dict[str, str] = Field(default_factory=dict)
 
 
-ReadyMove = Literal["draft", "return", "unlabel", "keep", "wait", "leave"]
+ReadyMove = Literal["draft", "return", "unlabel", "label", "keep", "wait", "leave"]
+
+#: One change named by hand: its repository and its number.
+NamedChange = Annotated[
+    str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]+#[1-9][0-9]*$")
+]
 
 
 class ModelReadyRow(BaseModel):
@@ -86,6 +91,10 @@ class ModelReadyLimitRequest(BaseModel):
     settings: ModelLandingPriority | None = None
     shadow: bool = Field(
         default=False, description="Decide and report only, whatever the store says."
+    )
+    label_drafts: tuple[NamedChange, ...] = Field(
+        default=(),
+        description="The install step: instead of the pass, give the label once to these drafts of ours.",
     )
 
 

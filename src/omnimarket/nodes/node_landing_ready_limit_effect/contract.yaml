@@ -19,7 +19,9 @@ description: >
   run is near its end, and a draft without the label, which a person or a lane
   made. The limit, the order and every bound live in the settings record
   landing_priority only. With no record, act false, or one read that fails, the
-  pass writes nothing and says so.
+  pass writes nothing and says so. A draft made by hand has no label: an
+  install step names each one once (--label-draft repository#number), and a draft
+  of ours with no hold gets the label.
 
 input_model:
   name: ModelReadyLimitRequest

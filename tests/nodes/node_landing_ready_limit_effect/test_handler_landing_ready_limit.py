@@ -16,6 +16,9 @@ from omnimarket.nodes.node_landing_ready_limit_effect.models.model_ready_limit i
     ModelReadyLimitRequest,
     ModelReadyLimitResult,
 )
+from omnimarket.nodes.node_landing_ready_limit_effect.runtime_ready_limit_tick import (
+    exit_code,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_facts import (
     ModelPrLandingLedgerHold,
 )
@@ -141,3 +144,73 @@ def test_tickets_are_read_one_level_at_a_time_and_never_past_a_named_one() -> No
     ports = Ports([change(1, FIRST), change(2), change(9, author="collaborator")])
     run(ports)
     assert ports.asked == [["OMN-11", "OMN-13"]]
+
+
+def named(*names: str, **fields: object) -> ModelReadyLimitRequest:
+    return ModelReadyLimitRequest(
+        correlation_id=CORRELATION, label_drafts=names, **fields
+    )
+
+
+def test_a_draft_made_by_hand_gets_the_label_once_and_then_comes_back() -> None:
+    hand_made = change(4, FIRST, draft=True)
+    ports = Ports([hand_made])
+    assert run(ports).plans[0].rows == ()
+
+    result = run(ports, named(f"{REPO}#4"))
+    assert ports.writes == [("label", 4, f"{4:040x}", LABEL)]
+    assert [(w.move, w.done) for w in result.writes] == [("label", True)]
+    assert exit_code(result, named=True) == 0
+
+    labelled = Ports([hand_made.model_copy(update={"labels": (LABEL,)})])
+    assert run(labelled, named(f"{REPO}#4")).writes == ()
+    run(labelled)
+    assert [w[0] for w in labelled.writes] == ["update_base", "ready", "unlabel"]
+
+
+@pytest.mark.parametrize(
+    ("fields", "why"),
+    [
+        ({"draft": True, "author": "collaborator"}, "another author's change"),
+        ({"draft": False}, "not a draft"),
+        (None, "not an open change the watcher read"),
+    ],
+)
+def test_a_named_change_that_is_not_a_draft_of_ours_is_left(
+    fields: dict[str, object] | None, why: str
+) -> None:
+    ports = Ports([] if fields is None else [change(4, **fields)])
+    result = run(ports, named(f"{REPO}#4"))
+    assert ports.writes == []
+    assert [(r.move, r.why) for r in result.plans[0].rows] == [("leave", why)]
+    assert exit_code(result, named=True) == 1
+
+
+def test_a_held_named_draft_is_left() -> None:
+    hold = ModelPrLandingLedgerHold(
+        hold_id="hold-1",
+        repo=None,
+        pr=f"{REPO}#4",
+        surface=None,
+        until_at=NOW.replace(hour=13),
+        raw_row="synthetic hold",
+    )
+    ports = Ports([change(4, draft=True)], holds=(hold,))
+    result = run(ports, named(f"{REPO}#4"))
+    assert ports.writes == []
+    assert [r.why for r in result.plans[0].rows] == ["held by hold-1"]
+
+
+@pytest.mark.parametrize("how", ["act false", "shadow"])
+def test_the_install_step_writes_nothing_while_the_limit_is_off(how: str) -> None:
+    ports = Ports([change(4, draft=True)], config=settings(act=how != "act false"))
+    result = run(ports, named(f"{REPO}#4", shadow=how == "shadow"))
+    assert ports.writes == []
+    assert [r.move for r in result.plans[0].rows] == ["label"]
+
+
+def test_a_repository_the_record_does_not_declare_changes_nothing() -> None:
+    ports = Ports([change(4, draft=True)])
+    result = run(ports, named("other-repo#4"))
+    assert ports.writes == []
+    assert (result.plans, exit_code(result, named=True)) == ((), 3)

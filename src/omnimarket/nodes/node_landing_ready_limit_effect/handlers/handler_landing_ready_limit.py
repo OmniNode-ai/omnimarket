@@ -29,6 +29,7 @@ from omnimarket.nodes.node_landing_ready_limit_effect.models.model_ready_limit i
     ModelReadyPlan,
     ModelReadyRow,
     ModelReadyWrite,
+    ReadyMove,
 )
 from omnimarket.nodes.node_landing_ready_limit_effect.protocols.protocol_ready_limit_ports import (
     READY_LIMIT_PORTS,
@@ -51,7 +52,11 @@ class HandlerLandingReadyLimit:
     def handle(self, request: ModelReadyLimitRequest) -> ModelReadyLimitResult:
         try:
             settings = request.settings or self._ports.settings()
-            plans = self._plans(settings)
+            plans = (
+                self._named_plans(settings, request.label_drafts)
+                if request.label_drafts
+                else self._plans(settings)
+            )
         except ReadyLimitReadError as exc:
             return ModelReadyLimitResult(
                 correlation_id=request.correlation_id, unread=str(exc)
@@ -76,7 +81,7 @@ class HandlerLandingReadyLimit:
         self, writer: ProtocolReadyWriter, label: str, plan: ModelReadyPlan
     ) -> list[ModelReadyWrite]:
         """The plan's writes; nothing comes back after a draft that failed, so the limit is never passed."""
-        rows = (*plan.moved("unlabel"), *plan.moved("draft"))
+        rows = (*plan.moved("label"), *plan.moved("unlabel"), *plan.moved("draft"))
         writes = [self._write(writer, label, plan.repository, row) for row in rows]
         if all(write.done for write in writes if write.move == "draft"):
             writes += [
@@ -121,13 +126,85 @@ class HandlerLandingReadyLimit:
             for repository, changes in ours.items()
         )
 
+    def _named_plans(
+        self, settings: ModelLandingPriority, named: tuple[str, ...]
+    ) -> tuple[ModelReadyPlan, ...]:
+        """One plan per repository for the named changes: a draft of ours with no hold gets the label.
+
+        A draft made by hand carries no label, so the pass would never bring it back. Once labelled it is an ordinary
+        waiting draft, and the store keeps no list that would bring back a change someone drafts again later.
+        """
+        wanted: dict[str, set[int]] = {}
+        for name in named:
+            repository, _, number = name.partition("#")
+            wanted.setdefault(repository, set()).add(int(number))
+        if unknown := sorted(set(wanted) - set(settings.repositories)):
+            raise ReadyLimitReadError(
+                f"named drafts: the settings record declares no repository {', '.join(unknown)}"
+            )
+        now = self._ports.now()
+        read = self._ports.changes(
+            settings.repositories,
+            now=now,
+            max_age_seconds=settings.state_max_age_seconds,
+        )
+        holds = self._ports.holds(window_hours=settings.hold_window_hours)
+        plans: list[ModelReadyPlan] = []
+        for repository, numbers in wanted.items():
+            found = {c.number: c for c in read[repository]}
+            rows: list[ModelReadyRow] = []
+            for number in sorted(numbers):
+                change = found.get(number)
+                held = holds_in_force(
+                    holds, repository=repository, pr_number=number, now=now
+                )
+                move: ReadyMove = "leave"
+                if change is None:
+                    why = "not an open change the watcher read"
+                elif change.author not in settings.authors:
+                    why = "another author's change"
+                elif not change.draft:
+                    why = "not a draft"
+                elif settings.label in change.labels:
+                    move, why = "keep", "already carries the label"
+                elif held:
+                    why = f"held by {', '.join(held)}"
+                else:
+                    move, why = "label", "named by the install step"
+                rows.append(
+                    ModelReadyRow(
+                        number=number,
+                        head_sha=change.head_sha if change else "",
+                        priority_class=None,
+                        move=move,
+                        why=why,
+                    )
+                )
+            ready = sum(
+                1
+                for c in found.values()
+                if c.author in settings.authors and not c.draft
+            )
+            plans.append(
+                ModelReadyPlan(
+                    repository=repository,
+                    limit=settings.repositories[repository].ready,
+                    ready_before=ready,
+                    ready_after=ready,
+                    rows=tuple(rows),
+                )
+            )
+        return tuple(plans)
+
     @staticmethod
     def _write(
         writer: ProtocolReadyWriter, label: str, repository: str, row: ModelReadyRow
     ) -> ModelReadyWrite:
         head = row.head_sha
         try:
-            if row.move == "draft":
+            if row.move == "label":
+                writer.label(repository, row.number, head, add=label)
+            elif row.move == "draft":
                 writer.label(repository, row.number, head, add=label)
                 writer.draft(repository, row.number, head)
             else:

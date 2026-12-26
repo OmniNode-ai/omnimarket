@@ -5,6 +5,10 @@
 ``--shadow`` decides and prints with no write; ``--settings <file>`` does the same with a settings document that is not
 in the store yet. ``--probe`` exits 0 with one status line and reads nothing. Exit 0: the pass was decided and every
 write was done. Exit 3: a read failed and nothing changed. Exit 1: a write was refused, and the next tick decides again.
+
+Install step, once, after the settings record says ``act``: ``--label-draft <repository>#<number>``, repeated, gives the
+label to drafts of ours that were made by hand, so the passes that follow bring them back by rank. It runs no pass.
+Exit 1 then also means a named change was left without the label; the output says why.
 """
 
 from __future__ import annotations
@@ -35,9 +39,11 @@ from omnimarket.nodes.node_landing_ready_limit_effect.models.model_ready_limit i
 )
 
 
-def exit_code(result: ModelReadyLimitResult) -> int:
+def exit_code(result: ModelReadyLimitResult, *, named: bool = False) -> int:
     if result.unread:
         return 3
+    if named and any(plan.moved("leave") for plan in result.plans):
+        return 1
     return 0 if all(write.done for write in result.writes) else 1
 
 
@@ -48,6 +54,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--probe", action="store_true")
     parser.add_argument("--shadow", action="store_true")
     parser.add_argument("--settings", type=Path)
+    parser.add_argument(
+        "--label-draft",
+        action="append",
+        default=[],
+        metavar="REPOSITORY#NUMBER",
+        help="install step: give the label once to this draft of ours; runs no pass",
+    )
     add_tick_arguments(parser)
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     if args.probe:
@@ -65,12 +78,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     result = handler.handle(
         ModelReadyLimitRequest(
-            correlation_id=uuid4(), settings=settings, shadow=args.shadow
+            correlation_id=uuid4(),
+            settings=settings,
+            shadow=args.shadow,
+            label_drafts=tuple(args.label_draft),
         )
     )
-    code = exit_code(result)
+    code = exit_code(result, named=bool(args.label_draft))
     line = result.model_dump(mode="json")
-    write_tick_heartbeat(args.state_dir, code=code, line=line)
+    if not args.label_draft:
+        write_tick_heartbeat(args.state_dir, code=code, line=line)
     sys.stdout.write(json.dumps(line, sort_keys=True) + "\n")
     return code
 
