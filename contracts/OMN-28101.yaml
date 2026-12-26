@@ -1,7 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-28101
 title: The landing snapshot cutover waits out an open controller tick for a declared bound
-summary: The cutover pass ended controller_tick_open whenever it read between the old controller's facts write and its tick-log row. It now reads again every poll interval up to a bound the overlay declares, and ends controller_tick_open only when the bound is spent or a newer tick has started.
+summary: The cutover pass ended controller_tick_open whenever it read between the old controller's facts write and its tick-log row. It now reads again every poll interval up to a bound the overlay declares, and ends controller_tick_open only when the bound is spent or a newer tick has started. Measured later, the open window is longer than the lab Job's limit, so an overlay may instead name a finished-tick copy the controller publishes, which the pass reads without waiting.
 delivers:
 - AC1
 - AC2

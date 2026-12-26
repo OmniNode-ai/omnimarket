@@ -147,6 +147,16 @@ class ModelSnapshotOverlay(BaseModel):
             "companions, never alone."
         ),
     )
+    controller_finished_facts_path: str | None = Field(
+        default=None,
+        description=(
+            "Cutover only: the copy of the facts file the controller publishes when a tick has finished, after that "
+            "tick's tick-log row (OMN-28101). When named, the carry reads this copy in place of "
+            "controller_facts_path, finds the tick-log row of its tick wherever it sits in the tail, and never waits: "
+            "an open tick does not hold the pass. A missing copy is an unread controller state. Set only with the "
+            "controller carry fields."
+        ),
+    )
     controller_ticks_path: str | None = Field(
         default=None,
         description=(
@@ -188,9 +198,10 @@ class ModelSnapshotOverlay(BaseModel):
         ge=1,
         description=(
             "Cutover only: how long a pass that finds the controller's tick open (its facts written, its tick-log row "
-            "not yet) reads again before it ends controller_tick_open (OMN-28101). An overlay that names none waits 75 s. Measured on "
-            "the lab host: the controller's facts file preceded the tick-log row by 33 s and by 53 s in two ticks "
-            "watched, so the default is 75 s, inside the 110 s the lab Job is allowed. Needs the poll interval."
+            "not yet) reads again before it ends controller_tick_open (OMN-28101). An overlay that names none waits 75 s. The wait "
+            "does not cover the open window: over 146 ticks read on the lab controller host on 2026-12-26 the time from the "
+            "facts write to the tick-log row was 111 s at the median and 302 s at the 90th percentile, past the lab Job's "
+            "110 s limit. Name controller_finished_facts_path to read a finished tick without waiting. Needs the poll interval."
         ),
     )
     controller_tick_open_poll_seconds: int | None = Field(
@@ -236,6 +247,14 @@ class ModelSnapshotOverlay(BaseModel):
                 )
             if self.bus_lane and not self.workspace_root:
                 raise ValueError("bus_lane needs workspace_root")
+        return self
+
+    @model_validator(mode="after")
+    def _finished_copy_needs_the_controller_fields(self) -> ModelSnapshotOverlay:
+        if self.controller_finished_facts_path and not self.controller_facts_path:
+            raise ValueError(
+                "controller_finished_facts_path needs the controller carry fields"
+            )
         return self
 
     @model_validator(mode="after")
