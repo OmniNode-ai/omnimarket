@@ -103,6 +103,9 @@ def test_per_attempt_secret_ref_on_the_local_rung_entry() -> None:
         routing_tier=None,
         # OMN-27099: the resolved backend's ordered key names (a single key here).
         credential_refs=(),
+        # OMN-21313: which declaration supplied the endpoint (none for a
+        # customer key, the model's default).
+        endpoint_source="",
     )
     result = SimpleNamespace(
         actual_cost_usd=0.0,
