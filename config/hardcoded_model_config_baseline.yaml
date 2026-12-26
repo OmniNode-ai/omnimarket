@@ -104,9 +104,6 @@ entries:
     content_sha1: 361705c36f430d4bdc74eb6fde11a90a86139c65
   - path: .github/workflows/ci.yml
     family: G
-    content_sha1: 361705c36f430d4bdc74eb6fde11a90a86139c65
-  - path: .github/workflows/ci.yml
-    family: G
     content_sha1: 3765706d589d02717d7e47dbebe3d7f8a64e97f8
   - path: .github/workflows/ci.yml
     family: G
