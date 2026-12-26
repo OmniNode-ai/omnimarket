@@ -10,7 +10,10 @@ description: >-
   The sprint closer. Reads each open ticket of the current sprint once against its checks and sets it Done only when
   every acceptance criterion is met by a passing dod_verify check of the kind its falsifier asks for: a behaviour
   check that ran the tests the falsifier names; a draft binding binds nothing. A criterion whose falsifier the checks cannot be told to answer stays
-  open unless a second worker's met reading of its current text names a passing behaviour check bound to it. A ticket that passes this rule is set Done only when node_dod_closeout_sweep_compute, asked with facts read
+  open unless a second worker's met reading of its current text names a passing behaviour check bound to it. A reading
+  counts only when the work record shows, by run, that its reader is another worker than every author and session of
+  the change, its control fails the expectation its line satisfies, the revision it read is merged and no other run's
+  reading of that revision says not met; readings are ordered as they were stored. A ticket that passes this rule is set Done only when node_dod_closeout_sweep_compute, asked with facts read
   live (ticket children, attachments and history, pull request state, merges, runtime receipts, the exclusion list and
   the verdict a reopened Done rested on), answers that it may close; a refusal, an error, no answer or an unread fact
   holds the ticket and names itself. A merged pull request naming the ticket finds it and proves no criterion, so it never closes one. A ticket of a collaborator, or one whose assignee was not read, gets an evidence comment and keeps its state.

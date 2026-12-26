@@ -7,7 +7,6 @@ Every closer case drives ``run_ticket`` over the production wiring with the real
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 from datetime import UTC, datetime, timedelta
@@ -30,7 +29,9 @@ from tests.nodes.node_sprint_closer_effect.closeout_seam import (
     _git,
     assert_done,
     assert_held,
+    stored_rows,
     watcher_pr,
+    work_record,
 )
 
 pytestmark = pytest.mark.unit
@@ -82,6 +83,8 @@ def reading(world: World, description: str, **changed: Any) -> dict[str, Any]:
         "running_line": "run 1 ended status=ok",
         "command": "uv run pytest tests/test_one.py -q",
         "expected": {"comparison": "contains", "value": "status=ok"},
+        "control_command": "onex run node_sprint_closer_effect --stopped",
+        "control_line": "run 1 ended status=failed",
         "read_at": at(3),
         "reader_lane": "reader-lane",
         "reader_run": "run-reader",
@@ -107,10 +110,11 @@ def run(
     def read() -> list[bytes]:
         if broken:
             raise ConnectionError("broker refused")
-        return [json.dumps({"row": r}).encode() for r in readings or []]
+        return stored_rows(readings or [])
 
     if readings is not None or broken:
         sources.criterion_readings = read
+    sources.work_record = work_record
     plan = ModelSprintCloserPlan(
         project_id="p",
         owner_assignees=("Owner",),
@@ -221,8 +225,9 @@ def test_second_reader_held_contract_change_time_unread(world: World) -> None:
     dod = Dod(world.sha)
     dod.state["contract_repo_path"] = "contracts/absent.yaml"
     sources = world.sources(linear, dod=dod)
-    row = json.dumps({"row": reading(world, UNREADABLE)}).encode()
-    sources.criterion_readings = lambda: [row]
+    rows = stored_rows([reading(world, UNREADABLE)])
+    sources.criterion_readings = lambda: rows
+    sources.work_record = work_record
     plan = ModelSprintCloserPlan(
         project_id="p", owner_assignees=("Owner",), actor="t", dry_run=False
     )

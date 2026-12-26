@@ -86,6 +86,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_falsifier
     parse_falsifiers,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_reading import (
+    ProtocolWorkRecord,
     containments_of,
     contract_changed_at,
     lab_reading_labels,
@@ -93,6 +94,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_readi
     merged_states_of,
     read_containments,
     read_criterion_readings,
+    read_merged_states,
     readings_owed,
     second_reading_checks,
 )
@@ -115,9 +117,11 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelCheckResult,
     ModelCloseoutRuling,
     ModelMergedChange,
+    ModelMergedState,
     ModelSprintCloserPlan,
     ModelTicketEvidence,
     ModelTicketOutcome,
+    ModelWorkClaim,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.lab_pass_receipts import (
     build_runtime_receipts,
@@ -705,6 +709,8 @@ class LiveSprintCloserSources:
     recorded_runs: Callable[[], tuple[Sequence[bytes], Sequence[bytes]]] | None = None
     # Reads the stored lab readings; None: no source of readings is declared.
     criterion_readings: ProtocolCriterionReadings | None = None
+    # Reads the CLAIM rows that say who read and who wrote; None: no work record is declared, so no reading counts.
+    work_record: ProtocolWorkRecord | None = None
     # The current PR watcher state, None when it cannot be read as current; None reader: the PR facts stay unread.
     pr_state: Callable[[], Mapping[str, object] | None] | None = None
     overlay: ModelCloseoutScopeOverlay | None = None
@@ -771,8 +777,9 @@ class LiveSprintCloserSources:
         str | None,
         tuple[ModelMergedChange, ...] | None,
         tuple[ModelChangeContainment, ...],
+        tuple[ModelMergedState, ...],
     ]:
-        """The ticket's readings or why they were not read, its merged changes and what each revision contains."""
+        """The ticket's readings or why they were not read, its merged changes, and what each revision is and contains."""
         readings: tuple[ModelCriterionReading, ...] | None = None
         error: str | None = None
         if self.criterion_readings is not None:
@@ -789,8 +796,27 @@ class LiveSprintCloserSources:
         # The registry root the closeout decision reads merges under; unread without it.
         home = cast("Path | None", getattr(self.closeout, "home_root", None))
         changes = merged_changes_of(ticket_id, merged_prs, home, self.overlay)
-        contains = read_containments(readings or (), changes or (), home, self.overlay)
-        return readings, error, changes, contains
+        states = read_merged_states(readings or (), changes or (), home, self.overlay)
+        contains = read_containments(states, changes or (), home, self.overlay)
+        return readings, error, changes, contains, states
+
+    def _work_facts(
+        self, ticket_id: str, readings: Sequence[ModelCriterionReading]
+    ) -> tuple[tuple[ModelWorkClaim, ...] | None, str | None]:
+        """The claims that name the readers and authors, or why they were not read."""
+        if self.work_record is None:
+            return None, "no work record is declared"
+        runs = tuple(sorted({r.reader_run for r in readings}))
+        try:
+            return tuple(self.work_record(ticket_id, runs)), None
+        except Exception as exc:
+            logger.warning(
+                "%s: work record unreadable: %s: %s",
+                ticket_id,
+                type(exc).__name__,
+                exc,
+            )
+            return None, f"the work record could not be read ({_error_name(exc)})"
 
     def _recorded_facts(
         self,
@@ -1020,10 +1046,14 @@ class LiveSprintCloserSources:
         readings_error: str | None = None
         changes: tuple[ModelMergedChange, ...] | None = None
         containments: tuple[ModelChangeContainment, ...] = ()
+        states: tuple[ModelMergedState, ...] = ()
+        claims: tuple[ModelWorkClaim, ...] | None = None
+        claims_error: str | None = None
         if lab_reading_labels(falsifiers):
-            readings, readings_error, changes, containments = self._lab_facts(
+            readings, readings_error, changes, containments, states = self._lab_facts(
                 ticket_id, merged_prs
             )
+            claims, claims_error = self._work_facts(ticket_id, readings or ())
         recorded = self._recorded_facts(ticket_id, checks, merged_prs)
         evidence = ModelTicketEvidence(
             recorded_runs=recorded,
@@ -1041,6 +1071,9 @@ class LiveSprintCloserSources:
             readings_error=readings_error,
             merged_changes=changes,
             containments=containments,
+            merged_states=states,
+            work_claims=claims,
+            work_claims_error=claims_error,
             contract_ref=contract_ref,
             contract_error=contract_error,
             checks=checks,
@@ -1052,9 +1085,10 @@ class LiveSprintCloserSources:
         )
         if second_reading_checks(evidence):
             if not lab_reading_labels(falsifiers):
-                readings, readings_error, changes, containments = self._lab_facts(
-                    ticket_id, merged_prs
+                readings, readings_error, changes, containments, states = (
+                    self._lab_facts(ticket_id, merged_prs)
                 )
+                claims, claims_error = self._work_facts(ticket_id, readings or ())
             changed_at = contract_changed_at(
                 ticket_id,
                 contract_ref,
@@ -1067,6 +1101,9 @@ class LiveSprintCloserSources:
                 "readings_error": readings_error,
                 "merged_changes": changes,
                 "containments": containments,
+                "merged_states": states,
+                "work_claims": claims,
+                "work_claims_error": claims_error,
                 "contract_changed_at": changed_at,
             }
             evidence = evidence.model_copy(update=update)

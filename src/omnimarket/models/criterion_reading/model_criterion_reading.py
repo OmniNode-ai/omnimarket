@@ -98,6 +98,10 @@ class ModelCriterionReading(_Frozen):
     # The command whose run the line came from.
     command: str = Field(min_length=1)
     expected: ModelReadingExpectation
+    # The control: a run where the requirement does not hold, and its line, judged by the same expectation. A row
+    # stored before the fields existed carries neither and stays readable; the closer holds it.
+    control_command: str = ""
+    control_line: str = ""
     read_at: datetime
     # Who read it: the lane and its run.
     reader_lane: str = Field(min_length=1)
