@@ -7,7 +7,7 @@ summary: >-
   This change delivers AC32: a host on battery stops itself by its own declared charge and runtime limits, read from the
   settings store, and not by the low-battery flag of its UPS. It also delivers AC34: the net unit installer takes a GPU
   power limit from the settings store over any number the units file carries.
-delivers: ["AC72"]
+delivers: ["AC72", "AC74"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -99,6 +99,11 @@ requirements:
     acceptance:
       - id: "AC72"
         statement: "AC72: isolated: a named volume the settings declare as retired is removed only while no container, running or stopped, names it, without force, and a failed reading keeps it -- falsifier: uv run pytest tests/nodes/node_lab_disk_hygiene_effect/test_retired_volumes_omn28167.py -q --no-cov -p no:randomly in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-image-bar"
+    statement: "A fetchable image leaves a lab host after a declared idle age."
+    acceptance:
+      - id: "AC74"
+        statement: "AC74: isolated: an image no container uses, older than the declared hours, is removed only when its registry answers for the same digest, and the build cache cap is a declared setting -- falsifier: uv run pytest tests/nodes/node_lab_disk_hygiene_effect/test_registry_held_images_omn28167.py -q --no-cov -p no:randomly in omnimarket fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -303,4 +308,12 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_disk_hygiene_effect/test_retired_volumes_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-image-bar"
+    description: "A fetchable image leaves a lab host after a declared idle age."
+    source: "manual"
+    binds_ac: ["AC74"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_disk_hygiene_effect/test_registry_held_images_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."
