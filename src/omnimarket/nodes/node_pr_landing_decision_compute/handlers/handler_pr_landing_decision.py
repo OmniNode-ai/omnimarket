@@ -1939,10 +1939,13 @@ def _stale_cancelled(p: ModelLandingPrFacts) -> bool:
 def _refresh_stale_cancelled(
     t: _Tick, p: ModelLandingPrFacts, rec: ModelLandingPrRecord
 ) -> None:
-    """One update-branch per head, at most ``max_stale_refreshes`` per PR; never a worker."""
+    """One update-branch per head, at most ``max_stale_refreshes`` per PR; never a worker.
+
+    A merge-queue base takes none (OMN-20497): the PR is named degraded at once.
+    """
     if p.head_sha in rec.update_heads:  # refreshed already: wait for the new head
         return
-    if rec.stale_refreshes >= t.facts.policy.max_stale_refreshes:
+    if p.merge_queue or rec.stale_refreshes >= t.facts.policy.max_stale_refreshes:
         t.degraded.append(
             ModelLandingDegraded(
                 reason=EnumLandingDegradedReason.STALE_REFRESH_EXHAUSTED,
@@ -2133,7 +2136,15 @@ def _update_behind(t: _Tick, p: ModelLandingPrFacts, rec: ModelLandingPrRecord) 
     spend a worker. Unknown refusals retain the existing behind-worker path. A
     red head that lacks a base which already passes its reds is updated the
     same way (see ``_red_from_older_base``), before any worker or rerun.
+
+    A merge-queue base takes no update at all, red or green, queued or not
+    (OMN-19998, OMN-20497): the queue tests each entry on the current base, so an
+    update buys a push and a full CI run for nothing. A conflict is worked by a
+    fix worker, and so is a head red only for want of a base fix, which the queue
+    cannot take.
     """
+    if p.merge_queue:
+        return False
     behind = p.merge_state is EnumLandingMergeState.BEHIND
     from_older_base = not behind and _red_from_older_base(t, p)
     if not behind and not from_older_base:
@@ -2146,11 +2157,6 @@ def _update_behind(t: _Tick, p: ModelLandingPrFacts, rec: ModelLandingPrRecord) 
         and p.head_sha not in rec.update_heads
         and base_head in rec.update_base_heads
     ):
-        return False
-    # OMN-19998: the merge queue rebuilds every entry on the latest base, so an
-    # update there buys a push and a fresh CI run for nothing; only a red head,
-    # which may be red for its base, is still updated.
-    if p.merge_queue and p.ci is not EnumLandingCi.RED:
         return False
     retry_at = None
     if p.head_sha in rec.update_heads:
