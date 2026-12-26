@@ -88,9 +88,22 @@ class ModelClaimGroundingPolicy(BaseModel):
     request_words: tuple[str, ...] = Field(
         default=(),
         description=(
-            "Lowercase words. A sentence that starts with one asks for something "
-            "and supports no state, unless it names an identifier (OMN-21367)."
+            "Lowercase words that are only verbs. A sentence that starts with "
+            "one asks for something and supports no state, unless it names an "
+            "identifier (OMN-21367)."
         ),
+    )
+    request_words_also_nouns: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "Lowercase words a status line can also begin with. A sentence that "
+            "starts with one is a request only when its next word is in "
+            "request_followers (OMN-21367)."
+        ),
+    )
+    request_followers: tuple[str, ...] = Field(
+        default=(),
+        description="Lowercase words that follow a command (OMN-21367).",
     )
     excluded_answer_spans: tuple[str, ...] = Field(default=())
     imperative_subject_patterns: tuple[str, ...] = Field(

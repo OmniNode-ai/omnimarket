@@ -76,38 +76,41 @@ def opens_instruction(paragraph: str, policy: ModelClaimGroundingPolicy) -> bool
 def is_request(sentence: str, policy: ModelClaimGroundingPolicy) -> bool:
     """Whether one sentence is a request rather than a fact.
 
-    True only when all hold: its first word, after an optional list marker
+    True only when its first word, after an optional list marker
     (-, *, +, ``1.`` or ``1)``) and an optional "please" (with or without a
-    comma), is one of ``policy.request_words`` (lowercase, compared without
-    case); that word is not followed by ``:`` or ``=``; and no pattern of
-    ``policy.anchor_patterns`` matches anywhere in the sentence.
+    comma), is a declared request word, that word is not followed by ``:``
+    or ``=``, no pattern of ``policy.anchor_patterns`` matches anywhere in
+    the sentence, and either the word is in ``policy.request_words`` or it
+    is in ``policy.request_words_also_nouns`` and the next word, after
+    whitespace only, is in ``policy.request_followers``. All words are
+    compared without case. A word is letters, apostrophes and hyphens,
+    starting with a letter. Every other sentence is a fact.
     """
-    # Strip optional list marker: -, *, +, 1. or 1)
     m = re.match(r"^\s*(?:[-*+]|\d+[.)])\s*", sentence)
     remainder = sentence[m.end() :] if m else sentence
-
-    # Strip optional "please" (with or without a comma)
     m2 = re.match(r"^please\s*,?\s+", remainder, re.IGNORECASE)
     if m2:
         remainder = remainder[m2.end() :]
-
-    # Extract the first word
     m3 = re.match(r"^([A-Za-z][A-Za-z'-]*)", remainder)
     if not m3:
         return False
-
     first_word = m3.group(1).lower()
-
-    # Check if the first word is in policy.request_words
-    if first_word not in {w.lower() for w in policy.request_words}:
+    if first_word in {w.lower() for w in policy.request_words}:
+        pass
+    elif first_word in {w.lower() for w in policy.request_words_also_nouns}:
+        rest = remainder[m3.end() :]
+        if not rest or not rest[0].isspace():
+            return False
+        m_next = re.match(r"\s+([A-Za-z][A-Za-z'-]*)", rest)
+        if not m_next or m_next.group(1).lower() not in {
+            w.lower() for w in policy.request_followers
+        }:
+            return False
+    else:
         return False
-
-    # Check that the word is not followed by : or =
     after_pos = m3.end()
     if after_pos < len(remainder) and remainder[after_pos] in (":", "="):
         return False
-
-    # Check that no anchor pattern matches anywhere in the sentence
     return all(not re.search(p, sentence) for p in policy.anchor_patterns)
 
 

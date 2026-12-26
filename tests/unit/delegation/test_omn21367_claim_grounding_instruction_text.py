@@ -144,3 +144,59 @@ def test_instruction_text_grounds_no_claim_rows_below_a_request_line_still_count
     source = "PR sample-repo#1, head 1111aaa.\nKeep it short.\nState: ci=RED."
 
     assert _refused(source, "sample-repo#1 failed.") == []
+
+
+@pytest.mark.parametrize(
+    ("sentence", "subject", "answer"),
+    [
+        pytest.param(
+            "State line: ci=RED.",
+            "PR sample-repo#1, head 1111aaa.",
+            "sample-repo#1 failed.",
+            id="state line",
+        ),
+        pytest.param(
+            "State of the change: merged this morning.",
+            "ticket: OMN-111",
+            _CLAIM,
+            id="state of the change",
+        ),
+        pytest.param(
+            "Draft change merged today.", "ticket: OMN-111", _CLAIM, id="draft change"
+        ),
+        pytest.param(
+            "Return code 0, run finished.",
+            "ticket: OMN-111",
+            "OMN-111 is finished.",
+            id="return code",
+        ),
+        pytest.param(
+            "Write path change merged this morning.",
+            "ticket: OMN-111",
+            _CLAIM,
+            id="write path outside a fence",
+        ),
+    ],
+)
+def test_instruction_text_grounds_no_claim_status_line_with_a_noun_is_a_fact(
+    sentence: str, subject: str, answer: str
+) -> None:
+    assert _refused(f"{subject}\n{sentence}", answer) == []
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "State whether it is finished.",
+        "State the finished result.",
+        "Draft the finished note.",
+        "Return the finished text.",
+        "Never call it done.",
+        "Please, state whether it is finished.",
+        "- Report only the finished work.",
+    ],
+)
+def test_instruction_text_grounds_no_claim_command_is_still_dropped(
+    sentence: str,
+) -> None:
+    assert _refused(f"{_NOT_STARTED}\n{sentence}") == ["completed"]
