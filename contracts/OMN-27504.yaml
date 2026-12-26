@@ -11,6 +11,14 @@ delivers: ["AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27504-receipt-stop-reason:
+      - label: AC6
+        criterion_hash: 15ace5234015894b130cae75d7ca08cdc33d90a2da551e389e377611bf1add8e
+        proposed_by: lane=q-fw2127504-1611
+        accepted_by: lane=q-fwread9294-2250
+        accepted_at: '2026-12-26T23:09:41Z'
 requirements:
   - id: "req-omn27504-limits-declared"
     statement: >-
