@@ -13,6 +13,26 @@ delivers:
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28496-named-approval:
+    - label: AC1
+      criterion_hash: 49bd3c021224e08433394b309ebce7a0baca1cef65c1150fe02919af76f87c78
+      proposed_by: lane=q-rsd-liveapproval-1115
+      accepted_by: lane=closeraccept-1735
+      accepted_at: '2026-12-26T17:38:47Z'
+    dod-omn28496-unread-approval:
+    - label: AC2
+      criterion_hash: aaa10440dda81e2f401ebbd729e76b58ad579360d25964c70ec7a5659603585c
+      proposed_by: lane=q-rsd-liveapproval-1115
+      accepted_by: lane=closeraccept-1735
+      accepted_at: '2026-12-26T17:38:47Z'
+    dod-omn28496-read-at-write:
+    - label: AC3
+      criterion_hash: 76729752e8b07d2343f419d6e36c3b3bcad4c631b11b50670baf69ca7f02a6f3
+      proposed_by: lane=q-rsd-liveapproval-1115
+      accepted_by: lane=closeraccept-1735
+      accepted_at: '2026-12-26T17:38:47Z'
 requirements:
 - id: req-omn28496-named-approval
   statement: A live run of the closer writes only for a ticket a stored approval names.
