@@ -1776,6 +1776,16 @@ database_objects:
     domain: OMNINODE_INTERNAL
     owner_declaration: service:omnimarket_projection_migration_runner
     writers: []
+  # OMN-28369: the BIGSERIAL paging cursor owned by required_contexts. The
+  # OMN-15361 SQL gate treats a sequence named by a GRANT as a target that needs
+  # one declaration, and omnibase_infra grants this one by its static name.
+  - name: required_contexts_projection_cursor_seq
+    kind: sequence
+    database_ref: application
+    schema: omninode_internal
+    domain: OMNINODE_INTERNAL
+    owner_declaration: service:omnimarket_projection_migration_runner
+    writers: []
   # OMN-21090: the BIGSERIAL paging cursor owned by compaction_current_context.
   - name: compaction_current_context_projection_cursor_seq
     kind: sequence
