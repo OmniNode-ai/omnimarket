@@ -57,6 +57,7 @@ _DEFAULT_CLASSES = (
     "lane_results",
     "runner_work",
     "pre_commit_store",
+    "mypy_cache",
     "uv_cache",
     "superseded_cache",
 )
@@ -64,7 +65,8 @@ _CLASS_BUDGET_SECONDS = {
     "lane_results": 500.0,
     "runner_work": 600.0,
     "pre_commit_store": 300.0,
-    "uv_cache": 2100.0,
+    "mypy_cache": 90.0,
+    "uv_cache": 2010.0,
     "superseded_cache": 90.0,
 }
 
@@ -76,6 +78,7 @@ _CLASS_CHOICES = (
     "pre_commit_store",
     "cold_store",
     "superseded_cache",
+    "mypy_cache",
 )
 
 

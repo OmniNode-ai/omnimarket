@@ -74,6 +74,7 @@ def test_host_comes_from_the_environment_and_the_default_classes_run(
         ("h-test", ("lane_results",), False, True),
         ("h-test", ("runner_work",), False, True),
         ("h-test", ("pre_commit_store",), False, True),
+        ("h-test", ("mypy_cache",), False, True),
         ("h-test", ("uv_cache",), False, True),
         ("h-test", ("superseded_cache",), False, True),
     ]
@@ -84,6 +85,7 @@ def test_host_comes_from_the_environment_and_the_default_classes_run(
         "lane_results",
         "runner_work",
         "pre_commit_store",
+        "mypy_cache",
         "uv_cache",
         "superseded_cache",
     ]
@@ -123,6 +125,7 @@ def test_a_class_that_fails_does_not_stop_the_classes_after_it(
         ("lane_results",),
         ("runner_work",),
         ("pre_commit_store",),
+        ("mypy_cache",),
         ("uv_cache",),
         ("superseded_cache",),
     ]
