@@ -1267,6 +1267,7 @@ node_onex_install_canary_effect = "omnimarket.nodes.node_onex_install_canary_eff
 node_onex_installer_render_compute = "omnimarket.nodes.node_onex_installer_render_compute"
 node_onex_ledger_admission_compute = "omnimarket.nodes.node_onex_ledger_admission_compute"
 node_onex_pillar_owner_compute = "omnimarket.nodes.node_onex_pillar_owner_compute"
+node_onex_release_parts_effect = "omnimarket.nodes.node_onex_release_parts_effect"
 node_onex_setup_effect = "omnimarket.nodes.node_onex_setup_effect"
 node_open_work_roll_compute = "omnimarket.nodes.node_open_work_roll_compute"
 node_operator_access_mode_effect = "omnimarket.nodes.node_operator_access_mode_effect"
