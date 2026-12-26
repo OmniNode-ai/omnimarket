@@ -4,8 +4,9 @@ title: "The queue refuses a continued pull request that declares no criteria ins
 summary: >-
   declare_row_proves takes a job's criteria from the contract's delivers labels or the labels the pull request title names. With
   neither it refuses the row and gives the proves cell to add, so no job starts with a list its author has to change after the claim.
-  A code line that continues a pull request and leaves out a label that pull request's contract delivers is refused
-  by the queue door with the cell to use. AC3 is read on the lab placer's image after the merge.
+  A line that continues a pull request is stored at both doors of the queue with the open labels its contract names at
+  its head plus every open label the author added, and the change is printed; neither door refuses a line because the
+  two lists differ. AC3 is read on the lab placer's image after the merge.
 delivers: ["AC4"]
 is_seam_ticket: false
 interface_change: false
@@ -18,11 +19,11 @@ requirements:
         statement: "AC1: declare_row_proves refuses a continued pull request on an open ticket when neither its contract nor its title names an open criterion one lane can show, the refusal gives the `proves:` cell to add with the open labels, and no answer tells the author to change `delivers:` or choose a criterion after the claim -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_proves_declare.py -q -k scope_refused in omnimarket, which fails at the merge base"
       - id: "AC2"
         statement: "AC2: build_producer_row answers such a row as refused with that reason and writes no brief, and a row whose contract or title names a label is written with exactly those labels -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_producer_row.py -q -k scope in omnimarket, which fails at the merge base"
-  - id: "req-omn28196-delivers-left-out"
-    statement: "a continuing line that leaves a delivered label out is refused before the job starts"
+  - id: "req-omn28196-delivers-corrected"
+    statement: "a continuing line's criteria are corrected from its head before the job starts, never refused for a difference"
     acceptance:
       - id: "AC4"
-        statement: "AC4: a line that continues a pull request and whose `proves:` labels leave out a label that `delivers:` names in that pull request's contract at its head is refused before the job starts, and the refusal prints the exact `proves:` cell to use; the recorded cases AC1 against AC1,AC2 (omnimarket#9053) and AC8,AC9 against eight labels (omnimarket#9140) are refused, an equal list in another order is kept, a longer list that adds an open criterion of the ticket is kept, and a contract that cannot be read is said and never taken as empty -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_proves_declare.py -q -k delivers_differs in omnimarket, which fails at the merge base"
+        statement: "AC4: a line that continues a pull request is stored at both doors of the queue with the open labels its contract names at its head plus every open label the author added, the change is printed, an appended criterion joins only after it was read back from the ticket, and a head that cannot be read keeps the typed labels and says scope unresolved; neither door refuses a line because the two lists differ -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_proves_declare.py -q -k delivers_corrected` fails at the merge base"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -51,19 +52,20 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_producer_row.py -q --no-cov -p no:randomly -k scope"
         cwd: "."
-  - id: "dod-omn28196-delivers-left-out"
+  - id: "dod-omn28196-delivers-corrected"
     description: >-
-      The queue door refuses a continuing line that leaves a delivered label out and prints the cell, keeps an equal or longer
-      list, says an unread contract, and the open-change backfill stores no such line. They fail on the code at the merge base.
+      Both doors store the head's open labels and the author's open labels, print what changed, write the head's revision,
+      keep the typed labels of an unread head, and join an appended label only when the ticket shows it. The cases fail on
+      the code at the merge base.
     source: "manual"
     binds_ac: ["AC4"]
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_proves_declare.py -q --no-cov -p no:randomly -k delivers_differs"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_proves_declare.py -q --no-cov -p no:randomly -k delivers_corrected"
         cwd: "."
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_open_change_delivers_left_out_omn28196.py -q --no-cov -p no:randomly"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_open_change_delivers_corrected_omn28196.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28196-integration-proof"
     description: >-

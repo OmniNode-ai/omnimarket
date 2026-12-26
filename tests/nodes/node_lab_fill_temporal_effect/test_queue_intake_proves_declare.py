@@ -4,15 +4,23 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from omnimarket.nodes.node_lab_fill_temporal_effect import (
+    runtime_lane_queue_fill as fill,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines import (
+    TicketFacts,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     HeadDelivers,
     ProvesDecision,
-    batch_verdicts,
     build_producer_row,
     declare_or_park,
     declare_row_proves,
@@ -20,6 +28,11 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     delivers_of,
     park_key,
     row_verdict,
+)
+from tests.nodes.node_lab_fill_temporal_effect.test_queue_intake_continuation_delivers import (
+    _Door,
+    _git,
+    _line,
 )
 
 pytestmark = pytest.mark.unit
@@ -56,6 +69,11 @@ DELIVERS_NONE: dict[str, Any] = {
 
 def _tree(repo: str, base: str) -> Collection[str]:
     return TREE
+
+
+@pytest.fixture
+def door(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> _Door:
+    return _Door(tmp_path, capsys)
 
 
 def _decide(
@@ -250,174 +268,219 @@ def test_fill_line_proves_door_code_row_never_binds_an_unshowable_criterion(
     assert not [r for r in refusals if r.startswith("CRITERIA-FIT")]
 
 
-# A continued change whose line leaves a delivered label out (OMN-28196 AC4).
-EIGHT = ("AC1", "AC2", "AC3", "AC4", "AC6", "AC7", "AC8", "AC9")
-MANY = [f"AC{n}: criterion {n} -- falsifier: pytest tests/a.py" for n in range(1, 10)]
-MARK = "DELIVERS-LEFT-OUT"
-
-
-def _continued(
-    proves: str,
-    head: HeadDelivers,
-    *said: str,
-    pr: str = PR,
-    criteria: list[str] = MANY,
-    kind: str = "code",
-    heads: dict[str, HeadDelivers] | None = None,
-) -> tuple[tuple[str, ...], list[tuple[str, str]], list[str]]:
-    """``(refusals, heads read, notes said)`` of one line at the door."""
-    asked: list[tuple[str, str]] = []
-    notes: list[str] = []
-
-    def read(ref: str, ticket: str) -> HeadDelivers:
-        asked.append((ref, ticket))
-        return head if heads is None else heads[ref]
-
-    quote = "\n".join([f"ticket-criteria: {TICKET}", *(f"> {c}" for c in criteria)])
-    brief = "\n".join(
-        [
-            f"kind: {kind}",
-            "fix-site: pkg@dev:src/pkg/app.py",
-            quote,
-            f"proves: {proves}",
-            *said,
-        ]
-    )
-    refusals = row_verdict(
-        TICKET,
-        "pkg",
-        pr,
-        brief,
-        live_criteria=criteria,
-        base_tree=_tree,
-        public_repos=frozenset(),
-        parked={},
-        now=NOW,
-        head_delivers=read,
-        say=notes.append,
-    )
-    return refusals, asked, notes
-
-
-def _cell(refusals: tuple[str, ...]) -> str:
-    (only,) = [r for r in refusals if r.startswith(MARK)]
-    return only.partition("`proves: ")[2].partition("`")[0]
-
-
-@pytest.mark.parametrize(
-    ("proves", "head", "cell"),
-    [
-        ("AC1", ("AC1", "AC2"), "AC1, AC2"),
-        ("AC8, AC9", EIGHT, ", ".join(EIGHT)),
-        ("AC8, AC9", EIGHT[:6], ", ".join(EIGHT)),
-        ("AC1, AC3", ("AC1", "AC2"), "AC1, AC2, AC3"),
-        ("AC10", ("AC2",), "AC2"),
-        ("AC2", ("AC10", "AC2"), "AC2, AC10"),
-    ],
+# A continued change is stored with its head's open labels and every open label the author added (OMN-28196 AC4).
+SCOPE = [
+    "- [x] AC1: the wait polls -- falsifier: pytest tests/a.py",
+    "- [ ] AC2: the round runs once -- falsifier: pytest tests/a.py",
+    "- [ ] AC3: the overlay names the file -- falsifier: pytest tests/a.py",
+    "- [ ] AC4: integrated: the lab shows it -- falsifier: read the receipt",
+]
+APPENDED = "- [ ] AC5: the new one -- falsifier: pytest tests/a.py"
+#: The pull request the queue-load harness writes its watcher snapshot for.
+WATCHED_PR = "omnimarket#7"
+#: The line the hand-over reads for the CLAIM's ``delivers=`` cell.
+CLAIM_LINE = re.compile(
+    r"(?im)^[ \t]*[-*]?[ \t]*proves:[ \t]*(AC[0-9]+(?:[ \t]*,[ \t]*AC[0-9]+)*)[ \t]*$"
 )
-def test_delivers_differs_refused_with_the_cell_to_use(
-    proves: str, head: tuple[str, ...], cell: str
-) -> None:
-    refusals, asked, _ = _continued(proves, HeadDelivers(head))
-    assert _cell(refusals) == cell
-    assert asked == [(PR, TICKET)]
-    again, _, _ = _continued(cell, HeadDelivers(head))
-    assert again == ()
 
 
-@pytest.mark.parametrize("proves", ["AC2, AC1", "AC1 AC2", "AC2, AC1, AC3"])
-def test_delivers_differs_kept_when_nothing_is_left_out(proves: str) -> None:
-    refusals, _, _ = _continued(proves, HeadDelivers(("AC1", "AC2")))
-    assert not [r for r in refusals if r.startswith(MARK)]
+def _claim(brief: str) -> list[str]:
+    """The labels the CLAIM of the job started from ``brief`` would carry."""
+    launched = f"{brief}\n{delivers_line(brief)}"
+    found = [x.strip() for m in CLAIM_LINE.finditer(launched) for x in m[1].split(",")]
+    return list(dict.fromkeys(found))
 
 
-def test_delivers_differs_label_off_the_ticket_is_refused_once() -> None:
-    refusals, _, _ = _continued("AC1, AC12", HeadDelivers(("AC1",)))
-    assert len(refusals) == 1
-    assert refusals[0].startswith("CRITERIA-FIT")
+@dataclass(frozen=True)
+class Case:
+    head: HeadDelivers
+    typed: str
+    want: list[str]
+    said: tuple[str, ...] = ()
+    appends: str = ""
+    read_back: bool = False
 
 
-def test_delivers_differs_printed_cell_passes_with_a_label_no_lane_shows() -> None:
-    head = HeadDelivers(("AC1", "AC4"))
-    refusals, _, _ = _continued("AC1", head, criteria=CRITERIA)
-    assert _cell(refusals) == "AC1, AC4"
-    assert len(refusals) == 1
-    assert _continued("AC1, AC4", head, criteria=CRITERIA)[0] == ()
+CASES = {
+    "added-open-label-kept": Case(HeadDelivers(("AC2",)), "AC2, AC3", ["AC2", "AC3"]),
+    "label-off-the-ticket": Case(
+        HeadDelivers(("AC2",)),
+        "AC2, AC9",
+        ["AC2"],
+        ("AC9 is not a criterion of the ticket",),
+    ),
+    "other-order-unchanged": Case(
+        HeadDelivers(("AC2", "AC3")), "AC3, AC2", ["AC3", "AC2"]
+    ),
+    "head-label-added": Case(
+        HeadDelivers(("AC3",)), "AC2", ["AC2", "AC3"], ("added AC3",)
+    ),
+    "unread-contract": Case(
+        HeadDelivers((), "head abc of pkg#7 cannot be read"),
+        "AC2",
+        ["AC2"],
+        ("scope-unresolved:", "cannot be read"),
+    ),
+    "contract-without-a-list": Case(
+        HeadDelivers((), "contracts/OMN-1.yaml has no delivers list to read"),
+        "AC2",
+        ["AC2"],
+        ("scope-unresolved:",),
+    ),
+    "empty-list-is-read": Case(HeadDelivers(()), "AC2", ["AC2"]),
+    "closed-criterion": Case(
+        HeadDelivers(("AC1", "AC2")),
+        "AC2",
+        ["AC2"],
+        ("AC1 is closed on the ticket",),
+    ),
+    "integrated-criterion": Case(
+        HeadDelivers(("AC2", "AC4")),
+        "AC2",
+        ["AC2"],
+        ("AC4 is open and no code job can prove it",),
+    ),
+    "append-not-read-back": Case(
+        HeadDelivers(("AC2",)),
+        "",
+        ["AC2"],
+        ("missing AC5 (not read back from OMN-1)",),
+        appends="AC5",
+    ),
+    "append-read-back": Case(
+        HeadDelivers(("AC2",)), "", ["AC2", "AC5"], appends="AC5", read_back=True
+    ),
+}
 
 
-def test_delivers_differs_unread_contract_is_said_and_not_taken_as_empty() -> None:
-    why = "head abc of pkg#7 cannot be read in the local clone"
-    refusals, _, notes = _continued("AC1", HeadDelivers((), why))
-    assert refusals == ()
-    (note,) = notes
-    assert why in note
-    assert "not compared" in note
-    assert _continued("AC1", HeadDelivers(("AC1",)))[2] == []
+def _body(case: Case) -> str:
+    said = [f"continues-pr={PR}"]
+    if case.typed:
+        said.append(f"proves: {case.typed}")
+    if case.appends:
+        said.append(f"appends-criterion: {case.appends}")
+        said.append(
+            f"first step: onex ticket append-criteria OMN-1 --label {case.appends}"
+        )
+    return "\n".join(said)
 
 
-@pytest.mark.parametrize(
-    ("said", "pr", "kind"),
-    [
-        ((), "-", "code"),
-        ((f"cites-pr={PR}",), PR, "code"),
-        ((f"supersedes-pr={PR}",), PR, "code"),
-        ((), PR, "analysis"),
-    ],
-)
-def test_delivers_differs_line_that_delivers_no_continued_change_is_not_read(
-    said: tuple[str, ...], pr: str, kind: str
-) -> None:
-    refusals, asked, notes = _continued(
-        "AC1", HeadDelivers(("AC1", "AC2")), *said, pr=pr, kind=kind
-    )
-    assert asked == []
-    assert notes == []
-    assert not [r for r in refusals if r.startswith(MARK)]
-
-
-def test_delivers_differs_two_pull_requests_compare_the_pr_cell_only() -> None:
-    heads = {PR: HeadDelivers(("AC1",)), "pkg#8": HeadDelivers(("AC1", "AC2"))}
-    refusals, asked, _ = _continued("AC1", heads[PR], "cites-pr=pkg#8", heads=heads)
-    assert refusals == ()
-    assert asked == [(PR, TICKET)]
-
-
-def test_delivers_differs_batch_hands_the_reader_to_each_line() -> None:
-    quote = "\n".join([f"ticket-criteria: {TICKET}", *(f"> {c}" for c in MANY)])
-    brief = f"kind: code\nfix-site: pkg@dev:src/pkg/app.py\n{quote}\nproves: AC1"
-    ((_, refusals),) = batch_verdicts(
-        [["q-a", TICKET, "pkg", "lab", PR, brief, "sonnet"]],
-        live_criteria=MANY,
-        base_tree=_tree,
-        public_repos=frozenset(),
-        parked={},
-        now=NOW,
-        head_delivers=lambda *_: HeadDelivers(("AC1", "AC2")),
-    )
-    assert _cell(refusals) == "AC1, AC2"
-
-
-def test_delivers_differs_producer_row_that_drops_a_delivered_label_is_refused() -> (
-    None
-):
-    """The producer names only what one lane shows; the pre-pull-request check wants the whole list."""
+def _producer(case: Case) -> str:
+    live = [*SCOPE, APPENDED] if case.read_back else SCOPE
     row = build_producer_row(
         TICKET,
         "pkg",
         PR,
-        f"kind: code\ncontinues-pr={PR}",
+        f"kind: code\n{_body(case)}",
         ticket_title="Ticket title",
         ticket_text="src/pkg/app.py",
         ticket_state="Backlog",
-        live_criteria=CRITERIA,
+        live_criteria=live,
         pr_files=["src/pkg/app.py"],
-        pr_title="Change the thing",
-        contract={"delivers": ["AC1", "AC4"]},
+        pr_title="AC2: change the thing",
+        contract=None,
         tree_for=_tree,
         public_repos=frozenset(),
         parked={},
         now=NOW,
-        head_delivers=lambda *_: HeadDelivers(("AC1", "AC4")),
+        head_delivers=lambda *_: case.head,
     )
-    assert (row.status, row.brief) == ("refused", "")
-    assert _cell(row.refusals) == "AC1, AC4"
+    assert row.status == "write", row.refusals
+    return row.brief
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_delivers_corrected_at_the_producer_door(name: str) -> None:
+    case = CASES[name]
+    brief = _producer(case)
+    # The producer names the title's label itself, so AC2 is the author's there when the line types none.
+    assert _claim(brief) == list(delivers_of(brief))
+    assert sorted(_claim(brief)) == sorted({*case.want, "AC2"})
+    for said in case.said:
+        assert said in brief
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_delivers_corrected_at_queue_load(
+    name: str, door: _Door, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = CASES[name]
+    live = [*SCOPE, APPENDED] if case.read_back else SCOPE
+    monkeypatch.setattr(
+        fill,
+        "_ticket_reader",
+        lambda *_: lambda _ticket: TicketFacts("Backlog", "\n".join(live)),
+    )
+    monkeypatch.setattr(fill, "head_delivers_reader", lambda *_: lambda *_: case.head)
+    quote = ["ticket-criteria: OMN-1", *(f"> {c}" for c in SCOPE)]
+    brief = "\n".join(
+        ["kind: code", "Read at: 2026-12-14T19:00:00Z", *quote, _body(case)]
+    ).replace("\n", "\\n")
+    code, answer = door.load(f"q-a\tOMN-1\tomnimarket\tlab\t{PR}\t{brief}\tsonnet\n")
+    assert code == 0, answer
+    assert _claim(door.brief()) == case.want
+    assert door.delivers() == case.want
+    for said in case.said:
+        assert said in door.brief()
+
+
+def _scope_line(proves: str) -> str:
+    quote = ["ticket-criteria: OMN-1", *(f"> {c}" for c in SCOPE)]
+    brief = "\n".join(
+        ["kind: code", "Read at: 2026-12-14T19:00:00Z", *quote, f"proves: {proves}"]
+    ).replace("\n", "\\n")
+    return f"q-a\tOMN-1\tomnimarket\tlab\t{WATCHED_PR}\t{brief}\tsonnet\n"
+
+
+def test_delivers_corrected_change_is_printed_and_the_head_is_written(
+    door: _Door,
+) -> None:
+    door.head("delivers: [AC4]\n")
+    door.head("delivers: [AC2]\n")
+    first = _git(door.clone, "rev-parse", "HEAD")
+    code, answer = door.load(_scope_line("AC3"))
+    assert code == 0, answer
+    assert f"head-revision: {first}" in door.brief()
+    assert answer["delivers_corrected"]["q-a"].startswith("AC3 -> AC2, AC3")
+    # Another head: the list is worked out again from the line as written.
+    door.head("delivers: [AC3]\n")
+    second = _git(door.clone, "rev-parse", "HEAD")
+    code, answer = door.load(_scope_line("AC2"))
+    assert code == 0, answer
+    assert second != first
+    assert f"head-revision: {second}" in door.brief()
+    assert door.delivers() == ["AC2", "AC3"]
+
+
+@pytest.mark.parametrize(
+    ("contract", "want", "unresolved"),
+    [
+        ("delivers: []\n", ["AC2"], False),
+        ("title: t\n", ["AC2"], True),
+        ("delivers: [\n", ["AC2"], True),
+    ],
+)
+def test_delivers_corrected_real_contract_reads(
+    door: _Door, contract: str, want: list[str], unresolved: bool
+) -> None:
+    door.head(contract)
+    code, answer = door.load(_line(proves="AC2"))
+    assert code == 0, answer
+    assert door.delivers() == want
+    assert ("scope-unresolved:" in door.brief()) is unresolved
+
+
+def test_delivers_corrected_list_with_no_open_criterion_is_still_refused(
+    door: _Door,
+) -> None:
+    door.head("delivers: [AC1]\n")
+    brief = _line(proves="AC1").replace("- [ ] AC2: the door", "- [x] AC1: the door")
+    code, answer = door.load(brief)
+    assert code == fill.EXIT_LINE_REFUSED, answer
+    assert "carries no `proves:` line" in answer["refused"][0]["reason"]
+
+
+def test_delivers_corrected_neither_door_refuses_a_difference() -> None:
+    brief = _producer(Case(HeadDelivers(("AC2", "AC3")), "AC2", ["AC2", "AC3"]))
+    assert _claim(brief) == ["AC2", "AC3"]
+    assert "DELIVERS-LEFT-OUT" not in brief

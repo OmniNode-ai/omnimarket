@@ -140,6 +140,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     base_file_reader,
     continues_change,
     controller_kept_out_reader,
+    correct_delivers,
     delivers_of,
     doubled_label_refusals,
     head_delivers_of,
@@ -1743,12 +1744,15 @@ def _with_head_delivers(
     now: Callable[[], datetime],
     text: str,
     read: HeadDeliversReader,
-) -> tuple[str, dict[str, list[str]], list[dict[str, str]]]:
-    """The load's text with each continuing line's ``proves:`` replaced by its head contract's delivers list, the lists
-    used, and each line whose head was not read. A claimed job keeps the list it claimed: its head moves under it."""
+    read_ticket: TicketReader,
+) -> tuple[str, dict[str, list[str]], list[dict[str, str]], dict[str, str]]:
+    """The load's text with each continuing line's list corrected from its head (``correct_delivers``), the lists
+    used, each line whose head was not read, and each change made. A claimed job keeps the list it claimed: its head
+    moves under it."""
     out: list[str] = []
     used: dict[str, list[str]] = {}
     unread: list[dict[str, str]] = []
+    changes: dict[str, str] = {}
     for raw in text.splitlines():
         cells = raw.split("\t")
         if raw.startswith("#") or len(cells) < 6:
@@ -1757,25 +1761,39 @@ def _with_head_delivers(
         lane, ticket, pr = cells[0], cells[1], cells[4]
         written = cells[5].replace("\\n", "\n")
         brief = without_head_delivers(written)
-        if continues_change(pr, brief) and re.fullmatch(r"OMN-\d+", ticket):
-            found = read(pr, ticket)
-            labels = found.labels
+        if (
+            not is_read_only(brief)
+            and continues_change(pr, brief)
+            and re.fullmatch(r"OMN-\d+", ticket)
+        ):
+
+            def criteria(ticket: str = ticket) -> list[str] | None:
+                facts = read_ticket(ticket)
+                return None if facts is None else facts.description.splitlines()
+
+            scope = correct_delivers(ticket, brief, read(pr, ticket), criteria)
+            wanted = delivers_of(scope.brief)
             held = _stored_delivers(queue, lane)
             if (
                 held is not None
-                and held != (labels or delivers_of(brief))
+                and held != wanted
                 and _has_claimed(config, queue, lane, env, now())
             ):
-                labels = held if head_delivers_of(_brief_of(queue, lane)) else ()
-            elif found.unread:
-                unread.append({"lane": lane, "reason": found.unread})
-            if labels:
-                brief = with_head_delivers(brief, labels)
-                used[lane] = list(labels)
+                if head_delivers_of(_brief_of(queue, lane)):
+                    brief = with_head_delivers(brief, held)
+                    used[lane] = list(held)
+            else:
+                brief = scope.brief
+                if scope.unread:
+                    unread.append({"lane": lane, "reason": scope.unread})
+                else:
+                    used[lane] = list(wanted)
+                if scope.note:
+                    changes[lane] = scope.note
         if brief != written:
             cells[5] = brief.replace("\n", "\\n")
         out.append("\t".join(cells))
-    return "".join(f"{line}\n" for line in out), used, unread
+    return "".join(f"{line}\n" for line in out), used, unread, changes
 
 
 def load_text(
@@ -1797,13 +1815,15 @@ def load_text(
         raise LaneQueueError(f"queue-load --held --reason --until: {exc}") from exc
     clones = config["pr_state"]
     at_base = (Path(str(clones["clone_root"])), int(clones["git_timeout_seconds"]))
-    text, from_head, head_unread = _with_head_delivers(
+    ticket_reader = read_ticket or _ticket_reader(config, env)
+    text, from_head, head_unread, corrected = _with_head_delivers(
         config,
         queue,
         env,
         now,
         text,
         head_delivers_reader(env, *at_base),
+        ticket_reader,
     )
     lines, refused = split_lines(
         text,
@@ -1815,9 +1835,7 @@ def load_text(
         public_repos=config["public_repos"],
         umbrella_tickets=queue.umbrella_tickets,
     )
-    lines, doubled, labels_unread = _refuse_doubled_labels(
-        read_ticket or _ticket_reader(config, env), lines
-    )
+    lines, doubled, labels_unread = _refuse_doubled_labels(ticket_reader, lines)
     refused = (*refused, *doubled)
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
     lines = _with_repo_checks(lines, base_config_reader(*at_base))
@@ -1848,6 +1866,8 @@ def load_text(
         answer["head_delivers"] = stored_from_head
     if head_unread:
         answer["head_delivers_unread"] = head_unread
+    if changed_here := {k: v for k, v in corrected.items() if k in lines}:
+        answer["delivers_corrected"] = changed_here
     if labels_unread:
         answer["doubled_labels_unread"] = labels_unread
     return answer, tuple(refused)

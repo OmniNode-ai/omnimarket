@@ -734,17 +734,20 @@ def delivers_line(brief: str) -> str:
 #: The labels the pull request's head declares, written into a stored brief by the load and by nothing else: it keeps
 #: them out of the one-lane refusal when the plan step parses the line again (OMN-26961).
 _HEAD_DELIVERS_LINE = re.compile(r"(?m)^head-delivers:[ \t]*(.*)$")
-#: Any line a submitted brief writes under that key; the load drops each, so a line cannot exempt itself.
-_HEAD_DELIVERS_WRITTEN = re.compile(r"(?m)^[ \t]*head-delivers:.*(?:\n|$)")
+#: Any line a submitted brief writes under a key the doors write; each is dropped, so a line cannot exempt itself.
+_HEAD_DELIVERS_WRITTEN = re.compile(
+    r"(?m)^[ \t]*(?:head-delivers|head-revision|delivers-corrected|scope-unresolved):.*(?:\n|$)"
+)
 #: The two ways a brief says its pr cell is not continued.
 _NOT_CONTINUED = re.compile(r"(?:cites|supersedes)-pr=([\w.-]+#\d+)")
 
 
 class HeadDelivers(NamedTuple):
-    """The ``delivers`` list of the contract a pull request's head changes, or why it was not read."""
+    """The ``delivers`` list of the contract a pull request's head changes, or why it was not read, and that head."""
 
     labels: tuple[str, ...]
     unread: str = ""
+    revision: str = ""
 
 
 #: ``(repo#n, ticket)`` to the head's delivers list.
@@ -790,22 +793,28 @@ def head_delivers_reader(
         )
         if changed is None:
             return HeadDelivers(
-                (), f"head {head} of {pr} cannot be read in the local clone"
+                (), f"head {head} of {pr} cannot be read in the local clone", head
             )
         if not changed:
-            return HeadDelivers((), f"head {head} of {pr} changes no {contract}")
+            return HeadDelivers((), f"head {head} of {pr} changes no {contract}", head)
         shown = git(clone, "show", f"{head}:{contract}")
         try:
             data = None if shown is None else yaml.safe_load(shown)
         except yaml.YAMLError:
             data = None
+        listed = data.get("delivers") if isinstance(data, Mapping) else None
         named = contract_delivers(data) if isinstance(data, Mapping) else ()
         labels = tuple(dict.fromkeys(label.upper() for label in named))
-        if not labels or not all(_LABEL.fullmatch(label) for label in labels):
+        empty = isinstance(listed, list) and not listed
+        if not empty and (
+            not labels or not all(_LABEL.fullmatch(label) for label in labels)
+        ):
             return HeadDelivers(
-                (), f"{contract} at head {head} of {pr} has no delivers list to read"
+                (),
+                f"{contract} at head {head} of {pr} has no delivers list to read",
+                head,
             )
-        return HeadDelivers(labels)
+        return HeadDelivers(labels, revision=head)
 
     return read
 
@@ -1153,19 +1162,13 @@ def reading_trigger_refusals(ticket: str, brief: str) -> tuple[str, ...]:
     )
 
 
-class DeliversComparison(NamedTuple):
-    """A continued line's labels, the labels its pull request's head delivers, and the ticket's open labels."""
+class CorrectedList(NamedTuple):
+    """A continued job's list, what was left off it and why, and each appended label not yet on the ticket."""
 
-    proves: tuple[str, ...]
-    delivered: tuple[str, ...]
-    open_on_ticket: tuple[str, ...]
-
-
-class DeliversGap(NamedTuple):
-    """The delivered labels the line leaves out, and the labels its ``proves:`` cell has to name."""
-
-    left_out: tuple[str, ...]
-    cell: tuple[str, ...]
+    labels: tuple[str, ...]
+    dropped: tuple[tuple[str, str], ...]
+    missing: tuple[str, ...]
+    changed: bool
 
 
 def _label_number(label: str) -> int:
@@ -1173,48 +1176,121 @@ def _label_number(label: str) -> int:
     return int(label[2:]) if label.startswith("AC") and label[2:].isdigit() else 0
 
 
-def compare_delivers(asked: DeliversComparison) -> DeliversGap:
-    """The delivered labels the line leaves out, and the cell its ``proves:`` line has to name."""
-    proves = tuple(dict.fromkeys(label.upper() for label in asked.proves))
-    delivered = tuple(dict.fromkeys(label.upper() for label in asked.delivered))
-    open_on_ticket = {label.upper() for label in asked.open_on_ticket}
-    left_out = tuple(label for label in delivered if label not in proves)
-    if not left_out:
-        return DeliversGap((), ())
-    cell = tuple(
-        sorted(
-            dict.fromkeys(
-                [*delivered, *(label for label in proves if label in open_on_ticket)]
-            ),
-            key=_label_number,
+def corrected_list(
+    typed: Sequence[str],
+    head: Sequence[str],
+    appends: Sequence[str],
+    status: Mapping[str, str],
+) -> CorrectedList:
+    """The head's labels and the author's that are ``open`` in ``status``; an unchanged set keeps the typed order.
+
+    ``status`` maps each label read on the ticket to ``open``, ``closed`` or ``unprovable``.
+    """
+    typed_u, head_u, appends_u = (
+        tuple(dict.fromkeys(label.upper() for label in labels))
+        for labels in (typed, head, appends)
+    )
+    whys = {
+        "closed": "is closed on the ticket",
+        "unprovable": "is open and no code job can prove it",
+    }
+    labels: list[str] = []
+    dropped: list[tuple[str, str]] = []
+    missing: list[str] = []
+    for label in dict.fromkeys((*head_u, *typed_u, *appends_u)):
+        found = status.get(label)
+        if found == "open":
+            labels.append(label)
+        elif found is not None:
+            dropped.append((label, whys[found]))
+        elif label in appends_u:
+            missing.append(label)
+        else:
+            dropped.append((label, "is not a criterion of the ticket"))
+    changed = set(labels) != set(typed_u)
+    ordered = tuple(sorted(labels, key=_label_number)) if changed else typed_u
+    return CorrectedList(ordered, tuple(dropped), tuple(missing), changed)
+
+
+def _label_status(criteria: Collection[str]) -> dict[str, str]:
+    """Each labelled criterion of ``criteria`` as ``open``, ``closed`` or ``unprovable`` by one lane."""
+    out: dict[str, str] = {}
+    for raw in criteria:
+        text = _norm(raw)
+        if match := _QUOTE_LABEL.match(text):
+            if _TICKED.match(text):
+                out[match[1]] = "closed"
+            elif _outruns_lane(text[match.end() :].strip()):
+                out[match[1]] = "unprovable"
+            else:
+                out[match[1]] = "open"
+    return out
+
+
+class ScopeCorrection(NamedTuple):
+    """The brief a door stores for a continued line, what it changed (empty when nothing), and why it was not read."""
+
+    brief: str
+    note: str = ""
+    unread: str = ""
+
+
+#: The ticket's criterion lines, read now; None when it could not be read.
+CriteriaRead = Callable[[], Collection[str] | None]
+
+
+def correct_delivers(
+    ticket: str, brief: str, found: HeadDelivers, read_criteria: CriteriaRead
+) -> ScopeCorrection:
+    """The one rule of both doors for a continued line: correct its list from the head, never refuse a difference.
+
+    An ``appends-criterion:`` label joins only when ``read_criteria`` shows it on the ticket. An unread head keeps
+    the typed labels and says the scope is unresolved.
+    """
+    brief = without_head_delivers(brief)
+    status = _label_status(_quoted(ticket, brief))
+    unread = found.unread or (
+        "" if status else f"the line quotes no criteria of {ticket}"
+    )
+    revision = [f"head-revision: {found.revision}"] if found.revision else []
+    if unread:
+        said = (
+            f"scope-unresolved: {unread}; read `delivers:` of the head again before any proof is claimed, "
+            "and never take the list from this job's own change"
         )
-    )
-    return DeliversGap(left_out, cell)
-
-
-DELIVERS_LEFT_OUT = "DELIVERS-LEFT-OUT"
-#: Told each thing the door could not read, which refuses nothing.
-Say = Callable[[str], None]
-
-
-def _say_to_stderr(note: str) -> None:
-    sys.stderr.write(f"lane-queue {note}\n")
-
-
-def _left_out_refusals(
-    ticket: str, pr: str, brief: str, delivered: tuple[str, ...]
-) -> list[str]:
-    """The refusal of a continued line whose ``proves:`` leaves out a label its pull request's head delivers."""
-    gap = compare_delivers(
-        DeliversComparison(delivers_of(brief), delivered, open_labels(ticket, brief))
-    )
-    if not gap.left_out:
-        return []
-    return [
-        f"{DELIVERS_LEFT_OUT} {pr} on {ticket}: `proves:` leaves out {', '.join(gap.left_out)}, which `delivers:` of "
-        f"contracts/{ticket}.yaml at its head names, and the check before the pull request refuses that list; fix: "
-        f"put `proves: {', '.join(gap.cell)}` in place of the line's `proves:`"
-    ]
+        return ScopeCorrection(
+            "\n".join([brief.rstrip("\n"), *revision, said]), unread=unread
+        )
+    appends = tuple(label.upper() for label in _APPENDS.findall(_own_lines(brief)))
+    if appends:
+        back = _label_status(read_criteria() or ())
+        for label in appends:
+            status.pop(label, None)
+            if label in back:
+                status[label] = back[label]
+    typed = delivers_of(brief)
+    result = corrected_list(typed, found.labels, appends, status)
+    cell = ", ".join(result.labels)
+    parts: list[str] = []
+    if added := [label for label in result.labels if label not in typed]:
+        parts.append(f"added {', '.join(added)}")
+    parts += [f"{label} {why}" for label, why in result.dropped]
+    if result.missing:
+        parts.append(
+            f"missing {', '.join(result.missing)} (not read back from {ticket})"
+        )
+    note = ""
+    if parts:
+        note = "; ".join([f"{', '.join(typed) or 'none'} -> {cell or 'none'}", *parts])
+    lines = [_PROVES_LINE.sub("", brief).rstrip("\n") if result.changed else brief]
+    if result.changed and cell:
+        lines.append(f"proves: {cell}")
+    if cell:
+        lines.append(f"head-delivers: {cell}")
+    lines += revision
+    if note:
+        lines.append(f"delivers-corrected: {note}")
+    return ScopeCorrection("\n".join(lines), note=note)
 
 
 def row_verdict(
@@ -1234,35 +1310,13 @@ def row_verdict(
     last_partial_at: PartialAt | None = None,
     latest_roll_at: RollAt | None = None,
     host: str = "",
-    head_delivers: HeadDeliversReader | None = None,
-    say: Say = _say_to_stderr,
 ) -> tuple[str, ...]:
-    """Every refusal of one line, none when it may be sent; a row parked within 24 hours and still refused is one ``PARKED``.
-
-    ``head_delivers`` is asked only about a code line that continues the pull request of its ``pr`` cell.
-    """
-    left_out: list[str] = []
-    claimed = brief
-    if (
-        head_delivers is not None
-        and not is_read_only(brief)
-        and continues_change(pr, brief)
-    ):
-        found = head_delivers(pr, ticket)
-        if found.unread:
-            say(
-                f"HEAD-DELIVERS-UNREAD {pr} on {ticket}: {found.unread}; `proves:` was not compared"
-            )
-        else:
-            left_out = _left_out_refusals(ticket, pr, brief, found.labels)
-            # The head's labels are claimed by the change already, so one a lane cannot show refuses nothing.
-            claimed = f"{without_head_delivers(brief)}\nhead-delivers: {', '.join(found.labels)}"
+    """Every refusal of one line, none when it may be sent; a row parked within 24 hours and still refused is one ``PARKED``."""
     refusals = [
-        *left_out,
         *intake_problems(
             ticket,
             pr,
-            claimed,
+            brief,
             kept_out=kept_out,
             environ=environ,
             repo=repo,
@@ -1293,8 +1347,6 @@ def batch_verdicts(
     environ: Mapping[str, str] | None = None,
     last_partial_at: PartialAt | None = None,
     latest_roll_at: RollAt | None = None,
-    head_delivers: HeadDeliversReader | None = None,
-    say: Say = _say_to_stderr,
 ) -> list[tuple[str, tuple[str, ...]]]:
     """Exactly one ``(name, refusals)`` pair per input row, in order; a short row, blank name, comment or repeat is refused."""
     out: list[tuple[str, tuple[str, ...]]] = []
@@ -1332,8 +1384,6 @@ def batch_verdicts(
                         last_partial_at=last_partial_at,
                         latest_roll_at=latest_roll_at,
                         host=host,
-                        head_delivers=head_delivers,
-                        say=say,
                     ),
                 )
             )
@@ -1624,6 +1674,18 @@ def build_producer_row(
             return ProducerRow(status, "", (), pkey, proves.reason)
         parts += [_quote_block(ticket, live_criteria), pline]
     brief = "\n".join([*parts, body])
+    if (
+        head_delivers is not None
+        and site.kind != "analysis"
+        and continues_change(pr, brief)
+    ):
+        scope = correct_delivers(
+            ticket, brief, head_delivers(pr, ticket), lambda: live_criteria
+        )
+        brief = scope.brief
+        for said in (scope.note, scope.unread):
+            if said:
+                sys.stderr.write(f"lane-queue DELIVERS {pr} on {ticket}: {said}\n")
     refusals = row_verdict(
         ticket,
         repo,
@@ -1639,7 +1701,6 @@ def build_producer_row(
         environ=environ,
         last_partial_at=last_partial_at,
         latest_roll_at=latest_roll_at,
-        head_delivers=head_delivers,
     )
     if refusals:
         return ProducerRow(ROW_REFUSED, "", refusals)

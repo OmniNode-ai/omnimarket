@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The open-change backfill stores no line that leaves a delivered label of its pull request out (OMN-28196 AC4)."""
+"""The open-change backfill stores each continued line with its head's open labels (OMN-28196 AC4)."""
 
 from __future__ import annotations
 
@@ -32,7 +32,8 @@ pytestmark = pytest.mark.unit
 
 CRITERIA = (
     "- [ ] AC1: the door refuses -- falsifier: pytest tests/a.py",
-    "- [ ] AC2: integrated: the lab shows it -- falsifier: read the receipt",
+    "- [ ] AC2: the door says why -- falsifier: pytest tests/a.py",
+    "- [ ] AC3: integrated: the lab shows it -- falsifier: read the receipt",
 )
 
 
@@ -57,10 +58,11 @@ def _commit(clone: Path, path: str, text: str) -> str:
 
 
 @pytest.mark.parametrize(
-    ("delivers", "stored"), [("[AC1, AC2]", False), ("[AC1]", True)]
+    ("delivers", "want"),
+    [("[AC1, AC2]", "AC1, AC2"), ("[AC1, AC3]", "AC1"), ("[AC1]", "AC1")],
 )
-def test_delivers_differs_open_change_backfill(
-    tmp_path: Path, delivers: str, stored: bool
+def test_delivers_corrected_open_change_backfill(
+    tmp_path: Path, delivers: str, want: str
 ) -> None:
     clone = tmp_path / "pkg"
     clone.mkdir()
@@ -114,7 +116,7 @@ def test_delivers_differs_open_change_backfill(
     )
     names, skipped, unread = step((), now + timedelta(minutes=5), 1)
     assert unread == ()
-    assert names == (("q-pr-pkg-7",) if stored else ()), skipped
-    assert bool(queue.document("q-pr-pkg-7")) is stored
-    if not stored:
-        assert skipped == {"no-line-refused": 1}
+    assert names == ("q-pr-pkg-7",), skipped
+    brief = (queue.document("q-pr-pkg-7") or "").split("\t")[5]
+    assert f"head-delivers: {want}" in brief.replace("\\n", "\n")
+    assert f"head-revision: {head}" in brief

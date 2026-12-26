@@ -33,6 +33,7 @@ PR = "omnimarket#7"
 QUOTE = (
     "ticket-criteria: OMN-1",
     "> - [ ] AC2: the door refuses -- falsifier: pytest tests/a.py",
+    "> - [ ] AC3: the overlay names it -- falsifier: pytest tests/a.py",
     "> - [ ] AC4: integrated: the lab shows it -- falsifier: read the receipt",
 )
 
@@ -136,20 +137,20 @@ def _proves(brief: str) -> list[str]:
 
 
 @pytest.mark.parametrize("said", [(), (f"continues-pr={PR}",)])
-def test_the_head_list_replaces_the_line_s_proves(
+def test_the_head_list_joins_the_line_s_proves(
     door: _Door, said: tuple[str, ...]
 ) -> None:
-    door.head("delivers: [AC4, AC9]\n")
+    door.head("delivers: [AC3, AC4, AC9]\n")
     code, answer = door.load(_line(*said))
-    # AC4 is integrated: and AC9 is in no quote: the change already claims both, so neither refuses the line.
+    # AC4 is integrated: and AC9 is in no quote: neither goes on the list, and neither refuses the line.
     assert code == 0, answer
-    assert door.delivers() == ["AC4", "AC9"]
-    assert _proves(door.brief()) == ["AC4, AC9"]
-    assert answer["head_delivers"] == {"q-a": ["AC4", "AC9"]}
+    assert door.delivers() == ["AC2", "AC3"]
+    assert _proves(door.brief()) == ["AC2, AC3"]
+    assert answer["head_delivers"] == {"q-a": ["AC2", "AC3"]}
     assert "head_delivers_unread" not in answer
     # The plan step parses the stored line again, and the launch text carries the same list.
     stored = lane_queue.parse_line(door.queue.document("q-a") or "")
-    assert _proves(lane_queue.task_text(stored)) == ["AC4, AC9"]
+    assert _proves(lane_queue.task_text(stored)) == ["AC2, AC3"]
 
 
 @pytest.mark.parametrize(
@@ -203,15 +204,15 @@ def test_a_line_that_continues_nothing_keeps_its_proves(
 
 
 def test_a_claimed_job_keeps_its_list_when_the_head_moves(door: _Door) -> None:
-    door.head("delivers: [AC4]\n")
+    door.head("delivers: [AC3]\n")
     assert door.load(_line())[0] == 0
     assert door.queue.lease("q-a", "run-1")
     assert door.queue.complete("q-a", "run-1")
     # The claimed lane pushes a head with another list, and the same file is loaded again.
-    door.head("delivers: [AC2, AC4]\n")
+    door.head("delivers: [AC2]\n")
     code, answer = door.load(_line())
     assert code == 0, answer
-    assert door.delivers() == ["AC4"]
+    assert door.delivers() == ["AC2", "AC3"]
 
 
 def test_a_job_claimed_before_its_head_was_readable_keeps_its_list(
@@ -220,7 +221,7 @@ def test_a_job_claimed_before_its_head_was_readable_keeps_its_list(
     assert door.load(_line())[0] == 0
     assert door.queue.lease("q-a", "run-1")
     assert door.queue.complete("q-a", "run-1")
-    door.head("delivers: [AC4]\n")
+    door.head("delivers: [AC3]\n")
     code, answer = door.load(_line())
     assert code == 0, answer
     assert door.delivers() == ["AC2"]
