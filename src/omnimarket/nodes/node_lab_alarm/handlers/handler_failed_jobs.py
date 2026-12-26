@@ -9,6 +9,12 @@ writer restart alarm, the lab database reconcile) reached nobody. For each names
 that fails every five minutes is one episode, not one per Job. A Job that completed, or is still running, does not
 breach. A namespace that cannot be read, or an answer that is not a Job list, is INDETERMINATE and dominates: a partial
 read that found nothing wrong says nothing about the namespace it could not reach.
+
+With a ``backup_coverage`` block (OMN-28167) coverage is judged from the databases too: every running workload of a
+declared namespace whose image is one of the contract's database images, and every declared outside database, needs a
+coverage entry that names a required backup job or an exemption. One that has none is an ALARM, and so is a namespace
+list or a workload list that cannot be read, because a database nobody could see is not covered. These alarms are
+raised although a Job read failed in the same run.
 """
 
 from __future__ import annotations
@@ -18,6 +24,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from importlib import resources
 from importlib.resources.abc import Traversable
+from typing import Any
 
 import yaml
 
@@ -119,6 +126,48 @@ def _failures(document: str, namespace: str) -> tuple[int, list[_Failure]]:
     return len(items), failures
 
 
+def load_database_images(path: Traversable = CONTRACT) -> frozenset[str]:
+    """The image names that make a workload a database, from the node's contract."""
+    contract = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return frozenset(contract["backup_coverage_bounds"]["database_images"])
+
+
+def _image_name(image: str) -> str:
+    """The repository's last segment: registry, path, tag and digest dropped."""
+    return image.partition("@")[0].rsplit("/", 1)[-1].partition(":")[0]
+
+
+def _names(document: str, label: str) -> list[dict[str, Any]]:
+    """The items of a kubectl JSON list, each with a name, or raise JobsUnreadableError."""
+    try:
+        items = json.loads(document)["items"]
+        if not all(item["metadata"]["name"] for item in items):
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        raise JobsUnreadableError(f"{label}: the answer is not a list") from None
+    return list(items)
+
+
+def _databases(document: str, namespace: str, images: frozenset[str]) -> dict[str, str]:
+    """``<namespace>/<workload>`` to its database image, for every workload that is not scaled to zero."""
+    found: dict[str, str] = {}
+    for item in _names(document, namespace):
+        try:
+            spec = item["spec"]
+            containers = spec["template"]["spec"]["containers"]
+            matched = [
+                c["image"] for c in containers if _image_name(c["image"]) in images
+            ]
+            name = item["metadata"]["name"]
+        except (KeyError, TypeError, AttributeError):
+            raise JobsUnreadableError(
+                f"{namespace}: a workload entry names no containers"
+            ) from None
+        if matched and spec.get("replicas") != 0:
+            found[f"{namespace}/{name}"] = matched[0]
+    return found
+
+
 def _missing_success(
     document: str, subject: str, max_age_seconds: float, now: datetime
 ) -> tuple[str, str]:
@@ -207,21 +256,31 @@ class HandlerFailedJobs:
             readings.append(reading)
             if why:
                 missing[subject] = why
+        uncovered, covered = self._coverage()
+        readings.extend(covered)
         evidence = f"jobs read: {'; '.join(readings) or 'none'}"
+        unread = tuple(f"unreadable:{line.partition(' (')[0]}" for line in unreadable)
         if unreadable:
+            evidence = f"{evidence}; UNREADABLE: {'; '.join(unreadable)}"
+        # An uncovered database is reported although a Job read failed: an ALARM clears no other episode.
+        if unreadable and not uncovered:
             return self._finish(
                 request,
                 EnumFailedJobsOutcome.INDETERMINATE,
                 (),
                 tuple(readings),
-                tuple(f"unreadable:{line.partition(' (')[0]}" for line in unreadable),
-                f"{evidence}; UNREADABLE: {'; '.join(unreadable)}",
+                unread,
+                evidence,
             )
-        if breaches or missing:
+        if breaches or missing or uncovered:
             # One alarm per CronJob: a failed Job says more than the missing success it causes.
             lines = {
                 subject: f"{subject}: {why[:_DETAIL_LIMIT]}"
                 for subject, why in missing.items()
+            }
+            lines |= {
+                subject: f"{subject}: {why[:_DETAIL_LIMIT]}"
+                for subject, why in uncovered.items()
             }
             lines |= {
                 subject: self._alarm_line(subject, failure, counts[subject])
@@ -232,7 +291,7 @@ class HandlerFailedJobs:
                 EnumFailedJobsOutcome.ALARM,
                 tuple(lines[subject] for subject in sorted(lines)),
                 tuple(readings),
-                tuple(sorted(lines)),
+                (*sorted(lines), *unread),
                 evidence,
             )
         return self._finish(
@@ -243,6 +302,59 @@ class HandlerFailedJobs:
             (),
             f"{evidence}; no Job failed inside the {self._settings.window_seconds:g}s window",
         )
+
+    def _coverage(self) -> tuple[dict[str, str], list[str]]:
+        """Why each uncovered database or unread list alarms, by subject, and what was read."""
+        coverage = self._settings.backup_coverage
+        if coverage is None:
+            return {}, []
+        timeout = self._settings.timeout_seconds
+        alarms: dict[str, str] = {}
+        existing: set[str] | None = None
+        try:
+            existing = {
+                str(item["metadata"]["name"])
+                for item in _names(self._reader.read_namespaces(timeout), "namespaces")
+            }
+        except JobsUnreadableError as exc:
+            alarms["backup-coverage/namespaces"] = (
+                f"the namespace list cannot be read: {exc}"
+            )
+        images = load_database_images()
+        databases: dict[str, str] = {}
+        for namespace in coverage.namespaces:
+            subject = f"backup-coverage/{namespace}"
+            if existing is not None and namespace not in existing:
+                alarms[subject] = "the declared namespace does not exist"
+                continue
+            try:
+                databases |= _databases(
+                    self._reader.read_workloads(namespace, timeout), namespace, images
+                )
+            except JobsUnreadableError as exc:
+                alarms[subject] = f"its workload list cannot be read: {exc}"
+        databases |= dict.fromkeys(coverage.outside_databases, "")
+        entries = {entry.database: entry for entry in coverage.coverage}
+        required = {
+            f"{r.namespace}/{r.cronjob}" for r in self._settings.required_successes
+        }
+        exempt: list[str] = []
+        for database, image in sorted(databases.items()):
+            what = f"database {database}" + (
+                f" ({_image_name(image)})" if image else ""
+            )
+            entry = entries.get(database)
+            if entry is None:
+                why = f"{what} has no required backup job and no exemption"
+            elif entry.job and entry.job not in required:
+                why = f"{what} maps to {entry.job}, not one of required_successes"
+            else:
+                if entry.exempt_reason:
+                    exempt.append(f"{database} exempt ({entry.exempt_reason})")
+                continue
+            alarms[f"backup-coverage/{database}"] = why
+        reading = f"backup coverage: {len(databases)} databases"
+        return alarms, ["; ".join([reading, *exempt])]
 
     @staticmethod
     def _alarm_line(subject: str, failure: _Failure, count: int) -> str:
@@ -364,5 +476,6 @@ __all__ = [
     "CONDITION",
     "HandlerFailedJobs",
     "events_for",
+    "load_database_images",
     "load_topics",
 ]

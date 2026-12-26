@@ -4,10 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC32: a host on battery stops itself by its own declared charge and runtime limits, read from the
-  settings store, and not by the low-battery flag of its UPS. It also delivers AC34: the net unit installer takes a GPU
-  power limit from the settings store over any number the units file carries.
-delivers: ["AC32", "AC34"]
+  This change delivers AC17: the lab alarm judges backup coverage from the database workloads of the declared namespaces
+  and the declared outside databases, as well as from the named CronJobs. An uncovered database is an ALARM.
+delivers: ["AC17"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -103,7 +102,8 @@ dod_evidence:
   - id: "dod-omn28167-backup-must-succeed"
     description: >-
       A required CronJob that is stale, never succeeded or absent alarms once; a recent success and a new CronJob not
-      yet due read OK; an unreadable answer is never OK; the real adapter reads one CronJob. All fail at the merge base.
+      yet due read OK. A running database with no required job and no exemption alarms, as does a namespace or workload
+      list that cannot be read; an unreadable answer is never OK.
     source: "manual"
     binds_ac: ["AC17"]
     checks:
@@ -277,6 +277,7 @@ dod_evidence:
           tests/unit/delegation/test_routing_overlay_store_first.py
           tests/nodes/node_delegate_skill_orchestrator/test_late_answer_kept_omn28167.py
           tests/nodes/node_lab_alarm/test_lab_alarm_k3s_datastore.py
+          tests/nodes/node_lab_alarm/test_lab_alarm_failed_jobs.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_service_slice.py
           tests/nodes/node_failure_alarm_router_effect/test_host_unit_restarts_omn28167.py tests/nodes/node_host_installer_net_units/test_host_net_units_card_budget_omn28167.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py

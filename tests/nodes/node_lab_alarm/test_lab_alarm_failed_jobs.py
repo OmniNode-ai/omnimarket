@@ -522,3 +522,192 @@ def test_failed_jobs_real_adapter_reads_one_cronjob(tmp_path: Path) -> None:
         "json",
         "--ignore-not-found",
     ]
+
+
+# OMN-28167: backup coverage is judged from the databases that run, not only from the job names somebody listed.
+
+
+def _workload(
+    name: str, *images: str, kind: str = "StatefulSet", replicas: int = 1
+) -> dict[str, object]:
+    containers = [{"name": f"c{i}", "image": image} for i, image in enumerate(images)]
+    return {
+        "kind": kind,
+        "metadata": {"name": name, "namespace": _NAMESPACE},
+        "spec": {
+            "replicas": replicas,
+            "template": {"spec": {"containers": containers}},
+        },
+    }
+
+
+def _covering(
+    *workloads: dict[str, object],
+    coverage: tuple[dict[str, str], ...] = (),
+    outside: tuple[str, ...] = (),
+    namespaces: tuple[str, ...] | None = (_NAMESPACE,),
+) -> _Rig:
+    """A rig whose one required backup job is fresh; ``namespaces`` is what the cluster lists (None: it cannot)."""
+    rig = _required(_cronjob_document(last_success="2026-12-21T04:17:00Z"))
+    rig.reader.namespaces = namespaces
+    rig.reader.workloads = {_NAMESPACE: _job_list(*workloads)}
+    rig.handler._settings = ModelFailedJobsSettings.model_validate(
+        {
+            **rig.handler._settings.model_dump(),
+            "backup_coverage": {
+                "namespaces": [_NAMESPACE],
+                "outside_databases": list(outside),
+                "coverage": list(coverage),
+            },
+        }
+    )
+    return rig
+
+
+_JOB = f"{_NAMESPACE}/{_BACKUP}"
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        "postgres:16.4-alpine",
+        "registry.example:5000/mirror/postgres:16@sha256:" + "a" * 64,
+        "valkey/valkey:8.0-alpine",
+        "memgraph/memgraph:2.18.1",
+    ],
+)
+def test_failed_jobs_required_success_coverage_unmapped_database_alarms(
+    image: str,
+) -> None:
+    rig = _covering(_workload("example-db", image))
+    result = rig.handler.handle(_command())
+    assert result.outcome is EnumFailedJobsOutcome.ALARM
+    [alarm] = result.alarms
+    subject, _, detail = alarm.partition(": ")
+    assert subject == f"backup-coverage/{_NAMESPACE}/example-db"
+    assert "no required backup job and no exemption" in detail
+    assert len(rig.ledger.rows) == 1
+
+
+def test_failed_jobs_required_success_coverage_mapped_and_exempt_are_ok() -> None:
+    rig = _covering(
+        _workload("example-db", "postgres:16"),
+        _workload("example-cache", "example-app:1", "valkey/valkey:8.0"),
+        coverage=(
+            {"database": f"{_NAMESPACE}/example-db", "job": _JOB},
+            {
+                "database": f"{_NAMESPACE}/example-cache",
+                "exempt_reason": "a cache rebuilt from the database",
+            },
+            {"database": "example-outside-db", "job": _JOB},
+        ),
+        outside=("example-outside-db",),
+    )
+    result = rig.handler.handle(_command())
+    assert result.outcome is EnumFailedJobsOutcome.OK, result.alarms
+    assert any("3 databases" in line for line in result.readings)
+
+
+def test_failed_jobs_required_success_coverage_ignores_what_is_no_running_database() -> (
+    None
+):
+    rig = _covering(
+        _workload("example-app", "example/infisical:v1-postgres", kind="Deployment"),
+        _workload("example-off", "postgres:16", replicas=0),
+    )
+    assert rig.handler.handle(_command()).outcome is EnumFailedJobsOutcome.OK
+
+
+def test_failed_jobs_required_success_coverage_job_not_required_alarms() -> None:
+    rig = _covering(
+        _workload("example-db", "postgres:16"),
+        coverage=(
+            {"database": f"{_NAMESPACE}/example-db", "job": f"{_NAMESPACE}/unwatched"},
+        ),
+    )
+    result = rig.handler.handle(_command())
+    assert result.outcome is EnumFailedJobsOutcome.ALARM
+    assert "not one of required_successes" in result.alarms[0]
+
+
+def test_failed_jobs_required_success_coverage_unmapped_outside_database_alarms() -> (
+    None
+):
+    result = _covering(outside=("example-outside-db",)).handler.handle(_command())
+    assert result.outcome is EnumFailedJobsOutcome.ALARM
+    assert result.alarms[0].startswith("backup-coverage/example-outside-db: ")
+
+
+@pytest.mark.parametrize(
+    ("namespaces", "subject", "expected"),
+    [
+        pytest.param(
+            None,
+            "backup-coverage/namespaces",
+            "namespace list cannot be read",
+            id="list-unreadable",
+        ),
+        pytest.param(
+            ("example-other",),
+            f"backup-coverage/{_NAMESPACE}",
+            "does not exist",
+            id="declared-namespace-absent",
+        ),
+    ],
+)
+def test_failed_jobs_required_success_coverage_namespaces_not_read_alarm(
+    namespaces: tuple[str, ...] | None, subject: str, expected: str
+) -> None:
+    result = _covering(namespaces=namespaces).handler.handle(_command())
+    assert result.outcome is EnumFailedJobsOutcome.ALARM
+    [alarm] = result.alarms
+    assert alarm.startswith(f"{subject}: ")
+    assert expected in alarm
+
+
+def test_failed_jobs_required_success_coverage_alarms_while_jobs_are_unreadable() -> (
+    None
+):
+    rig = _covering()
+    rig.reader.unreadable = {_NAMESPACE: "cluster unreachable"}
+    rig.reader.namespaces = None
+    result = rig.handler.handle(_command())
+    assert result.outcome is EnumFailedJobsOutcome.ALARM
+    assert f"unreadable:{_NAMESPACE}" in result.reasons
+    subjects = [line.partition(": ")[0] for line in result.alarms]
+    assert subjects == [
+        f"backup-coverage/{_NAMESPACE}",
+        "backup-coverage/namespaces",
+    ]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        pytest.param({"database": "a/b"}, id="neither"),
+        pytest.param({"database": "a/b", "exempt_reason": "  "}, id="blank-reason"),
+        pytest.param(
+            {"database": "a/b", "job": "a/c", "exempt_reason": "why"}, id="both"
+        ),
+    ],
+)
+def test_failed_jobs_required_success_coverage_entry_names_a_job_or_a_reason(
+    entry: dict[str, str],
+) -> None:
+    with pytest.raises(ValueError, match="exactly one of job or exempt_reason"):
+        _covering(coverage=(entry,))
+
+
+def test_failed_jobs_required_success_coverage_reads_through_kubectl(
+    tmp_path: Path,
+) -> None:
+    stub = tmp_path / "kubectl"
+    stub.write_text(f"#!/bin/sh\necho \"$@\" >> {tmp_path}/argv\necho '{{}}'\n")
+    stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
+    reader = SshKubectlJobReader((str(stub),))
+    reader.read_namespaces(30)
+    reader.read_workloads(_NAMESPACE, 30)
+    assert (tmp_path / "argv").read_text().splitlines() == [
+        "get namespaces -o json",
+        f"get deployments,statefulsets,daemonsets -n {_NAMESPACE} -o json",
+    ]

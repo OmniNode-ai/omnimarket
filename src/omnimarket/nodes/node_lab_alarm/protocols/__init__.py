@@ -360,6 +360,14 @@ class ProtocolJobReader(Protocol):
         """One CronJob as ``kubectl get cronjob -o json``; empty when it does not exist, or raise JobsUnreadableError."""
         ...
 
+    def read_namespaces(self, timeout: float) -> str:
+        """The cluster's namespaces as ``kubectl get namespaces -o json``, or raise JobsUnreadableError."""
+        ...
+
+    def read_workloads(self, namespace: str, timeout: float) -> str:
+        """The namespace's Deployments, StatefulSets and DaemonSets as one JSON list, or raise JobsUnreadableError."""
+        ...
+
 
 class K3sDatastoreUnreadableError(Exception):
     """The server's journal or database size could not be read; the message names the cause."""
