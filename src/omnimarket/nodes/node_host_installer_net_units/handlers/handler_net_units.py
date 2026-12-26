@@ -118,13 +118,17 @@ PowerLimitsReader = Callable[[], ModelGpuPowerLimitsOverlay]
 POWER_LIMITS_OVERLAY_ID = "gpu_power_limits"
 
 
+#: The return code of a command that did not run or did not end within our wait.
+COMMAND_NOT_FINISHED = 127
+
+
 def run_command(argv: list[str]) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
             argv, capture_output=True, text=True, check=False, timeout=120
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        return subprocess.CompletedProcess(argv, 127, "", str(exc))
+        return subprocess.CompletedProcess(argv, COMMAND_NOT_FINISHED, "", str(exc))
 
 
 def load_contract(contract_path: Path | None = None) -> dict[str, Any]:
@@ -1595,6 +1599,12 @@ class HandlerNetUnits:
 
     def systemctl(self, *args: str) -> subprocess.CompletedProcess[str]:
         done = self.run([*self.sudo, "systemctl", *args])
+        if (
+            done.returncode == COMMAND_NOT_FINISHED
+            and args[0] in ("start", "restart")
+            and self.start_finished(args[1])
+        ):
+            return subprocess.CompletedProcess(done.args, 0, done.stdout, "")
         if done.returncode and args[0] in (
             "daemon-reload",
             "enable",
@@ -1605,6 +1615,22 @@ class HandlerNetUnits:
                 f"systemctl {' '.join(args)} failed ({done.returncode}): {done.stderr.strip()}"
             )
         return done
+
+    def start_finished(self, service: str) -> bool:
+        """Whether a start that outlived our own wait ended with the service active.
+
+        systemd goes on with the start and ends it at the unit's own ``TimeoutStartSec``, so that is the limit here too.
+        A service that failed and waits for its automatic restart also reads ``activating``; it has not started.
+        """
+        while True:
+            read = self.slice_properties(service, ["ActiveState", "SubState"])
+            state = read.get("ActiveState", "")
+            if (
+                state not in ("activating", "deactivating")
+                or read.get("SubState") == "auto-restart"
+            ):
+                return state == "active"
+            self.sleep(float(self.contract["service_start"]["read_interval_seconds"]))
 
     def is_active(self, service: str) -> bool:
         done = self.run(["systemctl", "is-active", service])

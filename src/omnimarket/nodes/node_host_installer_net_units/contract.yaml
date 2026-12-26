@@ -93,6 +93,11 @@ unit_kinds:
     destination_suffix: .conf
     needs_service: false
     restarts_service: systemd-resolved.service
+# A start that takes longer than the installer waits for one command goes on in systemd (OMN-18925): a model server read its
+# model from disk for 173 seconds and the install was called a failure. The service's state is then read at this interval
+# until systemd ends the start, at the latest at the unit's own `TimeoutStartSec`.
+service_start:
+  read_interval_seconds: 5
 # A `server-package` unit (a host capability, not a file): the host carries the binaries a package provides. The unit
 # declares one `package` and the `binaries` it must provide; the package must match `package_pattern` and every binary
 # must be one of `binaries_allowed`, so an overlay can install a PostgreSQL server package and nothing else. The install
