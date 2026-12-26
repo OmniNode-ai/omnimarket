@@ -218,10 +218,9 @@ class HandlerLaneFillTick:
         endings = tuple(e.lane for e in settled.endings)
         ended = _ended_since(self._read_previous(), lanes, endings, self._not_workers)
         # Lanes end faster than passes come, so filling to the floor alone leaves the average under it (OMN-28003 AC11).
-        room = 0
-        if running < floor_bound:
-            free = max(0, ceiling - running - others)
-            room = min(free, floor_bound - running + ended)
+        # A count at the floor with lanes ending is under it before the next pass, so it replaces them too (OMN-19998).
+        free = max(0, ceiling - running - others)
+        room = max(0, min(free, floor_bound - running + ended))
 
         try:
             placer = self._make_placer(settings)
