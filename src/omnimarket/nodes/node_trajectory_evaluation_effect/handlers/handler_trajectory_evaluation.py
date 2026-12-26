@@ -58,6 +58,7 @@ from omnimarket.nodes.node_trajectory_evaluation_effect.models.model_trajectory_
 )
 from omnimarket.nodes.node_trajectory_evaluation_effect.models.model_trajectory_evaluation import (
     ModelEvaluationPacing,
+    ModelEvaluatorRetry,
     ModelStatusPoll,
     ModelTrajectoryEvaluationAccepted,
     ModelTrajectoryEvaluationFailed,
@@ -172,6 +173,7 @@ class HandlerTrajectoryEvaluation:
         data = yaml.safe_load(_CONTRACT.read_text(encoding="utf-8"))
         self._scoping = ModelWorkUnitScoping.model_validate(data["work_unit_scoping"])
         self._poll = ModelStatusPoll.model_validate(data["status_poll"])
+        self._retry_block = data["evaluator_retry"]
         pacing = ModelEvaluationPacing.model_validate(data["evaluation_pacing"])
         self._clock: ProtocolClock = clock or _SystemClock()
         self._environ = environ
@@ -353,6 +355,7 @@ class HandlerTrajectoryEvaluation:
             backend_receipt_id=receipt_id,
             verdict_state="completed" if status.terminal else "pending",
             verdict=status.verdict if status.terminal else None,
+            backend_status_at=status.backend_status_at,
         )
 
     # -- shared --------------------------------------------------------------
@@ -417,6 +420,8 @@ class HandlerTrajectoryEvaluation:
                 org_id=org.get_secret_value(),
                 token=token,
                 transport=self._evaluator_transport,
+                sleep=self._clock.sleep,
+                retry=ModelEvaluatorRetry.model_validate(self._retry_block),
             )
         except (SecretResolutionError, SecretStoreConfigurationError, ValueError):
             # Never the exception text: it may name a store path or a value.
@@ -446,7 +451,7 @@ class HandlerTrajectoryEvaluation:
         self, cid: UUID, exc: EvaluatorError
     ) -> ModelTrajectoryEvaluationRefused | ModelTrajectoryEvaluationFailed:
         if isinstance(exc, EvaluatorRateLimitedError):
-            return self._fail(cid, Reason.EVALUATOR_RATE_LIMITED)
+            return self._fail(cid, Reason.BACKEND_RATE_LIMITED)
         if isinstance(exc, EvaluatorRejectedError):
             if exc.credit_exhausted:
                 self._pacer.trip_credit_stop()

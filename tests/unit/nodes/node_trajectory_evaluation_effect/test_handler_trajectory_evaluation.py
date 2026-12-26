@@ -293,7 +293,7 @@ async def test_evaluator_errors_map_to_outcomes() -> None:
     ev.fail_with = EvaluatorRateLimitedError("slow down", status_code=429)
     out = await handler.handle(submit_cmd())
     assert isinstance(out, ModelTrajectoryEvaluationFailed)
-    assert out.reason == "evaluator_rate_limited"
+    assert out.reason == "backend_rate_limited"
     assert out.retryable
     ev.fail_with = EvaluatorTransportError("boom")
     out = await handler.handle(submit_cmd())
@@ -304,13 +304,18 @@ async def test_evaluator_errors_map_to_outcomes() -> None:
 
 
 async def test_outcomes_carry_no_wall_clock_field() -> None:
+    def time_fields(model: type) -> set[str]:
+        return {n for n in model.model_fields if "time" in n or n.endswith("_at")}
+
     for model in (
         ModelTrajectoryEvaluationAccepted,
         ModelTrajectoryEvaluationRefused,
         ModelTrajectoryEvaluationFailed,
-        ModelTrajectoryEvaluationStatus,
     ):
-        assert not {n for n in model.model_fields if "time" in n or n.endswith("_at")}
+        assert not time_fields(model)
+    # A status outcome carries the time the backend recorded, never the time
+    # this process handled the command, so a replayed read is byte-identical.
+    assert time_fields(ModelTrajectoryEvaluationStatus) == {"backend_status_at"}
 
 
 async def test_one_log_line_per_outbound_call_without_body(
