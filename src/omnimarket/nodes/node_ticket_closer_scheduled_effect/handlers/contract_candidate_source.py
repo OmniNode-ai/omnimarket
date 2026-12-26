@@ -92,7 +92,8 @@ class GitCloneMergeReader:
     and the newest committer time across clones. A repository that cannot be read — no
     clone, no ``origin`` branch, a failed log — is skipped, and so is every repository
     past ``max_git_processes`` for the run: the answer comes from the repositories that
-    were read, and an id no read repository names is absent.
+    were read, an id no read repository names is absent, and ``unread_repositories``
+    names the rest.
     """
 
     # An id as the per-ticket grep matched it: not glued to a digit on either side.
@@ -131,6 +132,11 @@ class GitCloneMergeReader:
             timeout=GitCloneMergeReader._GIT_TIMEOUT_SECONDS,
         )
 
+    @classmethod
+    def run_git(cls, clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        """One git read of a clone, in the bound and environment the merge reads use."""
+        return cls._git(clone, *args)
+
     def _index(self, clone: Path, ref: str) -> dict[str, tuple[int, str]] | None:
         """The first commit naming each id on the clone's ref, in log order; None when
         the log cannot be read."""
@@ -151,34 +157,56 @@ class GitCloneMergeReader:
                 index.setdefault(ticket_id, (when, sha.strip()))
         return index
 
-    def merge_many(self, ticket_ids: Collection[str]) -> dict[str, tuple[str, str]]:
-        """The (clone path, merge sha) of each id's newest merge; ids with none absent."""
-        wanted = frozenset(ticket_ids)
-        newest: dict[str, tuple[int, str, Path]] = {}
+    def _scan(
+        self, wanted: frozenset[str]
+    ) -> dict[str, dict[str, tuple[int, str, Path]]]:
+        """Each id's newest merge on each repository read, by repository name.
+
+        ``unread_repositories`` names every repository not read: one with no clone, one
+        whose log failed and one past the process bound.
+        """
+        found: dict[str, dict[str, tuple[int, str, Path]]] = {}
         unread: list[str] = []
-        self.unread_repositories = ()
         spawned = 0
         for repository in self._overlay.pr_repositories:
             clone = clone_path(self._home, repository)
-            if not clone.is_dir():
-                continue
-            if spawned >= self._max_git_processes:
-                break
-            spawned += 1
-            try:
-                index = self._index(clone, f"origin/{repository.default_branch}")
-            except subprocess.TimeoutExpired:
-                index = None
+            index = None
+            if clone.is_dir() and spawned < self._max_git_processes:
+                spawned += 1
+                try:
+                    index = self._index(clone, f"origin/{repository.default_branch}")
+                except subprocess.TimeoutExpired:
+                    index = None
             if index is None:
                 unread.append(repository.name)
-                self.unread_repositories = tuple(unread)
                 continue
-            for ticket_id in wanted & index.keys():
-                when, sha = index[ticket_id]
+            found[repository.name] = {
+                ticket_id: (*index[ticket_id], clone)
+                for ticket_id in wanted & index.keys()
+            }
+        self.unread_repositories = tuple(unread)
+        return found
+
+    def merge_many(self, ticket_ids: Collection[str]) -> dict[str, tuple[str, str]]:
+        """The (clone path, merge sha) of each id's newest merge; ids with none absent."""
+        newest: dict[str, tuple[int, str, Path]] = {}
+        for merges in self._scan(frozenset(ticket_ids)).values():
+            for ticket_id, (when, sha, clone) in merges.items():
                 held = newest.get(ticket_id)
                 if held is None or when > held[0]:
                     newest[ticket_id] = (when, sha, clone)
         return {t: (str(clone), sha) for t, (_, sha, clone) in newest.items()}
+
+    def merges_by_repository(self, ticket_id: str) -> dict[str, tuple[str, str]]:
+        """The (clone path, merge sha) of the id's newest merge in each repository,
+        the newest of them first."""
+        held = [
+            (name, merges[ticket_id])
+            for name, merges in self._scan(frozenset((ticket_id,))).items()
+            if ticket_id in merges
+        ]
+        held.sort(key=lambda item: item[1][0], reverse=True)
+        return {name: (str(clone), sha) for name, (_, sha, clone) in held}
 
     def merge(self, ticket_id: str) -> tuple[str, str] | None:
         return self.merge_many((ticket_id,)).get(ticket_id)
