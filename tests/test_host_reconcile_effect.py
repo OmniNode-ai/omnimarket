@@ -1271,3 +1271,84 @@ def test_absent_shadow_repair_without_a_wrapper_file_creates_nothing(
     result = handler(RecordingEvaluator(), RecordingPublisher()).handle(command(root))
     assert not shadow.is_symlink()
     assert all(s.surface != "onex-path-shadow" for s in result.surfaces)
+
+
+def advance_after_delegate(seed: Path) -> str:
+    """Delegate script lines that merge to origin after the delegate's own fetch."""
+    return (
+        f'printf "raced\\n" > "{seed}/raced"\n'
+        f'git -C "{seed}" add raced\n'
+        f'git -C "{seed}" commit -qm raced\n'
+        f'git -C "{seed}" push -q origin dev\n'
+    )
+
+
+@pytest.mark.parametrize(
+    ("delegate_step", "verdict"),
+    [
+        ('fetch -q origin dev\ngit -C "$c" reset -q --hard origin/dev', "MOVED"),
+        ("fetch -q origin dev", "DID_NOT_MOVE"),
+        ("status --short", "DID_NOT_MOVE"),
+    ],
+    ids=["landed-on-delegate-tip", "fetched-not-moved", "did-nothing"],
+)
+def test_clone_verdict_when_the_branch_advances_after_the_delegate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    delegate_step: str,
+    verdict: str,
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch, behind=True)
+    seed = tmp_path / "seed"
+    delegate_tip = run_git(seed, "rev-parse", "HEAD")
+    (
+        root / "omnibase_infra/scripts/runtime_build/reconcile_deploy_clones.sh"
+    ).write_text(
+        "for repo in omnibase_infra omnimarket; do\n"
+        'c="$OMNI_HOME/$repo"\n'
+        f'git -C "$c" {delegate_step}\n'
+        "done\n" + advance_after_delegate(seed)
+    )
+
+    result = handler(RecordingEvaluator(), RecordingPublisher()).handle(command(root))
+
+    assert run_git(seed, "rev-parse", "HEAD") != delegate_tip
+    assert [s.verdict for s in result.surfaces[:2]] == [verdict, verdict]
+
+
+@pytest.mark.parametrize(
+    ("ahead", "delegate_step", "verdict"),
+    [
+        (0, "status --short", "ALREADY_AT_TARGET"),
+        (1, "status --short", "DID_NOT_MOVE"),
+        (2, "reset -q --hard HEAD~1", "DID_NOT_MOVE"),
+    ],
+    ids=["already-on-delegate-tip", "ahead-of-delegate-tip", "moved-back"],
+)
+def test_clone_the_delegate_left_alone_when_the_branch_advances_after_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ahead: int,
+    delegate_step: str,
+    verdict: str,
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch, behind=False)
+    seed = tmp_path / "seed"
+    if ahead:
+        # Commits the clones hold and origin gets only with the later merge.
+        for index in range(ahead):
+            run_git(seed, "commit", "-q", "--allow-empty", "-m", f"ahead {index}")
+        for repo in ("omnibase_infra", "omnimarket"):
+            run_git(root / repo, "fetch", "-q", str(seed), "dev")
+            run_git(root / repo, "reset", "-q", "--hard", "FETCH_HEAD")
+    (
+        root / "omnibase_infra/scripts/runtime_build/reconcile_deploy_clones.sh"
+    ).write_text(
+        "for repo in omnibase_infra omnimarket; do\n"
+        f'git -C "$OMNI_HOME/$repo" {delegate_step}\n'
+        "done\n" + advance_after_delegate(seed)
+    )
+
+    result = handler(RecordingEvaluator(), RecordingPublisher()).handle(command(root))
+
+    assert [s.verdict for s in result.surfaces[:2]] == [verdict, verdict]

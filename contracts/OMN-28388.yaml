@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28388
+title: "Workspace reconcile reports FAILED for a clone that reached the tip its delegate fetched"
+summary: >-
+  The clone surfaces were judged against a tip fetched again after the delegate, so a merge during the run failed a clone
+  that had landed. A HEAD that reached the tip read before the second fetch is now accepted. A clone that did not move and
+  is not exactly on that tip still fails; one already on it reads ALREADY_AT_TARGET. This does not change the module any
+  scheduled host tick runs.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28388-delegate-tip
+    statement: A clone on the delegate's tip passes and an unmoved clone behind it fails.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a clone whose HEAD reached the tip the delegate fetched is not judged DID_NOT_MOVE when the branch advances before the second fetch, and a clone whose HEAD did not move while the delegate ran is still DID_NOT_MOVE -- falsifier: pytest of the node with an origin that advances between the two fetches fails without the change"
+evidence_requirements:
+  - kind: tests
+    description: The node run with scripted delegates and a local origin that advances after the delegate's fetch.
+    command: uv run --frozen pytest tests/test_host_reconcile_effect.py -q --no-cov -n 0 -p no:randomly -k advances_after
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28388-delegate-tip
+    description: A clone on the delegate's tip passes and an unmoved clone fails when origin advances mid-run.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_host_reconcile_effect.py -q --no-cov -n 0 -p no:randomly -k advances_after
+        cwd: .
+    ac_bindings:
+      - label: "AC1"
+        criterion_hash: "64a0e5e268866fb655b96620ad1fb5bfabda9359ff84aac804acd25ce7ff65b4"
+        proposed_by: "lane=q-hookrest-reconcilerace-1755"
+  - id: dod-omn28388-deploy-read
+    description: >-
+      Hosted deploy check with no lab route: gh api reads the handler at the checked-out commit and finds the read of the
+      delegate's tip; the file does not hold it at the merge base.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: >-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_host_reconcile_effect/handlers/handler_host_reconcile_effect.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "delegate_tips[repo]" > /dev/null'
+        cwd: .
+  - id: dod-omn28388-integration-proof
+    description: >-
+      The node runs against real git clones and a moving origin on a lab worker at the pushed revision. It binds no
+      criterion and does not read a running schedule.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28388 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_host_reconcile_effect.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

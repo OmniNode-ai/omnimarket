@@ -870,16 +870,29 @@ class _ReconcilePass:
                     ],
                     owner=True,
                 )
+        # The tip the delegate fetched, read before the second fetch moves it (OMN-28388).
+        ref = f"origin/{self.request.branch}"
+        delegate_tips = {
+            repo: self.git(self.root / repo, "rev-parse", ref) for repo in repos
+        }
         fetch()
         for repo in repos:
             clone = self.root / repo
             health = self.verify("clone-health", "--clone", str(clone))
             if health.returncode == 0:
+                after = self.git(clone, "rev-parse", "HEAD")
+                tip = self.git(clone, "rev-parse", ref)
+                # A HEAD that reached the delegate's tip is not behind because of a later merge.
+                # Short of or past that tip, HEAD counts only if it moved forward.
+                reached = after == delegate_tips[repo] or (
+                    after != before[repo]
+                    and self.passed_through(clone, after, before[repo], tip)
+                )
+                landed = reached and self.passed_through(
+                    clone, after, delegate_tips[repo], tip
+                )
                 self.movement(
-                    f"clone:{repo}",
-                    before[repo],
-                    self.git(clone, "rev-parse", "HEAD"),
-                    self.git(clone, "rev-parse", f"origin/{self.request.branch}"),
+                    f"clone:{repo}", before[repo], after, after if landed else tip
                 )
             else:
                 cells = health.stdout.strip().split("\t", 2)
