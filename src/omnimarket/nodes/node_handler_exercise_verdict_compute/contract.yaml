@@ -47,6 +47,9 @@ event_bus:
 
 runtime_dispatch:
   external_trigger: "Direct Python invocation: the handler exercise judges a run with it; the dispatching side is not yet built."
+  on_demand:
+    command: uv run python -m omnibase_core.cli.cli_commands node node_handler_exercise_verdict_compute --input <request.json>
+    owner: OmniNode Platform Team
 
 descriptor:
   node_archetype: compute
