@@ -54,6 +54,19 @@ class ModelCriterionClaim(BaseModel):
     label: str = Field(..., min_length=1, description="Canonical criterion label.")
 
 
+class ModelCriterionStatement(BaseModel):
+    """One ``requirements[].acceptance`` statement under a label."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    label: str = Field(..., min_length=1, description="Canonical criterion label.")
+    text: str = Field(
+        ...,
+        min_length=1,
+        description="The statement, whitespace runs collapsed to one space.",
+    )
+
+
 class ModelCriteriaPins(BaseModel):
     """The criteria a ticket contract recorded, read from the contract alone."""
 
@@ -80,6 +93,10 @@ class ModelCriteriaPins(BaseModel):
             "is not append-only, so a declaration is edited away, never retired."
         ),
     )
+    statements: tuple[ModelCriterionStatement, ...] = Field(
+        default=(),
+        description="Every acceptance statement the requirements write under a label.",
+    )
     claims: tuple[ModelCriterionClaim, ...] = Field(
         default=(),
         description="Every item claim on a label, before any retirement (OMN-18406).",
@@ -104,4 +121,9 @@ class ModelCriteriaPins(BaseModel):
     )
 
 
-__all__ = ["ModelCriteriaPins", "ModelCriterionClaim", "ModelCriterionPin"]
+__all__ = [
+    "ModelCriteriaPins",
+    "ModelCriterionClaim",
+    "ModelCriterionPin",
+    "ModelCriterionStatement",
+]
