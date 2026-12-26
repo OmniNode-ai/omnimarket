@@ -28,6 +28,9 @@ dependencies:
     dependency_type: node
     required: true
     description: node_claude_review_budget_reducer performs pure reservation transitions.
+metadata:
+  # OMN-27099: the effect's Postgres store opens the connection to the shared counter itself.
+  transport_type: database
 handler:
   module: omnimarket.nodes.node_claude_review_budget_admission_effect.handlers.handler_review_budget_admission
   class: HandlerClaudeReviewBudgetAdmission
