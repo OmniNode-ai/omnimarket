@@ -72,7 +72,7 @@ def test_run_command_check_executes_the_routed_argv(
     seen: list[str] = []
 
     def fake_execute(
-        self: EvidenceCollector, cmd_str: str, *args: object
+        self: EvidenceCollector, cmd_str: str, *args: object, **kwargs: object
     ) -> tuple[bool, str]:
         seen.append(cmd_str)
         return True, "ok"

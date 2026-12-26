@@ -4924,6 +4924,7 @@
   "tests/unit/nodes/node_dod_verify/test_handler_dod_evidence_github_effect.py": 0.28,
   "tests/unit/nodes/node_dod_verify/test_independent_acceptance.py": 2.02,
   "tests/unit/nodes/node_dod_verify/test_main_receipt_write.py": 11.43,
+  "tests/unit/nodes/node_dod_verify/test_no_test_executed_is_not_verified.py": 20.0,
   "tests/unit/nodes/node_dod_verify/test_omn16824_test_passes_semantics.py": 0.22,
   "tests/unit/nodes/node_dod_verify/test_omn_13857_contract_repo_dir.py": 0.07,
   "tests/unit/nodes/node_dod_verify/test_omn_13888_supersession_and_rider.py": 0.16,

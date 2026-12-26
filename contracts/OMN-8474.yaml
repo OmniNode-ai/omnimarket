@@ -1,0 +1,53 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-8474"
+title: "The definition-of-done verifier does not grade a pytest run that executed no test as verified"
+summary: >-
+  Delivers AC2: a command check whose pytest run exits 0 with every test skipped or deselected is graded failed.
+  AC1 states the same behaviour under another falsifier and is not claimed here.
+delivers: ["AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn8474-no-test-is-not-proof"
+    statement: "A pytest run that executed no test does not count as proof."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: isolated: a command check whose pytest run executed no test (every test skipped or deselected) is not graded verified -- falsifier: uv run pytest tests/ -q -k dod_verify_no_test_executed_is_not_verified, fails at the merge base"
+      - id: "AC2"
+        statement: "AC2: isolated: a command check whose pytest run executed no test (every test skipped or deselected) is not graded verified -- falsifier: uv run pytest tests/unit/nodes/node_dod_verify/test_no_test_executed_is_not_verified.py -q, fails at the merge base"
+evidence_requirements:
+  - kind: "tests"
+    description: "The no-test-executed tests pass."
+    command: "uv run pytest tests/unit/nodes/node_dod_verify/test_no_test_executed_is_not_verified.py -q --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn8474-no-test-executed"
+    description: "Binds AC2: real pytest runs with every selected test skipped are graded failed; runs that executed a test stay verified."
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_no_test_executed_is_not_verified.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn8474-integration-proof"
+    description: "The pushed head, run on a lab host, passes the no-test-executed tests. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-closerskip8474-0049 -- uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_no_test_executed_is_not_verified.py -q --no-cov
+        cwd: "."
+  - id: "dod-omn8474-deploy-probe"
+    description: "Deploy probe: the evidence collector at the checked-out commit reads the pytest result on a zero exit, which the merge base does not."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py?ref=$(git rev-parse HEAD)" -H "Accept: application/vnd.github.raw" | grep -F "pytest_ran_no_test(stdout, stderr)" > /dev/null'
+        cwd: "."
