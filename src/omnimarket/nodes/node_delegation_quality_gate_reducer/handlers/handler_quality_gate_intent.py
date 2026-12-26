@@ -21,6 +21,9 @@ from uuid import uuid4
 from omnibase_core.models.delegation.wire import ModelQualityGateIntent
 from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutput
 
+from omnimarket.models.delegation.delegation_failed_check_names import (
+    failed_check_names,
+)
 from omnimarket.models.delegation.wire.model_named_test_run import ModelNamedTestRun
 from omnimarket.nodes.contract_topics import contract_publish_topics
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate import (
@@ -107,11 +110,22 @@ class HandlerQualityGateIntent:
             )
         logger.info(
             "HandlerQualityGateIntent resolved: passed=%s score=%.3f "
-            "score_verified=%s unverified_because=%s correlation_id=%s",
+            "score_verified=%s unverified_because=%s fail_category=%s "
+            "failed_checks=%s correlation_id=%s",
             result.passed,
             result.quality_score,
             result.score_verified,
             ",".join(result.score_unverified_because) or "-",
+            result.fail_category,
+            ",".join(
+                ()
+                if result.passed
+                else failed_check_names(
+                    rule_evaluations=result.rule_evaluations,
+                    failure_reasons=result.failure_reasons,
+                )
+            )
+            or "-",
             result.correlation_id,
         )
         return result
