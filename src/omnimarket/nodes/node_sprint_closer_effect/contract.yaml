@@ -17,7 +17,10 @@ description: >-
   The state changes first and the Done comment follows only when the ticket reads back Done; a ticket left gets one
   comment naming what is missing, written again only when that changes. The rule lives
   once, in handler_sprint_closer_eligibility.decide_eligibility. A live run writes only for a ticket the stored approval
-  names in full, read again before every write; without it the outcome says why and nothing is written. On Temporal the run is one workflow: one activity
+  names in full, read again before every write; without it the outcome says why and nothing is written. A live close is
+  close-once alone: it claims one ticket's grant by one compare-and-write on the declared store, starts that claim's one
+  workflow, and sends one state change and no comment; before the claim a withdrawal always wins, after it only as best
+  effort. Every other run that asks to write is refused. On Temporal the run is one workflow: one activity
   lists the tickets, then one activity per ticket, read in batches within a run budget; a schedule starts it every 2 hours and a SEEN RUNNING mark starts
   one run per change. At its end the run asks node_closer_run_verdict_compute whether it is completed, degraded or
   failed, carries the answer in its result, and ends the workflow as failed when the answer is failed.
@@ -80,7 +83,8 @@ runtime_dispatch:
   external_trigger: >-
     python -m omnimarket.nodes.node_sprint_closer_effect worker runs the worker on the task queue below against the
     shared Temporal server; schedule creates the every-2-hours schedule; seen-running --change <repo>#<n> starts one
-    run for a change the integration reader marked SEEN RUNNING; run-once runs the same activities in process.
+    run for a change the integration reader marked SEEN RUNNING; run-once runs the same activities in process. All of
+    these are dry runs. close-once --live --ticket <id> is the one live start.
   on_demand:
     command: uv run python -m omnimarket.nodes.node_sprint_closer_effect schedule
     owner: OmniNode Platform Team
@@ -141,11 +145,16 @@ env_dependencies:
       earliest kept record to the end offsets taken at the start, the highest revision deciding whatever the load time
       says. No record of the key after that full read, an empty list or a list that does not name the ticket writes
       nothing. A topic not listed, no partition data, an end not reached, records that move during the read, a record
-      that is malformed or whose key cannot be told (the projection's own keyless terminal notice, payload projected
-      only, is known and passed over), a revision that is no whole number or lower than one seen before,
+      that is malformed or whose key cannot be told (only the projection's own keyless terminal notice is known and
+      passed over: its envelope and source, the topic's event type, projected exactly true, no other field and no
+      member twice), a revision that is no whole number or lower than one seen before,
       and two documents under one revision are unread and write nothing. The read is bounded by the settings topic's
       read_max_window_s. In one sentence: permission is decided at the partition ends taken when the last approval read
       before a write starts, and a withdrawal after that point may still allow that one write.
+      A live write also needs the claim: the record's entries hold each ticket's grant (state approved, claimed or used,
+      valid_until, and for a claim the grant revision, run, write id and time). The program that starts the run claims
+      it; the closer has no write on it. A withdrawal, in one sentence:
+      before the claim a withdrawal always wins, after it only as best effort.
   DOD_VERIFY_CHECK_TIMEOUT_S:
     required: false
     default: "240"

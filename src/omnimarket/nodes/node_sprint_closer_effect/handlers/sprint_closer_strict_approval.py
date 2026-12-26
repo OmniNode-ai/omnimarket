@@ -20,6 +20,8 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
+from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
+
 from omnimarket.handlers.overlay_store import (
     customer_path_settings,
     lane_log_strict_read,
@@ -43,6 +45,8 @@ DECISION_POINT = (
     "and a withdrawal after that point may still allow that one write"
 )
 
+CLAIM_POINT = "before the claim a withdrawal always wins, after it only as best effort"
+
 
 def _held_record(document_bytes: bytes) -> tuple[int, ModelOverlayStoreRecord]:
     """One record stored under the approval's key, with its revision; anything short of that raises."""
@@ -60,23 +64,40 @@ def _held_record(document_bytes: bytes) -> tuple[int, ModelOverlayStoreRecord]:
     return revision, ModelOverlayStoreRecord.model_validate(raw)
 
 
-def _is_projection_notice(value: bytes, topic: str) -> bool:
-    """True for the projection's terminal notice, which shares the settings topic, has no key and holds no setting.
+# The runtime's own name for the publisher of a projection's terminal notice.
+_NOTICE_SOURCE = "projection-reducer"
 
-    The runtime publishes it after each record: an envelope of the topic's own event type whose payload is the one
-    field ``projected``. Any other record with no key stays one whose key cannot be told.
+
+def _no_duplicate_member(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    members = dict(pairs)
+    if len(members) != len(pairs):
+        raise ValueError("a member stands twice")
+    return members
+
+
+def _is_projection_notice(value: bytes, topic: str) -> bool:
+    """True only for the projection's own terminal notice, which shares the settings topic and has no key.
+
+    The runtime publishes it after each record: its own envelope, from its own source, of the topic's event type, whose
+    payload is ``projected`` exactly true. It carries no field the envelope does not declare, so no setting field, and
+    no member twice. Any other record with no key stays one whose key cannot be told.
     """
     try:
-        raw = json.loads(value.decode("utf-8"))
+        raw = json.loads(value.decode("utf-8"), object_pairs_hook=_no_duplicate_member)
+        if not isinstance(raw, dict) or not set(raw) <= set(
+            ModelEventEnvelope.model_fields
+        ):
+            return False
+        ModelEventEnvelope[dict[str, object]].model_validate(raw)
     except ValueError:
-        return False
-    if not isinstance(raw, dict) or "overlay_id" in raw:
         return False
     payload = raw.get("payload")
     return (
         raw.get("event_type") == topic
+        and raw.get("source_tool") == _NOTICE_SOURCE
         and isinstance(payload, dict)
         and set(payload) == {"projected"}
+        and payload["projected"] is True
     )
 
 
@@ -118,6 +139,7 @@ def decide_strict_approval(
     revision = max(by_revision)
     return ModelLiveApprovalReading(
         approved_ticket_ids=by_revision[revision][1].approved_ticket_ids,
+        entries=by_revision[revision][1].entries,
         revision=revision,
     )
 
@@ -131,7 +153,9 @@ def _declared_reading(record: Mapping[str, object]) -> ModelLiveApprovalReading:
         )
     approval = ModelSprintCloserLiveApproval.model_validate(record.get("document"))
     return ModelLiveApprovalReading(
-        approved_ticket_ids=approval.approved_ticket_ids, revision=revision
+        approved_ticket_ids=approval.approved_ticket_ids,
+        entries=approval.entries,
+        revision=revision,
     )
 
 
@@ -244,6 +268,7 @@ class StrictApprovalReader:
 
 
 __all__ = [
+    "CLAIM_POINT",
     "DECISION_POINT",
     "SETTING_ID",
     "StrictApprovalReader",

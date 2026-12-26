@@ -20,12 +20,14 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
+from uuid import uuid4
 
 import yaml
 
 if TYPE_CHECKING:
     from temporalio.client import Client
 
+from omnimarket.handlers.overlay_store import customer_path_settings
 from omnimarket.models.runtime_proof.model_runtime_proof_close import (
     ModelProofCloseRequest,
 )
@@ -46,12 +48,21 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_close
 from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_strict_approval_read import (
     HandlerStrictApprovalRead,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_claim import (
+    CloseClaimRefusedError,
+    ProtocolClaimStore,
+    claim_close,
+    claim_workflow_id,
+    mark_claim_used,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     LiveSprintCloserSources,
     live_sources_from_env,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_approval import (
+    CLAIM_POINT,
     DECISION_POINT,
+    SETTING_ID,
     StrictApprovalReader,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
@@ -229,6 +240,58 @@ async def start_seen_running(
     return wf_id
 
 
+async def close_once(
+    client: Client,
+    store: ProtocolClaimStore,
+    queue: str,
+    plan: ModelSprintCloserPlan,
+    ticket_id: str,
+) -> dict[str, object]:
+    """The one live entry point: claim the stored grant, start the claim's one run, and mark the claim used.
+
+    No claim means no run and no second try. The claim is marked used after the run ended, whatever it did.
+    """
+    from temporalio.common import WorkflowIDReusePolicy
+
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer import (
+        WORKFLOW_NAME,
+    )
+
+    claim = await claim_close(
+        store,
+        ticket_id=ticket_id,
+        run_id=uuid4().hex,
+        write_id=str(uuid4()),
+        now=datetime.now(UTC),
+    )
+    claimed = plan.model_copy(
+        update={"dry_run": False, "ticket_ids": (ticket_id,), "claim": claim}
+    )
+    workflow_id = claim_workflow_id(claim)
+    report: dict[str, object] = {"workflow_id": workflow_id}
+    try:
+        report["result"] = await client.execute_workflow(
+            WORKFLOW_NAME,
+            claimed.model_dump_json(),
+            id=workflow_id,
+            task_queue=queue,
+            id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+            execution_timeout=DEFAULT_EXECUTION_TIMEOUT,
+        )
+    except Exception as exc:  # the outcome is unknown; the claim is still spent
+        report["unknown_outcome"] = f"{type(exc).__name__}: {exc}"[:300]
+    report["marked_used"] = await mark_claim_used(
+        store, claim, write_id=str(uuid4()), now=datetime.now(UTC)
+    )
+    return report
+
+
+def _claim_store() -> ProtocolClaimStore | None:
+    """The declared settings store when it can compare and write; no other store can hold a claim."""
+    store = customer_path_settings.declared_store_from_inputs(SETTING_ID)
+    return store if isinstance(store, ProtocolClaimStore) else None
+
+
 async def read_run(target: str, namespace: str, workflow_id: str) -> str:
     from temporalio.client import WorkflowFailureError
     from temporalio.exceptions import ApplicationError
@@ -257,7 +320,14 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config()
     ap = argparse.ArgumentParser(prog="node_sprint_closer_effect")
     sub = ap.add_subparsers(dest="verb", required=True)
-    for verb in ("worker", "schedule", "seen-running", "run-once", "read"):
+    for verb in (
+        "worker",
+        "schedule",
+        "seen-running",
+        "run-once",
+        "read",
+        "close-once",
+    ):
         p = sub.add_parser(verb)
         p.add_argument(
             "--target-host",
@@ -272,8 +342,8 @@ def main(argv: list[str] | None = None) -> int:
             "--live",
             action="store_true",
             help=(
-                "write comments and states of the tickets the stored approval names (default: dry run); "
-                f"{DECISION_POINT}"
+                "close-once only: send one state change for one ticket the stored approval grants "
+                f"(default: dry run); {CLAIM_POINT}; {DECISION_POINT}"
             ),
         )
         p.add_argument("--actor", default=None)
@@ -293,6 +363,31 @@ def main(argv: list[str] | None = None) -> int:
         )
     args = ap.parse_args(argv)
     queue, target = args.task_queue, args.target_host
+    if args.live and args.verb != "close-once":
+        ap.error(
+            f"{args.verb} takes no --live: a live close is close-once, one ticket under one claim"
+        )
+    if args.verb == "close-once":
+        if not args.live or len(args.ticket or ()) != 1:
+            ap.error("close-once needs --live and exactly one --ticket")
+        store = _claim_store()
+        if store is None:
+            ap.error("close-once needs a declared settings store that holds the claim")
+        plan = build_plan(
+            cfg, dry_run=True, trigger="manual", actor=args.actor, tickets=None
+        )
+
+        async def _close() -> dict[str, object]:
+            client = await _client(target, args.namespace)
+            return await close_once(client, store, queue, plan, args.ticket[0])
+
+        try:
+            report = asyncio.run(_close())
+        except CloseClaimRefusedError as exc:
+            sys.stderr.write(f"no claim, no run: {exc}\n")
+            return 1
+        sys.stdout.write(json.dumps(report) + "\n")
+        return 1 if "unknown_outcome" in report else 0
     if args.verb == "worker":
         asyncio.run(
             run_worker(target, args.namespace, queue, _home_root(ap, args.home_root))

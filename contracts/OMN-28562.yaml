@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: MIT
 schema_version: "1.0.0"
 ticket_id: OMN-28562
-title: "The ticket closer reads its stored live write approval strictly on its own host"
+title: "The ticket closer reads its stored approval strictly, and one claim allows one request"
 summary: >-
   The closer reads the approval from a declared store, else from the lane's settings topic, complete or not at all. The highest
-  revision decides and anything unproven is unread, which writes nothing. AC6 stays open for a second reader.
-delivers: [AC1, AC2, AC3, AC4, AC5]
+  revision decides and anything unproven is unread, which writes nothing. A live close takes one claim of one ticket's grant
+  by one compare-and-write, and that claim allows one request. Only the projection's exact keyless notice is passed over.
+  AC6 stays open for a second reader.
+delivers: [AC1, AC2, AC3, AC4, AC5, AC7, AC8]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -24,8 +26,10 @@ requirements:
         statement: "AC4: a declared store that fails is unread and never falls through to the lane's store; the lane's store is asked only when none is declared, with the lane named; no host copy and no clone is searched"
       - id: AC5
         statement: "AC5: the closer's contract and the text shown before an approval say that permission is decided at the partition ends taken when the last approval read before a write starts, and that a withdrawal after that point may still allow that one write"
-      - id: AC6
-        statement: "AC6: integrated: on a lab host, in the environment of the closer's worker, the strict reader answers a known record with the revision the settings command shows, twenty reads are timed, and against a recording stand-in of the ticket system a grant writes once and a withdrawal writes nothing"
+      - id: AC7
+        statement: "AC7: a live close needs a claim for exactly one ticket and one run, committed fresh on the held revision by the program that starts the run, and that claim allows one request to the ticket system: a second start, a second worker, a restart, a lost answer, a claim that is withdrawn as seen, expired, used, or made for another ticket or run sends nothing more"
+      - id: AC8
+        statement: "AC8: a settings record without a key is passed over only when it validates as the projection's own notice from its right source with projected exactly true, no setting field and no duplicate member; every other one leaves the approval unread"
 evidence_requirements:
   - kind: tests
     description: Run the strict approval read tests.
@@ -79,6 +83,24 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/handlers/overlay_store/test_strict_approval_read.py -q -k decision_point_is_stated
+        cwd: .
+  - id: dod-omn28562-one-claim-one-request
+    description: The one claim, one request cases of a live close against a recording stand-in.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/handlers/overlay_store/test_strict_approval_read.py -q -k one_claim_one_request
+        cwd: .
+  - id: dod-omn28562-genuine-notice
+    description: The exact projection notice cases of the strict approval read.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC8]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/handlers/overlay_store/test_strict_approval_read.py -q -k only_the_genuine_notice
         cwd: .
   - id: dod-omn28562-deploy-head-content
     description: >-

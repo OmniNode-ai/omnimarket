@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
 from omnimarket.models.closer_run_verdict import (
@@ -320,6 +320,68 @@ class EnumLiveWriteRefusal(StrEnum):
     ANOTHER_TICKET = "approval_names_another_ticket"
     NUMBER_ONLY_IN_TEXT = "approval_only_contains_the_number"
     APPROVAL_UNREAD = "approval_unread"
+    CLAIM_REQUIRED = "claim_required"
+    CLAIM_NOT_HELD = "claim_not_held"
+    CLAIM_EXPIRED = "claim_expired"
+    REQUEST_ALREADY_SENT = "request_already_sent"
+
+
+class EnumApprovalEntryState(StrEnum):
+    APPROVED = "approved"
+    CLAIMED = "claimed"
+    USED = "used"
+
+
+class ModelSprintCloserApprovalEntry(BaseModel):
+    """One ticket's grant: until when it holds and, once claimed, the one run that may send its one request."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    state: EnumApprovalEntryState
+    valid_until: AwareDatetime
+    grant_revision: int | None = Field(default=None, ge=1)
+    run_id: str | None = None
+    claim_write_id: str | None = None
+    claimed_at: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def _a_claim_is_whole(self) -> ModelSprintCloserApprovalEntry:
+        claim = (
+            self.grant_revision,
+            self.run_id,
+            self.claim_write_id,
+            self.claimed_at,
+        )
+        if self.state is EnumApprovalEntryState.APPROVED:
+            if any(part is not None for part in claim):
+                raise ValueError("an approved entry holds no claim")
+        elif not all(claim):
+            raise ValueError("a claimed or used entry names its whole claim")
+        return self
+
+
+class ModelCloseClaim(BaseModel):
+    """The claim one run holds: the one ticket it may send one request for, as the store holds it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_id: str = Field(min_length=1)
+    run_id: str = Field(min_length=1)
+    write_id: str = Field(min_length=1)
+    grant_revision: int = Field(ge=1)
+    claimed_at: AwareDatetime
+    valid_until: AwareDatetime
+
+
+class ModelCloseReport(BaseModel):
+    """What one claimed run did about its ticket, each fact apart."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    requested: bool = False
+    acknowledged: bool = False
+    changed_by_run: bool = False
+    observed_done: bool | None = None
 
 
 class ModelSprintCloserLiveApproval(BaseModel):
@@ -328,6 +390,7 @@ class ModelSprintCloserLiveApproval(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     approved_ticket_ids: tuple[str, ...]
+    entries: dict[str, ModelSprintCloserApprovalEntry] = Field(default_factory=dict)
 
 
 class ModelLiveApprovalReading(BaseModel):
@@ -340,6 +403,7 @@ class ModelLiveApprovalReading(BaseModel):
     # The store's revision of the record that answered, and which store was asked.
     revision: int | None = None
     source: str | None = None
+    entries: dict[str, ModelSprintCloserApprovalEntry] = Field(default_factory=dict)
 
 
 class ModelStrictApprovalReadRequest(BaseModel):
@@ -358,6 +422,10 @@ class ModelLiveWriteRequest(BaseModel):
     dry_run: bool
     ticket_id: str
     approval: ModelLiveApprovalReading | None = None
+    claim_required: bool = False
+    claim: ModelCloseClaim | None = None
+    operation: str = ""
+    now: AwareDatetime | None = None
 
 
 class ModelLiveWriteDecision(BaseModel):
@@ -417,6 +485,9 @@ class ModelTicketOutcome(BaseModel):
         description="Why a live run made no further write for this ticket; None when nothing was refused.",
     )
     write_refusal_detail: str | None = None
+    close_report: ModelCloseReport | None = Field(
+        default=None, description="Set for a claimed run only."
+    )
     integration_rows_error: str | None = Field(
         default=None,
         description="Error class of a refused or failed integration-rows read; the verdict rests on the other bases.",
@@ -444,6 +515,10 @@ class ModelSprintCloserPlan(BaseModel):
     activity_timeout_seconds: int = 1200
     activity_max_attempts: int = 3
     retry_initial_seconds: int = 10
+    claim: ModelCloseClaim | None = Field(
+        default=None,
+        description="The one claim a live run sends its one request under.",
+    )
 
 
 class ModelSprintCloserTicketList(BaseModel):
