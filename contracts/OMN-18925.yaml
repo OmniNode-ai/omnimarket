@@ -21,6 +21,18 @@ context:
         proposed_by: "lane=q-norecord18925-0625"
         accepted_by: "lane=q-red9173stage-0915"
         accepted_at: "2026-12-26T09:53:00Z"
+    dod-omn18925-start-wait:
+      - label: AC25
+        criterion_hash: "7370805c595d08411a6ae0984f578499fc202bb8f513df824d8985ce7841d4a7"
+        proposed_by: "lane=undertwo-1022"
+        accepted_by: "lane=accept9201-1725"
+        accepted_at: "2026-12-26T19:21:36Z"
+    dod-omn18925-start-wait-deploy:
+      - label: AC25
+        criterion_hash: "7370805c595d08411a6ae0984f578499fc202bb8f513df824d8985ce7841d4a7"
+        proposed_by: "lane=undertwo-1022"
+        accepted_by: "lane=accept9201-1725"
+        accepted_at: "2026-12-26T19:21:36Z"
 requirements:
   - id: "req-blank-output-unscored"
     statement: |-
