@@ -37,6 +37,7 @@ from omnimarket.models.model_github_gateway_io import ModelOpenPrFactsResult
 from omnimarket.models.model_pr_duplicate_guard import (
     EnumStackBaseRule,
     ModelDuplicateDigestConfig,
+    ModelDuplicatePaceConfig,
     ModelDuplicateStackConfig,
     ModelFileTouch,
     ModelJudgedCommit,
@@ -51,6 +52,11 @@ from omnimarket.models.model_pr_duplicate_guard import (
 )
 from omnimarket.models.node_overlays.model_node_overlays import (
     ModelDuplicateGuardGeneratedPathsOverlay,
+)
+from omnimarket.nodes.node_pr_duplicate_snapshot_effect.handlers.git_lineage import (
+    BranchLineage,
+    LineageUnreadableError,
+    held_commits,
 )
 from omnimarket.nodes.node_pr_duplicate_snapshot_effect.handlers.head_fetch import (
     fetch_head_ref,
@@ -100,25 +106,32 @@ _BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@+-]*$")
 
 
 @cache
-def load_digest_config() -> ModelDuplicateDigestConfig:
-    """Fingerprint settings from this effect's own contract."""
+def _declared(section: str) -> object:
+    """One section of this effect's contract ``config``."""
     contract = yaml.safe_load(
         (Path(__file__).resolve().parents[1] / "contract.yaml").read_text(
             encoding="utf-8"
         )
     )
-    return ModelDuplicateDigestConfig.model_validate(contract["config"]["digest"])
+    return contract["config"][section]
+
+
+@cache
+def load_digest_config() -> ModelDuplicateDigestConfig:
+    """Fingerprint settings from this effect's own contract."""
+    return ModelDuplicateDigestConfig.model_validate(_declared("digest"))
 
 
 @cache
 def load_stack_config() -> ModelDuplicateStackConfig:
     """The stack rule from this effect's own contract."""
-    contract = yaml.safe_load(
-        (Path(__file__).resolve().parents[1] / "contract.yaml").read_text(
-            encoding="utf-8"
-        )
-    )
-    return ModelDuplicateStackConfig.model_validate(contract["config"]["stack"])
+    return ModelDuplicateStackConfig.model_validate(_declared("stack"))
+
+
+@cache
+def load_pace_config() -> ModelDuplicatePaceConfig:
+    """How long one git read may take and how often a slow check is said, from this effect's own contract."""
+    return ModelDuplicatePaceConfig.model_validate(_declared("pace"))
 
 
 class DuplicateGuardUncheckedError(Exception):
@@ -126,10 +139,22 @@ class DuplicateGuardUncheckedError(Exception):
 
 
 def _git(cwd: Path, *args: str, timeout: int = 30) -> str | None:
+    return _run_git(cwd, args, timeout, None)
+
+
+def _git_fed(cwd: Path, *args: str, stdin: str) -> str | None:
+    """One git read that takes its commits on standard input, within the contract's ``git_read_timeout_s``."""
+    return _run_git(cwd, args, load_pace_config().git_read_timeout_s, stdin)
+
+
+def _run_git(
+    cwd: Path, args: tuple[str, ...], timeout: int, stdin: str | None
+) -> str | None:
     env = {k: v for k, v in os.environ.items() if k not in _GIT_LOCATION_ENV}
     try:
         done = subprocess.run(
             ["git", "-c", "core.quotepath=off", "-C", str(cwd), *args],
+            input=stdin,
             capture_output=True,
             text=True,
             errors="replace",
@@ -634,10 +659,12 @@ def _open_prs(
         if str(facts.get("repo", "")).split("/")[-1].casefold() != short:
             continue
         picked.append((facts, str(facts.get("head_sha") or "")))
+    shas = [sha for _, sha in picked]
+    held = held_commits(_git_fed, clone, shas) if clone is not None else frozenset()
     missing = [
         f"refs/pull/{facts['number']}/head"
         for facts, sha in picked
-        if clone is not None and sha and not _resolves(clone, sha)
+        if clone is not None and sha and sha not in held
     ]
     if clone is not None and missing:
         _git(
@@ -649,6 +676,8 @@ def _open_prs(
             *missing,
             timeout=FETCH_TIMEOUT_S,
         )
+        held = held_commits(_git_fed, clone, shas)
+    base_refs: dict[str, str | None] = {}
     if clone is not None:
         for target in {
             str(f.get("base") or "")
@@ -656,13 +685,17 @@ def _open_prs(
             if base is None or f.get("base") == base
         }:
             _refresh_base(clone, target or None)
+            base_refs[target] = _base_ref(clone, target)
+    # Read after the fetches: a head this clone did not hold a moment ago may contain the new branch.
+    lineage = _lineage(state, repo, new_head, (worktree, clone))
+    related = lineage.contained | lineage.containing
     out: list[ModelOpenPr] = []
     for facts, sha in sorted(picked, key=lambda p: int(str(p[0]["number"]))):
         pr_base = str(facts.get("base") or "")
         touch: ModelPrTouch | None = None
         wanted = base is None or pr_base == base
-        if wanted and clone is not None and sha and _resolves(clone, sha):
-            base_ref = _base_ref(clone, pr_base)
+        if wanted and clone is not None and sha in held:
+            base_ref = base_refs[pr_base]
             touch = _diff(clone, base_ref, sha, repo, config) if base_ref else None
             if touch is not None and base_ref and attribute_against is not None:
                 touch = _attribute(clone, base_ref, sha, touch, attribute_against)
@@ -675,44 +708,43 @@ def _open_prs(
                 body=str(facts.get("body") or ""),
                 touch=touch,
                 draft=bool(facts.get("draft", False)),
-                stacked=bool(
-                    new_head
-                    and any(
-                        tip != new_head
-                        and (
-                            _is_ancestor((worktree, clone), tip, new_head)
-                            or _is_ancestor((worktree, clone), new_head, tip)
-                        )
-                        for tip in _tips(
-                            (worktree, clone), sha, str(facts.get("head_ref") or "")
-                        )
-                    )
+                stacked=any(
+                    tip in related
+                    for tip in lineage.tips(sha, str(facts.get("head_ref") or ""))
                 ),
             )
         )
     return tuple(out)
 
 
-def _tips(dirs: tuple[Path | None, ...], sha: str, head_ref: str) -> tuple[str, ...]:
-    """A pull request's head as the watcher recorded it, and its branch's tip as the lane's repository holds it now.
-
-    The watcher ticks every five minutes, so a push since then moves the branch past the recorded sha.
-    """
-    found = [sha] if sha else []
-    if _BRANCH.match(head_ref):
-        for repo_dir in dirs:
-            if repo_dir is None or not repo_dir.is_dir():
-                continue
-            tip = _git(
-                repo_dir,
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                f"refs/remotes/origin/{head_ref}^{{commit}}",
+def _open_heads(state: dict[str, object], repo: str) -> list[tuple[str, str]]:
+    """Each open pull request of ``repo``: its recorded head sha and its branch name, in the state's order."""
+    prs = state["prs"]
+    assert isinstance(prs, dict)
+    short = repo.split("/")[-1].casefold()
+    heads: list[tuple[str, str]] = []
+    for record in prs.values():
+        facts = record.get("facts") if isinstance(record, dict) else None
+        if not isinstance(facts, dict) or facts.get("state") != "OPEN":
+            continue
+        if str(facts.get("repo", "")).split("/")[-1].casefold() == short:
+            heads.append(
+                (str(facts.get("head_sha") or ""), str(facts.get("head_ref") or ""))
             )
-            if tip and tip.strip() not in found:
-                found.append(tip.strip())
-    return tuple(found)
+    return heads
+
+
+def _lineage(
+    state: dict[str, object],
+    repo: str,
+    head: str | None,
+    dirs: tuple[Path | None, ...],
+) -> BranchLineage:
+    """How the open pull requests stand to ``head``; unchecked when a checkout that holds them does not say."""
+    try:
+        return BranchLineage(_git_fed, dirs, head, _open_heads(state, repo))
+    except LineageUnreadableError as exc:
+        raise DuplicateGuardUncheckedError(str(exc)) from exc
 
 
 def _is_ancestor(dirs: tuple[Path | None, ...], ancestor: str, head: str) -> bool:
@@ -743,23 +775,12 @@ def _contained_tips(
     dirs: tuple[Path | None, ...],
 ) -> dict[str, str]:
     """The open pull requests the branch contains: each one's branch name to the tip of it that is an ancestor of ``head``."""
-    prs = state["prs"]
-    assert isinstance(prs, dict)
+    lineage = _lineage(state, repo, head, dirs)
     contained: dict[str, str] = {}
-    for record in prs.values():
-        facts = record.get("facts") if isinstance(record, dict) else None
-        if not isinstance(facts, dict) or facts.get("state") != "OPEN":
-            continue
-        if (
-            str(facts.get("repo", "")).split("/")[-1].casefold()
-            != repo.split("/")[-1].casefold()
-        ):
-            continue
-        for sha in _tips(
-            dirs, str(facts.get("head_sha") or ""), str(facts.get("head_ref") or "")
-        ):
-            if sha != head and _is_ancestor(dirs, sha, head):
-                contained[str(facts.get("head_ref") or "")] = sha
+    for recorded, head_ref in _open_heads(state, repo):
+        for sha in lineage.tips(recorded, head_ref):
+            if sha in lineage.contained:
+                contained[head_ref] = sha
     return contained
 
 

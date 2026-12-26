@@ -99,11 +99,17 @@ from omnimarket.handlers.scm.handler_scm_local_state import (
 from omnimarket.handlers.scm.scm_duplicate_guard import (
     duplicate_check_command,
     refuse_or_continue,
+    slow_note_every_s,
 )
 from omnimarket.handlers.scm.scm_gateway_open_prs import GatewayOpenPrFactsSource
 from omnimarket.handlers.scm.scm_git_credential import git_credential_command
 from omnimarket.handlers.scm.scm_ready_place import label_waiting, waiting_label
 from omnimarket.handlers.scm.scm_rerun_request import rerun_request_command
+from omnimarket.handlers.scm.scm_slow_note import (
+    CHECKING,
+    waiting_for,
+    with_slow_note,
+)
 from omnimarket.lab_work.cli import _with_bus_options
 from omnimarket.models.model_gateway_node_skew import plain_sentence, refused_fields
 from omnimarket.models.model_github_gateway_io import (
@@ -1271,16 +1277,21 @@ def _write_command(spec: ModelScmVerb) -> click.Command:
         waiting = ""
         if spec.operation == EnumRepoWriteOperation.PR_CREATE:
             # One fix, one pull request (OMN-17427): a duplicate or an unreadable check opens nothing.
-            refused = refuse_or_continue(
-                repo=repo,
-                head=str(fields["head"]),
-                base=_optional_str(fields.get("base")),
-                title=_optional_str(fields.get("title")),
-                body=body,
-                lane=lane,
-                watcher_state=watcher_state,
-                open_prs_source=gateway_open_prs_source(bus_opts, timeout_s),
-                replaces=replaces,
+            refused = with_slow_note(
+                lambda: refuse_or_continue(
+                    repo=repo,
+                    head=str(fields["head"]),
+                    base=_optional_str(fields.get("base")),
+                    title=_optional_str(fields.get("title")),
+                    body=body,
+                    lane=lane,
+                    watcher_state=watcher_state,
+                    open_prs_source=gateway_open_prs_source(bus_opts, timeout_s),
+                    replaces=replaces,
+                ),
+                verb=spec.verb,
+                doing=CHECKING,
+                every_s=slow_note_every_s(),
             )
             if refused is not None:
                 sys.exit(refused)
@@ -1351,14 +1362,19 @@ def _write_command(spec: ModelScmVerb) -> click.Command:
         except ValidationError as exc:
             raise click.UsageError(str(exc)) from exc
         terminals: list[ModelScmTerminal] = []
-        code = _call_bus(
-            spec,
-            repo,
-            request,
-            correlation_id,
-            bus_opts,
-            timeout_s,
-            terminals=terminals,
+        code = with_slow_note(
+            lambda: _call_bus(
+                spec,
+                repo,
+                request,
+                correlation_id,
+                bus_opts,
+                timeout_s,
+                terminals=terminals,
+            ),
+            verb=spec.verb,
+            doing=waiting_for(correlation_id),
+            every_s=slow_note_every_s(),
         )
         if waiting and code == 0:
             label_waiting(repo, waiting, terminals[-1])

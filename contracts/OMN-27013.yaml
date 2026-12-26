@@ -6,7 +6,7 @@ title: "A lane on a lab host can open its pull request: the duplicate guard read
 summary: >-
   The duplicate guard brings a new branch that is absent from its checkouts into the clone from origin, through the
   same git call that refreshes a base, before it reads the branch. A branch absent from origin is still unchecked.
-delivers: ["AC6"]
+delivers: ["AC8"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -39,6 +39,18 @@ requirements:
           read when the row's body file is on another host -- falsifier: uv run pytest
           tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_base_and_body.py -q fails at the merge base and passes on
           the change
+  - id: "req-omn27013-duplicate-check-fixed-git-reads"
+    statement: >-
+      The duplicate check before a pull request asks git a fixed number of times, so a lab lane's pr-create answers
+      instead of being cut off by its caller.
+    acceptance:
+      - id: "AC8"
+        statement: >-
+          AC8: a lab lane's pr-create answers instead of being cut off: its duplicate check starts a number of git
+          processes that does not grow with the count of open pull requests apart from one diff each, it sends nothing
+          when git does not answer, and a write that takes long names its step -- falsifier: uv run pytest
+          tests/unit/handlers/scm/test_scm_duplicate_guard_git_reads_omn19998.py -q fails at the merge base and passes
+          at the head
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -154,4 +166,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_base_and_body.py -q -n 0 --no-cov"
+        cwd: "."
+  - id: "dod-omn27013-duplicate-check-fixed-git-reads"
+    description: >-
+      Runs pr-create and the snapshot node in real checkouts: the same number of git reads for 2 and for 22 open pull
+      requests apart from one diff each, each relation as single ancestor checks read it, nothing sent when git does not
+      answer, and a slow create names its step. The test file does not exist at the merge base. This does not assert how
+      long a check takes on a lab host.
+    source: "manual"
+    binds_ac: ["AC8"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/handlers/scm/test_scm_duplicate_guard_git_reads_omn19998.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."

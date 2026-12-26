@@ -84,6 +84,15 @@ class ModelDuplicateGuardConfig(BaseModel):
     report: ModelDuplicateReportConfig
 
 
+class ModelDuplicatePaceConfig(BaseModel):
+    """The snapshot node's declared waits: one git read, and the notes of a slow ``onex scm`` write (OMN-19998)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    git_read_timeout_s: int = Field(gt=0)
+    slow_note_every_s: float = Field(gt=0)
+
+
 class ModelDuplicateStackConfig(BaseModel):
     """The snapshot contract's rule for reading a stacked branch."""
 
