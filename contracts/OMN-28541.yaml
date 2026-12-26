@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28541
+title: "A frozen set of real duplicate parts judges the search for existing parts"
+summary: >-
+  A set of recorded cases from this repository's own history, a check that reads every named commit, and the set's
+  digest written into the check. The set is small and its limits are recorded inside it. AC4 stays open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28541-reuse-case-set
+    statement: A frozen set of real cases, checked against history.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: the set holds real duplicates only, each with its source, the wish as first written, the part that existed and the last commit before the duplicate landed, and a program confirms that the named part stands at that commit and the duplicate does not -- falsifier: `uv run pytest tests/fixtures/reuse_cases/test_reuse_cases.py -q -k part_existed_before` fails at the merge base'
+      - id: AC2
+        statement: 'AC2: the set also holds wishes that no part served at their commit, each with the search that showed it, and says how many candidates were read and why each rejected one was left out -- falsifier: `uv run pytest tests/fixtures/reuse_cases/test_reuse_cases.py -q -k nothing_served_it` fails at the merge base'
+      - id: AC3
+        statement: 'AC3: the set''s digest is written down before any search is measured on it, and a changed set is refused -- falsifier: `uv run pytest tests/fixtures/reuse_cases/test_reuse_cases.py -q -k changed_set_is_refused` fails at the merge base'
+      - id: AC4
+        statement: 'AC4: integrated: on a lab host the check of the set runs over every case against the real repository history and answers right for each -- falsifier: on the lab host, read back, a case whose part did not exist at its commit passes, or a case could not be read'
+evidence_requirements:
+  - kind: tests
+    description: Run the check of the set.
+    command: uv run --frozen pytest tests/fixtures/reuse_cases/test_reuse_cases.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28541-part-existed
+    description: Each duplicate case holds in history, and planted wrong cases are refused.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/fixtures/reuse_cases/test_reuse_cases.py -q --no-cov -n 0 -p no:randomly -k part_existed_before
+        cwd: .
+  - id: dod-omn28541-nothing-served
+    description: Each unserved wish holds with its recorded search, and every candidate read is counted.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/fixtures/reuse_cases/test_reuse_cases.py -q --no-cov -n 0 -p no:randomly -k nothing_served_it
+        cwd: .
+  - id: dod-omn28541-frozen-digest
+    description: The recorded digest equals the set, and a changed set is refused.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/fixtures/reuse_cases/test_reuse_cases.py -q --no-cov -n 0 -p no:randomly -k changed_set_is_refused
+        cwd: .
