@@ -113,13 +113,21 @@ def _process_without_a_declared_store(
     monkeypatch.setattr(declared_source, "resolve_lane_overlay_store", resolve_lane)
 
 
-def _lane_of(monkeypatch: pytest.MonkeyPatch, store: _SnapshotStore) -> None:
-    _process_without_a_declared_store(
-        monkeypatch,
-        lambda *_a, **_k: declared_source.LaneStore(
+def _finds(store: _SnapshotStore) -> Callable[..., object]:
+    """A lane lookup on a host that declares no root: it finds the store only when the host's files are searched."""
+
+    def resolve(*_a: object, files: bool = False, **_k: object) -> object:
+        if not files:
+            return None
+        return declared_source.LaneStore(
             store=cast("declared_source.BusSnapshotOverlayStore", store), name="lane"
-        ),
-    )
+        )
+
+    return resolve
+
+
+def _lane_of(monkeypatch: pytest.MonkeyPatch, store: _SnapshotStore) -> None:
+    _process_without_a_declared_store(monkeypatch, _finds(store))
 
 
 def _intent_body(monkeypatch: pytest.MonkeyPatch, tenant: str | None) -> dict[str, Any]:
@@ -295,6 +303,20 @@ def test_a_run_in_its_callers_process_reads_the_reserve_from_the_lane_store(
     assert _call_body(monkeypatch)["id_slot"] == 1
     assert _intent_body(monkeypatch, HOUSE_TENANT_SLUG)["id_slot"] == 1
     assert reserve.house_places(_URL) == 1
+
+
+def test_a_declared_store_is_read_and_the_lane_store_is_not(
+    monkeypatch: pytest.MonkeyPatch, server: _Server
+) -> None:
+    monkeypatch.setattr(
+        customer_path_settings,
+        "declared_store_from_inputs",
+        lambda *_a, **_k: _SnapshotStore(1),
+    )
+    monkeypatch.setattr(
+        declared_source, "resolve_lane_overlay_store", _finds(_SnapshotStore(None))
+    )
+    assert _call_body(monkeypatch)["id_slot"] == 1
 
 
 def test_a_reserve_the_store_does_not_answer_for_keeps_a_slot(
