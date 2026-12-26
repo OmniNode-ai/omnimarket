@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-20497"
 title: "A queue commit on dev carries the repo-evidence context that dev's ruleset requires"
 summary: "dev's repo-evidence ruleset requires repo-evidence / dod-verify. Its caller runs on pull_request_target and the reusable it calls refuses any other event, so a merge-queue commit never carries the context and a queue entry would wait until the queue's check timeout. merge-group-pr-scoped-contexts.yml gains one job named for the context that reads the verdict the same context already reached on the queued pull request head, the way its other jobs do, and runs on merge_group only."
-delivers: ["AC5"]
+delivers: ["AC5", "AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -23,6 +23,11 @@ requirements:
     acceptance:
       - id: "AC5"
         statement: "AC5: isolated: the landing controller never updates a branch in a repository whose base has a merge queue unless the change conflicts with that base, whether or not the pull request is queued at that moment and whether it is red or green -- falsifier: a test with an unqueued behind pull request on a merge queue base sees update_branch emitted at the merge base and none on the change"
+  - id: "req-no-path-updates-a-queue-base"
+    statement: "No path of the changed landing controller updates a branch on a merge-queue base that does not conflict with that base."
+    acceptance:
+      - id: "AC6"
+        statement: "AC6: isolated: no path of either landing controller updates a branch on a merge-queue base that does not conflict with that base -- falsifier: uv run pytest tests/test_landing_no_base_update_omn20497.py -q in the repository of the changed controller fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: "tests"
     description: "AC1 and AC2: the workflow files are read and the job name and triggers asserted."
@@ -67,6 +72,13 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_pr_landing_watcher_facts_effect/test_watcher_facts_merge_queue.py tests/unit/nodes/node_pr_landing_decision_compute/test_landing_decision_merge_queue.py -q -p no:randomly --no-cov -n 0"
+  - id: "dod-omn20497-no-path-updates-queue-base"
+    description: "The landing decision emits no update_branch for a red, green or pending behind head on a merge-queue base."
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_landing_no_base_update_omn20497.py -q -p no:randomly --no-cov -n 0"
   - id: "dod-omn20497-integration-proof"
     description: "On a lab host, at the pushed sha, the landing strict plan, decision and watcher facts node tests run through the lab work unit. It binds no acceptance criterion."
     source: "manual"
