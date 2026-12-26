@@ -47,6 +47,7 @@ from omnimarket.models.lab_alarm_delivery import (
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import (
     ModelDeliveryOverlay,
+    ModelFallbackRoute,
     ModelLedgerSettings,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.placement_outage import (
@@ -68,6 +69,8 @@ _LAST_ROW = "ledger_last_row"
 _PENDING = "ledger_pending"
 _OWNER_PENDING = "owner_pending"
 _OWNER_LAST = "owner_last"
+_FALLBACK_PENDING = "fallback_pending"
+_FALLBACK_LAST = "fallback_last"
 _REPEATED = "repeated"
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 _FAILURE_LIMIT = 300
@@ -254,6 +257,17 @@ class HandlerLabAlarmDeliver:
         repeated: dict[str, dict[str, str]] = {
             key: dict(marks) for key, marks in dict(loaded.get(_REPEATED, {})).items()
         }
+        fallback_last: dict[str, str] = {
+            key: stamped
+            for key, stamped in dict(loaded.get(_FALLBACK_LAST, {})).items()
+            if now - _parse(stamped) < window
+        }
+        fallback_pending: dict[str, dict[str, str]] = {
+            key: dict(entry)
+            for key, entry in dict(loaded.get(_FALLBACK_PENDING, {})).items()
+        }
+        #: The subjects whose post this run failed, with the alarm and the reason.
+        unposted: dict[str, tuple[ModelLabAlarm, str]] = {}
         prefix = f"{request.condition}:"
         steps: dict[str, ModelAlarmDelivery] = {}
         cleared: list[str] = []
@@ -307,8 +321,12 @@ class HandlerLabAlarmDeliver:
                         evidence=request.evidence,
                         now=now,
                     )
+                    if steps[key].channel is EnumDeliveryStep.FAILED:
+                        unposted[key] = (alarm, steps[key].failure)
                     continue
                 channel, channel_ref, failure = self._post(alarm)
+                if channel is EnumDeliveryStep.FAILED:
+                    unposted[key] = (alarm, failure)
                 if channel is EnumDeliveryStep.DELIVERED:
                     # Active only after a delivered post: a failed post leaves the subject
                     # un-marked, so the next request posts it again.
@@ -395,6 +413,14 @@ class HandlerLabAlarmDeliver:
                 }
             )
 
+        self._fall_back(
+            unposted=unposted,
+            pending=fallback_pending,
+            last=fallback_last,
+            steps=steps,
+            now=now,
+        )
+
         saved: dict[str, Any] = {
             _ACTIVE: active,
             _LAST_ROW: last_row,
@@ -404,6 +430,10 @@ class HandlerLabAlarmDeliver:
             saved[_OWNER_PENDING] = owner_pending
         if owner_last:
             saved[_OWNER_LAST] = owner_last
+        if fallback_pending:
+            saved[_FALLBACK_PENDING] = fallback_pending
+        if fallback_last:
+            saved[_FALLBACK_LAST] = fallback_last
         # Only an open episode keeps its repeat marks: one that ended starts over at its next raise.
         open_marks = {
             key: marks for key, marks in repeated.items() if marks and key in active
@@ -414,7 +444,7 @@ class HandlerLabAlarmDeliver:
         deliveries = tuple(steps.values())
         failed = [d for d in deliveries if d.failure]
         ran = any(
-            EnumDeliveryStep.DELIVERED in (d.channel, d.ledger, d.owner)
+            EnumDeliveryStep.DELIVERED in (d.channel, d.ledger, d.owner, d.fallback)
             or EnumDeliveryStep.DUPLICATE in (d.ledger, d.owner)
             for d in deliveries
         )
@@ -435,6 +465,108 @@ class HandlerLabAlarmDeliver:
             state_kept=True,
             failure="; ".join(f"{d.key}: {d.failure}" for d in failed),
         )
+
+    def _fall_back(
+        self,
+        *,
+        unposted: Mapping[str, tuple[ModelLabAlarm, str]],
+        pending: dict[str, dict[str, str]],
+        last: dict[str, str],
+        steps: dict[str, ModelAlarmDelivery],
+        now: datetime,
+    ) -> None:
+        """Take each alarm the channel did not take over the declared second path, one MSG row per episode.
+
+        A row the ledger refuses is kept and retried on every later request until it lands. The run stays a
+        failed run either way: the row is the second path, not a delivered post.
+        """
+        route = self._overlay.fallback_route
+        updates: dict[str, dict[str, object]] = {}
+        for key, (alarm, failure) in unposted.items():
+            if route is None:
+                updates[key] = {"note": "no fallback_route is declared"}
+            elif key in pending:
+                continue
+            elif key in last:
+                updates[key] = {"fallback": EnumDeliveryStep.SUPPRESSED}
+            else:
+                pending[key] = {
+                    "condition": alarm.condition,
+                    "subject": alarm.subject,
+                    "detail": alarm.detail,
+                    "failure": failure,
+                    "raised_at": _iso(now),
+                }
+        for key, entry in tuple(pending.items()):
+            if route is None:
+                # The settings no longer declare a fallback: a kept row has nowhere to go.
+                del pending[key]
+                continue
+            step, request_id, failure = self._append_fallback(route, key, entry, now)
+            if step is not EnumDeliveryStep.FAILED:
+                del pending[key]
+                last[key] = _iso(now)
+            updates[key] = {
+                "fallback": step,
+                "fallback_request_id": request_id,
+                "note": failure,
+            }
+        for key, update in updates.items():
+            prior = steps.get(
+                key,
+                ModelAlarmDelivery(
+                    key=key,
+                    channel=EnumDeliveryStep.NOT_DUE,
+                    ledger=EnumDeliveryStep.NOT_DUE,
+                ),
+            )
+            note = str(update.pop("note", ""))
+            update["failure"] = "; ".join(
+                part for part in (prior.failure, note) if part
+            )
+            steps[key] = prior.model_copy(update=update)
+
+    def _append_fallback(
+        self,
+        route: ModelFallbackRoute,
+        key: str,
+        entry: Mapping[str, str],
+        now: datetime,
+    ) -> tuple[EnumDeliveryStep, str, str]:
+        settings = self._overlay.ledger
+        request_id = str(
+            uuid5(
+                UUID(settings.request_namespace),
+                f"fallback|{key}|{entry['raised_at']}",
+            )
+        )
+        row = render_owner_row(
+            to_lane=route.lane,
+            ticket=route.ticket,
+            lane=settings.lane,
+            text=route.text_template.format(
+                condition=entry["condition"],
+                subject=entry["subject"],
+                detail=entry["detail"],
+                failure=entry["failure"],
+            ),
+            stamp=now,
+            request_id=request_id,
+        )
+        try:
+            answer = self._ledger.append(request_id=request_id, row=row)
+        except LedgerAppendError as exc:
+            return (
+                EnumDeliveryStep.FAILED,
+                request_id,
+                f"fallback ledger: {str(exc)[:_FAILURE_LIMIT]}",
+            )
+        step = (
+            EnumDeliveryStep.DUPLICATE
+            if answer == "duplicate"
+            else EnumDeliveryStep.DELIVERED
+        )
+        return step, request_id, ""
 
     def _repeat(
         self,
@@ -685,6 +817,7 @@ def events_for(
                 "channel": d.channel.value,
                 "ledger": d.ledger.value,
                 "owner": d.owner.value,
+                "fallback": d.fallback.value,
                 "five_whys": d.five_whys.value,
             },
         )

@@ -149,6 +149,10 @@ class ModelAlarmDelivery(BaseModel):
     owner: EnumDeliveryStep = EnumDeliveryStep.NOT_DUE
     #: The owner MSG row's request id when the condition has an owner route.
     owner_request_id: str = ""
+    #: The fallback MSG row of a post the channel did not take: NOT_DUE when the post landed or no fallback is declared.
+    fallback: EnumDeliveryStep = EnumDeliveryStep.NOT_DUE
+    #: The fallback MSG row's request id.
+    fallback_request_id: str = ""
     #: The five whys lane start of a placement outage episode; NOT_DUE for every other condition.
     five_whys: EnumDeliveryStep = EnumDeliveryStep.NOT_DUE
     failure: str = ""
@@ -156,6 +160,8 @@ class ModelAlarmDelivery(BaseModel):
     def line(self) -> str:
         """The subject's line in a run log: both steps and, when one was refused, why, on one line."""
         steps = f"{self.key} channel={self.channel.value} ledger={self.ledger.value}"
+        if self.fallback is not EnumDeliveryStep.NOT_DUE:
+            steps = f"{steps} fallback={self.fallback.value}"
         refusal = " ".join(self.failure.split())
         return f"{steps} failure={refusal}" if refusal else steps
 
