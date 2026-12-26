@@ -207,10 +207,15 @@ jobs:
           COVERAGE_FILE: ${{ github.workspace }}/.coverage.${{ matrix.split }}
           OMN20025_POSTGRES_BACKEND: ci
           SPLIT: ${{ matrix.split }}
+        # OMN-20316: the shard's files are dealt longest-first from the committed
+        # per-file record, as ci.yml does, not cut by test count.
         run: |
-          uv run pytest tests/ \
+          python3 scripts/ci/merge_test_durations.py plan \
             --splits "$NIGHTLY_SPLIT_COUNT" \
-            --group "$SPLIT" \
+            --group "$SPLIT" > .shard_test_files
+          mapfile -t shard_files < .shard_test_files
+          test "${#shard_files[@]}" -gt 0
+          uv run pytest "${shard_files[@]}" \
             --cov=src --cov-report= \
             -q --tb=short -rfE -m "not kafka" \
             --timeout=300 --timeout-method=thread \

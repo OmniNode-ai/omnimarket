@@ -59,6 +59,14 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-shards-planned-nightly-ac1"
+    description: "The nightly full-suite shard step runs only the files the planner deals it, as the ci.yml step does. Red on the workflow at the merge base."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_nightly_full_suite_shard_budget.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1"]
   - id: "dod-shards-planned-ac1"
     description: "The planner, the committed record and the ci.yml shard step satisfy the exact-once and balance tests."
     source: "manual"
