@@ -660,7 +660,7 @@ def _open_prs(
             continue
         picked.append((facts, str(facts.get("head_sha") or "")))
     shas = [sha for _, sha in picked]
-    held = held_commits(_git_fed, clone, shas) if clone is not None else frozenset()
+    held = _held(clone, shas)
     missing = [
         f"refs/pull/{facts['number']}/head"
         for facts, sha in picked
@@ -676,7 +676,7 @@ def _open_prs(
             *missing,
             timeout=FETCH_TIMEOUT_S,
         )
-        held = held_commits(_git_fed, clone, shas)
+        held = _held(clone, shas)
     base_refs: dict[str, str | None] = {}
     if clone is not None:
         for target in {
@@ -732,6 +732,16 @@ def _open_heads(state: dict[str, object], repo: str) -> list[tuple[str, str]]:
                 (str(facts.get("head_sha") or ""), str(facts.get("head_ref") or ""))
             )
     return heads
+
+
+def _held(clone: Path | None, shas: list[str]) -> frozenset[str]:
+    """The recorded heads the clone holds; unchecked when the clone does not say."""
+    if clone is None:
+        return frozenset()
+    try:
+        return held_commits(_git_fed, clone, shas)
+    except LineageUnreadableError as exc:
+        raise DuplicateGuardUncheckedError(str(exc)) from exc
 
 
 def _lineage(

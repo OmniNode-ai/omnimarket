@@ -32,6 +32,13 @@ class LineageUnreadableError(Exception):
     """A checkout holds the commits and git did not answer how they stand to each other."""
 
 
+def _unread(repo_dir: Path, what: str) -> None:
+    """Raise when a checkout did not answer; a directory that is no checkout has nothing to answer."""
+    here = repo_dir.resolve()
+    if any((folder / ".git").exists() for folder in (here, *here.parents)):
+        raise LineageUnreadableError(f"git did not answer in {repo_dir} {what}")
+
+
 def held_commits(git: RunGit, repo_dir: Path, shas: Iterable[str]) -> frozenset[str]:
     """The shas among ``shas`` that ``repo_dir`` holds as commits; none when it is no checkout."""
     asked = sorted({sha for sha in shas if sha})
@@ -43,6 +50,8 @@ def held_commits(git: RunGit, repo_dir: Path, shas: Iterable[str]) -> frozenset[
         "--batch-check=%(objectname) %(objecttype)",
         stdin="".join(f"{sha}\n" for sha in asked),
     )
+    if text is None:
+        _unread(repo_dir, "which commits it holds")
     held = {
         line.split(" ")[0]
         for line in (text or "").splitlines()
@@ -95,6 +104,8 @@ class BranchLineage:
             _REMOTE,
             stdin="",
         )
+        if text is None:
+            _unread(repo_dir, "where its remote branches stand")
         pairs = (line.partition(" ") for line in (text or "").splitlines())
         return {ref.removeprefix(_REMOTE): sha for sha, _, ref in pairs}
 

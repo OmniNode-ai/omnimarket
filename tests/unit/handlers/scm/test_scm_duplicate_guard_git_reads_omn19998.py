@@ -283,3 +283,25 @@ def test_a_quick_create_says_nothing_extra(
     monkeypatch.chdir(world.lane)
 
     assert "so far" not in invoke(CREATE_ARGS).stderr
+
+
+@pytest.mark.parametrize("read", ["cat-file", "for-each-ref"])
+def test_a_create_with_any_silent_read_sends_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch, read: str
+) -> None:
+    world.lane_branch("src/metrics.py", 15)
+    real = snapshot_module._run_git
+
+    def silent(
+        cwd: Path, args: tuple[str, ...], timeout: int, stdin: str | None
+    ) -> str | None:
+        return None if args[0] == read else real(cwd, args, timeout, stdin)
+
+    sent = record_sends(monkeypatch)
+    monkeypatch.setattr(snapshot_module, "_run_git", silent)
+    monkeypatch.chdir(world.lane)
+
+    result = invoke(CREATE_ARGS)
+
+    print("SILENT", read, "exit", result.exit_code, "sent", len(sent))
+    assert sent == []
