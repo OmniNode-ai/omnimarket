@@ -6,10 +6,12 @@ Failure modes, listed before the code:
   C1  the seconds stand still, run too fast, or begin at something else than the task.
   C2  a terminal that cannot show the braille signs gets them all the same, or a sign that
       does not move.
+  C3  a terminal is taken for one that can show them though its letters are plain ones.
 """
 
 from __future__ import annotations
 
+import locale
 import re
 import time
 
@@ -53,11 +55,8 @@ async def test_ac197_the_seconds_are_those_since_the_task_began() -> None:
         await _ended(pilot, the_app, runner)
 
 
-async def test_ac11_a_terminal_without_braille_gets_plain_signs_that_move(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """C2."""
-    monkeypatch.setattr(tui_base, "_braille_supported", lambda: False)
+async def _signs() -> set[str]:
+    """The signs that the line of a running task begins with, one after the other."""
     runner = _Tells()
     the_app = _tui(runner)
     seen = set()
@@ -67,6 +66,33 @@ async def test_ac11_a_terminal_without_braille_gets_plain_signs_that_move(
             await pilot.pause(0.05)
             seen.add(_line(the_app).strip()[0])
         await _ended(pilot, the_app, runner)
+    return seen
+
+
+async def test_ac11_a_terminal_without_braille_gets_plain_signs_that_move(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """C2."""
+    monkeypatch.setattr(tui_base, "_braille_supported", lambda: False)
+    seen = await _signs()
     assert seen <= set("|/-\\"), seen
     assert len(seen) >= 3, seen
     assert not seen & set("".join(tui_design().spinner.frames))
+
+
+@pytest.mark.parametrize(
+    ("letters", "signs"),
+    [
+        ("ANSI_X3.4-1968", "|/-\\"),
+        ("ISO-8859-1", "|/-\\"),
+        ("UTF-8", "".join(tui_design().spinner.frames)),
+    ],
+)
+async def test_ac11_the_letters_of_the_terminal_decide_the_signs(
+    monkeypatch: pytest.MonkeyPatch, letters: str, signs: str
+) -> None:
+    """C3: what LC_ALL or LANG says, and nothing of onex is replaced."""
+    monkeypatch.setattr(locale, "getpreferredencoding", lambda *_: letters)
+    seen = await _signs()
+    assert seen <= set(signs), seen
+    assert len(seen) >= 3, seen

@@ -69,6 +69,11 @@ def _source(
     )
     text += "".join(
         f"- {item.name}\n  signature: {item.signature}\n  requirement: {item.requirement}\n"
+        + (
+            f"  new module constants: {', '.join(item.new_constants)}\n"
+            if item.new_constants
+            else ""
+        )
         for item in part
     )
     if neighbours:
@@ -110,7 +115,9 @@ def split_code(request: ModelDelegationSplitRequest) -> ModelDelegationSplitResu
                 task_class=request.task_class,
                 size_band=band,
                 source=_source(interface, part, neighbours),
-                owned_names=tuple(item.name for item in part),
+                owned_names=tuple(
+                    name for item in part for name in (item.name, *item.new_constants)
+                ),
                 node_kind=part[0].node_kind,
                 path=part[0].path,
                 neighbour_contracts=tuple(item.signature for item in neighbours),

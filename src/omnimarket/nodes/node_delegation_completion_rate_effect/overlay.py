@@ -41,6 +41,16 @@ class ModelDelegationEventsSource(BaseModel):
     read_timeout_seconds: int = Field(ge=1)
 
 
+class ModelDelegationProjectionSource(BaseModel):
+    """The projection API read of the rows (OMN-18925). The address is the stored projection address; no login is needed."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    tenant: str = Field(min_length=1)
+    timeout_seconds: float = Field(gt=0)
+    max_pages: int = Field(ge=2)
+
+
 class ModelDelegationRatePublish(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -51,6 +61,8 @@ class ModelDelegationRateEffectOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     events_source: ModelDelegationEventsSource
+    #: When set, the rate reads its rows here and not over ssh. The burn reading keeps the ssh source.
+    projection: ModelDelegationProjectionSource | None = None
     ledger_append: ModelLedgerAppendRoute
     publish: ModelDelegationRatePublish
 
@@ -80,6 +92,7 @@ __all__ = [
     "COMPUTE_NODE_NAME",
     "NODE_NAME",
     "ModelDelegationEventsSource",
+    "ModelDelegationProjectionSource",
     "ModelDelegationRateEffectOverlay",
     "ModelDelegationRatePublish",
     "load_overlay",

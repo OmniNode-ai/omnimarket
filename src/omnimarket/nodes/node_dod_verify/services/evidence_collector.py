@@ -162,6 +162,7 @@ from omnimarket.nodes.node_dod_verify.services.check_proof_class import (
     classify_item_checks,
 )
 from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
+    VERIFIER_ABSENT_TOOLS,
     contract_structure_failure,
     missing_contract_message,
 )
@@ -177,6 +178,7 @@ from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
 )
 from omnimarket.nodes.node_dod_verify.services.declared_external_tools import (
     declared_external_tools,
+    hosted_item_absent_tool,
 )
 from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
     DISPATCH_BUDGET_MARKER,
@@ -494,6 +496,15 @@ _ALLOW_STALE_PRODUCT_CLONE_ENV = "DOD_VERIFY_ALLOW_STALE_PRODUCT_CLONE"
 _REFRESH_PRODUCT_CLONE_ENV = "DOD_VERIFY_REFRESH_PRODUCT_CLONE"
 
 
+def _with_command(message: str, command: str) -> str:
+    """``message`` ending in the command that failed (OMN-25856).
+
+    A verdict file and a Done-write refusal keep the tail of a message, so the
+    command goes last.
+    """
+    return f"{message}\nfailing command: {command[:_FAILING_COMMAND_CHARS]}"
+
+
 def _is_read_only_fetch_failure(stderr: str) -> bool:
     """True when git could not fetch because the clone's filesystem is read-only."""
     return "read-only file system" in stderr.lower()
@@ -513,6 +524,9 @@ def apply_execution_audience_defaults(
     if audience is EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE:
         os.environ.setdefault(_REFRESH_PRODUCT_CLONE_ENV, "1")
 
+
+# The longest command a failed check's message repeats.
+_FAILING_COMMAND_CHARS = 600
 
 # OMN-20858: set by the OCC replay (``handler_occ_replay``) on the verifier it
 # runs against an already-merged head. The live ticket's criteria today are not
@@ -3700,6 +3714,33 @@ class EvidenceCollector:
 
         return failures
 
+    @staticmethod
+    def _absent_tool_refusal(
+        item: Any, index: int, execution_audience: EnumDodVerifyExecutionAudience
+    ) -> ModelEvidenceCheckResult | None:
+        """OMN-25856: the local Done gate refuses what the Done write cannot run.
+
+        The closer's host may have a program the running verifier lacks, so a
+        hosted item starting with one is refused there without being run.
+        """
+        if execution_audience is not EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE:
+            return None
+        if not isinstance(item, dict):
+            return None
+        tool = hosted_item_absent_tool(item, VERIFIER_ABSENT_TOOLS)
+        if tool is None:
+            return None
+        label = str(item.get("id") or f"dod_evidence[{index}]")
+        return ModelEvidenceCheckResult(
+            evidence_id=label,
+            description=str(item.get("description", label)),
+            status=EnumEvidenceCheckStatus.FAILED,
+            message=(
+                f"VERIFIER_TOOL_NOT_AVAILABLE: '{tool}' is not on the running "
+                "verifier, so a Done write would refuse this item; it was not run."
+            ),
+        )
+
     def _local_done_gate_receipt_for(
         self, ticket_id: str, item_id: str
     ) -> ModelLocalDoneGateReceipt | None:
@@ -3862,6 +3903,16 @@ class EvidenceCollector:
                             disposition_checks,
                         )
                     ]
+            refused = self._absent_tool_refusal(item, index, execution_audience)
+            if refused is not None:
+                return [refused]
+            if isinstance(item, dict):
+                recorded = self._left_to_recorded_run(item, index)
+                if recorded is not None:
+                    return [
+                        recorded,
+                        *self._live_pr_checks_for_item(item, ticket_id, path),
+                    ]
             results = [self._check_evidence_item(item, ticket_id, path)]
             # OMN-25856: a check that finished at the budget's edge starts no
             # follow-up step (live-PR ``gh`` reads, the must-fail control run):
@@ -3899,6 +3950,43 @@ class EvidenceCollector:
                     ),
                 )
             ]
+
+    # OMN-28442: set when the caller answers lab checks from their recorded runs, so none is started here.
+    lab_checks_by_record: bool = False
+
+    def _left_to_recorded_run(
+        self, item: dict[str, Any], index: int
+    ) -> ModelEvidenceCheckResult | None:
+        """OMN-28442: for a caller that reads recorded runs, a lab check is not started here.
+
+        Returns an unrun result for an item holding a lab check, else None. ``lab_commands`` is set only when the
+        item's one check is the lab check, so a record never stands for another check of the same item.
+        """
+        if not self.lab_checks_by_record:
+            return None
+        checks = item.get("checks")
+        commands = [
+            str(c.get("command") or c.get("check_value") or "")
+            for c in (checks if isinstance(checks, list) else [])
+            if isinstance(c, dict)
+        ]
+        lab = [c for c in commands if integration_proof_ceiling_s(c) is not None]
+        if not lab:
+            return None
+        evidence_id = str(item.get("id") or f"dod_evidence[{index}]")
+        only = len(commands) == 1
+        return ModelEvidenceCheckResult(
+            evidence_id=evidence_id,
+            description=str(item.get("description", evidence_id)),
+            status=EnumEvidenceCheckStatus.SKIPPED,
+            proof_class=classify_item_checks(
+                checks if isinstance(checks, list) else []
+            ),
+            lab_commands=tuple(lab) if only else (),
+            message="NOT_STARTED: a lab check is answered by its recorded run"
+            if only
+            else "NOT_STARTED: the item mixes a lab check with other checks, which no record answers",
+        )
 
     def _clear_clone_missing_from_receipt(
         self,
@@ -7535,8 +7623,11 @@ class EvidenceCollector:
                 if env_reason is not None:
                     return (
                         False,
-                        f"{_VERIFIER_ENV_FAILURE_MARKER} {env_reason} "
-                        f"Runner output: {detail}",
+                        _with_command(
+                            f"{_VERIFIER_ENV_FAILURE_MARKER} {env_reason} "
+                            f"Runner output: {detail}",
+                            cmd_str,
+                        ),
                     )
             missing = missing_declared_tool(
                 cmd_str,
@@ -7545,14 +7636,16 @@ class EvidenceCollector:
                 exit_code=result.returncode,
             )
             if missing is not None:
-                return False, (
+                return False, _with_command(
                     f"{_TOOL_NOT_AVAILABLE_MARKER} '{missing}' is not on the "
                     "verifier's search path, so this check was not run to a "
-                    f"verdict. Runner output: {detail}"
+                    f"verdict. Runner output: {detail}",
+                    cmd_str,
                 )
-            return False, (
+            return False, _with_command(
                 f"FAILED {self._last_command_failure.summary()} "
-                f"({elapsed_ms}ms): {detail}"
+                f"({elapsed_ms}ms): {detail}",
+                cmd_str,
             )
 
         return True, f"OK ({elapsed_ms}ms): {stdout[:200]}"
