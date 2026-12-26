@@ -24,6 +24,11 @@ class EnumPrLandingWithheldReason(StrEnum):
     GOAL_HELD = "goal_held"
     # No goal judgment of this head, or one older than its bound.
     GOAL_UNKNOWN = "goal_unknown"
+    # Why a row is PARKED (OMN-28437).
+    DRAFT = "draft"
+    HELD_BY_LABEL = "held_by_label"
+    NO_TICKET = "no_ticket"
+    BASE_NOT_SERVED = "base_not_served"
 
 
 __all__: list[str] = ["EnumPrLandingWithheldReason"]

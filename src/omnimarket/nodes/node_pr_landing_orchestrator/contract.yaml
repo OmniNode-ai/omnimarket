@@ -742,6 +742,8 @@ event_bus:
     - onex.evt.omnimarket.pr-state-observed.v1
     # OMN-20866: the watcher facts node's goal judgment of one PR.
     - onex.evt.omnimarket.pr-landing-goal-judged.v1
+    # OMN-28437: the tick's prompt to read one due row again.
+    - onex.cmd.omnimarket.pr-landing-reconcile-requested.v1
   publish_topics:
     # Companion commands (op derive, regenerate, verify) to the producer.
     - onex.cmd.omnimarket.occ-autobind.v1
@@ -847,6 +849,23 @@ handler_routing:
         module: "omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingress"
       topic: onex.evt.omnimarket.pr-landing-goal-judged.v1
       description: "The newest goal-scope judgment of the PR is kept on its row; no arm or enqueue is sent without one (OMN-20866)."
+    - operation: "pr_landing.orchestrate.reconcile"
+      message_category: "command"
+      handler:
+        name: "HandlerPrLandingOrchestrator"
+        module: "omnimarket.nodes.node_pr_landing_orchestrator.handlers.handler_pr_landing_orchestrator"
+      event_model:
+        name: "ModelPrLandingReconcileCommand"
+        module: "omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingress"
+      topic: onex.cmd.omnimarket.pr-landing-reconcile-requested.v1
+      description: "Read one row that is due again, with no new event about it; a row asked inside the interval is not asked twice."
+# OMN-28437: the time between two readings is a stored setting; no value here.
+settings:
+  - record: pr_landing_reading
+    key: reading_interval_seconds
+    type: integer
+    unit: seconds
+    meaning: "The time between two readings of one pull request."
 # OMN-20866: the ledger facts every green head is checked against before an arm
 # or enqueue (orchestration/gate_facts.py), read by the handler from the lab
 # projections the bus already folds (orchestration/gate_facts_reader.py):
@@ -886,6 +905,8 @@ broker_acl_grants:
     grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-goal-judged.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-goal-judged.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-reconcile-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-reconcile-requested.v1, operation: DESCRIBE}
 # The landing goal and the repository scope (rebuild piece 9, OMN-22918): read from the node's overlay, no key has a default.
 overlay:
   node: node_pr_landing_orchestrator

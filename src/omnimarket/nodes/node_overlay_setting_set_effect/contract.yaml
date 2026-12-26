@@ -127,6 +127,13 @@ settable_settings:
     key: admit.headroom_gb
     path: admit/headroom_gb
     document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
+  # OMN-28437: the time between two readings of one pull request the landing workflow holds.
+  - overlay_id: pr_landing_reading
+    loader_asserted: false
+    key: reading_interval_seconds
+    path: reading_interval_seconds
+    document_model: "omnimarket.models.overlay_documents.model_pr_landing_reading_overlay:ModelPrLandingReadingOverlay"
+    first_document: {}
   # OMN-28109: a container's CPU and memory override, per environment and node. The first record is set as the whole
   # ``document``; after that one quantity of a container the record already holds is set on its own.
   - overlay_id: runtime_resources

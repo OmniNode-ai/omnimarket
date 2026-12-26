@@ -87,6 +87,10 @@ from omnimarket.events.topics import (
     PR_LANDING_GITHUB_FAILED_TOPIC_V1,
     PR_MERGED_TOPIC_V1,
 )
+from omnimarket.handlers.pr_landing_reading_due import reading_is_due
+from omnimarket.models.model_pr_landing_reading_due import (
+    ModelPrLandingReadingDueRequest,
+)
 from omnimarket.models.pr_landing_github.model_landing_frozen_triple import (
     ModelLandingFrozenTriple,
 )
@@ -292,7 +296,9 @@ class PrLandingOrchestratorConfig:
     # classes another owner still acts on (no dual owner).
     dry_run_operations: frozenset[EnumPrLandingGithubOperation] = frozenset()
     arm_policy: ModelArmGatePolicy = field(default_factory=ModelArmGatePolicy)
-    head_checks_poll_interval: timedelta = timedelta(minutes=2)
+    # The time between two readings, read from the settings store by the
+    # handler (OMN-28437). None is unread: no second reading is asked.
+    head_checks_poll_interval: timedelta | None = None
     state_bounds: Mapping[EnumPrLandingState, timedelta | None] = field(
         default_factory=lambda: dict(DEFAULT_STATE_BOUNDS)
     )
@@ -427,6 +433,8 @@ class _Leg:
             return False
         after = output.state
         self.row = self.row.model_copy(update={"landing": after})
+        if after.state is EnumPrLandingState.PARKED and withheld_reason is None:
+            withheld_reason = self._parked_reason(after)
         self.emitted.append(
             ModelPrLandingTransitioned(
                 repository=after.repository,
@@ -444,6 +452,34 @@ class _Leg:
         self._terminal(before, after, observation.observed_at)
         self._drain_local(before, observation.observed_at)
         return True
+
+    def _parked_reason(self, landing: ModelPrLandingState) -> str | None:
+        """Why the row is PARKED, as ``<code>: <detail>`` (OMN-28437)."""
+        base = self.row.base_ref or "unknown"
+        causes = (
+            (
+                landing.draft,
+                EnumPrLandingWithheldReason.DRAFT,
+                "the pull request is a draft",
+            ),
+            (
+                landing.held,
+                EnumPrLandingWithheldReason.HELD_BY_LABEL,
+                "a hold label or marker is on the pull request",
+            ),
+            (
+                not landing.ticket_ids,
+                EnumPrLandingWithheldReason.NO_TICKET,
+                "the title names no ticket",
+            ),
+            (
+                base not in self.config.served_base_refs,
+                EnumPrLandingWithheldReason.BASE_NOT_SERVED,
+                f"base branch {base} is not served",
+            ),
+        )
+        found = [f"{code.value}: {detail}" for true, code, detail in causes if true]
+        return "; ".join(found) or None
 
     async def apply_and_evaluate(
         self,
@@ -1134,6 +1170,26 @@ def _on_goal_judged(
     return _finish(leg, row)
 
 
+def _reading_is_due(
+    row: ModelPrLandingWorkflowRow, now: datetime, config: PrLandingOrchestratorConfig
+) -> bool:
+    """Decided on the stored row, so two ticks and two runtimes ask once.
+
+    The interval asked is already on the row: the read in flight carries the
+    time it was asked, written before it is published, and the newest head
+    checks reading keeps that time after the answer.
+    """
+    return reading_is_due(
+        ModelPrLandingReadingDueRequest(
+            state=row.landing.state.value if row.landing else "UNSEEN",
+            effect_in_flight=row.effect_in_flight is not None,
+            last_read_at=row.head_checks_read_at,
+            now=now,
+            interval=config.head_checks_poll_interval,
+        )
+    )
+
+
 async def _on_reconcile(
     row: ModelPrLandingWorkflowRow,
     message: ModelPrLandingReconcileCommand,
@@ -1146,6 +1202,8 @@ async def _on_reconcile(
         return PrLandingStepResult(row=None, dropped_reason="terminal row")
     leg = _Leg(row, now=message.requested_at, config=config, ports=ports)
     await leg.expire_bound()
+    if not _reading_is_due(leg.row, message.requested_at, config):
+        return _finish(leg, row)
     landing = leg.row.landing
     if (
         config.verify_open_companions_on_tick

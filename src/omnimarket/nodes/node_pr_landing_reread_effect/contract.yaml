@@ -1,0 +1,99 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - PR landing reread (OMN-28437).
+#
+# A held or parked pull request gets no event when the reason for holding it ends.
+# On each runtime tick this node reads the landing rows that are not finished and
+# publishes one reconcile command for each row that is due. The orchestrator
+# decides again on the row, under compare-and-set, so two ticks or two copies of
+# the runtime ask for one reading.
+name: node_pr_landing_reread_effect
+contract_name: node_pr_landing_reread_effect
+node_name: node_pr_landing_reread_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [main]
+
+description: >
+  On the runtime tick, reads the unfinished pull request landing rows and asks for one reading of each row whose
+  interval between readings has passed. The interval is a stored setting; unread, nothing is asked.
+
+handler:
+  module: omnimarket.nodes.node_pr_landing_reread_effect.handlers.handler_pr_landing_reread
+  class: HandlerPrLandingReread
+  input_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+
+handler_routing:
+  routing_strategy: payload_type_match
+  handlers:
+    - handler:
+        name: HandlerPrLandingReread
+        module: omnimarket.nodes.node_pr_landing_reread_effect.handlers.handler_pr_landing_reread
+      event_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+      event_type: platform.runtime-tick
+
+input_model:
+  name: ModelRuntimeTick
+  module: omnibase_infra.runtime.models.model_runtime_tick
+  description: The runtime scheduler's tick.
+output_model:
+  name: ModelPrLandingReconcileCommand
+  module: omnimarket.models.model_pr_landing_reconcile_command
+  description: One prompt per due landing row, or no output.
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 30000
+
+input_subscriptions:
+  - topic: "onex.intent.platform.runtime-tick.v1"
+    operation: "pr_landing_reread"
+
+terminal_event: onex.cmd.omnimarket.pr-landing-reconcile-requested.v1
+
+event_bus:
+  subscribe_topics:
+    - onex.intent.platform.runtime-tick.v1
+  publish_topics:
+    - onex.cmd.omnimarket.pr-landing-reconcile-requested.v1
+
+published_events:
+  - event_type: "PrLandingReconcileCommand"
+    topic: onex.cmd.omnimarket.pr-landing-reconcile-requested.v1
+    description: "Ask for one reading of one due landing row."
+
+# The database the unfinished landing rows are read from, by secret ref.
+row_source:
+  database_url_secret_ref: env:OMNIBASE_INFRA_DB_URL
+  table: pr_landing_workflow_state
+  access: read
+
+# The time between two readings is a stored setting; no value here.
+settings:
+  - record: pr_landing_reading
+    key: reading_interval_seconds
+    type: integer
+    unit: seconds
+    meaning: "The time between two readings of one pull request."
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-reconcile-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-reconcile-requested.v1, operation: DESCRIBE}
+
+metadata:
+  description: "Runtime-tick prompt that reads held pull requests again"
+  # The row reader in handlers/ opens a database connection, read only.
+  transport_type: DATABASE
+  author: "OmniNode Team"
+  license: MIT
+  created: "2026-12-26"
+  tags: [effect, pr-landing, schedule]
+  related_tickets: ["OMN-28437"]

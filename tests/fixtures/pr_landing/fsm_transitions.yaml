@@ -455,6 +455,8 @@ bus_seam:
     - onex.evt.omnimarket.pr-state-observed.v1
     # OMN-20866: the watcher facts node's goal judgment of each open PR.
     - onex.evt.omnimarket.pr-landing-goal-judged.v1
+    # OMN-28437: the reread effect's prompt to read one due row again.
+    - onex.cmd.omnimarket.pr-landing-reconcile-requested.v1
   publish:
     - onex.cmd.omnimarket.occ-autobind.v1
     # OMN-20750: conflict requests to node_pr_lifecycle_fix_effect.
