@@ -12,21 +12,29 @@ workflow with the recorded timeouts on the time-skipping server.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
+from temporalio import workflow
 from temporalio.client import WorkflowExecutionStatus
 from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from omnimarket.models.temporal_run_bounds import schedule_execution_timeout
 from omnimarket.nodes.node_prove_running_workflow import (
     runtime_prove_running as runtime,
 )
+from omnimarket.nodes.node_prove_running_workflow.handlers.temporal_prove_running import (
+    WORKFLOW_NAME,
+)
 from omnimarket.nodes.node_prove_running_workflow.handlers.temporal_prove_running_batch import (
     ProveRunningBatchWorkflow,
+    prove_running_batch_step,
+    prove_running_earlier,
 )
 from omnimarket.nodes.node_prove_running_workflow.models import (
     ModelProveRunningBatchResult,
@@ -188,4 +196,46 @@ async def test_changes_still_open_when_the_budget_is_spent_end_in_one_row_each(
     (row,) = batch_files["ledger"].read_text(encoding="utf-8").splitlines()
     assert " | case=pass-summary | " in row
     assert " | budget_spent=3 | " in row
+    assert " | stopped_in=children | " in row
+
+
+@workflow.defn(name=WORKFLOW_NAME)
+class _SlowToCancelProof:
+    """A proof that outlasts the run, both before and after it is asked to cancel."""
+
+    @workflow.run
+    async def run(self, plan_json: str) -> str:
+        try:
+            await workflow.sleep(3600)
+        except asyncio.CancelledError:
+            await workflow.sleep(3600)
+            raise
+        return plan_json
+
+
+async def test_closing_row_does_not_wait_for_a_proof_to_confirm_its_cancel(
+    env: WorkflowEnvironment, batch_files: dict[str, Path]
+) -> None:
+    """The budget cancels every open proof; one that is slow to confirm must not use up the reserve for the row."""
+    cfg = runtime.contract_config()
+    cfg["batch"]["steps"].update(_batch_steps())
+    async with Worker(
+        env.client,
+        task_queue=QUEUE,
+        workflows=[ProveRunningBatchWorkflow, _SlowToCancelProof],
+        activities=[prove_running_batch_step, prove_running_earlier],
+        # The stand-in proof lives in this module, which the workflow sandbox cannot import.
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    ):
+        handle = await env.client.start_workflow(
+            ProveRunningBatchWorkflow.run,
+            runtime.build_batch_plan(cfg).model_dump_json(),
+            id="batch-slow-cancel",
+            task_queue=QUEUE,
+            execution_timeout=timedelta(seconds=3240),
+        )
+        result = ModelProveRunningBatchResult.model_validate_json(await handle.result())
+    assert result.summary is not None
+    assert result.summary.budget_spent == 3
+    (row,) = batch_files["ledger"].read_text(encoding="utf-8").splitlines()
     assert " | stopped_in=children | " in row
