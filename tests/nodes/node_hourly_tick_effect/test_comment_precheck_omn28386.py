@@ -120,3 +120,13 @@ def test_a_failed_comment_read_starts_no_model_and_keeps_the_pointer(
         tick.fire()
     assert tick.starts == []
     assert (tick.home / POINTER).read_text() == SINCE + "\n"
+
+
+def test_the_comment_read_hands_the_ticket_command_the_workspace_root(
+    tick: _Tick,
+) -> None:
+    """The ticket command refuses its bus without it, and the driver exports no default."""
+    tick.listed()
+    tick.fire()
+    asked = tick.asked[0]
+    assert asked[asked.index("--omnibase-path") + 1] == str(tick.home)

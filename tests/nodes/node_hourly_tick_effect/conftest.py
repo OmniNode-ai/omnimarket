@@ -17,5 +17,5 @@ def comment_read(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         handler_hourly_tick,
         "read_new_comments",
-        lambda _since: ModelNewComments(total=1, unattributed=1, complete=True),
+        lambda _since, _root: ModelNewComments(total=1, unattributed=1, complete=True),
     )

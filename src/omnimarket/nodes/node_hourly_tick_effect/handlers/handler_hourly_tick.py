@@ -45,7 +45,7 @@ HELD_CLASS_ORDER = (
 )
 LEDGER_READER = "hourly-tick"
 LedgerRowsRead = Callable[[str, int], Sequence[str]]
-NewCommentsRead = Callable[[str], ModelNewComments]
+NewCommentsRead = Callable[[str, Path], ModelNewComments]
 TS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 FIRE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
@@ -344,7 +344,7 @@ class HandlerHourlyTick:
         if request.operation == "prepare" and not skipped:
             # OMN-28386: read before any write, so a failed read leaves the hour unread.
             read = self.read_comments or read_new_comments
-            new_comments = read(state.sweep_since)
+            new_comments = read(state.sweep_since, root)
             if new_comments.nothing_to_act_on:
                 skipped = True
                 sweep_result = ModelSweepResult(
