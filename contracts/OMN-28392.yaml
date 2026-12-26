@@ -1,0 +1,53 @@
+schema_version: 1.0.0
+ticket_id: OMN-28392
+title: The thermal stop cuts only the jobs on the hot part and raises the alarm
+summary: The stop level of node_host_thermal_guard_effect cut every lane job when only the graphics card was hot. A hot card now cuts only the jobs that hold it, the guard raises and clears the heat on the alarm path, and a registry unit install can retire a hand-installed timer.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn28392-card-heat
+  statement: A hot part stops only the jobs that hold it, and the installed guard replaces the hand-installed one.
+  acceptance:
+  - id: AC1
+    statement: "AC1: a hot graphics card cuts only the lane jobs that hold it while a hot processor still cuts every lane job, the heat reaches the alarm path, and a unit install retires the hand-installed timer it replaces and an uninstall enables it again -- falsifier: uv run pytest tests/nodes/node_host_thermal_guard_effect/test_card_heat.py tests/nodes/node_host_installer_registry_units/test_retire_unit.py -q fails at the merge base"
+  - id: AC2
+    statement: "AC2: integrated: on the lab host the ticket names, the unit host-thermal-guard-systemd, installed from the merged revision with the hand-installed timer named to retire, runs as the only heat guard and its tick exits 0 -- falsifier: the running unit is read back on that host and systemctl --user is-active on the hand-installed timer prints active"
+evidence_requirements:
+- kind: tests
+  description: The card heat tests and the unit retirement tests pass at the pushed head.
+  command: uv run pytest tests/nodes/node_host_thermal_guard_effect/test_card_heat.py tests/nodes/node_host_installer_registry_units/test_retire_unit.py -q -n 0 --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+delivers:
+- AC1
+dod_evidence:
+- id: dod-omn28392-ac1-card-heat
+  description: 'AC1: a hot card cuts only the jobs that hold it, a hot processor cuts all, the alarm is raised and cleared (failing control: at the merge base the card process model does not exist and the file fails at collection).'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_thermal_guard_effect/test_card_heat.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn28392-ac2-hosted-half
+  description: 'The hosted half of AC2 and the retirement half of AC1: a unit install retires the hand-installed timer and uninstall enables it again (failing control: at the merge base the installer has no retire step). The running reading on the host is the unbound check below.'
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_retire_unit.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn28392-ac2-integration-proof
+  description: Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check. The running reading (the installed unit and the old timer inactive) is read from the lab receipt comment on the ticket.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-omn28392 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_thermal_guard_effect -q --no-cov -n 0
+    cwd: .

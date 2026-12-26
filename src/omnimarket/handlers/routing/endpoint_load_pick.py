@@ -7,7 +7,8 @@ The spread pick of ``backend_placement`` shares a rung's traffic by a stable has
 of the correlation id and reads no load, so a request can queue behind a busy
 model server while a peer serving the same model sits idle. This is the pick
 that reads the load: given the group's ``backend_ref`` list in declaration order
-and a snapshot, it names the member with the fewest waiting requests.
+and a snapshot, it names the member with a free place and the fewest waiting
+requests.
 """
 
 from __future__ import annotations
@@ -22,7 +23,10 @@ from omnimarket.models.delegation.model_endpoint_load_snapshot import (
 def pick_least_busy_index(
     backend_refs: Sequence[str], load: ModelEndpointLoadSnapshot | None
 ) -> int | None:
-    """Index of the readable member with the fewest waiting requests, then the fewest running.
+    """Index of the readable member with a free place, then fewest waiting, then fewest running.
+
+    A member whose house places are all taken (slot count less the customer reserve) ranks behind any member that is
+    not, because the request would wait on it while the reserved slot sat free (OMN-18925).
 
     Running decides between members nobody waits on: a server with every slot taken
     reads 0 waiting until one more request arrives, and that request waits (OMN-28167).
@@ -35,12 +39,12 @@ def pick_least_busy_index(
     if load is None:
         return None
     best: int | None = None
-    best_load = (0, 0)
+    best_load = (False, 0, 0)
     for index, ref in enumerate(backend_refs):
         reading = load.load_of(ref)
         if reading is None or reading.waiting is None:
             continue
-        load_now = (reading.waiting, reading.running or 0)
+        load_now = (reading.full, reading.waiting, reading.running or 0)
         if best is None or load_now < best_load:
             best, best_load = index, load_now
     return best

@@ -9,13 +9,14 @@ runs on an overlay it could not honour. The tenant registry holds ids and slugs 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Annotated, Literal, Self
 
 from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.handlers.overlay_store.customer_path_settings import (
+    declared_store_from_inputs,
     load_store_setting,
 )
 from omnimarket.nodes.node_gateway_batch_ingest_effect.models.model_batch_ingest import (
@@ -260,6 +261,30 @@ def load_overlay(
     )
 
 
+def record_reader(
+    environ: Mapping[str, str] | None = None,
+) -> Callable[[], Awaitable[ModelBatchIngestOverlay | None]] | None:
+    """A read of the record the declared store holds, or ``None`` when the process declares no store.
+
+    The read answers ``None`` when the store holds no record, or the one it held at the read before, so a door may ask at
+    every request and an unusable record is judged once. The store is this reader's own: its client belongs to the loop
+    that first reads through it, the door's serving loop."""
+    store = declared_store_from_inputs(NODE_NAME, environ)
+    if store is None:
+        return None
+    seen: str | None = None
+
+    async def read() -> ModelBatchIngestOverlay | None:
+        nonlocal seen
+        record = await store.read_current(NODE_NAME)
+        if record is None or record["digest"] == seen:
+            return None
+        seen = str(record["digest"])
+        return ModelBatchIngestOverlay.model_validate(record["document"])
+
+    return read
+
+
 __all__ = [
     "CLIENT_HEADER_SET",
     "KAFKA_MAX_TOPIC_CHARS",
@@ -275,4 +300,5 @@ __all__ = [
     "ModelOverlayTopic",
     "ModelProxyHeader",
     "load_overlay",
+    "record_reader",
 ]

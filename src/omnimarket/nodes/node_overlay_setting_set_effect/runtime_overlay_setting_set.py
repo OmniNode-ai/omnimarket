@@ -242,6 +242,12 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="the revision the value was read from; the set is refused when the store holds another one",
     )
+    parser.add_argument(
+        "--expect-digest",
+        default=None,
+        help="the digest of the record the value was read from, or its first 8 or more characters; the set is refused "
+        "when the store holds another document",
+    )
     args = parser.parse_args(argv)
     try:
         change: dict[str, Any] = {"remove": True}
@@ -257,6 +263,7 @@ def main(argv: list[str] | None = None) -> int:
             key=args.key,
             actor=args.actor,
             expected_revision=args.expect_revision,
+            expected_digest=args.expect_digest,
             **change,
         )
         # The loader's overlay is the bootstrap pointer to the store's bus: read from the file only.
