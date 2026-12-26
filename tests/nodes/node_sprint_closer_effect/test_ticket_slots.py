@@ -5,19 +5,15 @@ worker starts again, a read past its own limit is not read again, and a run reco
 
 Right answers, worked out by hand, for four places unless said otherwise:
 
-========================================  =====================================================================
-case                                      answer
-========================================  =====================================================================
-nine tickets, the first very slow         2..9 are all read while 1 runs; at most 4 at once; outcomes in list
-                                          order; nothing unreached
-nine quick tickets                        each read once; at most 4 at once; nothing unreached
-run time ends while three reads run       1..4 read, the three running ones finish; 5..9 unreached
-two of the running reads cut              each of the two is read twice; every outcome is whole
-one read slower than its limit            read once; named with that cause; counted as errored, not checked
-one read fails with an ordinary error     read twice (two attempts); its place takes further tickets
-two tickets                               at most 2 at once
-empty list                                no outcomes, nothing unreached, run verdict nothing_listed
-========================================  =====================================================================
+- nine tickets, the first very slow: 2..9 are all read while 1 runs; at most 4 at once; outcomes in list order;
+  nothing unreached
+- nine quick tickets: each read once; at most 4 at once; nothing unreached
+- run time ends while three reads run: 1..4 read, the three running ones finish; 5..9 unreached
+- two of the running reads cut: each of the two is read twice; every outcome is whole
+- one read slower than its limit: read once; named with that cause; counted as errored, not checked
+- one read fails with an ordinary error: read twice (two attempts); its place takes further tickets
+- two tickets: at most 2 at once
+- empty list: no outcomes, nothing unreached, run verdict nothing_listed
 """
 
 from __future__ import annotations
