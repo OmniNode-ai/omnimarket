@@ -23,6 +23,7 @@ import io
 import re
 import zipfile
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 
 from pydantic import ValidationError
 
@@ -37,6 +38,7 @@ from omnimarket.models.model_github_gateway_io import (
     ModelGithubGatewayRequest,
     ModelPrHead,
     ModelPrHeadsResult,
+    ModelPrTextResult,
     ModelWorkflowRunsResult,
     ModelWorkflowRunSummary,
 )
@@ -109,6 +111,8 @@ class HandlerStageSavingsReport:
         first_default, workflow, limit, cap = self._policy.savings_report_settings()
         first = request.first_pr_number or first_default
         full = self._full_suite_seconds(request.repo_root)
+        if request.pr_numbers:
+            return self._sample(request, workflow, cap, full)
         anchor, merged = self._merged_since(request.repository, first, limit)
         assert anchor.merged_at is not None
         rows = tuple(
@@ -122,6 +126,64 @@ class HandlerStageSavingsReport:
             rows=rows,
             totals=_totals(rows),
         )
+
+    def _sample(
+        self,
+        request: ModelStageSavingsReportRequest,
+        workflow: str,
+        cap: int,
+        full: float,
+    ) -> ModelStageSavingsReport:
+        workers = self._policy.time_saved_settings()[1]
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            rows = tuple(
+                pool.map(
+                    lambda number: self._sampled_row(
+                        request.repository, number, workflow, cap, full
+                    ),
+                    sorted(set(request.pr_numbers)),
+                )
+            )
+        return ModelStageSavingsReport(
+            repository=request.repository,
+            first_pr_number=None,
+            first_pr_merged_at=None,
+            full_suite_seconds=full,
+            rows=rows,
+            totals=_totals(rows),
+        )
+
+    def _sampled_row(
+        self, repository: str, number: int, workflow: str, cap: int, full: float
+    ) -> ModelPrSavingsRow:
+        def unreadable(
+            reason: EnumSavingsUnreadableReason, detail: str
+        ) -> ModelPrSavingsRow:
+            return ModelPrSavingsRow(
+                pr_number=number,
+                head_sha="",
+                status=EnumSavingsRowStatus.UNREADABLE,
+                unreadable_reason=reason,
+                unreadable_detail=detail,
+            )
+
+        try:
+            text = self._gateway.read(
+                ModelGithubGatewayRequest(
+                    operation=_Op.PR_TEXT, repo=repository, pr_number=number
+                )
+            )
+        except GatewayReadError as exc:
+            return unreadable(_Reason.GATEWAY_UNREADABLE, str(exc))
+        if not isinstance(text, ModelPrTextResult):
+            return unreadable(
+                _Reason.GATEWAY_UNREADABLE,
+                f"gateway answered {text.operation!r} for pr_text",
+            )
+        if not text.merged:
+            return unreadable(_Reason.NOT_MERGED, "the pull request is not merged")
+        head = ModelPrHead(number=number, state="MERGED", head_oid=text.head_sha)
+        return self._row(repository, head, workflow, cap, full)
 
     def _full_suite_seconds(self, repo_root: str) -> float:
         decision = self._selector.handle(

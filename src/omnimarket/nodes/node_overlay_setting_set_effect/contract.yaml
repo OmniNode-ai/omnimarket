@@ -379,6 +379,56 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_claude_harness_tiers_overlay:ModelClaudeHarnessTiersOverlay"
     # The first record names the empty ``tiers`` mapping: a set under tiers.{backend} refuses a document with no mapping at its parent.
     first_document: {schema_version: 1, tiers: {}}
+  # OMN-27099: what each Claude API account may spend, and the task classes sent to a Claude backend first. A Claude API
+  # call is made only when month_days, counter and accounts are all set.
+  - overlay_id: claude_api_credits
+    loader_asserted: false
+    key: month_days
+    path: month_days
+    document_model: "omnimarket.models.overlay_documents.model_claude_api_credits_overlay:ModelClaudeApiCreditsOverlay"
+    first_document: {schema_version: 1, accounts: {}, prices: {}, routes: {}}
+  - overlay_id: claude_api_credits
+    loader_asserted: false
+    key: counter
+    path: counter
+    document_model: "omnimarket.models.overlay_documents.model_claude_api_credits_overlay:ModelClaudeApiCreditsOverlay"
+    first_document: {schema_version: 1, accounts: {}, prices: {}, routes: {}}
+  - overlay_id: claude_api_credits
+    loader_asserted: false
+    key: accounts
+    path: accounts
+    document_model: "omnimarket.models.overlay_documents.model_claude_api_credits_overlay:ModelClaudeApiCreditsOverlay"
+    first_document: {schema_version: 1, accounts: {}, prices: {}, routes: {}}
+  - overlay_id: claude_api_credits
+    loader_asserted: false
+    key: accounts.{account}
+    path: accounts/{account}
+    document_model: "omnimarket.models.overlay_documents.model_claude_api_credits_overlay:ModelClaudeApiCreditsOverlay"
+    first_document: {schema_version: 1, accounts: {}, prices: {}, routes: {}}
+  - overlay_id: claude_api_credits
+    loader_asserted: false
+    key: prices.{model}
+    path: prices/{model}
+    document_model: "omnimarket.models.overlay_documents.model_claude_api_credits_overlay:ModelClaudeApiCreditsOverlay"
+    first_document: {schema_version: 1, accounts: {}, prices: {}, routes: {}}
+  - overlay_id: claude_api_credits
+    loader_asserted: false
+    key: never_send
+    path: never_send
+    document_model: "omnimarket.models.overlay_documents.model_claude_api_credits_overlay:ModelClaudeApiCreditsOverlay"
+    first_document: {schema_version: 1, accounts: {}, prices: {}, routes: {}}
+  - overlay_id: claude_api_credits
+    loader_asserted: false
+    key: routes
+    path: routes
+    document_model: "omnimarket.models.overlay_documents.model_claude_api_credits_overlay:ModelClaudeApiCreditsOverlay"
+    first_document: {schema_version: 1, accounts: {}, prices: {}, routes: {}}
+  - overlay_id: claude_api_credits
+    loader_asserted: false
+    key: routes.{task_class}
+    path: routes/{task_class}
+    document_model: "omnimarket.models.overlay_documents.model_claude_api_credits_overlay:ModelClaudeApiCreditsOverlay"
+    first_document: {schema_version: 1, accounts: {}, prices: {}, routes: {}}
   # OMN-28153: the model each pull request review voter runs. The idle-slot ruling check reads it; the ids are settings.
   - overlay_id: review_voter_models
     loader_asserted: false
@@ -1188,6 +1238,15 @@ settable_settings:
     path: excluded_ticket_ids
     document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer:ModelSprintCloserExclusions"
     first_document: {}
+  # OMN-28510: the sprint closer's time limits of a ticket read. No file and no code holds a value, and the closer refuses a run without
+  # them, so the first ``document`` set creates the record with both. The document holds no secret.
+  - overlay_id: node_sprint_closer_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer:ModelSprintCloserLimits"
+    first_document: {}
+    whole_document: true
   # OMN-28496: the tickets a live run of the sprint closer may write for, each a whole ticket id. A live run writes nothing
   # while the store has no record, so the first set creates it; an empty list approves nothing. The row holds no secret.
   - overlay_id: sprint_closer_live_approval

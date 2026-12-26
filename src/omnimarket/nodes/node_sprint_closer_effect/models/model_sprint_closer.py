@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
 from omnimarket.models.closer_run_verdict import (
@@ -312,6 +312,34 @@ class ModelSprintCloserExclusions(BaseModel):
     excluded_ticket_ids: tuple[str, ...]
 
 
+class ModelSprintCloserLimits(BaseModel):
+    """The ``node_sprint_closer_effect`` record of the settings store: the closer's time limits of a ticket read.
+
+    Every key is required and none has a default: a value that is not stored refuses the run.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    activity_heartbeat_timeout_seconds: int = Field(
+        ge=1,
+        description="Silence after which a ticket read is taken as cut by an ended worker.",
+    )
+    activity_heartbeat_interval_seconds: float = Field(
+        gt=0, description="How often a running ticket read says it is alive."
+    )
+
+    @model_validator(mode="after")
+    def _beats_before_the_timeout(self) -> ModelSprintCloserLimits:
+        if (
+            self.activity_heartbeat_interval_seconds
+            >= self.activity_heartbeat_timeout_seconds
+        ):
+            raise ValueError(
+                "activity_heartbeat_interval_seconds must be under activity_heartbeat_timeout_seconds"
+            )
+        return self
+
+
 class EnumLiveWriteRefusal(StrEnum):
     """Why a live run may not write for a ticket."""
 
@@ -443,7 +471,17 @@ class ModelSprintCloserTicketList(BaseModel):
     ticket_ids: tuple[str, ...]
     batch_width: int = Field(ge=1, description="Tickets read at once.")
     run_budget_seconds: int = Field(
-        ge=1, description="No batch starts after this long."
+        ge=1, description="No ticket starts after this long."
+    )
+    heartbeat_timeout_seconds: int | None = Field(
+        default=None,
+        ge=1,
+        description="Silence after which a ticket read counts as cut; None in a list recorded before heartbeats.",
+    )
+    heartbeat_interval_seconds: float | None = Field(
+        default=None,
+        gt=0,
+        description="How often each ticket read of this run beats; read together with the silence above.",
     )
 
 
@@ -456,7 +494,7 @@ class ModelSprintCloserRunResult(BaseModel):
     outcomes: tuple[ModelTicketOutcome, ...] = ()
     not_reached: tuple[str, ...] = Field(
         default=(),
-        description="Tickets no batch started before the run budget ran out; the next run reads them after the unread ones.",
+        description="Tickets not started before the run budget ran out; the next run reads them after the unread ones.",
     )
     readings_owed: tuple[ModelReadingOwed, ...] = Field(
         default=(),
