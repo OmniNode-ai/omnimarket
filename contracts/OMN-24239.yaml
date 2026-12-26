@@ -3,7 +3,8 @@ ticket_id: OMN-24239
 title: Each open host drift item past its limit gets one owned fix lane
 summary: A new effect node reads the host drift checker's open items, renders each as the FRICTION row the alarm owner responder reads, and starts one lane per cause that no live lane covers, through the remote-lane runner. The runner path, the bounds, the actor and the paths are the node's overlay; the unit that runs it is declared in the registry units installer, so the dispatch command is no longer set by hand.
 delivers:
-- AC43
+- AC44
+- AC45
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -60,10 +61,12 @@ requirements:
   - id: AC38
     statement: 'AC38: isolated: the history import node splits a planned history into one request per window and applies a request that carries its rows with no file present, and a request naming both or neither source is refused -- falsifier: uv run pytest tests/nodes/node_work_ledger_history_import_effect -q -k "carried_plan or one_source" fails at the merge base and passes on the change'
 - id: req-omn24239-list-variable-shortened
-  statement: A list that a repository variable carries can be shortened to nothing through the declared write route, so the last reference to a retired lane can be taken out.
+  statement: A list that a repository variable carries can be shortened to nothing through the declared write route, so the last reference to a retired lane can be taken out, only where every reader of the list refuses an empty one.
   acceptance:
-  - id: AC43
-    statement: 'AC43: isolated: an entry of the write node that allows an empty list writes [] when the declared list is empty, and every other entry and every other empty or absent value is still refused with no GitHub call -- falsifier: uv run pytest tests/unit/nodes/node_github_repo_write_effect/test_repo_variable_empty_list_omn24239.py -q fails at the merge base and passes on the change'
+  - id: AC44
+    statement: 'AC44: isolated: the declared write of the lab proof lane list accepts a list with no lane only where every reader of the list refuses, and never passes, on an empty list -- falsifier: a test of the overlay model and of the reader fails at the merge base and passes on the change'
+  - id: AC45
+    statement: 'AC45: isolated: no reader of the lab proof lane list passes on a list with no lane, and the declared write accepts such a list only then -- falsifier: uv run pytest tests/unit/models/overlay_documents/test_lab_proof_lanes_empty_omn24239.py -q fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The tests of the owner dispatch node and of its installer unit pass.
@@ -297,11 +300,12 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_work_ledger_history_import_effect -q --no-cov -n 0 -p no:cacheprovider -k "carried_plan or one_source"
     cwd: .
 - id: dod-omn24239-list-variable-shortened
-  description: The last element of a list variable is written out as [] only for an entry that allows it; the refusals are unchanged. The new cases fail at the merge base.
+  description: The declared write sends [] for the lab proof lane list only where its entry allows it, and every reader of the list in an omnibase_infra checkout refuses that value. The cases fail at the merge base.
   source: manual
   binds_ac:
-  - AC43
+  - AC44
+  - AC45
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/unit/nodes/node_github_repo_write_effect/test_repo_variable_empty_list_omn24239.py -q --no-cov -n 0 -p no:cacheprovider
+    check_value: uv run --frozen pytest tests/unit/models/overlay_documents/test_lab_proof_lanes_empty_omn24239.py -q --no-cov -n 0 -p no:cacheprovider
     cwd: .
