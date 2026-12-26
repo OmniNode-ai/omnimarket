@@ -158,27 +158,41 @@ class HandlerContextSourceRepoDoctrine:
             EnumContextFactor.CANONICAL_SHAPES,
             EnumContextFactor.EXEMPLAR,
         ):
-            return ModelContextSourceResult(status=EnumContextSourceStatus.UNRESOLVED)
+            return ModelContextSourceResult(
+                status=EnumContextSourceStatus.UNRESOLVED,
+                has_more=False,
+                entry_counts={},
+                leg_timings_ms={},
+            )
         env = os.environ if self._env is None else self._env
         value = env.get(self._binding.root_env, "")
         if not value or not Path(value).is_dir():
-            return ModelContextSourceResult(status=EnumContextSourceStatus.UNAVAILABLE)
+            return ModelContextSourceResult(
+                status=EnumContextSourceStatus.UNAVAILABLE,
+                has_more=False,
+                entry_counts={},
+                leg_timings_ms={},
+            )
         root = Path(value).resolve()
         repository = request.caller_scope.repository
         if not repository or not _REPOSITORY_NAME.fullmatch(repository):
             return ModelContextSourceResult(
                 status=EnumContextSourceStatus.UNRESOLVED,
                 entry_counts={"repository_skipped": 1},
+                has_more=False,
+                leg_timings_ms={},
             )
         stamp = _revision_stamp(request.revision)
         entries: list[ModelContextSourceEntry] = []
         counts: dict[str, int] = {}
+        has_more = False
         if request.factor is EnumContextFactor.INVARIANTS:
             entries.extend(
                 self._sections(root, repository, request.factor, stamp, counts)
             )
             entries.extend(self._registry(root, repository, stamp, counts))
-            entries.extend(self._rulings(repository, env, stamp, counts))
+            rulings, has_more = self._rulings(repository, env, stamp, counts)
+            entries.extend(rulings)
         elif request.factor is EnumContextFactor.CANONICAL_SHAPES:
             entries.extend(
                 self._sections(root, repository, request.factor, stamp, counts)
@@ -190,7 +204,9 @@ class HandlerContextSourceRepoDoctrine:
             if entries
             else EnumContextSourceStatus.UNRESOLVED,
             entries=tuple(entries),
+            has_more=has_more,
             entry_counts=counts,
+            leg_timings_ms={},
         )
 
     @staticmethod
@@ -294,7 +310,8 @@ class HandlerContextSourceRepoDoctrine:
         env: Mapping[str, str],
         stamp: datetime | None,
         counts: dict[str, int],
-    ) -> list[ModelContextSourceEntry]:
+    ) -> tuple[list[ModelContextSourceEntry], bool]:
+        """The newest rulings naming the repository, and whether the cap dropped any."""
         counts.update(rulings=0, rulings_unavailable=0)
         reader = self._ledger_reader or SubprocessLedgerRowsReader(env)
         try:
@@ -305,7 +322,7 @@ class HandlerContextSourceRepoDoctrine:
             )
         except LedgerReadError:
             counts["rulings_unavailable"] = 1
-            return []
+            return [], False
         mentions = re.compile(
             r"(?<![A-Za-z0-9_-])" + re.escape(repository) + r"(?![A-Za-z0-9_])"
         )
@@ -322,9 +339,8 @@ class HandlerContextSourceRepoDoctrine:
                 continue
             seen.add(line)
             rows.append((when, len(rows), ts, line))
-        selected = sorted(rows, key=lambda row: (row[0], row[1]), reverse=True)[
-            : self._binding.max_rulings
-        ]
+        newest = sorted(rows, key=lambda row: (row[0], row[1]), reverse=True)
+        selected = newest[: self._binding.max_rulings]
         counts["rulings"] = len(selected)
         return [
             _entry(
@@ -335,7 +351,7 @@ class HandlerContextSourceRepoDoctrine:
                 when,
             )
             for when, _, ts, text in selected
-        ]
+        ], len(newest) > len(selected)
 
     @staticmethod
     def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -357,7 +373,10 @@ class HandlerContextSourceRepoDoctrine:
     ) -> ModelContextSourceResult:
         counts = {"exemplar": 0}
         unresolved = ModelContextSourceResult(
-            status=EnumContextSourceStatus.UNRESOLVED, entry_counts=counts
+            status=EnumContextSourceStatus.UNRESOLVED,
+            entry_counts=counts,
+            has_more=False,
+            leg_timings_ms={},
         )
         config = self._binding.exemplar
         lane_kind = request.caller_scope.lane_kind
@@ -369,7 +388,10 @@ class HandlerContextSourceRepoDoctrine:
             return unresolved
         if not repo.is_dir():
             return ModelContextSourceResult(
-                status=EnumContextSourceStatus.UNAVAILABLE, entry_counts=counts
+                status=EnumContextSourceStatus.UNAVAILABLE,
+                entry_counts=counts,
+                has_more=False,
+                leg_timings_ms={},
             )
         try:
             ref = config.ref
@@ -387,7 +409,10 @@ class HandlerContextSourceRepoDoctrine:
                 log = self._git(repo, "log", ref, *log_args)
             if log.returncode:
                 return ModelContextSourceResult(
-                    status=EnumContextSourceStatus.UNAVAILABLE, entry_counts=counts
+                    status=EnumContextSourceStatus.UNAVAILABLE,
+                    entry_counts=counts,
+                    has_more=False,
+                    leg_timings_ms={},
                 )
             for line in log.stdout.splitlines():
                 parts = line.split("\x1f", 2)
@@ -407,7 +432,10 @@ class HandlerContextSourceRepoDoctrine:
                 shown = self._git(repo, "show", "--format=", "--name-status", sha)
                 if shown.returncode:
                     return ModelContextSourceResult(
-                        status=EnumContextSourceStatus.UNAVAILABLE, entry_counts=counts
+                        status=EnumContextSourceStatus.UNAVAILABLE,
+                        entry_counts=counts,
+                        has_more=False,
+                        leg_timings_ms={},
                     )
                 files = [row for row in shown.stdout.splitlines() if row]
                 rendered = files[: config.max_files]
@@ -428,10 +456,15 @@ class HandlerContextSourceRepoDoctrine:
                     status=EnumContextSourceStatus.RESOLVED,
                     entries=(entry,),
                     entry_counts={"exemplar": 1},
+                    has_more=False,
+                    leg_timings_ms={},
                 )
         except (OSError, subprocess.TimeoutExpired):
             return ModelContextSourceResult(
-                status=EnumContextSourceStatus.UNAVAILABLE, entry_counts=counts
+                status=EnumContextSourceStatus.UNAVAILABLE,
+                entry_counts=counts,
+                has_more=False,
+                leg_timings_ms={},
             )
         return unresolved
 

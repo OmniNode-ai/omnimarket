@@ -8,13 +8,15 @@ from pathlib import Path
 
 import yaml
 
+from tests.ci.lint_jobs import check_job
+
 _ROOT = Path(__file__).resolve().parents[2]
 _SAMPLES = "tests/ci/test_lab_rollout_samples.py"
 
 
 def test_ci_job_runs_the_samples() -> None:
     workflow = yaml.safe_load((_ROOT / ".github/workflows/ci.yml").read_text())
-    job = workflow["jobs"]["lab-rollout-samples"]
+    job = check_job(workflow, "lab-rollout-samples")
     assert any(_SAMPLES in str(step.get("run", "")) for step in job["steps"])
 
 

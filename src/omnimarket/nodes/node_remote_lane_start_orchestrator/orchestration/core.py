@@ -223,6 +223,7 @@ class RemoteLaneStartOrchestrator:
         requesting_host: str = "leader",
         host_availability: HostAvailability | None = None,
         draining_hosts: Callable[[], tuple[str, ...]] | None = None,
+        snapshot_rows_reader: Callable[..., tuple[str, ...]] | None = None,
     ) -> None:
         self._s = settings
         self._availability = host_availability
@@ -251,7 +252,10 @@ class RemoteLaneStartOrchestrator:
         self._lines: list[str] = []
         self._started_at = self._clock()
         self._provisioner = LaneProvisioner(
-            plan=settings.provisioning, host=host, echo=self._say
+            plan=settings.provisioning,
+            host=host,
+            echo=self._say,
+            rows_reader=snapshot_rows_reader,
         )
         self._prov = ProvisioningState()
         self._engine_started = False

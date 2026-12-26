@@ -309,6 +309,8 @@ class HandlerDodVerify:
         if evidence_results is None:
             assert execution_audience is not None
             collector = self._make_collector()
+            if command.lab_checks_by_record:
+                collector.lab_checks_by_record = True
             # OMN-23198: the collector builds lock-exact environments for the
             # run; whatever way the run ends they are removed here, so a lab
             # host never accumulates them. ``getattr`` for the stub seam.

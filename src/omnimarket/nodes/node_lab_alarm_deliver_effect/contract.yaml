@@ -145,6 +145,16 @@ delivery_binding:
     name: HandlerLabAlarmDeliver
     module: omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver
 
+# The delivery probe (OMN-26619): one test alarm through the running member, refused unless its completed event
+# reads channel and ledger delivered in time. The lab roll calls it after a roll; the bus lane and the time are the
+# overlay's delivery_probe block.
+probe_binding:
+  handler:
+    name: HandlerLabAlarmDeliveryProbe
+    module: omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_delivery_probe
+  input_model: omnimarket.models.lab_alarm_delivery.ModelDeliveryProbeRequest
+  output_model: omnimarket.models.lab_alarm_delivery.ModelDeliveryProbeResult
+
 metadata:
   ticket: OMN-23906
   transport_type: kafka

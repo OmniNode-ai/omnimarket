@@ -9,27 +9,28 @@ signed out (spec stop 14); quit typed there did not leave.
 Added 2026-12-24 (OMN-26620 AC228), listed before the code: an update that runs behind this
 screen shows nothing here, neither its steps nor how it ended; Esc does not stop it; its
 lines cover the link of a sign-in, or one Esc ends the sign-in and the update together.
-Added 2026-12-25: that a download takes long is said only on the screen behind this one, or
-here with its end below the window; a second /update looks as if it did nothing, or its
-answer and that note take each other's place; the next step wipes away why a sign-in failed;
-that the package list is read is not said here; the keys of this screen stay away after that
-note; in a low window the logo keeps its lines and pushes the last words out, or is cut; a
-line is left out in a window that has room for it, or one of the two under the logo alone; a
-choice is broken over two rows, or the choices get a scroll bar.
+Added 2026-12-25: a second /update looks as if it did nothing; the next step wipes away why a
+sign-in failed; that the package list is read is not said here; the keys of this screen stay
+away after an update; in a low window the logo keeps its lines and pushes the last words out,
+or is cut; a line is left out in a window that has room for it, or one of the two under the
+logo alone; a choice is broken over two rows, or the choices get a scroll bar.
+Amended 2026-12-25 (OMN-26620 AC232): an update has its own window over this screen. While
+that is closed, one line here follows the update, below all that a sign-in says.
 """
 
 from __future__ import annotations
 
-import asyncio
 import math
 import time
 from collections.abc import Callable
-from pathlib import Path
 
 import pytest
+from omnibase_core.errors.model_onex_error import ModelOnexError
+from rich.text import Text
 from textual.pilot import Pilot
+from textual.widgets import Static
 
-from omnimarket.models.onex_update import EnumOnexUpdateStatus, ModelOnexUpdateStep
+from omnimarket.models.onex_update import EnumOnexUpdateStatus
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui, SignInScreen
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
@@ -41,11 +42,19 @@ from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_sign_in_gate_omn25070
     _Onex,
     _said,
 )
-from tests.unit.nodes.node_onex_setup_effect.test_tui_update_command_omn25070 import (
+from tests.unit.nodes.node_onex_setup_effect.test_update_window_omn26620_a34 import (
+    _box,
+)
+from tests.unit.nodes.node_onex_setup_effect.update_stand_in import (
     NEW,
     OLD,
-    _Updater,
+    Updater,
+    listing,
+    loading,
+    updater,
 )
+
+__all__ = ["updater"]  # a shared fixture
 
 pytestmark = pytest.mark.unit
 
@@ -56,14 +65,6 @@ def disk(monkeypatch: pytest.MonkeyPatch) -> _Disk:
     monkeypatch.setattr(cli_tui, "signed_in_account", lambda: held.email)
     monkeypatch.setattr(cli_tui, "signed_in_name", lambda: held.name, raising=False)
     return held
-
-
-@pytest.fixture
-def updater(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Updater:
-    fake = _Updater()
-    monkeypatch.setattr(cli_tui, "_updater", lambda: fake)
-    monkeypatch.setenv("HOME", str(tmp_path))
-    return fake
 
 
 async def _settle(
@@ -79,7 +80,7 @@ def _keys(text: str) -> list[str]:
 
 
 async def test_b1_typing_update_and_enter_opens_the_update_flow(
-    disk: _Disk, updater: _Updater
+    disk: _Disk, updater: Updater
 ) -> None:
     onex = _Onex(disk)
     app = _app(onex)
@@ -87,15 +88,15 @@ async def test_b1_typing_update_and_enter_opens_the_update_flow(
         await pilot.pause(0.3)
         assert isinstance(app.screen, SignInScreen)
         await pilot.press(*_keys("/update"), "enter")
-        await _settle(pilot, lambda: isinstance(app.screen, cli_tui.UpdateScreen))
-        assert isinstance(app.screen, cli_tui.UpdateScreen)
+        await _settle(pilot, lambda: "Update now" in screen_text(app))
+        assert isinstance(app.screen, cli_tui.UpdateWindow)
         assert len(updater.plans) == 1
         assert onex.calls == []  # no sign-in was started
 
 
 @pytest.mark.parametrize("typed", ["/settings", "/doctor", "/help", "/model", "hello"])
 async def test_b1_another_command_typed_on_sign_in_does_not_run(
-    disk: _Disk, updater: _Updater, typed: str
+    disk: _Disk, updater: Updater, typed: str
 ) -> None:
     onex = _Onex(disk)
     app = _app(onex)
@@ -108,7 +109,7 @@ async def test_b1_another_command_typed_on_sign_in_does_not_run(
         assert [c for c in onex.calls if c[0] != "login"] == []
 
 
-async def test_b1_quit_typed_on_sign_in_leaves(disk: _Disk, updater: _Updater) -> None:
+async def test_b1_quit_typed_on_sign_in_leaves(disk: _Disk, updater: Updater) -> None:
     app = _app(_Onex(disk))
     async with app.run_test(size=(140, 40)) as pilot:
         await pilot.pause(0.3)
@@ -118,7 +119,7 @@ async def test_b1_quit_typed_on_sign_in_leaves(disk: _Disk, updater: _Updater) -
 
 
 async def test_b1_enter_with_nothing_typed_still_signs_in(
-    disk: _Disk, updater: _Updater
+    disk: _Disk, updater: Updater
 ) -> None:
     onex = _Onex(disk)
     app = _app(onex)
@@ -129,164 +130,177 @@ async def test_b1_enter_with_nothing_typed_still_signs_in(
         assert [c[0] for c in onex.calls][:1] == ["login"]
 
 
-def _step(percent: int, seconds: int, note: str = "") -> ModelOnexUpdateStep:
-    doing = "Downloading, 4 of 31 large files"
-    return ModelOnexUpdateStep(percent=percent, doing=doing, seconds=seconds, note=note)
+def _line(app: OnexTui) -> str:
+    """The one line of an update whose window is closed."""
+    line = app.screen.query_one("#gate-update", Static)
+    return str(line.content) if line.display else ""
 
 
-def _why_so_long() -> str:
-    why = cli_tui._say("update_slow_download")
-    return f"{why}\n{cli_tui._say('update_keeps_working', now=OLD)}"
-
-
-async def _update_here(pilot: Pilot[int], app: OnexTui, updater: _Updater) -> None:
-    """/update typed on this screen, in the middle of its download."""
-    updater.held = [_step(31, 131)]
+async def _loads_here(pilot: Pilot[int], app: OnexTui, updater: Updater) -> None:
+    """/update typed on this screen, in the middle of its load."""
     await pilot.pause(0.3)
     await pilot.press(*_keys("/update"), "enter")
-    await _settle(pilot, lambda: isinstance(app.screen, cli_tui.UpdateScreen))
-    await pilot.press("y")
-    await _settle(pilot, lambda: updater.applied == 1)
+    await _settle(pilot, lambda: "Update now" in screen_text(app))
+    await pilot.pause(0.5)  # as long as it takes to read
+    await pilot.press("enter")
+    updater.say(listing(1), loading(21))
+    await _settle(pilot, lambda: "21 of 33 MB" in screen_text(app))
+    assert "21 of 33 MB" in screen_text(app)
+
+
+async def _update_here(pilot: Pilot[int], app: OnexTui, updater: Updater) -> None:
+    """The same, and its window is closed."""
+    await _loads_here(pilot, app, updater)
+    await pilot.press("w")
     await _settle(pilot, lambda: isinstance(app.screen, SignInScreen))
+    await _settle(pilot, lambda: "60%" in _line(app))
+    assert "60%" in _line(app)
+    await pilot.pause(0.1)
+
+
+async def _stop_it(pilot: Pilot[int], app: OnexTui) -> None:
+    """/update again, Esc for the update, and Esc for its window."""
+    await pilot.press(*_keys("/update"), "enter")
+    await _settle(pilot, lambda: "esc stop" in screen_text(app))
+    await pilot.press("escape")
+    await _settle(pilot, lambda: "was stopped" in screen_text(app))
+    await pilot.press("escape")
+    await _settle(pilot, lambda: isinstance(app.screen, SignInScreen))
+    assert isinstance(app.screen, SignInScreen)
     await pilot.pause(0.1)
 
 
 @pytest.mark.parametrize("key", ["escape", "ctrl+c"])
 async def test_ac228_an_update_on_the_first_screen_is_seen_and_can_be_stopped(
-    disk: _Disk, updater: _Updater, key: str
+    disk: _Disk, updater: Updater, key: str
 ) -> None:
     app = _app(_Onex(disk))
     async with app.run_test(size=(80, 24)) as pilot:
-        await _update_here(pilot, app, updater)
-        assert "31%" in _said(app)
-        assert "Downloading, 4 of 31 large files, 2:11 · esc cancel" in _said(app)
+        await _loads_here(pilot, app, updater)
         await pilot.press(key)
-        await _settle(pilot, lambda: "was stopped" in _said(app))
-        assert updater.stopped.is_set(), "the update runs on"
-        assert _said(app) == f"The update was stopped. onex {OLD} is there."
+        await _settle(pilot, lambda: "was stopped" in screen_text(app))
+        assert updater.was_stopped.is_set(), "the update runs on"
+        assert f"onex {OLD} is still installed." in screen_text(app)
+        await pilot.press("escape")
+        await _settle(pilot, lambda: isinstance(app.screen, SignInScreen))
         assert isinstance(app.screen, SignInScreen)
+        assert _line(app) == ""
 
 
 @pytest.mark.parametrize("found", ["nothing newer", "no connection"])
 async def test_ac228_the_first_screen_says_what_update_found(
-    disk: _Disk, updater: _Updater, found: str
+    disk: _Disk, updater: Updater, found: str
 ) -> None:
-    said = f"Version {NEW} already installed"
+    said = f"onex {NEW} is the newest version."
     updater.status = EnumOnexUpdateStatus.CURRENT
     if found == "no connection":
-        said = updater.plan_error = "Could not read the latest onex version."
+        said = "Could not read the latest onex version."
+        updater.refused = [ModelOnexError(said)]
     app = _app(_Onex(disk))
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause(0.3)
         await pilot.press(*_keys("/update"), "enter")
-        await _settle(pilot, lambda: said in _said(app))
-        assert _said(app) == said
+        await _settle(pilot, lambda: said in screen_text(app))
+        assert said in screen_text(app)
+        await pilot.press("escape")
+        await _settle(pilot, lambda: isinstance(app.screen, SignInScreen))
+        assert isinstance(app.screen, SignInScreen)
 
 
 async def test_ac228_a_sign_in_keeps_its_link_while_an_update_runs(
-    disk: _Disk, updater: _Updater
+    disk: _Disk, updater: Updater
 ) -> None:
     onex = _Onex(disk)
     onex.hang = True
     app = _app(onex)
     async with app.run_test(size=(80, 24)) as pilot:
         await _update_here(pilot, app, updater)
-        await asyncio.to_thread(updater.progress, _step(39, 135, _why_so_long()))
-        await _settle(pilot, lambda: _said(app).endswith(_why_so_long()))
         await choose(pilot, app, "sign-in")
         await _settle(pilot, lambda: LINK in _said(app))
-        await asyncio.to_thread(updater.progress, _step(40, 140))
-        await pilot.pause(0.1)
+        updater.say(loading(25))
+        await _settle(pilot, lambda: "71%" in _line(app))
+        assert "71%" in _line(app)
         assert LINK in _said(app)
         await pilot.press("escape")
         await _settle(pilot, lambda: LINK not in _said(app))
-        assert not updater.stopped.is_set(), "one Esc ended both"
+        assert LINK not in _said(app)
+        assert not updater.was_stopped.is_set(), "one Esc ended both"
         await pilot.pause(0.1)
         assert cli_tui._say("gate_keys") in screen_text(app), "the keys stay away"
-        await asyncio.to_thread(updater.progress, _step(41, 150))
-        await _settle(pilot, lambda: "41%" in _said(app))
-        assert "41%" in _said(app)
-        await pilot.press("escape")
-        await _settle(pilot, updater.stopped.is_set)
-        assert updater.stopped.is_set()
+        updater.say(loading(30))
+        await _settle(pilot, lambda: "85%" in _line(app))
+        assert "85%" in _line(app)
+        await _stop_it(pilot, app)
+        assert updater.was_stopped.is_set()
 
 
-async def test_ac228_the_first_screen_says_why_an_update_takes_long(
-    disk: _Disk, updater: _Updater
+async def test_ac228_a_second_update_on_the_first_screen_is_answered(
+    disk: _Disk, updater: Updater
 ) -> None:
     app = _app(_Onex(disk))
     async with app.run_test(size=(80, 24)) as pilot:
         await _update_here(pilot, app, updater)
-        note = _why_so_long()
-        for step in (_step(31, 132, note), _step(33, 133)):  # it is told only once
-            await asyncio.to_thread(updater.progress, step)
-        await _settle(pilot, lambda: "33%" in _said(app))
-        assert "33%" in _said(app)
-        assert _said(app).endswith(f"2:13 · esc cancel\n{note}")
-        await pilot.pause(0.1)
-        window = " ".join(screen_text(app).split())
-        assert f"2:13 · esc cancel {' '.join(note.split())}" in window, window
+        await pilot.press(*_keys("/update"), "enter")
+        await _settle(pilot, lambda: "21 of 33 MB" in screen_text(app))
+        assert isinstance(app.screen, cli_tui.UpdateWindow)
+        assert "21 of 33 MB" in screen_text(app)
+        assert (len(updater.plans), updater.applied) == (1, 1)
+        assert not updater.was_stopped.is_set()
+
+
+async def test_ac228_the_first_screen_says_why_an_update_takes_long(
+    disk: _Disk, updater: Updater
+) -> None:
+    why = "The download takes a while from here."
+    stop = f"You can stop at any time: onex {OLD} keeps working until the new one is ready."
+    app = _app(_Onex(disk))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _loads_here(pilot, app, updater)
+        updater.say(
+            loading(22, seconds=60, speed=0.1, left=110, note=f"{why}\n{stop}"),
+            loading(23, seconds=61, speed=0.1, left=100),  # it is told only once
+        )
+        await _settle(pilot, lambda: "23 of 33 MB" in _box(app))
+        window = _box(app)
+        assert all(words in window for words in ("23 of 33 MB", why, stop)), window
         await pilot.press("escape")
-        await _settle(pilot, lambda: "was stopped" in _said(app))
-        assert _said(app) == f"The update was stopped. onex {OLD} is there."
-        await pilot.pause(0.1)
+        await _settle(pilot, lambda: "was stopped" in _box(app))
+        assert f"The update was stopped. onex {OLD} is still installed." in _box(app)
+        await pilot.pause(0.5)  # as long as it takes to read
+        await pilot.press("escape")
+        await _settle(pilot, lambda: isinstance(app.screen, SignInScreen))
+        await _settle(pilot, lambda: cli_tui._say("gate_keys") in screen_text(app))
         assert cli_tui._say("gate_keys") in screen_text(app)
 
 
-_ANSWER = "an update is still running: esc or ctrl+c stops it"
+@pytest.mark.parametrize("gone", ["#gate-update", "#gate-row", "#gate-keys"])
+async def test_ac228_a_first_screen_that_closes_is_left_alone(
+    disk: _Disk, updater: Updater, gone: str
+) -> None:
+    """Its parts go away one by one, and the line of the update is drawn meanwhile."""
+    app = _app(_Onex(disk))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _update_here(pilot, app, updater)
+        first = app.screen
+        assert isinstance(first, SignInScreen)
+        await first.query_one(gone).remove()
+        app._watch_update()
+        first.update_says(Text("onex 0.0.4 is ready"))
 
 
 def _all_seen(app: OnexTui) -> None:
     """All that is said stands in the window, and the logo stands there whole or not at all."""
     window = screen_text(app)
     words = " ".join(window.split())
-    for line in _said(app).splitlines():
-        if "%" not in line:  # the bar itself
-            assert " ".join(line.split()) in words, window
+    for line in (*_said(app).splitlines(), _line(app)):
+        assert " ".join(line.split()) in words, window
     logo = [row for row in window.splitlines() if tui_design().welcome.pixel in row]
     assert len(logo) in (0, 5), window
 
 
-@pytest.mark.parametrize("asked", ["before the note", "after the note"])
-async def test_ac228_a_second_update_on_the_first_screen_is_answered(
-    disk: _Disk, updater: _Updater, asked: str
-) -> None:
-    app = _app(_Onex(disk))
-    note = _why_so_long()
-
-    async def tell(step: ModelOnexUpdateStep) -> None:
-        await asyncio.to_thread(updater.progress, step)
-        await _settle(pilot, lambda: f"{step.percent}%" in _said(app))
-
-    async with app.run_test(size=(80, 24)) as pilot:
-        await _update_here(pilot, app, updater)
-        if asked == "after the note":
-            await tell(_step(35, 192, note))
-        await pilot.press(*_keys("/update"), "enter")
-        await _settle(pilot, lambda: _ANSWER in _said(app))
-        if asked == "before the note":
-            assert _said(app).endswith(f"2:11 · esc cancel\n{_ANSWER}")
-            await tell(_step(33, 133))
-            assert _said(app).endswith(f"2:13 · esc cancel\n{_ANSWER}")
-            await tell(_step(35, 192, note))
-        assert _said(app).endswith(f"3:12 · esc cancel\n{_ANSWER}\n{note}")
-        for _ in range(2):  # asked again, nothing stands there twice
-            await pilot.press(*_keys("/update"), "enter")
-            await pilot.pause(0.1)
-        await tell(_step(37, 193))
-        assert _said(app).endswith(f"3:13 · esc cancel\n{_ANSWER}\n{note}")
-        await pilot.pause(0.1)
-        _all_seen(app)
-        assert len(updater.plans) == 1
-        assert not updater.stopped.is_set()
-        await pilot.press("escape")
-        await _settle(pilot, lambda: "was stopped" in _said(app))
-        assert _said(app) == f"The update was stopped. onex {OLD} is there."
-
-
 @pytest.mark.parametrize("window", [(60, 22), (60, 24), (80, 22), (80, 24), (100, 30)])
 async def test_ac228_all_that_the_first_screen_says_fits_the_window(
-    disk: _Disk, updater: _Updater, window: tuple[int, int]
+    disk: _Disk, updater: Updater, window: tuple[int, int]
 ) -> None:
     app = _app(_Onex(disk, code=1))
     way = cli_tui._say("gate_sign_in")
@@ -294,26 +308,21 @@ async def test_ac228_all_that_the_first_screen_says_fits_the_window(
     async with app.run_test(size=window) as pilot:
         await _update_here(pilot, app, updater)
         _all_seen(app)
-        await asyncio.to_thread(updater.progress, _step(35, 192, _why_so_long()))
-        await _settle(pilot, lambda: "35%" in _said(app))
-        await pilot.pause(0.1)
-        _all_seen(app)
-        await pilot.press(*_keys("/update"), "enter")
-        await _settle(pilot, lambda: _ANSWER in _said(app))
+        updater.say(loading(22, seconds=40, speed=0.1, left=110))
+        await _settle(pilot, lambda: "62%" in _line(app))
         await pilot.pause(0.1)
         _all_seen(app)
         for at, why in enumerate(failed):
             await choose(pilot, app, "sign-in")
             await _settle(pilot, lambda why=why: why in _said(app))
-            await asyncio.to_thread(updater.progress, _step(40 + at, 200))
-            await _settle(pilot, lambda at=at: f"{40 + at}%" in _said(app))
-            below = f"\n{why}\n{_ANSWER}\n{_why_so_long()}"
-            assert _said(app).endswith(below), _said(app)
+            updater.say(loading(25 + 5 * at))
+            percent = f"{(71, 85)[at]}%"
+            await _settle(pilot, lambda percent=percent: percent in _line(app))
+            assert percent in _line(app)
+            assert _said(app).endswith(why), _said(app)
             await pilot.pause(0.1)
             _all_seen(app)
-        await pilot.press("escape")
-        await _settle(pilot, lambda: "was stopped" in _said(app))
-        await pilot.pause(0.1)
+        await _stop_it(pilot, app)
         _all_seen(app)
         shown = screen_text(app)
         assert tui_design().welcome.pixel in shown, "the logo stays away"
@@ -357,7 +366,7 @@ def _nothing_left_out(app: OnexTui) -> None:
 
 @pytest.mark.parametrize("width", [60, 70, 80, 100])
 async def test_ac228_the_first_screen_leaves_out_only_what_has_no_room(
-    disk: _Disk, updater: _Updater, width: int
+    disk: _Disk, updater: Updater, width: int
 ) -> None:
     onex = _Onex(disk, code=1)
     app = _app(onex)
@@ -384,17 +393,13 @@ async def test_ac228_the_first_screen_leaves_out_only_what_has_no_room(
         await pilot.press("escape")
         await _update_here(pilot, app, updater)
         await in_every_height()
-        await asyncio.to_thread(updater.progress, _step(35, 192, _why_so_long()))
-        await _settle(pilot, lambda: "35%" in _said(app))
-        await in_every_height()
         await choose(pilot, app, "sign-in")
         failed = cli_tui._say("gate_failed", choice=cli_tui._say("gate_sign_in"))
         await _settle(pilot, lambda: failed in _said(app))
-        await asyncio.to_thread(updater.progress, _step(37, 193))
-        await _settle(pilot, lambda: "37%" in _said(app))
+        updater.say(loading(22, seconds=40, speed=0.1, left=110))
+        await _settle(pilot, lambda: "62%" in _line(app))
         await in_every_height()
-        await pilot.press("escape")
-        await _settle(pilot, lambda: "was stopped" in _said(app))
+        await _stop_it(pilot, app)
         assert _said(app).endswith(failed)
         await in_every_height()
         onex.hang = True
@@ -404,8 +409,32 @@ async def test_ac228_the_first_screen_leaves_out_only_what_has_no_room(
         await in_every_height()
 
 
+async def test_ac228_a_moment_too_tall_leaves_no_scroll_bar_behind(
+    disk: _Disk, updater: Updater
+) -> None:
+    """A line that comes while the terminal is resized is laid out once for the size before.
+    The scroll bar of that moment took two columns, and with them a line took one more row:
+    so the bar stayed."""
+    app = _app(_Onex(disk))
+    async with app.run_test(size=(70, 34)) as pilot:
+        await pilot.pause(0.3)
+        screen = app.screen
+        assert isinstance(screen, SignInScreen)
+        for height in range(22, 35):
+            await pilot.resize_terminal(70, height)
+            await _settle(pilot, lambda: screen.max_scroll_y == 0)
+            tall = screen.query_one("#gate-update", Static)
+            tall.display = True
+            tall.update("one row\n" * 40)
+            await _settle(pilot, lambda: screen.virtual_size.height > 40)
+            screen.update_says(Text("one row"))
+            await _settle(pilot, lambda: screen.max_scroll_y == 0)
+            assert screen.max_scroll_y == 0, f"{height} rows\n{screen_text(app)}"
+            screen.update_says(None)
+
+
 async def test_ac228_why_a_sign_in_failed_stays_while_an_update_runs(
-    disk: _Disk, updater: _Updater
+    disk: _Disk, updater: Updater
 ) -> None:
     onex = _Onex(disk, code=1)
     app = _app(onex)
@@ -415,19 +444,15 @@ async def test_ac228_why_a_sign_in_failed_stays_while_an_update_runs(
         way = cli_tui._say("gate_sign_in")
         failed = cli_tui._say("gate_failed", choice=way)
         await _settle(pilot, lambda: failed in _said(app))
-        for step in (_step(33, 133), _step(35, 192, _why_so_long()), _step(37, 193)):
-            await asyncio.to_thread(updater.progress, step)
-        await _settle(pilot, lambda: "37%" in _said(app))
-        assert _said(app).endswith(f"3:13 · esc cancel\n{failed}\n{_why_so_long()}"), (
-            _said(app)
-        )
+        updater.say(loading(25), loading(30))
+        await _settle(pilot, lambda: "85%" in _line(app))
+        assert "85%" in _line(app)
+        assert _said(app) == failed
         await pilot.pause(0.1)
         window = " ".join(screen_text(app).split())
-        assert f"{failed} {' '.join(_why_so_long().split())}" in window, window
-        await pilot.press("escape")
-        await _settle(pilot, lambda: "was stopped" in _said(app))
-        stopped = f"The update was stopped. onex {OLD} is there."
-        assert _said(app) == f"{stopped}\n{failed}"
+        assert f"{failed} {' '.join(_line(app).split())}" in window, window
+        await _stop_it(pilot, app)
+        assert (_said(app), _line(app)) == (failed, "")
         onex.hang = True
         await choose(pilot, app, "sign-in")
         await _settle(pilot, lambda: LINK in _said(app))
@@ -440,17 +465,21 @@ async def test_ac228_why_a_sign_in_failed_stays_while_an_update_runs(
 
 @pytest.mark.parametrize("key", ["escape", "ctrl+c"])
 async def test_ac228_the_first_screen_says_that_the_package_list_is_read(
-    disk: _Disk, updater: _Updater, key: str
+    disk: _Disk, updater: Updater, key: str
 ) -> None:
     updater.answers.clear()
     app = _app(_Onex(disk))
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause(0.3)
         await pilot.press(*_keys("/update"), "enter")
-        await _settle(pilot, lambda: bool(_said(app)))
-        assert _said(app) == "Reading the package list · esc cancel"
+        said = "Looking for a new version…"
+        await _settle(pilot, lambda: said in screen_text(app))
+        assert said in screen_text(app)
         await pilot.press(key)
-        await _settle(pilot, lambda: "changed" in _said(app))
-        assert _said(app) == "Nothing was changed."
+        await _settle(pilot, lambda: isinstance(app.screen, SignInScreen))
+        assert app.is_running
+        updater.answers.set()  # the answer comes too late, and asks nothing
+        await pilot.pause(0.3)
         assert isinstance(app.screen, SignInScreen)
-        updater.answers.set()
+        assert _line(app) == ""
+        assert updater.applied == 0

@@ -130,6 +130,13 @@ lane_queue:
   # looked for, in seconds. No value is written here. While the record does not hold both, the rule is off and every line
   # is sent as before. Set them with: onex settings set lane_queue_empty_endings <key> <n>.
   empty_endings_overlay: lane_queue_empty_endings
+  # queue-place refuses a line whose ticket's newest TERMINAL in the ledger store is blocked for the line's repository and
+  # host, unless the line names that lane in addresses-block or different-task-from; a read with no whole answer holds the
+  # line (OMN-28304). The read is lane_rows' own, over the TERMINAL rows of this long back (30 days), asking for the
+  # newest row_limit rows that match: the store refuses a paged read of the whole lookback for its row count.
+  resend_block:
+    lookback_seconds: 2592000
+    row_limit: 50
   # Longer than one launch step, which starts the last of its lines well inside it.
   lease_ttl_seconds: 600
   bounds:

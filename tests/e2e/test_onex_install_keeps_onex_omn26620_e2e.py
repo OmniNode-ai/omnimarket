@@ -23,6 +23,13 @@ Failure modes, listed before the code (F1 to F12 are those of the update's tests
       installed one is replaced while the message says that it stays.
   F21 a killed install left the old onex, and nothing removes it until the next release.
   F22 what an update that still runs has prepared is taken for a leftover.
+  F27 ctrl+c comes in the instant in which a $( ) ends. bash 5 forgets it then, and the
+      install goes on. Seen on 2026-12-25: 21 of 400 on a busy computer.
+
+Amended 2026-12-25 (OMN-26620 AC235): in a terminal the install line now asks first. The test answers the
+first menu with Enter (install or update) and leaves the last one with esc; where nothing is
+newer it passes --yes, which asks nothing. The sentences are those of the approved screens:
+"onex <version> is installed." and "Stopped." for "Install cancelled.".
 """
 
 from __future__ import annotations
@@ -40,6 +47,7 @@ import sys
 import termios
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -91,7 +99,11 @@ class _InstallLine:
     """``curl … | bash`` in a terminal of 90 columns: the script on standard input."""
 
     def __init__(
-        self, machine: Machine, *, slow_disk: bool = False, **changed: str
+        self,
+        machine: Machine,
+        *args: str,
+        slow_disk: bool = False,
+        **changed: str,
     ) -> None:
         request = ModelOnexInstallerRequest.model_validate(
             {**json.loads(_REQUEST.read_text()), "python": PYTHON}
@@ -101,16 +113,18 @@ class _InstallLine:
             text, found = re.subn(rf"(?m)^{name}=.*$", f"{name}={value}", text)
             assert found == 1, name
         if slow_disk:  # the last step takes its time, after the new one is in place
-            step = "put_in_place(Path(new), Path(live), Path(launchers))\n"
-            assert text.count(step) == 1
-            text = text.replace(step, f"{step}            time.sleep(3)\n")
+            step = "put_in_place(Path(options.new), live, Path(options.launchers))\n"
+            text, found = re.subn(
+                rf"(?m)^( +){re.escape(step)}", r"\g<0>\1time.sleep(3)\n", text
+            )
+            assert found == 1
         script = machine.root / "install.sh"
         script.write_text(text)
         self._screen, inside = pty.openpty()
         fcntl.ioctl(inside, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 90, 0, 0))
         with script.open("rb") as piped:
             self.run = subprocess.Popen(
-                [sys.executable, "-c", _AT_A_TERMINAL, "/bin/bash", "-s", "--"],
+                [sys.executable, "-c", _AT_A_TERMINAL, "/bin/bash", "-s", "--", *args],
                 env={
                     **machine.env,
                     "TERM": "xterm-256color",
@@ -124,6 +138,8 @@ class _InstallLine:
             )
         os.close(inside)
         self._drawn = b""
+        #: The menus still to answer: Enter installs, esc leaves the last one.
+        self._menus = [("esc cancel", "\r"), ("esc close", "\x1b")]
 
     def text(self) -> str:
         """Everything that was drawn so far, without the colours."""
@@ -135,7 +151,10 @@ class _InstallLine:
             if not more:
                 break
             self._drawn += more
-        return _CONTROL.sub("", self._drawn.decode("utf-8", "ignore"))
+        shown = _CONTROL.sub("", self._drawn.decode("utf-8", "ignore"))
+        if self._menus and self._menus[0][0] in shown:
+            self.press(self._menus.pop(0)[1])
+        return shown
 
     def percents(self) -> list[int]:
         return [int(found) for found in re.findall(r"(\d+)%", self.text())]
@@ -175,8 +194,8 @@ def machine(tmp_path: Path) -> Iterator[Machine]:
 def install_line(machine: Machine) -> Iterator[Callable[..., _InstallLine]]:
     started: list[_InstallLine] = []
 
-    def start(**how: Any) -> _InstallLine:
-        started.append(_InstallLine(machine, **how))
+    def start(*args: str, **how: Any) -> _InstallLine:
+        started.append(_InstallLine(machine, *args, **how))
         return started[-1]
 
     yield start
@@ -224,6 +243,82 @@ def test_ac228_a_stopped_install_leaves_the_onex_that_works(
     assert _leftovers(machine) == []
 
 
+#: What the installer does again and again, without its pauses, so that ctrl+c meets every
+#: instant of it.
+_AGAIN = {
+    "the bar": """
+LIVE_BAR=1
+while :; do draw_bar 25 Installing; done""",
+    "what uv says": """
+sleep() { :; }
+ASIDE="$TMP_DIR/aside" UV=/bin/sleep LIVE_BAR=1
+run_with_bar 25 85 "$UV" 60""",
+    "the steps": """
+ASK=1 PHASE=load LOAD_ALL=9000000 LOAD_THERE=1000000 LOAD_SPEED=1000000 LOAD_LEFT=8
+while :; do follow_program "$TMP_DIR/progress"; screen_running; done""",
+    "a menu": """
+ASK=1
+stty -echo -icanon min 0 time 0 </dev/tty
+while :; do read_key; done""",
+}
+_TRIES = 60
+
+
+@pytest.mark.parametrize("what", _AGAIN)
+def test_ac228_ctrl_c_is_never_lost(tmp_path: Path, what: str) -> None:
+    """F27."""
+    request = ModelOnexInstallerRequest.model_validate_json(_REQUEST.read_text())
+    text, called, _ = (
+        HandlerOnexInstallerRender().handle(request).script.rpartition('\nmain "$@"')
+    )
+    assert called
+    script = tmp_path / "again.sh"
+    script.write_text(
+        f"{text}\nset_look\nmake_tmp\ntrap cleanup EXIT\ntrap on_interrupt INT TERM HUP\n"
+        f'start_log\n: >"$TMP_DIR/progress"\nprintf "ready"{_AGAIN[what]}\n'
+    )
+
+    def pressed(number: int) -> int | None:
+        screen, inside = pty.openpty()
+        run = subprocess.Popen(
+            [sys.executable, "-c", _AT_A_TERMINAL, "/bin/bash", str(script)],
+            env={
+                "HOME": str(tmp_path),
+                "PATH": "/usr/bin:/bin",
+                "TERM": "xterm-256color",
+                "LANG": "C.UTF-8",
+            },
+            stdin=inside,
+            stdout=inside,
+            stderr=inside,
+            start_new_session=True,
+        )
+        os.close(inside)
+        drawn, press_at, until = b"", 0.0, time.monotonic() + 20
+        try:
+            while run.poll() is None and time.monotonic() < until:
+                if select.select([screen], [], [], 0.01)[0]:
+                    drawn += os.read(screen, 65536)
+                if not press_at and b"ready" in drawn:
+                    press_at = time.monotonic() + number / 400
+                if press_at and time.monotonic() > press_at:
+                    os.write(screen, b"\x03")
+                    press_at, until = float("inf"), time.monotonic() + 5
+        except OSError:  # Linux says so when the last program has left
+            run.wait(5)
+        finally:
+            if run.poll() is None:
+                os.killpg(run.pid, signal.SIGKILL)
+                run.wait(5)
+                run.returncode = None
+            os.close(screen)
+        return run.returncode
+
+    with ThreadPoolExecutor(6) as together:
+        ends = list(together.map(pressed, range(_TRIES)))
+    assert ends == [130] * _TRIES, f"{ends.count(None)} of {_TRIES} were lost"
+
+
 def test_ac228_a_first_install_that_is_stopped_leaves_nothing(
     machine: Machine, install_line: Callable[..., _InstallLine]
 ) -> None:
@@ -235,7 +330,7 @@ def test_ac228_a_first_install_that_is_stopped_leaves_nothing(
     line.press("\x03")
     code, said = line.end()
     assert code == 130, said
-    assert "Install cancelled. Nothing was changed." in said
+    assert "Stopped. Nothing was changed." in said
     assert machine.onex() == "no onex"
     assert not (machine.launchers / "onex").is_symlink()
     assert not machine.live.exists()
@@ -258,7 +353,7 @@ def test_ac228_the_new_version_takes_the_place_and_uv_knows_it(
     _publish(machine.index, NEW)
     code, said = install_line().end()
     assert code == 0, said
-    assert f"Updated to onex {NEW}. To start:" in said
+    assert f"onex {NEW} is installed. It took" in said
     assert machine.onex() == f"onex {NEW}"
     assert _leftovers(machine) == []
     assert f"omninode-onex v{NEW}\n- onex\n" in machine.uv("tool", "list")
@@ -373,7 +468,7 @@ def test_ac228_a_folder_of_commands_that_cannot_be_written(
     finally:
         machine.launchers.chmod(0o755)
     assert code == 1, said
-    assert "Error: could not write to ~/.local/bin." in said
+    assert "could not write to ~/.local/bin." in said
     assert kept in said
     assert machine.onex() == before
     assert _leftovers(machine) == []
@@ -398,7 +493,7 @@ def test_ac228_what_a_killed_install_left_goes_although_nothing_is_newer(
     """F21."""
     machine.install(_python(PYTHON))
     leave_an_old_onex(machine, place)
-    code, said = install_line(**asked).end()
+    code, said = install_line("--yes", **asked).end()
     assert code == 0, said
     assert answer in said
     assert _leftovers(machine) == []
@@ -410,7 +505,7 @@ def test_ac228_the_folder_of_an_update_that_runs_stays(
     """F22."""
     machine.install(_python(PYTHON))
     folder = prepared_by_one_that_runs(machine)
-    code, said = install_line().end()
+    code, said = install_line("--yes").end()
     assert code == 0, said
     assert (folder / "half").exists(), said
 
@@ -442,10 +537,16 @@ def test_ac228_an_older_update_that_was_stopped_is_finished(
     record.write_text(before)  # uv writes it last
     (part,) = machine.live.glob("lib/python*/site-packages/click.py")
     part.unlink()
-    code, said = install_line().end()
+    line = install_line()
+    # It does not work as it stands, so the menu offers to repair it.
+    # The first screen has "esc close" too, so the last menu is known by a row of its own.
+    line._menus = [("Repair it", "\r"), ("Complete commands", "\x1b")]
+    # Asking for the text answers a menu as it appears.
+    line.until(lambda: bool(line.text()) and not line._menus)
+    code, said = line.end()
     assert code == 0, said
-    assert f"Reinstalled onex {NEW}. To start:" in said
+    assert f"onex {NEW} is installed. It took" in said
     assert part.is_file()
-    code, said = install_line().end()
+    code, said = install_line("--yes").end()
     assert code == 0, said
     assert f"Version {NEW} already installed" in said

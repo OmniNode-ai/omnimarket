@@ -169,7 +169,7 @@ from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
     M4_REPOSITORIES,
     cited_tickets,
     contract_prerequisite,
-    has_unbound_evidence,
+    needs_base_contract,
 )
 from omnimarket.nodes.node_dod_verify.services.standard_ticket_contract import (
     load_parent_tickets,
@@ -1379,10 +1379,11 @@ async def _pr_create_contract_precondition(run: _Run) -> tuple[str, ...]:
             notes = (note,)
     for ticket in tickets:
         text = await _read_contract(run, ticket, sha)
-        # A known gated repository costs the base read only for an unbound item.
+        # A known gated repository costs the base read only when the refusal
+        # depends on which items are this change's own.
         base_text = (
             await _read_contract(run, ticket, base)
-            if text is not None and (gated or has_unbound_evidence(text))
+            if text is not None and (gated or needs_base_contract(text))
             else None
         )
         failure = contract_prerequisite(

@@ -145,7 +145,12 @@ from omnimarket.models.model_delegation_split_recombine import EnumDelegationSiz
 # OMN-27977 declared ``inference_posts`` and ``file_tool_calls`` below (step 2 of
 # OMN-26043's two-PR delivery, after omniclaude's pin carried the consumer that
 # accepted them), so they are no longer listed here.
-_FORTHCOMING_ATTEMPT_KEYS: frozenset[str] = frozenset({"backend_pinned", "duration_ms"})
+#
+# OMN-21313 adds ``endpoint_source``, the declared source that supplied the rung's
+# endpoint, under the same consumer-first order.
+_FORTHCOMING_ATTEMPT_KEYS: frozenset[str] = frozenset(
+    {"backend_pinned", "duration_ms", "endpoint_source"}
+)
 # OMN-20274: the savings baseline keys omnimarket#3172 (OMN-19969) declares.
 _FORTHCOMING_BASELINE_RESPONSE_KEYS: frozenset[str] = frozenset(
     {"baseline_source", "baseline_state"}
@@ -1958,6 +1963,45 @@ def provider_failure_reason(
     return ""
 
 
+def _name_a_silent_failure(
+    response: ModelDelegateSkillResponse, data: dict[str, Any]
+) -> None:
+    """Give a failed terminal the cause and the words its producer left out.
+
+    OMN-18925: the caller reads these two fields to learn why the run ended. A
+    port that reports a failure and nothing else is named as exactly that; no
+    provider is blamed for a failure nobody described.
+    """
+    if data.get("terminal_failure_cause") is None:
+        data["terminal_failure_cause"] = (
+            EnumDelegationTerminalFailureCause.TIMEOUT
+            if response.status == "timeout"
+            else EnumDelegationTerminalFailureCause.QUALITY_GATE_REFUSED
+            if response.status == "completed" and not response.quality_gate_passed
+            else resolve_terminal_failure_cause(
+                response.attempts, error_message=str(data.get("error_message") or "")
+            )
+            or EnumDelegationTerminalFailureCause.NO_TERMINAL
+        )
+    if not str(data.get("error_message") or "").strip():
+        cause = EnumDelegationTerminalFailureCause(data["terminal_failure_cause"])
+        said = next(
+            (
+                words
+                for attempt in reversed(response.attempts)
+                if (words := attempt.error_message.strip())
+            ),
+            "",
+        )
+        data["error_message"] = (
+            f"delegation ended as {cause.value}; its last attempt reported: "
+            f"{scrub_secrets(said)[:_PROVIDER_REASON_MAX_CHARS]}"
+            if said
+            else f"delegation ended as {cause.value} and the dispatch gave no reason: "
+            f"{len(response.attempts)} attempt(s) are on its record"
+        )
+
+
 def delegate_skill_terminal_from_response(
     response: ModelDelegateSkillResponse,
 ) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
@@ -2034,6 +2078,8 @@ def delegate_skill_terminal_from_response(
                     )
                 )
             )
+    if not response.terminal_construction_failed:
+        _name_a_silent_failure(response, data)
     return ModelDelegateSkillFailed.model_validate(data)
 
 

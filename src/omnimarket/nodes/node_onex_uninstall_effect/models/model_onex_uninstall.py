@@ -18,6 +18,7 @@ class EnumOnexUninstallStep(StrEnum):
     ONEX = "onex"
     UV = "uv"
     PATH_LINE = "path_line"
+    COMPLETION = "completion"
     SETTINGS = "settings"
 
 

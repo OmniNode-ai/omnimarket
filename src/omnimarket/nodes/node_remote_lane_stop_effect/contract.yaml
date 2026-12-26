@@ -67,6 +67,10 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.remote-lane-stop-completed.v1"
     failure: "onex.evt.omnimarket.remote-lane-stop-failed.v1"
+  # OMN-26490: a person or a lane stops one lane by name with the node's command line; the request is JSON on stdin.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_remote_lane_stop_effect < <request.json>
+    owner: OmniNode Platform Team
 published_events:
   - event_type: ModelRemoteLaneStopResult
     topic: onex.evt.omnimarket.remote-lane-stop-completed.v1
@@ -86,3 +90,11 @@ metadata:
     - "OMN-22098"
   related_tickets:
     - "OMN-22098"
+
+# OMN-28118: where the lab sees this node run.
+lab_proof_surface:
+  runs_by: command
+  reason: "A person or a lane runs the node's command line to stop one lane by name; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host: the stop reads the lane rows from the reader and refuses when it does not answer"
+    host_classes: [lab]

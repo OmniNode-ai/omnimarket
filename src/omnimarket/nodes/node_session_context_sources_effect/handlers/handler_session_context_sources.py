@@ -343,7 +343,10 @@ class HandlerSessionContextSources:
         if scope.startswith(SESSION_SCOPE):
             if request.factor is EnumContextFactor.REPO_STATE:
                 return ModelContextSourceResult(
-                    status=EnumContextSourceStatus.UNAVAILABLE
+                    status=EnumContextSourceStatus.UNAVAILABLE,
+                    has_more=False,
+                    entry_counts={},
+                    leg_timings_ms={},
                 )
             if request.factor is not EnumContextFactor.OPERATOR_WORDS_UNRECORDED:
                 return _fail(
@@ -401,7 +404,12 @@ class HandlerSessionContextSources:
             )
         if request.factor is EnumContextFactor.REPO_STATE:
             # The T0.2 bundle pins no cwd or branch (the captured events carry none).
-            return ModelContextSourceResult(status=EnumContextSourceStatus.UNAVAILABLE)
+            return ModelContextSourceResult(
+                status=EnumContextSourceStatus.UNAVAILABLE,
+                has_more=False,
+                entry_counts={},
+                leg_timings_ms={},
+            )
         chain_path = str(pin["bundle_path"])
         chain = _pinned_bytes(root, chain_path, int(pin["bytes"]), str(pin["sha256"]))
         prefixes = [
@@ -430,7 +438,12 @@ class HandlerSessionContextSources:
         self, request: ModelContextSourceRequest, session_id: str
     ) -> ModelContextSourceResult:
         if request.access.tenant_id not in self._tenant_ids:
-            return ModelContextSourceResult(status=EnumContextSourceStatus.DENIED)
+            return ModelContextSourceResult(
+                status=EnumContextSourceStatus.DENIED,
+                has_more=False,
+                entry_counts={},
+                leg_timings_ms={},
+            )
         until = (
             datetime.fromisoformat(request.revision)
             if _SOURCE_STAMP.match(request.revision)
@@ -493,6 +506,8 @@ def _carried(
         ),
         entries=entries,
         entry_counts=counts,
+        has_more=False,
+        leg_timings_ms={},
     )
 
 

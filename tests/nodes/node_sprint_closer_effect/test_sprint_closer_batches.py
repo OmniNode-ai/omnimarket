@@ -22,6 +22,9 @@ import yaml
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
+from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_run_verdict import (
+    CloserRunVerdict,
+)
 from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     LinearIssue,
@@ -143,13 +146,13 @@ async def env() -> AsyncIterator[WorkflowEnvironment]:
 async def _run(
     env: WorkflowEnvironment, sources: LiveSprintCloserSources, plan: str
 ) -> ModelSprintCloserRunResult:
-    acts = SprintCloserActivities(sources)
+    acts = SprintCloserActivities(sources, CloserRunVerdict())
     with ThreadPoolExecutor(max_workers=8) as pool:
         async with Worker(
             env.client,
             task_queue=QUEUE,
             workflows=[SprintCloserWorkflow],
-            activities=[acts.list_tickets, acts.run_ticket],
+            activities=[acts.list_tickets, acts.run_ticket, acts.run_verdict],
             activity_executor=pool,
         ):
             raw = await env.client.execute_workflow(

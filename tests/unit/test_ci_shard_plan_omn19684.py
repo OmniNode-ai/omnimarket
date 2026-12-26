@@ -28,7 +28,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "ci" / "merge_test_durations.py"
 RECORD = REPO_ROOT / "config" / "test_file_durations.json"
 CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
-FULL_SUITE_SPLITS = 20
+FULL_SUITE_SPLITS = 12
 # A balanced plan leaves headroom below the 1.5x acceptance target for runner noise.
 MAX_PLANNED_SPREAD = 1.1
 # An unrecorded file is planned at the record's median weight, so a stale record

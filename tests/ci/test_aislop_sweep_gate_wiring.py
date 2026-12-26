@@ -31,6 +31,7 @@ import pytest
 import yaml
 
 from scripts.ci.ci_summary_gate import STRICT_GATE_JOBS
+from tests.ci.lint_jobs import check_job
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
@@ -50,10 +51,8 @@ class TestAislopSweepGateWiring:
         assert CI_WORKFLOW.exists(), f"CI workflow not found: {CI_WORKFLOW}"
 
     def test_aislop_sweep_job_present(self) -> None:
-        jobs = self._parsed().get("jobs", {})
-        assert "aislop-sweep" in jobs, (
-            f"aislop-sweep job missing from ci.yml. Jobs: {sorted(jobs)}"
-        )
+        job = check_job(self._parsed(), "aislop-sweep")
+        assert job["name"] == AISLOP_SWEEP_DISPLAY_NAME
 
     def test_aislop_sweep_runs_strict_diff_scan(self) -> None:
         """The job must run the strict AI-slop scanner scoped to the PR diff."""
@@ -68,7 +67,7 @@ class TestAislopSweepGateWiring:
     def test_ci_summary_waits_for_aislop_sweep_and_always_reports(self) -> None:
         """OMN-27865: ci-summary starts after this job and runs whatever it said."""
         summary = self._parsed().get("jobs", {}).get("ci-summary", {})
-        assert "aislop-sweep" in summary.get("needs", [])
+        assert "short-checks" in summary.get("needs", [])
         assert summary.get("if") == "always()", (
             "ci-summary must keep `if: always()` — without it a failed or skipped "
             "needed job skips the required context, and a skipped required "

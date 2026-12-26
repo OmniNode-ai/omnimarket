@@ -6,13 +6,15 @@ The plan only reads files, so a dry run, a refusal or a "no" changes nothing
 and runs nothing. Removal goes in this order: Claude Code delegation off (it
 would otherwise send every prompt to an onex that is gone), the dashboard onex
 started, the sign-out (only with --all), onex itself through uv, the uv the
-installer added, the PATH lines the installer wrote, its record, and with
---all ~/.onex. What the installer's record does not name is never touched: a
-uv on PATH, a PATH line a person wrote, an onex installed another way.
+installer added, the PATH lines the installer wrote, what it added to a shell
+for Tab, its record, and with --all ~/.onex. What the installer did not write
+is never touched: a uv on PATH, a PATH line a person wrote, an onex installed
+another way.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -26,6 +28,8 @@ from typing import IO
 
 from omnibase_core.errors.model_onex_error import ModelOnexError
 
+from omnimarket.handlers.adapter_terminal_environment import terminal_environment
+from omnimarket.handlers.added_completion import added_completion
 from omnimarket.models.install_address import INSTALL_LINE
 from omnimarket.nodes.node_onex_uninstall_effect.models.model_onex_uninstall import (
     EnumOnexUninstallStep,
@@ -49,6 +53,9 @@ from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update impor
 #: The lines around the PATH line the installer writes (its template).
 PATH_START = "# >>> onex installer >>>"
 PATH_END = "# <<< onex installer <<<"
+#: The same for the line that lets Tab finish onex's commands (OMN-26620 AC235).
+TAB_START = "# >>> onex completion >>>"
+TAB_END = "# <<< onex completion <<<"
 #: The installer's record of what it added, in ~/.onex.
 RECEIPT_NAME = "install-receipt.json"
 #: The settings item says it goes only with --all, as the mock-up does.
@@ -116,6 +123,9 @@ class HandlerOnexUninstall:
         path_file = self._path_file()
         if path_file is not None:
             add(EnumOnexUninstallStep.PATH_LINE, "PATH line", self._shown(path_file))
+        for place in self._tab_places():
+            tab = "Tab for onex commands"
+            add(EnumOnexUninstallStep.COMPLETION, tab, self._shown(place))
         if request.remove_settings:
             add(
                 EnumOnexUninstallStep.SETTINGS,
@@ -171,8 +181,14 @@ class HandlerOnexUninstall:
             report(85)
             path_file = self._path_file()
             if path_file is not None:
-                self._remove_path_lines(path_file)
+                self._remove_lines(path_file, PATH_START, PATH_END)
                 log.write(f"Removed the PATH lines from {path_file}\n")
+            for place in self._tab_places():
+                if place in self._startup_files():
+                    self._remove_lines(place, TAB_START, TAB_END)
+                log.write(f"Removed Tab for onex commands from {place}\n")
+            for file in self._completion().values():
+                file.unlink(missing_ok=True)
             report(90)
             (self._home / ".onex" / RECEIPT_NAME).unlink(missing_ok=True)
             report(95)
@@ -233,6 +249,27 @@ class HandlerOnexUninstall:
         except (OSError, UnicodeDecodeError):
             return None
         return path if PATH_START in lines and PATH_END in lines else None
+
+    def _startup_files(self) -> list[Path]:
+        """Where the installer may have added its line for Tab."""
+        zsh = Path(terminal_environment().get("ZDOTDIR") or self._home)
+        names = (".bashrc", ".bash_profile", ".profile")
+        return [zsh / ".zshrc", *(self._home / name for name in names)]
+
+    def _completion(self) -> dict[str, Path]:
+        return added_completion(self._home, terminal_environment())
+
+    def _tab_places(self) -> list[Path]:
+        """The files that let Tab finish onex's commands: a startup file with the marked
+        line, and the file for fish, which reads its folder by itself."""
+        places = []
+        for file in self._startup_files():
+            with contextlib.suppress(OSError, UnicodeDecodeError):
+                lines = file.read_text(encoding="utf-8").splitlines()
+                if TAB_START in lines and TAB_END in lines:
+                    places.append(file)
+        fish = self._completion().get("fish")
+        return [*places, fish] if fish else places
 
     def _claude_settings(self) -> Path:
         configured = os.environ.get("CLAUDE_CONFIG_DIR")
@@ -316,8 +353,8 @@ class HandlerOnexUninstall:
         log.write(f"Removed the uv the installer added: {added}\n")
 
     @staticmethod
-    def _remove_path_lines(path: Path) -> None:
-        """Drop each installer block and the blank line it put before it.
+    def _remove_lines(path: Path, start: str, end: str) -> None:
+        """Drop each block of the installer and the blank line it put before it.
 
         Every other line stays byte for byte; a symlinked startup file is
         written through its link, with its own permissions.
@@ -328,13 +365,13 @@ class HandlerOnexUninstall:
         inside = False
         for line in lines:
             bare = line.rstrip("\r\n")
-            if not inside and bare == PATH_START:
+            if not inside and bare == start:
                 inside = True
                 if kept and kept[-1].strip() == "":
                     kept.pop()
                 continue
             if inside:
-                inside = bare != PATH_END
+                inside = bare != end
                 continue
             kept.append(line)
         if inside:  # an unclosed block is not one the installer wrote whole

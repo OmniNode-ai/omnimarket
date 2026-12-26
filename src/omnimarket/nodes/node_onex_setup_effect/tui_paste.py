@@ -53,6 +53,10 @@ class PastedTexts:
                 return mark
             number += 1
 
+    def keep(self, mark: str, text: str) -> None:
+        """``mark`` stands for ``text`` again, as before a restart (AC233)."""
+        self._texts.setdefault(mark, text)
+
     def named_in(self, task: str) -> tuple[Passage, ...]:
         """The texts whose marks stand in ``task``, in that order."""
         marks = sorted((mark for mark in self._texts if mark in task), key=task.index)

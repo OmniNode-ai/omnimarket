@@ -8,7 +8,6 @@ may_be_unread:
   - [onex.cmd.deploy.rebuild-requested.v1, omnimarket:node_branch_deploy_command_effect]  # onex-topic-allow: shrink-only ceiling
   - [onex.cmd.deploy.rebuild-requested.v1, omnimarket:node_redeploy_deploy_effect]  # onex-topic-allow: shrink-only ceiling
   - [onex.cmd.deploy.standalone-service-recreate-requested.v1, omnimarket:node_standalone_service_redeploy_effect]  # onex-topic-allow: shrink-only ceiling
-  - [onex.cmd.omnibase-infra.consumer-restart.v1, omnibase_infra:node_consumer_health_triage_effect]  # onex-topic-allow: shrink-only ceiling
   - [onex.cmd.omnibase-infra.lane-mirror-refresh.v1, omnimarket:node_lane_mirror_refresh_scheduled_effect]  # onex-topic-allow: shrink-only ceiling
   - [onex.cmd.omniintelligence.context-pack-built.v1, omnimarket:node_context_pack_orchestrator]  # onex-topic-allow: shrink-only ceiling
   - [onex.cmd.omniintelligence.context-pack-failed.v1, omnimarket:node_context_pack_orchestrator]  # onex-topic-allow: shrink-only ceiling

@@ -25,6 +25,7 @@ from __future__ import annotations
 import os
 import re
 import select
+import shlex
 import shutil
 import subprocess
 import time
@@ -138,6 +139,38 @@ def test_ac225_tab_offers_every_option_of_the_help_pages() -> None:
     pages = {line: options for line, (_, options) in _pages().items()}
     assert {"--json", "--prompt-file"} <= pages["onex delegate"], "the positive control"
     assert _offers(list(pages), "-") == pages
+
+
+def _held(shell: str) -> dict[str, tuple[set[str], set[str]]]:
+    """The commands and the options that the script itself holds for each line."""
+    head, rows, mark = {
+        "zsh": (r" +('onex[^']*'|onex\))", r"(\w+)=\((.*?)\)(?= options=\(| ;;$)", ":"),
+        "fish": (
+            r" +case ('onex[^']*'$|onex$)",
+            r"^ +set (offers|options) (.*)$",
+            "\t",
+        ),
+    }[shell]
+    found: dict[str, tuple[set[str], set[str]]] = {}
+    line = ""
+    for row in _script(shell).splitlines():
+        if at := re.match(head, row):
+            line = at[1].strip("')")
+        for kind, words in re.findall(rows, row):
+            names = {word.partition(mark)[0] for word in shlex.split(words)}
+            found.setdefault(line, (set(), set()))[kind == "options"].update(names)
+    return found
+
+
+@pytest.mark.parametrize("shell", ["zsh", "fish"])
+def test_ac225_zsh_and_fish_get_the_names_of_the_help_pages(shell: str) -> None:
+    """T1: read in the script, because not every computer has these shells."""
+    held = _held(shell)
+    for line, (commands, options) in _pages().items():
+        offered, optional = held[line]
+        assert optional == options, line
+        if commands:
+            assert offered == commands, line
 
 
 # -- a real shell and a real Tab -----------------------------------------------
