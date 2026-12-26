@@ -847,7 +847,9 @@ def test_absent_record_is_not_a_failure_because_the_closer_starts_no_lab_check(
 ) -> None:
     """The closer as it runs asks its verifier process to start no lab check."""
     monkeypatch.setenv("ONEX_SPRINT_CLOSER_STATE_DIR", str(tmp_path))
-    dod = sources.live_sources_from_env(tmp_path).dod
+    live = sources.live_sources_from_env(tmp_path)
+    live.start_run()
+    dod = live.dod
     started: list[list[str]] = []
 
     def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:

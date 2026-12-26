@@ -418,6 +418,15 @@ repos:
   # only shrink. CI runs the same check in lint-group-4, against the merge base's lists.
   - repo: local
     hooks:
+      - id: code-written-limit-list
+        name: Code-written limit list (OMN-28340)
+        language: system
+        entry: env -u PYTHONPATH uv run --frozen pytest tests/ci/test_code_written_limit_list.py -q -n 0 -p no:randomly --no-cov
+        files: ^(src/omnimarket/nodes/|tests/ci/(test_code_written_limit_list\.py|code_written_limit_list\.txt)$)
+        pass_filenames: false
+        require_serial: true
+        stages: [pre-commit]
+
       - id: node-shape-ratchet
         name: Node shape ratchet (OMN-27106)
         language: system

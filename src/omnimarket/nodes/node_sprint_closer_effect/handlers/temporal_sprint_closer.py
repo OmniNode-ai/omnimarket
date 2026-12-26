@@ -26,6 +26,7 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError
 
 with workflow.unsafe.imports_passed_through():
+    from omnimarket.handlers.operating_limits import LimitsUnreadError
     from omnimarket.models.closer_run_verdict import (
         ModelCloserRunVerdictRequest,
         ModelCloserRunVerdictResult,
@@ -52,6 +53,7 @@ RUN_VERDICT_ACTIVITY = "sprint_closer_run_verdict"
 # Marks in a run's history that it asks for the run verdict; a run recorded without it replays as it ran.
 RUN_VERDICT_PATCH = "sprint-closer-run-verdict"
 RUN_FAILED_TYPE = "SprintCloserRunFailed"
+LIMITS_UNREAD_TYPE = "SprintCloserLimitsUnread"
 SEEN_RUNNING_SIGNAL = "seen_running"
 TASK_QUEUE_DEFAULT = "onex-sprint-closer"
 
@@ -82,13 +84,20 @@ class SprintCloserActivities:
 
     @activity.defn(name=LIST_ACTIVITY)
     def list_tickets(self, plan_json: str) -> str:
-        ids = self._sources.list_ticket_ids(
-            ModelSprintCloserPlan.model_validate_json(plan_json)
-        )
+        try:
+            limits = self._sources.start_run()
+        except LimitsUnreadError as exc:
+            # Nothing of any ticket has been read: the run ends here, naming the unread keys.
+            raise ApplicationError(
+                str(exc), type=LIMITS_UNREAD_TYPE, non_retryable=True
+            ) from None
+        plan = ModelSprintCloserPlan.model_validate_json(plan_json)
+        ids = self._sources.list_ticket_ids(plan.model_copy(update={"limits": limits}))
         return ModelSprintCloserTicketList(
             ticket_ids=tuple(ids),
-            batch_width=self._sources.batch_width,
-            run_budget_seconds=self._sources.run_budget_seconds,
+            batch_width=limits.batch_width,
+            run_budget_seconds=limits.run_budget_s,
+            limits=limits,
         ).model_dump_json()
 
     @activity.defn(name=TICKET_ACTIVITY)
@@ -125,6 +134,10 @@ class SprintCloserWorkflow:
         )
         listed = ModelSprintCloserTicketList.model_validate_json(listed_raw)
         ids = list(listed.ticket_ids)
+        if listed.limits is not None:
+            plan_json = plan.model_copy(
+                update={"limits": listed.limits}
+            ).model_dump_json()
 
         async def read(ticket_id: str) -> ModelTicketOutcome:
             try:

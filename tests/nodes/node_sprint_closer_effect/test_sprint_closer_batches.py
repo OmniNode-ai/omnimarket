@@ -7,6 +7,7 @@ others are still read."""
 from __future__ import annotations
 
 import asyncio
+import sys
 import threading
 import time
 import uuid
@@ -18,7 +19,6 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-import yaml
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
@@ -42,12 +42,11 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserPlan,
     ModelSprintCloserRunResult,
 )
+from tests.helpers.operating_limits import LimitsStore, limits
 
 pytestmark = pytest.mark.unit
 
 QUEUE = "sprint-closer-batch-test"
-WIDTH_ENV = "ONEX_SPRINT_CLOSER_BATCH_WIDTH"
-BUDGET_ENV = "ONEX_SPRINT_CLOSER_RUN_BUDGET_S"
 PASS = (
     ModelCheckResult(evidence_id="c1", status=EnumCheckStatus.PASS, binds=("AC1",)),
 )
@@ -117,8 +116,7 @@ def _sources(
         linear=cast(Any, FakeLinear()),
         dod=cast(Any, dod),
         read_order=TicketReadOrder(state_dir),
-        batch_width=width,
-        run_budget_seconds=budget,
+        limits_reader=lambda: limits(batch_width=width, run_budget_s=budget),
     )
 
 
@@ -222,47 +220,50 @@ async def test_a_failed_ticket_is_recorded_while_the_others_are_read(
     assert all(dod.calls[i] == 1 for i in IDS if i != "OMN-2")
 
 
-def test_width_and_budget_are_declared_in_the_contract(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_the_worker_slots_follow_the_stored_width(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    operating_limits_store: LimitsStore,
 ) -> None:
-    monkeypatch.delenv(WIDTH_ENV, raising=False)
-    monkeypatch.delenv(BUDGET_ENV, raising=False)
-    contract = yaml.safe_load(runtime_sprint_closer.CONTRACT.read_text())
-    declared = contract["env_dependencies"]
-    assert declared[WIDTH_ENV]["default"] == "4"
-    assert declared[BUDGET_ENV]["default"] == "4320"
-
-    def build() -> tuple[int, int]:
-        sources = runtime_sprint_closer.live_sources_from_env(tmp_path)
-        return sources.batch_width, sources.run_budget_seconds
-
-    assert build() == (4, 4320)
-    monkeypatch.setenv(WIDTH_ENV, "7")
-    monkeypatch.setenv(BUDGET_ENV, "99")
-    assert build() == (7, 99)
-
-
-def test_the_worker_pool_is_the_batch_width(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    seen: dict[str, object] = {}
+    seen: dict[str, Any] = {}
 
     class FakeWorker:
         def __init__(self, client: object, **kw: Any) -> None:
             seen["threads"] = kw["activity_executor"]._max_workers
-            seen["slots"] = kw.get("max_concurrent_activities")
+            seen["activities"] = kw["activities"]
+            seen["fixed"] = kw.get("max_concurrent_activities")
 
         async def run(self) -> None:
             return None
 
+    class FakeSlots:
+        def __init__(self, width: Any, *, recheck_s: float) -> None:
+            seen["width"] = width
+
     async def client(target: str, namespace: str) -> object:
         return object()
 
-    monkeypatch.setenv(WIDTH_ENV, "5")
+    stored = cast(
+        "dict[str, object]", operating_limits_store.records["sprint_closer_limits"]
+    )
+    stored["batch_width"] = 5
     monkeypatch.setattr("temporalio.worker.Worker", FakeWorker)
+    monkeypatch.setattr(
+        "temporalio.worker.WorkerTuner.create_composite", lambda **_kw: None
+    )
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_slots.BatchWidthSlots",
+        FakeSlots,
+    )
     monkeypatch.setattr(runtime_sprint_closer, "_client", client)
     asyncio.run(runtime_sprint_closer.run_worker("t", "n", "q", tmp_path))
-    assert seen == {"threads": 5, "slots": 5}
+    assert seen["threads"] == sys.maxsize
+    assert seen["fixed"] is None
+    assert seen["width"]() == 5
+    # A value changed in the record is the one the next run uses.
+    stored["batch_width"] = 2
+    seen["activities"][0].__self__._sources.start_run()
+    assert seen["width"]() == 2
 
 
 def test_concurrent_comments_all_keep_their_last_body(tmp_path: Path) -> None:

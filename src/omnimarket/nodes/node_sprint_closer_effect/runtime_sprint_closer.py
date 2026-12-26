@@ -26,6 +26,7 @@ import yaml
 if TYPE_CHECKING:
     from temporalio.client import Client
 
+from omnimarket.handlers.operating_limits import LimitsUnreadError
 from omnimarket.models.runtime_proof.model_runtime_proof_close import (
     ModelProofCloseRequest,
 )
@@ -57,6 +58,8 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.handler_ticke
 )
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
+# The workflow task slots of the worker, the SDK's own default.
+WORKFLOW_SLOTS = 100
 
 
 class _ScheduledCloserProof(HandlerTicketCloserScheduled):
@@ -114,8 +117,11 @@ async def _client(target: str, namespace: str) -> Client:
 
 
 async def run_worker(target: str, namespace: str, queue: str, home_root: Path) -> None:
-    from temporalio.worker import Worker
+    from temporalio.worker import FixedSizeSlotSupplier, Worker, WorkerTuner
 
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_slots import (
+        BatchWidthSlots,
+    )
     from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer import (
         SprintCloserActivities,
         SprintCloserWorkflow,
@@ -124,16 +130,34 @@ async def run_worker(target: str, namespace: str, queue: str, home_root: Path) -
     sources = live_sources(home_root)
     acts = SprintCloserActivities(sources, CloserRunVerdict())
     client = await _client(target, namespace)
+    try:
+        sources.start_run()
+    except LimitsUnreadError as exc:
+        # The worker still serves: each run reads the record itself and ends naming the unread keys.
+        sys.stderr.write(f"{exc}\n")
+
+    def width() -> int:
+        # One slot until a run has read the record: the list activity needs one to read it.
+        return 1 if sources.limits is None else sources.limits.batch_width
+
     # One slot per ticket of a batch: a ticket waiting for a slot spends its schedule-to-start limit.
-    width = sources.batch_width
-    with ThreadPoolExecutor(max_workers=width) as pool:
+    tuner = WorkerTuner.create_composite(
+        workflow_supplier=FixedSizeSlotSupplier(WORKFLOW_SLOTS),
+        activity_supplier=BatchWidthSlots(
+            width, recheck_s=float(cast(float, load_config()["slot_recheck_seconds"]))
+        ),
+        local_activity_supplier=FixedSizeSlotSupplier(WORKFLOW_SLOTS),
+        nexus_supplier=FixedSizeSlotSupplier(WORKFLOW_SLOTS),
+    )
+    # Threads are started as they are needed; the slot supplier bounds how many run.
+    with ThreadPoolExecutor(max_workers=sys.maxsize) as pool:
         await Worker(
             client,
             task_queue=queue,
             workflows=[SprintCloserWorkflow],
             activities=[acts.list_tickets, acts.run_ticket, acts.run_verdict],
             activity_executor=pool,
-            max_concurrent_activities=width,
+            tuner=tuner,
         ).run()
 
 
@@ -332,6 +356,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     sources = live_sources(_home_root(ap, args.home_root))
+    try:
+        plan = plan.model_copy(update={"limits": sources.start_run()})
+    except LimitsUnreadError as exc:
+        # No ticket has been read, commented on or changed.
+        sys.stderr.write(f"{exc}\n")
+        return 1
     outcomes = []
     failed: list[str] = []
     for tid in sources.list_ticket_ids(plan):

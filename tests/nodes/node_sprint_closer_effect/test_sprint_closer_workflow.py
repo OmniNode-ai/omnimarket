@@ -42,6 +42,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserPlan,
     ModelSprintCloserRunResult,
 )
+from tests.helpers.operating_limits import limits
 from tests.nodes.node_sprint_closer_effect.closer_seam import AllowingCloseout
 
 pytestmark = pytest.mark.unit
@@ -214,7 +215,7 @@ async def test_repeatedly_failing_ticket_resumes_without_rerunning_finished(
     sources = LiveSprintCloserSources(
         linear=cast(Any, linear),
         dod=cast(Any, dod),
-        batch_width=1,
+        limits_reader=lambda: limits(batch_width=1),
         closeout=AllowingCloseout(),
     )
     wf_id = f"closer-{uuid.uuid4()}"

@@ -723,8 +723,23 @@ class HandlerDodVerify:
                     EnumDodVerifyUnresolvedCause.DISPATCH_BUDGET_EXHAUSTED
                 )
 
+        # OMN-28340: unread gate bounds mean no check ran, whatever else was found.
+        unread_bounds = [
+            r
+            for r in evidence_results
+            if r.unverifiable_cause is EnumEvidenceUnverifiableCause.GATE_BOUNDS_UNREAD
+        ]
+        if unread_bounds:
+            overall = EnumDodVerifyStatus.UNRESOLVED
+            unresolved_cause = EnumDodVerifyUnresolvedCause.GATE_BOUNDS_UNREAD
+
         error_message: str | None = None
-        if (
+        if unresolved_cause is EnumDodVerifyUnresolvedCause.GATE_BOUNDS_UNREAD:
+            error_message = (
+                f"VERIFICATION_UNRESOLVED: {unresolved_cause.value} — "
+                f"{unread_bounds[0].message}"
+            )
+        elif (
             unresolved_cause
             is EnumDodVerifyUnresolvedCause.DISPATCH_BUDGET_NOT_DECLARED
         ):

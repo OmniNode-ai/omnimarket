@@ -1256,6 +1256,22 @@ settable_settings:
     document_model: "omnimarket.models.criterion_reading.model_recorded_check_run:ModelRecordedRunSettings"
     first_document: {}
     whole_document: true
+  # OMN-28340: the operating limits of the sprint closer and of the local Done gate. The set value replaces the record
+  # whole and the models need all their keys. A closer run, and a local Done gate run, stops while its record is unread.
+  - overlay_id: sprint_closer_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelSprintCloserLimits"
+    first_document: {}
+    whole_document: true
+  - overlay_id: dod_verify_gate_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelDodVerifyGateLimits"
+    first_document: {}
+    whole_document: true
   # OMN-28343: the bar a judgement trial is read against. The set value replaces the record whole, and the model needs all
   # its keys, so a record that lacks one is refused. No file and no code holds a value.
   - overlay_id: judgement_trial_bar
