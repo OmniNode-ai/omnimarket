@@ -18,7 +18,11 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
     InMemoryFloorStateStore,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect import runtime_lane_queue_fill
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
+    ModelLaneQueueLimits,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     SETTINGS_KEY,
     LaneQueueInputError,
@@ -241,8 +245,17 @@ class _Pass:
 
 
 def test_the_pass_line_names_a_marked_line_it_left_unplaced(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # One placement at a time. With more, a second line may start while the first is still in
+    # flight and pass the floor's room, so whether it stays unplaced hangs on thread timing.
+    monkeypatch.setattr(
+        runtime_lane_queue_fill,
+        "read_queue_limits",
+        lambda *_args, **_kwargs: ModelLaneQueueLimits(max_parallel=1),
+    )
     run = _Pass(tmp_path, running=29)
     assert run.run() == 0
     out = capsys.readouterr().out

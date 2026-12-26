@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_adoption_notice_compute
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_type: compute
+node_version:
+  major: 1
+  minor: 0
+  patch: 0
+description: >
+  Decide from supplied facts, without I/O, whether to warn that merged changes are not installed and whether to start
+  an install. A change is overdue once it merged longer ago than the caller's window. One warning goes out for each set
+  of overdue changes, and another only when that set or the reason of a failed install changes. An install starts when
+  none was tried, a missing change merged after the last try, or the last try is older than the window. The caller
+  stores the warned values and passes them back.
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+  - operation: decide_adoption_notice
+    handler:
+      name: HandlerAdoptionNotice
+      module: omnimarket.nodes.node_adoption_notice_compute.handlers.handler_adoption_notice
+    input_model: omnimarket.nodes.node_adoption_notice_compute.models.model_adoption_notice.ModelAdoptionNoticeRequest
+    output_model: omnimarket.nodes.node_adoption_notice_compute.models.model_adoption_notice.ModelAdoptionNoticeResult
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  side_effects: []
+  runtime_profiles: [main]
+event_bus:
+  subscribe_topics:
+  - onex.cmd.omnimarket.adoption-notice-requested.v1
+  publish_topics:
+  - onex.evt.omnimarket.adoption-notice-decided.v1
+terminal_event: onex.evt.omnimarket.adoption-notice-decided.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.adoption-notice-requested.v1
+  on_demand:
+    command: onex run-node node_adoption_notice_compute --input '<request json>' --timeout <seconds>
+    owner: OmniNode Platform Team
+externally_consumed_topics:
+- onex.evt.omnimarket.adoption-notice-decided.v1
+# The session hook that calls this node lives in another repository; the named criterion adds it.
+caller_owed:
+  ticket: OMN-28375
+  criterion: AC3
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.adoption-notice-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.adoption-notice-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.adoption-notice-decided.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.adoption-notice-decided.v1, operation: DESCRIBE}
+metadata:
+  ticket: OMN-28375
+  transport_type: kafka
+lifecycle: experimental

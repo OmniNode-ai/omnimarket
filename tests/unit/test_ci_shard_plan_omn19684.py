@@ -196,6 +196,25 @@ def test_committed_record_names_nearly_every_test_file() -> None:
     )
 
 
+def test_committed_record_carries_the_seconds_the_longest_files_really_take() -> None:
+    """Two files whose recorded seconds had stood still while they grew (OMN-19684 AC4).
+
+    The mean of four full runs of 2026-12-25 was 483 s and 597 s; the record said
+    0.17 s and 170 s, so each was planned beside a full group's worth of others.
+    """
+    record: dict[str, float] = planner.read_record(RECORD)
+    measured = {
+        "tests/nodes/test_work_contract_checks.py": 483.0,
+        "tests/test_market_node_runtime_dogfood.py": 597.0,
+    }
+    far_below = {
+        name: record.get(name, 0.0)
+        for name, seconds in measured.items()
+        if (REPO_ROOT / name).is_file() and record.get(name, 0.0) < seconds / 2
+    }
+    assert far_below == {}
+
+
 def test_plan_command_prints_one_shards_files(tmp_path: Path) -> None:
     _tree(tmp_path, [f"tests/test_{name}.py" for name in "abcd"])
     record = tmp_path / "record.json"

@@ -8,7 +8,7 @@ summary: "The onex Textual TUI shows a header of at most four lines, task cards,
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC13, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172, AC180, AC181, AC182, AC185, AC186, AC187, AC188, AC189, AC190, AC191, AC192, AC193, AC194, AC195, AC196, AC197, AC198, AC199, AC200, AC201, AC202, AC203, AC205, AC206, AC207, AC208, AC209, AC210, AC211, AC212, AC213, AC214, AC215, AC216, AC217, AC218, AC219, AC220, AC221, AC222, AC223, AC224, AC225, AC226, AC227, AC228]
+delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC13, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172, AC180, AC181, AC182, AC185, AC186, AC187, AC188, AC189, AC190, AC191, AC192, AC193, AC194, AC195, AC196, AC197, AC198, AC199, AC200, AC201, AC202, AC203, AC205, AC206, AC207, AC208, AC209, AC210, AC211, AC212, AC213, AC214, AC215, AC216, AC217, AC218, AC219, AC220, AC221, AC222, AC223, AC224, AC225, AC226, AC227, AC228, AC229, AC230, AC231, AC232, AC233, AC234, AC235, AC236, AC237, AC238]
 requirements:
 - id: req-omn26620-tui-refresh
   statement: "The onex TUI header, task cards, footer, themes, icons and status seeding are driven by tui_design.yaml with no new literal in code."
@@ -166,6 +166,26 @@ requirements:
     statement: 'AC227: the up key also brings back the last 50 tasks of earlier days; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_earlier_tasks_omn26620_a32.py tests/e2e/test_come_back_omn26620_a32.py -k ac227'
   - id: AC228
     statement: 'AC228: an update or a repeated install never takes away the working onex before the new one is complete. Stopped or failed at any moment, onex --version still answers, and onex says which version is installed. The bar names the step and the time, and after a minute onex says why it takes long and that it can be stopped; Falsifier: tests/e2e/test_onex_update_keeps_onex_omn26620_e2e.py tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py tests/nodes/node_onex_update_effect tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py -k ac228'
+  - id: AC229
+    statement: 'AC229: each onex release brings the exact list of its parts for macOS on Apple Silicon and for Linux on x86_64 and arm64: name, version, address, size and sha256. An installation and an update take exactly these files and read no other page of the package index than that of onex. A file that does not match its sha256 is never installed; Falsifier: tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py -k ac229'
+  - id: AC230
+    statement: 'AC230: an update loads only the parts that differ from the installed ones. A load that was stopped or lost its connection goes on where it stopped, also in the middle of a file; Falsifier: tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py -k ac230'
+  - id: AC231
+    statement: 'AC231: while parts are loaded, the installer, onex update and /update show how many megabytes are there, how many there are in all, the speed and the time left. The numbers come from the bytes that have arrived; Falsifier: tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_numbers_omn26620_a34_e2e.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py tests/unit/nodes/node_onex_setup_effect/test_update_window_omn26620_a34.py -k ac231'
+  - id: AC232
+    statement: 'AC232: /update opens one window in the centre that does everything: the new version with its size and what is new, the steps while it runs, the end with the restart, and one plain sentence for each case that can go wrong. It says that the installed onex still works. Work on hides the window to one line while the update goes on, and a second /update shows it again. Typed text stays, and no key of the window lands in it; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_update_window_omn26620_a34.py -k ac232'
+  - id: AC233
+    statement: 'AC233: onex changes its files only when no task runs, neither in this window nor in another one. Until then it only loads and checks. Then it restarts on the same page, with the earlier answers and the typed text; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_update_window_omn26620_a34.py tests/e2e/test_task_keeps_its_files_omn26620_a34_e2e.py tests/e2e/test_update_in_a_terminal_omn26620_a34_e2e.py -k ac233'
+  - id: AC234
+    statement: 'AC234: onex loads new versions while it is open only after the person has allowed it, slowly enough not to disturb, and /update then has nothing left to load. The settings turn this off, or turn every look for a new version off, and /privacy says which address is asked and when; Falsifier: tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/unit/nodes/node_onex_setup_effect/test_updates_while_you_work_omn26620_a34.py tests/e2e/test_updates_while_you_work_omn26620_a34_e2e.py -k ac234'
+  - id: AC235
+    statement: 'AC235: in a terminal the install line opens a small menu for the arrow keys: install, change what is changed on this computer, or quit. It shows each step with size, speed and time, and offers to start onex at the end. The same line updates, repairs or removes an installed onex. In a script, in CI, without a terminal or with -y it asks nothing, prints plain lines, and its exit code says whether it worked; Falsifier: tests/e2e/test_onex_installer_menu_omn26620_a34.py -k ac235'
+  - id: AC236
+    statement: 'AC236: before anything is loaded, the installer and the update look for what would stop them and say it in one plain sentence with the way out: too little space with the numbers, a folder that cannot be written, sudo, a system that is not supported, the same or a newer onex, another onex that comes first in PATH, a second installation that runs, no internet, a company proxy or its certificate; Falsifier: tests/e2e/test_onex_installer_menu_omn26620_a34.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py -k ac236'
+  - id: AC237
+    statement: 'AC237: where the exact list cannot be used (an older onex without one, an own package index, packages the person added, a system that is too old for a part), onex installs the way it did before and claims no numbers it does not know. An onex that pip, pipx or a developer copy brought is not changed, and onex shows the line that updates it; Falsifier: tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/unit/nodes/node_onex_setup_effect/test_update_window_omn26620_a34.py -k ac237'
+  - id: AC238
+    statement: 'AC238: the release run writes the list by itself, checks it for all three systems, installs onex by it and updates the release before to the new one. If one of these fails, nothing is released; Falsifier: tests/ci/test_onex_parts_list_omn26620_a34.py -k ac238'
 evidence_requirements:
 - kind: tests
   description: The twelve OMN-26620 test files pass.
@@ -188,6 +208,16 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: curl -fsS -m 20 https://pypi.org/pypi/omninode-onex/0.0.3/json | python3 -c "import json,sys; assert json.load(sys.stdin)['info']['version'] == '0.0.3'"
+    cwd: .
+- id: dod-omn26620-onex-010-pin
+  description: 'AC230: the customer package omninode-onex is 0.0.10 and pins omnimarket 0.4.363 or later, the first release that loads only the parts that differ. The test fails at the merge base, which pins 0.4.361, and passes at the head.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC230
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -k onex_010_code -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26620-onex-009-pin
   description: 'AC187: the customer package omninode-onex is 0.0.9 and pins omnimarket 0.4.361 or later, the first release whose help page passes the release check. The test fails at the merge base, which pins 0.4.357, and passes at the head.'
@@ -965,4 +995,128 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/e2e/test_follow_up_omn26620_a30.py tests/e2e/test_paste_into_onex_omn26620_a32.py tests/e2e/test_piped_text_omn26620_a32.py tests/e2e/test_only_own_models_omn26620_a32.py tests/e2e/test_onex_update_keeps_onex_omn26620_e2e.py tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py tests/unit/nodes/node_onex_setup_effect/test_tui_sign_in_typed_update_omn25070.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'the_model_gets_the_task_before or five_pasted_lines_reach or a_file_goes_along_with or too_much_text_is_refused or bytes_that_are_no_text or after_the_switch_no_provider or a_stopped_update_leaves or a_stopped_install_leaves or a_new_version_that_cannot_start or onex_answers_all_the_time or a_full_disk_leaves or cannot_go_wholly or the_only_whole_onex or in_the_middle_of_the_swap or a_message_names_the_onex or command_and_installer_name_the_step or the_bar_moves_with_what_arrives or a_long_wait_is_explained or an_update_that_runs_at_the_same_time or esc_and_ctrl_c_stop_the_update or the_tui_names_the_step or the_first_screen_says_why' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac229
+  description: 'AC229: each onex release brings the exact list of its parts for macOS on Apple Silicon and for Linux on x86_64 and arm64: name, version, address, size and sha256. An installation and an update take exactly these files and read no other page of the package index than that of onex. A file that does not match its sha256 is never installed.'
+  source: manual
+  binds_ac:
+  - AC229
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/e2e/test_onex_update_numbers_omn26620_a34_e2e.py tests/ci/test_onex_parts_list_omn26620_a34.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'an_update_reads_no_page_but or a_damaged_part_is_never or a_file_that_stays_wrong or a_file_that_was_damaged_on_the_disk or the_list_names_the_right_files or a_load_goes_on_in_the_middle or a_connection_that_ends_or_falls or a_stopped_update_goes_on or the_numbers_come_from_the_bytes or a_terminal_shows_how_much and not [50] and not [100] or a_quiet_load_keeps_to_its_speed or loading_ahead_is_slow or too_little_room_is_said or a_folder_that_cannot_be_written_is_said or another_installation_is_said_before or sudo_is_said_before or another_onex_that_comes_first or no_internet_is_said or a_proxy_that_does_not_answer or a_certificate_that_nobody_knows or without_the_list_onex_updates or another_way_to_install_is_named or where_the_list_cannot_be_used or a_good_release_is_installed or a_release_that_does_not_work and not longer or the_release_workflow_writes_checks or a_wrong_list_is_refused or the_built_package_must_hold' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_onex_installer_menu_omn26620_a34.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py -k 'an_installation_takes_exactly or a_damaged_part_is_never or an_update_loads_only_the_parts or a_stopped_load_goes_on and not whole or the_numbers_are_those_of_the_bytes or the_speed_and_the_time_left or nothing_is_asked_where_nobody or without_a_terminal_the_lines or the_first_screen_changes_nothing or install_then_start_onex or an_older_onex_is_offered or the_same_onex_is_removed_only or repair_loads_the_same_version or a_newer_onex_is_not_replaced or sudo_is_refused_before or a_system_that_is_not_supported or another_onex_first_in_path or a_folder_that_cannot_be_written_is_seen or no_way_to_the_index or a_certificate_that_is_not_known or too_little_space_is_said_before_anything or a_first_installation_says_that or without_the_list_onex_installs' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac230
+  description: 'AC230: an update loads only the parts that differ from the installed ones. A load that was stopped or lost its connection goes on where it stopped, also in the middle of a file.'
+  source: manual
+  binds_ac:
+  - AC230
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/e2e/test_onex_update_numbers_omn26620_a34_e2e.py tests/ci/test_onex_parts_list_omn26620_a34.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'an_update_reads_no_page_but or a_damaged_part_is_never or a_file_that_stays_wrong or a_file_that_was_damaged_on_the_disk or the_list_names_the_right_files or a_load_goes_on_in_the_middle or a_connection_that_ends_or_falls or a_stopped_update_goes_on or the_numbers_come_from_the_bytes or a_terminal_shows_how_much and not [50] and not [100] or a_quiet_load_keeps_to_its_speed or loading_ahead_is_slow or too_little_room_is_said or a_folder_that_cannot_be_written_is_said or another_installation_is_said_before or sudo_is_said_before or another_onex_that_comes_first or no_internet_is_said or a_proxy_that_does_not_answer or a_certificate_that_nobody_knows or without_the_list_onex_updates or another_way_to_install_is_named or where_the_list_cannot_be_used or a_good_release_is_installed or a_release_that_does_not_work and not longer or the_release_workflow_writes_checks or a_wrong_list_is_refused or the_built_package_must_hold' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_onex_installer_menu_omn26620_a34.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py -k 'an_installation_takes_exactly or a_damaged_part_is_never or an_update_loads_only_the_parts or a_stopped_load_goes_on and not whole or the_numbers_are_those_of_the_bytes or the_speed_and_the_time_left or nothing_is_asked_where_nobody or without_a_terminal_the_lines or the_first_screen_changes_nothing or install_then_start_onex or an_older_onex_is_offered or the_same_onex_is_removed_only or repair_loads_the_same_version or a_newer_onex_is_not_replaced or sudo_is_refused_before or a_system_that_is_not_supported or another_onex_first_in_path or a_folder_that_cannot_be_written_is_seen or no_way_to_the_index or a_certificate_that_is_not_known or too_little_space_is_said_before_anything or a_first_installation_says_that or without_the_list_onex_installs' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac231
+  description: 'AC231: while parts are loaded, the installer, onex update and /update show how many megabytes are there, how many there are in all, the speed and the time left. The numbers come from the bytes that have arrived.'
+  source: manual
+  binds_ac:
+  - AC231
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/e2e/test_onex_update_numbers_omn26620_a34_e2e.py tests/ci/test_onex_parts_list_omn26620_a34.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'an_update_reads_no_page_but or a_damaged_part_is_never or a_file_that_stays_wrong or a_file_that_was_damaged_on_the_disk or the_list_names_the_right_files or a_load_goes_on_in_the_middle or a_connection_that_ends_or_falls or a_stopped_update_goes_on or the_numbers_come_from_the_bytes or a_terminal_shows_how_much and not [50] and not [100] or a_quiet_load_keeps_to_its_speed or loading_ahead_is_slow or too_little_room_is_said or a_folder_that_cannot_be_written_is_said or another_installation_is_said_before or sudo_is_said_before or another_onex_that_comes_first or no_internet_is_said or a_proxy_that_does_not_answer or a_certificate_that_nobody_knows or without_the_list_onex_updates or another_way_to_install_is_named or where_the_list_cannot_be_used or a_good_release_is_installed or a_release_that_does_not_work and not longer or the_release_workflow_writes_checks or a_wrong_list_is_refused or the_built_package_must_hold' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_onex_installer_menu_omn26620_a34.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py -k 'an_installation_takes_exactly or a_damaged_part_is_never or an_update_loads_only_the_parts or a_stopped_load_goes_on and not whole or the_numbers_are_those_of_the_bytes or the_speed_and_the_time_left or nothing_is_asked_where_nobody or without_a_terminal_the_lines or the_first_screen_changes_nothing or install_then_start_onex or an_older_onex_is_offered or the_same_onex_is_removed_only or repair_loads_the_same_version or a_newer_onex_is_not_replaced or sudo_is_refused_before or a_system_that_is_not_supported or another_onex_first_in_path or a_folder_that_cannot_be_written_is_seen or no_way_to_the_index or a_certificate_that_is_not_known or too_little_space_is_said_before_anything or a_first_installation_says_that or without_the_list_onex_installs' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_update_window_omn26620_a34.py tests/unit/nodes/node_onex_setup_effect/test_updates_while_you_work_omn26620_a34.py tests/e2e/test_updates_while_you_work_omn26620_a34_e2e.py tests/e2e/test_task_keeps_its_files_omn26620_a34_e2e.py tests/e2e/test_update_in_a_terminal_omn26620_a34_e2e.py -k 'every_step_of_an_update_is_whole and not 100x30 and not 130x38 or what_goes_wrong_is_said or every_sentence_of_what_goes_wrong or work_on_hides_the_window or a_second_update_shows or a_typed_task_stays or a_time_is_told_only or the_restart_waits_for_the_running or no_file_is_changed_under or an_update_sees_a_task or an_update_lets_the_task_end or after_the_restart_the_page or the_new_onex_takes_over or nothing_is_loaded_before_a_person or once_allowed_the_switch or the_settings_offer_all_three and not size0 and not size2 or turned_off_nothing_is_asked or privacy_says_which_address or the_line_for_pip and not escape or a_copy_of_the_source' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac232
+  description: 'AC232: /update opens one window in the centre that does everything: the new version with its size and what is new, the steps while it runs, the end with the restart, and one plain sentence for each case that can go wrong. It says that the installed onex still works. Work on hides the window to one line while the update goes on, and a second /update shows it again. Typed text stays, and no key of the window lands in it.'
+  source: manual
+  binds_ac:
+  - AC232
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_update_window_omn26620_a34.py tests/unit/nodes/node_onex_setup_effect/test_updates_while_you_work_omn26620_a34.py tests/e2e/test_updates_while_you_work_omn26620_a34_e2e.py tests/e2e/test_task_keeps_its_files_omn26620_a34_e2e.py tests/e2e/test_update_in_a_terminal_omn26620_a34_e2e.py -k 'every_step_of_an_update_is_whole and not 100x30 and not 130x38 or what_goes_wrong_is_said or every_sentence_of_what_goes_wrong or work_on_hides_the_window or a_second_update_shows or a_typed_task_stays or a_time_is_told_only or the_restart_waits_for_the_running or no_file_is_changed_under or an_update_sees_a_task or an_update_lets_the_task_end or after_the_restart_the_page or the_new_onex_takes_over or nothing_is_loaded_before_a_person or once_allowed_the_switch or the_settings_offer_all_three and not size0 and not size2 or turned_off_nothing_is_asked or privacy_says_which_address or the_line_for_pip and not escape or a_copy_of_the_source' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac233
+  description: 'AC233: onex changes its files only when no task runs, neither in this window nor in another one. Until then it only loads and checks. Then it restarts on the same page, with the earlier answers and the typed text.'
+  source: manual
+  binds_ac:
+  - AC233
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_update_window_omn26620_a34.py tests/unit/nodes/node_onex_setup_effect/test_updates_while_you_work_omn26620_a34.py tests/e2e/test_updates_while_you_work_omn26620_a34_e2e.py tests/e2e/test_task_keeps_its_files_omn26620_a34_e2e.py tests/e2e/test_update_in_a_terminal_omn26620_a34_e2e.py -k 'every_step_of_an_update_is_whole and not 100x30 and not 130x38 or what_goes_wrong_is_said or every_sentence_of_what_goes_wrong or work_on_hides_the_window or a_second_update_shows or a_typed_task_stays or a_time_is_told_only or the_restart_waits_for_the_running or no_file_is_changed_under or an_update_sees_a_task or an_update_lets_the_task_end or after_the_restart_the_page or the_new_onex_takes_over or nothing_is_loaded_before_a_person or once_allowed_the_switch or the_settings_offer_all_three and not size0 and not size2 or turned_off_nothing_is_asked or privacy_says_which_address or the_line_for_pip and not escape or a_copy_of_the_source' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac234
+  description: 'AC234: onex loads new versions while it is open only after the person has allowed it, slowly enough not to disturb, and /update then has nothing left to load. The settings turn this off, or turn every look for a new version off, and /privacy says which address is asked and when.'
+  source: manual
+  binds_ac:
+  - AC234
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/e2e/test_onex_update_numbers_omn26620_a34_e2e.py tests/ci/test_onex_parts_list_omn26620_a34.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'an_update_reads_no_page_but or a_damaged_part_is_never or a_file_that_stays_wrong or a_file_that_was_damaged_on_the_disk or the_list_names_the_right_files or a_load_goes_on_in_the_middle or a_connection_that_ends_or_falls or a_stopped_update_goes_on or the_numbers_come_from_the_bytes or a_terminal_shows_how_much and not [50] and not [100] or a_quiet_load_keeps_to_its_speed or loading_ahead_is_slow or too_little_room_is_said or a_folder_that_cannot_be_written_is_said or another_installation_is_said_before or sudo_is_said_before or another_onex_that_comes_first or no_internet_is_said or a_proxy_that_does_not_answer or a_certificate_that_nobody_knows or without_the_list_onex_updates or another_way_to_install_is_named or where_the_list_cannot_be_used or a_good_release_is_installed or a_release_that_does_not_work and not longer or the_release_workflow_writes_checks or a_wrong_list_is_refused or the_built_package_must_hold' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_update_window_omn26620_a34.py tests/unit/nodes/node_onex_setup_effect/test_updates_while_you_work_omn26620_a34.py tests/e2e/test_updates_while_you_work_omn26620_a34_e2e.py tests/e2e/test_task_keeps_its_files_omn26620_a34_e2e.py tests/e2e/test_update_in_a_terminal_omn26620_a34_e2e.py -k 'every_step_of_an_update_is_whole and not 100x30 and not 130x38 or what_goes_wrong_is_said or every_sentence_of_what_goes_wrong or work_on_hides_the_window or a_second_update_shows or a_typed_task_stays or a_time_is_told_only or the_restart_waits_for_the_running or no_file_is_changed_under or an_update_sees_a_task or an_update_lets_the_task_end or after_the_restart_the_page or the_new_onex_takes_over or nothing_is_loaded_before_a_person or once_allowed_the_switch or the_settings_offer_all_three and not size0 and not size2 or turned_off_nothing_is_asked or privacy_says_which_address or the_line_for_pip and not escape or a_copy_of_the_source' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac235
+  description: 'AC235: in a terminal the install line opens a small menu for the arrow keys: install, change what is changed on this computer, or quit. It shows each step with size, speed and time, and offers to start onex at the end. The same line updates, repairs or removes an installed onex. In a script, in CI, without a terminal or with -y it asks nothing, prints plain lines, and its exit code says whether it worked.'
+  source: manual
+  binds_ac:
+  - AC235
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_onex_installer_menu_omn26620_a34.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py -k 'an_installation_takes_exactly or a_damaged_part_is_never or an_update_loads_only_the_parts or a_stopped_load_goes_on and not whole or the_numbers_are_those_of_the_bytes or the_speed_and_the_time_left or nothing_is_asked_where_nobody or without_a_terminal_the_lines or the_first_screen_changes_nothing or install_then_start_onex or an_older_onex_is_offered or the_same_onex_is_removed_only or repair_loads_the_same_version or a_newer_onex_is_not_replaced or sudo_is_refused_before or a_system_that_is_not_supported or another_onex_first_in_path or a_folder_that_cannot_be_written_is_seen or no_way_to_the_index or a_certificate_that_is_not_known or too_little_space_is_said_before_anything or a_first_installation_says_that or without_the_list_onex_installs' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac236
+  description: 'AC236: before anything is loaded, the installer and the update look for what would stop them and say it in one plain sentence with the way out: too little space with the numbers, a folder that cannot be written, sudo, a system that is not supported, the same or a newer onex, another onex that comes first in PATH, a second installation that runs, no internet, a company proxy or its certificate.'
+  source: manual
+  binds_ac:
+  - AC236
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/e2e/test_onex_update_numbers_omn26620_a34_e2e.py tests/ci/test_onex_parts_list_omn26620_a34.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'an_update_reads_no_page_but or a_damaged_part_is_never or a_file_that_stays_wrong or a_file_that_was_damaged_on_the_disk or the_list_names_the_right_files or a_load_goes_on_in_the_middle or a_connection_that_ends_or_falls or a_stopped_update_goes_on or the_numbers_come_from_the_bytes or a_terminal_shows_how_much and not [50] and not [100] or a_quiet_load_keeps_to_its_speed or loading_ahead_is_slow or too_little_room_is_said or a_folder_that_cannot_be_written_is_said or another_installation_is_said_before or sudo_is_said_before or another_onex_that_comes_first or no_internet_is_said or a_proxy_that_does_not_answer or a_certificate_that_nobody_knows or without_the_list_onex_updates or another_way_to_install_is_named or where_the_list_cannot_be_used or a_good_release_is_installed or a_release_that_does_not_work and not longer or the_release_workflow_writes_checks or a_wrong_list_is_refused or the_built_package_must_hold' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_onex_installer_menu_omn26620_a34.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py -k 'an_installation_takes_exactly or a_damaged_part_is_never or an_update_loads_only_the_parts or a_stopped_load_goes_on and not whole or the_numbers_are_those_of_the_bytes or the_speed_and_the_time_left or nothing_is_asked_where_nobody or without_a_terminal_the_lines or the_first_screen_changes_nothing or install_then_start_onex or an_older_onex_is_offered or the_same_onex_is_removed_only or repair_loads_the_same_version or a_newer_onex_is_not_replaced or sudo_is_refused_before or a_system_that_is_not_supported or another_onex_first_in_path or a_folder_that_cannot_be_written_is_seen or no_way_to_the_index or a_certificate_that_is_not_known or too_little_space_is_said_before_anything or a_first_installation_says_that or without_the_list_onex_installs' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac237
+  description: 'AC237: where the exact list cannot be used (an older onex without one, an own package index, packages the person added, a system that is too old for a part), onex installs the way it did before and claims no numbers it does not know. An onex that pip, pipx or a developer copy brought is not changed, and onex shows the line that updates it.'
+  source: manual
+  binds_ac:
+  - AC237
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/e2e/test_onex_update_numbers_omn26620_a34_e2e.py tests/ci/test_onex_parts_list_omn26620_a34.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'an_update_reads_no_page_but or a_damaged_part_is_never or a_file_that_stays_wrong or a_file_that_was_damaged_on_the_disk or the_list_names_the_right_files or a_load_goes_on_in_the_middle or a_connection_that_ends_or_falls or a_stopped_update_goes_on or the_numbers_come_from_the_bytes or a_terminal_shows_how_much and not [50] and not [100] or a_quiet_load_keeps_to_its_speed or loading_ahead_is_slow or too_little_room_is_said or a_folder_that_cannot_be_written_is_said or another_installation_is_said_before or sudo_is_said_before or another_onex_that_comes_first or no_internet_is_said or a_proxy_that_does_not_answer or a_certificate_that_nobody_knows or without_the_list_onex_updates or another_way_to_install_is_named or where_the_list_cannot_be_used or a_good_release_is_installed or a_release_that_does_not_work and not longer or the_release_workflow_writes_checks or a_wrong_list_is_refused or the_built_package_must_hold' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_onex_installer_menu_omn26620_a34.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py -k 'an_installation_takes_exactly or a_damaged_part_is_never or an_update_loads_only_the_parts or a_stopped_load_goes_on and not whole or the_numbers_are_those_of_the_bytes or the_speed_and_the_time_left or nothing_is_asked_where_nobody or without_a_terminal_the_lines or the_first_screen_changes_nothing or install_then_start_onex or an_older_onex_is_offered or the_same_onex_is_removed_only or repair_loads_the_same_version or a_newer_onex_is_not_replaced or sudo_is_refused_before or a_system_that_is_not_supported or another_onex_first_in_path or a_folder_that_cannot_be_written_is_seen or no_way_to_the_index or a_certificate_that_is_not_known or too_little_space_is_said_before_anything or a_first_installation_says_that or without_the_list_onex_installs' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_update_window_omn26620_a34.py tests/unit/nodes/node_onex_setup_effect/test_updates_while_you_work_omn26620_a34.py tests/e2e/test_updates_while_you_work_omn26620_a34_e2e.py tests/e2e/test_task_keeps_its_files_omn26620_a34_e2e.py tests/e2e/test_update_in_a_terminal_omn26620_a34_e2e.py -k 'every_step_of_an_update_is_whole and not 100x30 and not 130x38 or what_goes_wrong_is_said or every_sentence_of_what_goes_wrong or work_on_hides_the_window or a_second_update_shows or a_typed_task_stays or a_time_is_told_only or the_restart_waits_for_the_running or no_file_is_changed_under or an_update_sees_a_task or an_update_lets_the_task_end or after_the_restart_the_page or the_new_onex_takes_over or nothing_is_loaded_before_a_person or once_allowed_the_switch or the_settings_offer_all_three and not size0 and not size2 or turned_off_nothing_is_asked or privacy_says_which_address or the_line_for_pip and not escape or a_copy_of_the_source' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac238
+  description: 'AC238: the release run writes the list by itself, checks it for all three systems, installs onex by it and updates the release before to the new one. If one of these fails, nothing is released.'
+  source: manual
+  binds_ac:
+  - AC238
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/e2e/test_onex_update_numbers_omn26620_a34_e2e.py tests/ci/test_onex_parts_list_omn26620_a34.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'an_update_reads_no_page_but or a_damaged_part_is_never or a_file_that_stays_wrong or a_file_that_was_damaged_on_the_disk or the_list_names_the_right_files or a_load_goes_on_in_the_middle or a_connection_that_ends_or_falls or a_stopped_update_goes_on or the_numbers_come_from_the_bytes or a_terminal_shows_how_much and not [50] and not [100] or a_quiet_load_keeps_to_its_speed or loading_ahead_is_slow or too_little_room_is_said or a_folder_that_cannot_be_written_is_said or another_installation_is_said_before or sudo_is_said_before or another_onex_that_comes_first or no_internet_is_said or a_proxy_that_does_not_answer or a_certificate_that_nobody_knows or without_the_list_onex_updates or another_way_to_install_is_named or where_the_list_cannot_be_used or a_good_release_is_installed or a_release_that_does_not_work and not longer or the_release_workflow_writes_checks or a_wrong_list_is_refused or the_built_package_must_hold' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .

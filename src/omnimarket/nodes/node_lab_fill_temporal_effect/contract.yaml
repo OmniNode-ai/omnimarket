@@ -120,6 +120,7 @@ lane_queue:
   # The settings store record holding the pass's operating limits, and its only holder (RULING 2026-12-24T01:16:24Z): key
   # max_parallel, a count of lines placed side by side, integer of 1 or more. No value is written here, and a pass that
   # cannot read the record refuses by name before it leases a line. Set it with: onex settings set lane_queue_limits max_parallel <n>.
+  # Keys min_lanes and max_lanes are optional: the fill-tick's floor and ceiling on running lanes (OMN-28116).
   # What one placement in flight holds, measured in the fill pod on 2026-12-24 from six out-of-memory kills at 4 GiB with 20 in
   # flight: about 220 MiB of resident memory (the runner process about 110, its child about 40, its node call about 80),
   # over a pass process of about 200.
@@ -129,6 +130,13 @@ lane_queue:
   # looked for, in seconds. No value is written here. While the record does not hold both, the rule is off and every line
   # is sent as before. Set them with: onex settings set lane_queue_empty_endings <key> <n>.
   empty_endings_overlay: lane_queue_empty_endings
+  # queue-place refuses a line whose ticket's newest TERMINAL in the ledger store is blocked for the line's repository and
+  # host, unless the line names that lane in addresses-block or different-task-from; a read with no whole answer holds the
+  # line (OMN-28304). The read is lane_rows' own, over the TERMINAL rows of this long back (30 days), asking for the
+  # newest row_limit rows that match: the store refuses a paged read of the whole lookback for its row count.
+  resend_block:
+    lookback_seconds: 2592000
+    row_limit: 50
   # Longer than one launch step, which starts the last of its lines well inside it.
   lease_ttl_seconds: 600
   bounds:

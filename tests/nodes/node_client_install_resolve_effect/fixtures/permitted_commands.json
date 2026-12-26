@@ -1,0 +1,140 @@
+{
+  "release": {
+    "install": {
+      "pip": [
+        "{python}",
+        "-m",
+        "pip",
+        "install",
+        "-vv",
+        "--no-cache-dir",
+        "--index-url",
+        "{index_url}",
+        "--report",
+        "{report}",
+        "--find-links",
+        "{candidate_dir}",
+        "omninode-onex"
+      ],
+      "pipx": [
+        "{pipx}",
+        "install",
+        "--verbose",
+        "--python",
+        "{python}",
+        "--backend",
+        "pip",
+        "--cooldown",
+        "0",
+        "--index-url",
+        "{index_url}",
+        "--pip-args=--report {report} --find-links {candidate_dir} --no-cache-dir -vv",
+        "omninode-onex"
+      ]
+    }
+  },
+  "pull_request": {
+    "install": {
+      "pip": [
+        "{python}",
+        "-m",
+        "pip",
+        "install",
+        "-vv",
+        "--no-cache-dir",
+        "--index-url",
+        "{index_url}",
+        "--report",
+        "{report}",
+        "--find-links",
+        "{candidate_dir}",
+        "omninode-onex"
+      ],
+      "pipx": [
+        "{pipx}",
+        "install",
+        "--verbose",
+        "--python",
+        "{python}",
+        "--backend",
+        "pip",
+        "--cooldown",
+        "0",
+        "--index-url",
+        "{index_url}",
+        "--pip-args=--report {report} --find-links {candidate_dir} --no-cache-dir -vv",
+        "omninode-onex"
+      ]
+    }
+  },
+  "replay": {
+    "control": {
+      "pip": [
+        "{python}",
+        "-m",
+        "pip",
+        "install",
+        "-vv",
+        "--no-cache-dir",
+        "--index-url",
+        "{index_url}",
+        "--report",
+        "{report}",
+        "--find-links",
+        "{candidate_dir}",
+        "--uploaded-prior-to",
+        "{cutoff}",
+        "omninode-onex=={version}"
+      ],
+      "pipx": [
+        "{pipx}",
+        "install",
+        "--verbose",
+        "--python",
+        "{python}",
+        "--backend",
+        "pip",
+        "--cooldown",
+        "0",
+        "--index-url",
+        "{index_url}",
+        "--pip-args=--report {report} --find-links {candidate_dir} --no-cache-dir -vv --uploaded-prior-to {cutoff}",
+        "omninode-onex=={version}"
+      ]
+    },
+    "unpinned": {
+      "pip": [
+        "{python}",
+        "-m",
+        "pip",
+        "install",
+        "-vv",
+        "--no-cache-dir",
+        "--index-url",
+        "{index_url}",
+        "--report",
+        "{report}",
+        "--find-links",
+        "{candidate_dir}",
+        "--uploaded-prior-to",
+        "{cutoff}",
+        "omninode-onex"
+      ],
+      "pipx": [
+        "{pipx}",
+        "install",
+        "--verbose",
+        "--python",
+        "{python}",
+        "--backend",
+        "pip",
+        "--cooldown",
+        "0",
+        "--index-url",
+        "{index_url}",
+        "--pip-args=--report {report} --find-links {candidate_dir} --no-cache-dir -vv --uploaded-prior-to {cutoff}",
+        "omninode-onex"
+      ]
+    }
+  }
+}

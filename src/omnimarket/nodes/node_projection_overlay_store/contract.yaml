@@ -95,6 +95,10 @@ writer:
   # While a load is delivered the sets behind it are applied first; the writer looks for them at most this often. One record took
   # 51 ms on a member of its own (measured 2026-12-22), and a look opens one broker connection.
   look_ahead_every_s: 1.0
+  # A writer that runs as a process of its own (python -m omnimarket.nodes.node_projection_overlay_store) publishes every record it
+  # holds at its start and then this often. A set reads its base from the snapshot topic, and a broker that keeps a day of
+  # records loses the ones nothing renews; four times a day keeps each within reach.
+  assert_held_every_s: 21600
 
 # The two topics a set's write is answered on, by the name the runner reads them under.
 write_topics:
