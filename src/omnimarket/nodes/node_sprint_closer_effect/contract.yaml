@@ -164,6 +164,10 @@ env_dependencies:
     required: false
     default: onex.snapshot.projection.floor-integration-rows.v1  # onex-topic-allow: the projection's snapshot topic
     description: "Snapshot topic of the floor_integration_rows projection the eligibility step reads."
+  ONEX_SPRINT_CLOSER_CRITERION_READINGS_TOPIC:
+    required: false
+    default: onex.snapshot.projection.criterion-readings.v1  # onex-topic-allow: the projection's snapshot topic
+    description: "Snapshot topic of the stored lab readings the eligibility step reads."
   ONEX_SPRINT_CLOSER_KUBECTL:
     required: false
     default: kubectl

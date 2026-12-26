@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# A second worker's lab reading of one "integrated:" requirement comes in through this effect (OMN-28328).
+name: node_criterion_reading_publish_effect
+contract_name: node_criterion_reading_publish_effect
+node_name: node_criterion_reading_publish_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Takes one lab reading of one ticket requirement, refuses an incomplete one, dates the reader's job from the first
+  row its lane has in the work record and publishes the reading for node_projection_criterion_reading.
+
+handler:
+  module: omnimarket.nodes.node_criterion_reading_publish_effect.handlers.handler_criterion_reading_publish
+  class: HandlerCriterionReadingPublish
+  input_model: omnimarket.models.criterion_reading.ModelCriterionReadingPublishCommand
+  output_model: omnimarket.models.criterion_reading.ModelCriterionReadingRecorded
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 150000
+  runtime_profiles: []
+  side_effects:
+    - reads the reader lane's rows of the work record
+    - publishes one reading on the recorded-reading topic
+
+input_model:
+  name: ModelCriterionReadingPublishCommand
+  module: omnimarket.models.criterion_reading
+  description: What the reader states, beside the work record's rows of its lane.
+output_model:
+  name: ModelCriterionReadingRecorded
+  module: omnimarket.models.criterion_reading
+  description: The event that carries one accepted reading; an incomplete one is refused.
+
+runtime_dispatch:
+  external_trigger: "python -m omnimarket.nodes.node_criterion_reading_publish_effect with one ModelCriterionReadingRequest on stdin (runtime_criterion_reading_publish.py), which reads the reader lane's rows, calls the handler and publishes the event"
+  on_demand:
+    command: python -m omnimarket.nodes.node_criterion_reading_publish_effect < reading.json
+    owner: OmniNode Platform Team
+
+lab_proof_surface:
+  runs_by: command
+  reason: "A second worker runs one command per reading; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one real reading recorded by the command and read back by the closer (AC4)"
+    host_classes: [lab]
+
+event_bus:
+  subscribe_topics: []
+  publish_topics:
+    - onex.evt.omnimarket.criterion-reading-recorded.v1
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.criterion-reading-recorded.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.criterion-reading-recorded.v1, operation: DESCRIBE}
+
+runtime:
+  event_topic: onex.evt.omnimarket.criterion-reading-recorded.v1
+  # The reader name the ledger reader overlay lists in moved_readers, and how far back a reader lane's start is read.
+  ledger_reader: criterion-reading-lane-start
+  ledger_window_hours: 72
+
+metadata:
+  transport_type: kafka
+  ticket: OMN-28328
