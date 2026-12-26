@@ -2513,14 +2513,6 @@ entries:
     rule: clock
     text: datetime.now(...)
   - path: 
-      src/omnimarket/nodes/node_projection_cost_summary/handlers/handler_projection_cost_summary.py
-    rule: clock
-    text: datetime.now(...)
-  - path: 
-      src/omnimarket/nodes/node_projection_cost_summary/handlers/handler_projection_cost_summary.py
-    rule: clock
-    text: datetime.now(...)
-  - path: 
       src/omnimarket/nodes/node_projection_cost_token_usage/handlers/handler_projection_cost_token_usage.py
     rule: clock
     text: datetime.now(...)

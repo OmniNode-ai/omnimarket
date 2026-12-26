@@ -7,18 +7,16 @@ input_model: ModelCostSummaryProjectionEvent
 description: >
   Emits repeatable cost summary snapshots for downstream dashboard consumers.
 
-# OMN-17556: this projection writes a TENANT-domain table, so its handler
-# resolves the tenant_projection binding. That binding's credential is a
-# store-resolved secret_ref read through SecretResolver at the binding
-# boundary, and exactly one process holds it: the consolidated writer that
-# boots RUNTIME_PROFILE=tenant-projection and owns every TENANT-domain
-# projection contract. `tenant-projection` is a registered, consumer-attached
-# runtime profile, so this contract is drained by that writer and is
-# deliberately absent from `main` and `effects` -- neither of those processes
-# carries the credential, and per the 2026-09-03 operator ruling neither ever
-# will as a container env var. This is the permanent ownership boundary, not
-# a temporary orphaning.
+# OMN-18975: the handler writes no database table, so this contract declares no
+# db_io. The profile is unchanged from when it did. projection_api below still
+# exposes llm_cost_aggregates (created by this node's migrations), which no
+# handler in this package fills.
 runtime_profiles: [tenant-projection]
+
+# A pure fold: no database, no clock, the snapshot is a function of the event.
+descriptor:
+  node_archetype: reducer
+  purity: pure
 
 handler:
   module: omnimarket.nodes.node_projection_cost_summary.handlers.handler_projection_cost_summary
@@ -43,18 +41,6 @@ idempotency:
   hash_fields:
     - window
     - snapshot_timestamp_minute
-
-db_io:
-  db_tables:
-    - name: llm_cost_aggregates
-      database_ref: application
-      # OMN-15655 / operator ruling 2026-08-02 (house tenant): workload-
-      # attributable rows live in the tenant domain; platform-own workloads
-      # are the house tenant's rows. ADR-0027 classification, not a rename.
-      schema: public
-      migration: "0001_create_llm_cost_aggregates.sql"
-      access: write
-      role: cost_summary
 
 event_bus:
   subscribe_topics:
@@ -81,6 +67,11 @@ projection_api:
   order_by: "updated_at DESC"
   freshness_column: "updated_at"
   limit: 100
+
+published_events:
+  - event_type: ModelCostSummarySnapshot
+    topic: onex.evt.omnimarket.cost-summary-snapshot.v1
+    description: "Cost and savings snapshot of one consumed event."
 
 metadata:
   transport_type: kafka
