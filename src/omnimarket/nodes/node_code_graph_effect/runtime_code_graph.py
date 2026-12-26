@@ -155,6 +155,14 @@ SCHEDULE_BLOCKS = {
 }
 
 
+def build_contract_source(repository: str) -> GitRepoSource:
+    """The clones' source for one repository the overlay declares; another one is refused."""
+    overlay = load_overlay()
+    if repository not in {repo.name for repo in overlay.repos}:
+        raise ValueError(f"the overlay does not declare {repository}")
+    return _source(overlay)
+
+
 def _source(
     overlay: ModelCodeGraphOverlay,
     environ: Mapping[str, str] | None = None,

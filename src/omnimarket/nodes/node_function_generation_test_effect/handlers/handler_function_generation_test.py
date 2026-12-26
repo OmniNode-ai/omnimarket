@@ -1,0 +1,201 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""HandlerFunctionGenerationTest: run one level's test file against one module (OMN-28423).
+
+EFFECT, Definition-B: ``handle(ModelTestRunRequest) -> ModelTestRunCompleted``. Exemplar:
+``node_codegen_handler_test_effect`` (scratch folder, separate process, no inherited environment).
+
+The code a model wrote is untrusted: the process gets an empty environment and runs in its own process group, which
+is killed at the stored time limit. The node's pod is expected to hold no credential and no token.
+
+Every check id gets exactly one result, and only a test case that ran and did not fail is passed:
+
+* failed (the module's fault): a case that failed, errored, was skipped or is absent from the report; a module that
+  cannot be imported; a process that crashed, ended with another exit code or passed the time limit.
+* unrun (the runner's fault, so no verdict on the code): the time limit is unread, pytest is not installed, or the
+  folder or the process could not be made.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import Literal
+from xml.etree import ElementTree
+
+from omnimarket.models.function_generation import (
+    ModelCheckResult,
+    ModelTestRunCompleted,
+    ModelTestRunRequest,
+)
+from omnimarket.models.overlay_documents.model_function_generation_test_overlay import (
+    ModelFunctionGenerationTestOverlay,
+)
+from omnimarket.nodes.node_function_generation_test_effect.overlay import (
+    load_time_limit,
+)
+
+_TEST_FILE = "test_checks.py"
+_REPORT = "junit.xml"
+_RAN_TO_THE_END = (0, 1)
+
+
+def _all_failed(
+    request: ModelTestRunRequest, error: str
+) -> tuple[ModelCheckResult, ...]:
+    return tuple(
+        ModelCheckResult(check_id=c, passed=False, error=error)
+        for c in request.check_ids
+    )
+
+
+def _run_pytest(root: Path, limit_seconds: int) -> int | None:
+    """The exit code of one run, or None when it passed the time limit."""
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-m",
+            "pytest",
+            _TEST_FILE,
+            "-q",
+            "-c",
+            "pytest.ini",
+            "--rootdir=.",
+            "-p",
+            "no:cacheprovider",
+            f"--junitxml={_REPORT}",
+        ],
+        cwd=root,
+        env={},
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        return process.wait(timeout=limit_seconds)
+    except subprocess.TimeoutExpired:
+        return None
+    finally:
+        # Also ends what the tested code started and left behind.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+
+
+def _case_error(case: ElementTree.Element) -> str | None:
+    """Why this case is not passed, or None when it ran and passed."""
+    for child in case:
+        if child.tag in ("failure", "error"):
+            message = child.get("message", "")
+            detail = (child.text or "").strip().splitlines()
+            return "\n".join([message, *detail[-3:]]).strip() or child.tag
+        if child.tag == "skipped":
+            return f"did not run: skipped {child.get('message', '')}".strip()
+    return None
+
+
+def _grade(
+    request: ModelTestRunRequest, report: Path, exit_code: int
+) -> tuple[ModelCheckResult, ...]:
+    try:
+        cases = list(ElementTree.parse(report).getroot().iter("testcase"))
+    except (OSError, ElementTree.ParseError):
+        return _all_failed(request, f"crashed without a report (exit {exit_code})")
+    errors: dict[str, list[str | None]] = {}
+    details = {
+        case.get("name", ""): prop.get("value", "")
+        for case in cases
+        for prop in case.iter("property")
+    }
+    for case in cases:
+        errors.setdefault(case.get("name", ""), []).append(_case_error(case))
+    if exit_code not in _RAN_TO_THE_END:
+        said = next((e for es in errors.values() for e in es if e), "")
+        return _all_failed(
+            request, f"did not run to the end (exit {exit_code}) {said}".strip()
+        )
+    results: list[ModelCheckResult] = []
+    for check_id in request.check_ids:
+        seen = errors.get(f"test_{check_id}", [])
+        failed = [e for e in seen if e is not None]
+        error = (
+            failed[0] if failed else "" if seen else "did not run: not in the report"
+        )
+        results.append(
+            ModelCheckResult(
+                check_id=check_id,
+                passed=not error,
+                error=error,
+                detail=details.get(f"test_{check_id}", ""),
+            )
+        )
+    return tuple(results)
+
+
+class HandlerFunctionGenerationTest:
+    """EFFECT: run the tests of one request in a scratch folder and say what each check did."""
+
+    handler_type: Literal["node_handler"] = "node_handler"
+    handler_category: Literal["effect"] = "effect"
+
+    def __init__(
+        self,
+        *,
+        time_limit: Callable[
+            [], ModelFunctionGenerationTestOverlay | None
+        ] = load_time_limit,
+    ) -> None:
+        self._time_limit = time_limit
+
+    def handle(self, request: ModelTestRunRequest) -> ModelTestRunCompleted:
+        def answer(
+            results: tuple[ModelCheckResult, ...] = (), unrun: str = ""
+        ) -> ModelTestRunCompleted:
+            return ModelTestRunCompleted(
+                correlation_id=request.correlation_id,
+                run_id=request.run_id,
+                contract_hash=request.contract_hash,
+                results=results,
+                unrun=unrun,
+            )
+
+        limit = self._time_limit()
+        if limit is None:
+            return answer(unrun="the stored test time limit is unread")
+        if importlib.util.find_spec("pytest") is None:
+            return answer(unrun="pytest is not installed where the runner runs")
+        try:
+            with tempfile.TemporaryDirectory(prefix="function_generation_") as tmp:
+                root = Path(tmp)
+                files = {
+                    "pytest.ini": "[pytest]\n",
+                    "module.py": request.module_source,
+                    "joined.py": request.joined_source,
+                    _TEST_FILE: request.test_source,
+                }
+                for name, source in files.items():
+                    (root / name).write_text(source, encoding="utf-8", errors="replace")
+                exit_code = _run_pytest(root, limit.test_timeout_seconds)
+                if exit_code is None:
+                    return answer(
+                        _all_failed(
+                            request,
+                            f"timed out after {limit.test_timeout_seconds} seconds",
+                        )
+                    )
+                return answer(_grade(request, root / _REPORT, exit_code))
+        except OSError as exc:
+            return answer(unrun=f"the runner could not run the tests: {exc}")
+
+
+__all__ = ["HandlerFunctionGenerationTest"]

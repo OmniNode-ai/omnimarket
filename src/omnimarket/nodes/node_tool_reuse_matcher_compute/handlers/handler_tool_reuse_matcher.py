@@ -20,10 +20,10 @@ pure and deterministic over the registry snapshot the container provides.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
+from omnimarket.handlers.word_overlap import similarity
 from omnimarket.nodes.node_tool_reuse_matcher_compute.models.model_tool_reuse_enums import (
     EnumToolReuseMatchStrategy,
     EnumToolReuseVerdict,
@@ -45,23 +45,6 @@ if TYPE_CHECKING:
 # Confidence assigned to an exact input+output signature match. A structural
 # signature match is the strongest deterministic reuse signal available.
 _SIGNATURE_MATCH_CONFIDENCE = 1.0
-
-_WORD_RE = re.compile(r"[a-z0-9]+")
-
-
-def _tokenize(text: str) -> frozenset[str]:
-    """Lowercase word-token set for deterministic lexical comparison."""
-    return frozenset(_WORD_RE.findall(text.lower()))
-
-
-def _jaccard(left: frozenset[str], right: frozenset[str]) -> float:
-    """Token-set Jaccard similarity in [0.0, 1.0]. Deterministic, symmetric."""
-    if not left and not right:
-        return 0.0
-    union = left | right
-    if not union:
-        return 0.0
-    return len(left & right) / len(union)
 
 
 class HandlerToolReuseMatcher:
@@ -163,17 +146,14 @@ class HandlerToolReuseMatcher:
         request: ModelToolReuseRequest,
         registry: ProtocolGeneratedToolRegistry,
     ) -> list[ModelToolReuseCandidate]:
-        request_tokens = _tokenize(request.task_description)
         scored: list[ModelToolReuseCandidate] = []
         for record in registry.list_active():
-            similarity = _jaccard(
-                request_tokens, _tokenize(record.semantic_description)
-            )
+            score = similarity(request.task_description, record.semantic_description)
             scored.append(
                 ModelToolReuseCandidate(
                     tool=record,
-                    match_confidence=similarity,
-                    match_reason=f"Lexical token-set similarity {similarity:.3f} on task description",
+                    match_confidence=score,
+                    match_reason=f"Lexical token-set similarity {score:.3f} on task description",
                 )
             )
         # Highest similarity first; tool_id as a stable deterministic tiebreaker.
