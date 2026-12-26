@@ -37,6 +37,8 @@ handler_routing:
       output_model: omnimarket.nodes.node_onex_installer_render_compute.models.model_onex_installer.ModelOnexInstallerResult
 
 # Called directly, never over the bus: the release workflow pipes installer.json into the runtime module.
+# The second runtime module, runtime_onex_install_program, is the command line of the program that the rendered
+# installer carries and runs on the person's computer (OMN-26620 AC229, AC237); the handler only writes its text.
 event_bus:
   subscribe_topics: []
   publish_topics: []

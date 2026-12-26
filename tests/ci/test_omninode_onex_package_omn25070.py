@@ -154,7 +154,10 @@ def test_every_dependency_is_pinned_exactly() -> None:
     # Amended 2026-12-24 (OMN-26620, operator): 0.0.8 is on PyPI (2026-12-19) pinning
     # omnimarket 0.4.357, which still sends a file with secrets to a model, so that fix
     # (OMN-28180) and the first stages of the onex CLI and TUI work ship as 0.0.9.
-    assert _project()["version"] == "0.0.9"
+    # Amended 2026-12-25 (OMN-26620, operator): 0.0.9 is on PyPI (2026-12-24) and its update
+    # can take away the onex that works, so the safe update and the rest of the onex CLI
+    # and TUI work ship as 0.0.10.
+    assert _project()["version"] == "0.0.10"
     requirements = [Requirement(str(item)) for item in dependencies]
     assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS | CAPPED_DISTRIBUTIONS
     for requirement in requirements:
@@ -641,17 +644,27 @@ def test_unpinned_pip_resolves_this_release(tmp_path: Path) -> None:
     pip runs on Python 3.12 for the host it runs on. Fails at the merge base:
     with no OpenTelemetry caps pip backtracks the 0.0.5 metadata and resolves
     0.0.4 from the index.
+
+    When the package pins the omnimarket release this checkout becomes, that
+    release is on PyPI only after the merge, so its wheel is built here as well.
     """
     uv = shutil.which("uv")
     assert uv is not None, "uv is not on PATH"
-    built = subprocess.run(
-        [uv, "build", "--wheel", "--out-dir", str(tmp_path / "dist"), str(PACKAGE_DIR)],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=600,
-    )
-    assert built.returncode == 0, built.stderr
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    with MARKET_PYPROJECT.open("rb") as stream:
+        market = tomllib.load(stream)["project"]["version"]
+    sources = [PACKAGE_DIR]
+    if pins["omnimarket"].specifier.contains(market, prereleases=True):
+        sources.append(REPO_ROOT)
+    for source in sources:
+        built = subprocess.run(
+            [uv, "build", "--wheel", "--out-dir", str(tmp_path / "dist"), str(source)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=600,
+        )
+        assert built.returncode == 0, built.stderr
     report = tmp_path / "report.json"
     resolved = subprocess.run(
         [
@@ -724,6 +737,25 @@ def test_the_omnimarket_pin_carries_the_onex_009_code() -> None:
     assert Version(spec[0].version) >= ONEX_009_CODE_RELEASE, (
         f"omnimarket=={spec[0].version} predates the onex 0.0.9 code, "
         f"first released in {ONEX_009_CODE_RELEASE}"
+    )
+
+
+# Added 2026-12-25 (OMN-26620, onex 0.0.10): omnimarket#8922 (an update that never takes away the
+# onex that works) and the change that brings this line (the exact list of parts, the window of
+# /update and the installer's menu) are first released together in 0.4.363. onex 0.0.9 pins
+# 0.4.361, which has neither. A constant, as for the fixes around it.
+ONEX_010_CODE_RELEASE = Version("0.4.363")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_onex_010_code() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= ONEX_010_CODE_RELEASE, (
+        f"omnimarket=={spec[0].version} predates the onex 0.0.10 code, "
+        f"first released in {ONEX_010_CODE_RELEASE}"
     )
 
 
