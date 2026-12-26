@@ -58,7 +58,10 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     NO_HOST,
+    RESEND_HELD,
+    RESEND_REFUSED,
     ModelPlacementVerdict,
+    ModelResendRuling,
     judge,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
@@ -268,6 +271,8 @@ AlreadyMet = Callable[[ModelLaneQueueLine, datetime, Callable[[], bool]], str | 
 EmptyEndings = Callable[[ModelLaneQueueLine, datetime], str | None]
 #: The outcome of a line refused for them.
 REFUSED_EMPTY = "empty-endings"
+#: Asked first about each line about to be sent: why it is refused or held, or None to go on (OMN-28304).
+ResendGuard = Callable[[ModelLaneQueueLine, datetime], ModelResendRuling | None]
 
 #: Told once for each line that ends refused: its lane, its ticket and the refusal's text.
 RefusedHook = Callable[[str, str, str], None]
@@ -1052,6 +1057,7 @@ def launch_tick(
     limit: int | None = None,
     already_met: AlreadyMet | None = None,
     empty_endings: EmptyEndings | None = None,
+    resend: ResendGuard | None = None,
 ) -> ModelLaneQueueLaunch:
     """Place the leased lines and settle each, until ``start_by``: no placement starts after it, and its line goes back
     uncounted. Lines start until ``fill`` are placed (every leased one when it is None), so a run may lease more lines than its
@@ -1122,6 +1128,15 @@ def launch_tick(
             queue.release(lane, plan.placer, RUN_OUT_OF_TIME, counted=False)
             return said("release", RUN_OUT_OF_TIME)
         line = _line_of(queue, lane)
+        if resend is not None and (ruled := resend(line, start_by)):
+            if ruled.outcome == RESEND_HELD:
+                queue.release(lane, plan.placer, ruled.reason, counted=False)
+                return said(RESEND_HELD, ruled.reason)
+            if not queue.refuse(lane, plan.placer, ruled.reason):
+                return said("lost-lease")
+            if on_refused:
+                on_refused(lane, line.ticket, ruled.reason)
+            return said(RESEND_REFUSED, ruled.reason)
         if empty_endings is not None and (why := empty_endings(line, start_by)):
             if not queue.refuse(lane, plan.placer, why):
                 return said("lost-lease")
@@ -1166,9 +1181,11 @@ def launch_tick(
     with ThreadPoolExecutor(bounds.max_parallel) as pool:
         placements = tuple(pool.map(one, plan.take))
     placed = sum(1 for p in placements if p.outcome == "placed")
-    # A line that was already met, or refused after empty endings, waits for no placement.
+    # A line that was already met, or refused (empty endings, a blocked resend), waits for no placement.
     waiting = plan.pending - sum(
-        1 for p in placements if p.outcome in (ALREADY_MET, REFUSED_EMPTY)
+        1
+        for p in placements
+        if p.outcome in (ALREADY_MET, REFUSED_EMPTY, RESEND_REFUSED)
     )
     stopped_by = (
         STOPPED_BY_HOST
