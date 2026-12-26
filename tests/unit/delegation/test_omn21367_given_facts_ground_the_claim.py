@@ -25,22 +25,34 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
+from omnimarket.delegation.content_grounding import resolve_claim_grounding_policy
 from omnimarket.delegation.deliverable_extraction import (
     resolve_task_class_deliverable_contract,
 )
 from omnimarket.handlers import task_context
 from omnimarket.handlers.routing import delegation_backend_resolution
+from omnimarket.inference.task_class_authority import (
+    _delegation_task_class_authority,
+    resolve_quality_rule,
+)
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate_skill import (
     HandlerDelegateSkill,
 )
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
+    port_local_delegation_dispatch,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegation_dispatch import (
     LocalDelegationDispatchPort,
+)
+from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
+    resolve_task_class_dod_checks,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect import (
     ModelLlmDelegationCallRequest,
@@ -98,10 +110,12 @@ class _Recorded:
 
     def __init__(self, content: str) -> None:
         self.content = content
+        self.sent: list[str] = []
 
     def __call__(
         self, request: ModelLlmDelegationCallRequest
     ) -> ModelLlmDelegationCallResult:
+        self.sent.append(request.model_dump_json())
         return ModelLlmDelegationCallResult(
             request_id=request.request_id,
             success=True,
@@ -140,7 +154,13 @@ def _give(monkeypatch: pytest.MonkeyPatch, case: Case) -> None:
     task_context.connect()
 
 
-async def run(case: Case, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Outcome:
+async def run(
+    case: Case,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    task_class: str = "summarization",
+    model: _Recorded | None = None,
+) -> Outcome:
     if (name := case.missing()) is not None:
         raise ValueError(f"case stops: missing input {name!r}")
     monkeypatch.setattr(
@@ -161,18 +181,20 @@ async def run(case: Case, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Ou
     _give(monkeypatch, case)
     # A text answer starts at the class's declared marker line, as a model is told.
     marker = resolve_task_class_deliverable_contract(
-        "summarization", None
+        task_class, None
     ).render_start_marker
     handler = HandlerDelegateSkill(
         dispatch_port=LocalDelegationDispatchPort(
-            effect_handler=_Recorded(f"{marker}\n{case.answer}"),
+            effect_handler=_Recorded(f"{marker}\n{case.answer}")
+            if model is None
+            else model,
             evidence_db_path=tmp_path / "d.sqlite",
             effect_process_boundary=False,
         )
     )
     result = await handler.handle(
         ModelDelegateSkillRequest(
-            prompt=case.task, task_type="summarization", source="claude-code"
+            prompt=case.task, task_type=task_class, source="claude-code"
         )
     )
     assert result is not None
@@ -292,3 +314,195 @@ async def test_given_facts_ground_the_claim_case_stops_on_a_missing_input(
 ) -> None:
     with pytest.raises(ValueError, match=f"missing input '{name}'"):
         await run(case, tmp_path, monkeypatch)
+
+
+# Every task class, by the output kind its class file declares.
+PROSE_CLASSES = (
+    "brief_drafting",
+    "code_review",
+    "complex_reasoning",
+    "context_compaction",
+    "context_selection",
+    "document",
+    "documentation",
+    "escalation",
+    "evidence_comment",
+    "extraction_proposer",
+    "reasoning",
+    "research",
+    "review",
+    "summarization",
+    "tail_summary",
+)
+OTHER_CLASSES = (
+    "agent_delegation",
+    "code_generation",
+    "planning",
+    "refactor",
+    "test",
+    "validator_generation",
+)
+REFUSAL = 'completed (OMN-111) in "OMN-111 is merged'
+
+
+async def _gate(
+    task_class: str,
+    task: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: Case | None = None,
+) -> tuple[tuple[str, ...], str]:
+    """The port's own gate step: the checks it hands the gate, and what the gate says."""
+    if case is not None:
+        _give(monkeypatch, case)
+    handed: list[tuple[str, ...]] = []
+    real = port_local_delegation_dispatch.evaluate_quality_gate
+
+    def _seen(gate_input: Any, **kwargs: Any) -> Any:
+        handed.append(gate_input.dod_heuristic)
+        return real(gate_input, **kwargs)
+
+    monkeypatch.setattr(port_local_delegation_dispatch, "evaluate_quality_gate", _seen)
+    port = LocalDelegationDispatchPort(
+        effect_handler=_Recorded(CLAIM),
+        evidence_db_path=tmp_path / "d.sqlite",
+        effect_process_boundary=False,
+    )
+    result = await port._evaluate_quality_gate(
+        correlation_id=uuid4(),
+        task_type=task_class,
+        prompt=task,
+        content=CLAIM,
+        quality_contract_mode="extend_task_class",
+        acceptance_criteria=(),
+    )
+    return handed[-1], " | ".join(result.failure_reasons)
+
+
+def test_given_facts_ground_the_claim_class_table_is_complete() -> None:
+    declared = _delegation_task_class_authority().task_classes
+    kinds = {
+        name: entry.complexity_contract.output_kind == "prose"
+        for name, entry in declared.items()
+        if entry.complexity_contract is not None
+    }
+    assert set(kinds) == set(declared)
+    assert sorted(n for n, prose in kinds.items() if prose) == sorted(PROSE_CLASSES)
+    assert sorted(n for n, prose in kinds.items() if not prose) == sorted(OTHER_CLASSES)
+
+
+@pytest.mark.parametrize("task_class", PROSE_CLASSES)
+async def test_given_facts_ground_the_claim_in_every_prose_class(
+    task_class: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = _TASK + f"{MERGED} Say so."
+    _, refused = await _gate(
+        task_class,
+        task,
+        tmp_path,
+        monkeypatch,
+        Case(task, CLAIM, "piped", NOT_STARTED),
+    )
+    _, accepted = await _gate(
+        task_class, task, tmp_path, monkeypatch, Case(task, CLAIM, "piped", MERGED)
+    )
+
+    assert "UNGROUNDED" in refused, refused
+    assert REFUSAL in refused, refused
+    assert REFUSAL not in accepted, accepted
+
+
+@pytest.mark.parametrize("task_class", OTHER_CLASSES)
+async def test_given_facts_ground_the_claim_keeps_code_and_data_classes(
+    task_class: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    today = resolve_task_class_dod_checks(task_class, prompt=_TASK)[1]
+
+    handed, said = await _gate(
+        task_class,
+        _TASK,
+        tmp_path,
+        monkeypatch,
+        Case(_TASK, CLAIM, "piped", NOT_STARTED),
+    )
+
+    assert handed == today
+    assert REFUSAL not in said, said
+
+
+@pytest.mark.parametrize("task", [_TASK, "Is OMN-111 merged?"])
+@pytest.mark.parametrize("task_class", PROSE_CLASSES + OTHER_CLASSES)
+async def test_given_facts_ground_the_claim_no_facts_keeps_today_checks(
+    task_class: str, task: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handed, _ = await _gate(task_class, task, tmp_path, monkeypatch)
+
+    assert handed == resolve_task_class_dod_checks(task_class, prompt=task)[1]
+
+
+# (asked, declared, output kind, facts given) -> checks run. One row per requirement.
+_C = "claims_grounded"
+DECISIONS = (
+    ("R1 no facts: asked as is", ("a",), ("a",), "prose", False, ("a",)),
+    ("R1 no facts, class declares it", ("a",), ("a", _C), "prose", False, ("a",)),
+    ("R2 asked already: not twice", (_C, "a"), (_C, "a"), "prose", True, (_C, "a")),
+    (
+        "R3 prose with facts: at the end",
+        ("b", "a"),
+        ("a",),
+        "prose",
+        True,
+        ("b", "a", _C),
+    ),
+    ("R4 declared, not prose", ("a",), ("a", _C), "structured", True, ("a", _C)),
+    ("R5 code is left alone", ("a",), ("a",), "code", True, ("a",)),
+    ("R5 patch is left alone", ("a",), ("a",), "patch", True, ("a",)),
+    ("R5 structured is left alone", ("a",), ("a",), "structured", True, ("a",)),
+    ("R5 unknown kind is left alone", ("a",), ("a",), None, True, ("a",)),
+)
+
+
+@pytest.mark.parametrize(
+    ("asked", "declared", "kind", "facts", "runs"),
+    [row[1:] for row in DECISIONS],
+    ids=[row[0] for row in DECISIONS],
+)
+def test_given_facts_ground_the_claim_decides_the_checks(
+    asked: tuple[str, ...],
+    declared: tuple[str, ...],
+    kind: str | None,
+    facts: bool,
+    runs: tuple[str, ...],
+) -> None:
+    decided = task_context.claim_checks(
+        asked, declared, kind, facts, check_name=_C, output_kinds=("prose",)
+    )
+
+    assert decided == runs
+
+
+def test_given_facts_ground_the_claim_rule_is_the_contract() -> None:
+    policy = resolve_claim_grounding_policy()
+
+    assert policy.check_name == _C
+    assert policy.given_facts_output_kinds == ("prose",)
+
+
+@pytest.mark.parametrize("facts", [NOT_STARTED, None], ids=["given", "none"])
+async def test_given_facts_ground_the_claim_and_the_model_is_told_the_rule(
+    facts: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A whole document run: the model reads the claim rule only when facts came."""
+    rule = resolve_quality_rule(_C)
+    assert rule is not None
+    case = (
+        Case(_TASK, CLAIM, "none")
+        if facts is None
+        else Case(_TASK, CLAIM, "piped", facts)
+    )
+    model = _Recorded(f"### ANSWER\n{CLAIM}")
+
+    await run(case, tmp_path, monkeypatch, "document", model)
+
+    said = " ".join(model.sent)
+    assert (" ".join(rule.model_directive.split()[:6]) in said) is (facts is not None)

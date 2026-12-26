@@ -6144,6 +6144,11 @@ class LocalDelegationDispatchPort:
         dod_deterministic_for_prompt, dod_heuristic_for_prompt = (
             resolve_task_class_dod_checks(task_type, prompt=prompt)
         )
+        dod_heuristic_for_prompt = task_context.checks_for_run(
+            dod_heuristic_for_prompt,
+            resolve_task_class_dod_checks(task_type)[1],
+            task_type,
+        )
         # OMN-19432: a class that declares ``prompt_shape: facts_first`` states
         # the facts computed from the prompt before the prompt, which follows
         # unchanged. The gate still resolves the DoD from ``prompt`` itself,
@@ -6779,12 +6784,13 @@ class LocalDelegationDispatchPort:
             grounding_source or prompt, task_context.given()
         )
         declared = resolve_task_class_dod_checks(task_type)[1]
+        dod_heuristic = task_context.checks_for_run(dod_heuristic, declared, task_type)
         gate_input = ModelQualityGateInput(
             correlation_id=correlation_id,
             task_type=task_type,
             llm_response_content=content,
             dod_deterministic=dod_deterministic,
-            dod_heuristic=stated.checks(dod_heuristic, declared),
+            dod_heuristic=dod_heuristic,
             quality_contract_mode=cast(EnumQualityContractMode, quality_contract_mode),
             acceptance_criteria=acceptance_criteria,
             deliverable_evidence=deliverable_evidence,

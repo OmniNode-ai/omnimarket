@@ -2353,11 +2353,6 @@ def _evaluate_heuristic_checks(
 
     Unknown checks still produce deterministic failures so a contract typo
     cannot be silently ignored.
-
-    OMN-18297: ``identifiers_grounded`` is the one heuristic check that needs
-    the input as well as the response. With no grounding source it is recorded
-    in ``skipped_heuristic`` -- unevaluated, excluded from the scored total, and
-    named in the result -- rather than passing by default.
     """
     blocking_failures: list[str] = []
     scored_failures: list[str] = []

@@ -389,6 +389,11 @@ numeric_grounding:
 claim_grounding:
   policy_version: "claim-grounding.v1"
   check_name: "claims_grounded"
+  # OMN-21367. Given facts beside the task, the check also runs on every task class
+  # whose complexity_contract declares one of these output kinds. A class that
+  # declares the check itself keeps it whatever its kind. With no given facts the
+  # class's own checks run, unchanged.
+  given_facts_output_kinds: [prose]
   anchor_patterns:
     # A ticket id that is a path segment or a file stem (contracts/OMN-17427.yaml)
     # names a file, not the ticket's state (OMN-20492).

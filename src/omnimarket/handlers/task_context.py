@@ -35,6 +35,8 @@ __all__ = [
     "StatedPrompt",
     "TaskContext",
     "add",
+    "checks_for_run",
+    "claim_checks",
     "connect",
     "fitting",
     "given",
@@ -224,21 +226,48 @@ class StatedPrompt(str):
         stated.state_claim_source = state_claim_source(context)
         return stated
 
-    def checks(
-        self, asked: tuple[str, ...], declared: tuple[str, ...]
-    ) -> tuple[str, ...]:
-        """The checks ``asked`` for this prompt. With facts given, the claim check the
-        task class ``declared`` stays also where a short reply was asked for."""
-        # Imported here: onex starts without loading the grounding rules.
-        from omnimarket.delegation.content_grounding import (
-            resolve_claim_grounding_policy,
-        )
 
-        name = resolve_claim_grounding_policy().check_name
-        dropped = name in declared and name not in asked
-        return (
-            (*asked, name) if self.state_claim_source is not None and dropped else asked
-        )
+def claim_checks(
+    asked: tuple[str, ...],
+    declared: tuple[str, ...],
+    output_kind: str | None,
+    facts_given: bool,
+    *,
+    check_name: str,
+    output_kinds: tuple[str, ...],
+) -> tuple[str, ...]:
+    """The checks that run, given whether facts came beside the task."""
+    if not facts_given:
+        return asked
+    if check_name in asked:
+        return asked
+    if output_kind in output_kinds or check_name in declared:
+        return (*asked, check_name)
+    return asked
+
+
+def checks_for_run(
+    asked: tuple[str, ...], declared: tuple[str, ...], task_class: str
+) -> tuple[str, ...]:
+    """``claim_checks`` for this run: the given facts, the class's declared output
+    kind and the gate contract's ``claim_grounding`` rule."""
+    # Imported here: onex starts without loading the grounding rules.
+    from omnimarket.delegation.content_grounding import resolve_claim_grounding_policy
+    from omnimarket.inference.task_class_authority import (
+        _delegation_task_class_authority,
+    )
+
+    policy = resolve_claim_grounding_policy()
+    entry = _delegation_task_class_authority().task_classes.get(task_class)
+    features = None if entry is None else entry.complexity_contract
+    return claim_checks(
+        asked,
+        declared,
+        None if features is None else features.output_kind,
+        state_claim_source(given()) is not None,
+        check_name=policy.check_name,
+        output_kinds=policy.given_facts_output_kinds,
+    )
 
 
 def _bytes(text: str) -> int:
