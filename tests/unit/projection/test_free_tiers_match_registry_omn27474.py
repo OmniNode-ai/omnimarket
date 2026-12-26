@@ -30,7 +30,7 @@ _VIEWS = (
     ),
     (
         "omnimarket.nodes.node_projection_savings",
-        "migrations/104_savings_views_exclude_experiment.sql",
+        "migrations/105_savings_views_exclude_experiment.sql",
     ),
 )
 _LIST = re.compile(r"cost_tier_name, ''\)\)\) IN \(([^)]*)\)")

@@ -11,7 +11,8 @@
 
 BEGIN;
 
--- From 103_delegation_savings_free_runs_zero.sql.
+-- From 104_delegation_savings_free_model_zero.sql (OMN-27474), which omnibase_infra dev
+-- already vendors: replacing the view from 103 would drop its ":free" pricing rule.
 CREATE OR REPLACE VIEW public.projection_delegation_savings AS
 WITH raw_savings_sessions AS (
     SELECT
@@ -127,12 +128,29 @@ event_sessions AS (
                 cost_usd IS NULL
                 OR COALESCE(pm_exact.free, pm_lower.free) IS NULL
                 OR (cost_usd > 0 AND COALESCE(pm_exact.free, pm_lower.free))
+                -- OMN-27474 F30 (review 2026-12-25): a stored zero on a model the
+                -- manifest prices above zero is no price; only the free-route
+                -- rule below makes it $0.
+                OR (cost_usd = 0 AND COALESCE(pm_exact.free, pm_lower.free) IS FALSE)
+                -- OMN-27474 AC38: a ":free" id is priced only by the AC38 rule
+                -- below (a stored 0 with tokens); a positive cost is no price.
+                OR lower(trim(COALESCE(NULLIF(delegation_events.model_name, ''), NULLIF(delegation_events.delegated_to, ''), ''))) LIKE '%:free'
             )
             -- OMN-27474 AC7: a run on a free route with a cost of 0 or none and
             -- tokens recorded is priced at 0, as priced_spend prices it.
             AND NOT (
                 (lower(trim(COALESCE(delegation_events.cost_tier_type, ''))) = 'free_local' OR (trim(COALESCE(delegation_events.cost_tier_type, '')) = '' AND lower(trim(COALESCE(delegation_events.cost_tier_name, ''))) IN ('cheap_frontier', 'local')))
                 AND COALESCE(cost_usd, 0) = 0
+                AND (COALESCE(tokens_input, 0) <> 0 OR COALESCE(tokens_output, 0) <> 0)
+            )
+            -- OMN-27474 AC38 (operator ruling 2026-12-24): a model id ending
+            -- ":free" with a stored cost of exactly 0 and tokens recorded is
+            -- priced at 0 on any route, as priced_spend prices it. A missing
+            -- cost on one stays unpriced.
+            AND NOT (
+                lower(trim(COALESCE(NULLIF(delegation_events.model_name, ''), NULLIF(delegation_events.delegated_to, ''), ''))) LIKE '%:free'
+                AND delegation_events.cost_usd IS NOT NULL
+                AND delegation_events.cost_usd = 0
                 AND (COALESCE(tokens_input, 0) <> 0 OR COALESCE(tokens_output, 0) <> 0)
             )
             -- The runs the shared metering refresh folds into runs_unknown_spend:

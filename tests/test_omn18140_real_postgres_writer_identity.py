@@ -148,7 +148,7 @@ def _row_exposure() -> ProjectionTableConfig:
 # built without 0038 cannot hold it either; it is withheld with 0038.
 # OMN-23169: 0074 re-creates that view without the experiment rows.
 _READS_WRITER_IDENTITY = frozenset(
-    {"0067_delegation_daily_view.sql", "0074_delegation_views_exclude_experiment.sql"}
+    {"0067_delegation_daily_view.sql", "0075_delegation_views_exclude_experiment.sql"}
 )
 
 
