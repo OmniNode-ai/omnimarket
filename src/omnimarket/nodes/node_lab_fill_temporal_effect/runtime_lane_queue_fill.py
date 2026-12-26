@@ -79,6 +79,7 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     MERGED,
     MERGED_REASON_PREFIX,
+    drafts_from_config,
     named_prs,
     reader_from_config,
 )
@@ -1949,6 +1950,7 @@ def _answer(
             now=now(),
             bounds=bounds,
             gone_pr=reader_from_config(config["pr_state"]),
+            draft_pr=drafts_from_config(config["pr_state"]),
             on_refused=batch.refused(),
             busy_tickets=running_tickets(lanes),
             no_host=lanes.no_host,
