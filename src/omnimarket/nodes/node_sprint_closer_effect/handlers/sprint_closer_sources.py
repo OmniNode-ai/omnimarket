@@ -7,6 +7,7 @@ Each source is behind :class:`ProtocolSprintCloserSources` so the workflow test 
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import json
@@ -31,11 +32,18 @@ from pydantic import ValidationError
 from omnimarket.enums.enum_dod_verify_unresolved_cause import (
     EnumDodVerifyUnresolvedCause,
 )
+from omnimarket.handlers.container.container_bus_record_reader import (
+    bind_bus_record_reader,
+)
 from omnimarket.handlers.floor_projection.integration_rows import (
     newest_pass,
     read_integration_publications,
 )
-from omnimarket.handlers.overlay_store.bus_opener import workspace_root
+from omnimarket.handlers.floor_projection.snapshot_source import (
+    OpenBus,
+    ProtocolTopicEndReader,
+)
+from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
 from omnimarket.handlers.process_environment import process_environment
 from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
 from omnimarket.models.criterion_reading import ModelCriterionReading
@@ -90,7 +98,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_recorded_
     count_answered,
     read_recorded_run_settings,
     read_recorded_runs,
-    record_topic,
+    record_topics,
     recorded_run_answers,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_requirements import (
@@ -691,8 +699,8 @@ class LiveSprintCloserSources:
     dod: DodVerifyCall
     # Reads what the floor_integration_rows snapshot topic holds; None where the host declares no projection read.
     integration_rows: Callable[[], Sequence[bytes]] | None = None
-    # Reads the receipts lab hosts published; None: no source of records is declared.
-    recorded_runs: ProtocolCriterionReadings | None = None
+    # Reads the receipts lab hosts published and the requests they answer; None: no source of records is declared.
+    recorded_runs: Callable[[], tuple[Sequence[bytes], Sequence[bytes]]] | None = None
     # Reads the stored lab readings; None: no source of readings is declared.
     criterion_readings: ProtocolCriterionReadings | None = None
     # The current PR watcher state, None when it cannot be read as current; None reader: the PR facts stay unread.
@@ -797,7 +805,7 @@ class LiveSprintCloserSources:
             error = "no source of records is declared"
         else:
             try:
-                runs = read_recorded_runs(ticket_id, checks, self.recorded_runs())
+                runs = read_recorded_runs(ticket_id, checks, *self.recorded_runs())
             except Exception as exc:
                 logger.warning(
                     "%s: recorded runs unreadable: %s: %s",
@@ -1097,6 +1105,27 @@ def _contract_default(name: str) -> str:
     return str(entry["default"])
 
 
+def read_every_record(
+    open_bus: OpenBus, topics: Sequence[str], timeout_s: float
+) -> tuple[Sequence[bytes], ...]:
+    """Every record each topic keeps, one topic after the other in the order given.
+
+    The snapshot reader keeps one record per key, and a lab work request is keyed by its host: through it all but the
+    newest request of a host would be lost.
+    """
+
+    async def read() -> tuple[Sequence[bytes], ...]:
+        async with open_bus() as bus:
+            reader = cast("ProtocolTopicEndReader", bind_bus_record_reader(bus))
+            kept: list[Sequence[bytes]] = []
+            for topic in topics:
+                records = await reader.read_to_end(topic)
+                kept.append([r.value for r in records if r.value])
+            return tuple(kept)
+
+    return asyncio.run(asyncio.wait_for(read(), timeout_s))
+
+
 def live_sources_from_env(
     home_root: Path,
     *,
@@ -1144,14 +1173,18 @@ def live_sources_from_env(
             receipts=build_runtime_receipts(process_environment()),
         )
 
-    def read_runs() -> Sequence[bytes]:
-        return read_integration_publications(
-            topic=record_topic(),
-            bus_lane=bus_lane,
-            kafka_bootstrap=bootstrap,
-            root=workspace_root(process_environment()),
-            window_s=window_s,
+    def read_runs() -> tuple[Sequence[bytes], Sequence[bytes]]:
+        receipts, requests = read_every_record(
+            lambda: open_lane_bus(
+                bus="kafka",
+                lane=None if bootstrap else bus_lane,
+                kafka_bootstrap=bootstrap,
+                root=workspace_root(process_environment()),
+            ),
+            record_topics(),
+            window_s,
         )
+        return receipts, requests
 
     return LiveSprintCloserSources(
         recorded_runs=read_runs,

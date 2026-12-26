@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Whether a recorded run answers a lab check (OMN-28442).
 
-The decision is one pure function. The collecting half reads the receipts lab hosts publish for every unit they
-run and the stored limit, and reports what it could not read as unread. The host fetches the revision, runs the
+The decision is one pure function. The collecting half reads the request and the receipt lab hosts publish for
+every unit they run and the stored limit, and reports what it could not read as unread. The host fetches the revision, runs the
 words and reports the exit code itself, so what is left to check is that words and revision are the merged ones. The closer itself starts no process for a lab check.
 """
 
@@ -35,6 +35,7 @@ from omnimarket.models.criterion_reading.model_recorded_check_run import (
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
     EnumLabWorkUnitStatus,
     ModelLabWorkUnitReceipt,
+    ModelLabWorkUnitRequest,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     ModelChangeContainment,
@@ -67,7 +68,7 @@ def answer_recorded_run(q: ModelRecordedRunQuestion) -> ModelRecordedRunAnswer:
             evidence_id=q.evidence_id,
             label=q.label,
             reason=EnumRecordedRunReason.NO_RECORDED_RESULT,
-            detail="no recorded result",
+            detail="no recorded result: the lab's topics keep no finished run of this check's command words",
         )
     if q.run.command != q.command:
         return ModelRecordedRunAnswer(
@@ -178,14 +179,20 @@ def answer_recorded_run(q: ModelRecordedRunQuestion) -> ModelRecordedRunAnswer:
     )
 
 
-def record_topic() -> str:
-    """The event topic the recorded runs are read from, as this node's contract names it."""
+def record_topics() -> tuple[str, str]:
+    """The topics of the receipts and of the requests, in the order they are read, as this node's contract names them.
+
+    Receipts first: the request of every receipt read is then already on the topic read second.
+    """
     text = (
         resources.files("omnimarket.nodes.node_sprint_closer_effect")
         .joinpath("contract.yaml")
         .read_text(encoding="utf-8")
     )
-    return str(yaml.safe_load(text)["sprint_closer"]["recorded_runs_topic"])
+    declared = yaml.safe_load(text)["sprint_closer"]
+    return str(declared["recorded_runs_topic"]), str(
+        declared["recorded_run_requests_topic"]
+    )
 
 
 def count_answered(
@@ -260,16 +267,43 @@ def lab_command_words(command: str) -> tuple[str, tuple[str, ...]] | None:
     return options[options.index("--repo") + 1], argv
 
 
+def _asked_words(payload: Mapping[str, object]) -> tuple[str, tuple[str, ...]] | None:
+    """The repository and command words a request states; None when it states none that can be told."""
+    repo, argv = payload.get("repo"), payload.get("argv")
+    if not isinstance(repo, str) or not isinstance(argv, list):
+        return None
+    return repo, tuple(str(word) for word in argv)
+
+
+def _asked_units(
+    wanted: Mapping[tuple[str, tuple[str, ...]], object], requests: Sequence[bytes]
+) -> dict[str, ModelLabWorkUnitRequest]:
+    """The requests, by unit, that asked a host for the words of one of the wanted checks."""
+    payloads: dict[str, list[Mapping[str, object]]] = {}
+    for raw in requests:
+        payload = json.loads(raw)["payload"]
+        payloads.setdefault(str(payload.get("work_unit_id")), []).append(payload)
+    asked: dict[str, ModelLabWorkUnitRequest] = {}
+    for unit, same in payloads.items():
+        if not any(_asked_words(p) in wanted for p in same):
+            continue
+        if any(p != same[0] for p in same):
+            raise ValueError(f"unit {unit} was asked for with two different requests")
+        asked[unit] = ModelLabWorkUnitRequest.model_validate(same[0])
+    return asked
+
+
 def read_recorded_runs(
     ticket_id: str,
     checks: Sequence[ModelCheckResult],
-    publications: Sequence[bytes],
+    receipts: Sequence[bytes],
+    requests: Sequence[bytes],
 ) -> tuple[ModelRecordedCheckRun, ...]:
-    """The runs of the ticket's lab checks among the receipts lab hosts published.
+    """The runs of the ticket's lab checks among the units lab hosts were asked for and answered.
 
-    A receipt is a check's run when it names the check's repository and exactly its command words. One that names
-    no words is no proof. Raises when a publication cannot be read, or a matching one is not a receipt: skipping it
-    would let an older run stand for a newer one.
+    The request holds the command words, the receipt what came of them; they are one run by the unit's id. A
+    receipt whose request is not kept is no proof. Raises when a publication cannot be read, or when a request and
+    its receipt name another repository or revision: skipping it would let an older run stand for a newer one.
     """
     wanted: dict[tuple[str, tuple[str, ...]], list[tuple[ModelCheckResult, str]]] = {}
     for check in checks:
@@ -277,19 +311,19 @@ def read_recorded_runs(
             words = lab_command_words(command)
             if words is not None:
                 wanted.setdefault(words, []).append((check, command))
+    asked = _asked_units(wanted, requests)
     found: list[ModelRecordedCheckRun] = []
-    for raw in publications:
+    for raw in receipts:
         envelope = json.loads(raw)
         payload = envelope["payload"]
-        asked = payload.get("argv")
-        matches = (
-            wanted.get((payload.get("repo"), tuple(asked)))
-            if isinstance(asked, list)
-            else None
-        )
-        if not matches:
+        request = asked.get(str(payload.get("work_unit_id")))
+        if request is None:
             continue
         receipt = ModelLabWorkUnitReceipt.model_validate(payload)
+        if (receipt.repo, receipt.commit_sha) != (request.repo, request.commit_sha):
+            raise ValueError(
+                f"the receipt of unit {receipt.work_unit_id} names another repository or revision than its request"
+            )
         code = (
             _TIMED_OUT_EXIT
             if receipt.status is EnumLabWorkUnitStatus.TIMED_OUT
@@ -312,7 +346,7 @@ def read_recorded_runs(
                 exit_code=code,
                 producer_lane=receipt.lane,
             )
-            for check, command in matches
+            for check, command in wanted[(request.repo, tuple(request.argv))]
             for label in check.lab_labels
         )
     return tuple(found)
@@ -423,6 +457,6 @@ __all__ = [
     "newest_run",
     "read_recorded_run_settings",
     "read_recorded_runs",
-    "record_topic",
+    "record_topics",
     "recorded_run_answers",
 ]

@@ -230,9 +230,6 @@ class ModelLabWorkUnitReceipt(BaseModel):
     kind: WorkKind = "other"
     status: EnumLabWorkUnitStatus
     exit_code: int | None = None
-    #: The command words the host was asked to run, unshortened. None: the host did not say, or the words hold
-    #: the shape of a key and are not written; a reader never takes None for a match (OMN-28442).
-    argv: tuple[str, ...] | None = None
     log_path: str = ""
     output_tail: str = Field(default="", max_length=MAX_TAIL_CHARS)
     duration_seconds: float = 0.0

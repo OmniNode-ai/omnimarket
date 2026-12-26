@@ -8,7 +8,8 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from importlib import resources
 from pathlib import Path
@@ -29,6 +30,7 @@ from omnimarket.models.criterion_reading.model_recorded_check_run import (
     ModelRecordedCheckRun,
     ModelRecordedRunSettings,
 )
+from omnimarket.models.model_bus_record import ModelBusRecord
 from omnimarket.models.model_dod_verify_state import EnumEvidenceCheckStatus
 from omnimarket.nodes.node_dod_verify import __main__ as dod_cli
 from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify import (
@@ -43,6 +45,7 @@ from omnimarket.nodes.node_dod_verify.services.evidence_collector import (
 )
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
     ModelLabWorkUnitReceipt,
+    ModelLabWorkUnitRequest,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers import (
     sprint_closer_lab_reading as lab_reading,
@@ -73,6 +76,8 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
 )
 
 TICKET = "OMN-1"
+# A run the topics no longer keep reads as this, never as a failure.
+NO_RUN = "no recorded result: the lab's topics keep no finished run of this check's command words"
 REVISION = "a" * 40
 MERGE = "b" * 40
 NOW = datetime(2026, 1, 2, tzinfo=UTC)
@@ -255,7 +260,7 @@ def test_absent_record_is_not_a_failure() -> None:
     assert answer.reason == EnumRecordedRunReason.NO_RECORDED_RESULT
     eligibility = _verdict((answer,))
     assert eligibility.verdict is EnumCloserVerdict.LEAVE
-    assert eligibility.missing == ("lab check dod-proof: no recorded result",)
+    assert eligibility.missing == (f"lab check dod-proof: {NO_RUN}",)
     assert not any("passed" in e and "dod-proof" in e for e in eligibility.evidence)
 
 
@@ -322,14 +327,17 @@ def test_age_limit_is_a_setting(monkeypatch: pytest.MonkeyPatch) -> None:
     assert recorded.read_recorded_run_settings() == (SETTINGS, None)
 
 
-def test_record_topic_is_the_declared_one() -> None:
+def test_record_topics_are_the_declared_ones() -> None:
     contract = yaml.safe_load(
         resources.files("omnimarket.nodes.node_lab_work_unit_effect")
         .joinpath("contract.yaml")
         .read_text(encoding="utf-8")
     )
-    produced = contract["runtime_dispatch"]["terminal_events"]["success"]
-    assert recorded.record_topic() == produced
+    dispatch = contract["runtime_dispatch"]
+    assert recorded.record_topics() == (
+        dispatch["terminal_events"]["success"],
+        dispatch["command_topic"],
+    )
 
 
 def test_run_answers_or_names_why_not_under_a_repository_prefixed_id() -> None:
@@ -513,71 +521,106 @@ def test_run_answers_or_names_why_not_until_every_label_is_answered() -> None:
     eligibility = decide_eligibility(
         ModelTicketEvidence(ticket_id=TICKET, checks=(check,), recorded_runs=answers)
     )
-    assert "lab check dod-proof: no recorded result" in eligibility.missing
+    assert f"lab check dod-proof: {NO_RUN}" in eligibility.missing
 
 
 ARGV = ("uv", "run", "pytest", "tests/x.py")
 
 
-def _receipt(at: datetime = NOW, **changes: Any) -> bytes:
-    receipt = ModelLabWorkUnitReceipt.model_validate(
+def _unit(
+    at: datetime = NOW,
+    unit: str = "lw-0000000000000001",
+    asked: Mapping[str, Any] | None = None,
+    **changes: Any,
+) -> tuple[bytes, bytes]:
+    """The receipt and the request of one unit, as a host and its caller publish them."""
+    request = ModelLabWorkUnitRequest.model_validate(
         {
-            "work_unit_id": "lw-0000000000000001",
+            "work_unit_id": unit,
             "target_host": "a-lab-host",
-            "host": "a-lab-host",
             "repo": "OmniNode-ai/omnimarket",
             "commit_sha": REVISION,
+            "argv": list(ARGV),
             "lane": "recorder-lane",
+            **(asked or {}),
+        }
+    )
+    receipt = ModelLabWorkUnitReceipt.model_validate(
+        {
+            "work_unit_id": unit,
+            "target_host": request.target_host,
+            "host": request.target_host,
+            "repo": request.repo,
+            "commit_sha": request.commit_sha,
+            "lane": request.lane,
             "status": "completed",
             "exit_code": 0,
-            "argv": ARGV,
             "duration_seconds": 50.0,
             **changes,
         }
     )
-    return json.dumps(
-        {
-            "envelope_timestamp": at.isoformat(),
-            "payload": receipt.model_dump(mode="json"),
-        }
-    ).encode()
+
+    def published(message: ModelLabWorkUnitReceipt | ModelLabWorkUnitRequest) -> bytes:
+        return json.dumps(
+            {
+                "envelope_timestamp": at.isoformat(),
+                "payload": message.model_dump(mode="json", exclude_none=True),
+            }
+        ).encode()
+
+    return published(receipt), published(request)
+
+
+def _runs(
+    *units: tuple[bytes, bytes], check: ModelCheckResult = CHECK
+) -> tuple[ModelRecordedCheckRun, ...]:
+    return recorded.read_recorded_runs(
+        TICKET, (check,), [u[0] for u in units], [u[1] for u in units]
+    )
 
 
 def test_run_answers_or_names_why_not_from_the_receipt_of_a_lab_run() -> None:
-    ended = NOW - timedelta(seconds=10)
-    runs = recorded.read_recorded_runs(TICKET, (CHECK,), (_receipt(ended),))
+    runs = _runs(_unit(NOW - timedelta(seconds=10)))
     assert runs == (ModelRecordedCheckRun.model_validate(_fields()),)
     (answer,) = _answers(runs)
     assert answer.reason == EnumRecordedRunReason.ANSWERED
 
 
 @pytest.mark.parametrize(
-    "changes",
+    ("asked", "changes"),
     [
-        {"argv": None},
-        {"argv": ("uv", "run", "pytest", "tests/y.py")},
-        {"argv": (*ARGV, "-k", "one_test")},
-        {"argv": ARGV[:3]},
-        {"repo": "OmniNode-ai/omnibase_infra"},
-        {"status": "refused", "exit_code": None},
-        {"status": "infra_error", "exit_code": None},
+        ({"argv": ["uv", "run", "pytest", "tests/y.py"]}, {}),
+        ({"argv": [*ARGV, "-k", "one_test"]}, {}),
+        ({"argv": list(ARGV[:3])}, {}),
+        ({"repo": "OmniNode-ai/omnibase_infra"}, {}),
+        ({}, {"status": "refused", "exit_code": None}),
+        ({}, {"status": "infra_error", "exit_code": None}),
     ],
 )
 def test_run_answers_or_names_why_not_from_no_other_receipt(
-    changes: dict[str, Any],
+    asked: dict[str, Any], changes: dict[str, Any]
 ) -> None:
-    assert recorded.read_recorded_runs(TICKET, (CHECK,), (_receipt(**changes),)) == ()
+    assert _runs(_unit(asked=asked, **changes)) == ()
+
+
+def test_run_answers_or_names_why_not_by_the_request_of_the_same_unit() -> None:
+    other = {"argv": ["uv", "run", "pytest", "tests/y.py"]}
+    ours, theirs = _unit(exit_code=1), _unit(unit="lw-0000000000000002", asked=other)
+    (run,) = _runs(ours, theirs)
+    assert run.exit_code == 1
+    # A receipt without its request, and a request without its receipt, are no proof.
+    read = recorded.read_recorded_runs
+    assert read(TICKET, (CHECK,), [ours[0]], [theirs[1]]) == ()
+    assert read(TICKET, (CHECK,), [theirs[0]], [ours[1]]) == ()
 
 
 def test_run_answers_or_names_why_not_when_the_newest_receipt_failed() -> None:
-    earlier = NOW - timedelta(seconds=300)
+    earlier = _unit(NOW - timedelta(seconds=300))
     for failed in (
         {"exit_code": 1},
         {"exit_code": None, "status": "timed_out"},
     ):
-        runs = recorded.read_recorded_runs(
-            TICKET, (CHECK,), (_receipt(earlier), _receipt(**failed))
-        )
+        runs = _runs(earlier, _unit(unit="lw-0000000000000002", **failed))
         assert len(runs) == 2
         (answer,) = _answers(runs)
         assert answer.reason == EnumRecordedRunReason.NONZERO_EXIT
@@ -585,17 +628,68 @@ def test_run_answers_or_names_why_not_when_the_newest_receipt_failed() -> None:
 
 def test_run_answers_or_names_why_not_when_a_publication_is_unreadable() -> None:
     # A publication that cannot be read may be a newer run of this ticket's check.
+    receipt, request = _unit()
     with pytest.raises(ValueError, match="Expecting value"):
-        recorded.read_recorded_runs(TICKET, (CHECK,), (_receipt(), b"not json"))
-    broken = json.loads(_receipt())
-    broken["payload"]["commit_sha"] = "short"
-    with pytest.raises(ValidationError, match="revision"):
-        recorded.read_recorded_runs(TICKET, (CHECK,), (json.dumps(broken).encode(),))
+        _runs((receipt, request), (b"not json", request))
+    with pytest.raises(ValueError, match="Expecting value"):
+        _runs((receipt, request), (receipt, b"not json"))
+    broken = json.loads(receipt)
+    broken["payload"]["exit_code"] = "none"
+    with pytest.raises(ValidationError, match="exit_code"):
+        _runs((json.dumps(broken).encode(), request))
+
+
+@pytest.mark.parametrize(
+    "changes", [{"commit_sha": "b" * 40}, {"repo": "OmniNode-ai/omnibase_infra"}]
+)
+def test_run_answers_or_names_why_not_when_request_and_receipt_disagree(
+    changes: dict[str, Any],
+) -> None:
+    with pytest.raises(ValueError, match="another repository or revision"):
+        _runs(_unit(**changes))
+
+
+def test_run_answers_or_names_why_not_when_one_unit_was_asked_for_twice() -> None:
+    receipt, request = _unit()
+    assert len(recorded.read_recorded_runs(TICKET, (CHECK,), [receipt], [request] * 2))
+    _, other = _unit(asked={"argv": ["true"]})
+    with pytest.raises(ValueError, match="two different requests"):
+        recorded.read_recorded_runs(TICKET, (CHECK,), [receipt], [other, request])
+
+
+def test_run_answers_or_names_why_not_from_every_request_of_one_host() -> None:
+    """Requests are keyed by their host: each one is read, not the newest of a host, and receipts are read first."""
+    units = [_unit(unit=f"lw-000000000000000{n}") for n in (1, 2, 3)]
+    read_order: list[str] = []
+
+    class _Reader:
+        async def read_to_end(self, topic: str) -> tuple[ModelBusRecord, ...]:
+            read_order.append(topic)
+            side = recorded.record_topics().index(topic)
+            return tuple(
+                ModelBusRecord(
+                    topic=topic, partition=0, offset=n, key=b"a-lab-host", value=u[side]
+                )
+                for n, u in enumerate(units)
+            )
+
+    @asynccontextmanager
+    async def bus() -> AsyncIterator[object]:
+        yield object()
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sources, "bind_bus_record_reader", lambda _: _Reader())
+        receipts, requests = sources.read_every_record(
+            bus, recorded.record_topics(), 5.0
+        )
+    assert read_order == list(recorded.record_topics())
+    assert "completed" in read_order[0]
+    assert len(recorded.read_recorded_runs(TICKET, (CHECK,), receipts, requests)) == 3
 
 
 def test_run_answers_or_names_why_not_under_every_label_of_the_check() -> None:
     check = CHECK.model_copy(update={"binds": ("AC1", "AC2")})
-    runs = recorded.read_recorded_runs(TICKET, (check,), (_receipt(),))
+    runs = _runs(_unit(), check=check)
     assert [run.label for run in runs] == list(check.lab_labels) == ["AC1", "AC2"]
 
 
@@ -850,7 +944,7 @@ def test_age_limit_is_a_setting_the_closer_reads(
     live = sources.live_sources_from_env(tmp_path)
     old = datetime.now(UTC) - timedelta(seconds=SETTINGS.recorded_run_max_age_s + 60)
     monkeypatch.setattr(sources, "merged_states_of", _returns(STATES))
-    live.recorded_runs = lambda: [_receipt(old)]
+    live.recorded_runs = lambda: tuple([part] for part in _unit(old))
     (answer,) = live._recorded_facts(TICKET, (CHECK,), ("omnimarket#1",))
     assert answer.reason == EnumRecordedRunReason.TOO_OLD
 

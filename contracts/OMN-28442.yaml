@@ -3,9 +3,9 @@
 schema_version: 1.0.0
 ticket_id: OMN-28442
 title: The ticket closer calls a finished ticket unfinished in the runtime because a lab check cannot run there
-summary: 'A lab check is not started by the closer. The lab host that runs it publishes a receipt; the closer answers
-  the check from the newest receipt with the same repository and command words or says there is none. AC5 is open until
-  lab hosts write the command words into the receipt. AC6 is integrated:
+summary: 'A lab check is not started by the closer. Lab hosts already publish a request and a receipt per unit; the
+  closer answers the check from the newest pair with the same repository and command words or says there is none. AC5 is
+  open. AC6 is integrated:
   no check of this contract answers it and no second worker has read it yet.'
 delivers: [AC1, AC2, AC3, AC4]
 is_seam_ticket: false
