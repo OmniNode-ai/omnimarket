@@ -1549,6 +1549,19 @@ settable_settings:
     key: topics
     path: topics
     document_model: "omnimarket.nodes.node_gateway_batch_ingest_effect.overlay:ModelBatchIngestOverlay"
+  # OMN-28013: the door's bounds. ``limits.{limit}`` sets one of them, ``limits`` all of them at once, for a change of two that
+  # depend on each other (max_inflight_bytes holds at least max_body_bytes plus chunk_headroom_bytes). The door's overlay model
+  # refuses a name it does not know and a set of bounds it could not honour. The door reads them when it starts.
+  - overlay_id: node_gateway_batch_ingest_effect
+    loader_asserted: false
+    key: limits
+    path: limits
+    document_model: "omnimarket.nodes.node_gateway_batch_ingest_effect.overlay:ModelBatchIngestOverlay"
+  - overlay_id: node_gateway_batch_ingest_effect
+    loader_asserted: false
+    key: limits.{limit}
+    path: limits/{limit}
+    document_model: "omnimarket.nodes.node_gateway_batch_ingest_effect.overlay:ModelBatchIngestOverlay"
   # OMN-27834: the dev deploy reading's whole overlay (node_dev_deploy_reading_effect: ledger route, thresholds, merge repos, the dev
   # namespace and deployment its deploy source reads, probe, schedule units). The reading takes the overlay from the store first; no key of
   # it was declared, so the namespace setting could not be written and the store could not hold the record. The value is the whole document,
