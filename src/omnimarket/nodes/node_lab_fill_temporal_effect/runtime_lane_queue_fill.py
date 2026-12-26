@@ -1790,11 +1790,14 @@ def _with_head_delivers(
             ):
                 head = head_delivers_of(_brief_of(queue, lane))
                 labels = held if head else ()
-            elif found.unread:
-                unread.append({"lane": lane, "reason": found.unread})
             if labels:
                 brief = with_head_delivers(brief, labels, head)
                 used[lane] = list(labels)
+            else:  # Every continuing line left as typed is printed with why.
+                why = found.unread or (
+                    "the job was claimed before any head was read and keeps that list"
+                )
+                unread.append({"lane": lane, "reason": why})
         if brief != written:
             cells[5] = brief.replace("\n", "\\n")
         out.append("\t".join(cells))
@@ -1826,7 +1829,7 @@ def load_text(
         env,
         now,
         text,
-        head_delivers_reader(env, *at_base),
+        head_delivers_reader(env, *at_base, str(clones["watcher_state"])),
     )
     lines, refused = split_lines(
         text,

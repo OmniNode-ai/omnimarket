@@ -90,7 +90,9 @@ class _Door:
         facts = {"state": "OPEN", "repo": "omnimarket", "base": "dev", "head_sha": sha}
         self.state.write_text(json.dumps({"prs": {PR: {"facts": facts}}}))
 
-    def load(self, *lines: str) -> tuple[int, dict[str, Any]]:
+    def load(
+        self, *lines: str, environ: dict[str, str] | None = None
+    ) -> tuple[int, dict[str, Any]]:
         source = self.root / "queue.tsv"
         source.write_text("".join(lines), encoding="utf-8")
         parser = argparse.ArgumentParser()
@@ -101,7 +103,9 @@ class _Door:
         code = fill.run_verb(
             parser.parse_args(argv),
             store=self.store,
-            environ={"ONEX_PR_WATCHER_STATE": str(self.state)},
+            environ={"ONEX_PR_WATCHER_STATE": str(self.state)}
+            if environ is None
+            else environ,
         )
         out = self.capsys.readouterr().out
         return code, json.loads(out) if out else {}
@@ -335,3 +339,65 @@ def test_delivers_union_or_refused_loads_what_it_cannot_refuse(
     code, answer = door.load(_line(said.format(name=name), pr="-"))
     assert code == 0, answer["refused"]
     assert door.delivers() == ["AC2"]
+
+
+def _root_state(door: _Door) -> Path:
+    """The watcher state under the registry root, where the contract places it."""
+    path = door.root / ".claude_scratch" / "pr-watcher" / "state.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+@pytest.mark.parametrize("environ", [{}, {"ONEX_PR_WATCHER_STATE": " "}])
+def test_head_delivers_watcher_state_falls_back_to_the_registry_root(
+    door: _Door, environ: dict[str, str]
+) -> None:
+    door.state = _root_state(door)
+    door.head("delivers: [AC4]\n")
+    code, answer = door.load(_line(), environ=environ)
+    assert code == 0, answer
+    assert door.delivers() == ["AC4"]
+    assert answer["head_delivers"] == {"q-a": ["AC4"]}
+    assert "head_delivers_unread" not in answer
+
+
+def test_head_delivers_watcher_state_variable_wins_over_the_registry_root(
+    door: _Door,
+) -> None:
+    door.head("delivers: [AC4]\n")
+    _root_state(door).write_text(json.dumps({"prs": {}}))
+    code, answer = door.load(_line())
+    assert code == 0, answer
+    assert door.delivers() == ["AC4"]
+
+
+def test_head_delivers_watcher_state_absent_prints_the_line_left_as_typed(
+    door: _Door,
+) -> None:
+    door.head("delivers: [AC4]\n")
+    code, answer = door.load(_line(), environ={})
+    assert code == 0, answer
+    assert door.delivers() == ["AC2"]
+    (unread,) = answer["head_delivers_unread"]
+    assert unread["lane"] == "q-a"
+    assert "no head" in unread["reason"]
+
+
+@pytest.mark.parametrize(
+    ("readable", "why"), [(True, "claimed before any head"), (False, "no head")]
+)
+def test_head_delivers_watcher_state_prints_a_claimed_line_left_as_typed(
+    door: _Door, readable: bool, why: str
+) -> None:
+    # Claimed on its typed list; the next load types another one, which the claimed job does not take.
+    assert door.load(_line(), environ={})[0] == 0
+    assert door.queue.lease("q-a", "run-1")
+    assert door.queue.complete("q-a", "run-1")
+    door.head("delivers: [AC4]\n")
+    if not readable:
+        door.state.write_text(json.dumps({"prs": {}}))
+    code, answer = door.load(_line(proves="AC2, AC4" if not readable else "AC2"))
+    assert "head_delivers" not in answer
+    (unread,) = answer["head_delivers_unread"]
+    assert unread["lane"] == "q-a"
+    assert why in unread["reason"], (code, answer)

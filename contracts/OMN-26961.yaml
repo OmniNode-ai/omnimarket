@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: MIT
 schema_version: "1.0.0"
 ticket_id: "OMN-26961"
-title: "a continuing queue line keeps the labels it appends, and a restored patch must deliver what the line proves"
+title: "a continuing queue line reads its pull request head wherever it is loaded, keeps the labels it appends, and a restored patch must deliver what the line proves"
 summary: >-
   queue-load stores a continuing line's delivers list as the list the pull request head's ticket contract declares plus
   every label the line's appends-criterion lines name. A line restoring a saved patch that the load can read is refused
-  by name when the patch's ticket contract delivers other labels than the line's proves. Earlier changes of this ticket
+  by name when the patch's ticket contract delivers other labels than the line's proves. With no watcher state variable
+  set, the head is read from the registry root's watcher state, and every continuing line left as typed is printed. Earlier
+  changes of this ticket
   in this repository moved the omnibase-core pin, queued the criteria a merged change left out and read the head's list.
-delivers: ["AC6"]
+delivers: ["AC6", "AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -36,12 +38,29 @@ requirements:
     acceptance:
       - id: "AC6"
         statement: "AC6: isolated: a continuing line that appends a criterion is stored with the pull request head's delivers list plus every appended label, and a line restoring a saved patch that is readable at load is refused by name when the patch contract's delivers list differs from its proves line -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k delivers_union_or_refused, fails at the merge base"
+  - id: "req-omn26961-head-delivers-watcher-state"
+    statement: >-
+      A queue load with no watcher state variable set reads the head from the registry root and prints each continuing line
+      it left as typed.
+    acceptance:
+      - id: "AC7"
+        statement: "AC7: isolated: with no watcher state variable set, the queue load reads the pull request head from the registry root's watcher state for a continuing line, and prints every continuing line it left as typed -- falsifier: uv run pytest tests/nodes -q -k head_delivers_watcher_state fails at the merge base."
 evidence_requirements: []
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn26961-head-delivers-watcher-state"
+    description: >-
+      Real commits of a throwaway clone through queue-load with no variable set: the registry root's watcher state supplies
+      the head, a set variable still wins, and each continuing line left as typed, claimed ones included, is in the answer.
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k head_delivers_watcher_state --no-cov"
+        cwd: "."
   - id: "dod-omn26961-delivers-union-or-refused"
     description: >-
       Real commits and a saved patch of a throwaway clone through queue-load: appended labels join the head's list, an

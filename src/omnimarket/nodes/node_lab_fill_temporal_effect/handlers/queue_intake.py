@@ -760,12 +760,18 @@ HeadDeliversReader = Callable[[str, str], HeadDelivers]
 
 
 def head_delivers_reader(
-    environ: Mapping[str, str], clone_root: Path, timeout_seconds: int
+    environ: Mapping[str, str],
+    clone_root: Path,
+    timeout_seconds: int,
+    watcher_state: str,
 ) -> HeadDeliversReader:
-    """Read ``delivers`` of ``contracts/<ticket>.yaml`` from the local clone at the PR watcher's head sha."""
-    path = environ.get(WATCHER_STATE_ENV, "").strip()
+    """Read ``delivers`` of ``contracts/<ticket>.yaml`` from the local clone at the PR watcher's head sha.
+
+    ``watcher_state`` is the contract's state file under the registry root, read when the variable names none.
+    """
+    path = environ.get(WATCHER_STATE_ENV, "").strip() or watcher_state
     try:
-        state = json.loads(Path(path).read_text()) if path else {}
+        state = json.loads(Path(path).read_text())
         prs = dict(state.get("prs") or {})
     except (OSError, ValueError, AttributeError, TypeError):
         prs = {}
