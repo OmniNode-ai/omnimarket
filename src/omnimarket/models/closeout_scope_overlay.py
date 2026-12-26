@@ -25,6 +25,17 @@ class EnumCloneLocation(StrEnum):
     BESIDE_REGISTRY = "beside_registry"  # <registry root>/../<name>
 
 
+class EnumRunningReceiptSource(StrEnum):
+    """Where the proof that a repository's merge runs is read (OMN-28339)."""
+
+    LAB_PASS = "lab_pass"
+    RUNTIME_BASE_LABEL = "runtime_base_label"
+    LOCK_PIN = "lock_pin"
+    INSTALLED_PLUGIN = "installed_plugin"
+    # The repository runs nothing: its merges need no receipt.
+    EXCUSED = "excused"
+
+
 class ModelPrRepository(BaseModel):
     """One repository whose merges and open PRs the closer reads, with its own default branch."""
 
@@ -33,6 +44,10 @@ class ModelPrRepository(BaseModel):
     name: str = Field(min_length=1)
     default_branch: str = Field(min_length=1)
     location: EnumCloneLocation
+    # None: no source is declared, so a merge there holds its ticket.
+    running_receipt: EnumRunningReceiptSource | None = None
+    # The key in the plugin installation record, for an installed_plugin repository.
+    plugin_id: str = ""
 
 
 class ModelCloseoutScopeOverlay(BaseModel):

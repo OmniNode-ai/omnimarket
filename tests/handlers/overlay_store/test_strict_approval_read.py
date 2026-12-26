@@ -492,6 +492,68 @@ def test_read_anew_in_a_warm_worker_before_the_resend_after_no_answer(
     assert topic.opened == 2
 
 
+def test_highest_revision_decides_at_the_send_past_a_late_older_grant(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    late = grant(7, loaded_at="2026-02-01T00:00:00Z")
+    use_lane(monkeypatch, tmp_path, Topic([grant(7), withdrawal(8), late]))
+    sent = Sent()
+    with pytest.raises(LiveWriteRefusedError) as refused:
+        write(BusTicketCall(call=sent))
+    assert refused.value.decision.refusal == "approval_empty"
+    assert sent.requests == []
+
+
+def test_highest_revision_decides_at_the_resend_past_a_late_older_grant(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_call import (
+        TicketBusCallError,
+    )
+
+    topic = Topic([grant(7)])
+    use_lane(monkeypatch, tmp_path, topic)
+    sent: list[str] = []
+
+    def silent(request: Any) -> Any:
+        sent.append(request.operation.value)
+        late = grant(7, loaded_at="2026-02-01T00:00:00Z")
+        topic.partitions[0].extend([withdrawal(8), late])
+        raise TicketBusCallError("no terminal") from TimeoutError()
+
+    with pytest.raises(RuntimeError, match="unknown outcome"):
+        BusTicketCall(call=silent)(
+            {
+                "operation": "transition",
+                "ticket_id": TICKET,
+                "state": "Done",
+                "idempotency_key": "k",
+            }
+        )
+    assert sent == ["transition"]
+    assert topic.opened == 2
+
+
+def test_read_anew_in_a_warm_worker_and_only_the_named_ticket_of_a_pair_is_written(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    use_lane(monkeypatch, tmp_path, Topic([grant(7)]))
+    sent = Sent()
+    call = BusTicketCall(call=sent)
+    write(call)
+    with pytest.raises(LiveWriteRefusedError) as refused:
+        call(
+            {
+                "operation": "comment",
+                "ticket_id": "OMN-456",
+                "body": "b",
+                "idempotency_key": "k2",
+            }
+        )
+    assert refused.value.decision.refusal == "approval_names_another_ticket"
+    assert sent.requests == ["comment"]
+
+
 # --- AC4 --------------------------------------------------------------------
 
 
