@@ -129,9 +129,16 @@ def _python(version: str) -> str:
         text=True,
         check=False,
     )
-    if told.returncode:
-        pytest.skip(f"no Python {version} on this computer")
-    return os.path.realpath(told.stdout.strip())
+    if not told.returncode:
+        return os.path.realpath(told.stdout.strip())
+    # GitHub's computers keep the other versions in a folder that is not on PATH.
+    kept = Path(os.environ.get("RUNNER_TOOL_CACHE") or os.devnull) / "Python"
+    for found in sorted(kept.glob(f"{version}.*/*/bin/python{version}")):
+        if not subprocess.run(
+            [found, "-V"], capture_output=True, check=False
+        ).returncode:
+            return os.path.realpath(found)
+    pytest.skip(f"no Python {version} on this computer")
 
 
 class Machine:

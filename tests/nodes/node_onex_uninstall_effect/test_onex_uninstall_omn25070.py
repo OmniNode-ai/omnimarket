@@ -123,6 +123,7 @@ class Machine:
         monkeypatch.setenv("PATH", str(self.path))
         monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
         monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+        monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
         monkeypatch.setattr(uninstall_cli, "_a_person_is_there", lambda: True)
 
     @staticmethod
