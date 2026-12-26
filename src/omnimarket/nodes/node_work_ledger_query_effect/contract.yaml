@@ -170,6 +170,13 @@ work_ledger_query:
   # duplicate guard's LEDGER_READ_TIMEOUT_S, 600 s).
   request_expiry:
     default_max_age_seconds: 600
+  # Requests per sender (OMN-27953): the member counts every request it takes, expired ones included, and
+  # logs one "ledger-query sender-counts" line with every sender's count when this window has passed, then
+  # starts the next. A sender past max_senders in one window is counted as "other", so a log line stays
+  # bounded; a 6 minute read of the dev member log named 88 senders (lane suffixes included).
+  sender_counts:
+    window_seconds: 600
+    max_senders: 256
   # Two lanes, one handler (OMN-26609): a point query read one keyset page of the state table in
   # milliseconds, yet waited behind window reads of up to 20000 rows on the one topic (16 to 120 s
   # for the push guard's holds read at 10 to 35 window reads a minute). A caller sends a query of

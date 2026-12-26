@@ -39,6 +39,9 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_r
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_window_cache import (
     RowsWindowCache,
 )
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_sender_counts import (
+    member_sender_counts,
+)
 
 _CONTRACT_PATH = Path(__file__).parent.parent / "contract.yaml"
 _LOGGER = logging.getLogger("omnimarket.nodes.node_work_ledger_query_effect")
@@ -77,6 +80,7 @@ class HandlerWorkLedgerQueryExpiry:
             rows_window_cache=rows_window_cache,
         )
         self.terminal_event = self._inner.terminal_event
+        self._contract_path = path
         self.expired_dropped = 0
 
     def handle(
@@ -85,6 +89,8 @@ class HandlerWorkLedgerQueryExpiry:
         """Answer the request, or return None (no answer) when its caller's bound has passed."""
         if not isinstance(request, ModelWorkLedgerQueryRequest):
             raise TypeError("work ledger query handler requires its contract payload")
+        # Counted when taken, so a request that expires unanswered still counts for its sender.
+        member_sender_counts(self._contract_path).record(request.sender, self._now())
         if request.requested_at is not None:
             max_age_s = (
                 request.max_age_seconds

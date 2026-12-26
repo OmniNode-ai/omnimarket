@@ -9,7 +9,7 @@ summary: >-
   unit name, stamped by the shared client; a reader run declares itself as reader:<name>@<lane>), and the member's
   counting line prints it with the filters the request carries, so the owner of a burst is read from the member's
   own log.
-delivers: ["AC1"]
+delivers: ["AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -20,6 +20,8 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: the ledger-query member's counting line names the sender of each request and the filters it carries, and a sender that is not a bounded token is cut to one, never refused -- falsifier: handle a request with sender and one without on the member's handler; the line names sender=<token> and sender=none, uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_request_sender_omn27953.py"
+      - id: "AC3"
+        statement: "AC3: the member counts requests per sender and the count is readable in one read of the node's own output -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_query_effect -k sender_count fails at the merge base and passes with the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -47,6 +49,21 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_names_sender_omn27953.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27953-sender-count"
+    description: >-
+      The member counts every request it takes per sender, expired ones included, and logs one line with every
+      sender's count when the contract's window has passed. The test file is absent at the merge base, so the
+      check fails there.
+    source: "manual"
+    binds_ac: ["AC3"]
+    ac_bindings:
+      - label: "AC3"
+        criterion_hash: "sha256:b8a46952b6a6290f6616a56dfb2e3112c4d8351113cb0b1bd1a9ed425e915dac"
+        proposed_by: "lane=q-fw5227953-1620"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_query_effect -k sender_count -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn27953-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the sender tests run through the lab work unit. It binds no acceptance
@@ -55,5 +72,5 @@ dod_evidence:
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
-        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27953 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_request_sender_omn27953.py tests/unit/nodes/node_work_ledger_query_effect/test_request_kind_count_omn27896.py tests/unit/nodes/node_work_ledger_reader_effect/test_reader_names_sender_omn27953.py -q --no-cov -p no:randomly"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27953 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_request_sender_omn27953.py tests/unit/nodes/node_work_ledger_query_effect/test_sender_count_omn27953.py tests/unit/nodes/node_work_ledger_query_effect/test_request_kind_count_omn27896.py tests/unit/nodes/node_work_ledger_reader_effect/test_reader_names_sender_omn27953.py -q --no-cov -p no:randomly"
         cwd: "."
