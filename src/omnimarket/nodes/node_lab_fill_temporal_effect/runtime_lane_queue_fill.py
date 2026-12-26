@@ -1981,7 +1981,7 @@ def queue_owed_readings(
     answer: dict[str, Any] = {"stored_names": [], "refused_names": [], "unread": []}
     try:
         settings = load_store_setting(
-            str(declared["limits_overlay"]),
+            str(config["owed_readings"]["limits_overlay"]),
             ModelOwedReadingsSettings,
             env,
             store=limits_store,
