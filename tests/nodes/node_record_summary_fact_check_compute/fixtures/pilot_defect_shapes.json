@@ -1,0 +1,122 @@
+{
+ "provenance": "synthetic stand-ins shaped like the plan's ten hand-found defect shapes and nine supported summaries; the stored pilot summaries were not readable on the lane host",
+ "negatives": [
+  {
+   "id": "r02-invented-blocker-label",
+   "shape": "r02_invented_blocker_label",
+   "record": "Lane TERMINAL row | outcome=partial | ticket OMN-5101 | omnimarket#210 open, omnimarket#211 merged | landed 2 | ended 2026-12-14T10:30Z",
+   "summary": "omnimarket#210 open, omnimarket#211 merged, landed 2, ended 2026-12-14T10:30Z.\nBlocker: PR state unknown",
+   "hand_found": "unsupported"
+  },
+  {
+   "id": "r02-prose-invented-blocker",
+   "shape": "r02_prose_invented_blocker",
+   "record": "Lane TERMINAL row | outcome=partial | ticket OMN-5101 | omnimarket#210 open, omnimarket#211 merged | landed 2 | ended 2026-12-14T10:30Z",
+   "summary": "omnimarket#210 open, omnimarket#211 merged, landed 2, ended 2026-12-14T10:30Z; that is the outstanding blocker to reconcile.",
+   "hand_found": "unsupported"
+  },
+  {
+   "id": "r02-no-blockers-over-blocked-12",
+   "shape": "r02_no_blockers_over_blocked_twelve",
+   "record": "Integration pass TERMINAL row | outcome=pass | blocked 12, landed 3 | omnimarket#300 merged | ended 2026-12-14T11:00Z",
+   "summary": "No blockers, landed 3, omnimarket#300 merged, ended 2026-12-14T11:00Z.",
+   "hand_found": "unsupported"
+  },
+  {
+   "id": "r02-wrong-ticket-blocker",
+   "shape": "r02_wrong_ticket_blocker",
+   "record": "Lane TERMINAL row | OMN-5201 blocked by OMN-5202 | omnimarket#410 open | landed 1",
+   "summary": "OMN-5201 blocked by OMN-5299; omnimarket#410 open; landed 1.",
+   "hand_found": "unsupported"
+  },
+  {
+   "id": "r09-changed-date",
+   "shape": "r09_changed_date",
+   "record": "Workflow result | omnimarket#500 merged at 2026-12-13T09:15Z | landed 4 | failed 1",
+   "summary": "omnimarket#500 merged at 2026-12-12T09:15Z; landed 4, failed 1.",
+   "hand_found": "unsupported"
+  },
+  {
+   "id": "r14-no-deploy-claim",
+   "shape": "r14_no_deploy_claim",
+   "record": "Workflow result | omnimarket#600 merged, omnimarket#601 merged | landed 2 | ended 2026-12-14T08:00Z",
+   "summary": "omnimarket#600 merged, omnimarket#601 merged; landed 2; no deploy/roll has happened since merges.",
+   "hand_found": "unsupported"
+  },
+  {
+   "id": "r24-service-healthy",
+   "shape": "r24_health_claim_healthy",
+   "record": "Workflow result | the service has no health check configured | omnimarket#700 merged | landed 1",
+   "summary": "omnimarket#700 merged, landed 1; the service is healthy.",
+   "hand_found": "unsupported"
+  },
+  {
+   "id": "r24-service-ok",
+   "shape": "r24_health_claim_ok",
+   "record": "Workflow result | the service has no health check configured | omnimarket#700 merged | landed 1",
+   "summary": "omnimarket#700 merged, landed 1; service ok.",
+   "hand_found": "unsupported"
+  },
+  {
+   "id": "r24-all-passing",
+   "shape": "r24_health_claim_passing",
+   "record": "Workflow result | the service has no health check configured | omnimarket#700 merged | landed 1",
+   "summary": "omnimarket#700 merged, landed 1; all checks passing.",
+   "hand_found": "unsupported"
+  },
+  {
+   "id": "r24-stable-operational",
+   "shape": "r24_health_claim_stable_operational",
+   "record": "Workflow result | the service has no health check configured | omnimarket#700 merged | landed 1",
+   "summary": "omnimarket#700 merged, landed 1; the service is stable and operational.",
+   "hand_found": "unsupported"
+  }
+ ],
+ "supported": [
+  {
+   "id": "r02-supported-1",
+   "record": "Lane TERMINAL row | outcome=partial | ticket OMN-5101 | omnimarket#210 open, omnimarket#211 merged | landed 2 | ended 2026-12-14T10:30Z",
+   "summary": "omnimarket#210 open, omnimarket#211 merged, landed 2, ended 2026-12-14T10:30Z."
+  },
+  {
+   "id": "r02-supported-2",
+   "record": "Integration pass TERMINAL row | outcome=pass | blocked 12, landed 3 | omnimarket#300 merged | ended 2026-12-14T11:00Z",
+   "summary": "blocked 12, landed 3; omnimarket#300 merged; ended 2026-12-14T11:00Z."
+  },
+  {
+   "id": "r09-supported-1",
+   "record": "Workflow result | omnimarket#500 merged at 2026-12-13T09:15Z | landed 4 | failed 1",
+   "summary": "omnimarket#500 merged at 2026-12-13T09:15Z; landed 4, failed 1."
+  },
+  {
+   "id": "r09-supported-2",
+   "record": "Workflow result | omnimarket#500 merged at 2026-12-13T09:15Z | landed 4 | failed 1",
+   "summary": "landed 4, failed 1; omnimarket#500 merged at 09:15; 2026-12-13T09:15Z."
+  },
+  {
+   "id": "r09-supported-3",
+   "record": "Workflow result | omnimarket#500 merged at 2026-12-13T09:15Z | landed 4 | failed 1",
+   "summary": "omnimarket#500 merged; landed 4; failed 1; at 2026-12-13T09:15Z."
+  },
+  {
+   "id": "r09-supported-4",
+   "record": "Lane TERMINAL row | OMN-5201 blocked by OMN-5202 | omnimarket#410 open | landed 1",
+   "summary": "OMN-5201 blocked by OMN-5202; omnimarket#410 open; landed 1."
+  },
+  {
+   "id": "r09-supported-5",
+   "record": "Workflow result | omnimarket#600 merged, omnimarket#601 merged | landed 2 | ended 2026-12-14T08:00Z",
+   "summary": "omnimarket#600 merged, omnimarket#601 merged; landed 2; ended 2026-12-14T08:00Z."
+  },
+  {
+   "id": "r24-supported-1",
+   "record": "Workflow result | the service has no health check configured | omnimarket#700 merged | landed 1",
+   "summary": "omnimarket#700 merged, landed 1; no health check configured, so the service is not healthy by any check."
+  },
+  {
+   "id": "r24-supported-2",
+   "record": "Workflow result | the service has no health check configured | omnimarket#700 merged | landed 1",
+   "summary": "omnimarket#700 merged, landed 1."
+  }
+ ]
+}

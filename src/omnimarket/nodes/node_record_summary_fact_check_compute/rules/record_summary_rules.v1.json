@@ -1,0 +1,23 @@
+{
+  "version": "1",
+  "author_id": "lane-q-gq27665factcheck-1340c",
+  "author_model_family": "claude",
+  "max_cue_tokens": 8,
+  "pr_states": ["merged", "open", "closed", "draft", "blocked", "failing", "queued", "landed", "green", "red"],
+  "count_labels": ["blocked", "landed", "merged", "open", "failed", "passed", "total", "skipped", "queued", "closed"],
+  "time_cues": ["started", "ended", "finished", "merged", "created", "updated", "opened", "closed", "completed"],
+  "blocker_cues": ["blocked by", "blocker", "blocking", "waiting on"],
+  "status_words": ["healthy", "ok", "passing", "stable", "operational", "all-green"],
+  "zero_phrases": [
+    {"phrase": "no blockers", "label": "blocked"},
+    {"phrase": "no blocker", "label": "blocked"},
+    {"phrase": "nothing blocked", "label": "blocked"},
+    {"phrase": "no failures", "label": "failed"}
+  ],
+  "slot_labels": ["blocker", "cause", "root cause", "reason"],
+  "slot_nouns": ["blocker", "blockers", "cause"],
+  "mandatory_checks": ["claims_grounded", "numbers_grounded"],
+  "critical_fields": ["pr_state", "count", "datetime", "date", "blocker"],
+  "allow_derived_sums": true,
+  "known_blind_spots": []
+}
