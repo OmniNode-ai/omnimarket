@@ -19,6 +19,7 @@ import yaml
 
 from omnimarket.validation.checker_sprint_closer_temporal_wired import find_violations
 from scripts.ci.ci_summary_gate import STRICT_GATE_JOBS
+from tests.ci.lint_jobs import check_job
 
 REPO = Path(__file__).resolve().parents[4]
 UNITS = "src/omnimarket/nodes/node_temporal_health_alarm_effect/contract.yaml"
@@ -96,7 +97,7 @@ class TestGateWiring:
         assert "sprint-closer-temporal-wired" in ids
 
     def test_ci_job_runs_checker_and_is_strict(self) -> None:
-        job = self._ci()["jobs"]["sprint-closer-temporal-wired"]
+        job = check_job(self._ci(), "sprint-closer-temporal-wired")
         runs = " ".join(s.get("run", "") for s in job["steps"])
         assert "omnimarket.validation.checker_sprint_closer_temporal_wired" in runs
         assert job["name"] in STRICT_GATE_JOBS

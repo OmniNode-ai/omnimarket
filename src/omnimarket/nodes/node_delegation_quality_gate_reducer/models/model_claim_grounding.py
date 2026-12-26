@@ -17,6 +17,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_claim_fact_list import (
+    ModelClaimFactList,
+)
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_identifier_grounding import (
     ModelIdentifierGroundingFailurePolicy,
 )
@@ -66,6 +69,13 @@ class ModelClaimGroundingPolicy(BaseModel):
             "Python re pattern matching a ticket id in the source. A source with "
             "no section header that holds exactly one distinct match is checked "
             "whole for a claim about that id. None keeps every row separate."
+        ),
+    )
+    fact_list: ModelClaimFactList | None = Field(
+        default=None,
+        description=(
+            "How the rows below the line that names a pull request or ticket "
+            "support a claim about it (OMN-21367). None keeps every row separate."
         ),
     )
     excluded_answer_spans: tuple[str, ...] = Field(default=())
@@ -166,6 +176,14 @@ class ModelClaimGroundingPolicy(BaseModel):
         if report is not None:
             units.append("\n".join(report))
         return units
+
+    def fact_rows(self, source: str, anchors: list[str], group: str) -> str:
+        """The rows of a fact list about ``anchors``; none where sections are declared."""
+        if self.fact_list is None or any(
+            self._opens_section(line) for line in source.splitlines()
+        ):
+            return ""
+        return self.fact_list.rows_about(source, anchors, group)
 
     def sole_ticket_id(self, source: str) -> str | None:
         """The one ticket id a source with no section header names, else ``None``."""

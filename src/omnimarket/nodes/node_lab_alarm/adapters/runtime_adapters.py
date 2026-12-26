@@ -49,7 +49,6 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     HeartbeatUnreadableError,
     HygieneSourceUnreadableError,
     LaneDispatchError,
-    LedgerUnreadableError,
     ListenerRefusedError,
     ListenerUnresolvableError,
     ManifestUnreachableError,
@@ -59,49 +58,37 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
 )
 
 
-class FileLedgerNewest:
-    """The newest canonical row in the tail of the ledger file: ``<UTC stamp> | <TYPE> |`` with TYPE in ``row_types``.
+class SshConfigAddress:
+    """The address ssh would connect to for a lab host table target, read from the local ssh config; nothing is dialled.
 
-    Only the last ``tail_bytes`` are read, so a row earlier than that is never seen. A file that cannot be read, or
-    whose tail holds no such row, is unread, never current.
+    A table target is an ssh alias, which does not resolve as a name on a host that only knows it from that config.
     """
 
-    def __init__(self, path: Path, tail_bytes: int, row_types: Sequence[str]) -> None:
-        self._path = path
-        self._tail_bytes = tail_bytes
-        self._pattern = re.compile(
-            r"^(?P<ts>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z) \| "
-            rf"(?P<type>{'|'.join(re.escape(row_type) for row_type in row_types)}) \|",
-            re.MULTILINE,
-        )
+    def __init__(
+        self,
+        timeout_seconds: float,
+        *,
+        run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    ) -> None:
+        self._timeout_seconds = timeout_seconds
+        self._run = run
 
-    def newest(self) -> tuple[datetime, str]:
+    def __call__(self, target: str) -> str:
         try:
-            with self._path.open("rb") as handle:
-                size = handle.seek(0, os.SEEK_END)
-                start = max(0, size - self._tail_bytes)
-                handle.seek(start)
-                raw = handle.read()
-        except OSError as exc:
-            raise LedgerUnreadableError(
-                f"ledger could not be read ({type(exc).__name__})"
-            ) from exc
-        text = raw.decode("utf-8", errors="replace")
-        if start > 0:
-            # The first line of a mid-file read is a fragment, not a row.
-            text = text.partition("\n")[2]
-        newest: tuple[datetime, str] | None = None
-        for match in self._pattern.finditer(text):
-            stamp = datetime.strptime(match.group("ts"), "%Y-%m-%dT%H:%M:%SZ").replace(
-                tzinfo=UTC
+            done = self._run(
+                ["ssh", "-G", "--", target],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=self._timeout_seconds,
             )
-            if newest is None or stamp > newest[0]:
-                newest = (stamp, match.group("type"))
-        if newest is None:
-            raise LedgerUnreadableError(
-                f"ledger holds no canonical row in its last {self._tail_bytes} bytes"
-            )
-        return newest
+        except subprocess.SubprocessError as exc:
+            raise OSError(f"ssh -G refused the target ({type(exc).__name__})") from exc
+        for line in done.stdout.splitlines():
+            key, _, value = line.partition(" ")
+            if key == "hostname" and value:
+                return value
+        raise OSError("ssh -G answered with no hostname")
 
 
 class HttpHeartbeatSource:
@@ -649,30 +636,27 @@ class FileManifestCache:
 
 
 def lane_client_kwargs(lane: str, timeout_ms: int) -> dict[str, Any]:
-    """The admin client settings of the lane, from the lane declaration the dev-lane clients resolve."""
+    """The admin client settings of the lane, from the lane declaration the dev-lane clients resolve.
+
+    A runtime job holds the lane's login in its environment and has no credential store, so the
+    resolver returns no transport; the lane config the other clients of the lane build reads it there.
+    """
     from omnibase_infra.cli.delegate_lane_credentials import resolve_lane_binding
+    from omnibase_infra.handlers.lane_kafka_event_bus_config import (
+        lane_event_bus_config,
+    )
 
     selection, transport = resolve_lane_binding(lane)
+    config = lane_event_bus_config(selection, transport)
     kwargs: dict[str, Any] = {
-        "bootstrap_servers": selection.bootstrap_servers,
-        "security_protocol": selection.security_protocol,
-        "sasl_mechanism": selection.sasl_mechanism,
+        "bootstrap_servers": config.bootstrap_servers,
+        "security_protocol": config.security_protocol,
+        "sasl_mechanism": config.sasl_mechanism,
         "request_timeout_ms": timeout_ms,
     }
-    if transport is not None:
-        overrides = transport.as_client_config_overrides()
-        kwargs.update(
-            {
-                key: overrides[key]
-                for key in (
-                    "security_protocol",
-                    "sasl_mechanism",
-                    "sasl_plain_username",
-                    "sasl_plain_password",
-                )
-                if key in overrides
-            }
-        )
+    if config.security_protocol.upper().startswith("SASL_"):
+        kwargs["sasl_plain_username"] = config.sasl_plain_username
+        kwargs["sasl_plain_password"] = config.sasl_plain_password
     return kwargs
 
 
@@ -1079,7 +1063,6 @@ __all__ = [
     "CommandLaneDispatcher",
     "FileGrowthStreaks",
     "FileHeldState",
-    "FileLedgerNewest",
     "FileManifestCache",
     "FileRunRecords",
     "FileSamples",
@@ -1088,6 +1071,7 @@ __all__ = [
     "KafkaEffectsGroups",
     "KafkaLag",
     "LabRolloutHeartbeatSource",
+    "SshConfigAddress",
     "SshDevImageSource",
     "SshHygieneLastRunSource",
     "SshUserUnitStateSource",

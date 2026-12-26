@@ -85,8 +85,8 @@ def test_merge_queue_base_leaves_a_pending_behind_head_to_finish() -> None:
 
 
 @pytest.mark.unit
-def test_merge_queue_base_still_updates_a_red_behind_head() -> None:
-    """A red head may be red for its base: the update stays the first move there."""
+def test_merge_queue_base_sends_a_red_behind_head_to_a_worker_not_an_update() -> None:
+    """OMN-20497 AC5: red or green, only a conflict or the head's own red is worked."""
     run_scenario(
         {
             "id": "merge-queue-behind-red",
@@ -100,7 +100,9 @@ def test_merge_queue_base_still_updates_a_red_behind_head() -> None:
                     )
                 ]
             },
-            "ticks": [{"expect": {"actions": ["update_branch acme/plugins#1"]}}],
+            "ticks": [
+                {"expect": {"actions": ["dispatch_worker acme/plugins#1 real_red"]}}
+            ],
         }
     )
 

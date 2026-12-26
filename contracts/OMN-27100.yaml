@@ -1,0 +1,47 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-27100"
+title: "A declared number of our own changes stays ready in each repository, in the declared order"
+summary: "Adds the settings record landing_priority (classes, ready limit per repository, switch) and node_landing_ready_limit_effect, its timer unit and the draft default of onex scm pr-create. AC1 and AC2 are delivered for which changes stay ready, not yet for the order of merges and worker dispatch, so neither is claimed here."
+delivers: ["AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27100-ready-limit"
+    statement: "The landing workflow keeps the declared number of our own changes ready, highest class first."
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: with the settings record landing_priority set to act true, one pass leaves at most the declared number of our own changes ready in a repository, keeps the highest classes and then the oldest, and writes nothing to a collaborator change, a held one, one in a merge queue or a draft without the declared label -- falsifier: uv run pytest tests/nodes/node_landing_ready_limit_effect -k landing_ready_limit fails or selects no test"
+evidence_requirements:
+  - kind: "tests"
+    description: "The decision, its replay over the 60 changes of 2026-12-25, the pass, the adapters and the create default pass."
+    command: "uv run --frozen pytest tests/nodes/node_landing_ready_limit_effect tests/unit/contracts/test_landing_workflow_inventory.py -q --no-cov -p no:randomly"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27100-ready-limit"
+    description: "Binds AC3: the decision, pass and replay tests pass at the head; the node is absent at the merge base so they fail there."
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_landing_ready_limit_effect -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27100-waiting-label-settable"
+    description: "Binds AC3: the write node's allowed label set can be set in the settings store, which the limit's first write needs; the row is absent at the merge base."
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_pr_label_allowed_setting_omn27100.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27100-integration-proof-lab"
+    description: "Runs the ready limit tests and the workflow step test at the pushed head on a lab host through the lab work runner. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27100 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_landing_ready_limit_effect tests/unit/contracts/test_landing_workflow_inventory.py -q --no-cov -p no:randomly'
+        cwd: "."

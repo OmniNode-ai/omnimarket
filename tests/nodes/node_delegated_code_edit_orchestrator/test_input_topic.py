@@ -146,6 +146,8 @@ def test_the_contract_publishes_the_completed_and_failed_topics() -> None:
     assert contract["event_bus"]["publish_topics"] == [
         terminal["success"],
         terminal["failure"],
+        "onex.evt.omnimarket.code-job-planned.v1",
+        "onex.evt.omnimarket.code-job-ended.v1",
     ]
     assert contract["terminal_event"] == terminal["success"]
     assert terminal["success"] == (
