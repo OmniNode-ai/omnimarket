@@ -473,6 +473,10 @@ def test_every_gate_name_maps_to_a_real_ci_job() -> None:
     for defn in jobs.values():
         if isinstance(defn, dict) and defn.get("name"):
             display_names.add(str(defn["name"]))
+    # OMN-26822: a check of the Short Checks job reports a row of its own, by its step's name.
+    display_names |= {
+        str(step["name"]) for step in jobs["short-checks"]["steps"] if step.get("id")
+    }
 
     for gate_name in (*STRICT_GATE_JOBS, *SKIPPABLE_GATE_JOBS):
         if " / " in gate_name:
@@ -1046,6 +1050,9 @@ _CI_YML_STRUCTURALLY_COVERED_KEYS: frozenset[str] = frozenset(
         # OMN-27589: the lab rollout samples. A failed job is caught by the L3 default-deny sweep; naming it
         # in a gate tuple changes the bytes the recorded-head replay pins.
         "lab-rollout-samples",
+        # OMN-26822: the job whose steps are the short checks. Each step is judged under its own
+        # name; the default-deny sweep fails the job itself when its environment does not come up.
+        "short-checks",
         # Overlay Main Load: unconditional, no skip path other than the fork
         # guard; covered by the L3 default-deny sweep, not individually named
         # (naming it in STRICT_GATE_JOBS changes the bytes the recorded-head
