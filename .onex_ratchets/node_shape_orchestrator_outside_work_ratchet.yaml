@@ -996,9 +996,6 @@ entries:
     rule: file_read
     text: read_text(...)
   - path: src/omnimarket/nodes/node_landing_temporal_workflow/runtime_landing_temporal.py
-    rule: file_read
-    text: read_text(...)
-  - path: src/omnimarket/nodes/node_landing_temporal_workflow/runtime_landing_temporal.py
     rule: filesystem_write
     text: base.mkdir(...)
   - path: src/omnimarket/nodes/node_landing_temporal_workflow/runtime_landing_temporal.py
@@ -1773,12 +1770,6 @@ entries:
   - path: src/omnimarket/nodes/node_remote_lane_start_orchestrator/orchestration/core.py
     rule: filesystem_write
     text: tmp.write_text(...)
-  - path: src/omnimarket/nodes/node_remote_lane_start_orchestrator/orchestration/ledger_snapshot.py
-    rule: file_read
-    text: ledger.read_bytes(...)
-  - path: src/omnimarket/nodes/node_remote_lane_start_orchestrator/orchestration/ledger_snapshot.py
-    rule: file_read
-    text: roll.read_bytes(...)
   - path: src/omnimarket/nodes/node_remote_lane_start_orchestrator/runtime_remote_lane_start.py
     rule: file_read
     text: read_text(...)

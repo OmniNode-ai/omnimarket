@@ -9,18 +9,27 @@ that fails is retried by Temporal on its own; the tickets already finished are i
 again, and a ticket that fails its last attempt is recorded in the decision list with its error while the run goes on.
 The list activity gives the order and the worker's limits; the workflow reads ``batch_width`` tickets at a time,
 starts no batch once ``run_budget_seconds`` have passed since the run started, and names the tickets it did not reach. A run is started by the 2-hour schedule or by a SEEN RUNNING mark (signal-with-start, one workflow per change).
+
+At its end the run asks ``node_closer_run_verdict_compute`` whether it is completed, degraded or failed and carries
+the answer in its result. A failed answer ends the workflow as failed, with the whole result, every ticket's outcome
+included, in the failure's details.
 """
 
 from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
+from typing import Protocol
 
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError
+from temporalio.exceptions import ActivityError, ApplicationError
 
 with workflow.unsafe.imports_passed_through():
+    from omnimarket.models.closer_run_verdict import (
+        ModelCloserRunVerdictRequest,
+        ModelCloserRunVerdictResult,
+    )
     from omnimarket.models.temporal_run_bounds import ACTIVITY_SCHEDULE_TO_START
     from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
         ProtocolSprintCloserSources,
@@ -33,20 +42,43 @@ with workflow.unsafe.imports_passed_through():
         ModelSprintCloserTicketList,
         ModelTicketOutcome,
         readings_owed_of,
+        run_verdict_request_of,
     )
 
 WORKFLOW_NAME = "SprintCloserWorkflow"
 LIST_ACTIVITY = "sprint_closer_list_tickets"
 TICKET_ACTIVITY = "sprint_closer_ticket"
+RUN_VERDICT_ACTIVITY = "sprint_closer_run_verdict"
+# Marks in a run's history that it asks for the run verdict; a run recorded without it replays as it ran.
+RUN_VERDICT_PATCH = "sprint-closer-run-verdict"
+RUN_FAILED_TYPE = "SprintCloserRunFailed"
 SEEN_RUNNING_SIGNAL = "seen_running"
 TASK_QUEUE_DEFAULT = "onex-sprint-closer"
 
 
-class SprintCloserActivities:
-    """The two activities, bound to the sources they read and write through."""
+class ProtocolCloserRunVerdictNode(Protocol):
+    """``node_closer_run_verdict_compute``'s entry, asked for one run's answer."""
 
-    def __init__(self, sources: ProtocolSprintCloserSources) -> None:
+    def handle(
+        self, request: ModelCloserRunVerdictRequest
+    ) -> ModelCloserRunVerdictResult: ...
+
+
+class SprintCloserActivities:
+    """The three activities, bound to the sources they read and write through and to the run verdict node."""
+
+    def __init__(
+        self,
+        sources: ProtocolSprintCloserSources,
+        verdict_node: ProtocolCloserRunVerdictNode,
+    ) -> None:
         self._sources = sources
+        self._verdict_node = verdict_node
+
+    @activity.defn(name=RUN_VERDICT_ACTIVITY)
+    def run_verdict(self, request_json: str) -> str:
+        request = ModelCloserRunVerdictRequest.model_validate_json(request_json)
+        return self._verdict_node.handle(request).model_dump_json()
 
     @activity.defn(name=LIST_ACTIVITY)
     def list_tickets(self, plan_json: str) -> str:
@@ -127,11 +159,38 @@ class SprintCloserWorkflow:
                 break
             batch = ids[start : start + listed.batch_width]
             outcomes.extend(await asyncio.gather(*(read(i) for i in batch)))
-        return ModelSprintCloserRunResult(
+        verdict: ModelCloserRunVerdictResult | None = None
+        if workflow.patched(RUN_VERDICT_PATCH):
+            # Every ticket's activity has ended by here, so each outcome is in the history before the run can fail.
+            request = run_verdict_request_of(ids, outcomes, not_reached)
+            answered: str = await workflow.execute_activity(
+                RUN_VERDICT_ACTIVITY,
+                args=[request.model_dump_json()],
+                start_to_close_timeout=timeout,
+                schedule_to_start_timeout=ACTIVITY_SCHEDULE_TO_START,
+                retry_policy=retry,
+                result_type=str,
+            )
+            verdict = ModelCloserRunVerdictResult.model_validate_json(answered)
+        result = ModelSprintCloserRunResult(
             workflow_id=workflow.info().workflow_id,
             trigger=plan.trigger,
             seen_running_marks=tuple(self._marks),
             outcomes=tuple(outcomes),
             not_reached=tuple(not_reached),
             readings_owed=readings_owed_of(outcomes),
-        ).model_dump_json()
+            run_verdict=verdict,
+        )
+        if verdict is not None and verdict.verdict == "failed":
+            # A failed workflow has no result, so the failure carries it.
+            shared = (
+                f", every error: {verdict.common_error}" if verdict.common_error else ""
+            )
+            raise ApplicationError(
+                f"sprint closer run failed: {verdict.reason}: checked={verdict.checked} "
+                f"errored={verdict.errored} not_reached={verdict.unreached}{shared}",
+                result.model_dump_json(),
+                type=RUN_FAILED_TYPE,
+                non_retryable=True,
+            )
+        return result.model_dump_json()
