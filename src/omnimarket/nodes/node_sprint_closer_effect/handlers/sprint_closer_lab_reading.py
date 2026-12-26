@@ -22,8 +22,6 @@ from pathlib import Path
 
 from temporalio import workflow
 
-from omnimarket.events.enum_ledger_row_type import EnumLedgerRowType
-from omnimarket.handlers.ledger_row_parser import parse_ledger_row
 from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
 from omnimarket.models.criterion_reading import (
     EnumReadingVerdict,
@@ -54,7 +52,9 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
 
 # The package __init__ imports the eligibility rule inside the Temporal workflow sandbox; these run git.
 with workflow.unsafe.imports_passed_through():
+    from omnimarket.events.enum_ledger_row_type import EnumLedgerRowType
     from omnimarket.handlers.install_file_list import SupersetError, git
+    from omnimarket.handlers.ledger_row_parser import parse_ledger_row
     from omnimarket.handlers.runtime_proof_close_rules import (
         GitRevisionContainment,
     )
