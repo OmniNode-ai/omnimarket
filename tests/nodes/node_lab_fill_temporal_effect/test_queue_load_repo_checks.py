@@ -36,14 +36,22 @@ RATCHET = "overlay-root-read-ratchet"
 CONFIG = Path(__file__).resolve().parents[3] / ".pre-commit-config.yaml"
 
 
-def _clone(root: Path, repo: str = "omnimarket", config: Path = CONFIG) -> None:
+def _clone(
+    root: Path,
+    repo: str = "omnimarket",
+    config: Path = CONFIG,
+    files: tuple[str, ...] = (),
+) -> None:
     """A clone under the registry root whose ``origin/dev`` carries a pre-commit config, by default this repository's."""
     clone = root / repo
     clone.mkdir()
     shutil.copy(config, clone / ".pre-commit-config.yaml")
+    for name in files:
+        (clone / name).parent.mkdir(parents=True, exist_ok=True)
+        (clone / name).write_text("x\n", encoding="utf-8")
     for argv in (
         ["init", "-q"],
-        ["add", ".pre-commit-config.yaml"],
+        ["add", ".pre-commit-config.yaml", *files],
         ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"],
         ["update-ref", "refs/remotes/origin/dev", "HEAD"],
     ):
@@ -107,8 +115,8 @@ def test_a_src_site_names_the_ratchet_and_an_uncovered_site_does_not(
     # The config's own comment above the hook, not a copy of the check.
     assert "# OMN-27463 (RULING 2026-12-11T22:33:08Z)" in brief
     assert "check --root . --baseline" not in brief
-    # Hooks of the manual stage run in CI only.
-    assert "effect-bypass-ratchet" not in brief
+    # Hooks of the manual stage run in CI only, so none is listed as refusing at commit.
+    assert "effect-bypass-ratchet" not in brief[brief.index(SENTENCE) :]
     assert RATCHET not in _stored(store, "q-docs")
     # The stored line still reads back through the door the plan step uses.
     stored = _queue(store).document("q-src")
@@ -411,3 +419,97 @@ def test_a_newly_declared_contract_hook_is_told_without_a_mark(tmp_path: Path) -
         "- new-contract-push-rule (omnimarket@dev:contracts/OMN-1.yaml)",
         "  > # A new contract rule at push.",
     ]
+
+
+PROOF = "the lab proof runs these on the pushed head, before handoff"
+
+
+def _proof_block(brief: str) -> str:
+    block = brief[brief.index(PROOF) :]
+    return block[: block.index("\n```", block.index("```text") + 7)]
+
+
+def test_the_lab_proof_names_touched_node_test_folders_and_manual_ratchets(
+    tmp_path: Path,
+) -> None:
+    """A line is told the checks a push meets that no commit runs (OMN-24650 AC12)."""
+    _clone(
+        tmp_path,
+        files=(
+            "tests/nodes/node_a/test_a.py",
+            "tests/unit/nodes/node_a/test_b.py",
+            "tests/nodes/node_other/test_o.py",
+            "src/omnimarket/nodes/node_a/tests/test_c.py",
+        ),
+    )
+    store = InMemoryFloorStateStore()
+    src = _line(
+        "q-src",
+        1,
+        "fix-site: omnimarket@dev:src/omnimarket/nodes/node_a/handlers/h.py",
+        "creates: omnimarket@dev:src/omnimarket/nodes/node_new/contract.yaml",
+    )
+    assert _load(tmp_path, store, src) == 0
+
+    block = _proof_block(_stored(store, "q-src"))
+    assert "tests/nodes/node_a/" in block
+    assert "tests/unit/nodes/node_a/" in block
+    assert "src/omnimarket/nodes/node_a/tests/" in block
+    assert "node_other" not in block
+    # A node the base has no test folder for is still named.
+    assert "node_new: no test folder at dev" in block
+    assert "effect-bypass-ratchet" in block
+    assert "--hook-stage manual" in block
+    # A commit-stage hook is in the other block only.
+    assert RATCHET not in block
+    # No workflow file is declared, so the workflow checks are not asked for.
+    assert "tests/ci" not in block
+    # Every line of the block is quoted, so no intake rule reads it as the line's words.
+    body = block.split("```text\n", 1)[1].splitlines()
+    assert all(line.startswith(">") for line in body), body
+
+
+def test_a_workflow_site_asks_for_the_required_check_tests(tmp_path: Path) -> None:
+    _clone(tmp_path, files=("tests/ci/test_w.py",))
+    store = InMemoryFloorStateStore()
+    line = _line("q-ci", 1, "fix-site: omnimarket@dev:.github/workflows/ci.yml")
+    assert _load(tmp_path, store, line) == 0
+
+    assert "tests/ci" in _proof_block(_stored(store, "q-ci"))
+
+
+def test_the_lab_proof_block_is_added_once_and_not_to_a_read_only_line(
+    tmp_path: Path,
+) -> None:
+    _clone(tmp_path)
+    store = InMemoryFloorStateStore()
+    site = "fix-site: omnimarket@dev:src/omnimarket/nodes/node_a/h.py"
+    src = _line("q-src", 1, site)
+    read = _line("q-read", 2, "kind: analysis", site)
+    assert _load(tmp_path, store, src, read) == 0
+    assert PROOF not in _stored(store, "q-read")
+    first = _stored(store, "q-src")
+    again = src.replace(src.split("\t")[5], first.replace("\n", "\\n"))
+    assert _load(tmp_path, store, again) == 0
+    assert _stored(store, "q-src").count(PROOF) == 1
+
+
+def test_manual_ratchets_are_read_from_the_config_given() -> None:
+    config = """
+repos:
+  - repo: local
+    hooks:
+      # Shrink-only count.
+      - id: manual-ratchet
+        stages: [manual]
+      # A format check.
+      - id: manual-format
+        stages: [manual]
+      # Shrink-only, and it also runs at commit.
+      - id: both
+        stages: [pre-commit, manual]
+"""
+    result = create_handler_repo_commit_checks().handle(
+        ModelRepoCommitChecksRequest(config_text=config, paths=("src/a.py",))
+    )
+    assert result.manual_ratchets == ("manual-ratchet",)

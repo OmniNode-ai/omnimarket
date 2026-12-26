@@ -133,10 +133,12 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict i
     judge_resend,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    BaseTreeReader,
     ConfigReader,
     HeadDeliversReader,
     base_config_reader,
     base_file_reader,
+    base_tree_reader,
     continues_change,
     controller_kept_out_reader,
     delivers_of,
@@ -144,6 +146,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     head_delivers_of,
     head_delivers_reader,
     is_read_only,
+    lab_proof_block,
     open_labels,
     repo_checks_block,
     watcher_open_changes_reader,
@@ -1608,16 +1611,19 @@ def _refuse_changed_delivers(
 
 
 def _with_repo_checks(
-    lines: Mapping[str, str], read_config: ConfigReader
+    lines: Mapping[str, str], read_config: ConfigReader, read_tree: BaseTreeReader
 ) -> dict[str, str]:
-    """Each line with the target repository's commit checks appended to its brief cell (OMN-24650)."""
+    """Each line with the target repository's lab proof and commit checks appended to its brief cell (OMN-24650)."""
     out: dict[str, str] = {}
     for lane, raw in lines.items():
         cells = raw.split("\t")
-        if block := repo_checks_block(
-            cells[5].replace("\\n", "\n"), read_config, cells[1]
+        brief = cells[5].replace("\\n", "\n")
+        for block in (
+            lab_proof_block(brief, read_config, read_tree),
+            repo_checks_block(brief, read_config, cells[1]),
         ):
-            cells[5] += "\\n" + block.replace("\t", " ").replace("\n", "\\n")
+            if block:
+                cells[5] += "\\n" + block.replace("\t", " ").replace("\n", "\\n")
         out[lane] = "\t".join(cells)
     return out
 
@@ -1817,7 +1823,9 @@ def load_text(
     )
     refused = (*refused, *doubled)
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
-    lines = _with_repo_checks(lines, base_config_reader(*at_base))
+    lines = _with_repo_checks(
+        lines, base_config_reader(*at_base), base_tree_reader(*at_base)
+    )
     added = queue.enqueue_documents(
         lines, held=held, hold_reason=hold_reason, held_until=held_until
     )

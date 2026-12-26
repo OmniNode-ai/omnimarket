@@ -8,6 +8,9 @@ line starting ``# before-writing:``. A hook is also selected, with no mark, when
 ``files`` pattern singles out the ticket contract the work will write. No hook id is written here or in the node
 contract, so another repository gets the same from its own config. The handler reads no file and runs no check: it
 reports what the config says, with the comment above each hook.
+
+It also names, whatever the paths, each ratchet that runs at the manual stage only: no commit or push runs it, so the
+lab proof has to (OMN-24650).
 """
 
 from __future__ import annotations
@@ -116,6 +119,7 @@ class HandlerRepoCommitChecks:
                 return ModelRepoCommitChecksResult(unreadable="it lists no repos")
             default_stages = config.get("default_stages")
             checks: list[ModelRepoCommitCheck] = []
+            manual: list[str] = []
             for hook, comment in _hooks(request.config_text):
                 marked = any(line.startswith(_MARK) for line in comment)
                 contract = request.contract_path
@@ -127,9 +131,6 @@ class HandlerRepoCommitChecks:
                     if marked or judges_contract
                     else _COMMIT_STAGES
                 )
-                stages = hook.get("stages") or default_stages
-                if stages and not told.intersection(stages):
-                    continue
                 said = " ".join(
                     [
                         *(str(hook.get(k) or "") for k in ("id", "name", "entry")),
@@ -137,6 +138,16 @@ class HandlerRepoCommitChecks:
                         *comment,
                     ]
                 )
+                stages = hook.get("stages") or default_stages
+                if (
+                    stages
+                    and "manual" in stages
+                    and not (_COMMIT_STAGES | _PUSH_STAGES).intersection(stages)
+                    and (marked or _RATCHET.search(said))
+                ):
+                    manual.append(str(hook["id"]))
+                if stages and not told.intersection(stages):
+                    continue
                 if not (marked or judges_contract or _RATCHET.search(said)):
                     continue
                 paths = list(request.paths)
@@ -153,4 +164,6 @@ class HandlerRepoCommitChecks:
             return ModelRepoCommitChecksResult(
                 unreadable=f"it does not parse ({type(exc).__name__})"
             )
-        return ModelRepoCommitChecksResult(checks=tuple(checks))
+        return ModelRepoCommitChecksResult(
+            checks=tuple(checks), manual_ratchets=tuple(manual)
+        )

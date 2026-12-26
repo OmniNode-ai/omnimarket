@@ -33,4 +33,6 @@ class ModelRepoCommitChecksResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     checks: tuple[ModelRepoCommitCheck, ...] = ()
+    #: Ids of the ratchets that run at the manual stage only, whatever paths are declared.
+    manual_ratchets: tuple[str, ...] = ()
     unreadable: str = ""
