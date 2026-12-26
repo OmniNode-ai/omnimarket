@@ -258,6 +258,7 @@ def test_facts_equal_the_live_controllers_on_the_same_rows() -> None:
                 "omnimarket#3600": ["0123456789ab"],
             },
             "review": {},  # the rows hold no new-work mark and no verdict: no PR has an entry
+            "binding_verdicts": {},
             "drain_lane": "repo-drains-84a",
         }
     )

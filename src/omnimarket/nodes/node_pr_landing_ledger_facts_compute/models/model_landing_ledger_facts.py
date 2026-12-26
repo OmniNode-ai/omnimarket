@@ -18,6 +18,9 @@ from omnimarket.models.landing_ledger_row import (
     ModelLandingLedgerRow,
     ModelLandingLedgerRows,
 )
+from omnimarket.models.model_landing_binding_verdict import (
+    ModelLandingBindingVerdictRow,
+)
 from omnimarket.models.model_landing_review import (
     ModelLandingReviewFacts,
 )
@@ -72,6 +75,10 @@ class ModelLandingLedgerFacts(BaseModel):
     review: dict[str, ModelLandingReviewFacts] = Field(
         default_factory=dict,
         description="repo#n -> the review fact of each PR a STATUS row marks as new work or a reviewer lane gave a verdict on. A PR named by no row has no entry: the caller sends new_work false for it.",
+    )
+    binding_verdicts: dict[str, tuple[ModelLandingBindingVerdictRow, ...]] = Field(
+        default_factory=dict,
+        description="repo#n -> every accepting or refusing binding verdict a MSG or STATUS row recorded for it.",
     )
     drain_lane: str = Field(description="The live repo drain lane, or ''.")
 

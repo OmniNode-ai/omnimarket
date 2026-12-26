@@ -27,6 +27,9 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.models.model_downstream_gate import ModelDownstreamGateFact
+from omnimarket.models.model_landing_binding_verdict import (
+    ModelLandingBindingVerdictRow,
+)
 from omnimarket.models.model_landing_review import (
     ModelLandingReviewFacts,
 )
@@ -362,6 +365,13 @@ class ModelLandingPrFacts(BaseModel):
             "merges only on a CLEAN verdict for its exact head, and any other reading "
             "of a new-work PR holds it with its own reason. Absent: decided as before, "
             "unless policy.review_read_expected, which holds it as review_unread."
+        ),
+    )
+    binding_verdicts: tuple[ModelLandingBindingVerdictRow, ...] = Field(
+        default=(),
+        description=(
+            "The binding verdicts recorded for this PR (OMN-20497): a binding whose newest "
+            "verdict on the exact head refuses it holds the merge as binding_refused."
         ),
     )
     downstream: ModelDownstreamGateFact | None = Field(

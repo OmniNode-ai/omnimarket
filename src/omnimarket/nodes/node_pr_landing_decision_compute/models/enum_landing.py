@@ -146,7 +146,8 @@ class EnumLandingLandSkipReason(StrEnum):
     ``review_unread``. A PR into a repository other repositories install (omnibase_core, omnibase_spi, OMN-26513)
     is held by name while its downstream check is a break (``downstream_break``), unread (``downstream_unread``) or
     of another head (``downstream_other_head``). A PR whose newest Lab line names another head, or none, is held as
-    ``lab_line_needs_proof`` (OMN-26736).
+    ``lab_line_needs_proof`` (OMN-26736). A head on which a recorded verdict refuses
+    a binding is held as ``binding_refused`` (OMN-20497).
     """
 
     HOLD = "hold"
@@ -164,6 +165,7 @@ class EnumLandingLandSkipReason(StrEnum):
     LAB_CHECK_FAILED = "lab_check_failed"
     LAB_CHECK_PENDING = "lab_check_pending"
     LIVENESS_UNDECLARED = "liveness_undeclared"
+    BINDING_REFUSED = "binding_refused"
     REVIEW_MISSING = "review_missing"
     REVIEW_CHANGES_NEEDED = "review_changes_needed"
     REVIEW_SUPERSEDED = "review_superseded"
