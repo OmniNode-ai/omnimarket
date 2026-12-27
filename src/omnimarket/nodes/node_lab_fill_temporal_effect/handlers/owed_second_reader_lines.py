@@ -146,10 +146,12 @@ def _line(
             "Exclusion: reads one draft as its second lane; marks nothing ready, arms nothing, merges nothing",
             "kind: code",
             f"continues-pr={pr}",
-            f"Task: the draft {pr} at head {head} waits for a second reader from another lane. Read the change, plant "
-            "a fault for each branch and caller and see its test fail, then accept each delivered binding of "
-            f"contracts/{ticket}.yaml under your own lane name, never the name in proposed_by, or refuse and say which "
-            "fault stayed green. A head that has moved since is read as it is now.",
+            f"Task: the draft {pr} at head {head} waits for a second reader from another lane. Accept each delivered "
+            f"binding of contracts/{ticket}.yaml, under your own lane name and never the name in proposed_by, when its "
+            "check passes at the head and fails on the merge base, and one fault for each clause of the criterion and "
+            "one for each caller, planted on a line the change added or edited, turns a test red. Refuse only for a "
+            "defect present at the head, or a fault that stays green on a changed line a real caller can reach, with "
+            "one sentence saying what a user or a program would see. A head that has moved since is read as it is now.",
             f"proves: {', '.join(labels)}",
         )
     )
