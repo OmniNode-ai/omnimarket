@@ -33,6 +33,7 @@ class TestGitHubCliAdapter:
                                     "commit": {
                                         "statusCheckRollup": {
                                             "contexts": {
+                                                "totalCount": 4,
                                                 "nodes": [
                                                     {
                                                         "__typename": "CheckRun",
@@ -54,7 +55,7 @@ class TestGitHubCliAdapter:
                                                         "conclusion": "FAILURE",
                                                         "detailsUrl": "https://github.com/OmniNode-ai/omnimarket/actions/runs/111/job/4",
                                                     },
-                                                ]
+                                                ],
                                             }
                                         }
                                     }

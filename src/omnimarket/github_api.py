@@ -26,8 +26,8 @@ from omnimarket.config.service_endpoints import GITHUB_GRAPHQL_URL, GITHUB_REST_
 from omnimarket.handlers.github_api_summary import OpenPrSummaryMixin, error_text
 from omnimarket.handlers.github_pr_graphql import (
     PR_GRAPHQL_QUERY,
-    normalize_open_pr_rollup,
     normalize_review_threads,
+    read_open_pr_rollup,
 )
 from omnimarket.handlers.github_usage_log import recorded
 from omnimarket.models import model_release_asset_retry_policy as retry_policy
@@ -342,15 +342,9 @@ class GitHubHttpTransport(OpenPrSummaryMixin):
                 ]
 
                 commit_nodes = (node.get("statusCheckRollup") or {}).get("nodes") or []
-                rollup_nodes: list[dict[str, Any]] = []
-                if commit_nodes:
-                    rollup_nodes = (
-                        (commit_nodes[0].get("commit") or {}).get(
-                            "statusCheckRollup", {}
-                        )
-                        or {}
-                    ).get("contexts", {}).get("nodes", []) or []
-                node["statusCheckRollup"] = normalize_open_pr_rollup(rollup_nodes)
+                node["statusCheckRollup"], node["rollupUnread"] = read_open_pr_rollup(
+                    self._graphql, owner, name, commit_nodes
+                )
 
                 raw_threads = (node.get("reviewThreads") or {}).get("nodes") or []
                 node["reviewThreads"] = normalize_review_threads(raw_threads)
