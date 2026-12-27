@@ -33,6 +33,11 @@ Every mode tags the command's environment with ``ONEX_LANE_GUARD=<unit>`` and
 the tag: no orphan survives its lane. A SIGTERM, SIGHUP or SIGINT to the guard does the same (the
 lane's ``kill -TERM 0`` watchdog, a dispatcher that dropped its ssh session).
 
+THE UNIT'S OWN TEMPORARY FOLDER (OMN-28167). A lane that writes the literal ``/tmp`` fills the system disk whatever its
+``TMPDIR`` says. On a Linux host that declares a temporary root on its data disk, ``run`` makes one folder per unit there,
+binds it over ``/tmp`` and ``/var/tmp`` for that unit alone, sets ``TMPDIR`` to it and removes it when the unit has ended.
+The names in ``SHARED_TMP_NAMES`` stay the host's own. See ``tmp_root`` and ``prepare_unit_tmp``.
+
 ``reap --unit U`` stops a unit and kills its tagged processes. ``probe`` prints the host's facts.
 ``spool-drain`` prints and removes the reaper's pending FRICTION records (the host holds no ledger;
 the launching side appends them).
@@ -42,6 +47,9 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
+import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -647,6 +655,319 @@ def spool_drain(directory: Path | None = None) -> list[dict[str, object]]:
 
 
 # ----------------------------------------------------------------------------------------------
+# The unit's own temporary folder (OMN-28167).
+# ----------------------------------------------------------------------------------------------
+
+#: The file the serve unit installer renders from the host's ``lab_hosts`` row: its ``TMPDIR`` line is the row's
+#: ``lab_tmp_root``, the one declaration of a host's temporary root. The caller's own ``TMPDIR`` is read when it has no such line.
+DECLARED_ENV_FILE = Path(".config") / "onex" / "lab-work-serve.env"
+SYSTEM_TMP = ("/tmp", "/var/tmp")
+#: Where the unit's mount namespace shows the host's own two folders, so a shared name can point at them.
+TMP_VIEW = "/run/onex-lane-guard/host"
+UNIT_TMP_PREFIX = "u-"
+UNIT_TMP_RE = re.compile(r"^u-[0-9a-f]{12}$")
+ENTER_ENV = "ONEX_LANE_GUARD_ENTER"
+#: Names directly under ``/tmp`` that several units, or a unit and a service of the host, must see as ONE file: locks, slot
+#: folders and the sockets of host services. Everything else under ``/tmp`` is the unit's own. A trailing ``/`` is a folder,
+#: made on the host when absent; a name without a wildcard points at the host even before the first holder creates it.
+SHARED_TMP_NAMES = (
+    "uv-*.lock",  # uv: one lock per project environment, shared by every lane that runs a canonical clone's tools
+    "omninode-heavy-suite.lock",
+    "omninode-worktree-classifier.lock",
+    "omninode-data-scan.lock",
+    "deploy-agent.lock",
+    "rebase-wave.lock",
+    "cron-quick-merge.lock",
+    ".omniclaude-auto-pull.lock",
+    "onex-hook-preflight-slots-{uid}/",
+    "omniclaude-delegation.sock",
+    "omniclaude-delegation.pid",
+    ".X11-unix/",
+)
+
+# Runs as root for a few milliseconds inside a new mount namespace, then becomes the lane's user again and execs the command. The
+# settings and the command come from the environment of the sudo above it, so neither reaches a command line or sudo's log.
+_ENTER_SRC = """
+import ctypes, json, os, resource, sys
+pid, env = os.getppid(), {}
+for _ in range(4):
+    raw = open('/proc/%d/environ' % pid, 'rb').read()
+    env = dict(e.split(b'=', 1) for e in raw.split(b'\\0') if b'=' in e)
+    if b'ONEX_LANE_GUARD_ENTER' in env:
+        break
+    pid = int(open('/proc/%d/stat' % pid).read().rsplit(')', 1)[1].split()[1])
+spec = json.loads(env.pop(b'ONEX_LANE_GUARD_ENTER'))
+libc = ctypes.CDLL(None, use_errno=True)
+def bind(src, dst):
+    if libc.mount(os.fsencode(src), os.fsencode(dst), None, 4096, None):
+        sys.exit('lane_guard_host: cannot bind %s on %s: %s' % (src, dst, os.strerror(ctypes.get_errno())))
+for view, real in spec['views']:
+    os.makedirs(view, exist_ok=True)
+    if not os.path.ismount(view):  # inside another unit the view already shows the host's own folder
+        bind(real, view)
+for view, real in spec['views']:
+    bind(spec['folder'], real)
+for name, soft, hard in spec['rlimits']:
+    resource.setrlimit(getattr(resource, name), (soft, hard))
+os.setgroups(spec['groups'])
+os.setgid(spec['gid'])
+os.setuid(spec['uid'])
+os.umask(spec['umask'])
+os.execvpe(spec['argv'][0], spec['argv'], env)
+"""
+
+
+def tmp_root(env: dict[str, str]) -> str:
+    """The host's declared temporary root for units, or ``""`` when it declares none: an absolute, writable directory
+    outside ``/tmp`` and ``/var/tmp``. The host row's line wins over the caller's ``TMPDIR``."""
+    declared = ""
+    with contextlib.suppress(OSError):
+        for line in (
+            (Path(env.get("HOME") or os.sep) / DECLARED_ENV_FILE)
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ):
+            if line.startswith("TMPDIR="):
+                declared = line[len("TMPDIR=") :].strip()
+    for value in (declared, env.get("TMPDIR", "")):
+        if not value.startswith("/") or not os.path.isdir(value):
+            continue
+        real = os.path.realpath(value)
+        if any(real == top or real.startswith(top + "/") for top in SYSTEM_TMP):
+            continue
+        if UNIT_TMP_RE.match(os.path.basename(real)):
+            real = os.path.dirname(
+                real
+            )  # a unit started inside a unit: beside it, not in it
+        if os.access(real, os.W_OK | os.X_OK):
+            return real
+    return ""
+
+
+class UnitTmp:
+    """One unit's temporary folder: ``folder`` under the declared root, and the lock that says its guard lives."""
+
+    def __init__(self, folder: Path, lock: Any) -> None:
+        self.folder, self.lock = folder, lock
+
+
+def _marker(folder: Path) -> Path:
+    return folder.with_name(folder.name + ".unit")
+
+
+def _shared_links(
+    command: list[str], outer: str, host_tmp: str
+) -> list[tuple[str, str]]:
+    """``(name, target)`` for every name in the unit's ``/tmp`` that points at the host's own: the shared names, and the first
+    path component of a command word that already exists in the host's folders (a script the caller staged there)."""
+    links: dict[str, str] = {}
+    present = os.listdir(host_tmp)
+    # a unit started inside a unit: what its caller staged under /tmp is in the caller's folder, its TMPDIR
+    nested = UNIT_TMP_RE.match(os.path.basename(outer)) is not None
+    for entry in SHARED_TMP_NAMES:
+        name = entry.format(uid=os.getuid())
+        if name.endswith("/"):
+            name = name[:-1]
+            if name.startswith("onex-"):
+                os.makedirs(os.path.join(host_tmp, name), exist_ok=True)
+        names = fnmatch.filter(present, name) if "*" in name else [name]
+        links.update({n: f"{TMP_VIEW}{SYSTEM_TMP[0]}/{n}" for n in names})
+    for word in command:
+        for real, top in ((host_tmp, SYSTEM_TMP[0]), (SYSTEM_TMP[1], SYSTEM_TMP[1])):
+            if word.startswith(real + "/") and os.path.exists(word):
+                first = word[len(real) + 1 :].split("/", 1)[0]
+                if first:
+                    base = outer if nested else TMP_VIEW + top
+                    links.setdefault(first, f"{base}/{first}")
+    return sorted(links.items())
+
+
+def prepare_unit_tmp(
+    unit: str,
+    root: str,
+    command: list[str],
+    outer: str = "",
+    host_tmp: str = SYSTEM_TMP[0],
+) -> UnitTmp:
+    """Make the unit's folder under ``root`` with its shared names linked. The folder name is short: a socket path under it
+    must stay below 108 characters."""
+    folder = (
+        Path(root)
+        / f"{UNIT_TMP_PREFIX}{hashlib.sha256(unit.encode()).hexdigest()[:12]}"
+    )
+    lock = _marker(folder).open("a+", encoding="utf-8")
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    lock.truncate(0)
+    lock.write(unit + "\n")
+    lock.flush()
+    folder.mkdir(mode=0o700, exist_ok=True)
+    for name, target in _shared_links(command, outer, host_tmp):
+        with contextlib.suppress(FileExistsError):
+            (folder / name).symlink_to(target)
+    return UnitTmp(folder, lock)
+
+
+def _publish_shared(folder: Path, host_tmp: str = SYSTEM_TMP[0]) -> None:
+    """A wildcard lock a unit was the first to create becomes the host's, so the next units share it."""
+    wild = [n for n in SHARED_TMP_NAMES if "*" in n]
+    with contextlib.suppress(OSError):
+        for name in os.listdir(folder):
+            path = folder / name
+            if any(fnmatch.fnmatch(name, w) for w in wild) and not path.is_symlink():
+                with contextlib.suppress(OSError):
+                    os.close(
+                        os.open(
+                            os.path.join(host_tmp, name), os.O_CREAT | os.O_RDWR, 0o666
+                        )
+                    )
+
+
+def remove_unit_tmp(
+    folder: Path, run: Any = subprocess.run, host_tmp: str = SYSTEM_TMP[0]
+) -> bool:
+    """Remove one unit folder and its marker; True when it is gone. Only a folder this program named is ever removed. What the
+    user cannot remove (a file a root command left) goes through ``sudo -n rm``, on this filesystem only."""
+    if not UNIT_TMP_RE.match(folder.name) or folder.is_symlink():
+        return False
+    _publish_shared(folder, host_tmp)
+    shutil.rmtree(folder, ignore_errors=True)
+    if folder.exists():
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            run(
+                ["sudo", "-n", "rm", "-rf", "--one-file-system", "--", str(folder)],
+                capture_output=True,
+                check=False,
+            )
+    gone = not folder.exists()
+    if gone:
+        _marker(folder).unlink(missing_ok=True)
+    return gone
+
+
+def sweep_unit_tmp(
+    root: str, read_table: Any = None, now: float | None = None
+) -> list[str]:
+    """Remove the folders of units whose guard died without cleaning (a SIGKILL, a reboot): the marker's lock is free, the
+    marker is older than ``GRACE_S`` and no live process carries the unit's tag. Returns the units removed."""
+    removed: list[str] = []
+    table: list[Proc] | None = None
+    for marker in sorted(Path(root).glob(f"{UNIT_TMP_PREFIX}*.unit")):
+        try:
+            if (now or time.time()) - marker.stat().st_mtime < GRACE_S:
+                continue
+            with marker.open("r+", encoding="utf-8") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                unit = handle.read().strip()
+                if table is None:
+                    table = (read_table or read_proc_table)()
+                if not unit or any(p.tag == unit for p in table):
+                    continue
+                if remove_unit_tmp(marker.with_suffix("")):
+                    removed.append(unit)
+        except OSError:
+            continue
+    return removed
+
+
+def enter_argv() -> list[str]:
+    """The words before a command that give it the unit's own ``/tmp``. A user namespace is no way in: Ubuntu 24.04 refuses it
+    to an unprivileged user, and inside one ``sudo`` and the docker group are gone. So root makes the mount namespace and the
+    command runs in it as the lane's user, with its groups, environment, limits and working directory unchanged."""
+    return [
+        "sudo", "-n", "unshare", "--mount", "--propagation", "slave",
+        shutil.which("python3", path=os.defpath) or "python3", "-I", "-c", _ENTER_SRC,
+    ]  # fmt: skip
+
+
+def enter_spec(folder: Path, command: list[str]) -> str:
+    import resource
+
+    umask = os.umask(0o077)
+    os.umask(umask)
+    return json.dumps(
+        {
+            "folder": str(folder),
+            "views": [[TMP_VIEW + top, top] for top in SYSTEM_TMP],
+            "uid": os.getuid(),
+            "gid": os.getgid(),
+            "groups": os.getgroups(),
+            "umask": umask,
+            "rlimits": [
+                [n, *resource.getrlimit(getattr(resource, n))]
+                for n in dir(resource)
+                if n.startswith("RLIMIT_")
+            ],
+            "argv": command,
+        }
+    )
+
+
+def enter_refusal(folder: Path, env: dict[str, str], run: Any = subprocess.run) -> str:
+    """Why this host cannot give the unit its own ``/tmp``, read by running ``true`` in one; empty when it can."""
+    try:
+        done = run(
+            [*enter_argv()],
+            env={**env, ENTER_ENV: enter_spec(folder, ["true"])},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=STOP_TIMEOUT_S,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return type(exc).__name__
+    if done.returncode == 0:
+        return ""
+    return (done.stderr or "").strip()[-200:] or f"exit {done.returncode}"
+
+
+def give_unit_tmp(
+    unit: str,
+    command: list[str],
+    env: dict[str, str],
+    mode: str,
+    *,
+    run: Any = subprocess.run,
+) -> tuple[UnitTmp | None, dict[str, object], list[str]]:
+    """The unit's folder, what the start line says about it, and the command to run. ``env`` gains ``TMPDIR`` and the entry
+    settings. A host that declares no root, or cannot make the mount, runs the command as before and the line says why."""
+
+    def without(why: str) -> tuple[None, dict[str, object], list[str]]:
+        return None, {"private": False, "why": why}, command
+
+    if mode == MODE_WATCHDOG:
+        return without("not a Linux host")
+    root = tmp_root(env)
+    if not root:
+        return without("the host declares no temporary root outside /tmp")
+    try:
+        swept = sweep_unit_tmp(root)
+        unit_tmp = prepare_unit_tmp(unit, root, command, env.get("TMPDIR", ""))
+    except OSError as exc:
+        return without(f"cannot make a folder under {root}: {type(exc).__name__}")
+    why = enter_refusal(unit_tmp.folder, env, run)
+    if why:
+        remove_unit_tmp(unit_tmp.folder, run)
+        unit_tmp.lock.close()
+        return without(why)
+    env["TMPDIR"] = str(unit_tmp.folder)
+    env[ENTER_ENV] = enter_spec(unit_tmp.folder, command)
+    info: dict[str, object] = {"private": True, "folder": str(unit_tmp.folder)}
+    if swept:
+        info["swept"] = swept
+    return unit_tmp, info, enter_argv()
+
+
+def end_unit_tmp(unit_tmp: UnitTmp | None) -> bool | None:
+    """Remove the ended unit's folder; None when it had none."""
+    if unit_tmp is None:
+        return None
+    gone = remove_unit_tmp(unit_tmp.folder)
+    unit_tmp.lock.close()
+    return gone
+
+
+# ----------------------------------------------------------------------------------------------
 # The end record: how a killed lane ended and where its work is (read only).
 # ----------------------------------------------------------------------------------------------
 
@@ -927,10 +1248,16 @@ def run_guarded(
     env[TAG_ENV] = unit
     env[DEADLINE_ENV] = str(int(deadline))
     notice_s = stop_notice_s if limits.kind == "lane" else 0.0
+    startable = shutil.which(command[0], path=env.get("PATH", os.defpath)) is not None
+    unit_tmp, tmp_info, inner = (
+        give_unit_tmp(unit, command, env, mode)
+        if startable
+        else (None, {"private": False, "why": "the command does not exist"}, command)
+    )
     if mode == MODE_SCOPE:
-        argv = scope_argv(unit, limits, command, notice_s)
+        argv = scope_argv(unit, limits, inner, notice_s)
     elif mode == MODE_TIMEOUT:
-        argv = timeout_argv(limits, command, notice_s)
+        argv = timeout_argv(limits, inner, notice_s)
     else:
         argv = list(command)
     enforced = {
@@ -951,6 +1278,7 @@ def run_guarded(
         "enforced": enforced,
         "mem_enforced": enforced["memory"],
         "host": os.uname().nodename,
+        "tmp": tmp_info,
     }
     stop_signal: list[int] = []
 
@@ -961,7 +1289,7 @@ def run_guarded(
         signal.signal(sig, on_signal)
     # systemd-run itself starts when the lane's program does not exist and exits 1 ("Failed to find executable"), so
     # a missing program is resolved here, the same in every mode: exit 127, as a shell would.
-    if shutil.which(command[0], path=env.get("PATH", os.defpath)) is None:
+    if not startable:
         missing = f"cannot start {command[0]}: no such executable"
         _emit("LANE-GUARD", {**start_info, "error": missing})
         _emit(
@@ -971,6 +1299,7 @@ def run_guarded(
     try:
         proc = subprocess.Popen(argv, env=env, start_new_session=True)
     except OSError as exc:
+        end_unit_tmp(unit_tmp)
         _emit("LANE-GUARD", {**start_info, "error": f"cannot start {argv[0]}: {exc}"})
         _emit(
             "LANE-GUARD-END", {"unit": unit, "mode": mode, "rc": 127, "error": str(exc)}
@@ -1028,6 +1357,7 @@ def run_guarded(
         scope_result(unit) if mode == MODE_SCOPE else None
     )  # before reap_unit resets the failed scope
     residue = reap_unit(unit, tracked=tracker.seen if tracker else None)
+    tmp_removed = end_unit_tmp(unit_tmp)
     deadline_hit = (
         deadline_fired or verdict == "timeout" or (ended >= deadline - 2 and rc != 0)
     )
@@ -1044,6 +1374,7 @@ def run_guarded(
         "stop_phase": stop_phase,
         "residue_killed": len(residue["killed"]),
         "residue": residue["killed"],
+        "tmp_removed": tmp_removed,
     }
     if mode == MODE_SCOPE:
         end_info["scope_result"] = verdict
