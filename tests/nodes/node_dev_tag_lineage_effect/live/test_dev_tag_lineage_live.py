@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,9 @@ from omnimarket.nodes.node_dev_tag_lineage_effect.handlers.handler_dev_tag_linea
 pytestmark = [pytest.mark.integration, pytest.mark.timeout(240)]
 
 _URL = "https://github.com/OmniNode-ai/omnibase_core.git"
+_WORKTREE = Path(__file__).resolve().parents[4]
+# One entry per install of omnimarket this module has made.
+_INSTALLS: list[Path] = []
 _REAL = "dev-20261029143607-342000ec5702"
 _MISSING = "dev-20261029143607-000000000000"
 _IDENTITY_RULES = ",".join(
@@ -37,6 +41,81 @@ def _source(
     if override is not None:
         text += f'\n[tool.uv]\noverride-dependencies = ["omnibase-core{override}"]\n'
     return text
+
+
+def _external_env(cache: Path) -> dict[str, str]:
+    """An environment that sees neither this checkout nor any virtualenv of it."""
+    env = scrub_git_location_env()
+    for key in (
+        "PYTHONPATH",
+        "PYTHONHOME",
+        "VIRTUAL_ENV",
+        "UV_PROJECT_ENVIRONMENT",
+        "UV_PYTHON",
+    ):
+        env.pop(key, None)
+    env["PATH"] = os.pathsep.join(
+        location
+        for location in env["PATH"].split(os.pathsep)
+        if location
+        and not Path(location).resolve().is_relative_to(_WORKTREE)
+        and not {".venv", "venv", "builds-v0"}.intersection(Path(location).parts)
+    )
+    env["UV_CACHE_DIR"] = str(cache)
+    return env
+
+
+def _run_outside(
+    command: list[str], cwd: Path, env: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        command,
+        cwd=cwd,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=230,
+    )
+
+
+@pytest.fixture(scope="module")
+def external_install(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, dict[str, str]]:
+    """Install omnimarket once, from a directory outside the checkout, into an empty uv cache.
+
+    Returns the installed interpreter and the environment the CLI runs in.
+    """
+    outside = tmp_path_factory.mktemp("external-consumer")
+    assert not outside.resolve().is_relative_to(_WORKTREE)
+    env = _external_env(outside / "consumer-cache")
+    venv = outside / "consumer-env"
+    python = venv / "bin" / "python"
+    version = f"{sys.version_info.major}.{sys.version_info.minor}"
+    for command in (
+        ["uv", "venv", "--python", version, str(venv)],
+        [
+            "uv",
+            "pip",
+            "install",
+            "--python",
+            str(python),
+            f"omnimarket @ {_WORKTREE.as_uri()}",
+        ],
+    ):
+        result = _run_outside(command, outside, env)
+        assert result.returncode == 0, result.stdout + result.stderr
+    _INSTALLS.append(venv)
+    # The package the CLI imports is the installed copy, not the checkout's source.
+    located = _run_outside(
+        [str(python), "-c", "import omnimarket; print(omnimarket.__file__)"],
+        outside,
+        env,
+    )
+    assert located.returncode == 0, located.stdout + located.stderr
+    assert Path(located.stdout.strip()).resolve().is_relative_to(venv.resolve())
+    return python, env
 
 
 @pytest.mark.parametrize(("tag", "expected"), [(_REAL, []), (_MISSING, ["tag_absent"])])
@@ -78,6 +157,7 @@ def test_github_tag_identity(tmp_path: Path, tag: str, expected: list[str]) -> N
 )
 def test_cli_from_external_directory(
     tmp_path: Path,
+    external_install: tuple[Path, dict[str, str]],
     tag: str,
     spec: str,
     override: str | None,
@@ -92,32 +172,11 @@ def test_cli_from_external_directory(
     elif source_kind == "release":
         text = text[: text.index("[tool.uv.sources]")]
     (tmp_path / "pyproject.toml").write_text(text)
-    env = scrub_git_location_env()
-    for key in (
-        "PYTHONPATH",
-        "PYTHONHOME",
-        "VIRTUAL_ENV",
-        "UV_PROJECT_ENVIRONMENT",
-        "UV_PYTHON",
-    ):
-        env.pop(key, None)
-    worktree = Path(__file__).resolve().parents[4]
-    env["PATH"] = os.pathsep.join(
-        location
-        for location in env["PATH"].split(os.pathsep)
-        if location
-        and not Path(location).resolve().is_relative_to(worktree)
-        and not {".venv", "venv", "builds-v0"}.intersection(Path(location).parts)
-    )
-    env["UV_CACHE_DIR"] = str(tmp_path / "consumer-cache")
-    result = subprocess.run(
+    python, env = external_install
+    assert len(_INSTALLS) == 1, f"omnimarket was installed {len(_INSTALLS)} times"
+    result = _run_outside(
         [
-            "uv",
-            "run",
-            "--no-project",
-            "--with",
-            f"omnimarket @ {worktree.as_uri()}",
-            "python",
+            str(python),
             "-m",
             "omnimarket.nodes.node_dev_tag_lineage_effect.runtime_dev_tag_lineage",
             "pyproject.toml",
@@ -125,12 +184,8 @@ def test_cli_from_external_directory(
             "omnibase-core",
             *(["--rules", rules] if rules is not None else []),
         ],
-        cwd=tmp_path,
-        env=env,
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=230,
+        tmp_path,
+        env,
     )
     assert result.returncode == exit_code, result.stdout + result.stderr
     if rule is not None:
