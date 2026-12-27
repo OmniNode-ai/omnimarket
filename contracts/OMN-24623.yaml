@@ -34,6 +34,20 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+context:
+  ac_binding_provenance:
+    dod-omn24623-ac5-repo-secret-list:
+    - label: AC5
+      criterion_hash: e94dce5c45d5d2bc054be7c8f7dbbdd8accd6fb92bce02b01d465237baae0be3
+      proposed_by: lane=q-fwgreposecret-0031
+      accepted_by: lane=accept10-0322
+      accepted_at: '2026-12-27T04:40:00Z'
+    dod-omn24623-ac6-dry-run-read-back:
+    - label: AC6
+      criterion_hash: 792081a89cf8207d9a332ddce4e9ce0562831841210f9ce20601dae0b5d0d5ac
+      proposed_by: lane=q-fwgreposecret-0031
+      accepted_by: lane=accept10-0322
+      accepted_at: '2026-12-27T04:40:00Z'
 dod_evidence:
 - id: dod-omn24623-ac1-seal-and-put
   description: 'The org secret handler test: an allowlisted name reads the store by its declared reference, seals the value to the organization key (decrypting the captured encrypted_value with the test key pair returns the sentinel) and sends one PUT with the key id, the selected visibility and the repository ids; private visibility sends no ids; a retry with the same key is replayed.'
