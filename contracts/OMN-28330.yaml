@@ -18,6 +18,12 @@ context:
         proposed_by: lane=q-dryowed-0410
         accepted_by: lane=q-dryowedreader2-0715
         accepted_at: '2026-12-27T07:54:31Z'
+    dod-omn28330-reading-order:
+      - label: AC6
+        criterion_hash: 0f8d76567fca02f23adb224838d24b01dd0eda682820174f0cac5fbe1d862a2e
+        proposed_by: lane=q-dryorder-0850
+        accepted_by: lane=q-dryorderreader-1015
+        accepted_at: '2026-12-27T11:09:18Z'
 requirements:
   - id: req-omn28330-owed-readings
     statement: The readings the closer is missing become queue lines.
