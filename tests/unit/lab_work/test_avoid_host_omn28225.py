@@ -172,6 +172,26 @@ def test_avoid_host_with_no_other_host_exits_75_and_sends_nothing(
     assert [r.ran for r in pool.values()] == [[], []]
 
 
+def test_avoid_host_option_replaces_the_environment_default(
+    pool: dict[str, _Runner], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ONEX_LAB_AVOID_HOSTS", "worker-b")
+    listed = _hosts("--avoid-host", "worker-a")
+    assert listed.exit_code == 0, listed.output
+    assert _names(listed) == ["worker-b"]
+    ran = _run("--avoid-host", "worker-a")
+    assert ran.exit_code == 3, ran.output
+    assert (len(pool["worker-a"].ran), len(pool["worker-b"].ran)) == (0, 1)
+
+
+def test_avoid_host_run_prints_every_host_it_leaves_alone(
+    pool: dict[str, _Runner],
+) -> None:
+    ran = _run("--avoid-host", "worker-a", "--avoid-host", "worker-b")
+    assert f"worker-a: {LEFT}" in ran.stderr
+    assert f"worker-b: {LEFT}" in ran.stderr
+
+
 def test_avoid_host_naming_every_host_makes_hosts_exit_75(
     pool: dict[str, _Runner],
 ) -> None:
