@@ -8,6 +8,7 @@ summary: >-
   writes one row per delivery and publishes every stored row, and the closer reads the newest per ticket and label.
   A met reading carries a control that failed and takes its reader's start from the CLAIM of its own run; another payload
   under a stored key is kept as a contradiction. AC1 was delivered in omnibase_infra. AC4 stays open.
+  A second worker accepted AC5 and AC6 by hash; the records are on the items that bind them.
 delivers: [AC5, AC6]
 is_seam_ticket: false
 interface_change: false
@@ -69,6 +70,12 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_criterion_reading_publish_effect -q -k control_and_own_run
         cwd: .
+    ac_bindings:
+      - label: AC5
+        criterion_hash: a04da3511bbf1f9baa7723136d24c095cdc1dd2465d2828fdeb5523c9fcd22d8
+        proposed_by: lane=q-rsd-readingproducer-0655
+        accepted_by: lane=q-rsd-producerreader2-1310
+        accepted_at: "2026-12-27T14:04:27Z"
   - id: dod-omn28328-reading-contradiction
     description: A second payload under a key stays visible and a row stored before the control never counts as met.
     source: manual
@@ -78,6 +85,12 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_projection_criterion_reading -q -k contradiction_stays_visible
         cwd: .
+    ac_bindings:
+      - label: AC6
+        criterion_hash: 1fe5a091a25b0e2c7899669826b8252fc88929dcfc3a3e567881fbae1256c805
+        proposed_by: lane=q-rsd-readingproducer-0655
+        accepted_by: lane=q-rsd-producerreader2-1310
+        accepted_at: "2026-12-27T14:04:27Z"
   - id: dod-omn28328-reading-integration-proof
     description: Run the publisher and projection tests at the pushed revision on a lab worker. It binds no criterion.
     source: manual
