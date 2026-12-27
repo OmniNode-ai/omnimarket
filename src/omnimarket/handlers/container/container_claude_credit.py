@@ -48,6 +48,8 @@ def shared_admission(credits: ModelClaudeApiCreditsOverlay) -> Admission:
     waits = credits.counter
     if waits is None:
         raise ValueError("the setting names no wait for the counter")
+    if waits.database is None:
+        raise ValueError("the setting names no database for the counter")
     contract = yaml.safe_load(
         files(_NODE_PACKAGE).joinpath("contract.yaml").read_text(encoding="utf-8")
     )
@@ -59,6 +61,7 @@ def shared_admission(credits: ModelClaudeApiCreditsOverlay) -> Admission:
     store = PostgresReviewBudgetStore(
         postgres_connector(dsn, connect_timeout_seconds=waits.connect_timeout_seconds),
         lock_timeout_ms=waits.lock_timeout_ms,
+        database=waits.database,
     )
     return HandlerClaudeReviewBudgetAdmission(
         store=store,
