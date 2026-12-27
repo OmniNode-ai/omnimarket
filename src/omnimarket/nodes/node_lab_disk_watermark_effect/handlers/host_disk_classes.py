@@ -45,6 +45,8 @@ _UNIT = {"B": 1, "K": 1000, "M": 1000**2, "G": 1000**3, "T": 1000**4}
 class _Walk(NamedTuple):
     size: int
     newest: float
+    #: Something under the entry is there and could not be read, so ``size`` is short of it. A vanished path is not.
+    closed: bool = False
 
 
 def walk_entry(path: Path) -> _Walk:
@@ -55,14 +57,16 @@ def walk_entry(path: Path) -> _Walk:
     """
     size = 0
     newest = 0.0
+    closed = False
     seen: set[tuple[int, int]] = set()
     stack = [str(path)]
     while stack:
         current = stack.pop()
         try:
             info = os.lstat(current)
-        except OSError:
+        except OSError as exc:
             newest = float("inf")
+            closed = closed or not isinstance(exc, FileNotFoundError)
             continue
         newest = max(newest, info.st_mtime)
         if info.st_nlink > 1 and not stat.S_ISDIR(info.st_mode):
@@ -75,9 +79,12 @@ def walk_entry(path: Path) -> _Walk:
             try:
                 with os.scandir(current) as children:
                     stack.extend(child.path for child in children)
-            except OSError:
+            except OSError as exc:
                 newest = float("inf")
-    return _Walk(size, newest)
+                closed = closed or not isinstance(
+                    exc, (FileNotFoundError, NotADirectoryError)
+                )
+    return _Walk(size, newest, closed)
 
 
 class _Item(NamedTuple):
@@ -148,7 +155,7 @@ def _owner_name(uid: int) -> str:
 
 #: The classes whose walks are kept between runs. A uv-cache entry is written once. A lab_run folder is written while its
 #: run lives and then left (OMN-28167). Worktrees are edited deep inside at any time, so they are walked on every run.
-_KEPT_CLASSES = ("uv_cache", "lab_run", "temp")
+_KEPT_CLASSES = ("uv_cache", "lab_run")
 
 
 def _change_time_ns(entry: Path, info: os.stat_result, name: str) -> int | None:
@@ -157,7 +164,7 @@ def _change_time_ns(entry: Path, info: os.stat_result, name: str) -> int | None:
     A lab_run folder takes the newest of its own change time and its direct children's: a venv or checkout directly under
     it that gains or loses a name changes the child's time, not the folder's.
     """
-    if name == "uv_cache":
+    if name != "lab_run":
         return info.st_ctime_ns
     newest = info.st_ctime_ns
     try:
@@ -328,9 +335,9 @@ class HostDiskClassReader:
             entries = [
                 child
                 for child in entries_dir.iterdir()
-                # A temp folder's large entries are as often single files (lane logs) as folders.
+                # In the added classes a large entry is as often a single file (a lane log, a database file) as a folder.
                 if not child.is_symlink()
-                and (child.is_dir() or (name == "temp" and child.is_file()))
+                and (child.is_dir() or (name in OPTIONAL_CLASSES and child.is_file()))
             ]
         except OSError as exc:
             return ModelDiskClassReading(
@@ -338,18 +345,10 @@ class HostDiskClassReader:
                 status="unread",
                 unread_reason=f"root {root.path} unreadable ({type(exc).__name__})",
             )
-        if name == "lab_database":
-            # A database folder belongs to the database's own user: walked by another, it reads as a few kilobytes.
-            closed = sum(1 for child in entries if not os.access(child, os.R_OK))
-            if closed:
-                return ModelDiskClassReading(
-                    class_name=name,
-                    status="unread",
-                    unread_reason=f"{closed} of {len(entries)} entries not readable by this user",
-                )
         held = _held_names(entries_dir, refs) if refs is not None else set()
         groups: dict[tuple[str, str], list[_Item]] = {}
         total = 0
+        closed = 0
         cache_file = _class_cache_file(self._entry_cache_file, name)
         cached = _load_entry_cache(cache_file)
         kept_cache: dict[str, _CachedEntry] = {}
@@ -396,6 +395,7 @@ class HostDiskClassReader:
                     self._skipped[name] = self._skipped.get(name, 0) + 1
                     continue
                 size, newest = walked.size, walked.newest
+                closed += walked.closed
                 key = _dist_info_key(child) if name == "uv_cache" else (child.name, "")
                 if changed is not None and newest != float("inf"):
                     kept_cache[child.name] = _CachedEntry(
@@ -407,6 +407,14 @@ class HostDiskClassReader:
             )
             total += size
         self._save_entry_cache(cache_file, kept_cache)
+        # A database folder belongs to the database's own user, and /tmp holds other users' private folders: what this
+        # user could not open is not in the total, so an added class holding one is unread, never a short size (AC76).
+        if closed and name in OPTIONAL_CLASSES:
+            return ModelDiskClassReading(
+                class_name=name,
+                status="unread",
+                unread_reason=f"{closed} of {len(entries)} entries not readable by this user",
+            )
         built = [
             ModelDiskGroup(
                 package=key[0],

@@ -72,7 +72,7 @@ dod_evidence:
           bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_disk_watermark_effect/contract.yaml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -E "^disk_alarm:" > /dev/null'
         cwd: .
   - id: dod-omn28171-sudden-drop
-    description: A fall inside the window alarms once, and an unreadable database folder is unread.
+    description: A fall inside the window alarms once and names the class that grew; a class that cannot be read whole is unread.
     source: manual
     binds_ac: [AC76]
     checks:
