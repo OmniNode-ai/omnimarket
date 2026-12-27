@@ -60,6 +60,7 @@ _MIGRATION_DIR = (
 _MIGRATIONS = (
     _MIGRATION_DIR / "0000_create_runtime_error_fingerprints.sql",
     _MIGRATION_DIR / "0002_add_last_applied_event_id.sql",
+    _MIGRATION_DIR / "0003_add_applied_places.sql",
 )
 
 _T0 = datetime(2026, 9, 18, 23, 0, 0, tzinfo=UTC)
