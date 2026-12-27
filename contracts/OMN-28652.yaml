@@ -11,6 +11,20 @@ delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28652-warning-cause:
+      - label: AC1
+        criterion_hash: "sha256:f22553b320b3d80492a522306c176dd821c12dabb71cde32749cc6dc94c72ded"
+        proposed_by: lane=q-rsd-ladderwarn-1840
+        accepted_by: lane=q-rsd-ladderfmt-2115
+        accepted_at: '2026-12-27T21:58:27Z'
+    dod-omn28652-planted-traces:
+      - label: AC2
+        criterion_hash: "sha256:41814ec7fe6135031f224fb05230b847b41ef6ac0e85913dc41a38ef111d127c"
+        proposed_by: lane=q-rsd-ladderwarn-1840
+        accepted_by: lane=q-rsd-ladderfmt-2115
+        accepted_at: '2026-12-27T21:58:27Z'
 requirements:
   - id: req-omn28652-own-temp-root
     statement: A recorded diagnosis trace is compared on its proof test alone.

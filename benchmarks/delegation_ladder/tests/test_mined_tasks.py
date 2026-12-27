@@ -161,9 +161,7 @@ def test_the_focused_run_scrubs_the_machine_it_ran_on() -> None:
 
 
 @pytest.fixture
-def stuck_temp_root(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[Path]:
+def stuck_temp_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     """An invented shared pytest temp root holding folders that cannot be removed.
 
     A lab machine's real one collects such folders. pytest tries to remove them
