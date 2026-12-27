@@ -17,6 +17,9 @@ from omnimarket.models.model_host_down import (
     ModelHostDownRequest,
 )
 from omnimarket.models.model_repo_write_io import ModelRepoWriteRunner
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_container_restarts import (
+    ModelPodContainerRead,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby import (
     ModelDbPrimaryReading,
     ModelDbStandbySettings,
@@ -347,6 +350,16 @@ class ProtocolContainerRestartReader(Protocol):
         ...
 
 
+class PodsUnreadableError(Exception):
+    """kubectl could not read a namespace's pods, or its answer is not a pod list with containers."""
+
+
+class ProtocolPodRestartReader(Protocol):
+    def read(self, namespace: str, timeout: float) -> tuple[ModelPodContainerRead, ...]:
+        """Every container of the namespace's pods, or raise PodsUnreadableError; never an empty tuple."""
+        ...
+
+
 class JobsUnreadableError(Exception):
     """The cluster could not answer for a namespace, or the answer is not a Kubernetes Job list."""
 
@@ -531,6 +544,7 @@ __all__ = [
     "ManifestUnreadableError",
     "NodeKubeletUnreadableError",
     "OpenPrsUnreadableError",
+    "PodsUnreadableError",
     "ProjectionUnreadableError",
     "ProtocolAlarmDelivery",
     "ProtocolCanaryRunSource",
@@ -562,6 +576,7 @@ __all__ = [
     "ProtocolManifestSource",
     "ProtocolNodeKubeletReader",
     "ProtocolOpenPrReader",
+    "ProtocolPodRestartReader",
     "ProtocolProjectionNewestReader",
     "ProtocolQueuedJobReader",
     "ProtocolRestartBoundSource",

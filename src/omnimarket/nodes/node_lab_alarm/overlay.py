@@ -223,6 +223,30 @@ class ModelEscalationSettings(BaseModel):
     brief_dir: str = Field(min_length=1)
 
 
+class ModelPodRestartNamespace(BaseModel):
+    """One lab Kubernetes namespace and the restart bounds of its containers (OMN-23934); no bound is assumed."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    namespace: str = Field(min_length=1)
+    #: A container of this namespace restarted more often than this is an ALARM.
+    restart_bound: int = Field(ge=0)
+    #: Bounds by container name that replace ``restart_bound`` for that container.
+    container_bounds: dict[str, int] = Field(default_factory=dict)
+
+
+class ModelPodRestartSettings(BaseModel):
+    """The Kubernetes half of the container-restarts condition: which namespaces, reached how (OMN-23934)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    namespaces: tuple[ModelPodRestartNamespace, ...] = Field(min_length=1)
+    #: The argv prefix that reaches kubectl where the lab cluster is. Its identity needs ``get`` and ``list`` on ``pods``.
+    kubectl_command: tuple[str, ...] = Field(min_length=1)
+    #: The bound on one ``kubectl get pods``.
+    timeout_seconds: float = Field(gt=0)
+
+
 class ModelContainerRestartsSettings(BaseModel):
     """The container-restarts condition (OMN-23934): which lane's containers, whose bounds, reached how."""
 
@@ -236,6 +260,8 @@ class ModelContainerRestartsSettings(BaseModel):
     docker_command: tuple[str, ...] = Field(min_length=1)
     #: The bound on one ``docker inspect``, held here as data.
     timeout_seconds: float = Field(gt=0)
+    #: Absent, no cluster is read and the condition reads docker alone.
+    kubernetes: ModelPodRestartSettings | None = None
 
 
 class ModelRequiredSuccess(BaseModel):
@@ -862,6 +888,8 @@ __all__ = [
     "ModelManifestSettings",
     "ModelNodeUnreachableSettings",
     "ModelOnexDevImageStaleSettings",
+    "ModelPodRestartNamespace",
+    "ModelPodRestartSettings",
     "ModelRequiredSuccess",
     "ModelStaleIndeterminateSettings",
     "ModelVerdictRecordSettings",

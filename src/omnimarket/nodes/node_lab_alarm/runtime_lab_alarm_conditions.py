@@ -91,8 +91,10 @@ from omnimarket.nodes.node_lab_alarm.adapters.receipt_adapters import (
     HttpDeliveredShaSource,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.restart_adapters import (
+    InMemoryPodRestartReader,
     InMemoryRestartBounds,
     InMemoryRestartReader,
+    KubectlPodRestartReader,
     SshDockerRestartReader,
     YamlLaneManifestBounds,
 )
@@ -365,6 +367,7 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolK3sDatastoreReader,
     ProtocolLabHostTable,
     ProtocolNodeKubeletReader,
+    ProtocolPodRestartReader,
     ProtocolQueuedJobReader,
     ProtocolRestartBoundSource,
     ProtocolRouteLadderReader,
@@ -724,7 +727,19 @@ def build_container_restarts_handler(
         bounds=bounds,
         reader=reader,
         delivery=_delivery_for(overlay),
+        pods=_pod_restart_reader(overlay, settings),
     )
+
+
+def _pod_restart_reader(
+    overlay: ModelLabAlarmOverlay, settings: ModelContainerRestartsSettings
+) -> ProtocolPodRestartReader | None:
+    """None when the settings declare no cluster; else the reader of the overlay's backend."""
+    if settings.kubernetes is None:
+        return None
+    if overlay.bus.backend == "inmemory":
+        return InMemoryPodRestartReader()
+    return KubectlPodRestartReader(settings.kubernetes.kubectl_command)
 
 
 def _inmemory_job_reader(settings: ModelFailedJobsSettings) -> ProtocolJobReader:
