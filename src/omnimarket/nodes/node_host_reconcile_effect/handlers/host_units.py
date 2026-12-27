@@ -13,6 +13,7 @@ contract, is unread and never equal.
 from __future__ import annotations
 
 import hashlib
+import re
 import shlex
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
@@ -325,9 +326,11 @@ def message_row(report: ModelHostUnitsReport, *, to: str, at: datetime) -> str:
 
     stamp = at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     reason = " ".join(report.unread_reason.replace("|", "/").split()) or "none"
+    # An id ends in its row's from= and names one row, so each swept host sends under its own name.
+    sender = "onex-host-reconcile-" + re.sub(r"[^A-Za-z0-9_.:-]", "-", report.host)
     return (
-        f"{stamp} | MSG | from=onex-host-reconcile | to={to}"
-        f" | id={stamp}-onex-host-reconcile-{report.host} | ticket=OMN-28581 | host={report.host}"
+        f"{stamp} | MSG | from={sender} | to={to}"
+        f" | id={stamp}-{sender} | ticket=OMN-28581 | host={report.host}"
         f" | units_declared={report.declared} | units_compared={report.compared}"
         f" | differs={names(report.differs)} | installed={names(report.installed)}"
         f" | install_failed={names(report.install_failed)} | reported_only={names(report.reported_only)}"

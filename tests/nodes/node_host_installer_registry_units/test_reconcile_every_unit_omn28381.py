@@ -20,6 +20,10 @@ from typing import Literal
 import pytest
 import yaml
 
+from omnimarket.handlers.ledger_row_grammar import (
+    GOVERNED_LEDGER_NAMES,
+    row_refusals,
+)
 from omnimarket.models.host_installer_registry_units import (
     ModelRegistryUnitsRequest,
     ModelRegistryUnitsResult,
@@ -226,7 +230,7 @@ def test_the_message_names_the_units_compared_and_the_stale_ones(
         report, to="orchestrator", at=datetime(2026, 1, 1, tzinfo=UTC)
     )
 
-    assert " | MSG | from=onex-host-reconcile | to=orchestrator |" in row
+    assert " | MSG | from=onex-host-reconcile-h1 | to=orchestrator |" in row
     assert "units_declared=3 | units_compared=3" in row
     assert "differs=stale,rollout" in row
 
@@ -349,13 +353,16 @@ def reconcile(
     append: str | None = None,
     sweeper: str = "",
     ledger_name: str = "",
+    holder: str = "",
 ) -> tuple[Recorded, list[str], list[str]]:
     """Run the reconcile; return the host calls, the MSG rows written and the diagnostics."""
     root = setup_workspace(tmp_path, monkeypatch)
     me = sweeper or socket.gethostname()
-    for key, value in table(
-        tmp_path, {"name": me, "roles": ["desired-publisher"]}, {"name": "h1"}
-    ).items():
+    mine: dict[str, object] = {"name": me, "roles": ["desired-publisher"]}
+    other: dict[str, object] = {"name": "h1"}
+    if holder:  # ``holder`` has the sweeping role; this host is only listed
+        mine, other = {"name": me}, {"name": holder, "roles": ["desired-publisher"]}
+    for key, value in table(tmp_path, mine, other).items():
         monkeypatch.setenv(key, value)
     monkeypatch.setenv("ONEX_LEDGER_HOST_NAME", ledger_name)
     fake = Recorded()
@@ -417,6 +424,63 @@ def test_a_reconcile_on_a_host_that_is_not_the_sweeper_reads_nothing(
 
     assert fake.calls == []
     assert msgs == []
+
+
+def test_a_listed_lab_host_without_the_sweeping_role_reads_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, msgs, _ = reconcile(tmp_path, monkeypatch, holder="h1")
+
+    assert fake.calls == []
+    assert msgs == []
+
+
+SCRATCH_APPENDER = """
+import sys
+from pathlib import Path
+
+from omnimarket.handlers.ledger_row_grammar import (
+    refusal_for_payload,
+    refusal_for_state,
+)
+
+ledger, rows = Path(sys.argv[1]), sys.stdin.read()
+refusal = refusal_for_payload(rows, ledger.name) or refusal_for_state(
+    rows, ledger.read_text(), ledger.name
+)
+if refusal:
+    sys.exit(refusal)
+with ledger.open("a") as out:
+    out.write(rows)
+"""
+
+
+def test_the_ledger_grammar_accepts_the_msg_of_every_swept_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger = tmp_path / sorted(GOVERNED_LEDGER_NAMES)[0]
+    ledger.write_text("", encoding="utf-8")
+    appender = tmp_path / "scratch_append.py"
+    appender.write_text(SCRATCH_APPENDER, encoding="utf-8")
+    command_line = shlex.join([sys.executable, str(appender), str(ledger)])
+
+    _, _, said = reconcile(tmp_path, monkeypatch, append=command_line)
+
+    assert not [line for line in said if "not written" in line]
+    rows = ledger.read_text(encoding="utf-8").splitlines()
+    assert len(rows) == 2
+    assert all(f"| to={REAL_POLICY.report_to} |" in row for row in rows)
+
+
+@pytest.mark.parametrize("name", ["h1", "user@h2", "row name"])
+def test_the_msg_of_any_host_name_follows_the_grammar(name: str) -> None:
+    report = ModelHostUnitsReport(host=name, declared=1, compared=0, unread=("a",))
+
+    row = host_units.message_row(
+        report, to="orchestrator", at=datetime(2026, 1, 1, tzinfo=UTC)
+    )
+
+    assert row_refusals(row) == []
 
 
 def test_the_ledger_host_name_also_names_the_sweeping_host(
