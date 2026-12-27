@@ -10,6 +10,14 @@ delivers: ["AC8"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27013-duplicate-check-fixed-git-reads:
+      - label: AC8
+        criterion_hash: 1673196b31b50219b539587b317641fe5aff88b9198d8fadc554cc4584aeb9ec
+        proposed_by: lane=propen-2220
+        accepted_by: lane=accept8-0040
+        accepted_at: '2026-12-27T00:48:46Z'
 requirements:
   - id: "req-omn27013-head-fetch"
     statement: >-
