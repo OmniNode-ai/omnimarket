@@ -305,3 +305,18 @@ def test_a_create_with_any_silent_read_sends_nothing(
 
     print("SILENT", read, "exit", result.exit_code, "sent", len(sent))
     assert sent == []
+
+
+def test_a_head_the_clone_gets_only_from_the_fetch_is_still_diffed(
+    world: World,
+) -> None:
+    world.lane_branch("src/metrics.py", 15)
+    seed = world.root.parent / "seed"
+    git(seed, "checkout", "-q", "-b", "feat/late", "dev")
+    sha = commit_edit(seed, "src/metrics.py", 15, "late")
+    git(seed, "push", "-q", "origin", "HEAD:refs/pull/3000/head")
+    open_prs(world, {3000: ("feat/late", sha)})
+
+    found = {pr.number: pr.touch for pr in snapshot(world).open_prs}
+
+    assert found[3000] is not None
