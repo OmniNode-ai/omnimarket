@@ -41,6 +41,9 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_repositor
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
     RunningImageSettingUnreadError,
 )
+from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build import (
+    ModelRunningBuildObservation,
+)
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.contract_candidate_source import (
     ProtocolCloserRuntimeReceipts,
 )
@@ -63,6 +66,10 @@ _NOT_RELEASE = "the running image was not built from releases"
 _LAB_UNREAD = "the lab-pass receipts were not read"
 _NO_RECORD = "no plugin installation record"
 _RECORD_UNREAD = "the plugin installation record was not read"
+
+
+# Answers the running image's labels alone, or the observation of every expected workload, which carries them.
+ImageReader = Callable[[], Mapping[str, str] | ModelRunningBuildObservation | None]
 
 
 def _git(clone: Path, *args: str) -> str | None:
@@ -111,13 +118,16 @@ class ModelRunningReading(BaseModel):
     reasons: dict[str, str] = Field(default_factory=dict)
     # Repository name -> the unread setting that keeps it unproven, whatever receipts it has.
     unread_settings: dict[str, str] = Field(default_factory=dict)
+    # The expected workloads as observed; None when the image reader bound gives labels alone, or none is bound.
+    observation: ModelRunningBuildObservation | None = None
 
 
 class _ImageLabels:
     """The running image's labels, read at most once per ``read`` call."""
 
-    def __init__(self, reader: Callable[[], Mapping[str, str] | None] | None) -> None:
+    def __init__(self, reader: ImageReader | None) -> None:
         self._reader = reader
+        self.observation: ModelRunningBuildObservation | None = None
         self._labels: Mapping[str, str] | None = None
         self._read = False
         # What a reader that names why it read nothing said, after the plain sentence.
@@ -131,10 +141,18 @@ class _ImageLabels:
             self._read = True
             if self._reader is not None:
                 try:
-                    self._labels = self._reader()
+                    got = self._reader()
+                    self.observation = (
+                        got if isinstance(got, ModelRunningBuildObservation) else None
+                    )
+                    self._labels = (
+                        got.labels
+                        if isinstance(got, ModelRunningBuildObservation)
+                        else got
+                    )
                 except (OSError, ValueError, LookupError, RuntimeError) as exc:
-                    self._labels = None
                     self.unread = f"{_LABELS_UNREAD}: {exc}"
+                    self.observation = ModelRunningBuildObservation(unread=self.unread)
                     if isinstance(exc, RunningImageSettingUnreadError):
                         self.unread_setting = self.unread
         return self._labels
@@ -173,7 +191,7 @@ class RunningBuildReader:
         overlay: ModelCloseoutScopeOverlay,
         *,
         lab_pass: ProtocolCloserRuntimeReceipts | None,
-        image_labels: Callable[[], Mapping[str, str] | None] | None = None,
+        image_labels: ImageReader | None = None,
         plugin_record: Path | None = None,
     ) -> None:
         self._home = home
@@ -205,6 +223,7 @@ class RunningBuildReader:
             receipts=tuple(receipts),
             reasons=reasons,
             unread_settings=unread_settings,
+            observation=labels.observation,
         )
 
     def _receipts_of_entry(
@@ -385,12 +404,13 @@ class RunningBuildReader:
         rows = plugins.get(entry.plugin_id)
         if not isinstance(rows, list):
             return [], holds_none
-        shas: list[str] = []
-        for row in rows:
-            if isinstance(row, dict):
-                sha = row.get("gitCommitSha")
-                if isinstance(sha, str) and sha:
-                    shas.append(sha)
+        shas = [
+            sha
+            for row in rows
+            if isinstance(row, dict)
+            and isinstance(sha := row.get("gitCommitSha"), str)
+            and sha
+        ]
         if not shas:
             return [], holds_none
         return (
@@ -470,6 +490,7 @@ def repository_holds(
 
 
 __all__ = [
+    "ImageReader",
     "ModelRunningReading",
     "RunningBuildReader",
     "repository_holds",

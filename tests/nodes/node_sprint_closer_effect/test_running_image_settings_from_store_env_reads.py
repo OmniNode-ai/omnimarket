@@ -26,14 +26,15 @@ from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.handlers.overlay_store.backend_postgres import BackendPostgres
 from omnimarket.nodes.node_secret_store_effect.adapters import local_database_store
 from omnimarket.nodes.node_secret_store_effect.handlers import handler_secret_store
-from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
-    RunningImageLabels,
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_read import (
+    HandlerRunningBuildRead,
 )
 from tests.nodes.node_sprint_closer_effect import closeout_seam
 from tests.nodes.node_sprint_closer_effect.env_reads import EnvReads, Read
 from tests.nodes.node_sprint_closer_effect.test_running_image_settings_from_store import (
     ADDRESS,
     ADDRESS_NAME,
+    CLUSTER_READS,
     PATHS,
     RECORD,
     _decide,
@@ -248,25 +249,26 @@ class _Entry:
     ) -> None:
         self.world = closeout_seam.World(tmp_path, monkeypatch)
         self.seam = _Seam(monkeypatch)
+        self.seam.commit = self.world.sha
         _real_connections(self.seam, tmp_path, monkeypatch)
         self.monkeypatch, self.capsys = monkeypatch, capsys
         self.during_settings: list[Read] = []
         self.otherwise: list[Read] = []
 
     def decide(self, path: str) -> tuple[Any, closeout_seam.Linear]:
-        real_call = RunningImageLabels.__call__
+        real_call = HandlerRunningBuildRead.handle
         with self.monkeypatch.context() as patch:
             reads = EnvReads(patch)
             spans: list[tuple[int, int]] = []
 
-            def call(labels: RunningImageLabels) -> Any:
+            def call(handler: HandlerRunningBuildRead, request: Any) -> Any:
                 start = len(reads.seen)
                 try:
-                    return real_call(labels)
+                    return real_call(handler, request)
                 finally:
                     spans.append((start, len(reads.seen)))
 
-            patch.setattr(RunningImageLabels, "__call__", call)
+            patch.setattr(HandlerRunningBuildRead, "handle", call)
             decided = _decide(path, self.world, self.monkeypatch, self.capsys)
         assert spans, "the settings of the running image were never read"
         inside = {i for start, end in spans for i in range(start, end)}
@@ -310,10 +312,8 @@ def test_running_image_settings_from_store_stored_values_ask_only_the_connection
 ) -> None:
     outcome, linear = entry.decide(path)
     closeout_seam.assert_done(outcome, linear)
-    assert entry.seam.commands == [
-        ["invented-cluster-read", "get", "pods", "-n", "invented-space", "-o", "json"]
-    ]
-    assert entry.seam.registries == [ADDRESS]
+    assert entry.seam.commands == CLUSTER_READS
+    assert set(entry.seam.registries) == {ADDRESS}
     entry.assert_only_listed()
 
 
@@ -337,7 +337,7 @@ def test_running_image_settings_from_store_environment_address_beside_a_stored_o
     monkeypatch.setenv(ADDRESS_NAME, INVENTED_ADDRESS)
     outcome, linear = entry.decide(path)
     closeout_seam.assert_done(outcome, linear)
-    assert entry.seam.registries == [ADDRESS]
+    assert set(entry.seam.registries) == {ADDRESS}
     entry.assert_only_listed()
 
 

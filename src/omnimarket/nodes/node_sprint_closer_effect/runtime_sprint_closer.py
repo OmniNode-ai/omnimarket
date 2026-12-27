@@ -45,6 +45,12 @@ from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_ru
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
     HandlerDodCloseoutSweep,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_decision import (
+    HandlerRunningBuildHolds,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_read import (
+    HandlerRunningBuildRead,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     LiveSprintCloserSources,
     live_sources_from_env,
@@ -81,6 +87,8 @@ def live_sources(home_root: Path) -> LiveSprintCloserSources:
         home_root,
         closeout_node=decision_node,
         verifier_receipt=_ScheduledCloserProof().verifier_receipt,
+        running_read=HandlerRunningBuildRead(),
+        running_holds=HandlerRunningBuildHolds(),
     )
 
 

@@ -1,0 +1,660 @@
+"""A merge counts as running only when every expected workload serves an image that contains it (OMN-26906, AC5).
+
+Every name below is invented. The closer cases drive the closer's real construction and its ``run_ticket`` over an
+invented cluster and registry; the settings store, the list calls and the registry's HTTP answers are replaced. A
+passing lab receipt that covers the merge is always bound, so a held ticket is held beside that receipt. The decision
+cases give the typed observation to the decision handler; their expected lines were written before the function.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import subprocess
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pydantic import SecretStr
+
+from omnimarket.handlers import delegation_scenario_settings
+from omnimarket.handlers.overlay_store import declared_source
+from omnimarket.nodes.node_sprint_closer_effect.models import ModelSprintCloserPlan
+from tests.nodes.node_sprint_closer_effect import closeout_seam, closer_seam
+
+pytestmark = pytest.mark.unit
+
+ADDRESS = "http://registry.invented.test:5000"
+REPOSITORY = "invented/runtime"
+BASE_COMMIT = "a" * 40
+# The first is the one the closer used to look at alone; the faults go into the last.
+RUNTIME = "omninode-runtime"
+API = "invented-api"
+EFFECTS = "invented-effects"
+WORKLOADS = {RUNTIME: (RUNTIME,), API: ("server",), EFFECTS: ("server", "proxy")}
+MEDIA = "application/vnd.oci.image.manifest.v1+json"
+INDEX = "application/vnd.oci.image.index.v1+json"
+
+
+def _sha(data: bytes) -> str:
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+class _Registry:
+    """Images held as the bytes a registry answers, each under the digest of those bytes."""
+
+    def __init__(self) -> None:
+        self.answers: dict[str, bytes] = {}
+
+    def _put(self, kind: str, document: dict[str, Any]) -> str:
+        data = json.dumps(document).encode()
+        self.answers[f"{kind}/{_sha(data)}"] = data
+        return _sha(data)
+
+    def image(self, labels: dict[str, str]) -> str:
+        blob = self._put("blobs", {"config": {"Labels": labels}})
+        return self._put(
+            "manifests",
+            {"schemaVersion": 2, "mediaType": MEDIA, "config": {"digest": blob}},
+        )
+
+    def index(self, *children: str) -> str:
+        return self._put(
+            "manifests",
+            {
+                "schemaVersion": 2,
+                "mediaType": INDEX,
+                "manifests": [{"digest": child} for child in children],
+            },
+        )
+
+    def urlopen(self, request: urllib.request.Request, **_options: Any) -> Any:
+        kind, ref = request.full_url.split("/")[-2:]
+        return io.BytesIO(self.answers[f"{kind}/{ref}"])
+
+
+def _labels(commit: str | None) -> dict[str, str]:
+    labels = {
+        "org.opencontainers.image.revision": BASE_COMMIT,
+        "com.omninode.dev_build.runtime_base": f"invented-{BASE_COMMIT}",
+    }
+    if commit is not None:
+        labels["com.omninode.omnimarket_vcs_ref"] = commit
+    return labels
+
+
+def _reference(digest: str) -> str:
+    return f"registry.invented.test:5000/{REPOSITORY}@{digest}"
+
+
+class _Cluster:
+    """What the three list calls answer: healthy until a case changes it."""
+
+    def __init__(self, image_id: str) -> None:
+        self.deployments: dict[str, dict[str, Any]] = {}
+        self.replicasets: list[dict[str, Any]] = []
+        self.pods: list[dict[str, Any]] = []
+        self.commands: list[list[str]] = []
+        self.answers = True
+        self.after_first: list[dict[str, Any]] | None = None
+        for name, containers in WORKLOADS.items():
+            self.deployments[name] = {
+                "metadata": {
+                    "name": name,
+                    "uid": f"d-{name}",
+                    "generation": 3,
+                    "annotations": {"deployment.kubernetes.io/revision": "2"},
+                },
+                "spec": {"replicas": 1},
+                "status": {
+                    "observedGeneration": 3,
+                    "updatedReplicas": 1,
+                    "readyReplicas": 1,
+                },
+            }
+            self.replicaset(name, "new", "2")
+            self.replicaset(name, "old", "1")
+            self.pod(name, "new", "a", dict.fromkeys(containers, image_id))
+
+    def replicaset(self, deployment: str, age: str, revision: str) -> None:
+        self.replicasets.append(
+            {
+                "metadata": {
+                    "name": f"{deployment}-{age}1",
+                    "uid": f"r-{deployment}-{age}",
+                    "annotations": {"deployment.kubernetes.io/revision": revision},
+                    "ownerReferences": [
+                        {
+                            "kind": "Deployment",
+                            "name": deployment,
+                            "uid": f"d-{deployment}",
+                        }
+                    ],
+                }
+            }
+        )
+
+    def pod(
+        self,
+        deployment: str,
+        age: str,
+        suffix: str,
+        images: dict[str, str],
+        ready: bool = True,
+    ) -> dict[str, Any]:
+        pod = {
+            "metadata": {
+                "uid": f"p-{deployment}-{age}-{suffix}",
+                "ownerReferences": [
+                    {
+                        "kind": "ReplicaSet",
+                        "name": f"{deployment}-{age}1",
+                        "uid": f"r-{deployment}-{age}",
+                    }
+                ],
+            },
+            "status": {
+                "phase": "Running",
+                "conditions": [{"type": "Ready", "status": str(ready)}],
+                "containerStatuses": [
+                    {"name": name, "imageID": image} for name, image in images.items()
+                ],
+            },
+        }
+        self.pods.append(pod)
+        return pod
+
+    def pod_of(self, deployment: str) -> dict[str, Any]:
+        return next(
+            p
+            for p in self.pods
+            if p["metadata"]["uid"].startswith(f"p-{deployment}-new")
+        )
+
+    def set_image(self, deployment: str, container: str, image_id: str) -> None:
+        for status in self.pod_of(deployment)["status"]["containerStatuses"]:
+            if status["name"] == container:
+                status["imageID"] = image_id
+
+    def listing(self, kind: str) -> list[dict[str, Any]]:
+        if kind == "deployments":
+            return list(self.deployments.values())
+        if kind == "replicasets":
+            return self.replicasets
+        reads = sum(1 for argv in self.commands if argv[2] == "pods")
+        if reads > 1 and self.after_first is not None:
+            return self.after_first
+        return self.pods
+
+
+class _Store:
+    async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
+        if overlay_id != "sprint_closer_running_image":
+            return None
+        return {
+            "document": {
+                "namespace": "invented-space",
+                "cluster_command": "invented-cluster-read",
+                "expected_workloads": [
+                    {"deployment": name, "containers": list(containers)}
+                    for name, containers in WORKLOADS.items()
+                ],
+            }
+        }
+
+
+class _World:
+    """The closer's own wiring over the invented cluster, registry and a real clone with the ticket's merge."""
+
+    def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.closeout = closeout_seam.World(root, monkeypatch)
+        clone = self.closeout.clone
+        tree = closeout_seam._git(clone, "rev-parse", "HEAD^{tree}")
+        self.old = closeout_seam._git(clone, "commit-tree", tree, "-m", "before")
+        self.merge = self.closeout.sha
+        self.registry = _Registry()
+        self.good = self.registry.image(_labels(self.merge))
+        self.cluster = _Cluster(_reference(self.good))
+        store = _Store()
+        real_run = subprocess.run
+        cluster = self.cluster
+
+        def run(argv: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+            if argv[0] != "invented-cluster-read":  # the closer's git reads are real
+                return real_run(argv, **options)
+            cluster.commands.append(list(argv))
+            if not cluster.answers:
+                raise subprocess.CalledProcessError(1, argv, stderr="refused")
+            body = {"items": cluster.listing(argv[2])}
+            return subprocess.CompletedProcess(argv, 0, json.dumps(body))
+
+        async def secret(_reader: object, _folder: str, _name: str) -> SecretStr:
+            return SecretStr(ADDRESS)
+
+        monkeypatch.setattr(
+            declared_source, "resolve_declared_overlay_store", lambda *_a, **_k: store
+        )
+        monkeypatch.setattr(
+            delegation_scenario_settings.SecretStoreSettingsReader, "read", secret
+        )
+        monkeypatch.setattr(subprocess, "run", run)
+        monkeypatch.setattr(urllib.request, "urlopen", self.registry.urlopen)
+
+    def image(self, commit: str | None) -> str:
+        return _reference(self.registry.image(_labels(commit)))
+
+    def decide(self) -> tuple[Any, closeout_seam.Linear]:
+        linear = closeout_seam.Linear()
+        sources = self.closeout.sources(linear, live_image=True)
+        plan = ModelSprintCloserPlan(
+            project_id="p",
+            owner_assignees=(closer_seam.OWNER,),
+            actor="test (none)",
+            dry_run=False,
+        )
+        return sources.run_ticket(plan, closeout_seam.TICKET), linear
+
+
+@pytest.fixture
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _World:
+    return _World(tmp_path, monkeypatch)
+
+
+def _closes(world: _World) -> None:
+    outcome, linear = world.decide()
+    closeout_seam.assert_done(outcome, linear)
+
+
+def _holds(world: _World, *named: str) -> None:
+    outcome, linear = world.decide()
+    closeout_seam.assert_held(outcome, linear, *named)
+
+
+def test_running_build_covers_every_workload_healthy_set_closes(world: _World) -> None:
+    _closes(world)
+    listed = [argv[1:3] for argv in world.cluster.commands]
+    assert listed == [
+        ["get", kind] for kind in ("pods", "deployments", "replicasets") * 2
+    ]
+
+
+def _missing_workload(world: _World) -> None:
+    del world.cluster.deployments[EFFECTS]
+
+
+def _zero_copies(world: _World) -> None:
+    deployment = world.cluster.deployments[EFFECTS]
+    deployment["spec"]["replicas"] = 0
+    deployment["status"] = {"observedGeneration": 3}
+    world.cluster.pods.remove(world.cluster.pod_of(EFFECTS))
+
+
+def _older_image(world: _World) -> None:
+    world.cluster.set_image(EFFECTS, "server", world.image(world.old))
+    world.cluster.set_image(EFFECTS, "proxy", world.image(world.old))
+
+
+def _roll_old_pod_ready(world: _World) -> None:
+    """A surge: the new pod is not ready yet and the old one still is."""
+    world.cluster.pod_of(EFFECTS)["status"]["conditions"][0]["status"] = "False"
+    world.cluster.deployments[EFFECTS]["status"]["readyReplicas"] = 0
+    old = world.image(world.old)
+    world.cluster.pod(EFFECTS, "old", "a", {"server": old, "proxy": old})
+
+
+def _old_pod_outside_new_set(world: _World) -> None:
+    """The counts read complete and a pod of the earlier ReplicaSet still runs."""
+    good = _reference(world.good)
+    world.cluster.pod(EFFECTS, "old", "a", {"server": good, "proxy": good})
+
+
+def _pod_without_container(world: _World) -> None:
+    statuses = world.cluster.pod_of(EFFECTS)["status"]["containerStatuses"]
+    del statuses[1]
+
+
+def _two_images(world: _World) -> None:
+    deployment = world.cluster.deployments[EFFECTS]
+    deployment["spec"]["replicas"] = 2
+    deployment["status"].update(updatedReplicas=2, readyReplicas=2)
+    other = _reference(
+        world.registry.image({**_labels(world.merge), "invented": "rebuilt"})
+    )
+    world.cluster.pod(EFFECTS, "new", "b", {"server": other, "proxy": other})
+
+
+def _index(world: _World, second: str) -> None:
+    first = world.registry.image(_labels(world.merge))
+    other = world.registry.image({**_labels(second), "invented": "other platform"})
+    reference = _reference(world.registry.index(first, other))
+    world.cluster.set_image(EFFECTS, "server", reference)
+    world.cluster.set_image(EFFECTS, "proxy", reference)
+
+
+def _index_two_commits(world: _World) -> None:
+    _index(world, world.old)
+
+
+def _tag_without_digest(world: _World) -> None:
+    world.cluster.set_image(EFFECTS, "server", f"registry.invented.test/{REPOSITORY}:1")
+
+
+def _label_missing(world: _World) -> None:
+    world.cluster.set_image(EFFECTS, "server", world.image(None))
+    world.cluster.set_image(EFFECTS, "proxy", world.image(None))
+
+
+def _label_no_commit(world: _World) -> None:
+    short = world.image(world.merge[:12])
+    world.cluster.set_image(EFFECTS, "server", short)
+    world.cluster.set_image(EFFECTS, "proxy", short)
+
+
+def _digest_not_its_bytes(world: _World) -> None:
+    claimed = _sha(b"invented")
+    world.registry.answers[f"manifests/{claimed}"] = world.registry.answers[
+        f"manifests/{world.good}"
+    ]
+    world.cluster.set_image(EFFECTS, "server", _reference(claimed))
+    world.cluster.set_image(EFFECTS, "proxy", _reference(claimed))
+
+
+def _changed_between_reads(world: _World) -> None:
+    after = json.loads(json.dumps(world.cluster.pods))
+    after[-1]["metadata"]["uid"] = f"p-{EFFECTS}-new-z"
+    world.cluster.after_first = after
+
+
+def _cluster_unread(world: _World) -> None:
+    world.cluster.answers = False
+
+
+def _generation_unobserved(world: _World) -> None:
+    world.cluster.deployments[EFFECTS]["status"]["observedGeneration"] = 2
+
+
+def _count_unread(world: _World) -> None:
+    del world.cluster.deployments[EFFECTS]["status"]["updatedReplicas"]
+
+
+def _pod_missing(world: _World) -> None:
+    world.cluster.pods.remove(world.cluster.pod_of(EFFECTS))
+
+
+# case -> (the fault, words the hold names)
+FAULTS: dict[str, tuple[Any, tuple[str, ...]]] = {
+    "missing_workload": (_missing_workload, (f"{EFFECTS}: not found",)),
+    "zero_copies": (_zero_copies, (f"{EFFECTS}: no copy is wanted",)),
+    "older_image": (_older_image, (f"{EFFECTS}: ", "lacks the merge")),
+    "roll_old_pod_ready": (_roll_old_pod_ready, (f"{EFFECTS}: an old pod",)),
+    "old_pod_outside_new_set": (
+        _old_pod_outside_new_set,
+        (f"{EFFECTS}: an old pod",),
+    ),
+    "pod_without_container": (
+        _pod_without_container,
+        (f"{EFFECTS}: a pod runs no container proxy",),
+    ),
+    "two_images": (_two_images, (f"{EFFECTS}: container server has more than one",)),
+    "index_two_commits": (_index_two_commits, (f"{EFFECTS}: ", "two commits")),
+    "tag_without_digest": (_tag_without_digest, (f"{EFFECTS}: ", "no image digest")),
+    "label_missing": (_label_missing, (f"{EFFECTS}: ", "no full source commit")),
+    "label_no_commit": (_label_no_commit, (f"{EFFECTS}: ", "no full source commit")),
+    "digest_not_its_bytes": (_digest_not_its_bytes, (f"{EFFECTS}: ", "mismatch")),
+    "changed_between_reads": (_changed_between_reads, ("changed between two reads",)),
+    "cluster_unread": (_cluster_unread, ("the cluster was not read",)),
+    "generation_unobserved": (
+        _generation_unobserved,
+        (f"{EFFECTS}: the observed generation",),
+    ),
+    "count_unread": (_count_unread, (f"{EFFECTS}: not every wanted copy",)),
+    "pod_missing": (_pod_missing, (f"{EFFECTS}: the serving pods",)),
+}
+
+
+@pytest.mark.parametrize("case", sorted(FAULTS))
+def test_running_build_covers_every_workload_holds_beside_a_passing_lab_receipt(
+    world: _World, case: str
+) -> None:
+    fault, named = FAULTS[case]
+    fault(world)
+    _holds(world, *named)
+
+
+def test_running_build_covers_every_workload_index_of_one_commit_closes(
+    world: _World,
+) -> None:
+    _index(world, world.merge)
+    _closes(world)
+
+
+def test_running_build_covers_every_workload_two_new_copies_close(
+    world: _World,
+) -> None:
+    deployment = world.cluster.deployments[EFFECTS]
+    deployment["spec"]["replicas"] = 2
+    deployment["status"].update(updatedReplicas=2, readyReplicas=2)
+    good = _reference(world.good)
+    world.cluster.pod(EFFECTS, "new", "b", {"server": good, "proxy": good})
+    _closes(world)
+
+
+def test_running_build_covers_every_workload_ended_and_foreign_pods_are_not_serving(
+    world: _World,
+) -> None:
+    """A finished pod of the old ReplicaSet and a pod of another owner that only shares a name prefix."""
+    old = world.image(world.old)
+    ended = world.cluster.pod(EFFECTS, "old", "a", {"server": old, "proxy": old})
+    ended["status"]["phase"] = "Failed"
+    foreign = world.cluster.pod(RUNTIME, "new", "f", {RUNTIME: old})
+    foreign["metadata"]["ownerReferences"][0]["uid"] = "r-of-another-deployment"
+    _closes(world)
+
+
+def test_running_build_covers_every_workload_cluster_answering_again_closes(
+    world: _World,
+) -> None:
+    world.cluster.answers = False
+    _holds(world, "the cluster was not read")
+    world.cluster.answers = True
+    _closes(world)
+
+
+# The decision alone: typed observation and containment answers in, verdict out.
+
+MERGED, BEHIND, UNKNOWN = "1" * 40, "2" * 40, "3" * 40
+
+
+def _pod(current: bool = True, **images: str) -> dict[str, Any]:
+    return {"pod_id": "p", "current": current, "images": images or {"server": "i1"}}
+
+
+def _row(name: str, **changed: Any) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "deployment": name,
+        "containers": ["server"],
+        "found": True,
+        "generation_wanted": 4,
+        "generation_observed": 4,
+        "copies_wanted": 1,
+        "copies_updated": 1,
+        "copies_ready": 1,
+        "pods": [_pod()],
+    }
+    row.update(changed)
+    return row
+
+
+def _decide(*rows: dict[str, Any], **changed: Any) -> tuple[bool, list[str]]:
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_decision import (
+        HandlerRunningBuildDecision,
+    )
+    from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build import (
+        ModelRunningBuildDecisionRequest,
+    )
+
+    request = {
+        "observation": {
+            "workloads": list(rows),
+            "first_read": ["x"],
+            "second_read": ["x"],
+            **changed.pop("observation", {}),
+        },
+        "commits": {
+            "i1": {"commit": MERGED},
+            "i2": {"commit": MERGED},
+            "behind": {"commit": BEHIND},
+            "unknown": {"commit": UNKNOWN},
+            "short": {"commit": "abc123"},
+            "unread": {"reason": "no image digest"},
+        },
+        "contains": {MERGED: True, BEHIND: False, UNKNOWN: None},
+    }
+    request.update(changed)
+    verdict = HandlerRunningBuildDecision().handle(
+        ModelRunningBuildDecisionRequest.model_validate(request)
+    )
+    return verdict.running, list(verdict.reasons)
+
+
+DECISIONS: dict[str, tuple[list[dict[str, Any]], dict[str, Any], list[str]]] = {
+    "healthy": ([_row("a"), _row("b")], {}, []),
+    "unread": (
+        [],
+        {"observation": {"unread": "the cluster was not read: x"}},
+        ["not read: the cluster was not read: x"],
+    ),
+    "no_workload": ([], {}, ["no expected workload was read"]),
+    "changed": (
+        [_row("a")],
+        {"observation": {"second_read": ["y"]}},
+        ["the set of serving pods changed between two reads"],
+    ),
+    "not_found": (
+        [_row("a", found=False, pods=[], copies_wanted=None)],
+        {},
+        ["a: not found"],
+    ),
+    "generation": (
+        [_row("a", generation_observed=3)],
+        {},
+        ["a: the observed generation is not the wanted one"],
+    ),
+    "generation_unread": (
+        [_row("a", generation_wanted=None, generation_observed=None)],
+        {},
+        ["a: the observed generation is not the wanted one"],
+    ),
+    "wanted_zero": (
+        [_row("a", copies_wanted=0, copies_updated=None, copies_ready=None, pods=[])],
+        {},
+        ["a: no copy is wanted"],
+    ),
+    "wanted_unread": ([_row("a", copies_wanted=None)], {}, ["a: no copy is wanted"]),
+    "updated": (
+        [_row("a", copies_updated=0)],
+        {},
+        ["a: not every wanted copy is updated and ready"],
+    ),
+    "ready_unread": (
+        [_row("a", copies_ready=None)],
+        {},
+        ["a: not every wanted copy is updated and ready"],
+    ),
+    "old_pod": (
+        [_row("a", pods=[_pod(current=False)])],
+        {},
+        ["a: an old pod still serves"],
+    ),
+    "no_pod": (
+        [_row("a", pods=[])],
+        {},
+        ["a: the serving pods are not the wanted number"],
+    ),
+    "extra_pod": (
+        [_row("a", pods=[_pod(), _pod()])],
+        {},
+        ["a: the serving pods are not the wanted number"],
+    ),
+    "no_container": (
+        [_row("a", containers=["server", "proxy"])],
+        {},
+        ["a: a pod runs no container proxy"],
+    ),
+    "two_images": (
+        [
+            _row(
+                "a",
+                copies_wanted=2,
+                copies_updated=2,
+                copies_ready=2,
+                pods=[_pod(server="i1"), _pod(server="i2")],
+            )
+        ],
+        {},
+        ["a: container server has more than one image"],
+    ),
+    "image_unread": (
+        [_row("a", pods=[_pod(server="unread")])],
+        {},
+        ["a: an image has no full source commit (no image digest)"],
+    ),
+    "image_unknown_to_commits": (
+        [_row("a", pods=[_pod(server="other")])],
+        {},
+        ["a: an image has no full source commit (not read)"],
+    ),
+    "commit_short": (
+        [_row("a", pods=[_pod(server="short")])],
+        {},
+        ["a: an image has no full source commit (abc123)"],
+    ),
+    "containment_unread": (
+        [_row("a", pods=[_pod(server="unknown")])],
+        {},
+        [f"a: whether {UNKNOWN[:12]} contains the merge was not read"],
+    ),
+    "containment_absent": (
+        [_row("a")],
+        {"contains": {}},
+        [f"a: whether {MERGED[:12]} contains the merge was not read"],
+    ),
+    "lacks": (
+        [_row("a", pods=[_pod(server="behind")])],
+        {},
+        [f"a: {BEHIND[:12]} lacks the merge"],
+    ),
+    "two_rules_at_once": (
+        [_row("a", generation_observed=3, pods=[_pod(current=False, server="behind")])],
+        {},
+        [
+            "a: the observed generation is not the wanted one",
+            "a: an old pod still serves",
+            f"a: {BEHIND[:12]} lacks the merge",
+        ],
+    ),
+    "fault_in_the_last_of_three": (
+        [_row("a"), _row("b"), _row("c", pods=[_pod(server="behind")])],
+        {},
+        [f"c: {BEHIND[:12]} lacks the merge"],
+    ),
+    "order_of_the_record": (
+        [_row("z", found=False), _row("a", found=False)],
+        {"observation": {"second_read": []}},
+        [
+            "the set of serving pods changed between two reads",
+            "z: not found",
+            "a: not found",
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(DECISIONS))
+def test_running_build_covers_every_workload_decision(case: str) -> None:
+    rows, changed, expected = DECISIONS[case]
+    running, reasons = _decide(*rows, **json.loads(json.dumps(changed)))
+    assert reasons == expected
+    assert running is (not expected)

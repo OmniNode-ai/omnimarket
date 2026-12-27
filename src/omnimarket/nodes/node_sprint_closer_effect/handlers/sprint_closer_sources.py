@@ -22,6 +22,7 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import partial
 from importlib import resources
 from pathlib import Path
 from typing import Any, Protocol, cast
@@ -113,13 +114,15 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_recorded_
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_requirements import (
     read_requirements,
 )
-from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
-    RunningImageLabels,
-    read_registry_address,
-    read_running_image_settings,
-)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_proof import (
     with_declared_sources,
+)
+from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build import (
+    ModelRunningBuildReadRequest,
+)
+from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build_holds import (
+    ProtocolRunningBuildHolds,
+    ProtocolRunningBuildRead,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckRetryCause,
@@ -1281,7 +1284,7 @@ def _registry_address_name() -> str:
 
 
 def _running_image_declared() -> dict[str, Any]:
-    """The pod the node's contract says runs the runtime, and the folder the rollout's setting is held in."""
+    """The read's time limit and the folder the rollout's setting is held in, as the node's contract declares them."""
     text = (
         resources.files("omnimarket.nodes.node_sprint_closer_effect")
         .joinpath("contract.yaml")
@@ -1289,7 +1292,6 @@ def _running_image_declared() -> dict[str, Any]:
     )
     declared = yaml.safe_load(text)["sprint_closer"]["running_image"]
     return {
-        "deployment": str(declared["deployment"]),
         "timeout_seconds": int(declared["timeout_seconds"]),
         "registry_setting_folder": str(declared["registry_setting_folder"]),
     }
@@ -1321,6 +1323,8 @@ def live_sources_from_env(
     *,
     closeout_node: ProtocolCloseoutNode | None = None,
     verifier_receipt: VerifierReceipt | None = None,
+    running_read: ProtocolRunningBuildRead | None = None,
+    running_holds: ProtocolRunningBuildHolds | None = None,
 ) -> LiveSprintCloserSources:
     def setting(name: str) -> str:
         return os.environ.get(name, "").strip() or _contract_default(name)
@@ -1372,10 +1376,18 @@ def live_sources_from_env(
         return state
 
     closeout = None
-    if closeout_node is not None and verifier_receipt is not None:
-        running_image = _running_image_declared()
-        registry_folder = running_image.pop("registry_setting_folder")
-        registry_name = _registry_address_name()
+    if (
+        closeout_node is not None
+        and verifier_receipt is not None
+        and running_read is not None
+        and running_holds is not None
+    ):
+        declared = _running_image_declared()
+        reading = ModelRunningBuildReadRequest(
+            timeout_seconds=declared["timeout_seconds"],
+            registry_setting_name=_registry_address_name(),
+            registry_setting_folder=declared["registry_setting_folder"],
+        )
         closeout = CloseoutDecision(
             node=closeout_node,
             verifier_receipt=verifier_receipt,
@@ -1383,13 +1395,8 @@ def live_sources_from_env(
             overlay=with_declared_sources(overlay, _declared_running_receipts()),
             verdicts=DoneVerdictStore(state_dir),
             receipts=build_runtime_receipts(process_environment()),
-            image_labels=RunningImageLabels(
-                settings=read_running_image_settings,
-                registry_address=lambda: read_registry_address(
-                    registry_name, registry_folder
-                ),
-                **running_image,
-            ),
+            running_holds=running_holds,
+            image_labels=partial(running_read.handle, reading),
             plugin_record=Path(
                 setting("ONEX_SPRINT_CLOSER_PLUGIN_RECORD")
             ).expanduser(),
