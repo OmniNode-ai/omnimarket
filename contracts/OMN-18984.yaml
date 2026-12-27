@@ -51,3 +51,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_ci_steps_never_cut_shared_clone_omn18984.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn18984-ci-base-fetch:
+      - label: AC9
+        criterion_hash: sha256:53006069502794c02da713f187d7b998be56f46c8cfb5c9f32ebc16f60a47b6b
+        proposed_by: lane=q-rsd-cidepth-1805
+        accepted_by: lane=q-cidepthreader-2030
+        accepted_at: '2026-12-27T22:55:02Z'
