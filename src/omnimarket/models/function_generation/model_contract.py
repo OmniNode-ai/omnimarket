@@ -275,6 +275,8 @@ def _refuse_non_import(line: str) -> None:
     one = len(body) == 1 and "\n" not in line
     if not one or not isinstance(body[0], ast.Import | ast.ImportFrom):
         raise ValueError(f"not one import statement: {line!r}")
+    if any(alias.name == "*" for alias in body[0].names):
+        raise ValueError(f"an import line names what it imports: {line!r}")
     if isinstance(body[0], ast.ImportFrom) and body[0].module == "__future__":
         raise ValueError(f"a future import is written by the program: {line!r}")
 
@@ -289,6 +291,13 @@ class ModelFunctionSpec(ModelLevelSpec):
         min_length=1,
         description="A planted wrong body its checks must refuse before they count.",
     )
+    more_wrong_bodies: tuple[str, ...] = Field(
+        default=(),
+        description="Further wrong versions; a check counts when any one fails at its assertion.",
+    )
+
+    def wrong_versions(self) -> tuple[str, ...]:
+        return (self.wrong_body, *self.more_wrong_bodies)
 
     _known_result = field_validator("result")(_checked_type)
 

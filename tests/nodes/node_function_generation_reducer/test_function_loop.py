@@ -51,6 +51,7 @@ from omnimarket.nodes.node_function_generation_reducer.handlers import (
     handler_function_generation_reducer as reducer_module,
 )
 from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import (
+    forbidden_construct,
     proven_by,
     reaching,
     sent_code,
@@ -125,6 +126,13 @@ class Run:
         return [e for e in self.sent if isinstance(e, ModelGenerationEnded)]
 
 
+def proofs(run: Run, out: ModelGenerationReduceOutput) -> ModelGenerationReduceOutput:
+    """Run every planted wrong version of ``out`` and return what the last one led to."""
+    for proof in run.tests(out):
+        out = run.feed(run_tests(proof))
+    return out
+
+
 def start(
     max_tries: int | None = 3, data: Any = None
 ) -> tuple[Run, dict[str, ModelDelegationRequest]]:
@@ -134,10 +142,7 @@ def start(
     if data is not None:
         contract = ModelGenerationContract.model_validate(data)
         request = request.model_copy(update={"contract": contract})
-    out = run.feed(request)
-    for proof in run.tests(out):
-        run.feed(run_tests(proof))
-    return run, run.tasks(out)
+    return run, run.tasks(proofs(run, run.feed(request)))
 
 
 def judged(
@@ -345,11 +350,12 @@ def test_stuck_is_named_apart_from_unserved_which_is_no_try() -> None:
 
 def test_no_level_is_skipped_a_part_waits_for_every_proof_and_function() -> None:
     run = Run()
-    out = run.feed(run_request())
-    tasks = run.tasks(out)
-    for name in ("line_total", "discounted", "cart_total"):
+    tasks = run.tasks(proofs(run, run.feed(run_request())))
+    for name in ("line_total", "discounted"):
         out = judged(run, tasks[name], RIGHT[name])
         assert not [t for t in run.tests(out) if t.level is EnumGenerationLevel.PART]
+    out = judged(run, tasks["cart_total"], RIGHT["cart_total"])
+    assert [t for t in run.tests(out) if t.level is EnumGenerationLevel.PART]
 
 
 def test_an_answer_to_an_older_contract_is_dropped() -> None:
@@ -451,6 +457,7 @@ def test_import_lines_that_import_are_written_into_every_module() -> None:
     ]
     assert modules
     assert all(line in m for m in modules)
+    going = _proven(going)
     assert any(isinstance(e, ModelDelegationRequest) for e in going.emissions)
 
 
@@ -500,7 +507,7 @@ def test_a_call_nobody_answers_ends_the_run_as_unserved() -> None:
 def test_a_call_is_stamped_with_the_latest_tick_not_the_run_start() -> None:
     """Delegation expires a request emitted long before it arrives, so a late call must not carry the start time."""
     run = Run()
-    run.feed(run_request())
+    proofs(run, run.feed(run_request()))
     run.feed(_tick(1000))
     again = run.feed(_tick(1060))
     sent = [e for e in again.emissions if isinstance(e, ModelDelegationRequest)]
@@ -514,7 +521,7 @@ def _cart_data() -> Any:
 
 def _answered(data: Any, function: str, body: str) -> ModelGenerationReduceOutput:
     """The reducer's reaction to the test verdict on one answer for ``function``."""
-    started = _start(data)
+    started = _proven(_start(data))
     names = [
         e.function
         for e in started.emissions
@@ -633,11 +640,21 @@ def _record_data(
     }
 
 
+def _proven(out: ModelGenerationReduceOutput) -> ModelGenerationReduceOutput:
+    """Run the planted wrong versions ``out`` sent, to what the last one led to."""
+    for proof in [e for e in out.emissions if isinstance(e, ModelTestRunRequest)]:
+        out = _feed(out, run_tests(proof))
+    return out
+
+
 def _imported(data: Any) -> ModelGenerationReduceOutput:
     started = _start(data)
     assert not any(isinstance(e, ModelDelegationRequest) for e in started.emissions)
     (run,) = [e for e in started.emissions if isinstance(e, ModelTestRunRequest)]
-    return _feed(started, run_tests(run))
+    imported = _feed(started, run_tests(run))
+    if imported.state is None or imported.state.outcome is not None:
+        return imported
+    return _proven(imported)
 
 
 _PRICED = "return Priced(item.name, kind is Kind.DEAR, item.price * 2)"
@@ -1965,3 +1982,282 @@ def test_repair_order_the_code_sent_along_holds_nothing_a_check_wrote() -> None:
     assert sent_code("def broken(:", "") == ""
     assert sent_code('"""MARK"""', "") == ""
     assert sent_code("if x:\n    'MARK'\nreturn x", "") == "if x:\n    pass\nreturn x"
+
+
+# -- ready before the first call (AC15) ----------------------------------------
+
+_HERE = "from tests.nodes.node_function_generation_reducer.generation_fixtures import"
+
+
+def _shelf_data(rule: str = "Return one finding with the reason contradiction.") -> Any:
+    """The lost run of the wrong case: the closed list sits in a field of a field."""
+    note = {"shelves": [{"reasons": ["contradiction"], "note": "n"}]}
+    check = {
+        "id": "audit_one",
+        "function": "audit",
+        "requirements": [1],
+        "arguments": [{"name": "count", "value": _typed("int", 1)}],
+        "expected": _typed("Audit", note),
+        "source": "rule",
+    }
+    spec = {"requirements": [{"number": 1, "text": rule}], "done": [check]}
+    function = {
+        "name": "audit",
+        "parameters": [{"name": "count", "type": "int"}],
+        "result": "Audit",
+        "requirements": spec["requirements"],
+        "done": [check],
+        "wrong_body": "return None",
+    }
+    return {
+        "task": "Audit a shelf.",
+        "imports": [f"{_HERE} Audit, EnumShelfReason, Shelf"],
+        "parts": [
+            {
+                "name": "one",
+                "functions": [function],
+                "level": spec | {"done": [{**check, "id": "level_one"}]},
+            }
+        ],
+        "workflow": spec | {"done": [{**check, "id": "flow_one"}]},
+        "runtime": spec | {"done": [{**check, "id": "run_one"}]},
+    }
+
+
+def _weak_data(*wrong: str) -> Any:
+    """The lost run of the weak check: ``disc_none`` passes the wrong body ``return amount``."""
+    data = _cart_data()
+    function = data["parts"][0]["functions"][1]
+    function["wrong_body"] = wrong[0]
+    function["more_wrong_bodies"] = list(wrong[1:])
+    return data
+
+
+def _asked(out: ModelGenerationReduceOutput) -> list[ModelDelegationRequest]:
+    return [e for e in out.emissions if isinstance(e, ModelDelegationRequest)]
+
+
+def _ran(data: Any) -> tuple[Run, list[ModelGenerationReduceOutput]]:
+    """The run of ``data`` through its imports and proofs, every step kept."""
+    run = Run()
+    contract_ = ModelGenerationContract.model_validate(data)
+    steps = [run.feed(run_request().model_copy(update={"contract": contract_}))]
+    queue = run.tests(steps[0])
+    while queue and not run.ended():
+        steps.append(run.feed(run_tests(queue.pop(0))))
+        queue.extend(run.tests(steps[-1]))
+    return run, steps
+
+
+def test_ready_before_first_call_shows_every_member_of_a_list_in_a_record_field() -> (
+    None
+):
+    _run, steps = _ran(_shelf_data())
+    (task,) = _asked(steps[-1])
+    assert (
+        "EnumShelfReason (enum): CONTRADICTION='contradiction', MISSING='missing'"
+        in task.prompt
+    )
+    assert task.prompt.count("EnumShelfReason (enum):") == 1
+    assert "Shelf (model): reasons: " in task.prompt
+
+
+def test_ready_before_first_call_shows_a_list_the_imports_name() -> None:
+    data = _cart_data()
+    data["imports"] = [f"{_HERE} Audit"]
+    _run, steps = _ran(data)
+    prompts = [t.prompt for t in _asked(steps[-1])]
+    assert prompts
+    assert all("MISSING='missing'" in p for p in prompts)
+
+
+def test_ready_before_first_call_reads_the_lists_through_the_test_effect() -> None:
+    data = _cart_data()
+    data["imports"] = [
+        "from omnimarket.models.function_generation import ModelCheckResult"
+    ]
+    run = Run()
+    contract_ = ModelGenerationContract.model_validate(data)
+    out = run.feed(run_request().model_copy(update={"contract": contract_}))
+    runner = HandlerFunctionGenerationTest(
+        time_limit=lambda: ModelFunctionGenerationTestOverlay(test_timeout_seconds=60)
+    )
+    run.feed(runner.handle(run.tests(out)[0]))
+    assert run.state is not None
+    records = run.state.records
+    assert any(r.startswith("ModelCheckResult (model): ") for r in records)
+    (listed,) = [r for r in records if r.startswith("EnumCheckFailure (enum): ")]
+    assert "ASSERTION='assertion', ERROR='error'" in listed
+
+
+def test_ready_before_first_call_refuses_a_type_it_cannot_read() -> None:
+    data = _cart_data()
+    data["imports"] = [f"{_HERE} Unreadable"]
+    run, steps = _ran(data)
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.REFUSED
+    assert "Unreadable cannot be read" in end.error
+    assert not [t for step in steps for t in _asked(step)]
+
+
+def test_ready_before_first_call_refuses_a_list_no_import_brings_in() -> None:
+    data = _cart_data()
+    data["parts"][0]["functions"][0]["requirements"][0]["text"] = (
+        "Give exactly one reason of EnumShelfReason."
+    )
+    run, steps = _ran(data)
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.REFUSED
+    assert "EnumShelfReason" in end.error
+    assert end.function == "line_total"
+    assert not [t for step in steps for t in _asked(step)]
+
+
+def test_ready_before_first_call_announces_what_the_judge_refuses() -> None:
+    run, tasks = start()
+    prompt = tasks["discounted"].prompt
+    others = [n for n in contract().functions() if n != "discounted"]
+    bodies = [
+        "import os",
+        "from os import sep",
+        "global x",
+        "nonlocal x",
+        *(f"{name}()" for name in others),
+    ]
+    refusals = {forbidden_construct(b, "discounted", (), others) for b in bodies}
+    assert "" not in refusals
+    block = prompt.split("is refused without a test:\n")[1]
+    said = set(re.findall(r"^[^\n]* (?:are|is) forbidden\.$", block, re.M))
+    assert said == refusals
+    cart = tasks["cart_total"].prompt
+    assert "Calls to receipt are forbidden." in cart
+    assert "Calls to line_total are forbidden." not in cart
+    assert run.state is not None
+
+
+def test_ready_before_first_call_asks_nothing_until_every_proof_returned() -> None:
+    run = Run()
+    out = run.feed(run_request())
+    assert not _asked(out)
+    waiting = run.tests(out)
+    assert [t.item for t in waiting] == [
+        "line_total",
+        "discounted",
+        "cart_total",
+        "receipt",
+    ]
+    for proof in waiting[:-1]:
+        assert not _asked(run.feed(run_tests(proof)))
+    assert len(_asked(run.feed(run_tests(waiting[-1])))) == 3
+    assert run.state is not None
+    assert {"part_ten", "part_two", "print_one", "flow_one"} <= set(
+        run.state.unproven_joined
+    )
+    assert not set(run.state.unproven_joined) & run.state.proven
+
+
+def test_ready_before_first_call_refuses_a_weak_check_with_no_model_call() -> None:
+    run, steps = _ran(_weak_data("return amount"))
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.REFUSED
+    assert (end.function, end.test) == ("discounted", "disc_none")
+    assert not [t for step in steps for t in _asked(step)]
+
+
+@pytest.mark.parametrize("wrong", ["return missing_name", "raise RuntimeError('boom')"])
+def test_ready_before_first_call_takes_no_crash_for_a_proof(wrong: str) -> None:
+    run, steps = _ran(_weak_data(wrong))
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.REFUSED
+    assert end.function == "discounted"
+    assert not [t for step in steps for t in _asked(step)]
+
+
+def test_ready_before_first_call_takes_any_of_several_wrong_versions() -> None:
+    run, steps = _ran(_weak_data("return amount", "return 0"))
+    assert not run.ended()
+    assert len(_asked(steps[-1])) == 3
+    assert run.state is not None
+    assert {"disc_ten", "disc_none"} <= run.state.refuted
+
+
+def test_ready_before_first_call_proves_a_joined_check_on_the_real_assembly() -> None:
+    run, tasks = start()
+    for name in ("line_total", "discounted"):
+        judged(run, tasks[name], RIGHT[name])
+    (lone,) = run.tests(run.answer(tasks["cart_total"], RIGHT["cart_total"]))
+    (part,) = run.tests(run.feed(run_tests(lone)))
+    (planted,) = run.tests(run.feed(run_tests(part)))
+    assert planted.level is EnumGenerationLevel.PART
+    assert RIGHT["line_total"] in planted.module_source
+    assert "stand-in" not in planted.module_source
+    run.feed(run_tests(planted))
+    assert run.state is not None
+    assert {"part_ten", "part_two"} <= run.state.proven
+
+
+def _one_proof_out() -> tuple[Run, ModelTestRunRequest]:
+    run = Run()
+    waiting = run.tests(run.feed(run_request()))
+    for proof in waiting[1:]:
+        run.feed(run_tests(proof))
+    return run, waiting[0]
+
+
+def test_ready_before_first_call_a_doubled_or_late_proof_changes_nothing() -> None:
+    run, last = _one_proof_out()
+    assert len(_asked(run.feed(run_tests(last)))) == 3
+    before = run.state
+    again = run.feed(run_tests(last))
+    assert again.dropped
+    assert not again.emissions
+    assert run.state == before
+
+
+def test_ready_before_first_call_a_lost_proof_is_sent_again_then_named() -> None:
+    run, lost = _one_proof_out()
+    run.feed(_tick(1))
+    out = run.feed(_tick(62))
+    (again,) = run.tests(out)
+    assert again.item == lost.item
+    assert not _asked(out)
+    assert run.feed(run_tests(lost)).dropped
+    run.feed(_tick(63))
+    run.feed(_tick(124))
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.UNSERVED
+    assert end.function == "line_total"
+
+
+def test_ready_before_first_call_a_proof_answered_late_lets_the_run_go_on() -> None:
+    run, _lost = _one_proof_out()
+    run.feed(_tick(1))
+    (again,) = run.tests(run.feed(_tick(62)))
+    assert len(_asked(run.feed(run_tests(again)))) == 3
+
+
+def test_ready_before_first_call_keeps_the_error_of_the_code_it_shows() -> None:
+    run, tasks = start(max_tries=5)
+    out = judged(
+        run, tasks["line_total"], "return price * quantity if quantity > 1 else 0"
+    )
+    assert run.state is not None
+    kept = dict(run.state.gates["function:line_total"].errors)
+    out = judged(run, run.tasks(out)["line_total"], "return price * quantity + 7000")
+    prompt = run.tasks(out)["line_total"].prompt
+    asked = re.search(r"Its source:\ndef test_(\w+)", prompt)
+    assert asked
+    shown = prompt.split("Its error: ")[1].split("\nAn answer that")[0]
+    assert shown.strip() == kept[asked[1]].strip()
+
+
+def test_ready_before_first_call_keeps_the_error_after_a_refused_form() -> None:
+    run, tasks = start(max_tries=5)
+    out = judged(
+        run, tasks["line_total"], "return price * quantity if quantity > 1 else 0"
+    )
+    out = run.answer(run.tasks(out)["line_total"], "import os\nreturn 1")
+    prompt = run.tasks(out)["line_total"].prompt
+    shown = prompt.split("Its error: ")[1].split("\nAn answer that")[0]
+    assert "forbidden" not in shown
+    assert "It led to: Import statements are forbidden." in prompt

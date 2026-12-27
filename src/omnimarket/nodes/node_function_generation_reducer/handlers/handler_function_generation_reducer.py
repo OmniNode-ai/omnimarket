@@ -8,6 +8,8 @@ Exemplar: ``node_code_eval_trial_reducer`` (stored state and one message give th
 
 The same rule serves every level (the level is a field of a gate):
 
+0. no model is asked before every function check of every part failed at its own assertion on a planted
+   wrong version, and every closed list a rule names is one the question shows;
 1. a part's functions are asked of a model all at once, each alone;
 2. an answer is judged alone, its callees replaced by stand-ins; it joins only after it passed;
 3. every function ready: the part is tested; every part passed: the workflow is tested;
@@ -30,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import datetime
 from uuid import UUID
 
@@ -46,6 +49,7 @@ from omnimarket.models.delegation.wire.model_delegation_request import (
 )
 from omnimarket.models.function_generation import (
     OPEN_RUNS_KEY,
+    EnumCheckFailure,
     EnumGateStatus,
     EnumGenerationLevel,
     EnumRunOutcome,
@@ -118,6 +122,8 @@ class _Run:
         self.bodies = dict(state.bodies)
         self.candidates = dict(state.candidates)
         self.ready = set(state.ready)
+        self.refuted = set(state.refuted)
+        self.unproven_joined = state.unproven_joined
         self.proven = set(state.proven)
         self.added = dict(state.added_checks)
         self.origins = dict(state.origins)
@@ -162,6 +168,8 @@ class _Run:
                 "candidates": self.candidates,
                 "ready": frozenset(self.ready),
                 "proven": frozenset(self.proven),
+                "refuted": frozenset(self.refuted),
+                "unproven_joined": self.unproven_joined,
                 "added_checks": self.added,
                 "origins": self.origins,
                 "gates": self.gates,
@@ -290,23 +298,83 @@ class _Run:
                     error=f"{checks[result.check_id][0]}: {result.error}",
                 )
                 return
-        self.records = tuple(r.detail for r in results.results if r.detail)
-        self.start_part()
+        lines = (line for r in results.results for line in r.detail.splitlines())
+        self.records = tuple(dict.fromkeys(lines))
+        self.prove_first()
+
+    def unshown_list(self) -> tuple[str, str] | None:
+        """A closed list a rule names that no question would show."""
+        shown = {r.split(" (enum): ")[0] for r in self.records if " (enum): " in r}
+        texts = [("", self.contract.task)]
+        texts += [(name, spec.rule()) for name, spec in self.specs.items()]
+        for function, text in texts:
+            for named in re.findall(r"\bEnum[A-Z][A-Za-z0-9_]*", text):
+                if named not in shown:
+                    return function, named
+        return None
+
+    def prove_first(self) -> None:
+        """Before any model call: every function check is put to every planted wrong version."""
+        if gap := self.unshown_list():
+            self.close(
+                EnumRunOutcome.REFUSED,
+                level=EnumGenerationLevel.FUNCTION,
+                item=gap[0] or _IMPORTS,
+                function=gap[0],
+                error=(
+                    f"the closed list {gap[1]} is named, and no import line brings it in"
+                ),
+            )
+            return
+        levels = (*(p.level for p in self.contract.parts), self.contract.workflow)
+        self.unproven_joined = tuple(c.id for level in levels for c in level.done)
+        for name, spec in self.specs.items():
+            for wrong in spec.wrong_versions():
+                self.send_tests(
+                    ModelPendingCall(
+                        function=name,
+                        gate=_gate_key(EnumGenerationLevel.FUNCTION, name),
+                        proof=True,
+                    ),
+                    EnumGenerationLevel.FUNCTION,
+                    name,
+                    render.lone_module_source(self.contract, name, wrong),
+                    spec.done,
+                    stand_ins=True,
+                )
+
+    def on_planted(
+        self, call: ModelPendingCall, results: ModelTestRunCompleted
+    ) -> None:
+        """A wrong version ran; the first model call waits for all of them."""
+        self.refuted |= {
+            r.check_id
+            for r in results.results
+            if not r.passed and r.failure == EnumCheckFailure.ASSERTION
+        }
+        waiting = [c for c in self.pending.values() if c.proof]
+        if any(c.function == call.function for c in waiting):
+            return
+        done = self.specs[call.function].done
+        if left := [c for c in done if c.id not in self.refuted]:
+            test = left[0].id
+            said = next((r.error for r in results.results if r.check_id == test), "")
+            self.close(
+                EnumRunOutcome.REFUSED,
+                level=EnumGenerationLevel.FUNCTION,
+                item=call.function,
+                function=call.function,
+                test=test,
+                error=(
+                    "a gap of the contract: no wrong body fails at the assertion of "
+                    f"this check ({said or 'the wrong body passes it'})"
+                ),
+            )
+        elif not waiting:
+            self.start_part()
 
     def start_part(self) -> None:
         for spec in self.contract.parts[self.part_index].functions:
-            self.send_tests(
-                ModelPendingCall(
-                    function=spec.name,
-                    gate=_gate_key(EnumGenerationLevel.FUNCTION, spec.name),
-                    proof=True,
-                ),
-                EnumGenerationLevel.FUNCTION,
-                spec.name,
-                render.lone_module_source(self.contract, spec.name, spec.wrong_body),
-                spec.done,
-                stand_ins=True,
-            )
             self.send_delegation(
                 spec.name,
                 render.task_prompt(
@@ -433,14 +501,18 @@ class _Run:
     def unproven(self, gate: ModelGateState) -> tuple[ModelDoneCheck, ...]:
         return tuple(c for c in self.gate_checks(gate) if c.id not in self.proven)
 
-    def prove(self, gate: ModelGateState) -> None:
+    def wrong_version(self, function: str, version: int) -> str:
+        versions = self.specs[function].wrong_versions()
+        return versions[min(version, len(versions) - 1)]
+
+    def prove(self, gate: ModelGateState, version: int = 0) -> None:
         """Run a wrong body beside the passing one, against the checks not yet proven."""
         unproven = self.unproven(gate)
         # A boundary check asks only for a type: its wrong body returns none, in a run of its own.
         valued = tuple(c for c in unproven if c.returns_type is None)
         checks = valued or unproven
         wrong = {
-            c.function: self.specs[c.function].wrong_body
+            c.function: self.wrong_version(c.function, version)
             if valued
             else "return object()"
             for c in checks
@@ -455,7 +527,9 @@ class _Run:
                 self.contract, {**self.bodies, **wrong}, list(self.specs)
             )
         self.send_tests(
-            ModelPendingCall(function=function, gate=key, confirm=True),
+            ModelPendingCall(
+                function=function, gate=key, confirm=True, version=version
+            ),
             gate.level,
             gate.item,
             module,
@@ -470,6 +544,14 @@ class _Run:
         )
         sent = {r.check_id for r in results.results}
         if left := [c for c in self.unproven(gate) if c.id in sent]:
+            after = call.version + 1
+            if any(
+                c.returns_type is None
+                and after < len(self.specs[c.function].wrong_versions())
+                for c in left
+            ):
+                self.prove(gate, after)
+                return
             check = left[0]
             said = next(r for r in results.results if r.check_id == check.id)
             self.close(
@@ -847,6 +929,14 @@ class _Run:
             body, function, self.specs[function].calls, list(self.specs)
         )
 
+    def present_errors(
+        self, gate: ModelGateState, function: str, refused: dict[str, str]
+    ) -> dict[str, str]:
+        """A refused answer's error never replaces the error of the code still shown."""
+        if gate.level is EnumGenerationLevel.FUNCTION and function not in self.bodies:
+            return {**gate.errors, **refused}
+        return {**refused, **gate.errors}
+
     def refuse_form(self, call: ModelPendingCall, body: str, reason: str) -> None:
         """A construct the contract forbids is a try, and no test runs on it."""
         level, item = call.gate.split(":", 1)
@@ -857,7 +947,7 @@ class _Run:
         gate = gate.model_copy(
             update={
                 "tries": gate.tries + 1,
-                "errors": {**gate.errors, test: reason},
+                "errors": self.present_errors(gate, call.function, {test: reason}),
                 "failed_answers": (
                     *gate.failed_answers,
                     ModelFailedAnswer(body=body, error=reason, check_id=test),
@@ -921,7 +1011,7 @@ class _Run:
         if kept or first_of_level:
             update |= {"passing": after, "errors": errors}
         else:
-            update["errors"] = {**gate.errors, **errors}
+            update["errors"] = self.present_errors(gate, call.function, errors)
         failed_body = ""
         if gate.level is EnumGenerationLevel.FUNCTION:
             candidate = self.candidates.pop(call.function)
@@ -1003,6 +1093,13 @@ class _Run:
 
     def passed(self, gate: ModelGateState) -> None:
         self.put_gate(gate)
+        if gate.level is EnumGenerationLevel.FUNCTION:
+            # A wrong version already failed these before the first model call.
+            self.proven |= {
+                c.id
+                for c in self.gate_checks(gate)
+                if c.id in self.refuted and c.id in gate.passing
+            }
         if self.unproven(gate):
             self.prove(gate)
         elif gate.level is EnumGenerationLevel.FUNCTION:
@@ -1162,15 +1259,7 @@ class _Run:
         elif call.confirm:
             self.on_proof(call, results)
         elif call.proof:
-            if all(r.passed for r in results.results):
-                self.close(
-                    EnumRunOutcome.REFUSED,
-                    level=EnumGenerationLevel.FUNCTION,
-                    item=call.function,
-                    function=call.function,
-                    error="its checks pass the planted wrong body",
-                )
-                return
+            self.on_planted(call, results)
         elif call.baseline:
             self.on_baseline(call, results)
         else:
@@ -1321,7 +1410,7 @@ class HandlerFunctionGenerationReducer:
         elif message.contract.imports:
             run.check_imports()
         else:
-            run.start_part()
+            run.prove_first()
         return ModelGenerationReduceOutput(
             state=run.state(), emissions=tuple(run.emissions)
         )

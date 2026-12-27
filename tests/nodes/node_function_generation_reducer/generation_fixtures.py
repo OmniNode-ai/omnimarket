@@ -14,7 +14,7 @@ from uuid import UUID
 from omnibase_core.models.delegation.wire.model_delegation_result import (
     ModelDelegationResult,
 )
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from omnimarket.models.function_generation import (
     ModelCheckResult,
@@ -45,6 +45,28 @@ class Priced(NamedTuple):
     name: str
     taxed: bool
     price: int
+
+
+class EnumShelfReason(Enum):
+    CONTRADICTION = "contradiction"
+    MISSING = "missing"
+
+
+class Shelf(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    reasons: tuple[EnumShelfReason, ...]
+    note: str
+
+
+class Audit(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    shelves: tuple[Shelf, ...]
+
+
+# A field type nothing defines: the type cannot be read.
+Unreadable = create_model("Unreadable", other=("NoSuchType", ...))
 
 
 RIGHT = {

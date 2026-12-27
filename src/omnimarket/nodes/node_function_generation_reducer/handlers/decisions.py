@@ -97,6 +97,35 @@ def oscillates(history: Sequence[str]) -> bool:
     return last == third_last and last != middle and not last.endswith("#")
 
 
+FORBIDDEN_STATEMENTS: tuple[tuple[type[ast.stmt], str], ...] = (
+    (ast.Import, "Import statements are forbidden."),
+    (ast.ImportFrom, "From-import statements are forbidden."),
+    (ast.Global, "Global statements are forbidden."),
+    (ast.Nonlocal, "Nonlocal statements are forbidden."),
+)
+
+
+def _call_refusal(name: str) -> str:
+    return f"Calls to {name} are forbidden."
+
+
+def refused_calls(
+    function: str, allowed: Collection[str], others: Collection[str]
+) -> tuple[str, ...]:
+    """The module's functions this one may not call."""
+    return tuple(n for n in others if n not in allowed and n != function)
+
+
+def restrictions(
+    function: str, allowed: Collection[str], others: Collection[str]
+) -> tuple[str, ...]:
+    """Every sentence the judge can refuse a body of this function with."""
+    return (
+        *(sentence for _, sentence in FORBIDDEN_STATEMENTS),
+        *(_call_refusal(n) for n in refused_calls(function, allowed, others)),
+    )
+
+
 def forbidden_construct(
     body: str, function: str, allowed: Collection[str], others: Collection[str]
 ) -> str:
@@ -106,18 +135,15 @@ def forbidden_construct(
     except SyntaxError:
         return ""
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            return "Import statements are forbidden."
-        if isinstance(node, ast.ImportFrom):
-            return "From-import statements are forbidden."
-        if isinstance(node, ast.Global):
-            return "Global statements are forbidden."
-        if isinstance(node, ast.Nonlocal):
-            return "Nonlocal statements are forbidden."
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-            name = node.func.id
-            if name in others and name not in allowed and name != function:
-                return f"Calls to {name} are forbidden."
+        for kind, sentence in FORBIDDEN_STATEMENTS:
+            if isinstance(node, kind):
+                return sentence
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in refused_calls(function, allowed, others)
+        ):
+            return _call_refusal(node.func.id)
     return ""
 
 
@@ -169,6 +195,7 @@ def sent_code(body: str, known: str) -> str:
 
 
 __all__ = [
+    "FORBIDDEN_STATEMENTS",
     "choose_blame",
     "choose_failing_test",
     "forbidden_construct",
@@ -177,5 +204,7 @@ __all__ = [
     "overdue_calls",
     "proven_by",
     "reaching",
+    "refused_calls",
+    "restrictions",
     "sent_code",
 ]

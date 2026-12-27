@@ -35,12 +35,6 @@ context:
         proposed_by: "lane=q-rsd-funcloop-0225"
         accepted_by: "lane=q-rsd-loopreader-1615"
         accepted_at: "2026-12-26T17:42:00Z"
-    dod-omn28423-levels:
-      - label: AC6
-        criterion_hash: "93b2f98dd24d811733b9e9c431484998f582b80a7f19829f5d8de2a4042b51f5"
-        proposed_by: "lane=q-rsd-funcloop-0225"
-        accepted_by: "lane=q-rsd-loopreader-1615"
-        accepted_at: "2026-12-26T17:42:00Z"
     dod-omn28423-contract:
       - label: AC7
         criterion_hash: "71b815fa95e378688005c04f8e06ccbc1f29e4a921ec92572c72f96559500ca4"
@@ -89,7 +83,7 @@ context:
         proposed_by: "lane=q-rsd-looprepair-1505"
         accepted_by: "lane=q-rsd-loopreader-1615"
         accepted_at: "2026-12-26T17:42:00Z"
-delivers: [AC1, AC2, AC3, AC4, AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14]
+delivers: [AC1, AC2, AC3, AC4, AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14, AC15]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: []
@@ -107,7 +101,8 @@ requirements:
       - id: AC4
         statement: "AC4: the orchestrator only passes events to the reducer and sends its commands, one event per task, verdict and end"
       - id: AC6
-        statement: "AC6: nothing moves up a level before its own tests pass"
+        statement: >-
+          AC6: nothing moves up a level before its own tests pass: a function is joined only after its own tests pass, the joined part is tested before it goes into its workflow, and the workflow is tested as a whole before it goes to a runtime. On an attributable failure above function level, return one named item with a reproducing check proven against a wrong body. Without attribution, record unassigned with level, check and evidence. Change no item on that basis. Continue only with an independently justified, budgeted step or stop with a named outcome
       - id: AC7
         statement: "AC7: the whole job is one typed contract that every step reads, and a gap in it refuses the run"
       - id: AC8
@@ -128,7 +123,10 @@ requirements:
           AC13: a run whose tests pass closes once as tests_passed, and it reads as works only when a separate runtime verdict matches its run id, artifact digest, contract digest, check revision and child obligations; a late verdict for an older digest promotes nothing
       - id: AC14
         statement: >-
-          AC14: after a failed run the loop repairs a failing helper first and tests the assembled job again before its caller is touched, blames a caller only on a failed obligation of that caller or a replay of the exact inputs at the boundary, leaves any other failure unassigned, and when the same frozen checks fail as A, then B, then A again asks once for the whole part, once per run also across a restart, inside the stored limits
+          AC14: after a failed run the loop repairs a failing helper first and tests the assembled job again before its caller is touched, blames a caller only on a failed obligation of that caller or a replay of the exact inputs at the boundary, and leaves any other failure unassigned. A helper observing its declared error contract is not at fault. Treat invalid input as caller evidence only with proof of the boundary violation. Collapse adjacent equal nonempty sets of failed check IDs within one gate and frozen check revision. On A→B→A with A≠B and budget remaining, request the whole part at most once per run across restarts. This changes generation scope only. Test bottom up as AC6 requires. Reject atomically, then resume within limits or finish stuck
+      - id: AC15
+        statement: >-
+          AC15: before the first model call the loop refuses a contract by name when a closed list that a rule or a result type uses is not shown with each member and its value, a forbidden construct the judge refuses is not announced, or a check that no planted wrong version fails at its own assertion exists; every refusal costs no model call, and a joined check that cannot be proven before the parts exist is recorded as unproven and proven on the real assembly
 evidence_requirements:
   - kind: tests
     description: Run the function generation tests.
@@ -138,6 +136,17 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: dod-omn28423-ready-before-first-call
+    description: >-
+      Every closed list is shown with its members, what the judge refuses is announced from its own list, and no
+      question is sent while a function check is unproven.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC15]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k ready_before_first_call
+        cwd: .
   - id: dod-omn28423-repair-order
     description: A failing helper is repaired before its caller; what cannot be judged is unassigned; one whole attempt.
     source: manual

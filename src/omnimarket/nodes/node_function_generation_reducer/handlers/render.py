@@ -17,6 +17,7 @@ from omnimarket.models.function_generation import (
     record_name,
 )
 from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import (
+    restrictions,
     sent_code,
 )
 
@@ -36,8 +37,9 @@ _SAME = """def _same(left, right):
     if fields is not None:
         return all(_same(getattr(left, k), getattr(right, k)) for k in fields) and left == right
     return left == right"""
-# Reads a record's fields from the type itself.
-_DESCRIBE = """def _describe(record):
+# Reads every closed list and record type reached from a type, from the type itself.
+_DESCRIBE = """def _describe(root, required=True):
+    import dataclasses
     import enum
     import typing
 
@@ -46,18 +48,57 @@ _DESCRIBE = """def _describe(record):
     def show(kind):
         return kind.__name__ if isinstance(kind, type) else str(kind)
 
-    if isinstance(record, type) and issubclass(record, enum.Enum):
-        kind, items = "enum", [f"{m.name}={m.value!r}" for m in record]
-    elif isinstance(record, type) and issubclass(record, pydantic.BaseModel):
-        kind = "model"
-        items = [f"{n}: {show(f.annotation)}" for n, f in record.model_fields.items()]
-    elif isinstance(record, type) and issubclass(record, tuple) and hasattr(record, "_fields"):
-        kind = "named tuple"
-        hints = typing.get_type_hints(record)
-        items = [f"{n}: {show(hints.get(n, object))}" for n in record._fields]
-    else:
-        raise TypeError(f"{record!r} is no pydantic model, named tuple or enum")
-    return record.__name__ + " (" + kind + "): " + ", ".join(items)"""
+    def members(kind):
+        if not isinstance(kind, type):
+            return None
+        if issubclass(kind, enum.Enum):
+            return "enum", [f"{m.name}={m.value!r}" for m in kind], []
+        if issubclass(kind, pydantic.BaseModel):
+            word, fields = "model", {n: f.annotation for n, f in kind.model_fields.items()}
+        elif issubclass(kind, tuple) and hasattr(kind, "_fields"):
+            hints = typing.get_type_hints(kind)
+            word, fields = "named tuple", {n: hints.get(n, object) for n in kind._fields}
+        elif dataclasses.is_dataclass(kind):
+            hints = typing.get_type_hints(kind)
+            word, fields = "dataclass", {f.name: hints[f.name] for f in dataclasses.fields(kind)}
+        elif typing.is_typeddict(kind):
+            word, fields = "typed dict", typing.get_type_hints(kind)
+        else:
+            return None
+        return word, [f"{n}: {show(a)}" for n, a in fields.items()], list(fields.values())
+
+    lines, seen = [], set()
+
+    def walk(kind):
+        if isinstance(kind, (str, typing.ForwardRef)):
+            raise TypeError(f"the type {kind!r} cannot be read")
+        if isinstance(kind, list):
+            for inner in kind:
+                walk(inner)
+            return
+        origin = typing.get_origin(kind)
+        if origin is typing.Literal:
+            return
+        args = typing.get_args(kind)
+        if origin is typing.Annotated:
+            args = args[:1]
+        for inner in args:
+            walk(inner)
+        found = None if kind in seen else members(kind)
+        if found is None:
+            return
+        seen.add(kind)
+        word, items, inner_types = found
+        lines.append(kind.__name__ + " (" + word + "): " + ", ".join(items))
+        for inner in inner_types:
+            walk(inner)
+
+    if members(root) is None:
+        if required:
+            raise TypeError(f"{root!r} is no pydantic model, named tuple or enum")
+        return ""
+    walk(root)
+    return "\\n".join(lines)"""
 _UNPARSED = 'raise NotImplementedError("the answer did not parse")'
 
 _EXEMPLAR = """Example of a correct answer for another function:
@@ -273,6 +314,17 @@ def import_checks(contract: ModelGenerationContract) -> dict[str, tuple[str, str
             f"def test_record_{index}(record_property) -> None:\n{body}"
             f"    record_property('fields', _describe({name}))\n",
         )
+    named = sorted(
+        n
+        for n in contract.imported_names() - set(contract.record_types())
+        if "." not in n
+    )
+    for index, name in enumerate(named):
+        checks[f"imported_{index}"] = (
+            f"{name} cannot be read as a type",
+            f"def test_imported_{index}(record_property) -> None:\n{body}"
+            f"    record_property('fields', _describe({name}, False))\n",
+        )
     seen: set[tuple[str, str]] = set()
     for check in contract.checks():
         for words, value in check.values():
@@ -291,7 +343,8 @@ def import_checks(contract: ModelGenerationContract) -> dict[str, tuple[str, str
 def import_test_source(contract: ModelGenerationContract) -> str:
     """One test per import line, record type and record value, so each is named."""
     tests = [source for _, source in import_checks(contract).values()]
-    return "\n\n".join([_DESCRIBE, *tests] if contract.record_types() else tests)
+    described = any("_describe(" in test for test in tests)
+    return "\n\n".join([_DESCRIBE, *tests] if described else tests)
 
 
 def stand_in(spec: ModelFunctionSpec) -> str:
@@ -492,6 +545,12 @@ def _present_code(contract: ModelGenerationContract, bodies: Mapping[str, str]) 
     return module_source(contract, {n: b for n, b in shown.items() if b}, names)
 
 
+def _announced(specs: Mapping[str, ModelFunctionSpec], name: str) -> list[str]:
+    """What the judge refuses in this function, from the judge's own list."""
+    said = restrictions(name, specs[name].calls, list(specs))
+    return [f"A body of {name} with one of these is refused without a test:", *said]
+
+
 def whole_prompt(
     contract: ModelGenerationContract,
     names: Sequence[str],
@@ -504,11 +563,19 @@ def whole_prompt(
         _EXEMPLAR,
         f"\nTask: {contract.task}",
         *(["The module starts with:", *contract.imports] if contract.imports else []),
-        *(["The record types, with their fields:", *records] if records else []),
+        *(
+            [
+                "The record types and closed lists, with their fields and members:",
+                *records,
+            ]
+            if records
+            else []
+        ),
         "All functions of the module (signature, then numbered requirements):",
         *(f"{s.signature()}\n{s.rule()}" for s in specs.values()),
         "Present code of the module:",
         _present_code(contract, bodies),
+        *(line for name in names for line in _announced(specs, name)),
         f"Repairs of single functions went back and forth. The failing checks: {failing}",
         f"Write every function of this list again, together: {', '.join(names)}. "
         "Reply with one python code block holding these functions and nothing else.",
@@ -530,11 +597,19 @@ def task_prompt(
         _EXEMPLAR,
         f"\nTask: {contract.task}",
         *(["The module starts with:", *contract.imports] if contract.imports else []),
-        *(["The record types, with their fields:", *records] if records else []),
+        *(
+            [
+                "The record types and closed lists, with their fields and members:",
+                *records,
+            ]
+            if records
+            else []
+        ),
         "All functions of the module (signature, then numbered requirements):",
         *(f"{s.signature()}\n{s.rule()}" for s in specs.values()),
         "Present code of the module:",
         _present_code(contract, bodies),
+        *_announced(specs, function),
     ]
     if failing is not None:
         # The test as it is run: the function's own against stand-ins, a sent-down one joined.

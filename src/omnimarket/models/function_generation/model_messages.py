@@ -295,6 +295,7 @@ class ModelPendingCall(BaseModel):
         description="The wrong body run beside a passing answer, to prove its checks.",
     )
     baseline: bool = False
+    version: int = Field(default=0, description="Which wrong version a confirm ran.")
     imports: bool = False
     whole: bool = Field(default=False, description="Part of the whole attempt.")
     waiting_since: datetime | None = Field(
@@ -334,6 +335,14 @@ class ModelGenerationState(BaseModel):
     ready: frozenset[str] = frozenset()
     proven: frozenset[str] = Field(
         default=frozenset(), description="The ids of the proven checks."
+    )
+    refuted: frozenset[str] = Field(
+        default=frozenset(),
+        description="Function checks a planted wrong version failed at its own assertion.",
+    )
+    unproven_joined: tuple[str, ...] = Field(
+        default=(),
+        description="Joined checks no wrong version can be put to before the parts exist.",
     )
     added_checks: dict[str, tuple[ModelDoneCheck, ...]] = Field(default_factory=dict)
     origins: dict[str, ModelRepairOrigin] = Field(default_factory=dict)
