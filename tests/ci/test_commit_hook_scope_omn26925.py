@@ -20,6 +20,7 @@ import os
 import re
 import shlex
 import subprocess
+import tarfile
 from pathlib import Path
 from typing import Any
 
@@ -236,3 +237,58 @@ def test_a_new_worktree_starts_the_type_check_from_the_last_passing_cache(
         _type_check(tmp_path / "third", tools, log) == 0
     )  # a broken seed costs time only
     assert log.read_text().split()[-1] == "cold"
+
+
+def _plant_seed(seed: Path, staging: Path, marker: str, mtime: float) -> None:
+    staging.mkdir(exist_ok=True)
+    (staging / "meta").write_text(marker, encoding="utf-8")
+    with tarfile.open(seed, "w") as archive:
+        archive.add(staging, arcname=".mypy_cache")
+    os.utime(seed, (mtime, mtime))
+
+
+def _seed_marker(seed: Path) -> str:
+    with tarfile.open(seed) as archive:
+        member = archive.extractfile(".mypy_cache/meta")
+        assert member is not None
+        return member.read().decode().strip()
+
+
+@pytest.mark.parametrize(
+    ("seed_age_past_base", "expected"),
+    [(3600, "x"), (-60, "planted")],
+    ids=["older-than-base-is-remade", "newer-than-base-is-kept"],
+)
+def test_mypy_cache_seed_is_remade_when_the_base_branch_has_moved_past_it(
+    tmp_path: Path, seed_age_past_base: int, expected: str
+) -> None:
+    tools, log = tmp_path / "tools", tmp_path / "runs.log"
+    tools.mkdir()
+    (tools / "uv").write_text(_FAKE_UV, encoding="utf-8")
+    (tools / "uv").chmod(0o755)
+    clone = tmp_path / "clone"
+
+    def git(*args: str) -> str:
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+        done = subprocess.run(
+            ["git", *identity, *args],
+            cwd=clone,
+            env=scrub_git_location_env(os.environ),
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return done.stdout.strip()
+
+    clone.mkdir()
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "base")
+    git("update-ref", "refs/remotes/origin/dev", "HEAD")
+    base_time = int(git("log", "-1", "--format=%ct"))
+    git("worktree", "add", "-q", "--detach", str(tmp_path / "worktree"))
+    seed = clone / ".git" / "onex-mypy-cache.tar"
+    _plant_seed(seed, tmp_path / "staging", "planted", base_time - seed_age_past_base)
+
+    assert _type_check(tmp_path / "worktree", tools, log) == 0
+    assert log.read_text().split() == ["seeded"]
+    assert _seed_marker(seed) == expected

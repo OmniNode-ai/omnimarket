@@ -2934,15 +2934,19 @@ repos:
       # OMN-26925: every worktree and push snapshot starts with no .mypy_cache, and a cold check of the tree took
       # 537 s on a loaded lab host (93 s cold, 8 s seeded on an idle one). An empty worktree takes the last
       # passing cache of this clone; mypy itself rechecks each file whose content or dependencies differ, and
-      # reads an entry it cannot parse as missing. The archive is replaced by a rename, at most once a day, and
-      # only after a pass.
+      # reads an entry it cannot parse as missing. The archive is replaced by a rename, only after a pass.
+      # OMN-24650: it is replaced when it is older than the current base commit (origin/dev), not once a day.
+      # Timed on one lab host at one head: 20 s and 32 s from a 13-hour-old seed, 6 s from a seed made at
+      # that head. The run that finds a stale seed still starts from it (cold is 99 s) and writes the new one.
+      # An unreadable base remakes it.
       - id: mypy-type-check
         name: mypy (type checking - strict)
         entry: >-
           bash -c 'seed="$(git rev-parse --git-common-dir)/onex-mypy-cache.tar";
           if [ ! -d .mypy_cache ] && [ -f "$seed" ]; then tar -xf "$seed" 2>/dev/null; fi;
           uv run mypy src/omnimarket --show-error-codes --no-error-summary; rc=$?;
-          if [ "$rc" -eq 0 ] && [ -z "$(find "$seed" -mtime -1 2>/dev/null)" ]; then
+          base="$(git log -1 --format=%ct refs/remotes/origin/dev 2>/dev/null)";
+          if [ "$rc" -eq 0 ] && ! perl -e "exit !((stat shift)[9] >= shift)" "$seed" "${base:-9999999999}"; then
           if tar -cf "$seed.$$" .mypy_cache; then mv -f "$seed.$$" "$seed"; else rm -f "$seed.$$"; fi; fi;
           exit "$rc"'
         language: system
