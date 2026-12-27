@@ -17,6 +17,7 @@ import tempfile
 from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
+from subprocess import TimeoutExpired
 from typing import TYPE_CHECKING, Any
 
 import yaml
@@ -126,7 +127,7 @@ class HandlerLabChecksRollout:
                             ("kubectl", "apply", "-n", request.namespace, "-f", "-"),
                             stdin=yaml.safe_dump(doc, sort_keys=False),
                         )
-                    except LabRolloutCommandError as exc:
+                    except (LabRolloutCommandError, TimeoutExpired) as exc:
                         reason = str(exc)
                 if reason:
                     failed.append(

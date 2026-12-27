@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import importlib
 import json
+import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -74,10 +75,17 @@ class FakeCluster:
     """git, tar and kubectl as the unit's module calls them; applies are recorded."""
 
     def __init__(
-        self, *, live: list[dict[str, Any]], refused: tuple[str, ...] = ()
+        self,
+        *,
+        live: list[dict[str, Any]],
+        refused: tuple[str, ...] = (),
+        timed_out: tuple[str, ...] = (),
+        render: list[dict[str, Any]] | None = None,
     ) -> None:
         self.live = live
         self.refused = refused
+        self.timed_out = timed_out
+        self.render = RENDER if render is None else render
         self.applied: dict[str, dict[str, Any]] = {}
         self.kubeconfigs: list[str] = []
         self.calls: list[tuple[str, ...]] = []
@@ -91,10 +99,14 @@ class FakeCluster:
     ) -> ModelCommandResult:
         self.calls.append(argv)
         if argv[:2] == ("kubectl", "kustomize"):
-            return ModelCommandResult(returncode=0, stdout=yaml.safe_dump_all(RENDER))
+            return ModelCommandResult(
+                returncode=0, stdout=yaml.safe_dump_all(self.render)
+            )
         if argv[0] == "kubectl":
             self.kubeconfigs.append(Path(env["KUBECONFIG"]).read_text())
         if argv[:3] == ("kubectl", "get", "cronjobs"):
+            if "cronjobs" in self.timed_out:
+                raise subprocess.TimeoutExpired(cmd=list(argv), timeout=300)
             return ModelCommandResult(
                 returncode=0, stdout=json.dumps({"items": self.live})
             )
@@ -102,6 +114,8 @@ class FakeCluster:
             assert stdin is not None
             doc = yaml.safe_load(stdin)
             name = doc["metadata"]["name"]
+            if name in self.timed_out:
+                raise subprocess.TimeoutExpired(cmd=list(argv), timeout=300)
             if name in self.refused:
                 return ModelCommandResult(returncode=1, stderr="error: forbidden")
             self.applied[name] = doc
@@ -192,6 +206,55 @@ def test_a_new_cronjob_with_no_running_image_is_named_not_applied(
     ]
     assert "omninode-factory" in record["not_applied"][0]["reason"]
     assert "alarm" in cluster.applied
+
+
+def _earlier_successful_run(tmp_path: Path) -> None:
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / "last-run.json").write_text('{"exit_code": 0}')
+
+
+def test_a_timed_out_apply_is_named_and_the_others_are_still_applied(
+    tmp_path: Path,
+) -> None:
+    _earlier_successful_run(tmp_path)
+    cluster = FakeCluster(live=LIVE, timed_out=("alarm",))
+    code, record = _run(tmp_path, cluster)
+    assert code == 1
+    assert record["exit_code"] == 1
+    assert [item["name"] for item in record["not_applied"]] == ["CronJob/alarm"]
+    assert "timed out" in record["not_applied"][0]["reason"]
+    assert set(cluster.applied) == {"state", "reading", "brand-new"}
+
+
+def test_a_timed_out_cluster_read_replaces_the_earlier_successful_run(
+    tmp_path: Path,
+) -> None:
+    _earlier_successful_run(tmp_path)
+    cluster = FakeCluster(live=LIVE, timed_out=("cronjobs",))
+    code, record = _run(tmp_path, cluster)
+    assert code == 3
+    assert record["exit_code"] == 3
+    assert "timed out" in record["detail"]
+    assert cluster.applied == {}
+
+
+def test_a_new_cronjob_takes_the_image_most_installed_jobs_run_not_the_newest(
+    tmp_path: Path,
+) -> None:
+    names = ("newer", "first", "second")
+    render = [_cronjob(n, "omninode-factory") for n in (*names, "brand-new")]
+    tags = {"newer": "f8", "first": "f7", "second": "f7"}
+    live = [_cronjob(n, f"reg.invalid/omninode-factory:{tags[n]}") for n in names]
+    cluster = FakeCluster(live=live, render=render)
+    code, record = _run(tmp_path, cluster)
+    assert code == 0, record
+    images = {n: _container_image(doc) for n, doc in cluster.applied.items()}
+    assert images == {
+        "newer": "reg.invalid/omninode-factory:f8",
+        "first": "reg.invalid/omninode-factory:f7",
+        "second": "reg.invalid/omninode-factory:f7",
+        "brand-new": "reg.invalid/omninode-factory:f7",
+    }
 
 
 def test_an_unfiled_login_ends_unreadable_and_applies_nothing(tmp_path: Path) -> None:

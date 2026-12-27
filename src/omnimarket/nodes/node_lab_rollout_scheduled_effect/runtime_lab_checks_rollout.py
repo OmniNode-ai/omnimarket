@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
+from subprocess import TimeoutExpired
 from typing import Any
 
 import yaml
@@ -121,7 +122,7 @@ def main(
     except LabRolloutConfigError as exc:
         code = EXIT_UNREADABLE
         reading["detail"] = f"a setting is not bound: {exc}"
-    except LabRolloutCommandError as exc:
+    except (LabRolloutCommandError, TimeoutExpired) as exc:
         code = EXIT_UNREADABLE
         reading["detail"] = str(exc)
     else:
