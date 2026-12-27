@@ -35,6 +35,8 @@ dod_evidence:
   # Second-lane acceptance: AC1 proposed by lane=q-sprint-omn-26625, accepted by
   # lane=q-pr-omnimarket-8788-b2cf913b at 2026-12-24T19:36:52Z. That acceptance read the first
   # batch's counts and file list; this batch changed both.
+  # This batch: AC1 accepted by lane=q-rd9375-1020 at 2026-12-27T11:01:06Z at head 55362b57e8:
+  # 76 to 67 for 9 test files, per-kind counts in the PR body, check fails at the merge base.
   binds_ac:
   - AC1
   - AC4
@@ -48,6 +50,8 @@ dod_evidence:
   # Second-lane acceptance: AC2 proposed by lane=q-pr-omnimarket-8788-b2cf913b,
   # accepted by landing-L70201 at 2026-12-24T21:20:06Z. That acceptance read the first batch's
   # base commit; this batch moved it.
+  # This batch: AC2 accepted by lane=q-rd9375-1020 at 2026-12-27T11:01:06Z at head 55362b57e8:
+  # no row raised or added, --lower gives the same file, check fails at the merge base.
   binds_ac:
   - AC2
   checks:
