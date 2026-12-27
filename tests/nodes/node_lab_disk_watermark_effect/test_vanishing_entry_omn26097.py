@@ -243,7 +243,9 @@ def test_a_stopped_scan_keeps_the_walks_of_the_entries_it_did_not_reach(
     cache = next(c for c in stopped.host_disk.classes if c.class_name == "uv_cache")
     assert cache.unread_reason.startswith("scan budget spent after 2 of 5 entries")
     after = json.loads(cache_file.read_text())
-    assert after.pop(listed[1]) != kept.pop(listed[1])
+    walked_again = after.pop(listed[1])
+    walked_before = kept.pop(listed[1])
+    assert walked_again != walked_before
     assert after == kept
 
 
