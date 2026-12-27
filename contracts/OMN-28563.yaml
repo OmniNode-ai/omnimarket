@@ -20,6 +20,24 @@ context:
         proposed_by: lane=q-rsd-readingproof-1930
         accepted_by: lane=q-rsd-readingreader-2115
         accepted_at: "2026-12-26T23:12:36Z"
+    dod-omn28563-reader-is-not-the-author:
+      - label: AC1
+        criterion_hash: 41229945210a02fc44316f52092cd05ee64da7c20076e32f90c4ab37757ef3d5
+        proposed_by: lane=q-rsd-readingproof-1930
+        accepted_by: lane=q-rsd-readingreader2-0055
+        accepted_at: "2026-12-27T01:17:01Z"
+    dod-omn28563-late-redelivery:
+      - label: AC5
+        criterion_hash: 7094c673273ac5503eb3870a17932dd70a9aa3973b7ab9a6dcd9ed44afccccbe
+        proposed_by: lane=q-rsd-readingproof-1930
+        accepted_by: lane=q-rsd-readingreader2-0055
+        accepted_at: "2026-12-27T01:17:01Z"
+    dod-omn28563-one-stored-time:
+      - label: AC5
+        criterion_hash: 7094c673273ac5503eb3870a17932dd70a9aa3973b7ab9a6dcd9ed44afccccbe
+        proposed_by: lane=q-rsd-readingfix-0005
+        accepted_by: lane=q-rsd-readingreader2-0055
+        accepted_at: "2026-12-27T01:17:01Z"
 requirements:
   - id: req-omn28563-reading-proof
     statement: A lab reading answers a requirement only with proof of its reader, its check and its revision.
