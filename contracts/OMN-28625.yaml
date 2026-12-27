@@ -19,18 +19,33 @@ context:
         proposed_by: lane=q-rsd-goalrule-1310
         accepted_by: lane=q-goalrulereader2-1650
         accepted_at: "2026-12-27T18:32:02Z"
+      - label: AC1
+        criterion_hash: "sha256:0773eeb3f981d8581d04d8bed88d2c349d03a22cd8ff1d5b0b4a83b1b982ca6b"
+        proposed_by: lane=q-rsd-goalrule-1310
+        accepted_by: lane=q-rsd-goalmovereader2-2210
+        accepted_at: "2026-12-27T23:12:39Z"
     dod-omn28625-loaded-unreadable-missing:
       - label: AC2
         criterion_hash: "sha256:3a5df8c258bbfdf8a58b243dc08a0605e5b60268d984ff8f09e3a3c265c4d544"
         proposed_by: lane=q-rsd-goalrule-1310
         accepted_by: lane=q-rulereader-1505
         accepted_at: "2026-12-27T15:44:56Z"
+      - label: AC2
+        criterion_hash: "sha256:3a5df8c258bbfdf8a58b243dc08a0605e5b60268d984ff8f09e3a3c265c4d544"
+        proposed_by: lane=q-rsd-goalrule-1310
+        accepted_by: lane=q-rsd-goalmovereader2-2210
+        accepted_at: "2026-12-27T23:12:39Z"
     dod-omn28625-program-without-rule:
       - label: AC3
         criterion_hash: "sha256:a89cf33eabb32a58a73cb20d4411d7672a24c36f5ca3b58cbadce6edb96a934e"
         proposed_by: lane=q-rsd-goalrule-1310
         accepted_by: lane=q-rulereader-1505
         accepted_at: "2026-12-27T15:44:56Z"
+      - label: AC3
+        criterion_hash: "sha256:a89cf33eabb32a58a73cb20d4411d7672a24c36f5ca3b58cbadce6edb96a934e"
+        proposed_by: lane=q-rsd-goalrule-1310
+        accepted_by: lane=q-rsd-goalmovereader2-2210
+        accepted_at: "2026-12-27T23:12:39Z"
 requirements:
   - id: req-omn28625-goal-rule-missing
     statement: A missing goal rule holds every pull request.
