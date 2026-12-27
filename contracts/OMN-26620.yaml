@@ -420,6 +420,16 @@ dod_evidence:
   - check_type: command
     check_value: curl -fsS -m 20 https://pypi.org/pypi/omninode-onex/0.0.3/json | python3 -c "import json,sys; assert json.load(sys.stdin)['info']['version'] == '0.0.3'"
     cwd: .
+- id: dod-omn26620-onex-011-pin
+  description: 'AC104: the customer package omninode-onex pins omnimarket 0.4.366 or later, so customers get the check that keeps more kinds of keys with Claude. The test fails at the merge base, which pins 0.4.363, and passes at the head.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC104
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -k onex_011_code -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn26620-onex-010-pin
   description: 'AC230: the customer package omninode-onex is 0.0.10 and pins omnimarket 0.4.363 or later, the first release that loads only the parts that differ. The test fails at the merge base, which pins 0.4.361, and passes at the head.'
   source: manual
