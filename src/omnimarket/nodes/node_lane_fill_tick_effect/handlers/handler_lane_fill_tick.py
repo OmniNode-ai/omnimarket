@@ -30,7 +30,6 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill imp
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
     EnumLaneBoundSource,
     EnumLaneFillRefusal,
-    ModelLaneFillRefusal,
     ModelLaneFillTickRequest,
     ModelLaneFillTickResult,
     ModelPreviousPass,
@@ -163,17 +162,15 @@ class HandlerLaneFillTick:
             ceiling: int = 0,
             running: int = 0,
         ) -> ModelLaneFillTickResult:
-            return ModelLaneFillTickResult(
+            return ModelLaneFillTickResult.refused_pass(
+                kind,
+                detail,
+                dry_run=request.dry_run,
                 min_lanes=min_lanes,
                 floor_source=floor_source,
                 ceiling_source=ceiling_source,
                 ceiling=ceiling,
                 running=running,
-                room=0,
-                leased=0,
-                placed=0,
-                pending=0,
-                refusal=ModelLaneFillRefusal(kind=kind, detail=detail),
                 # A refused pass places nothing, so every waiting P0 line is left with the pass's own refusal.
                 p0_unplaced=tuple(
                     _left(lane, f"{kind.value}: {detail}") for lane in self._read_p0()
