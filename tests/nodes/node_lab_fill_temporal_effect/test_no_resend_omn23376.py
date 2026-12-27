@@ -7,6 +7,7 @@ The ledger store is the stand-in program of ``test_queue_place_resend_store``, s
 
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -173,4 +174,61 @@ def test_a_lane_name_sent_again_answers_from_what_it_ran_with(
 ) -> None:
     """The queue keeps one brief a name, so a re-used name is judged by the note of its earlier send only."""
     run = _run(monkeypatch, tmp_path, _ended("done", lane="q-a"))
+    assert run.placed == ["q-a"]
+
+
+def test_a_line_is_refused_from_the_note_after_the_ended_lanes_stored_brief_changed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """queue-place sends q-old, q-old ends, its stored brief changes: only the note says what it ran with."""
+    shared = store.InMemoryFloorStateStore()
+    monkeypatch.setattr(store, "InMemoryFloorStateStore", lambda: shared)
+    seed = store.HandlerFloorFillWorkQueue.enqueue_documents
+
+    def as_q_old(queue: store.HandlerFloorFillWorkQueue, documents: dict) -> int:
+        line = documents["q-a"].replace("q-a", "q-old", 1)
+        return seed(queue, {"q-old": line})
+
+    with monkeypatch.context() as first_send:
+        first_send.setattr(
+            store.HandlerFloorFillWorkQueue, "enqueue_documents", as_q_old
+        )
+        sent = store._Run(first_send, tmp_path, {"rows": []}, brief=_brief())
+    assert sent.placed == ["q-old"]
+
+    changed = _brief(ASKS_A.replace("AC1: a", "AC1: a, and more"))
+    sent.queue.put_document(
+        "q-old", f"q-old\t{TICKET}\tomnimarket\tlab\t-\t{changed}\tsonnet"
+    )
+    ended = store.NOW + timedelta(minutes=1)
+    monkeypatch.setattr(store, "NOW", ended + timedelta(minutes=1))
+    plan_tick = store.lane_queue.plan_tick
+
+    def after_q_old_claimed(queue: object, **asked: object) -> object:
+        # A lane that ended had claimed; unclaimed, its sent line would keep the ticket busy.
+        return plan_tick(queue, **{**asked, "claimed": ("q-old",)})
+
+    monkeypatch.setattr(store.lane_queue, "plan_tick", after_q_old_claimed)
+    row = _ended("done", at=f"{ended:%Y-%m-%dT%H:%M:%SZ}")
+    run = store._Run(monkeypatch, tmp_path, {"rows": [row]}, brief=_brief())
+
+    assert run.placed == []
+    assert run.placement["outcome"] == "refused-resend"
+    assert "q-old" in str(run.placement["reason"])
+    assert "unchanged" in str(run.placement["reason"])
+
+
+def test_a_continuation_line_with_a_pr_cell_is_sent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seed = store.HandlerFloorFillWorkQueue.enqueue_documents
+
+    def with_pr_cell(queue: store.HandlerFloorFillWorkQueue, documents: dict) -> int:
+        line = documents["q-a"].replace("\t-\t", "\tomnimarket#12\t", 1)
+        return seed(queue, {"q-a": line})
+
+    monkeypatch.setattr(
+        store.HandlerFloorFillWorkQueue, "enqueue_documents", with_pr_cell
+    )
+    run = _run(monkeypatch, tmp_path, _ended("done"))
     assert run.placed == ["q-a"]
