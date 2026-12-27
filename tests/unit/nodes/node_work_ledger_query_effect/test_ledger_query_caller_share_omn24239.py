@@ -23,6 +23,7 @@ import yaml
 
 from omnimarket.models.work_ledger_query import (
     EnumWorkLedgerQueryKind,
+    ModelWorkLedgerParity,
     ModelWorkLedgerQueryRequest,
     ModelWorkLedgerQueryResult,
 )
@@ -35,9 +36,14 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_inmemory import (
     InMemoryWorkLedgerQueryReader,
 )
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_read_cache import (
+    HeldRead,
+    ReadCache,
+)
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_window_cache import (
     ModelRowsWindowCacheSettings,
     RowsWindowCache,
+    WindowSnapshot,
 )
 
 pytestmark = pytest.mark.unit
@@ -219,6 +225,61 @@ def test_ledger_query_caller_share_flood_keeps_another_callers_held_page() -> No
 
     assert second.status != "error", second.error
     assert cache.hits == hits + 1
+
+
+def _snapshot(rows_read: int) -> WindowSnapshot:
+    return WindowSnapshot(
+        ordered=(),
+        rows_read=rows_read,
+        newest_row_ts=None,
+        newest_projected_at=None,
+        parity=ModelWorkLedgerParity(status="exact", days=()),
+    )
+
+
+def test_ledger_query_caller_share_expired_rows_window_forgets_owner() -> None:
+    """An expired RowsWindowCache get forgets the owner, so later puts evict cleanly."""
+    clock = [1000.0]
+    cache = RowsWindowCache(
+        ModelRowsWindowCacheSettings(ttl_seconds=60, max_windows=2, max_read_windows=2),
+        clock=lambda: clock[0],
+    )
+    cache.put(("first",), _snapshot(1), "lane-a")
+    clock[0] += 61.0
+    assert cache.get(("first",)) is None
+    cache.put(("second",), _snapshot(2), "lane-a")
+    cache.put(("third",), _snapshot(3), "lane-a")
+    cache.put(("fourth",), _snapshot(4), "lane-a")
+    assert cache.get(("second",)) is None
+    assert cache.get(("third",)) is not None
+    assert cache.get(("fourth",)) is not None
+
+
+def test_ledger_query_caller_share_expired_read_forgets_owner() -> None:
+    """An expired ReadCache get forgets the owner, so later puts evict cleanly."""
+    clock = [1000.0]
+    cache = ReadCache(
+        ModelRowsWindowCacheSettings(ttl_seconds=60, max_windows=2, max_read_windows=2),
+        clock=lambda: clock[0],
+    )
+    held = HeldRead.build(
+        since=None,
+        until=NOW,
+        parsed=[],
+        record_ts=[],
+        newest_row_ts=None,
+        newest_projected_at=None,
+    )
+    assert held is not None
+    cache.put(("first",), held, "lane-a")
+    clock[0] += 61.0
+    assert cache.get(("first",)) is None
+    cache.put(("second",), held, "lane-a")
+    cache.put(("third",), held, "lane-a")
+    cache.put(("fourth",), held, "lane-a")
+    assert cache.get(("second",)) is None
+    assert cache.get(("third",)) is not None
+    assert cache.get(("fourth",)) is not None
 
 
 @pytest.mark.parametrize("share", [0, 4, 5, True, "2"])
