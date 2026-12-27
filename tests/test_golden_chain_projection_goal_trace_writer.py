@@ -813,3 +813,26 @@ def test_the_runtime_entrypoint_keeps_the_key_and_a_lost_attempt_is_still_named(
         for minute in range(APPLY_DIVERGENCE_MIN_CONSUMED)
     ]
     assert _named_by_health(skips + lost) == ("GoalTraceProjectionWriter",)
+
+
+class _PoolDb(_FakeDb):
+    """A fake the real pool host can open and close."""
+
+    async def connect(self) -> None:
+        return None
+
+    async def close(self) -> None:
+        return None
+
+
+def test_the_key_survives_the_writers_own_pool_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``handle`` through the real pool host, not a stand-in for it."""
+    monkeypatch.setattr(writer_module, "build_pool_adapter", lambda *_: _PoolDb())
+    writer = _writer()
+    try:
+        result = writer.handle(_failure_notice())
+    finally:
+        writer.close_pool()
+    assert result[EVENTS_NOT_APPLICABLE_KEY] == 1
