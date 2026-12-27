@@ -7,7 +7,7 @@ node_version: {major: 1, minor: 0, patch: 0}
 description: >
   Keeps one stored row per unit the lab-fill orchestrator planned, and returns its state:
   sent once, also after a restart, then taken or not taken, then finished, failed or refused.
-# One row per unit key: plan lane, ticket, host and revision. The table is an omnibase_infra migration.
+# One row per unit key: plan lane, ticket and revision. The table is an omnibase_infra migration.
 state_io:
   database: "omnibase_infra"
   table: "lab_fill_workflow_state"

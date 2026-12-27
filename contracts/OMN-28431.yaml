@@ -6,7 +6,7 @@ title: "A decided placement plan starts its job by events, once, and says when i
 summary: >-
   The lab-fill orchestrator turns a decided plan into one planned-unit event for each item that declares a work unit,
   and one refused event with its reason for each item it cannot start. The unit reducer keeps one stored row per plan,
-  ticket, host and revision, stored with its pending state event; the orchestrator sends the command when the reducer
+  ticket and revision, stored with its pending state event; the orchestrator sends the command when the reducer
   says sent, which it says once per row, also after a restart. The serve process says when it takes a unit. On each runtime tick a small effect reads the rows still sent that stood
   when the tick was stamped and asks the unit reducer about each, so a unit nobody takes within the stored limit is
   recorded as not taken, also when the orchestrator was restarted while the unit waited.
@@ -72,7 +72,7 @@ dod_evidence:
         cwd: .
   - id: dod-omn28431-planted-versions
     description: >-
-      Cases added after wrong versions passed the earlier tests: another revision or host is its own start, items behind
+      Cases added after wrong versions passed the earlier tests: another revision is its own start and another host is not, items behind
       a repeated one are started, every bad item has its own refusal record, and an unreadable table is raised.
     source: manual
     execution_scope: hosted_and_local
