@@ -183,8 +183,13 @@ def test_the_projection_gates_read_contracts_with_the_libyaml_loader() -> None:
 
 
 # A stand-in for `uv run mypy`: it reports whether the worktree had a cache to start
-# from, leaves one, and fails when the tree holds a file named `bad`.
+# from, leaves one, and fails when the tree holds a file named `bad`. Beside the run
+# log it records, for each run, the cache it starts from and the stored seed then.
 _FAKE_UV = """#!/bin/sh
+seed="$(git rev-parse --git-common-dir)/onex-mypy-cache.tar"
+cache="$(cat .mypy_cache/meta 2>/dev/null || echo none)"
+stored="$(tar -xOf "$seed" .mypy_cache/meta 2>/dev/null || echo none)"
+echo "$cache:$stored" >> "$RUN_LOG.starts"
 [ -f .mypy_cache/meta ] && echo seeded >> "$RUN_LOG" || echo cold >> "$RUN_LOG"
 mkdir -p .mypy_cache && echo x > .mypy_cache/meta
 [ ! -e bad ] || exit 3
@@ -257,17 +262,40 @@ def _seed_marker(seed: Path) -> str:
         return member.read().decode().strip()
 
 
+_BASE_TIME = 1_700_000_000
+# Each run of the stand-in, as `<cache it starts from>:<stored seed at that moment>`.
+_REMADE_FIRST = ["planted:planted", "x:x"]  # the remake run, then the check
+_SEED_USED = ["planted:planted"]
+
+
 @pytest.mark.parametrize(
-    ("seed_age_past_base", "mypy_cache_dir", "expected"),
-    [(3600, "", "x"), (-60, "", "planted"), (3600, "pool", "planted")],
+    ("seed_past_base", "head_past_base", "base_ref", "mypy_cache_dir", "starts"),
+    [
+        (-3600, 0, True, "", _REMADE_FIRST),
+        (60, 0, True, "", _SEED_USED),
+        (0, 0, True, "", _SEED_USED),
+        (60, 7200, True, "", _SEED_USED),
+        (-3600, 7200, True, "", _REMADE_FIRST),
+        (60, 0, False, "", _SEED_USED),
+        (-3600, 0, True, "pool", _SEED_USED),
+    ],
     ids=[
-        "older-than-base-is-remade",
+        "older-than-base-is-remade-before-the-check",
         "newer-than-base-is-kept",
+        "as-old-as-base-is-kept",
+        "head-ahead-of-base-keeps-a-current-seed",
+        "head-ahead-of-base-remakes-a-stale-seed",
+        "unreadable-base-does-not-hold-up-the-check",
         "unused-cache-is-not-saved",
     ],
 )
-def test_mypy_cache_seed_is_remade_when_the_base_branch_has_moved_past_it(
-    tmp_path: Path, seed_age_past_base: int, mypy_cache_dir: str, expected: str
+def test_mypy_cache_seed_older_than_the_base_is_remade_before_the_check_uses_it(
+    tmp_path: Path,
+    seed_past_base: int,
+    head_past_base: int,
+    base_ref: bool,
+    mypy_cache_dir: str,
+    starts: list[str],
 ) -> None:
     tools, log = tmp_path / "tools", tmp_path / "runs.log"
     tools.mkdir()
@@ -275,27 +303,75 @@ def test_mypy_cache_seed_is_remade_when_the_base_branch_has_moved_past_it(
     (tools / "uv").chmod(0o755)
     clone = tmp_path / "clone"
 
-    def git(*args: str) -> str:
+    def commit(where: Path, committed: int) -> None:
+        # The author time is far older than the commit time, as after a rebase.
+        dates = {
+            "GIT_AUTHOR_DATE": f"@{committed - 86400} +0000",
+            "GIT_COMMITTER_DATE": f"@{committed} +0000",
+        }
         identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
-        done = subprocess.run(
+        subprocess.run(
+            ["git", *identity, "commit", "-q", "--allow-empty", "-m", "c"],
+            cwd=where,
+            env={**scrub_git_location_env(os.environ), **dates},
+            check=True,
+        )
+
+    def git(*args: str) -> None:
+        subprocess.run(
+            ["git", *args],
+            cwd=clone,
+            env=scrub_git_location_env(os.environ),
+            check=True,
+        )
+
+    clone.mkdir()
+    git("init", "-q")
+    commit(clone, _BASE_TIME)
+    if base_ref:
+        git("update-ref", "refs/remotes/origin/dev", "HEAD")
+    worktree = tmp_path / "worktree"
+    git("worktree", "add", "-q", "--detach", str(worktree))
+    if head_past_base:
+        commit(worktree, _BASE_TIME + head_past_base)
+    seed = clone / ".git" / "onex-mypy-cache.tar"
+    _plant_seed(seed, tmp_path / "staging", "planted", _BASE_TIME + seed_past_base)
+
+    assert _type_check(worktree, tools, log, mypy_cache_dir) == 0
+    assert Path(f"{log}.starts").read_text().split() == starts
+    remade = starts == _REMADE_FIRST or not base_ref
+    assert _seed_marker(seed) == ("x" if remade else "planted")
+
+
+def test_mypy_cache_seed_is_not_replaced_by_a_failing_remake(tmp_path: Path) -> None:
+    tools, log = tmp_path / "tools", tmp_path / "runs.log"
+    tools.mkdir()
+    (tools / "uv").write_text(_FAKE_UV, encoding="utf-8")
+    (tools / "uv").chmod(0o755)
+    clone = tmp_path / "clone"
+
+    def git(*args: str) -> None:
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+        subprocess.run(
             ["git", *identity, *args],
             cwd=clone,
             env=scrub_git_location_env(os.environ),
             check=True,
-            capture_output=True,
-            text=True,
         )
-        return done.stdout.strip()
 
     clone.mkdir()
     git("init", "-q")
     git("commit", "-q", "--allow-empty", "-m", "base")
     git("update-ref", "refs/remotes/origin/dev", "HEAD")
-    base_time = int(git("log", "-1", "--format=%ct"))
-    git("worktree", "add", "-q", "--detach", str(tmp_path / "worktree"))
+    worktree = tmp_path / "worktree"
+    git("worktree", "add", "-q", "--detach", str(worktree))
+    (worktree / "bad").touch()
     seed = clone / ".git" / "onex-mypy-cache.tar"
-    _plant_seed(seed, tmp_path / "staging", "planted", base_time - seed_age_past_base)
+    _plant_seed(seed, tmp_path / "staging", "planted", 0)
 
-    assert _type_check(tmp_path / "worktree", tools, log, mypy_cache_dir) == 0
-    assert log.read_text().split() == ["seeded"]
-    assert _seed_marker(seed) == expected
+    assert _type_check(worktree, tools, log) == 3  # the verdict is the check's
+    assert Path(f"{log}.starts").read_text().split() == [
+        "planted:planted",
+        "x:planted",
+    ]
+    assert _seed_marker(seed) == "planted"

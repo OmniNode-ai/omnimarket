@@ -137,7 +137,7 @@ dod_evidence:
     check_value: 'uv run --locked python -c "from omnimarket.nodes.node_rsd_handover_check_effect.services.change_parts import pytest_run; assert pytest_run(''uv run --no-project python -m pytest t.py'').launcher"'
     cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn24650-ac15-mypy-seed-age
-  description: A planted seed older than the base commit, and under a day old, is made again by a passing type check, and a seed newer than the base is kept. Fails at the merge base, where the older seed is kept. The run that finds the old seed still starts from it.
+  description: A planted seed older than the base commit is made again before the type check starts from it, and a seed no older than the base is used as it is, also with HEAD ahead of the base. Fails at the merge base, where the check starts from the older seed.
   source: manual
   binds_ac:
   - AC15

@@ -2937,18 +2937,23 @@ repos:
       # reads an entry it cannot parse as missing. The archive is replaced by a rename, only after a pass.
       # OMN-24650: it is replaced when it is older than the current base commit (origin/dev), not once a day.
       # Timed on one lab host at one head: 20 s and 32 s from a 13-hour-old seed, 6 s from a seed made at
-      # that head. The run that finds a stale seed still starts from it (cold is 99 s) and writes the new one.
-      # An unreadable base remakes it. With MYPY_CACHE_DIR set, mypy does not use .mypy_cache, so it is not
-      # saved: that would stamp an old archive's content as new.
+      # that head. An empty worktree that finds a stale seed makes it again first (a mypy run over the old
+      # cache, saved only if it passes; cold is 99 s), and the check then starts from that cache.
+      # An unreadable base replaces the seed after the check. With MYPY_CACHE_DIR set, mypy does not use
+      # .mypy_cache, so it is not saved: that would stamp an old archive's content as new.
       - id: mypy-type-check
         name: mypy (type checking - strict)
         entry: >-
           bash -c 'seed="$(git rev-parse --git-common-dir)/onex-mypy-cache.tar";
-          if [ ! -d .mypy_cache ] && [ -f "$seed" ]; then tar -xf "$seed" 2>/dev/null; fi;
-          uv run mypy src/omnimarket --show-error-codes --no-error-summary; rc=$?;
           base="$(git log -1 --format=%ct refs/remotes/origin/dev 2>/dev/null)";
-          if [ "$rc" -eq 0 ] && [ -z "${MYPY_CACHE_DIR:-}" ] && ! perl -e "exit !((stat shift)[9] >= shift)" "$seed" "${base:-9999999999}"; then
-          if tar -cf "$seed.$$" .mypy_cache; then mv -f "$seed.$$" "$seed"; else rm -f "$seed.$$"; fi; fi;
+          check() { uv run mypy src/omnimarket --show-error-codes --no-error-summary; };
+          stale() { ! perl -e "exit !((stat shift)[9] >= shift)" "$seed" "${base:-9999999999}"; };
+          save() { if [ -z "${MYPY_CACHE_DIR:-}" ] && stale; then
+          if tar -cf "$seed.$$" .mypy_cache; then mv -f "$seed.$$" "$seed"; else rm -f "$seed.$$"; fi; fi; };
+          if [ ! -d .mypy_cache ] && [ -f "$seed" ]; then tar -xf "$seed" 2>/dev/null;
+          if [ -z "${MYPY_CACHE_DIR:-}" ] && [ -n "$base" ] && stale; then check >/dev/null && save; fi; fi;
+          check; rc=$?;
+          if [ "$rc" -eq 0 ]; then save; fi;
           exit "$rc"'
         language: system
         types: [python]
