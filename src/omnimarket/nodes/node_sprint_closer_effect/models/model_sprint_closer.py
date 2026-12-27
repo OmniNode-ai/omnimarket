@@ -20,6 +20,7 @@ from omnimarket.models.criterion_reading.model_recorded_check_run import (
     UNBOUND_LABEL,
     ModelRecordedRunAnswer,
 )
+from omnimarket.models.readings_owed import ModelReadingOwed
 
 
 class EnumCheckStatus(StrEnum):
@@ -120,17 +121,6 @@ class ModelMergedState(BaseModel):
     commit: str | None = None
 
 
-class ModelReadingOwed(BaseModel):
-    """One requirement that only a lab reading stands between and its ticket."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    ticket_id: str
-    label: str
-    criterion_hash: str
-    repositories: tuple[str, ...]
-
-
 def _owed_order(owed: ModelReadingOwed) -> tuple[int, str, int, str]:
     number = owed.ticket_id.rpartition("-")[2]
     label = owed.label.removeprefix("AC")
@@ -225,6 +215,9 @@ class ModelTicketEvidence(BaseModel):
     )
     criteria_ticked: tuple[str, ...] = Field(
         default=(), description="AC labels whose checkbox is ticked."
+    )
+    criterion_texts: dict[str, str] = Field(
+        default_factory=dict, description="Each labelled criterion's own words."
     )
     falsifiers: tuple[ModelCriterionFalsifier, ...] = Field(
         default=(), description="The typed falsifier of each labelled criterion."
@@ -418,6 +411,11 @@ class ModelSprintCloserTicketList(BaseModel):
 
     ticket_ids: tuple[str, ...]
     batch_width: int = Field(ge=1, description="Tickets read at once.")
+    publish_max_attempts: int | None = Field(
+        default=None,
+        ge=1,
+        description="Attempts of the owed readings publication; None in a list recorded before the run published.",
+    )
     run_budget_seconds: int = Field(
         ge=1, description="No ticket starts after this long."
     )
@@ -451,6 +449,11 @@ class ModelSprintCloserRunResult(BaseModel):
     run_verdict: ModelCloserRunVerdictResult | None = Field(
         default=None,
         description="node_closer_run_verdict_compute's answer on the run; None when the run did not ask.",
+    )
+    readings_owed_publish_error: str | None = Field(
+        default=None,
+        description="Why the run's list of owed readings could not be put on the bus; None when it was, "
+        "or when the run was recorded before it was published.",
     )
 
 

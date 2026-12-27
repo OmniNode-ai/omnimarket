@@ -333,6 +333,20 @@ settable_settings:
     path: lookback_seconds
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_empty_endings:ModelEmptyEndingsSettings"
     first_document: {}
+  # OMN-28330: the most lines one fill pass loads for owed lab readings, and the age past which the closer's list loads
+  # none. No line is loaded until the record holds both keys.
+  - overlay_id: lane_queue_owed_readings
+    loader_asserted: false
+    key: max_lines_per_pass
+    path: max_lines_per_pass
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings:ModelOwedReadingsSettings"
+    first_document: {}
+  - overlay_id: lane_queue_owed_readings
+    loader_asserted: false
+    key: max_list_age_seconds
+    path: max_list_age_seconds
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings:ModelOwedReadingsSettings"
+    first_document: {}
   # OMN-23477: how many on-demand job-log fills a lane may spend per window. The gateway reads the record on every
   # request; with no record its contract default holds.
   - overlay_id: github_job_logs
