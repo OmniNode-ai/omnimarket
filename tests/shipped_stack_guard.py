@@ -20,7 +20,7 @@ shipped=0
 changes=0
 for arg in "$@"; do
   case "$arg" in
-    */node_onex_setup_effect/stack/compose.yaml|onex-self-hosted|onex-self-hosted[-_]*|desktop) shipped=1 ;;
+    */node_onex_setup_effect/stack/compose.yaml|onex-self-hosted|onex-self-hosted[-_]*|*=onex-self-hosted|desktop) shipped=1 ;;
     up|create|run|start|restart|stop|down|rm|kill|pause|unpause|scale) changes=1 ;;
   esac
 done

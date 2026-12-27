@@ -83,6 +83,7 @@ async def test_a_state_change_of_the_shipped_stack_is_refused(
     [
         ["--context", "default", "compose", "-f", "{shipped}", "up", "-d"],
         ["compose", "-p", "onex-self-hosted", "up", "-d"],
+        ["compose", "--project-name=onex-self-hosted", "up", "-d"],
         ["stop", "onex-self-hosted-redpanda-1"],
         ["rm", "-f", "onex-self-hosted-postgres-1"],
         ["volume", "rm", "onex-self-hosted_pgdata"],
