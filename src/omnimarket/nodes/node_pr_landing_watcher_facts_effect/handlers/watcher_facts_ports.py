@@ -46,7 +46,10 @@ class InMemoryWatcherFactsPublisher:
 
 
 class GoalRuleOff:
-    """The in-memory default: no goal rule is installed, so nothing is kept out."""
+    """The in-memory default: the goal rule is switched off on purpose, so nothing is kept out.
+
+    No program builds it. A live source that finds no rule answers ModelGoalRuleNotLoaded.
+    """
 
     def declared_write_logins(self) -> frozenset[str]:
         return frozenset()

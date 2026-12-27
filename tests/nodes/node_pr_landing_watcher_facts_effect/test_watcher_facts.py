@@ -32,11 +32,15 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing impor
     EnumLandingRedClass,
     EnumLandingSuspension,
 )
+from omnimarket.nodes.node_pr_landing_watcher_facts_effect import (
+    runtime_watcher_facts,
+)
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.handler_pr_landing_watcher_facts import (
     HandlerPrLandingWatcherFacts,
     map_watcher_state,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_ports import (
+    GoalRuleOff,
     InMemoryLandingFactsSink,
     InMemoryWatcherFactsPublisher,
     InMemoryWatcherStateSource,
@@ -259,8 +263,12 @@ def test_failing_control_the_overlay_refuses_an_empty_repository_list() -> None:
 
 
 def test_file_backend_writes_facts_the_landing_facts_model_reads(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The goal rule is not under test here; without one the live source holds everything.
+    monkeypatch.setattr(
+        runtime_watcher_facts, "LiveGoalAdmissionSource", lambda **_: GoalRuleOff()
+    )
     state_path = tmp_path / "state.json"
     state_path.write_text(json.dumps(_state()), encoding="utf-8")
     facts_path = tmp_path / "out" / "last-facts.json"

@@ -56,7 +56,7 @@ dependencies:
     required: true
   - name: ProtocolGoalAdmissionSource
     dependency_type: protocol
-    description: "the goal-scope rule's inputs (rule and scope, the declared write logins, ticket parent and project from Linear with LINEAR_API_KEY); none by default; the file profile reads them live. A person's and a declared writer's pull request are judged alike by the goal-scope admission rule."
+    description: "the goal-scope rule's inputs (rule and scope, the declared write logins, ticket parent and project from Linear with LINEAR_API_KEY); switched off by the in-memory default only; the file profile reads them live, and finding neither rule nor scope holds every pull request. A person's and a declared writer's pull request are judged alike by the goal-scope admission rule."
     required: false
 handler_routing:
   routing_strategy: "operation_match"

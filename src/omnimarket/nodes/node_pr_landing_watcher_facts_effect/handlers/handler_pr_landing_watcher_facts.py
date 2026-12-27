@@ -15,6 +15,7 @@ overlay's bound ends in the typed failed event, and nothing is written.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
@@ -50,6 +51,7 @@ from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_fact
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts import (
     EnumWatcherFactsFailureReason,
     EnumWatcherFactsStatus,
+    ModelGoalRuleNotLoaded,
     ModelWatcherFactsFailed,
     ModelWatcherFactsRequest,
     ModelWatcherFactsResult,
@@ -65,6 +67,11 @@ from omnimarket.nodes.node_pr_landing_watcher_facts_effect.protocols.protocol_wa
     ProtocolWatcherStateSource,
 )
 
+_log = logging.getLogger(__name__)
+_GOAL_NOT_LOADED = (
+    "goal rule not loaded: neither the rule nor the ticket scope was found"
+)
+_HEAD_NOT_FULL = "head is not a full commit id: not judged"
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 _SHA = re.compile(SHA_PATTERN)
 _CI = {"GREEN": EnumLandingCi.GREEN, "RED": EnumLandingCi.RED}
@@ -177,25 +184,27 @@ def _pr_key(facts: Mapping[str, object], overlay: ModelWatcherFactsOverlay) -> s
     return f"{overlay.owner}/{facts.get('repo')}#{facts.get('number')}"
 
 
-def goal_verdicts(
-    state: object,
-    overlay: ModelWatcherFactsOverlay,
-    source: ProtocolGoalAdmissionSource,
-) -> dict[str, str | None]:
-    """What the goal-scope rule answered for each open pull request (OMN-28008).
+def _usable_number(number: object) -> bool:
+    """A positive integer. True, "7" and 7.0 are not numbers of a pull request."""
+    return type(number) is int and number > 0
 
-    None is admitted; a string is why it is kept out. An empty map is the rule
-    off, which is no answer (OMN-20866).
 
-    A person's pull request and a declared write login's are judged by the one rule, alike.
-    A bot under any other login gets no writer treatment: it is never admitted. With no rule
-    or scope installed the rule is off and nothing is kept out.
+def _open_prs(
+    table: Mapping[str, object], overlay: ModelWatcherFactsOverlay
+) -> tuple[
+    dict[str, Mapping[str, object]],
+    dict[str, Mapping[str, object]],
+    tuple[str, ...],
+]:
+    """The overlay's open entries, sorted out before any of them is keyed (OMN-28625).
+
+    Keyed entries with a full head, keyed entries without one, and the state's names of the
+    unusable entries: no usable number, or a bad head on a number another entry holds.
     """
-    _, table = _table(state)
-    writers = {login_key(x) for x in source.declared_write_logins()} - {""}
-    candidates: dict[str, ModelGoalCandidate] = {}
-    undeclared: dict[str, str] = {}
-    for entry in table.values():
+    full: dict[str, Mapping[str, object]] = {}
+    headless: list[tuple[str, Mapping[str, object]]] = []
+    unusable: list[str] = []
+    for name, entry in table.items():
         facts = entry.get("facts") if isinstance(entry, dict) else None
         if not isinstance(facts, dict):
             continue
@@ -204,20 +213,71 @@ def goal_verdicts(
             or facts.get("state") != "OPEN"
         ):
             continue
-        author = facts.get("author")
+        head = facts.get("head_sha")
+        if not _usable_number(facts.get("number")):
+            unusable.append(name)
+        elif isinstance(head, str) and _FULL_SHA.fullmatch(head):
+            full[_pr_key(facts, overlay)] = facts
+        else:
+            headless.append((name, facts))
+    not_full: dict[str, Mapping[str, object]] = {}
+    for name, facts in headless:
         key = _pr_key(facts, overlay)
+        if key in full or key in not_full:
+            unusable.append(name)
+        else:
+            not_full[key] = facts
+    return full, not_full, tuple(sorted(unusable))
+
+
+def goal_verdicts(
+    state: object,
+    overlay: ModelWatcherFactsOverlay,
+    source: ProtocolGoalAdmissionSource,
+) -> dict[str, str | None]:
+    """What the goal-scope rule answered for each open pull request (OMN-28008).
+
+    None is admitted; a string is why it is kept out. An empty map is the rule
+    switched off on purpose, which is no answer (OMN-20866).
+
+    A person's pull request and a declared write login's are judged by the one rule, alike.
+    A bot under any other login gets no writer treatment: it is never admitted. With neither
+    rule nor scope found, every judged pull request is held (OMN-28625). A pull request
+    without a full head is never judged and is held.
+    """
+    _, table = _table(state)
+    writers = {login_key(x) for x in source.declared_write_logins()} - {""}
+    full, not_full, _ = _open_prs(table, overlay)
+    candidates: dict[str, ModelGoalCandidate] = {}
+    undeclared: dict[str, str] = {}
+    for key, facts in {**full, **not_full}.items():
+        author = facts.get("author")
         if facts.get("author_is_bot") and login_key(author) not in writers:
             undeclared[key] = f"bot login {author} is not a declared write login"
-            continue
-        candidates[key] = ModelGoalCandidate(
-            title=str(facts.get("title") or ""), body=str(facts.get("body") or "")
-        )
+        elif key in full:
+            candidates[key] = ModelGoalCandidate(
+                title=str(facts.get("title") or ""),
+                body=str(facts.get("body") or ""),
+            )
     request = source.admission_request(candidates)
     if request is None:
         return {}
+    unjudged = {k: _HEAD_NOT_FULL for k in not_full if k not in undeclared}
+    if isinstance(request, ModelGoalRuleNotLoaded):
+        _log.error(
+            "the goal rule is missing: %s; %d judged pull requests are held",
+            _GOAL_NOT_LOADED,
+            len(candidates),
+        )
+        return {
+            **dict.fromkeys(candidates, _GOAL_NOT_LOADED),
+            **unjudged,
+            **undeclared,
+        }
     verdict = source.admit(request)
     return {
         **dict.fromkeys(candidates),
+        **unjudged,
         **undeclared,
         **verdict.not_admitted,
         **verdict.unread,
@@ -234,15 +294,10 @@ def _goal_judgments(
     """One judgment per judged pull request whose head the state names (OMN-20866)."""
     _, table = _table(state)
     judged: list[ModelPrLandingGoalJudged] = []
-    for entry in table.values():
-        facts = entry.get("facts") if isinstance(entry, dict) else None
-        if not isinstance(facts, dict):
-            continue
-        key = _pr_key(facts, overlay)
-        head, number = facts.get("head_sha"), facts.get("number")
+    full, _, _ = _open_prs(table, overlay)
+    for key, facts in full.items():
+        head, number = str(facts.get("head_sha")), facts.get("number")
         if key not in verdicts or not isinstance(number, int):
-            continue
-        if not isinstance(head, str) or not _FULL_SHA.match(head):
             continue
         reason = verdicts[key]
         judged.append(
@@ -348,12 +403,15 @@ def map_watcher_state(
     prs = [
         pr
         for entry in table.values()
+        # Held and unusable entries leave before any facts are built (OMN-28625).
         if isinstance(entry, dict)
+        and isinstance(facts := entry.get("facts"), dict)
+        and _usable_number(facts.get("number"))
+        and _pr_key(facts, overlay) not in (held or {})
         and (
             pr := _pr_facts(entry, overlay, required, lab_comments, branches, settings)
         )
         is not None
-        and pr.pr not in (held or {})
     ]
     return ModelLandingFacts(
         tick=int(at.timestamp()),
@@ -440,6 +498,14 @@ class HandlerPrLandingWatcherFacts:
                 request, EnumWatcherFactsFailureReason.GOAL_UNREADABLE, str(exc)
             )
         held = {key: why for key, why in verdicts.items() if why is not None}
+        unusable = _open_prs(_table(state)[1], self._overlay)[2]
+        if unusable:
+            # Neither the facts file nor the written event can carry these.
+            _log.error(
+                "%d unusable open watcher entries are neither written nor held: %s",
+                len(unusable),
+                ", ".join(unusable),
+            )
         # OMN-20866: the judgments go first. One that is not acknowledged ends the
         # pass in the failed event, with no facts file and no written event.
         if self._overlay.goal_judged_topic is not None:

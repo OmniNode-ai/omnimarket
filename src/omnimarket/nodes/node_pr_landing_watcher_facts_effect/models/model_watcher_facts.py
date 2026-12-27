@@ -25,6 +25,15 @@ class EnumWatcherFactsFailureReason(StrEnum):
     GOAL_UNPUBLISHED = "goal_unpublished"
 
 
+class ModelGoalRuleNotLoaded(BaseModel):
+    """The goal source found neither the goal rule nor the ticket scope (OMN-28625).
+
+    Not the rule switched off: every judged pull request is held.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
 class ModelWatcherFactsRequest(BaseModel):
     """Write one pass of landing facts from the watcher's state."""
 
@@ -75,6 +84,7 @@ class ModelWatcherFactsResult(BaseModel):
 __all__: list[str] = [
     "EnumWatcherFactsFailureReason",
     "EnumWatcherFactsStatus",
+    "ModelGoalRuleNotLoaded",
     "ModelWatcherFactsFailed",
     "ModelWatcherFactsRequest",
     "ModelWatcherFactsResult",

@@ -162,7 +162,7 @@ def _live(*, rule: ModelGoalTicketRule | None) -> LiveGoalAdmissionSource:
 
 def test_writer_goal_rule_an_unusable_scope_leaves_the_rule_deciding() -> None:
     request = _live(rule=RULE).admission_request({})
-    assert request is not None
+    assert isinstance(request, ModelGoalScopeAdmissionRequest)
     assert (request.rule, request.scope) == (RULE, None)
 
 

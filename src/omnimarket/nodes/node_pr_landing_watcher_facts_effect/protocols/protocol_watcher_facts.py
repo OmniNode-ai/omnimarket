@@ -14,6 +14,9 @@ from omnimarket.models.goal_scope_admission import (
     ModelGoalScopeAdmissionResult,
 )
 from omnimarket.models.landing_decision import ModelLandingFacts
+from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts import (
+    ModelGoalRuleNotLoaded,
+)
 
 
 @runtime_checkable
@@ -47,8 +50,13 @@ class ProtocolGoalAdmissionSource(Protocol):
 
     def admission_request(
         self, candidates: dict[str, ModelGoalCandidate]
-    ) -> ModelGoalScopeAdmissionRequest | None:
-        """The rule, scope and ticket facts for these candidates; None when no rule is installed."""
+    ) -> ModelGoalScopeAdmissionRequest | ModelGoalRuleNotLoaded | None:
+        """The rule, scope and ticket facts for these candidates.
+
+        ModelGoalRuleNotLoaded when neither rule nor scope was found, which holds every
+        candidate. None only when the rule is switched off on purpose, which only the
+        in-memory default says.
+        """
         ...
 
     def admit(
