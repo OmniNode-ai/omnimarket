@@ -68,6 +68,11 @@ def _build_event_publisher() -> _SyncKafkaEventPublisher:
     return _SyncKafkaEventPublisher()
 
 
+def _discard_event(topic: str, payload: bytes) -> None:
+    """Publisher seam for a command that must publish nothing."""
+    return
+
+
 def _parse_command(raw: dict[str, Any]) -> dict[str, Any]:
     correlation_id = raw.get("correlation_id") or str(uuid4())
     max_cycles = int(raw.get("max_cycles", 0))
@@ -106,11 +111,12 @@ def _invoke_overnight(cmd: dict[str, Any]) -> dict[str, Any]:
         loop_delay_seconds=cmd["loop_delay_seconds"],
     )
 
-    event_publisher = _build_event_publisher()
+    # A dry command acts on nothing, so no publisher is built for it.
+    event_publisher = None if command.dry_run else _build_event_publisher()
     handler_error: Exception | None = None
     try:
         handler = HandlerOvernight(
-            event_bus=event_publisher,
+            event_bus=event_publisher or _discard_event,
             contract_path=_CONTRACT_PATH,
         )
         result = handler.handle(command, dispatch_phases=True)
@@ -119,7 +125,8 @@ def _invoke_overnight(cmd: dict[str, Any]) -> dict[str, Any]:
         raise
     finally:
         try:
-            event_publisher.close()
+            if event_publisher is not None:
+                event_publisher.close()
         except Exception:
             if handler_error is None:
                 raise
