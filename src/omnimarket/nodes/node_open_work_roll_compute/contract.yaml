@@ -50,6 +50,8 @@ event_bus:
     - onex.evt.omnimarket.open-work-roll-completed.v1
 
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_item_owner_dispatch_effect/runtime_open_work_roll.py
   command_topic: onex.cmd.omnimarket.open-work-roll-requested.v1
 
 # The node starts nothing and writes nothing: its caller reads the answer from this topic.

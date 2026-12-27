@@ -58,7 +58,11 @@
     ]
   },
   "runtime_dispatch": {
-    "command_topic": "onex.cmd.omnimarket.install-canary-requested.v1"
+    "command_topic": "onex.cmd.omnimarket.install-canary-requested.v1",
+    "on_demand": {
+      "command": "adopt_merged.py install-tree and its canary-pool subcommand, run by the operator or a lane through the adopt-merged skill, which run the install canary on the installed plugin",
+      "owner": "OmniNode Platform Team"
+    }
   },
   "descriptor": {
     "node_archetype": "effect",

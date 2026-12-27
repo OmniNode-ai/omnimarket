@@ -48,6 +48,8 @@ descriptor:
   timeout_ms: 660000
 terminal_event: onex.evt.omnimarket.agent-review-harness-vote-cast.v1
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_agent_review_dispatch_orchestrator/adapters/adapter_agent_review_ports.py
   command_topic: onex.cmd.omnimarket.agent-review-harness-vote-requested.v1
 event_bus:
   subscribe_topics:
