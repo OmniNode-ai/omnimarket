@@ -820,6 +820,30 @@ def test_kubernetes_kubectl_reader_reads_restarts_and_the_last_termination_reaso
     ]
 
 
+def test_kubernetes_an_error_end_after_a_memory_kill_is_named_memory_killed(
+    tmp_path: Path,
+) -> None:
+    command = _kubectl(
+        tmp_path,
+        _pod_list(
+            {
+                "name": "query",
+                "restartCount": 2,
+                "state": {"terminated": {"reason": "Error"}},
+                "lastState": {"terminated": {"reason": "OOMKilled"}},
+            }
+        ),
+    )
+    rig = _KubeRig()
+    rig.pods.pods = {"ns-a": KubectlPodRestartReader(command).read("ns-a", 5.0)}
+    result = rig.handler.handle(_command())
+    assert result.outcome is EnumContainerRestartsOutcome.ALARM
+    assert result.alarms == (
+        "ns-a/api-0/query: container query of pod api-0 in namespace ns-a was killed "
+        "for its memory limit (OOMKilled); restarted 2 times, declared bound 3",
+    )
+
+
 def test_kubernetes_kubectl_reader_reads_init_containers(tmp_path: Path) -> None:
     command = _kubectl(
         tmp_path,
