@@ -12,6 +12,26 @@ delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28612-reads:
+      - label: "AC1"
+        criterion_hash: "sha256:fb788dd3de83e0891e9a71d4e530e177c0e4fc2ee72411ed655eb4e152b29da6"
+        proposed_by: "lane=q-rsd-goalbind-0945"
+        accepted_by: "lane=q-rsd-goalbindreader-1130"
+        accepted_at: "2026-12-27T12:25:05Z"
+    dod-omn28612-setting:
+      - label: "AC2"
+        criterion_hash: "sha256:91be27354188af50cf00809914ccc7f02979fe5998034c25147c6e844655609e"
+        proposed_by: "lane=q-rsd-goalbind-0945"
+        accepted_by: "lane=q-rsd-goalbindreader-1130"
+        accepted_at: "2026-12-27T12:25:05Z"
+    dod-omn28612-winning-dispatch:
+      - label: "AC3"
+        criterion_hash: "sha256:adc933a3ac4e9ee1c408f19377588c7af3b6cdd77033016612a94d7c9227cbb1"
+        proposed_by: "lane=q-rsd-goalbind-0945"
+        accepted_by: "lane=q-rsd-goalbindreader-1130"
+        accepted_at: "2026-12-27T12:25:05Z"
 requirements:
   - id: req-omn28612-goal-binding
     statement: A landing command and its flight say which goal judgment they were made from.
