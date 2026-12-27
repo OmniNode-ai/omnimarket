@@ -257,6 +257,18 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_onex_dev_image_stale impor
 from omnimarket.nodes.node_lab_alarm.handlers.handler_onex_dev_image_stale import (
     load_topics as onex_dev_image_stale_load_topics,
 )
+from omnimarket.nodes.node_lab_alarm.handlers.handler_probe_failed_twice import (
+    HandlerProbeFailedTwice,
+    HttpProbeVerdictSource,
+    load_rules,
+    load_verdict_exposure,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_probe_failed_twice import (
+    events_for as probe_failed_twice_events_for,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_probe_failed_twice import (
+    load_topics as probe_failed_twice_load_topics,
+)
 from omnimarket.nodes.node_lab_alarm.handlers.handler_stale_indeterminate import (
     HandlerStaleIndeterminate,
 )
@@ -330,6 +342,9 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_node_unreachable imp
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale import (
     EnumOnexDevImageStaleOutcome,
     ModelOnexDevImageStaleCommand,
+)
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_probe_failed_twice import (
+    ModelProbeFailedTwiceCommand,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_stale_indeterminate import (
     EnumStaleIndeterminateFault,
@@ -409,6 +424,7 @@ __all__ = [
     "run_lane_census",
     "run_loaded_code_sha",
     "run_onex_dev_image_stale",
+    "run_probe_failed_twice",
     "run_stale_indeterminate",
 ]
 
@@ -1940,6 +1956,8 @@ CONDITION_VERBS: tuple[str, ...] = (
     "hygiene-last-run-stale-probe",
     "delegation-queue-wait",
     "delegation-queue-wait-probe",
+    "probe-failed-twice",
+    "probe-failed-twice-probe",
 )
 
 _FAULT_ENUMS: dict[
@@ -2030,6 +2048,10 @@ def add_condition_parsers(
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
         )
+    for verb in ("probe-failed-twice", "probe-failed-twice-probe"):
+        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
+            fault="none"
+        )
     # The loaded-code-sha read only reads: no probe form and no --fault to inject
     sub.add_parser(
         "loaded-code-sha", help="Read the sha the lane's deploy agent has loaded"
@@ -2061,6 +2083,8 @@ def run_condition_verb(
         return run_hygiene_last_run_stale(verb, overlay=overlay)
     if base == "delegation-queue-wait":
         return run_delegation_queue_wait(verb, overlay=overlay)
+    if base == "probe-failed-twice":
+        return run_probe_failed_twice(verb, overlay=overlay)
     if base == "failed-jobs":
         return run_failed_jobs(verb, overlay=overlay)
     if base == "db-standby":
@@ -2225,6 +2249,56 @@ def run_delegation_queue_wait(
     if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
         return 2
     return _DELEGATION_QUEUE_WAIT_EXIT[result.outcome]
+
+
+def run_probe_failed_twice(
+    verb: str,
+    *,
+    overlay: ModelLabAlarmOverlay | None = None,
+    handler: HandlerProbeFailedTwice | None = None,
+    out: Callable[[str], object] | None = None,
+) -> int:
+    """One probe-failed-twice tick; the probe form delivers nothing."""
+    write_out = out or sys.stdout.write
+    if handler is None:
+        if overlay is None or overlay.bus.backend != "runtime":
+            sys.stderr.write(
+                "LAB-ALARM-REFUSED probe_failed_twice: the overlay's bus backend is not runtime, "
+                "so there is no projection to read\n"
+            )
+            return 1
+        rules = load_rules()
+        handler = HandlerProbeFailedTwice(
+            rules=rules,
+            source=HttpProbeVerdictSource(
+                url_reader=_projection_api_url,
+                exposure=load_verdict_exposure(),
+                timeout_seconds=rules.timeout_seconds,
+            ),
+            delivery=_delivery_for(overlay),
+        )
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    result = handler.handle(
+        ModelProbeFailedTwiceCommand(
+            correlation_id=f"lab-alarm-probe-failed-twice-{now}",
+            write=not verb.endswith("-probe"),
+        )
+    )
+    for topic, body in probe_failed_twice_events_for(
+        result, probe_failed_twice_load_topics()
+    ):
+        write_out(f"EVENT topic={topic} correlation_id={body['correlation_id']}\n")
+    write_out(
+        f"PROBE-FAILED-TWICE outcome={result.outcome.value} alarms={len(result.alarms)} "
+        f"reasons={','.join(result.reasons) or 'none'}\n"
+    )
+    for alarm in result.alarms:
+        write_out(f"ALARM {alarm}\n")
+    for entry in result.delivery:
+        write_out(f"DELIVERY {entry}\n")
+    if "delivery-failed" in result.failure:
+        return 2
+    return {"OK": 0, "ALARM": 2, "INDETERMINATE": 3}[result.outcome.value]
 
 
 # ---------------------------------------------------------------------------

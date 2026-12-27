@@ -67,6 +67,7 @@ probe_rules:
   surface_instance: dev
   expected_substring: pong
   bound_seconds: 600
+  failure_reason_limit: 240
 
 terminal_event: onex.evt.omnibase-infra.board-probe-result.v1
 

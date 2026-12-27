@@ -159,6 +159,11 @@ description: >
   block has no live member on that block's topic, OK when it has one, INDETERMINATE when the broker cannot be read, lists no group, or a
   group named for the topic is rebalancing. The delegation-chain-canary verb runs it in the same tick.
 
+  The probe-failed-twice condition (HandlerProbeFailedTwice, verb probe-failed-twice, OMN-28605) reads the board probe
+  verdicts of the watched checks from their projection exposure. It alarms when the newest two judged verdicts of one check
+  and tenant are both FAIL, naming the check, the tenant and the reason; a PASS between them raises none. A page that cannot
+  answer is INDETERMINATE.
+
 handler:
   module: omnimarket.nodes.node_lab_alarm.handlers.handler_broker_lag
   class: HandlerBrokerLag
@@ -265,6 +270,10 @@ cli_handlers:
     handler:
       name: HandlerDelegationQueueWait
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_queue_wait
+  - operation: probe_failed_twice
+    handler:
+      name: HandlerProbeFailedTwice
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_probe_failed_twice
 
 # HandlerEffectsHeld (omnimarket.nodes.node_lab_alarm.handlers.handler_effects_held, input
 # ModelEffectsHeldCommand) takes its overlay settings, group reader, state store, lane dispatcher and clock
@@ -331,6 +340,8 @@ topics:
   delegation_queue_wait_run_started: onex.evt.omnimarket.lab-alarm-delegation-queue-wait-started.v1
   delegation_queue_wait_run_completed: onex.evt.omnimarket.lab-alarm-delegation-queue-wait-completed.v1
   delegation_queue_wait_run_failed: onex.evt.omnimarket.lab-alarm-delegation-queue-wait-failed.v1
+  probe_failed_twice_run_completed: onex.evt.omnimarket.lab-alarm-probe-failed-twice-completed.v1
+  probe_failed_twice_run_failed: onex.evt.omnimarket.lab-alarm-probe-failed-twice-failed.v1
   delegation_chain_canary_requested: onex.cmd.omnimarket.lab-alarm-delegation-chain-canary-requested.v1
   delegation_chain_canary_run_started: onex.evt.omnimarket.lab-alarm-delegation-chain-canary-started.v1
   delegation_chain_canary_run_completed: onex.evt.omnimarket.lab-alarm-delegation-chain-canary-completed.v1
@@ -462,6 +473,8 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-delegation-queue-wait-started.v1
   - onex.evt.omnimarket.lab-alarm-delegation-queue-wait-completed.v1
   - onex.evt.omnimarket.lab-alarm-delegation-queue-wait-failed.v1
+  - onex.evt.omnimarket.lab-alarm-probe-failed-twice-completed.v1
+  - onex.evt.omnimarket.lab-alarm-probe-failed-twice-failed.v1
   - onex.evt.omnimarket.lab-alarm-delegation-chain-canary-started.v1
   - onex.evt.omnimarket.lab-alarm-delegation-chain-canary-completed.v1
   - onex.evt.omnimarket.lab-alarm-delegation-chain-canary-failed.v1
@@ -528,6 +541,14 @@ endpoints:
 
 # The reading the delegation queue-wait condition's pick-up share is taken from (OMN-19132 AC8): node_projection_delegation's
 # decisions exposure, which holds queue_wait_ms of every machine's runs. Its bounds are settings, never values here.
+# The probe-failed-twice condition (OMN-28605): the board probe verdicts, read from their projection exposure.
+probe_failed_twice:
+  check_ids: [delegation-bus-probe]
+  consecutive_failures: 2
+  timeout_seconds: 10
+probe_verdict_reading:
+  exposure: onex.snapshot.projection.board-probe-results.v1 # onex-topic-allow: projection snapshot exposure read over the projection API
+
 pickup_wait_reading:
   exposure: onex.snapshot.projection.delegation.decisions.v1 # onex-topic-allow: projection snapshot exposure read over the projection API
 
@@ -590,6 +611,8 @@ alarm_sources:
   # Posts to the lab alarm channel under the OPERATOR-CONSENT row of 2026-09-23T10:43:34Z for the durable lab alarm.
   - {condition: delegation_queue_wait, severity: page, review_name: delegation pick-up wait, basis: default, posts_via: router, operation: delegation_queue_wait,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_delegation_queue_wait.py:104}
+  - {condition: probe_failed_twice, severity: page, review_name: "none (a scheduled delegation probe failed twice in a row)", basis: default, posts_via: router, operation: probe_failed_twice,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_probe_failed_twice.py:1}
   # --- delivered through node_lab_alarm_deliver_effect by another node: declared, not routed by this table ---
   - {condition: clone_local_work_refused, severity: fix-cause, review_name: host-drift clone drift, basis: nearest, posts_via: deliver-effect,
      raised_at: omnimarket/src/omnimarket/nodes/node_canonical_clone_dirty_converge_effect/contract.yaml:101,

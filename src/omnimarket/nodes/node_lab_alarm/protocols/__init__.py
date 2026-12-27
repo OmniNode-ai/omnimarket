@@ -48,6 +48,9 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_node_unreachable imp
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale import (
     ModelDevImageReadings,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_probe_failed_twice import (
+    ModelProbeVerdictPage,
+)
 
 
 class ManifestUnreadableError(Exception):
@@ -141,6 +144,15 @@ class DelegationPickupUnreadableError(Exception):
 class ProtocolDelegationPickupSource(Protocol):
     def read(self, since: datetime) -> ModelDelegationPickupPage:
         """The newest delegation runs of every machine, back to ``since`` where one page reaches, or raise."""
+
+
+class ProbeVerdictsUnreadableError(Exception):
+    """The board probe verdicts could not be read; the message names only the kind of failure."""
+
+
+class ProtocolProbeVerdictSource(Protocol):
+    def read(self) -> ModelProbeVerdictPage:
+        """The newest board probe result rows, or raise."""
 
 
 class EffectsGroupReadError(Exception):

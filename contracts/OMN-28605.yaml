@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28605
+title: "A repeated failure of a scheduled delegation probe raises an alarm with tenant and reason"
+summary: >-
+  A new lab alarm condition reads the bus probe's verdicts from the board probe results projection and alarms when the
+  newest two of one check and tenant both failed. The probe judge puts the tenant and the failure reason in the verdict's
+  evidence. Reading the alarm record from a running runtime is not part of this change.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28605-two-failures-alarm"
+    statement: "Two failed verdicts in a row of a scheduled delegation probe raise one alarm."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: isolated: two failed verdicts in a row of the same scheduled delegation probe raise one alarm that names the check id, the tenant id and the reason, and a passing verdict between them raises none -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_probe_failed_twice.py -q fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28605-two-failures-alarm
+    description: >-
+      The judge's verdicts for two failed probe terminals alarm once through the real delivery, naming check, tenant and
+      reason; a pass between them raises none; an unanswerable page is never OK. Fails at the merge base.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_probe_failed_twice.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28605-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head rather than from the working tree: the head carries the judge's
+      tenant evidence item.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegation_bus_probe_judge_effect/handlers/handler_delegation_bus_probe_judge.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'tenant_id=' > /dev/null"
+        cwd: .
+  - id: dod-omn28605-integration-proof
+    description: Run the change's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28605 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_probe_failed_twice.py tests/test_delegation_bus_probe.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

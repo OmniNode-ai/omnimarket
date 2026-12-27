@@ -205,6 +205,7 @@ SCHEDULABLE_VERBS = (
     "alarm-digest",
     "hygiene-last-run-stale",
     "delegation-queue-wait",
+    "probe-failed-twice",
 )
 
 

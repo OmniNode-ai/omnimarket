@@ -1,0 +1,267 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The probe-failed-twice condition of node_lab_alarm (OMN-28605).
+
+Golden: the verdicts the bus probe judge publishes, folded into board probe result rows, alarm once when the two
+newest verdicts of one probe are FAIL, and the alarm names the check id, the tenant id and the reason; a third
+failure posts nothing new. A passing verdict between two failures raises none, and a passing verdict after an alarm
+ends the episode. Error: an unreadable or cut-off page is INDETERMINATE, never ALARM and never OK. The HTTP source
+reads the exposure the contract names, and the CLI verb reaches the handler and is schedulable.
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import cast
+from uuid import uuid4
+
+import httpx
+import pytest
+import yaml
+
+from omnimarket.models.delegation_bus_probe import encode_probe_correlation_id
+from omnimarket.nodes.node_delegation_bus_probe_judge_effect.handlers.handler_delegation_bus_probe_judge import (
+    HandlerDelegationBusProbeJudge,
+)
+from omnimarket.nodes.node_delegation_bus_probe_judge_effect.models import (
+    ModelDelegationBusProbeTerminal,
+)
+from omnimarket.nodes.node_lab_alarm import (
+    runtime_lab_alarm_conditions as conditions,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_probe_failed_twice import (
+    HandlerProbeFailedTwice,
+    HttpProbeVerdictSource,
+    events_for,
+    load_rules,
+    load_topics,
+)
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_probe_failed_twice import (
+    EnumProbeFailedTwiceOutcome,
+    ModelProbeFailedTwiceCommand,
+    ModelProbeVerdictPage,
+    ModelProbeVerdictRow,
+)
+from omnimarket.nodes.node_lab_alarm.overlay import (
+    SCHEDULABLE_VERBS,
+    ModelLabAlarmOverlay,
+)
+from omnimarket.nodes.node_lab_alarm.protocols import ProbeVerdictsUnreadableError
+from omnimarket.nodes.node_lab_alarm.runtime_lab_alarm_conditions import (
+    add_condition_parsers,
+    run_probe_failed_twice,
+)
+from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.inmemory_adapters import (
+    InMemoryAlarmChannel,
+    InMemoryAlarmLedger,
+    InMemoryDeliveryState,
+)
+from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver import (
+    HandlerLabAlarmDeliver,
+)
+from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import ModelDeliveryOverlay
+
+pytestmark = pytest.mark.unit
+
+_SRC = Path(__file__).resolve().parents[3] / "src/omnimarket/nodes"
+_T0 = datetime(2026, 12, 27, 6, 45, tzinfo=UTC)
+_TENANT = "example-tenant"
+_CHECK = "delegation-bus-probe"
+_FAILED = "onex.evt.omnibase-infra.delegation-failed.v1"
+_COMPLETED = "onex.evt.omnibase-infra.delegation-completed.v1"
+
+
+def _verdict(minute: int, *, passed: bool) -> ModelProbeVerdictRow:
+    """One row as the projection holds it, built from what the judge publishes for a terminal."""
+    issued = _T0 + timedelta(minutes=minute)
+    body: dict[str, object] = {
+        "correlation_id": str(encode_probe_correlation_id(issued)),
+        "tenant_id": _TENANT,
+        "_topic": _COMPLETED if passed else _FAILED,
+        "_observed_at": issued + timedelta(seconds=5),
+    }
+    if passed:
+        body.update(content="pong", quality_passed=True, latency_ms=900)
+    else:
+        body.update(content="", failure_reason="route refused:\n no backend")
+    result = HandlerDelegationBusProbeJudge().handle(
+        ModelDelegationBusProbeTerminal.model_validate(body)
+    )
+    assert result is not None
+    return ModelProbeVerdictRow.model_validate(result.model_dump(mode="json"))
+
+
+class _Source:
+    def __init__(self) -> None:
+        self.rows: list[ModelProbeVerdictRow] = []
+        self.truncated = False
+        self.unreadable = ""
+
+    def read(self) -> ModelProbeVerdictPage:
+        if self.unreadable:
+            raise ProbeVerdictsUnreadableError(self.unreadable)
+        return ModelProbeVerdictPage(rows=tuple(self.rows), truncated=self.truncated)
+
+
+class _Rig:
+    def __init__(self) -> None:
+        self.source = _Source()
+        self.channel = InMemoryAlarmChannel()
+        self.ledger = InMemoryAlarmLedger()
+        delivery = HandlerLabAlarmDeliver(
+            overlay=ModelDeliveryOverlay.model_validate(
+                yaml.safe_load(
+                    (
+                        _SRC / "node_lab_alarm_deliver_effect/overlay.example.yaml"
+                    ).read_text(encoding="utf-8")
+                )
+            ),
+            channel=self.channel,
+            ledger=self.ledger,
+            state=InMemoryDeliveryState(),
+            clock=lambda: _T0,
+        )
+        self.handler = HandlerProbeFailedTwice(
+            rules=load_rules(), source=self.source, delivery=delivery
+        )
+
+    def tick(self, *verdicts: ModelProbeVerdictRow, write: bool = True):
+        self.source.rows.extend(verdicts)
+        return self.handler.handle(
+            ModelProbeFailedTwiceCommand(correlation_id=str(uuid4()), write=write)
+        )
+
+
+def test_two_failures_in_a_row_raise_one_alarm_naming_check_tenant_and_reason() -> None:
+    rig = _Rig()
+    assert rig.tick(_verdict(0, passed=False)).outcome is EnumProbeFailedTwiceOutcome.OK
+    assert rig.channel.posts == []
+
+    result = rig.tick(_verdict(15, passed=False))
+
+    assert result.outcome is EnumProbeFailedTwiceOutcome.ALARM
+    assert len(result.alarms) == 1
+    for part in (_CHECK, _TENANT, "terminal-failed", "route refused: no backend"):
+        assert part in result.alarms[0]
+    assert len(rig.channel.posts) == 1
+    assert len(rig.ledger.rows) == 1
+
+    rig.tick(_verdict(30, passed=False))
+    assert len(rig.channel.posts) == 1
+
+
+def test_a_pass_between_two_failures_raises_none() -> None:
+    rig = _Rig()
+    for minute, passed in ((0, False), (15, True), (30, False)):
+        result = rig.tick(_verdict(minute, passed=passed))
+        assert result.outcome is EnumProbeFailedTwiceOutcome.OK
+    assert rig.channel.posts == []
+    assert rig.ledger.rows == []
+
+
+def test_a_pass_ends_the_episode_and_two_more_failures_alarm_again() -> None:
+    rig = _Rig()
+    rig.tick(_verdict(0, passed=False), _verdict(15, passed=False))
+    rig.tick(_verdict(30, passed=True))
+    sent = len(rig.channel.posts)
+    rig.tick(_verdict(45, passed=False), _verdict(60, passed=False))
+    assert len(rig.channel.posts) == sent + 1
+
+
+def test_failures_of_two_tenants_are_not_one_run_of_failures() -> None:
+    rig = _Rig()
+    first = _verdict(0, passed=False)
+    other = _verdict(15, passed=False)
+    other = other.model_copy(
+        update={
+            "evidence_items": tuple(
+                item.replace(_TENANT, "other-tenant") for item in other.evidence_items
+            )
+        }
+    )
+    assert rig.tick(first, other).outcome is EnumProbeFailedTwiceOutcome.OK
+
+
+def test_a_probe_tick_delivers_nothing() -> None:
+    rig = _Rig()
+    result = rig.tick(
+        _verdict(0, passed=False), _verdict(15, passed=False), write=False
+    )
+    assert result.outcome is EnumProbeFailedTwiceOutcome.ALARM
+    assert rig.channel.posts == []
+
+
+@pytest.mark.parametrize("case", ["unreadable", "no-verdicts", "cut-off"])
+def test_a_page_that_cannot_answer_is_indeterminate(case: str) -> None:
+    rig = _Rig()
+    if case == "unreadable":
+        rig.source.unreadable = "projection-read-http-503"
+    if case == "cut-off":
+        rig.source.truncated = True
+        rig.source.rows.append(_verdict(0, passed=False))
+    result = rig.tick()
+    assert result.outcome is EnumProbeFailedTwiceOutcome.INDETERMINATE
+    assert result.reasons
+    assert rig.channel.posts == []
+
+
+def test_events_are_declared_in_the_contract() -> None:
+    contract = yaml.safe_load(
+        (_SRC / "node_lab_alarm/contract.yaml").read_text(encoding="utf-8")
+    )
+    topics = load_topics()
+    emitted = [topic for topic, _ in events_for(_Rig().tick(), topics)]
+    assert emitted
+    assert set(emitted) <= set(contract["externally_consumed_topics"])
+
+
+def test_the_http_source_reads_the_board_probe_results_exposure() -> None:
+    row = _verdict(0, passed=False).model_dump(mode="json")
+    seen: list[str] = []
+
+    def _answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return httpx.Response(
+            200, json={"rows": [{**row, "source_offset": 1}], "truncated": False}
+        )
+
+    page = HttpProbeVerdictSource(
+        url_reader=lambda: "http://example-host",
+        exposure="onex.snapshot.projection.board-probe-results.v1",  # onex-topic-allow: projection snapshot exposure read over the projection API
+        timeout_seconds=1,
+        transport=httpx.MockTransport(_answer),
+    ).read()
+    assert seen == ["/projection/onex.snapshot.projection.board-probe-results.v1"]
+    assert page.rows[0].check_id == _CHECK
+
+
+def test_the_verb_is_schedulable_and_reaches_the_handler(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert "probe-failed-twice" in SCHEDULABLE_VERBS
+    rig = _Rig()
+    rig.source.rows.extend([_verdict(0, passed=False), _verdict(15, passed=False)])
+    code = run_probe_failed_twice("probe-failed-twice", handler=rig.handler)
+    assert code == 2
+    assert "PROBE-FAILED-TWICE outcome=ALARM" in capsys.readouterr().out
+    assert len(rig.channel.posts) == 1
+
+
+@pytest.mark.parametrize("verb", ["probe-failed-twice", "probe-failed-twice-probe"])
+def test_the_cli_verb_is_parsed_and_dispatched(
+    verb: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parser = argparse.ArgumentParser()
+    add_condition_parsers(parser.add_subparsers(dest="verb"))
+    args = parser.parse_args([verb])
+    called: list[str] = []
+    monkeypatch.setattr(
+        conditions,
+        "run_probe_failed_twice",
+        lambda name, **_: called.append(name) or 0,
+    )
+    overlay = cast(ModelLabAlarmOverlay, object())
+    assert conditions.run_condition_verb(args.verb, args.fault, overlay=overlay) == 0
+    assert called == [verb]
