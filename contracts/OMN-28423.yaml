@@ -27,6 +27,8 @@ context:
   # that drive the AC16 and AC17 tests. Their acceptances, and those of AC1, AC9 and AC15, no longer stand.
   # Read at 48bcb6493d4b2affcc5af44f462c959ac7390be9: AC1, AC6, AC9, AC10, AC14, AC15 and AC17 are accepted
   # below. AC16 is not: a frame signature with a type parameter list is not refused.
+  # Then three faults found at b0ea32caa4e2d851f0918ccb54347ca02e0e74ce were repaired (AC3, AC16). No existing test
+  # was changed; new tests run under the AC3 and AC16 checks, so those two need a new reading.
   ac_binding_provenance:
     dod-omn28423-levels:
       - label: AC6
@@ -142,7 +144,7 @@ context:
         proposed_by: "lane=q-rsd-loopready-0230"
         accepted_by: "lane=q-rsd-loopreader6-1250"
         accepted_at: "2026-12-27T14:16:31Z"
-delivers: [AC1, AC6, AC9, AC10, AC14, AC15, AC16, AC17]
+delivers: [AC3, AC16]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: []
@@ -211,6 +213,26 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer tests/nodes/node_function_generation_test_effect -q --no-cov -n 0 -p no:randomly -k types_are_stated_and_checked
+        cwd: .
+  - id: dod-omn28423-refusals-close
+    description: >-
+      An unread limit is stored under the run id before the end is told and a replay starts nothing, and a call with
+      no tries left ends the run before any other call is sent again.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k 'unread_limit_is_kept or one_run_out or lists_the_others'
+        cwd: .
+  - id: dod-omn28423-frame-forms
+    description: A frame form the loop cannot state is refused by name before the first call.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC16]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k frame_form_is_refused
         cwd: .
   - id: dod-omn28423-unfit-state
     description: A stored state that does not fit the running code ends its run once and sends nothing.

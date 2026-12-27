@@ -62,7 +62,11 @@ def _two_types(
         if annotation is None:
             continue
         for node in ast.walk(annotation):
-            if not isinstance(node, ast.Name) or hasattr(builtins, node.id):
+            if not isinstance(node, ast.Name):
+                continue
+            # A builtin means itself only while nothing in either module binds its name.
+            rebound = node.id in frame or node.id in assembled or "*" in frame
+            if hasattr(builtins, node.id) and not rebound:
                 continue
             bound = frame.get(node.id, [])
             if len(bound) != 1 or bound != assembled.get(node.id) or "*" in frame:
@@ -94,10 +98,18 @@ def refusal(contract: ModelGenerationContract, frame_source: str) -> tuple[str, 
         if len(found) != 1:
             return name, f"the frame defines {name} {len(found)} times, not once"
         node = found[0]
-        if not isinstance(node, ast.FunctionDef) or node.decorator_list:
-            return (
-                name,
-                f"{name} is async or decorated in the frame: a form the contract cannot state",
+        if (
+            not isinstance(node, ast.FunctionDef)
+            or node.decorator_list
+            or node.type_params
+        ):
+            return name, (
+                f"{name} is async, decorated or has a type parameter list in the "
+                "frame: a form the contract cannot state"
+            )
+        if len(frame[name]) != 1:
+            return name, (
+                f"{name} is bound again in the frame: a form the contract cannot state"
             )
         stated = ast.parse(f"{spec.signature()}\n    pass").body[0]
         assert isinstance(stated, ast.FunctionDef)

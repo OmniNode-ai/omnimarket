@@ -570,6 +570,10 @@ class ModelGenerationRow(BaseModel):
         default="",
         description="The run of a row this code could not read, kept as it was; the run is ended.",
     )
+    refused: ModelGenerationEnded | None = Field(
+        default=None,
+        description="The end of a run refused before it had a state, told again on a replay.",
+    )
 
 
 __all__ = [

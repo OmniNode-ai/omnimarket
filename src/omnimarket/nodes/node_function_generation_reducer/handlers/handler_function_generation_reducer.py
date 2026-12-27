@@ -1354,12 +1354,13 @@ class _Run:
         )
         count = call.unserved_calls + 1
         if count >= self.base.limits.max_unserved_calls:
+            others = ", ".join(f"{c.gate} {k}" for k, c in sorted(self.pending.items()))
             self.close(
                 EnumRunOutcome.UNSERVED,
                 level=EnumGenerationLevel(level),
                 item=item,
                 function=call.function,
-                error=reason,
+                error=f"{reason}; calls cancelled: {others}" if others else reason,
             )
             return
         again = call.model_copy(update={"unserved_calls": count, "waiting_since": None})
@@ -1386,6 +1387,11 @@ class _Run:
             self.pending[key] = self.pending[key].model_copy(
                 update={"waiting_since": now}
             )
+        # A call with no tries left ends the run, so it comes before any other is sent again.
+        last = self.base.limits.max_unserved_calls - 1
+        run_out = [k for k in expired if self.pending[k].unserved_calls >= last]
+        if run_out:
+            expired = [min(run_out)]
         for key in expired:
             if self.outcome is not None:
                 return
@@ -1714,6 +1720,11 @@ class HandlerFunctionGenerationReducer:
         if isinstance(request, ModelGenerationStateReduced):
             self._list_run(row, request.run_id, request.open)
             return None
+        if row and row.refused and isinstance(request, ModelGenerationRunAdmitted):
+            # Its end is told: the same answer again, and nothing starts under this run id.
+            return ModelGenerationStateReduced(
+                run_id=row.refused.run_id, open=False, emissions=(row.refused,)
+            )
         if row is not None and row.unread_run:
             # Ended once already; a tick only takes it off the list of open runs.
             if isinstance(request, ModelGenerationCheckDue):
@@ -1809,6 +1820,15 @@ class HandlerFunctionGenerationReducer:
                     run=after,
                 )
             )
+        if after is None and isinstance(request, ModelGenerationRunAdmitted):
+            # A run refused before it has a state: its end is kept before it is told.
+            for ended in out.emissions:
+                if isinstance(ended, ModelGenerationEnded):
+                    stage_row(
+                        ModelGenerationRow(
+                            job_key=request.job_key, state=_CLOSED, refused=ended
+                        )
+                    )
         if not out.emissions:
             return None
         # Without a state the run was refused before it began, on the run command itself.

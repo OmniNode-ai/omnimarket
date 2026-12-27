@@ -15,6 +15,9 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from omnibase_core.models.delegation.wire.model_delegation_result import (
+    ModelDelegationResult,
+)
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 from omnibase_infra.runtime.state_io.state_store_adapter import (
     CONTEXTVAR_STATE_IO_ROWS,
@@ -26,6 +29,7 @@ from omnimarket.models.delegation.wire.model_delegation_request import (
 )
 from omnimarket.models.function_generation import (
     TYPE_CHECK,
+    EnumCheckFailure,
     EnumGenerationLevel,
     EnumRunOutcome,
     ModelGenerationAnswered,
@@ -39,9 +43,11 @@ from omnimarket.models.function_generation import (
     ModelGenerationState,
     ModelGenerationTaskRequested,
     ModelGenerationVerdict,
+    ModelTestRunCompleted,
     ModelTestRunRequest,
     ModelTypedValue,
     ModelTypeIdentity,
+    job_key_of,
 )
 from omnimarket.models.function_generation.model_messages import ModelGateState
 from omnimarket.models.overlay_documents.model_function_generation_overlay import (
@@ -3430,3 +3436,176 @@ def test_only_its_own_failure_proves_by_a_later_wrong_version() -> None:
     function["more_wrong_bodies"] = ["return a"]
     end, _ = _real_run(data, {"add_two": ["return a + 2"]})
     assert end.outcome is EnumRunOutcome.TESTS_PASSED, end.error
+
+
+# The reducer through its stored rows: what one delivery stages is what the next one reads.
+
+
+class _Rows:
+    def __init__(self) -> None:
+        self.payloads: dict[str, str] = {}
+        self.staged: list[ModelGenerationRow] = []
+
+    def deliver(self, message: Any) -> Any:
+        codec, key = StateIoCodec(), message.job_key
+        bound = {key: (self.payloads[key], 1)} if key in self.payloads else {}
+        token = CONTEXTVAR_STATE_IO_ROWS.set(bound)
+        try:
+            reduced = HandlerFunctionGenerationReducer().handle(message)
+            staged = codec.flush(key)
+        finally:
+            CONTEXTVAR_STATE_IO_ROWS.reset(token)
+        if staged is not None:
+            self.payloads[key] = staged
+            self.staged.append(codec.decode(staged))
+        return reduced
+
+
+def _admitted(request: Any, readable: bool) -> Any:
+    """The run command as the orchestrator admits it, with the settings store up or down."""
+    limits = _limits_for_run() if readable else None
+    (admitted,) = HandlerFunctionGenerationOrchestrator(limits=lambda: limits).handle(
+        request
+    )
+    return admitted
+
+
+def test_stuck_is_named_an_unread_limit_is_kept_and_a_replay_starts_nothing() -> None:
+    rows, request = _Rows(), run_request()
+    told = rows.deliver(_admitted(request, readable=False))
+    (end,) = told.emissions
+    assert (end.outcome, end.run_id) == (EnumRunOutcome.REFUSED, request.correlation_id)
+    # The refusal is stored by the very delivery that tells it, under the run id.
+    (row,) = rows.staged
+    assert row.job_key == job_key_of(request.correlation_id)
+    assert (row.state, row.run) == ("COMPLETED", None)
+    for readable in (True, False, True):
+        again = rows.deliver(_admitted(request, readable=readable))
+        assert (again.emissions, again.open) == ((end,), False)
+    assert len(rows.staged) == 1
+    fresh = request.model_copy(update={"correlation_id": UUID(int=7)})
+    started = rows.deliver(_admitted(fresh, readable=True))
+    assert started.open
+    assert [e for e in started.emissions if isinstance(e, ModelTestRunRequest)]
+
+
+def test_stuck_is_named_a_kept_refusal_leaves_the_list_of_open_runs_alone() -> None:
+    rows, request = _Rows(), run_request()
+    rows.deliver(_admitted(request, readable=False))
+    due = ModelGenerationCheckDue(run_id=request.correlation_id, now=AT)
+    checked = rows.deliver(due)
+    assert (checked.open, checked.emissions) == (False, ())
+    assert len(rows.staged) == 1
+
+
+def test_stuck_is_named_and_a_row_stored_before_refusals_still_loads() -> None:
+    stored = Path(__file__).with_name("stored_row_566ce584.json").read_text()
+    assert "refused" not in json.loads(stored)
+    assert StateIoCodec().decode(stored).refused is None
+
+
+def _unrun(test_run: ModelTestRunRequest) -> ModelTestRunCompleted:
+    return ModelTestRunCompleted(
+        correlation_id=test_run.correlation_id,
+        run_id=test_run.run_id,
+        contract_hash=test_run.contract_hash,
+        request_digest=test_run.digest(),
+        unrun="the test runner is away",
+    )
+
+
+@pytest.mark.parametrize("failed", [(0,), (1,), (2,), (3,), (0, 1, 2, 3)])
+def test_stuck_is_named_one_run_out_call_ends_the_run_and_sends_nothing(
+    failed: tuple[int, ...],
+) -> None:
+    rows, request = _Rows(), run_request()
+    first = rows.deliver(_admitted(request, readable=True))
+    sent = [e for e in first.emissions if isinstance(e, ModelTestRunRequest)]
+    assert len(sent) == 4
+    for slot in failed:
+        rows.deliver(_unrun(sent[slot]))
+    before = rows.staged[-1].run
+    assert before is not None
+    run_out = {k: c for k, c in before.pending.items() if c.unserved_calls}
+    others = set(before.pending)
+    for seconds in (0, 60):
+        now = request.emitted_at + timedelta(seconds=seconds)
+        out = rows.deliver(
+            ModelGenerationCheckDue(run_id=request.correlation_id, now=now)
+        )
+    (end,) = [e for e in out.emissions if isinstance(e, ModelGenerationEnded)]
+    assert end.outcome is EnumRunOutcome.UNSERVED
+    assert not [e for e in out.emissions if isinstance(e, ModelTestRunRequest)]
+    named = min(run_out)
+    assert end.function == run_out[named].function
+    listed = end.error.split("; calls cancelled: ")[1]
+    assert {key for key in others if key in listed} == others - {named}
+
+
+def test_stuck_is_named_a_failed_answer_that_ends_the_run_lists_the_others() -> None:
+    run, tasks = start()
+    out = run.feed(_failed(tasks["line_total"]))
+    again = run.tasks(out)["line_total"]
+    assert run.state is not None
+    others = set(run.state.pending) - {str(again.correlation_id)}
+    run.feed(_failed(again))
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.UNSERVED
+    listed = end.error.split("; calls cancelled: ")[1]
+    assert others
+    assert all(key in listed for key in others)
+
+
+def _failed(task: ModelDelegationRequest) -> ModelDelegationResult:
+    return answer(task.correlation_id, "").model_copy(
+        update={"failure_reason": "the model server is away"}
+    )
+
+
+@pytest.mark.parametrize(
+    "frame_edit",
+    [
+        ("def f_set(", "def f_set[str]("),
+        ("def f_set(", "def f_set[T]("),
+        ("def f_set(", "@staticmethod\ndef f_set("),
+        ("def f_set(", "async def f_set("),
+        ("", "str = int\n"),
+        ("", "type str = int\n"),
+        ("", "class str:\n    pass\n\n\n"),
+        ("", "from builtins import int as str\n"),
+        ("", "from os.path import *\n"),
+        ("NotImplementedError\n", "NotImplementedError\n\n\nf_set = repr\n"),
+    ],
+)
+def test_types_are_stated_and_checked_or_the_frame_form_is_refused_first(
+    frame_edit: tuple[str, str],
+) -> None:
+    data = _forms_data("set")
+    old, new = frame_edit
+    frame = frame_of(data).replace(old, new, 1) if old else new + frame_of(data)
+    assert frame != frame_of(data)
+    request = request_for(data).model_copy(
+        update={"contract": pinned(data, frame), "frame_source": frame}
+    )
+    out = _Rows().deliver(_admitted(request, readable=True))
+    (end,) = out.emissions
+    assert isinstance(end, ModelGenerationEnded)
+    assert (end.outcome, end.function) == (EnumRunOutcome.REFUSED, "f_set")
+    assert "f_set" in end.error
+
+
+def test_types_are_stated_and_checked_a_part_check_that_timed_out_is_nobodys() -> None:
+    run, tasks = start()
+    for name in ("line_total", "discounted", "cart_total"):
+        sent = judged(run, tasks[name], RIGHT[name])
+    (part,) = run.tests(sent)
+    done = verdict(part, tuple(c for c in part.check_ids if c != TYPE_CHECK))
+    late = tuple(
+        r if r.passed else r.model_copy(update={"failure": EnumCheckFailure.TIMEOUT})
+        for r in done.results
+    )
+    out = run.feed(done.model_copy(update={"results": late}))
+    assert not run.tasks(out)
+    assert not run.tests(out)
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.UNASSIGNED
