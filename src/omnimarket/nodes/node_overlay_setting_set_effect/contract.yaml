@@ -1319,6 +1319,15 @@ settable_settings:
     document_model: "omnimarket.models.model_operating_limits:ModelDodVerifyGateLimits"
     first_document: {}
     whole_document: true
+  # OMN-26167: how long the integration publish pass sends only changed rows before a full copy. The set value replaces
+  # the record whole. While the record is unread every pass sends a full copy.
+  - overlay_id: integration_publish_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelIntegrationPublishLimits"
+    first_document: {}
+    whole_document: true
   # OMN-28343: the bar a judgement trial is read against. The set value replaces the record whole, and the model needs all
   # its keys, so a record that lacks one is refused. No file and no code holds a value.
   - overlay_id: judgement_trial_bar

@@ -59,12 +59,23 @@ from omnimarket.nodes.node_projection_floor_integration.handlers.handler_floor_i
 from omnimarket.nodes.node_prove_running_workflow.handlers.integration_projection_reader import (
     read_integration_batch,
 )
+from tests.helpers.operating_limits import LimitsStore
 from tests.nodes.node_integration_reading_publish_effect.large_batch import (
     batch,
     records,
 )
 
 pytestmark = pytest.mark.unit
+
+RECORD = "integration_publish_limits"
+INTERVAL_S = 10800
+
+
+@pytest.fixture(autouse=True)
+def _stored_interval(operating_limits_store: LimitsStore) -> None:
+    """The test store holds the full-copy interval these tests run under."""
+    operating_limits_store.records[RECORD] = {"full_copy_interval_s": INTERVAL_S}
+
 
 SNAPSHOT = "onex.snapshot.projection.floor-integration.v1"
 COUNT = 200
@@ -281,7 +292,7 @@ def test_a_full_copy_in_parts_goes_out_on_the_declared_interval(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("KAFKA_MAX_REQUEST_SIZE", "100000")
-    interval_h = runtime._contract()["runtime"]["full_copy_interval_s"] // 3600
+    interval_h = INTERVAL_S // 3600
     topic = _Topic(monkeypatch, tmp_path)
     first = topic.run(_pass(0))
     assert len(first) > 1
@@ -296,6 +307,23 @@ def test_a_full_copy_in_parts_goes_out_on_the_declared_interval(
     folded = fold_publications(records(topic.sent), "integration")
     assert folded.envelope is not None
     assert folded.envelope.payload == _expected(due)
+
+
+@pytest.mark.parametrize(
+    "stored", [None, {}, {"full_copy_interval_s": 0}, ConnectionError("store down")]
+)
+def test_an_unread_interval_makes_every_pass_a_full_copy(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    operating_limits_store: LimitsStore,
+    stored: object,
+) -> None:
+    operating_limits_store.records[RECORD] = stored
+    topic = _Topic(monkeypatch, tmp_path)
+    topic.run(_pass(1))
+    (second,) = topic.run(_pass(2, changed=(1,)))
+    assert len(_rows(second)) == COUNT
+    assert second.follows is None
 
 
 def test_a_lost_change_is_reported_and_the_next_pass_sends_a_full_copy(
@@ -615,7 +643,6 @@ def test_the_change_record_is_this_record() -> None:
 
 
 def test_a_full_copy_is_due_three_hours_after_the_last_one_and_not_before() -> None:
-    assert runtime._contract()["runtime"]["full_copy_interval_s"] == 10800
     held = FoldedPublication(_full(1, _state(a=1)), full_as_of=NOON)
     due = _full(3, _state(a=2))
     early = due.model_copy(update={"as_of": due.as_of - timedelta(seconds=1)})

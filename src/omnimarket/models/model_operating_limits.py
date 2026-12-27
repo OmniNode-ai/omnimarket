@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The operating limits the ticket closer and the local Done gate read from the settings store (OMN-28340).
+"""The operating limits nodes read from the settings store (OMN-28340).
 
-No field has a default: a limit comes from its stored record or the run does not start.
+No field has a default: a limit comes from its stored record. Each reader says what it does while its record is unread.
 """
 
 from __future__ import annotations
@@ -56,4 +56,19 @@ class ModelDodVerifyGateLimits(BaseModel):
     item_bound_s: float = Field(gt=0, description="Seconds one evidence item may take.")
 
 
-__all__ = ["ModelDodVerifyGateLimits", "ModelSprintCloserRunLimits"]
+class ModelIntegrationPublishLimits(BaseModel):
+    """The ``integration_publish_limits`` record of the settings store."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    full_copy_interval_s: int = Field(
+        ge=1,
+        description="Seconds between full copies of the integration projection.",
+    )
+
+
+__all__ = [
+    "ModelDodVerifyGateLimits",
+    "ModelIntegrationPublishLimits",
+    "ModelSprintCloserRunLimits",
+]
