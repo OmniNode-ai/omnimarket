@@ -110,7 +110,10 @@ class _Door:
         self.state.write_text(json.dumps({"prs": {PR: {"facts": facts}}}))
 
     def load(
-        self, *lines: str, environ: dict[str, str] | None = None
+        self,
+        *lines: str,
+        environ: dict[str, str] | None = None,
+        held: tuple[str, ...] = (),
     ) -> tuple[int, dict[str, Any]]:
         source = self.root / "queue.tsv"
         source.write_text("".join(lines), encoding="utf-8")
@@ -119,6 +122,7 @@ class _Door:
         for name in fill.VERBS:
             fill.add_arguments(sub.add_parser(name), name)
         argv = ["queue-load", "--file", str(source), "--registry-root", str(self.root)]
+        argv += held
         env = (
             {"ONEX_PR_WATCHER_STATE": str(self.state)}
             if environ is None

@@ -94,7 +94,9 @@ class HandlerFloorFillWorkQueue:
 
     def _lease_row(self, item: str) -> tuple[dict[str, Any] | None, int]:
         read = self._store.load(LEASE_PREFIX + item)
-        return (json.loads(read.payload) if read.payload else None), read.version
+        row = json.loads(read.payload) if read.payload else None
+        # An empty row is what a reservation of a key with no row leaves behind: it reads as no row.
+        return row or None, read.version
 
     def enqueue(self, items: Iterable[str]) -> int:
         """Add keys not yet queued; answers how many were new. Re-importing the same keys adds nothing."""
@@ -342,6 +344,47 @@ class HandlerFloorFillWorkQueue:
             and datetime.fromisoformat(str(row["expires_at"])) > now
         )
 
+    def reserve(
+        self, item: str, holder: str
+    ) -> tuple[bool, dict[str, Any] | None, str]:
+        """Take ``item``'s row for ``holder`` while its work is rewritten: won, the row as it was, who holds it.
+
+        It is the one lease, written on the row read, so no placer takes the key meanwhile. A key no placer can take (done,
+        refused, still held) keeps its state. A live lease or reservation of another is never taken over."""
+        for _ in range(_MAX_ATTEMPTS):
+            row, version = self._lease_row(item)
+            until = (row or {}).get("expires_at")
+            if row and until and datetime.fromisoformat(str(until)) > self._now():
+                return False, row, str(row.get("holder"))
+            taken = {**(row or {}), "holder": holder, "expires_at": self._lapses_at()}
+            if row is None or not self._is_closed(row):
+                taken["state"] = STATE_LEASED
+            if self._write(item, version, taken):
+                return True, row, ""
+        raise RuntimeError("queue-row-contended")
+
+    def keep(self, item: str, holder: str) -> bool:
+        """Start ``holder``'s reservation again from now; False when anyone wrote the row since."""
+        row, version = self._lease_row(item)
+        if row is None or row.get("holder") != holder or "expires_at" not in row:
+            return False
+        return self._write(item, version, {**row, "expires_at": self._lapses_at()})
+
+    def let_go(
+        self,
+        item: str,
+        holder: str,
+        before: Mapping[str, Any] | None,
+        hold: Mapping[str, str] | None = None,
+    ) -> bool:
+        """End ``holder``'s reservation: the row is ``before`` again, or ``hold`` on a new or already held key."""
+        row, version = self._lease_row(item)
+        if row is None or row.get("holder") != holder:
+            return False
+        if hold is not None and (before is None or before.get("state") == STATE_HELD):
+            return self._write(item, version, {**_carried(before), **hold})
+        return self._write(item, version, before or {})
+
     def mark_started(self, item: str, placer: str) -> bool:
         """Record that ``placer`` is about to send ``item``; False when it lost the lease or a send was attempted."""
         row, version = self._mine(item, placer)
@@ -443,9 +486,12 @@ class HandlerFloorFillWorkQueue:
             return None
         return str(row.get("holder"))
 
-    def reopen(self, item: str, reason: str, *, counted: bool = True) -> bool:
+    def reopen(
+        self, item: str, reason: str, *, counted: bool = True, keep_start: bool = False
+    ) -> bool:
         """Put a placed ``item`` back on the queue: its lane never started. Adds one to its restarts, or, when
-        ``counted`` is false (the host refused the start), one to its host_state_ends instead."""
+        ``counted`` is false (the host refused the start), one to its host_state_ends instead. ``keep_start`` keeps the
+        send's start time, for a job that did claim."""
         row, version = self._lease_row(item)
         if row is None or row.get("state") != STATE_DONE:
             return False
@@ -459,6 +505,11 @@ class HandlerFloorFillWorkQueue:
                 + (0 if counted else 1),
                 "state": STATE_RELEASED,
                 "reason": reason,
+                **(
+                    {"started_at": row["started_at"]}
+                    if keep_start and "started_at" in row
+                    else {}
+                ),
             },
         )
 
