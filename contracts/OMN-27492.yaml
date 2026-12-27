@@ -2,7 +2,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-27492
 title: "One quote-recall measurement per compaction, beside the native baseline"
 summary: The hook adapter's SessionStart recovery path queues the restore measure command after a compaction restore, and the emit drainer publishes it. That path holds no ledger rows and no precompact or compact item, so its measurements read INCOMPLETE and carry no share.
-delivers: [AC2]
+delivers: [AC4]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events]
@@ -91,4 +91,12 @@ dod_evidence:
       - check_type: command
         check_value: |-
           uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-5wcompactprod-0412c -- uv run --frozen pytest tests/nodes/node_compaction_loss_compute -q --no-cov
+        cwd: .
+  - id: dod-omn27492-deadline-test-real-time
+    description: The deadline fallback test and the slow reply test pass when the host is slower than the reply budget.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_context_compaction_orchestrator/test_compaction_pack_build_bus.py tests/nodes/node_context_compaction_orchestrator/test_compaction_pack_build_deadline.py -q -k "deadline_falls_back_once or slow_host_reply" --no-cov
         cwd: .
