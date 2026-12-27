@@ -1287,6 +1287,15 @@ settable_settings:
     document_model: "omnimarket.models.criterion_reading.model_recorded_check_run:ModelRecordedRunSettings"
     first_document: {}
     whole_document: true
+  # OMN-26906: where the closer reads the running build (namespace, one command word, expected workloads). Set whole.
+  # Its values must not be stored before the change that uses the expected workloads is merged. No file holds a value.
+  - overlay_id: sprint_closer_running_image
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer_running_image:ModelSprintCloserRunningImage"
+    first_document: {}
+    whole_document: true
   # OMN-28343: the bar a judgement trial is read against. The set value replaces the record whole, and the model needs all
   # its keys, so a record that lacks one is refused. No file and no code holds a value.
   - overlay_id: judgement_trial_bar

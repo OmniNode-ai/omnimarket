@@ -115,6 +115,8 @@ class _ImageLabels:
         self._reader = reader
         self._labels: Mapping[str, str] | None = None
         self._read = False
+        # What a reader that names why it read nothing said, after the plain sentence.
+        self.unread = _LABELS_UNREAD
 
     def read(self) -> Mapping[str, str] | None:
         """The labels; None when there is no reader, or the read failed or said None."""
@@ -123,8 +125,9 @@ class _ImageLabels:
             if self._reader is not None:
                 try:
                     self._labels = self._reader()
-                except (OSError, ValueError, LookupError, RuntimeError):
+                except (OSError, ValueError, LookupError, RuntimeError) as exc:
                     self._labels = None
+                    self.unread = f"{_LABELS_UNREAD}: {exc}"
         return self._labels
 
 
@@ -232,6 +235,8 @@ class RunningBuildReader:
             found.append(self._receipt(entry.name, ref))
         if not found and unread:
             return [], _LAB_UNREAD
+        if not found and image is None and entry.name == _PRODUCT:
+            return [], labels.unread
         return found, ""
 
     def _base_receipt(
@@ -240,7 +245,7 @@ class RunningBuildReader:
         """One receipt at the commit the running image records, when its labels agree."""
         image = labels.read()
         if image is None:
-            return [], _LABELS_UNREAD
+            return [], labels.unread
         commit = runtime_base_commit(image)
         if commit is None:
             return [], _NO_AGREED_BASE
@@ -256,7 +261,7 @@ class RunningBuildReader:
         """
         image = labels.read()
         if image is None:
-            return [], _LABELS_UNREAD
+            return [], labels.unread
         if image.get(_BUILD_SOURCE_LABEL) != "release":
             return [], _NOT_RELEASE
         commit = runtime_base_commit(image)
