@@ -10,17 +10,19 @@ node_version: {major: 1, minor: 0, patch: 0}
 
 description: >
   Pure check of one change against the architecture rule: logic lives only in the handlers of a node, declarations
-  only in its contract, and typed data shapes without logic are part of the contract. It takes each changed python
-  file at the merge base and at the head and refuses new or grown logic anywhere else, naming the file, the line, the
-  rule and the canonical place. What the merge base already holds may stay at its size and may only shrink. Given
-  commits instead, it answers per week how many repairs touched a node and how many of them stayed in handlers,
+  only in its contract, and typed data shapes without logic are part of the contract. It takes each changed file that
+  can hold code at the merge base and at the head (python, shell, and python written inside a yaml file) and refuses
+  new or grown logic anywhere else, naming the file, the line, the rule and the canonical place. A handler is a class
+  with a handle method, its own or inherited, in a handler file that the node's contract names by module and class. What the merge
+  base already holds outside a handler may stay at its size and may only shrink; the size of python is its number of
+  syntax nodes, that of a shell script its number of words and signs. Given commits instead, it answers per week how many repairs touched a node and how many of them stayed in handlers,
   contracts and models. No I/O.
 
 inputs:
   changes:
     type: list
     required: true
-    description: The python files the change adds, edits or renames, and the ones it deletes.
+    description: The files that can hold code which the change adds, edits, renames or deletes, each with its node's contract on both sides.
     items:
       type: object
       fields:
@@ -29,10 +31,15 @@ inputs:
         base_text: {type: string, nullable: true, required: false}
         head_text: {type: string, nullable: true, required: false}
         contract_text: {type: string, nullable: true, required: false}
+        base_contract_text: {type: string, nullable: true, required: false}
   policy:
     type: "dict[str, list[str]]"
     required: true
-    description: Which file names and folders hold what, as the facts node's contract declares it.
+    description: Which file names, folders, field rules and outside effects count as what, as the facts node's contract declares it.
+  modules:
+    type: "dict[str, str]"
+    required: true
+    description: The text of the modules the handler classes of the change inherit from, by dotted module name.
   commits:
     type: list
     required: true
@@ -57,11 +64,11 @@ outputs:
         line: {type: integer, required: true}
         rule:
           type: enum
-          enum: [helper-module, node-shell-logic, logic-outside-nodes, logic-in-data-shape, handler-not-in-contract, unreadable-python]
+          enum: [helper-module, node-shell-logic, logic-outside-nodes, logic-in-data-shape, handler-not-in-contract, shell-script, embedded-python, unreadable-python]
           required: true
         name: {type: string, required: true}
-        logic_lines: {type: integer, required: true}
-        allowed_lines: {type: integer, required: true}
+        logic_size: {type: integer, required: true}
+        allowed_size: {type: integer, required: true}
         message: {type: string, required: true}
   shares:
     type: list

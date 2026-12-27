@@ -31,7 +31,11 @@ POLICY = yaml.safe_load(
         / "src/omnimarket/nodes/node_canonical_architecture_facts_effect/contract.yaml"
     ).read_text(encoding="utf-8")
 )["config"]["architecture_facts"]["policy"]
-CONTRACT = "handler:\n  class: HandlerSample\n"
+CONTRACT = (
+    "handler:\n  module: pkg.nodes.node_sample_compute.handlers.handler_sample\n"
+    "  class: HandlerSample\n"
+)
+ROOT_CONTRACT = CONTRACT.replace("handlers.handler_sample", "handler")
 HANDLER = (
     "class HandlerSample:\n    def handle(self, request):\n        return request\n"
 )
@@ -63,10 +67,11 @@ def _judge(
         base_text=base,
         head_text=head,
         contract_text=contract,
+        base_contract_text=contract,
     )
     return HandlerCanonicalArchitectureCheckCompute().handle(
         ModelCanonicalArchitectureCheckRequest(
-            changes=[change], policy=POLICY, commits=[]
+            changes=[change], policy=POLICY, modules={}, commits=[]
         )
     )
 
@@ -85,6 +90,7 @@ def _judge(
         pytest.param("src/pkg/runtime/pick.py", HELPER, None, "logic-outside-nodes", 4, id="new-shared-module"),
         pytest.param("src/pkg/handlers/handler_pick.py", HANDLER, None, "logic-outside-nodes", 2, id="new-shared-handler"),
         pytest.param("scripts/ci/pick.py", HELPER, None, "logic-outside-nodes", 4, id="new-script"),
+        pytest.param("scripts/ci/pick.sh", "ls -la\n", "ls\n", "shell-script", 1, id="grown-shell-script"),
         pytest.param(f"{NODE}/models/model_sample.py", MODEL_WITH_LOGIC, None, "logic-in-data-shape", 14, id="logic-in-a-new-model"),
         pytest.param(f"{NODE}/models/model_sample.py", MODEL_WITH_LOGIC, MODEL, "logic-in-data-shape", 14, id="logic-added-to-a-model"),
         pytest.param(f"{NODE}/handlers/rules.py", "def broken(:\n", None, "unreadable-python", 1, id="python-that-does-not-parse"),
@@ -116,7 +122,7 @@ def test_refused_handler_logic_moved_into_a_helper() -> None:
         old_path=f"{NODE}/handlers/handler_sample.py",
     )
     assert [f.rule for f in result.findings] == ["helper-module"]
-    assert result.findings[0].allowed_lines == 0
+    assert result.findings[0].allowed_size == 0
 
 
 def test_refused_file_that_was_gone_comes_back() -> None:
@@ -130,7 +136,6 @@ def test_refused_file_that_was_gone_comes_back() -> None:
     [
         pytest.param(f"{NODE}/handlers/handler_sample.py", HANDLER, None, id="new-handler"),
         pytest.param(f"{NODE}/handlers/handler_sample.py", HANDLER + HELPER, HANDLER, id="grown-handler"),
-        pytest.param(f"{NODE}/handler.py", HANDLER, None, id="handler-at-the-node-root"),
         pytest.param(f"{NODE}/contract.yaml", "name: node_sample\n", "name: x\n", id="contract-edit"),
         pytest.param(f"{NODE}/models/model_sample.py", MODEL, None, id="new-model-with-a-field-rule"),
         pytest.param("src/pkg/models/model_sample.py", "class ModelSample(BaseModel):\n    size: int\n", None, id="new-shared-model"),
@@ -150,13 +155,28 @@ def test_accepted(path: str, head: str | None, base: str | None) -> None:
     assert (result.status, result.findings) == ("passed", [])
 
 
+def test_accepted_handler_at_the_node_root() -> None:
+    path = f"{NODE}/handler.py"
+    assert _judge(path, HANDLER, contract=ROOT_CONTRACT).status == "passed"
+    assert _judge(path, HANDLER, contract=CONTRACT).status == "failed"
+
+
 def test_accepted_handler_that_inherits_its_handle_method() -> None:
-    writer = "class SampleWriter(Base):\n    def topics(self):\n        return [1]\n"
-    path = f"{NODE}/handlers/handler_sample_writer.py"
-    named = "handler_routing:\n  default_handler: pkg.x:SampleWriter\n"
-    assert _judge(path, writer, contract=named).status == "passed"
-    comment = "# SampleWriter\nname: x\n"
-    assert _judge(path, writer, contract=comment).status == "failed"
+    writer = (
+        "from pkg.handlers import HandlerBase\n\n\nclass HandlerSample(HandlerBase):\n"
+        "    def topics(self):\n        return [1]\n"
+    )
+    path = f"{NODE}/handlers/handler_sample.py"
+    assert _judge(path, writer).status == "passed"
+    assert _judge(path, writer, contract="# HandlerSample\n").status == "failed"
+    assert _judge(path, writer.replace("HandlerBase", "Base")).status == "failed"
+
+
+def test_refused_growth_names_both_sizes_in_syntax_nodes() -> None:
+    (finding,) = _judge(f"{NODE}/handlers/rules.py", GROWN, base=HELPER).findings
+    assert finding.logic_size > finding.allowed_size > 0
+    grew = f"from {finding.allowed_size} to {finding.logic_size} syntax nodes"
+    assert grew in finding.message
 
 
 def test_accepted_renamed_helper_at_its_size() -> None:
@@ -171,7 +191,7 @@ def test_refused_findings_are_sorted_and_counted() -> None:
     ]
     result = HandlerCanonicalArchitectureCheckCompute().handle(
         ModelCanonicalArchitectureCheckRequest(
-            changes=changes, policy=POLICY, commits=[]
+            changes=changes, policy=POLICY, modules={}, commits=[]
         )
     )
     assert [f.path for f in result.findings] == ["scripts/a.py", "scripts/b.py"]
@@ -188,6 +208,7 @@ def test_repair_share_counts_repairs_that_stay_in_handlers_contracts_and_models(
         ModelCanonicalArchitectureCheckRequest(
             changes=[],
             policy=POLICY,
+            modules={},
             commits=[
                 commit(
                     "2026-W51", f"{NODE}/handlers/handler_sample.py", "tests/test_a.py"

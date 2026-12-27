@@ -19,6 +19,7 @@ class ModelArchitectureFileChange(BaseModel):
     base_text: str | None = None
     head_text: str | None = None
     contract_text: str | None = None
+    base_contract_text: str | None = None
 
 
 class ModelArchitectureCommit(BaseModel):
@@ -38,6 +39,7 @@ class ModelCanonicalArchitectureCheckRequest(BaseModel):
 
     changes: list[ModelArchitectureFileChange]
     policy: dict[str, list[str]]
+    modules: dict[str, str]
     commits: list[ModelArchitectureCommit]
 
 
@@ -54,11 +56,13 @@ class ModelArchitectureFinding(BaseModel):
         "logic-outside-nodes",
         "logic-in-data-shape",
         "handler-not-in-contract",
+        "shell-script",
+        "embedded-python",
         "unreadable-python",
     ]
     name: str
-    logic_lines: int
-    allowed_lines: int
+    logic_size: int
+    allowed_size: int
     message: str
 
 

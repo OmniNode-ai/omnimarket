@@ -10,8 +10,10 @@ node_version: {major: 1, minor: 0, patch: 0}
 
 description: >
   Reads the facts of the architecture check from the git history of one checkout and writes them as the input file of
-  node_canonical_architecture_check_compute. For a change it reads each changed python file at the merge base and at
-  the head, with the contract of the node the file belongs to; without a head it reads the staged files. For a repair
+  node_canonical_architecture_check_compute. For a change it reads each changed file that can hold code at the merge
+  base and at the head, each with the contract its node had on that side; a symbolic link is read as the file it
+  points to. For a changed handler file it also reads the modules of the repository its classes inherit from. Without a head it reads the staged files. The policy comes from this contract as the merge base holds it,
+  so a change cannot loosen the rule that judges it; a key the merge base does not have yet comes from the change. For a repair
   share it reads the repair commits since a date. A revision that cannot be read ends the run as failed; it is never
   read as an empty change.
 
@@ -41,11 +43,62 @@ config:
       # A file below one of these folders, or with one of these name prefixes, declares typed data and holds no logic.
       data_dirs: [models, enums, protocols]
       data_prefixes: [model_, enum_, protocol_]
-      # Proof and examples are not product code.
-      ignored_dirs: [tests, docs, examples, fixtures]
+      # Proof is not product code: everything below the top folder with one of these names, and in a node's own folder
+      # of that name the files with one of these name prefixes. Nothing else is left out by its name.
+      ignored_dirs: [tests]
       ignored_prefixes: [test_, conftest]
-      # A method with one of these decorators states a limit of a typed field, which is part of the declaration.
-      field_rule_decorators: [field_validator, model_validator, field_serializer, model_serializer]
+      # A method of a class with one of these decorators states a limit of a typed field, which is part of the
+      # declaration, as long as it touches nothing outside. The check of a dataclass (__post_init__) is the same thing.
+      field_rule_decorators:
+        - pydantic.field_validator
+        - pydantic.model_validator
+        - pydantic.field_serializer
+        - pydantic.model_serializer
+      dataclass_decorators: [dataclasses.dataclass, pydantic.dataclasses.dataclass]
+      # A lambda given straight to one of these calls states a default or a limit of a typed field.
+      field_calls:
+        - pydantic.Field
+        - dataclasses.field
+        - pydantic.AfterValidator
+        - pydantic.BeforeValidator
+        - pydantic.PlainValidator
+        - pydantic.PlainSerializer
+      # What counts as touching something outside: a built-in call, a method call by its name, a dotted name.
+      effect_builtins: [open, exec, eval, compile, __import__, input]
+      effect_methods:
+        - read_text
+        - write_text
+        - read_bytes
+        - write_bytes
+        - iterdir
+        - glob
+        - rglob
+        - unlink
+        - mkdir
+        - rmdir
+        - touch
+        - stat
+        - exists
+        - is_file
+        - is_dir
+        - isfile
+        - isdir
+        - open
+      effect_names:
+        - subprocess
+        - socket
+        - requests
+        - httpx
+        - aiohttp
+        - urllib.request
+        - shutil
+        - runpy
+        - importlib.import_module
+        - asyncio.run
+        - sys.stdin
+        - os
+      # The parts of those modules that only compute.
+      pure_names: [os.path, os.sep, os.linesep, os.pathsep, os.PathLike, os.fspath]
 
 lab_proof_surface:
   runs_by: command
