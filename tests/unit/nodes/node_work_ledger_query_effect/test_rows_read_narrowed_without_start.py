@@ -72,7 +72,7 @@ class StoreReader(FakeReader):
         since: datetime | None,
         until: datetime,
         kinds: tuple[str, ...],
-        contains: str | None,
+        contains: tuple[str, ...],
         term: str | None = None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]:
         self._check()
@@ -83,7 +83,7 @@ class StoreReader(FakeReader):
             if (since is None or since <= r.row_ts)
             and r.row_ts <= until
             and (not kinds or r.row_type in kinds)
-            and (not contains or contains in r.raw_row)
+            and all(text in r.raw_row for text in contains)
             and (not term or term.casefold() in r.raw_row.casefold())
         )
 

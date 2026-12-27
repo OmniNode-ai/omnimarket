@@ -69,3 +69,8 @@ event_bus:
   lane: example-lane
 comment_author_logins:
   - example-login
+repo_secret_sets:
+  entries:
+    - repository: example-org/example-repo
+      name: EXAMPLE_REPO_SECRET
+      secret_ref: example/repo-secret
