@@ -52,6 +52,13 @@ _CONTRACT = (
 )
 
 
+class _Archive:
+    """Stands in for the encrypted archive, which has its own tests (OMN-28366)."""
+
+    def keep(self, rows: list[str]) -> None:
+        return None
+
+
 class _Cursor:
     def __init__(self, conn: _Connection) -> None:
         self._conn = conn
@@ -78,6 +85,9 @@ class _Cursor:
             self.rowcount = (
                 self._conn.delete_counts.pop(0) if self._conn.delete_counts else 0
             )
+
+    def fetchall(self) -> list[tuple[str]]:
+        return [("{}",)] * self.rowcount
 
     def fetchone(self) -> tuple[int]:
         return (0,)
@@ -116,6 +126,16 @@ def _patch(
     conn = _Connection(delete_counts, fail_on)
     monkeypatch.setattr(psycopg2, "connect", lambda *_a, **_k: conn)
     monkeypatch.setattr(mod, "_RETENTION_TARGETS", targets)
+    # The store holds a limit of the target's own window for each target.
+    monkeypatch.setattr(
+        mod,
+        "read_table_limits",
+        lambda: {
+            t.qualified_name: mod.ModelTableLimit(keep_days=t.retention_days)
+            for t in targets
+        },
+    )
+    monkeypatch.setattr(mod, "open_archive", lambda *_a: _Archive())
     return conn
 
 
@@ -133,7 +153,7 @@ def test_contract_registers_consumer_flow_windows() -> None:
     targets = {(t.schema_name, t.table): t for t in mod._load_targets(_CONTRACT)}
     cfw = targets[("omninode_internal", "consumer_flow_windows")]
     assert cfw.column == "window_start"
-    assert 1 <= cfw.retention_days <= 30
+    assert cfw.retention_days == 0, "the keep window comes from the settings store"
     assert cfw.batch_size > 0
     assert cfw.max_batches > 0
     assert cfw.batch_order_column == "projection_cursor"
@@ -265,7 +285,7 @@ def test_runtime_tick_runs_once_per_interval(monkeypatch: pytest.MonkeyPatch) ->
     assert second.total_deleted == 4
 
 
-def test_runtime_tick_without_database_reports_no_db(
+def test_runtime_tick_without_database_is_an_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv(mod.contract_schedule().database_url_env, raising=False)
@@ -273,7 +293,7 @@ def test_runtime_tick_without_database_reports_no_db(
         _tick(dt.datetime(2026, 10, 16, tzinfo=dt.UTC))
     )
     assert result is not None
-    assert result.status is EnumCleanupStatus.NO_DB
+    assert result.status is EnumCleanupStatus.ERROR
 
 
 # ---------------------------------------------------------------------------

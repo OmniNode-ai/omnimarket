@@ -2,25 +2,27 @@
 name: retention_cleanup
 contract_version:
   major: 1
-  minor: 6
+  minor: 7
   patch: 0
 node_type: effect
 node_version:
   major: 1
-  minor: 4
+  minor: 5
   patch: 0
 description: >
-  Prunes stale records from projection tables per declarative retention policy.
-  Deletes never-store topics immediately, high-volume topics after 3 days,
-  and general events after 5 days. Tables and retention windows are
-  declared in this contract — changes require a contract bump, not a handler edit.
-  A target with batch_size deletes in bounded batches, one committed
-  transaction each. Runs once per schedule.run_interval_seconds on the
-  platform runtime tick of each lab runtime, and publishes one completed event
-  per run with rows removed per table. Ledger, credential, tenant registry and
-  migration history tables are refused at load. The same contract declares
-  the lab hosts' unbounded file paths (retention_policy.file_retention), each
-  with the keep window its readers set; the host timer runs them with the
+  Prunes rows of declared projection tables. This contract declares which tables
+  may be pruned and by which time column; each table's keep window, size limit
+  and encrypted archive come from the settings store (table_limits). Nothing is
+  removed by default: a table with no stored limit keeps every row and the run
+  says so, and a removal is committed only after the rows it returned are
+  written to an encrypted archive and read back equal. A target with batch_size
+  deletes in bounded batches, one committed transaction each. Runs once per
+  schedule.run_interval_seconds on the platform runtime tick of each lab
+  runtime, and publishes one completed event per run with rows removed per
+  table. Ledger, credential, tenant registry and migration history tables are
+  refused for removal at load; a size limit may name them. The same contract
+  declares the lab hosts' unbounded file paths (retention_policy.file_retention),
+  each with the keep window its readers set; the host timer runs them with the
   tables and the completed event carries files and bytes removed and archived.
 handler:
   module: omnimarket.nodes.node_retention_cleanup.handlers.handler_retention_cleanup
@@ -102,19 +104,18 @@ retention_policy:
   targets:
     - table: agent_actions
       column: created_at
-      retention_days: 30
+      batch_size: 10000
     - table: agent_routing_decisions
       column: created_at
-      retention_days: 30
+      batch_size: 10000
     # One row per (consumer_group, topic) per 30 s window, about 1.8 million
     # rows a day on the lab dev lane. Its readers need minutes: the board's
     # live read is the last 10 minutes, the stall alert reads N trailing
-    # windows, the serving exposure the newest limit * 4 rows. Seven days
-    # keeps a week of history over that.
+    # windows, the serving exposure the newest limit * 4 rows, so a stored
+    # keep window of days is far over what they read.
     - schema: omninode_internal
       table: consumer_flow_windows
       column: window_start
-      retention_days: 7
       batch_size: 10000
       max_batches: 500
       # No index leads with window_start; the unique cursor index rises with
@@ -277,6 +278,9 @@ metadata:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.retention-cleanup-requested.v1
+  # OMN-28118: what starts the node outside the runtime tick, the lab hosts' own timer.
+  callers:
+    - path: scripts/retention/onex-retention-cleanup.service.template
 
 # OMN-18013 -- explicit SINK declaration (contract topic graph closure).
 # No node contract subscribes to these; they leave the ONEX node graph here.
