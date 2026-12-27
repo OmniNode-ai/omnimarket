@@ -7,6 +7,7 @@ input_model: ModelCostSummaryProjectionEvent
 description: >
   Emits repeatable cost summary snapshots for downstream dashboard consumers.
 
+# OMN-17556: tenant-projection is this contract's permanent runtime profile.
 # OMN-18975: the handler writes no database table, so this contract declares no
 # db_io. The profile is unchanged from when it did. projection_api below still
 # exposes llm_cost_aggregates (created by this node's migrations), which no
