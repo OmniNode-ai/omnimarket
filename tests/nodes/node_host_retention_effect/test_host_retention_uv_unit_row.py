@@ -142,13 +142,16 @@ def test_the_contract_names_the_uv_013_git_bucket_with_its_marker() -> None:
     assert buckets["git-v1/checkouts"].marker_suffix == ".ok"
 
 
-def test_a_cap_over_the_git_v1_bucket_is_accepted_and_evicts_its_old_checkout(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    "folder", ["git-v1/checkouts", "git-v2/checkouts"], ids=["git_v1", "git_v2"]
+)
+def test_a_cap_over_a_marked_git_bucket_is_accepted_and_evicts_its_old_checkout(
+    tmp_path: Path, folder: str
 ) -> None:
     path = _uv_path(tmp_path)
     archive = FakeUvArchive(
         entries={
-            "git-v1/checkouts": [
+            folder: [
                 ModelUvArchiveEntry(
                     name="repo/abc1234",
                     bytes=10 * _GIB,
@@ -163,14 +166,14 @@ def test_a_cap_over_the_git_v1_bucket_is_accepted_and_evicts_its_old_checkout(
 
     result = run(
         tmp_path,
-        _uv_cache_fields(path, buckets=("archive-v0", "git-v1/checkouts")),
+        _uv_cache_fields(path, buckets=("archive-v0", folder)),
         ports=ports,
         classes=("uv_cache",),
     )
 
     assert result.refusals == ()
     assert result.status == "ok"
-    assert archive.removed == ["git-v1/checkouts/repo/abc1234"]
+    assert archive.removed == [f"{folder}/repo/abc1234"]
     assert archive.removed_markers == [".ok"]
 
 

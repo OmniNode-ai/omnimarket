@@ -127,6 +127,7 @@ async def _run_over_bus(
         "generate_key",
         "write_env_file",
         "write_secret_file",
+        "write_lane_credential_map",
         "deliver_key_to_env_file",
     }
     route = routes[request.operation.value]

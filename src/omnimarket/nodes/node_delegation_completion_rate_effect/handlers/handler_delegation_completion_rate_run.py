@@ -46,6 +46,12 @@ def load_topics(path: Path = CONTRACT) -> dict[str, str]:
     return dict(contract["topics"])
 
 
+def load_decisions_exposure(path: Path = CONTRACT) -> str:
+    """The projection exposure the rows are read from, from the node's contract."""
+    contract = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return str(contract["rows_reading"]["exposure"])
+
+
 class HandlerDelegationCompletionRateRun:
     """EFFECT handler: reads through its source, appends through its appender, takes its clock as a parameter."""
 
@@ -75,7 +81,12 @@ class HandlerDelegationCompletionRateRun:
             return self._failed(
                 command, started, "no-appender-for-a-writing-run", self._clock()
             )
-        read = self._source.read(self._overlay.window_seconds)
+        day = self._overlay.day
+        read = self._source.read(
+            max(self._overlay.window_seconds, day.window_seconds)
+            if day is not None
+            else self._overlay.window_seconds
+        )
         read_at = read.now if read.now is not None else self._clock()
         reading = self._compute.handle(
             ModelDelegationCompletionRateRequest(
@@ -116,6 +127,9 @@ class HandlerDelegationCompletionRateRun:
             row=reading.ledger_row,
             failure=failure,
             events=(started, self._terminal(command, reading.verdict, failure)),
+            unfinished_share=reading.unfinished_share,
+            failures_without_reason=reading.failures_without_reason,
+            failures_without_reason_ids=reading.failures_without_reason_ids,
         )
         return result
 

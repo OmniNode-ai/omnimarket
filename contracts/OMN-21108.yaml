@@ -3,6 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-21108"
 title: "TA.6 node_session_context_sources_effect, pinned mode first"
 summary: "A context source in the TC.1 shape reads the session tiers of a context pack. Pinned mode reads one case of the T0.2 compaction replay bundle under ONEX_CONTEXT_REPLAY_ROOT, only its pinned bytes, and returns OPERATOR_WORDS_UNRECORDED by the carry rule (section 5 item 2, decision D10) and REPO_STATE as unavailable where the case excludes it. Live mode returns REPO_STATE unavailable and refuses the other factors with a typed error until its captured-row reader is built."
+delivers: [AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -15,7 +16,7 @@ requirements:
       - id: "AC3"
         statement: "AC3: a two-instruction prompt with a ruling covering one instruction is carried whole; a cited prompt with a whitespace-only residual is absent; an uncited prompt is present verbatim; an uncited one-character reply (a checkmark, a cross, a thumbs-up emoji) is present verbatim; a cited prompt whose residual is a lone symbol is present whole -- falsifier: fixture table."
       - id: "AC4"
-        statement: "AC4 (D10, pinned slice): with a RULING row carrying reviewed=<range> in the pinned ledger prefix, prompts inside the range are absent and counted as reviewed and prompts outside it stay verbatim -- falsifier: fixture table. Supersession of a review row waits on the TA.5 reducer."
+        statement: "AC4: with a RULING row carrying reviewed=<range> in the projection, prompts inside the range are absent from OPERATOR_WORDS_UNRECORDED and counted as reviewed, prompts outside it stay verbatim, and superseding the review row returns the range to the carry set; the reducer's view is as of generated_at, so a review row recorded after the package is built does not change that package -- falsifier: fixture table."
       - id: "AC5"
         statement: "AC5 (synthetic two-boundary case in the T0.2 bundle format): an unrecorded instruction given before the first boundary is present verbatim, and no compact summary text is -- falsifier: the instruction absent, or summary text present."
       - id: "AC7"
@@ -206,3 +207,61 @@ dod_evidence:
               assert missing.status.value == "refused_root_undeclared" and missing.root is None, missing
               print(json.dumps({"status": result.status.value, "cases_verified": result.cases_verified, "files_verified": len(result.files), "pin_mismatch": mismatch.status.value, "undeclared_root": missing.status.value}, sort_keys=True))
           '
+  - id: "dod-omn21108-ac4-supersession"
+    description: "AC4: review-row ranges in live and pinned mode, a superseding RULING or OPERATOR-CONSENT row returning the range, and a row past the watermark changing nothing."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_session_context_sources_effect/test_session_context_sources.py -q -p no:randomly --no-cov -k 'superseded_review_row'"
+    binds_ac: ["AC4"]
+  - id: "dod-omn21108-deploy-review-supersession"
+    description: "Hosted deploy probe: the locked product without dev dependencies reads a live session through the product handler over in-memory projection readers. A review row removes the prompt; a row superseding it returns the prompt. It fails at the merge base, where the superseded row still removes it. No lab service is required."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          uv run --frozen --no-dev python -c '
+          from datetime import UTC, datetime
+
+          from omnibase_core.enums.enum_context_factor import EnumContextFactor as F
+          from omnibase_core.models.context.model_context_access import ModelContextAccess as A
+          from omnibase_core.models.context.model_context_source_request import ModelContextSourceRequest as Q
+
+          from omnimarket.nodes.node_session_context_sources_effect.handlers.handler_session_context_sources import HandlerSessionContextSources as H
+
+          review = "2026-10-19T07:30:00Z | RULING | lane=a | ticket=OMN-1 | kind=decision | reviewed=u1..u1 | reviewed"
+          withdraw = "2026-10-19T07:45:00Z | RULING | lane=a | ticket=OMN-1 | kind=decision | supersedes=2026-10-19T07:30:00Z | withdrawn"
+
+
+          class P:
+              def __init__(self, *rows):
+                  self.rows = rows
+
+              def read_prompt_rows(self, *, session_id, until):
+                  return ({"event_id": "u1", "kind": "operator_prompt", "chunk_index": 0, "emitted_at": datetime(2026, 10, 19, 7, tzinfo=UTC), "content": "keep the canary"},)
+
+              def read_raw_rows(self, *, until):
+                  return self.rows
+
+
+          def read(*rows):
+              p = P(*rows)
+              request = Q(factor=F.OPERATOR_WORDS_UNRECORDED, scopes=("session:s",), access=A(tenant_id="t"), revision="2026-10-19T08:00:00Z")
+              return H(content_reader=p, ledger_reader=p, tenant_ids=("t",)).handle(request)
+
+
+          reviewed = read(review)
+          assert reviewed.entry_counts["reviewed"] == 1 and not reviewed.entries, reviewed
+          returned = read(review, withdraw)
+          assert [e.text for e in returned.entries] == ["keep the canary"], returned
+          print(dict(returned.entry_counts))'
+  - id: "dod-omn21108-integration-proof"
+    description: >-
+      The pushed head ran the session context source tests on a lab host through the lab work runner and exited 0. Hosted CI
+      cannot reach the lab, so only the local Done gate runs this check.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-21108 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_session_context_sources_effect -q --no-cov -p no:randomly'
+        cwd: "."

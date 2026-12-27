@@ -28,6 +28,9 @@ from omnimarket.handlers.landing_canary_scheduled_tick import (
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayNotFoundError,
 )
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    SETTINGS_UNLOADABLE_ERRORS,
+)
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
 from omnimarket.models.schedule_trigger.model_schedule_trigger import (
@@ -83,9 +86,10 @@ class HandlerLandingCanaryScheduled:
                 raise NodeOverlayNotFoundError(
                     f"{NODE_NAME}: the overlay is not a landing canary schedule overlay"
                 )
-        except NodeOverlayNotFoundError as exc:
+        except SETTINGS_UNLOADABLE_ERRORS as exc:
             self._refusals.refuse(exc)
             return None
+        self._refusals.recovered()
         now = request.now.astimezone(UTC)
         if self._run is None:
             if not self._gate.due(now):

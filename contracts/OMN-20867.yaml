@@ -222,7 +222,7 @@ dod_evidence:
         check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_merge_sweep_plan_compute/handlers/handler_merge_sweep_scheduled_fire.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c '^class HandlerMergeSweepScheduledFire'"
         cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn20867-lane-act-overlay-landing"
-    description: "AC8, landing slice: the omnimarket landing mode and the arm gate action_mode come from overlay references. Unset or bound acting, a ready canary PR is armed with an enforce arm; bound dry_run and report_only, only reads are sent; a set-but-empty or malformed value fails at contract load. The overlay tests are added by this pull request and fail on the merge base, where the contract carries literal values."
+    description: "AC8, landing slice: the omnimarket landing mode and the arm gate action_mode come from overlay references. Bound acting, a ready canary PR is armed with an enforce arm; unset (the shipped dry_run and report_only since OMN-20866, so that a runtime that binds nothing writes nothing) or bound so, only reads are sent; a set-but-empty or malformed value fails at contract load. The overlay tests are added by this pull request and fail on the merge base, where the contract carries literal values."
     source: "manual"
     checks:
       - check_type: "test_passes"
@@ -238,11 +238,11 @@ dod_evidence:
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC8"]
   - id: "dod-omn20867-lane-act-overlay-landing-deploy-probe"
-    description: "Deploy probe. The landing orchestrator contract at the checked-out commit carries the overlay reference for the arm gate action_mode that this change adds; the probe reads it from GitHub at that commit and exits nonzero on a tree without it, so it fails at the merge base. The dev-lane readout after the deploy agent rolls it, with the lane's env names unbound, is the same enforce arm as before: a ready omnimarket PR is armed by the landing orchestrator."
+    description: "Deploy probe. The landing orchestrator contract at the checked-out commit carries the overlay reference for the arm gate action_mode that this change adds; the probe reads it from GitHub at that commit and exits nonzero on a tree without it, so it fails at the merge base. OMN-20866 changed the shipped value from enforce to report_only on purpose, so that a runtime that binds neither env name arms nothing; the probe names that value. The dev-lane readout after the deploy agent rolls it, with the lane's env names unbound, is no arm: a lane arms only when it binds enforce."
     source: "manual"
     checks:
       - check_type: "command"
-        check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_pr_landing_orchestrator/contract.yaml?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -cF 'env.ONEX_PR_LANDING_ARM_ACTION_MODE:enforce'"
+        check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_pr_landing_orchestrator/contract.yaml?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -cF 'env.ONEX_PR_LANDING_ARM_ACTION_MODE:report_only'"
         cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn20867-lane-act-overlay-triage-deploy-probe"
     description: "Deploy probe. The lifecycle orchestrator contract at the checked-out commit carries the overlay reference for the runner act flag that this change adds; the probe reads it from GitHub at that commit and exits nonzero on a tree without it, so it fails at the merge base. The dev-lane readout after the deploy agent rolls it, with the lane's env names unbound, is the action_applied field of onex.evt.omnimarket.ci-red-triage-decided.v1 records for class runner, true as before."

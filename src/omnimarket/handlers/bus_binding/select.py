@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import logging
 import socket
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -62,6 +63,12 @@ from omnimarket.models.bus_binding import (
     ModelBusBindingOrder,
     ModelBusBindingRecoveryEvent,
 )
+from omnimarket.models.work_ledger_append import (
+    ModelWorkLedgerAppendReceipt,
+    ModelWorkLedgerAppendRequest,
+)
+
+logger = logging.getLogger(__name__)
 
 HEALTH_READ_TIMEOUT_S: Final[float] = 8.0
 _FAILURES: Final = (LabRunBusError, InfraConnectionError, TimeoutError, OSError)
@@ -192,22 +199,89 @@ async def replay_outbox(
     *,
     limit: int = 50,
     guard: GuardPorts | None = None,
+    publish: Callable[[], Awaitable[None]] | None = None,
 ) -> outbox.DrainResult:
     """Replay under a healthy binding and close its episode only on complete recovery.
 
     ``guard`` binds the ledger-guard refusal actor (OMN-21959): a refusal whose cause is gone is settled in
     code instead of reported, and the open cases of that class whose cause has gone since are resolved.
+
+    ``publish`` sends the calling command's own row. It runs after the queued rows, which keep their order, and
+    before any refusal is settled or any ledger row is read (OMN-21959).
     """
     if bound.decision.binding is not EnumBusBinding.DURABLE or bound.decision.degraded:
         raise LabRunBusError("outbox replay requires a healthy durable binding")
     result = await outbox.drain(state_dir, send, limit=limit)
-    # OMN-20275: a refusal is reported to its writer by the replay that found it, whether or not an
-    # outage episode is open; record_replay below only closes the episode.
-    recovery.report_refused_to_writers(
-        state_dir, bound.decision.observed_at, guard=guard
-    )
-    recovery.record_replay(state_dir, bound.decision, result)
+
+    def settle() -> None:
+        # OMN-20275: a refusal is reported to its writer by the replay that found it, whether or not an
+        # outage episode is open; record_replay only closes the episode.
+        recovery.report_refused_to_writers(
+            state_dir, bound.decision.observed_at, guard=guard
+        )
+        recovery.record_replay(state_dir, bound.decision, result)
+
+    if publish is None:
+        settle()
+        return result
+    try:
+        await publish()
+    except TimeoutError:
+        _settle_or_log(settle)
+        raise
+    _settle_or_log(settle)
     return result
+
+
+def _settle_or_log(settle: Callable[[], None]) -> None:
+    """Once the command's row is sent, a failing settlement must not change its answer: a caller told it
+    failed would send the row again. An unreported refusal stays in refused/ for the next replay."""
+    try:
+        settle()
+    except Exception:
+        logger.exception(
+            "bus-binding settlement failed after the send; the next replay settles it"
+        )
+
+
+async def append_then_settle(
+    bound: BoundBus,
+    state_dir: Path,
+    request: ModelWorkLedgerAppendRequest,
+    append: Callable[..., Awaitable[ModelWorkLedgerAppendReceipt]],
+    timeout_s: float,
+    *,
+    guard: GuardPorts,
+    answer: Callable[[ModelWorkLedgerAppendReceipt], None],
+    note: Callable[[str], None],
+) -> ModelWorkLedgerAppendReceipt:
+    """Send one append command's row, hand its receipt to ``answer``, then settle what the replay found.
+
+    The receipt is given out before the settlement starts, so a command cut off while settling has already
+    said what happened to its row.
+    """
+    receipts: list[ModelWorkLedgerAppendReceipt] = []
+
+    async def publish() -> None:
+        receipts.append(await outbox.send_once(state_dir, request, append, timeout_s))
+        answer(receipts[0])
+
+    if bound.decision.binding is not EnumBusBinding.DURABLE:
+        await publish()
+        return receipts[0]
+    replay = await replay_outbox(
+        bound,
+        state_dir,
+        lambda queued: append(queued, timeout_s=timeout_s),
+        guard=guard,
+        publish=publish,
+    )
+    if replay.replayed or replay.duplicates or replay.refused:
+        note(
+            f"bus-binding outbox replayed={replay.replayed} duplicates={replay.duplicates} "
+            f"refused={replay.refused} remaining={replay.remaining}"
+        )
+    return receipts[0]
 
 
 async def _health_read(
@@ -447,6 +521,7 @@ __all__ = [
     "HEALTH_READ_TIMEOUT_S",
     "BoundBus",
     "TopicProbe",
+    "append_then_settle",
     "decision_json",
     "default_state_dir",
     "load_binding_order",

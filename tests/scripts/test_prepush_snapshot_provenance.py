@@ -170,7 +170,7 @@ def test_offline_noneditable_snapshot_import_excludes_caller_pythonpath(
     provenance, imported_path = record.read_text(encoding="utf-8").strip().split("|", 1)
     assert provenance == "committed-target"
     assert str(caller) not in imported_path
-    assert imported_path.startswith(str(prepared / "venv"))
+    assert imported_path.startswith(str(prepared / "site"))
 
 
 def test_prepared_cache_hit_is_manifest_bound_and_does_not_resync(

@@ -144,8 +144,40 @@ def _owner_name(uid: int) -> str:
         return str(uid)
 
 
+#: The classes whose walks are kept between runs. A uv-cache entry is written once. A lab_run folder is written while its
+#: run lives and then left (OMN-28167). Worktrees are edited deep inside at any time, so they are walked on every run.
+_KEPT_CLASSES = ("uv_cache", "lab_run")
+
+
+def _change_time_ns(entry: Path, info: os.stat_result, name: str) -> int | None:
+    """The change time a kept walk of ``entry`` is valid for, None when it cannot be read.
+
+    A lab_run folder takes the newest of its own change time and its direct children's: a venv or checkout directly under
+    it that gains or loses a name changes the child's time, not the folder's.
+    """
+    if name != "lab_run":
+        return info.st_ctime_ns
+    newest = info.st_ctime_ns
+    try:
+        with os.scandir(entry) as children:
+            for child in children:
+                newest = max(newest, child.stat(follow_symlinks=False).st_ctime_ns)
+    except OSError:
+        return None
+    return newest
+
+
+def _class_cache_file(uv_file: Path | None, name: str) -> Path | None:
+    """The file the walks of ``name`` are kept in: the uv-cache file, and one beside it per other kept class."""
+    if uv_file is None or name not in _KEPT_CLASSES:
+        return None
+    return (
+        uv_file if name == "uv_cache" else uv_file.with_name(f"{uv_file.name}.{name}")
+    )
+
+
 class _CachedEntry(NamedTuple):
-    """What one walk of a uv-cache entry found, keyed by the entry's inode and change time."""
+    """What one walk of an entry found, keyed by the entry's inode and change time."""
 
     ino: int
     ctime_ns: int
@@ -170,7 +202,7 @@ def _store_entry_cache(path: Path, entries: dict[str, _CachedEntry]) -> None:
     """Write the cache next to the reading file, atomically; a failed write loses only the saving, so it is not raised."""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=".uv-entries-")
+        descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=".walk-entries-")
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                 json.dump({key: list(value) for key, value in entries.items()}, handle)
@@ -188,6 +220,9 @@ class HostDiskClassReader:
     ``monotonic`` is the clock of the scan budget. The uv cache is content addressed: an ``archive-v0`` entry is written
     once and never changed, so a walk of it stays true while its inode and change time are the same, and the walks of
     earlier runs are kept in ``entry_cache_file`` (OMN-26097: the full walk took 527 s of the unit's 600 s start timeout).
+    The walk of a lab_run folder no process holds is kept the same way, in a file beside it (OMN-28167: every run read the
+    metadata of every finished run again, on the disk the lanes work on). A held folder, and every folder while the
+    process references cannot be read, is walked again.
     """
 
     def __init__(
@@ -296,7 +331,8 @@ class HostDiskClassReader:
         held = _held_names(entries_dir, refs) if refs is not None else set()
         groups: dict[tuple[str, str], list[_Item]] = {}
         total = 0
-        cached = _load_entry_cache(self._entry_cache_file) if name == "uv_cache" else {}
+        cache_file = _class_cache_file(self._entry_cache_file, name)
+        cached = _load_entry_cache(cache_file)
         kept_cache: dict[str, _CachedEntry] = {}
         for index, child in enumerate(entries):
             # The cache and the worktrees are rewritten by other lanes while this walks them: an entry listed above can be
@@ -306,16 +342,24 @@ class HostDiskClassReader:
             except OSError:
                 self._skipped[name] = self._skipped.get(name, 0) + 1
                 continue
-            hit = cached.get(child.name)
-            if hit is not None and (hit.ino, hit.ctime_ns) == (
-                info.st_ino,
-                info.st_ctime_ns,
-            ):
+            # A live run writes deep inside its folder, which no change time near the top shows: never kept while held.
+            keepable = cache_file is not None and (
+                name == "uv_cache" or (refs is not None and child.name not in held)
+            )
+            changed = _change_time_ns(child, info, name) if keepable else None
+            hit = None if changed is None else cached.get(child.name)
+            if hit is not None and (hit.ino, hit.ctime_ns) == (info.st_ino, changed):
                 size, newest, key = hit.size, hit.newest, (hit.package, hit.revision)
                 kept_cache[child.name] = hit
             else:
                 if self._deadline is not None and self.monotonic() >= self._deadline:
-                    self._save_entry_cache(name, kept_cache)
+                    # The walks this run did not reach stay kept: the next run takes them instead of walking again.
+                    unreached = {entry.name for entry in entries[index:]}
+                    self._save_entry_cache(
+                        cache_file,
+                        kept_cache
+                        | {k: v for k, v in cached.items() if k in unreached},
+                    )
                     return ModelDiskClassReading(
                         class_name=name,
                         status="unread",
@@ -323,7 +367,7 @@ class HostDiskClassReader:
                             f"scan budget spent after {index} of {len(entries)} entries"
                             + (
                                 "; the walks are kept for the next run"
-                                if name == "uv_cache"
+                                if name in _KEPT_CLASSES
                                 else ""
                             )
                         ),
@@ -334,16 +378,16 @@ class HostDiskClassReader:
                     continue
                 size, newest = walked.size, walked.newest
                 key = _dist_info_key(child) if name == "uv_cache" else (child.name, "")
-                if name == "uv_cache" and newest != float("inf"):
+                if changed is not None and newest != float("inf"):
                     kept_cache[child.name] = _CachedEntry(
-                        info.st_ino, info.st_ctime_ns, size, newest, key[0], key[1]
+                        info.st_ino, changed, size, newest, key[0], key[1]
                     )
             age = 0 if newest == float("inf") else max(0, int(self.now() - newest))
             groups.setdefault(key, []).append(
                 _Item(size, age, _owner_name(info.st_uid), child.name in held)
             )
             total += size
-        self._save_entry_cache(name, kept_cache)
+        self._save_entry_cache(cache_file, kept_cache)
         built = [
             ModelDiskGroup(
                 package=key[0],
@@ -373,13 +417,11 @@ class HostDiskClassReader:
             unreadable_process_count=len(refs.unreadable) if refs is not None else 0,
         )
 
-    def _save_entry_cache(self, name: str, kept: dict[str, _CachedEntry]) -> None:
-        if (
-            name == "uv_cache"
-            and self._entry_cache_file is not None
-            and self._persist_entry_cache
-        ):
-            _store_entry_cache(self._entry_cache_file, kept)
+    def _save_entry_cache(
+        self, cache_file: Path | None, kept: dict[str, _CachedEntry]
+    ) -> None:
+        if cache_file is not None and self._persist_entry_cache:
+            _store_entry_cache(cache_file, kept)
 
     def _docker(
         self,

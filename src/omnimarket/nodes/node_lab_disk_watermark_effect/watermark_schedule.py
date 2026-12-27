@@ -102,6 +102,9 @@ def render_units(
         + "".join(_assignment(name, value) for name, value in environment.items())
         + f"TimeoutStartSec={schedule.timeout_start_seconds}\n"
         f"CPUQuota={schedule.cpu_quota_percent}%\n"
+        # OMN-28167: the scan yields to the lanes' reads on a disk whose scheduler honours the class (mq-deadline, bfq); a
+        # disk with no scheduler ignores it. IOWeight is left out: a user unit gets no io controller unless it is delegated.
+        "IOSchedulingClass=idle\n"
         f"ExecStart={_quote(interpreter)} -m {NODE_MODULE} run --host {_quote(host)}\n"
         f"SyslogIdentifier={UNIT_NAME}\n"
     )

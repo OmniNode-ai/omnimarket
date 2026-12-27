@@ -546,8 +546,8 @@ class TestTheLiveOverlayIsStillInParity:
         assert LIVE_OVERLAY.is_file(), f"{LIVE_OVERLAY} is missing"
         raw = yaml.safe_load(LIVE_OVERLAY.read_text(encoding="utf-8"))
         assert "dev" in raw["lanes"], (
-            "runtime-rebuild-trigger.yml publishes with --bus-lane dev; an "
-            f"overlay without a dev lane fails that run: {sorted(raw['lanes'])}"
+            "the CI publishers name --bus-lane dev; an overlay without a dev "
+            f"lane fails them: {sorted(raw['lanes'])}"
         )
 
     def test_the_checker_runs_as_a_cli_and_exits_nonzero_on_a_skew(

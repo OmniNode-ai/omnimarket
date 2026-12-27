@@ -41,6 +41,9 @@ from omnimarket.handlers.overlay_store.snapshot_root import (
     FileOverlaySnapshot,
     OverlaySnapshotError,
 )
+from omnimarket.handlers.overlay_store.store_bus_to_end import (
+    OverlayStoreEndNotReachedError,
+)
 from omnimarket.models.overlay_store import (
     EnumOverlayReadSource,
     EnumOverlayReadState,
@@ -58,6 +61,10 @@ from omnimarket.nodes.node_overlay_store_read_effect.handlers.source_head import
 
 if TYPE_CHECKING:
     from omnibase_spi.protocols.storage import ProtocolOverlayStore
+
+
+#: Opens the store error of a reading whose snapshot should have been replaced, or may need to be, and was not.
+NOT_REPLACED = "not replaced: "
 
 
 class OverlayAbsentError(NodeOverlayError):
@@ -164,6 +171,9 @@ class HandlerOverlayStoreRead:
     ) -> ModelOverlayStoreReading:
         now = self._clock()
         store_error: str | None = None
+        held_revision = self._snapshot.read_revision(overlay_id)
+        store_revision = 0
+        end_not_reached = False
         try:
             through = getattr(self._store, "read_through", None)
             if main is not None and through is not None:
@@ -176,6 +186,8 @@ class HandlerOverlayStoreRead:
                 if not getattr(self._store, "resumes", False):
                     store_error = f"the store holds no overlay {overlay_id}"
             else:
+                offered = record.get("revision")
+                store_revision = offered if isinstance(offered, int) else 0
                 loaded = ModelOverlayStoreRecord.model_validate(record)
                 if loaded.overlay_id != overlay_id:
                     raise ValueError(
@@ -189,17 +201,46 @@ class HandlerOverlayStoreRead:
                     return self.read(overlay_id)
                 held = await self._ring_hold(overlay_id, loaded)
                 if held is not None:
+                    if store_revision:
+                        held = (
+                            f"{held}; overlay {overlay_id}: snapshot revision "
+                            f"{held_revision or 'unknown'}, store revision {store_revision}"
+                        )
                     return self.read(overlay_id).model_copy(update={"detail": held})
                 stamp = self._snapshot.write(loaded, written_at=now)
-                return self._reading(
+                reading = self._reading(
                     overlay_id, stamp, EnumOverlayReadSource.STORE, None, now=now
                 )
+                if held_revision and loaded.revision > held_revision:
+                    replaced = (
+                        f"overlay {overlay_id}: snapshot revision {held_revision} "
+                        f"replaced by store revision {loaded.revision}"
+                    )
+                    reading = reading.model_copy(
+                        update={
+                            "detail": "; ".join(
+                                filter(None, (reading.detail, replaced))
+                            )
+                        }
+                    )
+                return reading
+        except OverlayStoreEndNotReachedError as exc:
+            end_not_reached = True
+            store_error = str(exc)
         except ValidationError as exc:
             store_error = f"the store's overlay is invalid: {exc.errors()[0]['msg']}"
         except (
             Exception
         ) as exc:  # any backend failure is one fact: the store did not answer
             store_error = f"{type(exc).__name__}: {exc}"
+        if end_not_reached or (
+            store_error is not None and store_revision > (held_revision or 0)
+        ):
+            store_error = (
+                f"{NOT_REPLACED}overlay {overlay_id}: snapshot holds revision "
+                f"{held_revision or 'unknown'}, store revision {store_revision or 'unread'}: "
+                f"{store_error}"
+            )
         return self.read(overlay_id, store_error=store_error)
 
     async def _ring_hold(
@@ -232,6 +273,9 @@ class HandlerOverlayStoreRead:
             held = self._snapshot.read_stamp(overlay_id)
         except OverlaySnapshotError:
             return False
+        revision = self._snapshot.read_revision(overlay_id)
+        if revision is not None and loaded.revision > revision:
+            return False
         return held.loaded_at > loaded.loaded_at
 
     async def refresh_all(self) -> tuple[ModelOverlayStoreReading, ...]:
@@ -258,9 +302,7 @@ class HandlerOverlayStoreRead:
         host that holds no snapshot of it reports nothing unless the store's record was refused as invalid: no keep-list yet, or a
         store that did not answer (every kept overlay's own reading says so), leaves the file's list as it stands."""
         reading = await self._refresh(KEEP_LIST_OVERLAY_ID, None)
-        refused = (reading.store_error or "").startswith(
-            "the store's overlay is invalid"
-        )
+        refused = "the store's overlay is invalid" in (reading.store_error or "")
         if reading.state is EnumOverlayReadState.UNREADABLE and not refused:
             return None
         await self._report(reading)
@@ -412,6 +454,7 @@ def compare_documents(
 
 
 __all__ = [
+    "NOT_REPLACED",
     "HandlerOverlayStoreRead",
     "OverlayAbsentError",
     "OverlayStaleError",

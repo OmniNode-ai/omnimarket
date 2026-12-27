@@ -9,13 +9,14 @@ runs on an overlay it could not honour. The tenant registry holds ids and slugs 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Annotated, Literal, Self
 
 from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.handlers.overlay_store.customer_path_settings import (
+    declared_store_from_inputs,
     load_store_setting,
 )
 from omnimarket.nodes.node_gateway_batch_ingest_effect.models.model_batch_ingest import (
@@ -158,6 +159,9 @@ class ModelBatchIngestOverlay(BaseModel):
     claims: Annotated[
         ModelClaimsOverlay | ModelIssuerClaimsOverlay, Field(discriminator="verifier")
     ]
+    # A second verifier beside `claims`: the sign-in issuer whose attach token a customer's machine holds. Absent, the
+    # door trusts `claims` alone. Which of the two checks a token is chosen by its issuer, so the two must differ.
+    sign_in_claims: ModelIssuerClaimsOverlay | None = None
     # Retirements and held slugs only. A tenant the verified token names and this list does not hold is admitted on
     # its own tenant-<slug> topics, so a sign-up needs no row here.
     tenants: tuple[ModelTenantBinding, ...] = ()
@@ -165,6 +169,15 @@ class ModelBatchIngestOverlay(BaseModel):
     proxy_headers: tuple[ModelProxyHeader, ...] = ()
     limits: ModelLimitsOverlay
     kafka: ModelKafkaOverlay
+
+    @model_validator(mode="after")
+    def _distinct_issuers(self) -> Self:
+        if (
+            self.sign_in_claims is not None
+            and self.sign_in_claims.issuer == self.claims.issuer
+        ):
+            raise ValueError("sign_in_claims repeats the issuer of claims")
+        return self
 
     @model_validator(mode="after")
     def _registry(self) -> Self:
@@ -248,6 +261,30 @@ def load_overlay(
     )
 
 
+def record_reader(
+    environ: Mapping[str, str] | None = None,
+) -> Callable[[], Awaitable[ModelBatchIngestOverlay | None]] | None:
+    """A read of the record the declared store holds, or ``None`` when the process declares no store.
+
+    The read answers ``None`` when the store holds no record, or the one it held at the read before, so a door may ask at
+    every request and an unusable record is judged once. The store is this reader's own: its client belongs to the loop
+    that first reads through it, the door's serving loop."""
+    store = declared_store_from_inputs(NODE_NAME, environ)
+    if store is None:
+        return None
+    seen: str | None = None
+
+    async def read() -> ModelBatchIngestOverlay | None:
+        nonlocal seen
+        record = await store.read_current(NODE_NAME)
+        if record is None or record["digest"] == seen:
+            return None
+        seen = str(record["digest"])
+        return ModelBatchIngestOverlay.model_validate(record["document"])
+
+    return read
+
+
 __all__ = [
     "CLIENT_HEADER_SET",
     "KAFKA_MAX_TOPIC_CHARS",
@@ -263,4 +300,5 @@ __all__ = [
     "ModelOverlayTopic",
     "ModelProxyHeader",
     "load_overlay",
+    "record_reader",
 ]

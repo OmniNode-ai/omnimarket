@@ -10,15 +10,20 @@ its part and the run still publishes and writes its row.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
+from uuid import uuid4
 
 import pytest
+from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
+from omnimarket.handlers.schedule_gate import ScheduleGate
+from omnimarket.models.model_daily_line import ModelDailyLinePublication
 from omnimarket.nodes.node_daily_line_compute.handlers.handler_daily_line import (
     HandlerDailyLine,
 )
@@ -33,6 +38,12 @@ from omnimarket.nodes.node_daily_line_effect.handlers.handler_daily_line_run imp
     load_runtime,
     read_floor_record,
     write_atomic,
+)
+from omnimarket.nodes.node_daily_line_scheduled_effect.handlers.handler_daily_line_scheduled import (
+    HandlerDailyLineScheduled,
+)
+from omnimarket.nodes.node_daily_line_scheduled_effect.models import (
+    ModelDailyLineScheduleOverlay,
 )
 from omnimarket.nodes.node_reading_writer_effect.protocols import ModelAppendOutcome
 from omnimarket.nodes.node_work_ledger_reader_effect.adapters.point_read_adapters import (
@@ -414,3 +425,112 @@ def test_schedule_unit_refuses_a_route_value_a_quoted_line_cannot_carry() -> Non
             python=Path("/usr/bin/python3"),
             environment={"ONEX_LEDGER_BUS_READ_COMMAND": 'bus "read'},
         )
+
+
+# --- the lab runtime starts it at 05:30 Eastern ------------------------------------------------------------------------
+
+
+class _TickRunner:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def run(self) -> ModelDailyLinePublication:
+        self.calls += 1
+        return ModelDailyLinePublication(
+            generated_at=NOW, line="Daily line.", parts=(), unknown_parts=()
+        )
+
+
+def _tick(at: datetime) -> ModelRuntimeTick:
+    return ModelRuntimeTick(
+        now=at,
+        tick_id=uuid4(),
+        sequence_number=1,
+        scheduled_at=at,
+        correlation_id=uuid4(),
+        scheduler_id="runtime-fixture",
+        tick_interval_ms=1000,
+    )
+
+
+def _scheduled(runner: _TickRunner) -> HandlerDailyLineScheduled:
+    """The runtime's node with the deployed overlay's values: a one day interval and a one hour grace."""
+    gate = ScheduleGate(
+        "node_daily_line_scheduled_effect",
+        declaration=ModelDailyLineScheduleOverlay(
+            job_id="daily_line", run_interval_seconds=86400, grace_seconds=3600
+        ),
+    )
+    return HandlerDailyLineScheduled(gate=gate, build_runner=lambda: runner)
+
+
+@pytest.mark.parametrize(
+    "at",
+    [
+        datetime(2026, 11, 8, 10, 30, tzinfo=UTC),  # 05:30 standard time
+        datetime(2026, 7, 8, 9, 30, tzinfo=UTC),  # 05:30 daylight time
+        datetime(2026, 11, 8, 11, 29, 59, tzinfo=UTC),  # the last second of the grace
+    ],
+)
+def test_schedule_runtime_tick_runs_at_0530_eastern(at: datetime) -> None:
+    runner = _TickRunner()
+    assert _scheduled(runner).handle(_tick(at)) is not None
+    assert runner.calls == 1
+
+
+@pytest.mark.parametrize(
+    "at",
+    [
+        datetime(2026, 11, 8, 10, 29, 59, tzinfo=UTC),  # a second early
+        datetime(2026, 11, 8, 11, 30, tzinfo=UTC),  # the grace has passed
+        datetime(2026, 11, 8, 23, 0, tzinfo=UTC),  # a boot in the evening
+        datetime(2026, 7, 8, 10, 30, tzinfo=UTC),  # 06:30 daylight time
+    ],
+)
+def test_schedule_runtime_tick_outside_the_window_does_not_run(at: datetime) -> None:
+    runner = _TickRunner()
+    assert _scheduled(runner).handle(_tick(at)) is None
+    assert runner.calls == 0
+
+
+def test_schedule_runtime_tick_runs_once_a_day_and_again_the_next_day() -> None:
+    runner = _TickRunner()
+    node = _scheduled(runner)
+    first = datetime(2026, 11, 8, 10, 30, 0, 900000, tzinfo=UTC)
+    assert node.handle(_tick(first)) is not None
+    assert node.handle(_tick(first + timedelta(seconds=1))) is None
+    # The next day's first tick lands a little under 86400 s after the last run.
+    assert node.handle(_tick(datetime(2026, 11, 9, 10, 30, tzinfo=UTC))) is not None
+    assert runner.calls == 2
+
+
+def test_schedule_runtime_run_logs_one_line_naming_the_outcome(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    node = _scheduled(_TickRunner())
+    with caplog.at_level(logging.INFO):
+        node.handle(_tick(NOW))
+        node.handle(_tick(NOW + timedelta(seconds=1)))
+    lines = [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith("daily line scheduled run:")
+    ]
+    assert lines == [
+        "daily line scheduled run: node=node_daily_line_scheduled_effect outcome=completed "
+        "scheduled_for=2026-11-08T10:30:00+00:00 detail=Daily line."
+    ]
+
+
+@pytest.mark.parametrize(
+    "calendar", ["*-*-* *:30:00", "Mon *-*-* 05:30:00", "05:30", "*-*-* 25:00:00"]
+)
+def test_schedule_runtime_refuses_a_calendar_it_cannot_honor(calendar: str) -> None:
+    declared = sched.load_schedule()
+    altered = declared.model_copy(
+        update={
+            "cadence": declared.cadence.model_copy(update={"on_calendar": calendar})
+        }
+    )
+    with pytest.raises(ValueError, match=r"one daily time|hour must be in"):
+        altered.local_time()

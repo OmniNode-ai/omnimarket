@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+name: node_runtime_resources_render_compute
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: compute
+node_version: {major: 1, minor: 0, patch: 0}
+description: >
+  Write the CPU and memory of each workload that names a node into its manifest, from that node contract's
+  runtime_resources default with the settings store's runtime_resources override for the environment laid over it,
+  without I/O. A literal quantity, a limit under the declared need or a placeholder left unfilled refuses the render.
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: runtime_resources_render
+      handler:
+        name: HandlerRuntimeResourcesRender
+        module: omnimarket.nodes.node_runtime_resources_render_compute.handlers.handler_runtime_resources_render
+
+handler:
+  module: omnimarket.nodes.node_runtime_resources_render_compute.handlers.handler_runtime_resources_render
+  class: HandlerRuntimeResourcesRender
+  input_model: omnimarket.models.runtime_resources.ModelRuntimeResourcesRenderRequest
+  output_model: omnimarket.models.runtime_resources.ModelRuntimeResourcesRenderResult
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  side_effects: []
+  runtime_profiles: [main]
+event_bus:
+  subscribe_topics:
+  - onex.cmd.omnimarket.runtime-resources-render-requested.v1
+  publish_topics:
+  - onex.evt.omnimarket.runtime-resources-rendered.v1
+terminal_event: onex.evt.omnimarket.runtime-resources-rendered.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.runtime-resources-render-requested.v1
+  on_demand:
+    command: kubectl kustomize <dir> | python -m omnimarket.nodes.node_runtime_resources_render_compute.runtime_render --environment <env> | kubectl apply -f -
+    owner: OmniNode Platform Team
+externally_consumed_topics:
+- onex.evt.omnimarket.runtime-resources-rendered.v1
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.runtime-resources-render-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.runtime-resources-render-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.runtime-resources-rendered.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.runtime-resources-rendered.v1, operation: DESCRIBE}
+metadata:
+  ticket: OMN-28109
+  transport_type: kafka
+lifecycle: experimental

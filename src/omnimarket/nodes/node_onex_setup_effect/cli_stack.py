@@ -681,7 +681,7 @@ def logs_command(service: str | None, lines: int) -> None:
 @click.option("--yes", is_flag=True, help="Do not ask first.")
 @click.option("--json", "json_output", is_flag=True, help="Print JSON.")
 def reset_command(yes: bool, json_output: bool) -> None:
-    """Remove the stack's data (task history and events). It cannot be undone."""
+    """Remove what the stack's database and message server hold. It cannot be undone."""
     if not yes and json_output:
         # No question can be asked inside JSON: without --yes it is not confirmed.
         _declined(True, _words("stack_reset_kept"))

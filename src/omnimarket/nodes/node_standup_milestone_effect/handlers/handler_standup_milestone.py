@@ -83,6 +83,10 @@ ANCESTOR_DEPTH = 12  # a chain this long may be longer than the read can report
 LINEAR_CHUNK = 40
 
 
+#: The lines that end the output: the newest RSD version row of the ledger (OMN-28205), as the container binds them.
+RsdVersions = Callable[[ModelStandupMilestoneRequest, datetime], list[str]]
+
+
 class LinearUnavailableError(RuntimeError):
     """Linear did not answer the ancestry read."""
 
@@ -753,6 +757,13 @@ def render_lines(
     return lines
 
 
+def unbound_rsd_versions(
+    request: ModelStandupMilestoneRequest, now: datetime
+) -> list[str]:
+    """The RSD version lines of a handler the container did not bind a reader to: unread, never "no row"."""
+    return ["rsd versions: unread, no reader is bound"]
+
+
 def read_p0(
     setting: dict[str, Any] | None,
     env: dict[str, str],
@@ -790,11 +801,13 @@ class HandlerStandupMilestone:
         fetch: Fetch | None = None,
         linear: LinearFetch | None = None,
         ledger: LedgerFetch | None = None,
+        rsd_versions: RsdVersions | None = None,
     ) -> None:
         self._runner = runner or gh_runner
         self._fetch = fetch or http_fetch
         self._linear = linear or linear_ancestry
         self._ledger = ledger or ledger_runner
+        self._rsd_versions = rsd_versions or unbound_rsd_versions
 
     def _rulings(
         self, request: ModelStandupMilestoneRequest, setting: dict[str, Any]
@@ -861,7 +874,10 @@ class HandlerStandupMilestone:
                 milestone_work=work,
                 blockers=blockers,
                 errors=errors,
-                lines=render_lines(current, work, blockers, p0),
+                lines=[
+                    *render_lines(current, work, blockers, p0),
+                    *self._rsd_versions(request, now),
+                ],
             )
         steps = []
         for step in setting["steps"]:
@@ -938,5 +954,8 @@ class HandlerStandupMilestone:
             milestone_work=work,
             blockers=blockers,
             errors=errors,
-            lines=render_lines(current, work, blockers, p0),
+            lines=[
+                *render_lines(current, work, blockers, p0),
+                *self._rsd_versions(request, now),
+            ],
         )

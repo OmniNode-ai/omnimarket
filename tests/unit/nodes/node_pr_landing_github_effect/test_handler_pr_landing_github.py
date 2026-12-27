@@ -50,6 +50,10 @@ from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
     FakeGithubLandingTransport,
     load_scenario,
 )
+from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
+    passing_gate_facts,
+    pending_command,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -90,7 +94,12 @@ async def _run_scenario(
     FakeGithubLandingTransport,
 ]:
     transport = FakeGithubLandingTransport.for_scenario(name)
-    result = await HandlerPrLandingGithubEffect(transport).handle(_scenario_cmd(name))
+    command = _scenario_cmd(name)
+    result = await HandlerPrLandingGithubEffect(
+        transport,
+        gate_facts_factory=lambda _: passing_gate_facts(),
+        command_pending=pending_command(command),
+    ).handle(command)
     transport.assert_drained()
     return result, transport
 
@@ -208,6 +217,7 @@ def _policy(
                         "number": 2962,
                         "headRefOid": _HEAD,
                         "baseRefName": "dev",
+                        "baseRefOid": "a" * 40,
                         "isDraft": draft,
                         "title": title,
                         "state": "OPEN",
@@ -246,9 +256,14 @@ async def test_p1_the_arm_mutation_is_sent_only_when_neither_draft_nor_held(
     transport = _ScriptedTransport(
         iter((_policy(draft=draft, labels=labels, title=title), _MUTATION_OK))
     )
-    result = await HandlerPrLandingGithubEffect(transport).handle(
-        _cmd(operation=EnumPrLandingGithubOperation.ARM_AUTO_MERGE, pr_node_id=_NODE)
+    command = _cmd(
+        operation=EnumPrLandingGithubOperation.ARM_AUTO_MERGE, pr_node_id=_NODE
     )
+    result = await HandlerPrLandingGithubEffect(
+        transport,
+        gate_facts_factory=lambda _: passing_gate_facts(),
+        command_pending=pending_command(command),
+    ).handle(command)
     held = bool({"do-not-merge", "WIP"} & set(labels)) or title != "feat: a change"
     mutation_sent = len(transport.sent) == 2
     assert mutation_sent is (not draft and not held)
@@ -422,7 +437,16 @@ async def test_the_floor_is_per_resource() -> None:
             )
         )
     )
-    handler = HandlerPrLandingGithubEffect(transport, clock=lambda: 1_000.0)
+    handler = HandlerPrLandingGithubEffect(
+        transport,
+        clock=lambda: 1_000.0,
+        gate_facts_factory=lambda _: passing_gate_facts(),
+        command_pending=pending_command(
+            _cmd(
+                operation=EnumPrLandingGithubOperation.ARM_AUTO_MERGE, pr_node_id=_NODE
+            )
+        ),
+    )
     await handler.handle(_cmd(operation=EnumPrLandingGithubOperation.UPDATE_BRANCH))
     armed = await handler.handle(
         _cmd(operation=EnumPrLandingGithubOperation.ARM_AUTO_MERGE, pr_node_id=_NODE)

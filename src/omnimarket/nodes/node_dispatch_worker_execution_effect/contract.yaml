@@ -100,7 +100,12 @@ event_bus:
     - onex.cmd.omnimarket.dispatch-worker-execution-start.v1
   publish_topics:
     - onex.evt.omnimarket.dispatch-worker-execution-completed.v1
-    - onex.cmd.omnimarket.delegation-request.v1
+    - onex.cmd.omnibase-infra.delegation-request.v1
+
+# The write moved to the topic the delegation coordinator reads (OMN-28278). The broker reconcile gives every login holding
+# WRITE or DESCRIBE on `from` the same row on `to`, additions only.
+broker_acl_write_moves:
+  - {from: onex.cmd.omnimarket.delegation-request.v1, to: onex.cmd.omnibase-infra.delegation-request.v1}
 
 dod_evidence:
   PYTEST:
@@ -114,12 +119,20 @@ dod_evidence:
 metadata:
   transport_type: kafka
 
+# No program publishes this start command today: pull request polish and CI watch call the handler
+# in process. AC4 needs this sender's request answered on the dev lane (OMN-28278).
+caller_owed:
+  ticket: OMN-28278
+  criterion: AC4
+
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.dispatch-worker-execution-start.v1
+  # It builds this handler and calls it in its own process; it does not publish the start command.
+  callers:
+    - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
 
 # OMN-18013 -- explicit SINK declaration (contract topic graph closure).
 # No node contract subscribes to these; they leave the ONEX node graph here.
 externally_consumed_topics:
-  - onex.cmd.omnimarket.delegation-request.v1
   - onex.evt.omnimarket.dispatch-worker-execution-completed.v1

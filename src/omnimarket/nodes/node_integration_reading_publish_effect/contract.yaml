@@ -107,6 +107,13 @@ externally_consumed_topics:
   # onex-topic-allow: a projection snapshot topic has the projection's own name form.
   - onex.snapshot.projection.floor-integration.v1
 
+# OMN-28118: nothing in this repository publishes the command topic. AC2 of OMN-25036 (one demand reaches this node on
+# the dev runtime and is handled) is the open criterion that needs that caller; it does not promise a standing sender.
+# The hourly integration pass runs the module and does not publish the command.
+caller_owed:
+  ticket: OMN-25036
+  criterion: AC2
+
 # OMN-25103 (OMN-24005 broker permission coverage): the runtime principal writes the pass event topic.
 runtime:
   home_env: OMNI_HOME
@@ -120,6 +127,9 @@ runtime:
     lock_relpath: .onex_state/floor-projection/integration-publish.lock
   # OMN-25103: each pass is also published here, same envelope, for node_projection_floor_integration.
   event_topic: onex.evt.omnimarket.floor-integration-pass.v1
+  # OMN-26167: a publication over the bus config's max_request_size less this headroom goes out in parts. The
+  # headroom covers the record key, the headers the bus adds and the protocol framing.
+  envelope_headroom_bytes: 65536
   journal_relpath: .onex_state/floor-simple/emissions.jsonl
   piece: 17
   chain: node_integration_reading_publish_effect:publish_floor_integration

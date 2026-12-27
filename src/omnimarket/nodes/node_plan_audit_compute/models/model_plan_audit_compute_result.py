@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -34,6 +35,17 @@ class ModelCheckResult(BaseModel):
     )
 
 
+class ModelCitedPlaceResult(BaseModel):
+    """One cited place, judged between the read commit and the tip."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    citation: str = Field(description="The cited place as the plan writes it")
+    status: Literal["unchanged", "changed", "gone", "unknown"]
+    symbol: str = Field(default="", description="Graph symbol name; empty if unknown")
+    reason: str = Field(default="", description="Why the status is unknown")
+
+
 class ModelPlanFileAuditResult(BaseModel):
     """Per-file audit outcome (one entry per plan file scanned)."""
 
@@ -51,6 +63,10 @@ class ModelPlanFileAuditResult(BaseModel):
     )
     warnings: list[str] = Field(
         default_factory=list, description="Advisory findings for this file"
+    )
+    cited_code: list[ModelCitedPlaceResult] = Field(
+        default_factory=list,
+        description="Cited places, when the request carries code facts",
     )
     skip_reason: str | None = Field(
         default=None,

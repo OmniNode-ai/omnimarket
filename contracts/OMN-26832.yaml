@@ -5,7 +5,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-26832
 title: "The lane work projection row for a workflow is read on the dev bus and proven by a golden chain test"
 summary: The projection writer folds the whole transition record the orchestrator publishes (the receipt nested under its receipt key), and a golden chain test walks the orchestrator's published records to projection rows.
-delivers: [AC1]
+delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -15,6 +15,8 @@ requirements:
     acceptance:
       - id: AC1
         statement: "AC1: a golden-chain test from a reducer event to a projection row passes at the exact head -- falsifier: uv run pytest on the golden-chain test in omnimarket fails with the projection write hop removed"
+      - id: AC2
+        statement: "AC2: the dev read of the row for workflow omninode-ai-omnimarket-7227-1 is quoted in the pull request body, or the body states no defect exists -- falsifier: grep the pull request body for the quoted snapshot row and the topic read command"
 evidence_requirements:
   - kind: tests
     description: The hop-4 golden chain test, which fails on the base and passes at the fix.
@@ -39,6 +41,36 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/test_golden_chain_projection_lane_work.py -k hop4_control -q --no-cov
+        cwd: .
+  - id: dod-omn26832-ac2-never-started-row
+    description: "The orchestrator path the ledger records for omninode-ai-omnimarket-7227-1 (start, then blocked worker_never_started) folds to one blocked row and one terminal delta, so the current writer has no defect on that path. It does not read the dev bus or the pull request body."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_golden_chain_projection_lane_work.py -k never_started -q --no-cov
+        cwd: .
+  - id: dod-omn26832-ac2-body-quotes-the-read
+    description: "The pull request body carries the topic read command and the quoted snapshot row (AC2). A lane cannot read a body through gh, so the local Done gate runs it."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: >-
+          bash -c 'b="$(gh pr view omn-26832-lane-work-row-dev-read -R OmniNode-ai/omnimarket --json body --jq .body)";
+          grep -q "rpk topic consume onex.snapshot.projection.lane-work.workflow.v1" <<<"$b" && grep -q "omninode-ai-omnimarket-7299-1" <<<"$b" && grep -q "omninode-ai-omnimarket-7227-1" <<<"$b"'
+        cwd: .
+  - id: dod-omn26832-ac3-handoff-row
+    description: "The ledger holds this lane's handoff MSG to landing-controller naming the pull request and its head (AC3). No hosted check proves AC3. The golden chain change omnimarket#7789 was handed off and merged; this change's own handoff row is read here by the local Done gate, not by a hosted runner."
+    source: manual
+    delivered_by:
+      - label: AC3
+        change: OmniNode-ai/omnimarket#7789
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: >-
+          bash -c 'grep -E "\| MSG \| from=q-sprint-omn-26832 \|.*to=landing-controller \|.*pr=omnimarket#[0-9]+ \| head=[0-9a-f]{40}" "$ONEX_LEDGER_PATH"'
         cwd: .
   - id: dod-omn26832-integration-proof
     description: "Run the golden chain and the real-Postgres projection tests on a lab host at the pushed head; the local Done gate runs this unbound check."

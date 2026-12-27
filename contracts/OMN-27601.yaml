@@ -6,8 +6,9 @@ title: "The cloud's HTTPS entrance hands a customer's machine its own commands, 
 summary: >-
   node_gateway_batch_pull_effect serves GET /v1/gateway/batch-pull: the next records of the calling machine of the
   verified token's tenant, read from the runtime's event bus through a reader the container supplies, from a cursor the
-  machine holds. AC4, the removal of the command door, waits for a lab round trip and is not delivered here.
-delivers: ["AC1", "AC2", "AC3"]
+  machine holds (AC1 to AC3, merged earlier). This change delivers AC4: after a delegation went round that path on the lab,
+  the command door node and its poller are removed.
+delivers: ["AC4"]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: ["public_api"]
@@ -23,6 +24,8 @@ requirements:
         statement: "AC2: the same cursor returns the same records after the cloud service restarts -- falsifier: uv run pytest tests -q -k gateway_command_pull_survives_restart fails at the merge base and passes on the change"
       - id: "AC3"
         statement: "AC3: a pull never returns another tenant's records or records addressed to another machine -- falsifier: uv run pytest tests -q -k gateway_command_pull_isolation fails at the merge base and passes on the change"
+      - id: "AC4"
+        statement: "AC4: once a delegation has gone round the new path on the lab, the command door and its poller are removed -- falsifier: git grep -c node_gateway_command_door_effect -- src prints a match"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -72,4 +75,26 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27601 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_gateway_batch_pull_effect tests/nodes/node_gateway_batch_ingest_effect -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27601-command-door-removed"
+    description: >-
+      No file under src names the command door node, so the door and its poller are gone; red at the merge base, where eight
+      files name it. The door's own contracts (OMN-27128, OMN-27129) leave with its tests. Precondition read on the lab before the removal: two lab proof runs each report a cloud delegation
+      completed by the customer's own machine over the new path.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_retired_command_door_omn27601.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27601-deploy-probe"
+    description: >-
+      Deploy probe: the node package list of the checked-out commit on the remote no longer holds the command door, which the
+      merge base does.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          bash -o pipefail -c 'names=$(gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes?ref=$(git rev-parse HEAD)" --jq ".[].name") && grep -qx node_gateway_batch_pull_effect <<<"$names" && ! grep -qx node_gateway_command_door_effect <<<"$names"'
         cwd: "."

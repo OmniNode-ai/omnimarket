@@ -95,6 +95,12 @@ http_routes:
     handler:
       name: HandlerWorkflowReceiptRead
       module: omnimarket.nodes.node_workflow_gateway_effect.handlers.handler_workflow_receipt_read
+lab_proof_surface:
+  runs_by: command
+  reason: "An HTTP request to the runtime mount at /v1/workflows starts this node; it subscribes to no topic, so no runtime consumer logs it."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host"
+    host_classes: [lab]
 handler_dependencies:
   - omnimarket.protocols.protocol_http_tenant_identity.ProtocolHttpTenantIdentity
   - omnimarket.nodes.node_workflow_gateway_effect.protocols.protocol_workflow_store.ProtocolWorkflowStore

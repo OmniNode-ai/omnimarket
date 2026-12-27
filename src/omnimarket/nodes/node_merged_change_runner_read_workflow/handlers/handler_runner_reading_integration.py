@@ -144,6 +144,8 @@ class HandlerRunnerReadingIntegration:
                 gap=f"{reading.missing_step or 'not_running'}: {reading.detail}".strip(),
                 step=reading.next_action or reading.missing_step or line,
                 running_line=line,
+                # The reader assigns nobody, and the publish door refuses a blank owner (OMN-27837).
+                owner="none",
             )
         if reading.kind == cfg.library_kind and reading.in_build is True:
             return ModelIntegrationReading(

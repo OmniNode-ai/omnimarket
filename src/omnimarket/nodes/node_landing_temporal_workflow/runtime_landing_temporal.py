@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import re
 import subprocess
 import sys
@@ -43,7 +44,15 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.controller_tick_environment import controller_tick_environment
+from omnimarket.handlers.overlay_store.snapshot_document import (
+    StoreSnapshotUnusableError,
+    read_snapshot_overlay,
+)
 from omnimarket.handlers.process_environment import process_environment
+from omnimarket.models.overlay_documents.model_landing_temporal_overlay import (
+    ModelLandingTemporalOverlay,
+)
 from omnimarket.nodes.node_landing_temporal_workflow.handlers.handler_controller_tick import (
     HandlerLandingControllerTickAnswer,
 )
@@ -72,6 +81,9 @@ from omnimarket.nodes.node_landing_temporal_workflow.models.model_landing_tempor
     ModelLandingPassStepInput,
     ModelLandingPassSteps,
 )
+from omnimarket.nodes.node_prove_running_workflow.handlers.step_runner import (
+    resolve_interpreter,
+)
 
 NODE = "node_landing_temporal_workflow"
 ENV_DECIDE_ARGV = "ONEX_LANDING_PASS_DECIDE_ARGV"
@@ -79,6 +91,9 @@ ENV_ACT_ARGV = "ONEX_LANDING_PASS_ACT_ARGV"
 ENV_STEP_STATE_DIR = "ONEX_LANDING_PASS_STEP_STATE_DIR"
 ENV_ACT_STATE_DIR = "ONEX_LANDING_PASS_ACT_STATE_DIR"
 ENV_TICK_COMMAND = "ONEX_LANDING_CONTROLLER_TICK_COMMAND"
+# The two variables the gh read-routing shim reads.
+ENV_READ_ROUTING = "ONEX_GH_READ_ROUTING"
+ENV_READ_TOKEN_CMD = "GH_READ_TOKEN_CMD"
 
 
 def contract_config() -> dict[str, Any]:
@@ -95,14 +110,12 @@ def _now() -> str:
 
 
 def _argv(template: list[str]) -> tuple[str, ...]:
-    """The contract's argv with ``{python}`` as this interpreter, so the worker runs the steps in its own venv."""
-    return tuple(
-        sys.executable if part == "{python}" else str(part) for part in template
-    )
+    """The contract's argv with ``{python}`` as this interpreter."""
+    return resolve_interpreter(tuple(str(part) for part in template))
 
 
 def build_plan(cfg: dict[str, Any]) -> ModelLandingPassPlan:
-    steps = {name: _argv(list(argv)) for name, argv in cfg["steps"].items()}
+    steps = {name: tuple(argv) for name, argv in cfg["steps"].items()}
     return ModelLandingPassPlan(
         steps=ModelLandingPassSteps(**steps),
         act_enabled=bool(cfg["act_enabled"]),
@@ -298,9 +311,12 @@ def build_controller_plan(cfg: dict[str, Any]) -> ModelLandingPassPlan:
     tick = cfg["controller_tick"]
     return ModelLandingPassPlan(
         steps=ModelLandingPassSteps(
-            decide=_argv(list(tick["steps"]["decide"])),
-            act=_argv(list(cfg["steps"]["act"])),
+            decide=tuple(tick["steps"]["decide"]),
+            act=tuple(cfg["steps"]["act"]),
+            sweep_shadow=tuple(tick["steps"]["sweep_shadow"]),
         ),
+        sweep_shadow_timeout_seconds=int(tick["sweep_shadow"]["step_timeout_seconds"]),
+        sweep_shadow_max_attempts=int(tick["sweep_shadow"]["step_max_attempts"]),
         act_enabled=False,
         act_kinds=tuple(str(k) for k in cfg["act_kinds"]),
         step_timeout_seconds=int(tick["step_timeout_seconds"]),
@@ -308,23 +324,55 @@ def build_controller_plan(cfg: dict[str, Any]) -> ModelLandingPassPlan:
     )
 
 
-_ENV_LINE = re.compile(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
-
-
 def tick_environment(command: ModelLandingControllerTickCommand) -> dict[str, str]:
-    """The tick's environment: each named env file that exists (``NAME=value`` lines, ``export`` and quotes allowed,
-    comments skipped), then the command's own variables over them."""
-    merged: dict[str, str] = {}
-    for name in command.env_files:
-        try:
-            lines = Path(name).read_text(encoding="utf-8").splitlines()
-        except OSError:
-            continue
-        for line in lines:
-            match = _ENV_LINE.match(line)
-            if match and not line.lstrip().startswith("#"):
-                merged[match.group(1)] = match.group(2).strip("\"'")
-    return {**merged, **command.env}
+    """The tick's environment: its env files, then the command's own variables over them."""
+    return controller_tick_environment(command.env_files, command.env)
+
+
+def effective_read_routing(declared: Mapping[str, Any]) -> dict[str, Any]:
+    """The contract's read-routing block with the settings store's values, from this host's snapshot, over it (OMN-28211).
+
+    A snapshot that is present and unusable turns routing off for this tick and says so: the tick then reads as it was
+    installed, on the login, and is never stopped by its own settings.
+    """
+    try:
+        stored = read_snapshot_overlay(
+            NODE,
+            ModelLandingTemporalOverlay,
+            str(declared.get("store_snapshot_root") or ""),
+        )
+    except StoreSnapshotUnusableError as exc:
+        sys.stderr.write(f"read routing off for this tick: {exc}\n")
+        return {**declared, "enabled": False}
+    if stored is None:
+        return dict(declared)
+    return {**declared, **stored.read_routing.model_dump(exclude_none=True)}
+
+
+def with_read_routing(
+    env: Mapping[str, str], routing: Mapping[str, Any], worker_home: str = ""
+) -> dict[str, str]:
+    """``env`` with the read-routing shim first on ``PATH`` and both routing variables set, when the contract turns
+    routing on and the host has the shim and a token command; otherwise ``env`` as it is.
+
+    The shim file is declared relative to the tick's ``HOME``, else the worker's (``worker_home``). The token command is
+    the tick environment's own, else the declared one. A routing variable the host set to anything but ``1`` keeps routing off.
+    """
+    out = dict(env)
+    if not routing.get("enabled") or out.get(ENV_READ_ROUTING, "1") != "1":
+        return out
+    declared = str(routing.get("shim_file") or "")
+    token_cmd = out.get(ENV_READ_TOKEN_CMD) or str(routing.get("token_command") or "")
+    home = out.get("HOME") or worker_home
+    if not declared or not token_cmd or not home:
+        return out
+    shim = Path(home) / declared
+    if not os.access(shim, os.X_OK):
+        return out
+    out["PATH"] = os.pathsep.join(filter(None, [str(shim.parent), out.get("PATH", "")]))
+    out[ENV_READ_ROUTING] = "1"
+    out[ENV_READ_TOKEN_CMD] = token_cmd
+    return out
 
 
 def _run_quiet(
@@ -351,7 +399,11 @@ def _receipt_lines(path: Path) -> list[str]:
 
 
 def run_controller_tick(
-    command: ModelLandingControllerTickCommand, tick_timeout: int, before_timeout: int
+    command: ModelLandingControllerTickCommand,
+    tick_timeout: int,
+    before_timeout: int,
+    read_routing: Mapping[str, Any] | None = None,
+    worker_home: str = "",
 ) -> ModelLandingControllerTickReading:
     """Run the before steps (a failure is counted, never stops the tick), then the tick with its declared environment,
     working directory and log files, and read the receipt it appended."""
@@ -371,7 +423,9 @@ def run_controller_tick(
         try:
             code = subprocess.run(
                 command.argv,
-                env=tick_environment(command),
+                env=with_read_routing(
+                    tick_environment(command), read_routing or {}, worker_home
+                ),
                 cwd=command.cwd,
                 stdout=out,
                 stderr=err,
@@ -411,6 +465,8 @@ def cmd_controller_tick(cfg: dict[str, Any], environ: Mapping[str, str]) -> int:
             command,
             tick_timeout=int(tick["tick_timeout_seconds"]),
             before_timeout=int(tick["before_timeout_seconds"]),
+            read_routing=effective_read_routing(tick.get("read_routing") or {}),
+            worker_home=environ.get("HOME", ""),
         )
         decision = HandlerLandingControllerTickAnswer().handle(reading)
         if not decision.decided_at:

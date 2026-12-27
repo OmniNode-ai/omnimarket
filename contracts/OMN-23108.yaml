@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-23108
 title: The delegation completion rate over delegation_events is a floor reading with an owner-set bound
 summary: A pure compute node (and an effect node that reads delegation_events over ssh and appends its row) reads R_all, R_dep and failed_rate over the rows of delegation_events for a window against bounds read from an overlay, and reads WORKING, NOT WORKING or UNKNOWN. It carries the reading as one STATUS ledger row that the floor's ledger_shadows rule shows under piece 15 with its read time. It carries its own golden and error chain tests, each with named mutations that turn it red.
+delivers:
+- AC3
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -13,6 +15,13 @@ requirements:
     statement: 'AC1: the reading node computes R_all, R_dep and failed_rate over delegation_events for the last hour, with its bound read from an overlay and no hard-coded value, and a planted below-bound hour reads red while an above-bound hour reads green -- falsifier: uv run pytest of the node''s test in omnimarket with both planted hours'
   - id: AC2
     statement: 'AC2: the served floor shows the reading as a row with its read time after install from the branch -- falsifier: uv run pytest of the floor compute test for the key plus the key present in floor-simple.json after install'
+- id: req-omn23108-day-unfinished
+  statement: The reading also carries, over the day window of its settings, the share of runs that did not finish and the count and ids of failed runs that carry no reason, judged against bounds read from the settings store.
+  acceptance:
+  - id: AC3
+    statement: 'AC3: the reading carries unfinished_share and failures_without_reason for 24 hours -- falsifier: uv run pytest tests/nodes/node_delegation_completion_rate_effect -q -k without_reason fails at the merge base'
+  # AC4 (a caller for the compute node's command topic) is not delivered here, so it is not listed; the node's
+  # caller_owed block names it, and this contract must bind every criterion it lists.
 evidence_requirements:
 - kind: tests
   description: The planted-hour tests, the golden and error chain tests with their named mutations, and the floor row test
@@ -47,4 +56,20 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23108 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_completion_rate_compute tests/nodes/node_delegation_completion_rate_effect tests/nodes/node_floor_simple_effect/test_delegation_rate_row_floor_simple.py -q --no-cov
+    cwd: .
+- id: dod-omn23108-day-unfinished
+  description: Planted rows over a day give the unfinished share and the two failed runs with no typed cause by id; the bounds come from the overlay; an overlay with no day section reports no number. Fails at the merge base, whose overlay model refuses the day section.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_completion_rate_effect -q --no-cov -k without_reason
+    cwd: .
+- id: dod-omn23108-day-deploy-import
+  description: Hosted deploy check with no lab route, broker or database. The installed package's two nodes import and the run result declares the day fields; at the merge base the fields are absent and the check exits nonzero.
+  source: manual
+  checks:
+  - check_type: command
+    check_value: uv run --locked python -c "from omnimarket.nodes.node_delegation_completion_rate_effect.models.model_delegation_rate_run import ModelDelegationRateRunResult as R; assert {'unfinished_share','failures_without_reason','failures_without_reason_ids'} <= set(R.model_fields)"
     cwd: .

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 # ONEX Node Contract - RSD Arm Outcomes Compute (OMN-28005)
-# Direct invocation only: no event bus or terminal event. Pure definition-B compute:
+# No event bus or terminal event: a daily host unit or a direct command runs it. Pure definition-B compute:
 # handle(ModelRsdArmOutcomesRequest) -> ModelRsdArmOutcomesResult. The request carries the ledger rows,
 # the PR watcher's facts, the delegation receipts, the reopen reads and the config block below, each source
 # with its read time and basis; the handler reads no clock, file, network or protocol.
@@ -26,7 +26,10 @@ description: >-
   lane-hour, over the intake cohort at least maturity_days old, as of the report's now, with n, the clean count and the lane-hours
   beside it. States no verdict before the install is recorded, before reading_at, below min_tickets_per_arm mature tickets per arm,
   while any mature ticket has an unknown fact, or while more than max_unassigned_share of the tickets carry no arm cell. A source
-  nobody read prints `unread`, never 0.
+  nobody read prints `unread`, never 0. It also prints one line per RSD version (the rsd= cell, control, 1.1 or 2) with tickets,
+  jobs, ready pull requests, how many came back within the return window, merged pull requests and job minutes per merged pull
+  request, the jobs that found their work already done (rsd-check=NO-CHANGE, or a line the check before sending ended) with their
+  job minutes, and a verdict on keeping version 2. A ticket whose CLAIM carries rsd=2 is in neither arm of the comparison.
 
 input_model:
   name: "ModelRsdArmOutcomesRequest"
@@ -48,10 +51,33 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: "The command python -m omnimarket.nodes.node_rsd_arm_outcomes_compute, or direct invocation of the handler. An operator or a lane reads the report by hand; it never runs on a timer."
+  external_trigger: "A daily systemd timer runs runtime_rsd_arm_outcomes_tick on a lab host; a person or a lane may also run python -m omnimarket.nodes.node_rsd_arm_outcomes_compute."
+  # Once a day the systemd timer of node_host_installer_registry_units runs runtime_rsd_arm_outcomes_tick, which reports over the ledger
+  # rows of the comparison window and keeps the printed baseline and per-arm lines at scheduled_report.report_relpath under the registry
+  # root of the host that has the unit installed. A person or a lane may also run the command by hand.
+  host_unit:
+    unit: rsd-arm-outcomes-systemd
   on_demand:
     command: uv run python -m omnimarket.nodes.node_rsd_arm_outcomes_compute --ledger-since STAMP
     owner: OmniNode Platform Team
+# What the daily tick keeps, relative to the registry root. The next reader reads report_relpath: its first line says when it was made,
+# then the baseline, rsd and control lines and the comparison. A failed run leaves the last report in place and records its exit code in
+# the unit's last-run.json. Receipts and reopens are not named to the daily run, so they print unread. The daily run reads the bus-fed
+# ledger store only. A whole day of that read below config.rsd_arm.history_min_rows_per_day rows fails the run, so the header's
+# baseline coverage is never claimed over days that were not read. A run by hand may add the file ledger's rows (--history-ledger, --history-archive-glob).
+scheduled_report:
+  report_relpath: .onex_state/rsd-arm-outcomes/latest.txt
+  # The PR watcher's state file; when the host holds none, merges print unread.
+  watcher_state_relpath: .claude_scratch/pr-watcher/state.json
+  # The closed days of the daily read, under the unit's state directory (config.rsd_arm.history_cache_settle_days).
+  history_cache_dirname: history-cache
+# After a report is written, the tick appends one STATUS row (state=rsd-versions) with the version lines and verdict, so a host
+# that cannot read the report file reads them from the ledger (OMN-28205).
+ledger_append:
+  command_env: ONEX_LEDGER_BUS_APPEND_COMMAND
+  host_env: ONEX_HOST_NAME
+  lane: rsd-arm-outcomes
+  timeout_seconds: 60
 descriptor:
   node_archetype: compute
   purity: pure
@@ -98,13 +124,32 @@ config:
     source_skew_hours: 1
     # A ticket whose first visible CLAIM is nearer than this to the start of the rows read is left out and counted: its first claim may be a reclaim of older work.
     history_margin_days: 60
+    # A whole day of the loader's read with fewer rows than this was not read, and no report is printed. The fewest
+    # rows any UTC day held from 2026-10-07 to 2026-12-17 was 2,687 (the store, read a week at a time).
+    history_min_rows_per_day: 500
+    # The daily read keeps each closed day of its range on the host (the tick's state directory) and asks the store only for the days
+    # after them: on 2026-12-23 the whole read was 923,464 rows, six to ten minutes over the bus against the unit's 600 s, and two runs
+    # ended on it. A day is closed once it ended this many days before the read, so a row the relay delivers late still lands in a read.
+    history_cache_settle_days: 2
+    # The store is asked for the days the cache lacks this many at a time, and each closed day is kept as soon as its part is read: a
+    # read that times out on one part (14:35Z on 2026-12-23, the first page of the whole range, 120 s) keeps the parts before it.
+    history_cache_part_days: 7
     min_tickets_per_arm: 20
     # A standing or umbrella ticket carries many unrelated lanes; it is excluded from every group and counted.
     standing_tickets: ["OMN-17427"]
     # The rollout's own build work (this ticket and its children) is in neither arm and not in the baseline: its lanes were briefed by hand with arm= cells before the assignment rule ran. Add each child when it is minted.
-    rollout_tickets: ["OMN-28005"]
+    rollout_tickets: ["OMN-28005", "OMN-28202", "OMN-28203", "OMN-28204", "OMN-28205"]
     handoff_recipient: landing-controller
     blocked_listed: 20
+    # RSD version lines (OMN-28205): one line per version of the rsd= cell on a job's CLAIM. Version 2 is judged against 1.1 only when each
+    # has this many ready pull requests whose return window has closed (or that already came back).
+    version_min_ready_prs: 40
+    # Version 2 is kept only if its share of ready pull requests that came back is at least this many points lower than 1.1's...
+    version_min_share_drop_points: 20
+    # ...and dropped also if its job minutes per merged pull request are higher than 1.1's by more than this share.
+    version_max_minutes_rise_share: 0.10
+    # A ready pull request came back when a fix is seen within this many hours of its hand-off.
+    version_return_window_hours: 24
 
 metadata:
   ticket: OMN-28005

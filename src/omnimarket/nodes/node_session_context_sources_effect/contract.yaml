@@ -90,6 +90,9 @@ metadata:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.session-context-sources-read-requested.v1
+  # The context-pack orchestrator runtime constructs this handler and reads it for its session-tier factors.
+  callers:
+    - path: src/omnimarket/nodes/node_context_pack_orchestrator/handlers/handler_context_pack_orchestrator_runtime.py
 
 session_context_sources:
   live_source:

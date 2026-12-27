@@ -17,6 +17,12 @@ class LedgerStoreUnavailableError(RuntimeError):
     A request whose commit was cut off is looked up by its request id on the retry, so it lands once."""
 
 
+class LedgerStoreConnectionLostError(LedgerStoreUnavailableError):
+    """The connection that held the ledger dropped mid-step, taking the lock and anything uncommitted with it.
+
+    Whether a commit that was under way landed is not known, so the step is run again from its lookup."""
+
+
 class ProtocolBusLedgerStore(Protocol):
     """What the serve appends to once it has stopped appending to the file."""
 
@@ -69,6 +75,7 @@ class ProtocolBusAcceptedSink(Protocol):
 
 
 __all__: list[str] = [
+    "LedgerStoreConnectionLostError",
     "LedgerStoreUnavailableError",
     "ProtocolBusAcceptedSink",
     "ProtocolBusLedgerJudge",

@@ -139,6 +139,8 @@ async def test_pr_writes_are_sent_as_the_writer_app(monkeypatch, operation):
         "runner_list",
         "runner_remove",
         "runner_group_get",
+        "runner_group_member_add",
+        "runner_group_member_list",
         "org_secret_set",
         "commit_status_create",
         "required_context_apply",
@@ -322,6 +324,8 @@ def test_inmemory_cli_pr_create_goes_out_as_the_writer_app(monkeypatch, caplog):
     monkeypatch.setattr(module, "UrllibGithubLandingTransport", transport)
     # This test covers app credentials; the OMN-17427 duplicate guard has its own suite.
     monkeypatch.setattr(scm_cli, "refuse_or_continue", lambda **_: None)
+    # So has the OMN-27100 ready limit; its stderr line would break the JSON read below.
+    monkeypatch.setattr(scm_cli, "waiting_label", lambda *_: "")
     caplog.set_level(logging.DEBUG)
     answer = CliRunner().invoke(
         scm_group,

@@ -55,6 +55,12 @@ UPDATE_ANSWER = re.compile(
     r"|onex \S+ is newer than \S+; nothing was changed\."
     r"|Installed version: onex \S+\.)$"
 )
+# What its window says since OMN-26620 AC232, in a record made after that.
+WINDOW_ANSWER = re.compile(
+    r"onex \S+ is the newest version\."
+    r"|onex \S+ is newer than \S+, the newest one in the package index\."
+    r"|onex \S+ +→ +\d\S*"
+)
 
 
 def _records() -> list[dict[str, Any]]:
@@ -107,5 +113,8 @@ def test_the_tui_update_step_answered() -> None:
     for record in _records():
         step = next(s for s in record["steps"] if s["name"] == "onex_tui_update")
         answer = json.loads(step["stdout"].strip().splitlines()[-1])
+        if "said" in answer:
+            assert WINDOW_ANSWER.search(answer["said"]), answer
+            continue
         assert answer["wrote"][0].endswith("/update"), answer
         assert any(UPDATE_ANSWER.match(line) for line in answer["wrote"][1:]), answer

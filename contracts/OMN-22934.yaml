@@ -5,6 +5,8 @@ summary: The floor record lists, under floor.stopped, every lane whose newest TE
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers:
+- AC1
 requirements:
 - id: req-omn22934-stopped-lane
   statement: A stopped lane is listed on the floor record and becomes a candidate with its predecessor's rows and report in its brief; a done lane is not.
@@ -28,6 +30,14 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_factory_floor_compute/test_stopped_lanes.py tests/nodes/node_floor_fill_candidates_compute/test_stopped_chain.py src/omnimarket/nodes/node_floor_fill_candidates_compute -q --no-cov
+- id: dod-omn22934-gate-blocked-line
+  description: A queue line whose lane a hook or gate blocked, with a saved patch or kept worktree, is reopened once and carries addresses-block, the blocker and the TERMINAL; a block waiting on a person is not reopened.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_gate_blocked_line_reopened.py -q --no-cov
 - id: dod-omn22934-integration-proof
   description: Run the floor compute, effect and candidates tests on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
   source: manual

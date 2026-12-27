@@ -21,6 +21,7 @@ class EnumWatcherFactsFailureReason(StrEnum):
     STATE_UNREADABLE = "state_unreadable"
     STATE_STALE = "state_stale"
     FACTS_UNWRITABLE = "facts_unwritable"
+    GOAL_UNREADABLE = "goal_unreadable"
 
 
 class ModelWatcherFactsRequest(BaseModel):
@@ -41,6 +42,10 @@ class ModelWatcherFactsWritten(BaseModel):
     prs: int = Field(ge=0, description="Open pull requests written.")
     repositories: tuple[str, ...]
     facts_path: str = Field(min_length=1)
+    goal_held: dict[str, str] = Field(
+        default_factory=dict,
+        description="Pull requests the goal-scope rule kept out of the facts, and why (OMN-28008).",
+    )
 
 
 class ModelWatcherFactsFailed(BaseModel):

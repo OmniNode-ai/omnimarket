@@ -10,7 +10,9 @@ from __future__ import annotations
 import inspect
 import json
 import threading
+import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from uuid import uuid4
@@ -25,6 +27,7 @@ from pydantic import ValidationError
 
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     handler_inference_intent,
+    transport,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_inference_intent import (
     HandlerTenantInferenceIntent,
@@ -68,14 +71,27 @@ class _Endpoint(BaseHTTPRequestHandler):
         return None
 
 
+@contextmanager
+def _serving(port: int = 0) -> Iterator[tuple[str, list[dict[str, str]]]]:
+    seen: list[dict[str, str]] = []
+    server = HTTPServer(
+        ("127.0.0.1", port), type("_Bound", (_Endpoint,), {"seen": seen})
+    )
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # The served-model cache is process-wide and keyed by URL, and the system
+    # reuses ports: an earlier server's listing must not answer for this one.
+    transport.served_models_cache.clear()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/v1/chat/completions", seen
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 @pytest.fixture
 def endpoint() -> Iterator[tuple[str, list[dict[str, str]]]]:
-    seen: list[dict[str, str]] = []
-    server = HTTPServer(("127.0.0.1", 0), type("_Bound", (_Endpoint,), {"seen": seen}))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{server.server_port}/v1/chat/completions", seen
-    server.shutdown()
-    server.server_close()
+    with _serving() as served:
+        yield served
 
 
 def _intent(machine: str) -> ModelInferenceIntent:
@@ -120,6 +136,25 @@ async def test_own_machine_answers_from_its_own_endpoint(
     assert response.inference_attempt_id == intent.inference_attempt_id
     [headers] = seen
     assert "Authorization" not in headers
+
+
+async def test_own_machine_ignores_a_stale_listing_on_a_reused_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _serving() as (url, _):
+        pass
+    transport.served_models_cache[url] = (time.monotonic(), frozenset({"other-model"}))
+    port = int(url.split(":")[2].split("/")[0])
+    with _serving(port) as (url, _):
+        monkeypatch.setattr(
+            handler_inference_intent,
+            "load_own_machine_settings",
+            lambda _contract: ModelOwnMachineSettings(
+                own_machine_runtime_id="edge-1", own_machine_endpoint_url=url
+            ),
+        )
+        response = await _handler().handle_async(_intent("edge-1"))
+    assert (response.error_message, response.content) == ("", "Paris")
 
 
 async def test_own_machine_does_not_answer_for_another_machine(

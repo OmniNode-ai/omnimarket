@@ -51,7 +51,8 @@ _WORKFLOWS: Final[Path] = _REPO_ROOT / ".github" / "workflows"
 # and the test-duration-record-freshness workflow (checkout and setup-uv v4) in OMN-23537,
 # and the reopen-dev action both release paths run (a setup-uv use in auto-tag-on-merge.yml),
 # and the omnimarket runtime image build-and-push workflow (build-and-push-omnimarket-runtime.yml, OMN-23563),
-# and the local call to the hard-coded model config guard in ci.yml (OMN-26651).
+# and the local call to the hard-coded model config guard in ci.yml (OMN-26651),
+# and the probe-placement-drift caller pin moved to its hosted-runner reusable (OMN-22949).
 _GOLDEN: Final[Path] = (
     Path(__file__).resolve().parent / "fixtures" / "omn20558_workflow_action_refs.json"
 )

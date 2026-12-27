@@ -17,10 +17,10 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-import yaml
 from omnibase_core.models.delegation.wire import EnumDelegationTrafficClass
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.handlers.libyaml_loader import load_yaml_text
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
 )
@@ -55,7 +55,7 @@ def load_probe_admission_config(
     contract_path: Path = _DEFAULT_CONTRACT_PATH,
 ) -> ModelProbeAdmissionConfig:
     """Load the probe admission interval, refusing a contract that declares none."""
-    raw = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    raw = load_yaml_text(contract_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict) or not isinstance(raw.get(_KEY), dict):
         raise ValueError(f"{contract_path} missing {_KEY} mapping")
     return ModelProbeAdmissionConfig.model_validate(raw[_KEY])

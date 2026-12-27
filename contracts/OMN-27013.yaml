@@ -6,7 +6,7 @@ title: "A lane on a lab host can open its pull request: the duplicate guard read
 summary: >-
   The duplicate guard brings a new branch that is absent from its checkouts into the clone from origin, through the
   same git call that refreshes a base, before it reads the branch. A branch absent from origin is still unchecked.
-delivers: ["AC2"]
+delivers: ["AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,12 +17,56 @@ requirements:
     acceptance:
       - id: "AC2"
         statement: "AC2: one lane on a lab host opens its pull request after the fix is installed there -- falsifier: the lane's finished receipt shows pr_open succeeded and the PR exists (gh pr list --head the lane branch)"
+  - id: "req-omn27013-pr-create-lane"
+    statement: >-
+      The lane pull request opener passes the lane that asked to onex scm pr-create, which requires it.
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: lane-pr-open passes --lane (the lane that asked) to onex scm pr-create, and a test parses every argv the opener builds with the CLI's own command -- falsifier: uv run pytest tests/nodes/node_lane_pr_open_effect -q -k opener_argv"
+  - id: "req-omn27013-bare-repo-name"
+    statement: >-
+      The lane pull request opener gives onex scm the OWNER/REPO of a row that names a bare repository.
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: lane-pr-open passes OWNER/REPO to pr-list and pr-heads for a row whose repo cell is a bare repository name -- falsifier: uv run pytest tests/nodes/node_lane_pr_open_effect -q -k bare_repo_name fails at the merge base"
+  - id: "req-omn27013-base-and-body"
+    statement: >-
+      The opener's request is complete whatever the row leaves out: a base branch and a body this host can read.
+    acceptance:
+      - id: "AC6"
+        statement: >-
+          AC6: the opener names the branch the repository lands on when a row names no base, and opens with a body it can
+          read when the row's body file is on another host -- falsifier: uv run pytest
+          tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_base_and_body.py -q fails at the merge base and passes on
+          the change
 evidence_requirements: []
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn27013-bare-repo-name"
+    description: >-
+      Runs the opener and its tick on rows that name a bare repository, parses every argv with the onex scm click
+      command and checks its target with the CLI's own rule. The four tests fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_pr_open_effect -k bare_repo_name -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27013-opener-argv"
+    description: >-
+      Parses every argv the lane PR opener and its tick build with the CLI's own click command, with ONEX_LANE unset:
+      the onex scm verbs, and the ledger append of a whole tick pass under both declared command shapes (a host unit's
+      command that names append, and a single-program command that forwards what follows it). With the source at the
+      merge base the single-program shape fails on the missing lane option.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_pr_open_effect -k opener_argv -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn27013-head-fetch-tests"
     description: >-
       Runs the head fetch tests on two temporary repositories and a bare origin: a branch pushed from a second clone is
@@ -99,4 +143,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick.py -k 'fixed_reader_name or probe_exits_non_zero' -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27013-base-and-body"
+    description: >-
+      Runs the tick over a needs=pr-open MSG with a recording opener: with no base cell the create names the declared
+      landing branch, with a body file of another host the create carries the body the tick wrote, a named base is kept and
+      a repository off the declared list is refused by name. The first two fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_base_and_body.py -q -n 0 --no-cov"
         cwd: "."

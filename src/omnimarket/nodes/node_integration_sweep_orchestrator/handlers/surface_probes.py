@@ -24,6 +24,10 @@ import shlex
 import subprocess
 from typing import Any
 
+from omnimarket.handlers.lab_database_psql import (
+    lab_database_psql_argv,
+    lab_database_psql_env,
+)
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.handlers.overlay_keys import resolve_lab_hosts_table
 
@@ -253,6 +257,27 @@ def _ssh_docker_exec(
     return result.returncode, result.stdout, result.stderr
 
 
+def _query_database(
+    runtime_host: str, container: str, user: str, database: str, sql: str
+) -> tuple[int, str, str]:
+    """Run ``sql`` in the named lane container, else on the declared lab database."""
+    if container:
+        return _ssh_docker_exec(
+            runtime_host=runtime_host,
+            container=container,
+            inner_argv=["psql", "-U", user, "-d", database, "-tAc", sql],
+            timeout=15,
+        )
+    result = subprocess.run(
+        lab_database_psql_argv(database, ["-tAc", sql]),
+        capture_output=True,
+        text=True,
+        timeout=15,
+        env=lab_database_psql_env(),
+    )
+    return result.returncode, result.stdout, result.stderr
+
+
 def probe_kafka_topics(
     runtime_host: str,
     redpanda_container: str,
@@ -376,38 +401,24 @@ def probe_db_tables(
         empty: list[str] = []
         for table in tables:
             qualified = table if "." in table else f"public.{table}"
-            reg_rc, reg_out, _reg_err = _ssh_docker_exec(
-                runtime_host=runtime_host,
-                container=postgres_container,
-                inner_argv=[
-                    "psql",
-                    "-U",
-                    postgres_user,
-                    "-d",
-                    database,
-                    "-tAc",
-                    f"SELECT to_regclass('{qualified}');",
-                ],
-                timeout=15,
+            reg_rc, reg_out, _reg_err = _query_database(
+                runtime_host,
+                postgres_container,
+                postgres_user,
+                database,
+                f"SELECT to_regclass('{qualified}');",
             )
             exists = reg_rc == 0 and reg_out.strip() not in ("", "NULL")
             row_count: int | None = None
             if not exists:
                 absent.append(table)
             else:
-                cnt_rc, cnt_out, _cnt_err = _ssh_docker_exec(
-                    runtime_host=runtime_host,
-                    container=postgres_container,
-                    inner_argv=[
-                        "psql",
-                        "-U",
-                        postgres_user,
-                        "-d",
-                        database,
-                        "-tAc",
-                        f"SELECT count(*) FROM {qualified};",
-                    ],
-                    timeout=15,
+                cnt_rc, cnt_out, _cnt_err = _query_database(
+                    runtime_host,
+                    postgres_container,
+                    postgres_user,
+                    database,
+                    f"SELECT count(*) FROM {qualified};",
                 )
                 if cnt_rc == 0 and cnt_out.strip().isdigit():
                     row_count = int(cnt_out.strip())

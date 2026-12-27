@@ -583,6 +583,14 @@ _WRITE_ARGS: dict[str, list[str]] = {
     "runner-list": [REPO],
     "runner-remove": [REPO, "--runner", "example-runner-1"],
     "runner-group-get": [REPO, "--group-id", "7"],
+    "runner-group-member-add": [
+        REPO,
+        "--group-id",
+        "7",
+        "--runner",
+        "example-runner-1",
+    ],
+    "runner-group-member-list": [REPO, "--group-id", "7"],
     "org-secret-set": [REPO, "--secret", "KAFKA_SASL_USERNAME"],
 }
 
@@ -863,6 +871,8 @@ def _contract_1_2_0_request() -> type[BaseModel]:
             "runner-list",
             "runner-remove",
             "runner-group-get",
+            "runner-group-member-add",
+            "runner-group-member-list",
             "org-secret-set",
         }
     ),

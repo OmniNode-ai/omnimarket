@@ -90,3 +90,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_lab_fill_effect/test_red_check_order_lab_fill.py tests/ci/test_queue_run_once_omn19998.py -k "red_check or narrowed" -q -n 0 --no-cov -p no:cacheprovider -p no:randomly
     cwd: .
+- id: dod-omn26624-ac3-throughput-tick
+  description: 'AC3: the throughput tick fill gives the one free slot to the item naming a red check before a feature item, makes its own item for a red check no item names, and reports an unreadable result (test_red_check_order_tick_fill.py)'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_idle_slot_fill_effect/test_red_check_order_tick_fill.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .

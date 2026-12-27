@@ -26,6 +26,7 @@ from collections.abc import Callable
 import pytest
 from textual.widgets import Static
 
+from omnimarket.handlers.run_progress import RunProgress
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiStatus, OnexTui
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _root
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_cancel import _ask
@@ -75,6 +76,7 @@ class _LiveRunner:
         argv: tuple[str, ...],
         emit: Callable[[str], None],
         stdin: str | None = None,
+        hear: Callable[[RunProgress], None] | None = None,  # OMN-26620 AC197
     ) -> tuple[int, str, str]:
         self.calls.append(argv)
         emit("dispatching: run 06dab229 to onex.cmd.omnimarket.delegate-skill.v1")

@@ -14,12 +14,16 @@ import asyncio
 import logging
 import os
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from typing import Any
 
 import yaml
 from pydantic import BaseModel, ValidationError
 
 from omnimarket.handlers.node_overlay_reader import find_node_overlay
+from omnimarket.handlers.overlay_store.store_bus_snapshot import (
+    BusSnapshotOverlayStore,
+)
 from omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay import (
     HOOK_CLOUD_CAPTURE_OVERLAY_ID,
     ModelHookCloudCaptureOverlay,
@@ -103,17 +107,50 @@ def bootstrap_file_document(
     return loaded if isinstance(loaded, dict) else None
 
 
+def snapshot_store(
+    open_bus: Callable[[], Any],
+    contract: Mapping[str, Any],
+    *,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> BusSnapshotOverlayStore:
+    """The snapshot reader as ``onex settings get`` builds it: read to the end of the topic, not for a fixed window.
+
+    A fresh consumer group replays the whole topic in order and an overlay's newest record comes last. A fixed
+    ``read_window_s`` (30 s) ended part way: measured 2026-12-21, it delivered 8,007 of 11,814 records and found no
+    ``hook_cloud_capture`` record, so the sender fell back to its bootstrap file and ran ``batch_size`` 50 while the
+    store held 25 (revision 12). The idle stop, the maximum window and the tail age bound are the node contract's own."""
+    config = contract["config"]
+    return BusSnapshotOverlayStore(
+        open_bus=open_bus,
+        topic=contract["snapshot_read"]["topic"],
+        group_prefix=config["group_prefix"],
+        window_s=float(config["read_window_s"]),
+        idle_stop_s=float(config["read_idle_stop_s"]),
+        max_window_s=float(config["read_max_window_s"]),
+        tail_max_age_s=float(config["read_tail_max_age_s"]),
+        clock=clock,
+    )
+
+
+def snapshot_document(
+    store: BusSnapshotOverlayStore, overlay_id: str
+) -> Mapping[str, Any] | None:
+    """The newest record's document of the overlay, or None when the snapshot holds no record of it."""
+    record = asyncio.run(store.read_current(overlay_id))
+    if record is None:
+        return None
+    document = record.get("document")
+    return document if isinstance(document, dict) else None
+
+
 def live_store_document(
     overlay_id: str = HOOK_CLOUD_CAPTURE_OVERLAY_ID,
 ) -> Mapping[str, Any] | None:
-    """The store's current document, read the way ``onex settings get`` reads it (the snapshot topic)."""
+    """The store's current document, read the way ``onex settings get`` reads it (the snapshot topic, to its end)."""
     from omnimarket.handlers.node_overlay_reader import load_structured_overlay
     from omnimarket.handlers.overlay_store.bus_opener import (
         open_lane_bus,
         workspace_root,
-    )
-    from omnimarket.handlers.overlay_store.store_bus_snapshot import (
-        BusSnapshotOverlayStore,
     )
     from omnimarket.models.overlay_store import ModelOverlayStoreLoadOverlay
     from omnimarket.nodes.node_overlay_setting_set_effect.runtime_overlay_setting_set import (
@@ -137,17 +174,7 @@ def live_store_document(
             root=workspace_root(os.environ),
         )
 
-    store = BusSnapshotOverlayStore(
-        open_bus=open_bus,
-        topic=contract["snapshot_read"]["topic"],
-        group_prefix=contract["config"]["group_prefix"],
-        window_s=float(contract["config"]["read_window_s"]),
-    )
-    record = asyncio.run(store.read_current(overlay_id))
-    if record is None:
-        return None
-    document = record.get("document")
-    return document if isinstance(document, dict) else None
+    return snapshot_document(snapshot_store(open_bus, contract), overlay_id)
 
 
 __all__ = [
@@ -155,4 +182,6 @@ __all__ = [
     "SettingsSource",
     "bootstrap_file_document",
     "live_store_document",
+    "snapshot_document",
+    "snapshot_store",
 ]

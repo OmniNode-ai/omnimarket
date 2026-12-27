@@ -1,0 +1,43 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-20152"
+title: "The projection API answers reads from the materialized projection tables, so a restart loses no rows and boot does not wait on Kafka"
+summary: "omnimarket#3119 moved projection API reads to the writers' tables. This contract binds AC1 and AC2 to the table-reader tests and adds the missing AC2 case, a read answered with rows by the real app lifespan with no Kafka broker. It does not claim AC3 (dev-lane row counts across a container restart) or AC4 (the 503 refusal of exposures with no writer-materialized table, read on the dev lane)."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers: ["AC1", "AC2"]
+requirements:
+  - id: "req-omn20152-table-backed-reads"
+    statement: "The projection API answers reads from the materialized projection tables, scoped by tenant, with no Kafka on the read path."
+    acceptance:
+      - id: "AC1"
+        statement: |-
+          AC1: GET /projection/<topic> for an exposure whose writer-declared table resolves returns rows read from that table, with backing=table, tenant-scoped by WHERE on tenant_column and by the app.tenant_id GUC -- falsifier: uv run pytest tests/unit/projection/test_projection_table_reader.py -q
+      - id: "AC2"
+        statement: |-
+          AC2: the projection API process answers /health and /projection reads with no Kafka broker reachable, and starts no Kafka consumer for the read path -- falsifier: uv run pytest tests/unit/projection/test_projection_table_reader.py -k no_kafka -q
+evidence_requirements:
+  - kind: "tests"
+    description: "The projection table reader tests pass at the pushed head."
+    command: "uv run --frozen pytest tests/unit/projection/test_projection_table_reader.py -q --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn20152-ac1-table-backed-tenant-scoped-read"
+    description: "A read through the route returns the table's rows with backing=table, the SELECT filters on tenant_column, app.tenant_id is set in a read-only transaction, and a tenant-scoped read with no tenant is refused before any SELECT."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/projection/test_projection_table_reader.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn20152-ac2-reads-with-no-kafka-broker"
+    description: "The real app and lifespan, with a Kafka consumer constructor that fails the test: /health answers, a read with a table answers rows with no broker listening, and a read with no database refuses by name."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/projection/test_projection_table_reader.py -k no_kafka -q --no-cov"
+        cwd: "."

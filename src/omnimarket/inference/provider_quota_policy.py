@@ -35,7 +35,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.handlers.handler_provider_quota_reset import (
@@ -43,6 +42,7 @@ from omnimarket.handlers.handler_provider_quota_reset import (
     error_metadata,
     parse_retry_delay,
 )
+from omnimarket.handlers.libyaml_loader import load_yaml_text
 from omnimarket.handlers.provider_error_body_reading import (
     extract_error_message,
     extract_error_status,
@@ -211,7 +211,7 @@ def load_provider_quota_policy() -> ModelProviderQuotaPolicy:
     precisely the behaviour this module exists to replace.
     """
     path = _contract_path()
-    raw: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw: dict[str, Any] = load_yaml_text(path.read_text(encoding="utf-8"))
     block = raw.get(_POLICY_KEY)
     if not block:
         raise ValueError(
@@ -239,7 +239,7 @@ def load_provider_quota_limits() -> tuple[ModelProviderQuotaLimit, ...]:
     error, never a reason to treat every provider as unlimited.
     """
     path = _quota_limits_path()
-    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw = load_yaml_text(path.read_text(encoding="utf-8"))
     return ModelProviderQuotaLimits.model_validate(raw).limits
 
 
@@ -521,7 +521,7 @@ _SATURATION_KEY = "saturation_policy"
 def load_saturation_policy() -> ModelSaturationPolicy:
     """Load the committed ``saturation_policy`` block. Fails loud (Rule 8)."""
     path = _contract_path()
-    raw: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw: dict[str, Any] = load_yaml_text(path.read_text(encoding="utf-8"))
     block = raw.get(_SATURATION_KEY)
     if not block:
         raise ValueError(

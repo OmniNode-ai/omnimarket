@@ -76,6 +76,9 @@ from omnimarket.enums.enum_dod_verify_execution_audience import (
 from omnimarket.enums.enum_dod_verify_unresolved_cause import (
     EnumDodVerifyUnresolvedCause,
 )
+from omnimarket.handlers.closeout_boundary_reads import (
+    registry_root_from_environment,
+)
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.model_criteria_drift import (
     ModelCriteriaCheck,
@@ -99,6 +102,9 @@ from omnimarket.nodes.node_dod_verify.handlers.handler_dod_evidence_github_effec
     HandlerDodEvidenceGithubEffect,
     HandlerDurableEvidenceGateEffect,
     pypi_release_files,
+)
+from omnimarket.nodes.node_dod_verify.handlers.handler_missing_tool import (
+    missing_declared_tool,
 )
 from omnimarket.nodes.node_dod_verify.models.model_dod_acceptance_summary import (
     ModelDodAcceptanceSummary,
@@ -156,6 +162,7 @@ from omnimarket.nodes.node_dod_verify.services.check_proof_class import (
     classify_item_checks,
 )
 from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
+    VERIFIER_ABSENT_TOOLS,
     contract_structure_failure,
     missing_contract_message,
 )
@@ -168,6 +175,10 @@ from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
     evaluate_criteria,
     extract_criteria_pins,
     merge_criteria_pins,
+)
+from omnimarket.nodes.node_dod_verify.services.declared_external_tools import (
+    declared_external_tools,
+    hosted_item_absent_tool,
 )
 from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
     DISPATCH_BUDGET_MARKER,
@@ -344,6 +355,9 @@ def _merge_acceptance_summaries(
         retired_bindings=tuple(v for x in summaries for v in x.retired_bindings),
         refused_retirements=tuple(v for x in summaries for v in x.refused_retirements),
         unbound_criteria=tuple(v for x in summaries for v in x.unbound_criteria),
+        declared_criteria=tuple(
+            dict.fromkeys(v for x in summaries for v in x.declared_criteria)
+        ),
     )
 
 
@@ -482,6 +496,15 @@ _ALLOW_STALE_PRODUCT_CLONE_ENV = "DOD_VERIFY_ALLOW_STALE_PRODUCT_CLONE"
 _REFRESH_PRODUCT_CLONE_ENV = "DOD_VERIFY_REFRESH_PRODUCT_CLONE"
 
 
+def _with_command(message: str, command: str) -> str:
+    """``message`` ending in the command that failed (OMN-25856).
+
+    A verdict file and a Done-write refusal keep the tail of a message, so the
+    command goes last.
+    """
+    return f"{message}\nfailing command: {command[:_FAILING_COMMAND_CHARS]}"
+
+
 def _is_read_only_fetch_failure(stderr: str) -> bool:
     """True when git could not fetch because the clone's filesystem is read-only."""
     return "read-only file system" in stderr.lower()
@@ -501,6 +524,9 @@ def apply_execution_audience_defaults(
     if audience is EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE:
         os.environ.setdefault(_REFRESH_PRODUCT_CLONE_ENV, "1")
 
+
+# The longest command a failed check's message repeats.
+_FAILING_COMMAND_CHARS = 600
 
 # OMN-20858: set by the OCC replay (``handler_occ_replay``) on the verifier it
 # runs against an already-merged head. The live ticket's criteria today are not
@@ -846,6 +872,8 @@ _VERIFIER_DEFAULT_BUS_LANE: Final[str] = "dev"
 # OMN-26121: the same item gets the directory it runs in as its workspace root in
 # ``OMNIBASE_PATH`` (what the CLI's ``--omnibase-path`` option reads), so the lane declaration
 # is found without every contract naming ``--omnibase-path``.
+# OMN-26771: an ``onex`` check that runs under the registry root gets the registry root
+# instead, because the CLI's dispatch environment is there and not inside a clone.
 LAB_WORK_WORKSPACE_ROOT_ENV: Final[str] = "OMNIBASE_PATH"
 
 # OMN-20768: a command check that runs ``gh pr ...`` or ``gh api ...`` gets the
@@ -892,6 +920,8 @@ _BARE_PYTHON_INVOCATION_RE = re.compile(
 # about the verifier, not about the ticket. Same rule as
 # HERMETIC_ENV_UNAVAILABLE and GATE_VENV_IMPURE above.
 _VERIFIER_ENV_FAILURE_MARKER = "VERIFIER_ENVIRONMENT:"
+# OMN-28460: a declared external tool is absent, so the check was not run.
+_TOOL_NOT_AVAILABLE_MARKER = "TOOL_NOT_AVAILABLE:"
 
 # Reads a candidate module name OUT of a failure. Extraction only -- never the
 # deciding fact. See ``_verifier_environment_reason``.
@@ -2432,6 +2462,20 @@ def _outside_roots(candidate: Path, roots: tuple[Path, ...]) -> bool:
     return not any(candidate.is_relative_to(root) for root in roots)
 
 
+def _workspace_root_for(run_dir: str, *, lab_work: bool) -> str | None:
+    """The workspace root an ``onex`` check running in ``run_dir`` is handed.
+
+    Under the registry root it is the registry root (OMN-26771). Outside it a
+    ``lab-work`` check keeps its run directory and any other check is handed none.
+    """
+    registry_root = registry_root_from_environment().strip()
+    if registry_root and not _outside_roots(
+        Path(run_dir).resolve(), containment_roots(registry_root)
+    ):
+        return registry_root
+    return run_dir if lab_work else None
+
+
 def _roots_text(roots: tuple[Path, ...]) -> str:
     return " or ".join(str(root) for root in roots)
 
@@ -3670,6 +3714,33 @@ class EvidenceCollector:
 
         return failures
 
+    @staticmethod
+    def _absent_tool_refusal(
+        item: Any, index: int, execution_audience: EnumDodVerifyExecutionAudience
+    ) -> ModelEvidenceCheckResult | None:
+        """OMN-25856: the local Done gate refuses what the Done write cannot run.
+
+        The closer's host may have a program the running verifier lacks, so a
+        hosted item starting with one is refused there without being run.
+        """
+        if execution_audience is not EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE:
+            return None
+        if not isinstance(item, dict):
+            return None
+        tool = hosted_item_absent_tool(item, VERIFIER_ABSENT_TOOLS)
+        if tool is None:
+            return None
+        label = str(item.get("id") or f"dod_evidence[{index}]")
+        return ModelEvidenceCheckResult(
+            evidence_id=label,
+            description=str(item.get("description", label)),
+            status=EnumEvidenceCheckStatus.FAILED,
+            message=(
+                f"VERIFIER_TOOL_NOT_AVAILABLE: '{tool}' is not on the running "
+                "verifier, so a Done write would refuse this item; it was not run."
+            ),
+        )
+
     def _local_done_gate_receipt_for(
         self, ticket_id: str, item_id: str
     ) -> ModelLocalDoneGateReceipt | None:
@@ -3832,6 +3903,16 @@ class EvidenceCollector:
                             disposition_checks,
                         )
                     ]
+            refused = self._absent_tool_refusal(item, index, execution_audience)
+            if refused is not None:
+                return [refused]
+            if isinstance(item, dict):
+                recorded = self._left_to_recorded_run(item, index)
+                if recorded is not None:
+                    return [
+                        recorded,
+                        *self._live_pr_checks_for_item(item, ticket_id, path),
+                    ]
             results = [self._check_evidence_item(item, ticket_id, path)]
             # OMN-25856: a check that finished at the budget's edge starts no
             # follow-up step (live-PR ``gh`` reads, the must-fail control run):
@@ -3869,6 +3950,43 @@ class EvidenceCollector:
                     ),
                 )
             ]
+
+    # OMN-28442: set when the caller answers lab checks from their recorded runs, so none is started here.
+    lab_checks_by_record: bool = False
+
+    def _left_to_recorded_run(
+        self, item: dict[str, Any], index: int
+    ) -> ModelEvidenceCheckResult | None:
+        """OMN-28442: for a caller that reads recorded runs, a lab check is not started here.
+
+        Returns an unrun result for an item holding a lab check, else None. ``lab_commands`` is set only when the
+        item's one check is the lab check, so a record never stands for another check of the same item.
+        """
+        if not self.lab_checks_by_record:
+            return None
+        checks = item.get("checks")
+        commands = [
+            str(c.get("command") or c.get("check_value") or "")
+            for c in (checks if isinstance(checks, list) else [])
+            if isinstance(c, dict)
+        ]
+        lab = [c for c in commands if integration_proof_ceiling_s(c) is not None]
+        if not lab:
+            return None
+        evidence_id = str(item.get("id") or f"dod_evidence[{index}]")
+        only = len(commands) == 1
+        return ModelEvidenceCheckResult(
+            evidence_id=evidence_id,
+            description=str(item.get("description", evidence_id)),
+            status=EnumEvidenceCheckStatus.SKIPPED,
+            proof_class=classify_item_checks(
+                checks if isinstance(checks, list) else []
+            ),
+            lab_commands=tuple(lab) if only else (),
+            message="NOT_STARTED: a lab check is answered by its recorded run"
+            if only
+            else "NOT_STARTED: the item mixes a lab check with other checks, which no record answers",
+        )
 
     def _clear_clone_missing_from_receipt(
         self,
@@ -4607,15 +4725,10 @@ class EvidenceCollector:
     def _criteria_reader(self) -> ProtocolDodTicketCriteriaReader:
         if self._ticket_reader is None:
             from omnimarket.nodes.node_dod_verify.services.criteria_ticket_read import (
-                TrackerCriteriaReader,
-            )
-            from omnimarket.nodes.node_dod_verify.services.linear_criteria_tracker import (
-                linear_project_tracker,
+                contract_ticket_reader,
             )
 
-            self._ticket_reader = TrackerCriteriaReader(
-                lambda: linear_project_tracker(_CONTRACT_PATH)
-            )
+            self._ticket_reader = contract_ticket_reader(_CONTRACT_PATH)
         return self._ticket_reader
 
     def _contract_repo_dirs(self, dod_items: list[Any]) -> tuple[str, ...]:
@@ -5045,6 +5158,20 @@ class EvidenceCollector:
                             proof_class=item_proof_class,
                             product_clones=tuple(clones),
                         )
+                    # OMN-28460: from this process's own marker, written only
+                    # after it looked the tool up itself. Still blocks Done.
+                    if msg.startswith(_TOOL_NOT_AVAILABLE_MARKER):
+                        return ModelEvidenceCheckResult(
+                            evidence_id=evidence_id,
+                            description=description,
+                            status=EnumEvidenceCheckStatus.SKIPPED,
+                            unverifiable_cause=(
+                                EnumEvidenceUnverifiableCause.TOOL_NOT_AVAILABLE
+                            ),
+                            message=msg,
+                            proof_class=item_proof_class,
+                            product_clones=tuple(clones),
+                        )
                     # OMN-18756, the interpreter sibling of the marker branch
                     # above and carried on the same terms: emitted by
                     # ``_run_command_check``, which is the only frame that
@@ -5161,6 +5288,12 @@ class EvidenceCollector:
             message="; ".join(messages) if messages else None,
             proof_class=item_proof_class,
             product_clones=tuple(clones),
+            test_commands=tuple(
+                str(command)
+                for check in checks
+                if check.get("check_type") in ("command", "test_passes")
+                and (command := check.get("command") or check.get("check_value"))
+            ),
         )
 
     def _resolve_cwd(
@@ -5234,7 +5367,14 @@ class EvidenceCollector:
         if home_env:
             roots = containment_roots(home_env)
             base = roots[0]
-            in_own_tree = anchor is not None and candidate.is_relative_to(anchor)
+            # OMN-25901: the governing clone may be the declared sibling of the
+            # registry root, so an absolute cwd inside it is inside its own tree.
+            own_tree = (
+                contract_tree.resolve()
+                if require_contract_tree and contract_tree
+                else anchor
+            )
+            in_own_tree = own_tree is not None and candidate.is_relative_to(own_tree)
             if not in_own_tree and _outside_roots(candidate, roots):
                 return None, (
                     f"cwd escapes OMNI_HOME containment: {cwd_template!r} "
@@ -7250,6 +7390,17 @@ class EvidenceCollector:
             cmd_str, cwd=run_cwd, path=staged_path
         )
         if invalid_reason is not None:
+            missing = missing_declared_tool(
+                cmd_str,
+                declared_tools=declared_external_tools(_CONTRACT_PATH),
+                search_path=staged_path,
+                exit_code=None,
+            )
+            if missing is not None:
+                return False, (
+                    f"{_TOOL_NOT_AVAILABLE_MARKER} '{missing}' is not on the "
+                    "verifier's search path, so this check was not run."
+                )
             return False, f"INVALID_CHECK_VALUE_NOT_A_COMMAND: {invalid_reason}"
 
         # OMN-13857: deterministically satisfy the ``$CONTRACT_REPO_DIR`` token
@@ -7341,17 +7492,22 @@ class EvidenceCollector:
         # refuses a kafka bus with no lane. The verifier hands the item its own bus lane, the one
         # it already uses for its SCM reads; a lane the caller set stays, and so does a --bus-lane
         # flag in the command (the flag beats the environment).
-        if _LAB_WORK_INVOCATION_RE.search(cmd_str) is not None:
+        if _ONEX_INVOCATION_RE.search(cmd_str) is not None:
             if run_env is None:
                 run_env = dict(os.environ)
-            if not run_env.get(LAB_WORK_BUS_LANE_ENV):
+            lab_work = _LAB_WORK_INVOCATION_RE.search(cmd_str) is not None
+            if lab_work and not run_env.get(LAB_WORK_BUS_LANE_ENV):
                 run_env[LAB_WORK_BUS_LANE_ENV] = (
                     os.environ.get(_VERIFIER_BUS_LANE_ENV) or _VERIFIER_DEFAULT_BUS_LANE
                 )
-            # OMN-26121: and its workspace root; a root the caller set stays, and so does an
-            # --omnibase-path flag in the command (the flag beats the environment).
+            # OMN-26121, OMN-26771: the workspace root. A root the caller set stays, and so
+            # does an --omnibase-path flag in the command (the flag beats the environment).
             if not run_env.get(LAB_WORK_WORKSPACE_ROOT_ENV):
-                run_env[LAB_WORK_WORKSPACE_ROOT_ENV] = run_cwd or os.getcwd()
+                workspace_root = _workspace_root_for(
+                    run_cwd or os.getcwd(), lab_work=lab_work
+                )
+                if workspace_root is not None:
+                    run_env[LAB_WORK_WORKSPACE_ROOT_ENV] = workspace_root
 
         # OMN-20768: a command that reads PR facts through ``gh`` runs against a
         # shim that answers the clone-held shapes locally (see local_gh_reads).
@@ -7467,12 +7623,29 @@ class EvidenceCollector:
                 if env_reason is not None:
                     return (
                         False,
-                        f"{_VERIFIER_ENV_FAILURE_MARKER} {env_reason} "
-                        f"Runner output: {detail}",
+                        _with_command(
+                            f"{_VERIFIER_ENV_FAILURE_MARKER} {env_reason} "
+                            f"Runner output: {detail}",
+                            cmd_str,
+                        ),
                     )
-            return False, (
+            missing = missing_declared_tool(
+                cmd_str,
+                declared_tools=declared_external_tools(_CONTRACT_PATH),
+                search_path=None if run_env is None else run_env.get("PATH"),
+                exit_code=result.returncode,
+            )
+            if missing is not None:
+                return False, _with_command(
+                    f"{_TOOL_NOT_AVAILABLE_MARKER} '{missing}' is not on the "
+                    "verifier's search path, so this check was not run to a "
+                    f"verdict. Runner output: {detail}",
+                    cmd_str,
+                )
+            return False, _with_command(
                 f"FAILED {self._last_command_failure.summary()} "
-                f"({elapsed_ms}ms): {detail}"
+                f"({elapsed_ms}ms): {detail}",
+                cmd_str,
             )
 
         return True, f"OK ({elapsed_ms}ms): {stdout[:200]}"
@@ -7589,6 +7762,9 @@ class EvidenceCollector:
         # inside OMNI_HOME so the containment check below is unaffected.
         occ_cwd = self._infer_occ_cwd(contract_path)
         resolve_root = Path(occ_cwd).resolve() if occ_cwd else base
+        # OMN-25901: the governing product clone may sit beside the registry root.
+        if occ_cwd and self._governing_product_repository(contract_path) is not None:
+            roots = (*roots, resolve_root)
 
         candidate = (
             raw_path_obj if raw_path_obj.is_absolute() else resolve_root / raw_path_obj

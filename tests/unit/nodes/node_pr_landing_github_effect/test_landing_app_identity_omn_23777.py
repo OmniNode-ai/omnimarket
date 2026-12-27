@@ -37,6 +37,10 @@ from omnimarket.nodes.node_pr_landing_github_effect.models import (
     ModelPrLandingGithubFailed,
     ModelPrLandingGithubRequest,
 )
+from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
+    passing_gate_facts,
+    pending_command,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -97,6 +101,7 @@ _POLICY_READ = ModelGithubHttpResponse(
                     "number": 2962,
                     "headRefOid": _HEAD,
                     "baseRefName": "dev",
+                    "baseRefOid": "a" * 40,
                     "isDraft": False,
                     "title": "feat: a change",
                     "state": "OPEN",
@@ -306,7 +311,12 @@ async def test_arm_is_sent_with_the_minted_app_token_and_asks_for_the_two_writes
     app = _Recorder(_APP_TOKEN, _POLICY_READ, _MUTATION_OK)
     minter = _Minter()
     handler = HandlerPrLandingGithubEffect(
-        personal, mutation_transport_source=_source(minter, app)
+        personal,
+        mutation_transport_source=_source(minter, app),
+        gate_facts_factory=lambda _: passing_gate_facts(),
+        command_pending=pending_command(
+            _cmd(EnumPrLandingGithubOperation.ARM_AUTO_MERGE)
+        ),
     )
 
     result = await handler.handle(_cmd(EnumPrLandingGithubOperation.ARM_AUTO_MERGE))

@@ -1,0 +1,86 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - PR Landing Worker Kill Effect (OMN-27681)
+#
+# The landing controller's kill_worker action and its kill_stray release step as one node: read the process table of the host
+# that started the worker, send TERM to the worker's group and every attributable process, send KILL to what survives, and
+# record killed or error. A request for another host is refused with no signal. The controller keeps running until the tick
+# cutover; this node is the step of the landing workflow that replaces the two controller steps.
+name: node_pr_landing_worker_kill_effect
+contract_name: node_pr_landing_worker_kill_effect
+node_name: node_pr_landing_worker_kill_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Kills the fix workers a landing decision names, and any tagged worker process no open lease names, on the host that started
+  them, and returns one killed, error or no-lease-file row for each.
+
+handler:
+  module: omnimarket.nodes.node_pr_landing_worker_kill_effect.handlers.handler_pr_landing_worker_kill
+  class: HandlerPrLandingWorkerKill
+  input_model: omnimarket.nodes.node_pr_landing_worker_kill_effect.models.model_worker_kill.ModelWorkerKillRequest
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: kill
+      handler:
+        name: HandlerPrLandingWorkerKill
+        module: omnimarket.nodes.node_pr_landing_worker_kill_effect.handlers.handler_pr_landing_worker_kill
+      input_model: omnimarket.nodes.node_pr_landing_worker_kill_effect.models.model_worker_kill.ModelWorkerKillRequest
+      output_model: omnimarket.nodes.node_pr_landing_worker_kill_effect.models.model_worker_kill.ModelWorkerKillResult
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: true
+  side_effects: [process-signal]
+  timeout_ms: 120000
+
+input_model:
+  name: ModelWorkerKillRequest
+  module: omnimarket.nodes.node_pr_landing_worker_kill_effect.models.model_worker_kill
+  description: The host that started the workers, the leases to kill, and the open leases' tags for the stray sweep.
+output_model:
+  name: ModelWorkerKillResult
+  module: omnimarket.nodes.node_pr_landing_worker_kill_effect.models.model_worker_kill
+  description: One row per killed lease and stray, with the outcome the controller records.
+
+terminal_event: onex.evt.omnimarket.pr-landing-worker-kill-completed.v1
+
+# The trigger: the landing workflow's worker_kill step runs this node after the decision.
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.pr-landing-worker-kill-requested.v1
+  external_trigger: true
+  callers:
+    - path: src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml
+
+topics:
+  worker_kill_requested: onex.cmd.omnimarket.pr-landing-worker-kill-requested.v1
+  worker_kill_completed: onex.evt.omnimarket.pr-landing-worker-kill-completed.v1
+
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.pr-landing-worker-kill-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.pr-landing-worker-kill-completed.v1
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.pr-landing-worker-kill-completed.v1
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-worker-kill-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-worker-kill-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-worker-kill-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-worker-kill-completed.v1, operation: DESCRIBE}
+
+metadata:
+  ticket: OMN-27681
+  transport_type: inmemory

@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict
 
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
-    resolve_setting,
+    load_projection_api_url,
 )
 from omnimarket.models.pr_state.model_pr_state_page_fetch import (
     ModelPrStatePageRequest,
@@ -83,19 +83,12 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-_NODE_NAME = "node_pr_state_read_effect"
-_API_URL_SETTING = "projection_api_url"
 _API_URL_META_KEY = "pr_state_api_url"
 
 
 def _runtime_for(explicit_url: str | None) -> PrStateCliRuntime:
     try:
-        url = explicit_url or resolve_setting(
-            _NODE_NAME,
-            _API_URL_SETTING,
-            fields=frozenset({_API_URL_SETTING}),
-            env_vars=("OMNIDASH_API_URL",),
-        )
+        url = explicit_url or load_projection_api_url(env_vars=("OMNIDASH_API_URL",))
     except NodeOverlayError as exc:
         raise click.ClickException(str(exc)) from None
     return PrStateCliRuntime(

@@ -147,7 +147,8 @@ def test_the_run_title_names_the_gating_lane_and_dispatch_takes_no_lane() -> Non
     document = _document()
     assert cast("str", document["run-name"]).endswith("lane=dev")
     triggers = cast("dict[str, object]", document.get(True, document.get("on")))
-    assert "schedule" in triggers
+    # OMN-22949: a public repository cannot start this job on a schedule.
+    assert "schedule" not in triggers
     assert not triggers["workflow_dispatch"], "no dispatch input may retarget the lane"
 
 

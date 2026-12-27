@@ -271,3 +271,37 @@ async def test_new_correlation_correct_answer_after_an_earlier_command(
     terminal = await _handle(rig.handler, _request(uuid4(), _SECOND), uuid4())
 
     assert _content(terminal) == "ANSWER-SECOND"
+
+
+@pytest.mark.parametrize("same_correlation", [True, False])
+async def test_replay_binds_operation_on_a_reused_delivery_id(
+    rig: _Rig, same_correlation: bool
+) -> None:
+    correlation_id = uuid4()
+    delivery_id = uuid4()
+    rig.bus.script[_FIRST] = ["ANSWER-FIRST"]
+    first = await _handle(rig.handler, _request(correlation_id, _FIRST), delivery_id)
+    assert _content(first) == "ANSWER-FIRST"
+
+    # A redelivery of the same record is still served the held answer.
+    redelivery = await _handle(
+        rig.handler, _request(correlation_id, _FIRST), delivery_id
+    )
+    assert _content(redelivery) == "ANSWER-FIRST"
+
+    # The same delivery id carrying different content is refused, never served.
+    rig.bus.command_seen.clear()
+    other = await _handle(
+        rig.handler,
+        _request(correlation_id if same_correlation else uuid4(), _SECOND),
+        delivery_id,
+    )
+    assert isinstance(other, ModelDelegateSkillFailed)
+    assert "delivery_id_reused_by_different_command" in str(other.error_message)
+    assert other.terminal_failure_cause is not None
+    assert other.attempts_count == 0
+    assert not rig.bus.command_seen.is_set()
+
+    # The refusal does not take the first command's terminal slot.
+    again = await _handle(rig.handler, _request(correlation_id, _FIRST), delivery_id)
+    assert _content(again) == "ANSWER-FIRST"

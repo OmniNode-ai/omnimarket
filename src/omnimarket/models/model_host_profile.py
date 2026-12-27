@@ -98,6 +98,15 @@ class ModelProfileUnit(_Frozen):
     comment: str = ""
 
 
+class ModelProfileLimitUnit(_Frozen):
+    """One systemd unit whose live limits must be the ones its merged unit file declares."""
+
+    unit: str
+    declared_path: str = Field(
+        description="the merged unit file on the host; relative to the registry root via $OMNI_HOME/"
+    )
+
+
 class ModelProfileLiveness(_Frozen):
     rows_target: str = Field(
         description="file the host's derived liveness rows are written to"
@@ -122,6 +131,10 @@ class ModelHostProfile(_Frozen):
     systemd_units: tuple[str, ...] = Field(
         default=(),
         description="systemd units the host carries besides its liveness units",
+    )
+    limit_units: tuple[ModelProfileLimitUnit, ...] = Field(
+        default=(),
+        description="units whose live limits are read back against their merged unit file",
     )
     watcher_serve_host: str | None = Field(
         default=None,
@@ -205,6 +218,7 @@ class EnumDriftKind(StrEnum):
     UNDECLARED_UNIT = "undeclared_unit"
     SESSION_HOOKS_STALE = "session_hooks_stale"
     STALE_WATCHER_STATE = "stale_watcher_state"
+    UNIT_LIMIT_DIFFERS = "unit_limit_differs"
 
 
 class ModelClaudeSession(_Frozen):
@@ -248,6 +262,14 @@ class ModelHostMeasurement(_Frozen):
     )
     overlay_clone_dirty: bool = Field(
         default=False, description="a tracked file of the overlay clone is edited"
+    )
+    declared_limits: dict[str, dict[str, str]] = Field(
+        default_factory=dict,
+        description="per limit unit, the limits its merged unit file declares, in systemd's own spelling",
+    )
+    live_limits: dict[str, dict[str, str]] = Field(
+        default_factory=dict,
+        description="per limit unit, the limits systemd reports for it",
     )
     claude_sessions: tuple[ModelClaudeSession, ...] = Field(
         default=(), description="running claude sessions (pid, start time)"

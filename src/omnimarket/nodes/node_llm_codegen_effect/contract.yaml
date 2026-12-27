@@ -8,8 +8,9 @@ input_model: omnimarket.codegen.models.ModelLlmGenerateCommand
 
 description: >
   Codegen factory LLM step (tier-4a). An EFFECT that owns the inference network
-  I/O: given a node spec it prompts an LLM (via an injectable inference adapter)
-  and returns the generated node source recorded on the pipeline state. Tests
+  I/O: it asks an LLM (via an injectable inference adapter) for the decision
+  function only, joins the answer into the module the program wrote, and asks
+  once more when the answer uses an undefined name. Tests
   inject a deterministic adapter so no live model is required.
 
 handler:
@@ -42,13 +43,26 @@ inputs:
     type: object
     required: true
     description: The codegen pipeline state carrying the spec to generate from.
+  frame:
+    type: object
+    required: true
+    description: The models, handler class and decision signature the program wrote.
 
 outputs:
   state:
     type: object
     description: The pipeline state with the generated source recorded.
+  refusals:
+    type: list[str]
+    description: Why the answer was refused; empty when it was joined.
 
 terminal_event: onex.evt.omnimarket.codegen-llm-generated.v1
+
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.codegen-llm-generate.v1
+  # The orchestrator publishes this command.
+  callers:
+    - path: src/omnimarket/nodes/node_hybrid_codegen_orchestrator/contract.yaml
 
 event_bus:
   subscribe_topics:

@@ -75,6 +75,7 @@ def test_host_comes_from_the_environment_and_the_default_classes_run(
         ("h-test", ("runner_work",), False, True),
         ("h-test", ("pre_commit_store",), False, True),
         ("h-test", ("uv_cache",), False, True),
+        ("h-test", ("superseded_cache",), False, True),
     ]
     line = _line(capsys)
     assert line["status"] == "ok"
@@ -84,6 +85,7 @@ def test_host_comes_from_the_environment_and_the_default_classes_run(
         "runner_work",
         "pre_commit_store",
         "uv_cache",
+        "superseded_cache",
     ]
 
 
@@ -122,6 +124,7 @@ def test_a_class_that_fails_does_not_stop_the_classes_after_it(
         ("runner_work",),
         ("pre_commit_store",),
         ("uv_cache",),
+        ("superseded_cache",),
     ]
     line = _line(capsys)
     assert line["errors"] == ["lane-runs: time budget spent"]

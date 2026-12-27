@@ -5,6 +5,7 @@ summary: 'A pure compute node builds one host announcement (identity, roles, cap
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: [AC1, AC2, AC3]
 requirements:
 - id: req-omn24409-ac1
   statement: the announcement carries every fact the registry reads and its facts digest ignores load
@@ -50,7 +51,7 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_host_introspection_compute -q -n 0 --no-cov
     cwd: .
 - id: dod-omn24409-ac2
-  description: 'AC2: the nested capacity equals the old capacity advertisement field for field on the in-memory bus, with a control that breaks when the capacity gains a field; the real-broker reading is recorded in the pull request''s Lab comment.'
+  description: 'AC2: the nested capacity equals the old capacity advertisement field for field on the in-memory bus, with the advertisement''s wire fields spelled out, so a field added to or removed from the advertisement fails, and a control that breaks when the capacity gains a field; the real-broker reading is recorded in the pull request''s Lab comment.'
   source: manual
   binds_ac:
   - AC2

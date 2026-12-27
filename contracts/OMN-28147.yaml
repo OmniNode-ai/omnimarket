@@ -1,0 +1,81 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28147"
+title: "A release job waiting past its bound is named, and the write node moves a named runner into a named runner group"
+summary: >-
+  New pure compute node node_release_queue_wait_compute judges recorded job rows against the bound its contract
+  declares, or the override the caller read from the settings store, and names every release job past it. No publisher
+  of its command topic exists yet. node_github_repo_write_effect gains runner_group_member_add and
+  runner_group_member_list, each served only for what the node's overlay names, with their onex scm verbs. No live
+  runner or runner group is changed. The other criteria of the ticket are not delivered here.
+delivers: ["AC3", "AC5"]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: ["events", "topics"]
+requirements:
+- id: req-omn28147-ac3
+  statement: a release job queued past the declared bound is named and does not read WORKING
+  acceptance:
+  - id: AC3
+    statement: 'AC3: a reading names a release job that has waited longer than its scale set needs to start -- falsifier:
+      uv run pytest in omnimarket over recorded job rows fails when a job queued past the declared bound reads WORKING'
+- id: req-omn28147-ac5
+  statement: a served verb moves a named runner into a declared group and reads the members back, bounded by the overlay
+  acceptance:
+  - id: AC5
+    statement: 'AC5: a served verb moves a named self-hosted runner into a declared runner group and the group''s
+      members are read back, both bounded by the write node''s overlay, so a reserved pool is returned with no direct
+      API call -- falsifier: uv run pytest tests/nodes/node_github_repo_write_effect -q -k runner_group_member fails
+      at the merge base'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28147-release-queue-wait
+  description: A release job queued past the contract bound is named and reads NOT_WORKING; a recorded job taken in
+    38 seconds reads WORKING.
+  source: manual
+  binds_ac:
+  - AC3
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_release_queue_wait_compute -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn28147-integration-proof
+  description: On a lab host, at the pushed sha, the node's tests run through the lab work unit. It binds no
+    acceptance criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha
+      "$(git rev-parse HEAD)" --lane dod-integration-proof-28147 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv
+      run --frozen pytest tests/nodes/node_release_queue_wait_compute -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn28147-runner-group-member
+  description: The member add and member list run over a fake transport, send nothing outside the overlay, and the
+    add reads the members back.
+  source: manual
+  binds_ac:
+  - AC5
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_github_repo_write_effect -q -k runner_group_member --no-cov
+      -p no:randomly
+    cwd: .
+- id: dod-omn28147-runner-group-member-integration-proof
+  description: On a lab host, at the pushed sha, the same tests run through the lab work unit. It binds no
+    acceptance criterion and changes no live runner.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha
+      "$(git rev-parse HEAD)" --lane dod-integration-proof-28147 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv
+      run --frozen pytest tests/nodes/node_github_repo_write_effect -q -k runner_group_member --no-cov -p no:randomly
+    cwd: .

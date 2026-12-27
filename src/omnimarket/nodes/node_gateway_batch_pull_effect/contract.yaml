@@ -35,6 +35,13 @@ input_model:
   name: "ModelBatchPullRequest"
   module: "omnimarket.nodes.node_gateway_batch_pull_effect.models"
   description: "One pull: the verified claims, the runtime id, the cursor, the record limit and the wait."
+# OMN-28206: no topic feeds this door, so no runtime logs it as a consumer; this says how it runs and what proves it.
+lab_proof_surface:
+  runs_by: command
+  reason: "Served by the runtime's http_mount when a caller sends a GET; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host: both doors' ASGI apps with real signed tokens"
+    host_classes: [lab]
 event_bus:
   version:
     major: 1

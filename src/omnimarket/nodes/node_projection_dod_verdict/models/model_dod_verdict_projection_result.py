@@ -6,6 +6,12 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.nodes.node_projection_dod_verdict.models.enum_dod_criterion_refusal import (
+    EnumDodCriterionRefusal,
+)
+from omnimarket.nodes.node_projection_dod_verdict.models.model_dod_criterion_row import (
+    ModelDodCriterionRow,
+)
 from omnimarket.nodes.node_projection_dod_verdict.models.model_dod_eval_verdict import (
     ModelDodEvalVerdict,
 )
@@ -32,6 +38,12 @@ class ModelDodVerdictProjectionResult(BaseModel):
             "The run row to upsert, or None for a rehearsal (dry_run), which "
             "is not an attempt and is not projected."
         ),
+    )
+    criterion_rows: tuple[ModelDodCriterionRow, ...] = Field(
+        default=(), description="One row per criterion of the run (OMN-28271)."
+    )
+    criterion_refusal: EnumDodCriterionRefusal | None = Field(
+        default=None, description="Why a stored run has no criterion row."
     )
     verdict: ModelDodEvalVerdict = Field(
         ...,

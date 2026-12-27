@@ -1,0 +1,394 @@
+[
+ {
+  "id": "c02",
+  "label": "code_generation",
+  "prompt": "Give me a TypeScript React hook useDebouncedValue(value, delayMs) that returns the value only after it has stopped changing for delayMs. Code only, no explanation.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c03",
+  "label": "code_generation",
+  "prompt": "I need a bash script that walks a directory tree, finds files larger than 100 MB, and prints them sorted by size with human-readable sizes.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c04",
+  "label": "code_generation",
+  "prompt": "Produce a SQL migration that adds a nullable ticket_id text column to the delegation_events table with an index on it, plus the matching down migration.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c05",
+  "label": "code_generation",
+  "prompt": "Add a new endpoint to this Flask app: GET /health returns {\"status\": \"ok\"} and the git sha from the GIT_SHA environment variable, or 503 when it is unset. Output the full route function.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c06",
+  "label": "code_generation",
+  "prompt": "Make me a Python dataclass for a rate limiter using the token bucket algorithm, with allow() returning a bool and a refill rate given in tokens per second.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c07",
+  "label": "code_review",
+  "prompt": "Go over this diff line by line and point out any bugs, citing the line for each:\n- if retries > 3:\n+ if retries >= 3:\n      raise TimeoutError()\n+ time.sleep(2 ** retries)",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c08",
+  "label": "code_review",
+  "prompt": "Here is a pull request that changes the retry loop in the HTTP client. Tell me which lines are wrong or risky and why, line numbers please:\n12: for i in range(max_retries):\n13:     try: return send()\n14:     except Exception: pass",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c09",
+  "label": "code_review",
+  "prompt": "Look at this patch to the cache eviction function and flag defects with the exact lines they are on. Patch:\n@@ def evict(self):\n-    while len(self.items) > self.cap:\n+    if len(self.items) > self.cap:\n         self.items.popitem(last=False)",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c10",
+  "label": "code_review",
+  "prompt": "Check this change to the SQL query builder for injection risks or logic errors, quoting the offending lines: query = f\"SELECT * FROM users WHERE name = '{name}'\"",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c11",
+  "label": "code_review",
+  "prompt": "Scan this Python diff for concurrency bugs and cite the lines: \n+ self.counter += 1\n+ if self.counter > LIMIT: self.flush()\nThe method is called from multiple threads.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c12",
+  "label": "code_review",
+  "prompt": "Before I merge this, find problems in the following Go change with line references: 40: defer f.Close()  41: data, _ := io.ReadAll(f)  42: return json.Unmarshal(data, &cfg)",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c13",
+  "label": "complex_reasoning",
+  "prompt": "We run CI on a mix of hosted runners and three self-hosted machines. Hosted runners are slower to start but never go stale; self-hosted ones are fast but occasionally fill their disks and fail jobs. Work out, step by step, whether we should route required checks only to hosted runners, only to self-hosted ones, or split them, given that required checks block every merge and optional ones do not. Lay out each factor and land on a recommendation.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c14",
+  "label": "complex_reasoning",
+  "prompt": "A queue consumer commits its offset before writing to the database. Walk through, step by step, every failure ordering between the commit, the write and a crash, say which ones lose data and which duplicate it, and recommend an ordering with the reasons, considering that the writes are idempotent by primary key but the downstream email notification is not.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c16",
+  "label": "complex_reasoning",
+  "prompt": "Our release branch is cut weekly but hotfixes land daily on the main branch. Methodically analyse whether to cherry-pick hotfixes into the release branch, rebuild the release from main, or freeze main during release week, accounting for test time of four hours, two releases per month in flight, and a requirement that every release is reproducible.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c17",
+  "label": "complex_reasoning",
+  "prompt": "A feature flag service can be read from a local cache that may be up to sixty seconds stale or from a remote call that adds forty milliseconds. Work through which flags can tolerate staleness, how to classify them, what happens during a remote outage under each design, and conclude with a design and its failure modes explained one by one.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c19",
+  "label": "document",
+  "prompt": "Produce user-facing reference text for the --dry-run flag of our deploy command: what it prints, what it never changes, and its exit codes 0, 2 and 3.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c20",
+  "label": "document",
+  "prompt": "Draft the operator guide section on rotating the webhook signing secret: prerequisites, the steps in order, how to verify it worked, and how to roll back.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c21",
+  "label": "document",
+  "prompt": "Write a CONTRIBUTING section telling new contributors how to run the linters and the unit suite locally and what the pre-commit hooks check.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c22",
+  "label": "document",
+  "prompt": "Author the API reference entry for GET /v1/items/{id}: path parameter, query options, response schema with field meanings, and the 404 and 429 responses.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c23",
+  "label": "document",
+  "prompt": "Write a short architecture note describing how events flow from the producer through the broker to the projection writer and into the read table, for engineers joining the team.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c24",
+  "label": "planning",
+  "prompt": "We need to move the billing service from a cron job to an event-driven consumer over the next month. Lay out the phases in order, what each phase depends on, which pieces can run in parallel, and what has to be true before the old cron job can be switched off. Keep it as a numbered sequence with dependencies stated for each step.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c25",
+  "label": "planning",
+  "prompt": "Break the migration of our CI from Jenkins to GitHub Actions into ordered stages with dependencies between them, owners by role, and a checkpoint at the end of each stage, given two engineers and six weeks. Present it as a structured list of stages.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c26",
+  "label": "planning",
+  "prompt": "Sequence the tasks for adding multi-tenant support to an existing single-tenant API: schema changes, auth changes, data backfill, tests and rollout. State which task blocks which, what can run concurrently, and give a week-by-week schedule for three developers.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c27",
+  "label": "planning",
+  "prompt": "Organise the work to deprecate an old v1 REST API over one quarter: announcement, dual-running period, client migration support, traffic monitoring and the final shutdown, with dependencies and dates relative to the start, as a structured timeline.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c29",
+  "label": "reasoning",
+  "prompt": "Account for the fact that our p99 latency doubled after we added a connection pool, even though the average went down. Explain the likely mechanism step by step.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c30",
+  "label": "reasoning",
+  "prompt": "Explain step by step how a Python generator that yields inside a with-block can leave the file open after the loop breaks early.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c31",
+  "label": "reasoning",
+  "prompt": "A test passes alone but fails when the full suite runs. Talk me through, step by step, the likely causes and how shared state between tests produces this.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c32",
+  "label": "reasoning",
+  "prompt": "Tell me the reason a git rebase onto the same base can still produce a different commit hash, going through each ingredient of the hash.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c33",
+  "label": "reasoning",
+  "prompt": "Walk me through the reason an integer counter shared by two goroutines can lose increments even though each increment is a single line of code.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c34",
+  "label": "reasoning",
+  "prompt": "Explain the cause, step by step, of a Docker build cache being invalidated on every run when the Dockerfile copies the whole repository before installing dependencies.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c35",
+  "label": "refactor",
+  "prompt": "Rewrite this function so the three nearly identical branches become one loop over a table, without changing behaviour:\ndef price(kind, q):\n    if kind == 'a': return q * 1.0\n    if kind == 'b': return q * 1.2\n    if kind == 'c': return q * 1.5",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c36",
+  "label": "refactor",
+  "prompt": "Restructure this class so the database access moves out of the constructor into an injected repository object; behaviour must stay the same. Return only the new code.\nclass Report:\n    def __init__(self):\n        self.db = connect()\n        self.rows = self.db.query('select * from t')",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c37",
+  "label": "refactor",
+  "prompt": "Turn these nested callbacks into async/await with identical behaviour and error handling:\nload(a, (e, x) => { if (e) return cb(e); save(x, (e2) => cb(e2)); });",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c38",
+  "label": "refactor",
+  "prompt": "Split this 80-line function into smaller helpers with clear names, keeping the public signature and outputs unchanged. Return the rewritten module only.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c39",
+  "label": "refactor",
+  "prompt": "Replace the magic numbers in this snippet with named constants and pull the validation into its own function; no behaviour change: if len(pw) < 12 or len(pw) > 128: raise ValueError()",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c40",
+  "label": "refactor",
+  "prompt": "Convert this module from global mutable state to a small class holding that state, keeping every function's behaviour and return values the same. Output code only.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c44",
+  "label": "research",
+  "prompt": "Pull together what the Python packaging authority says about editable installs and PEP 660, with citations to the specific documents.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c45",
+  "label": "research",
+  "prompt": "Establish from public sources which open-source licences allow use in a commercial closed-source product without releasing changes, citing the licence texts or the OSI pages.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c46",
+  "label": "research",
+  "prompt": "Track down the official statements on how long Ubuntu LTS releases receive security updates, with links, and state the dates for the current two LTS versions.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c47",
+  "label": "review",
+  "prompt": "Read this design note and list its weaknesses, quoting the sentence each one comes from: 'The cache will always be consistent because writes go to the database first. We will add monitoring later.'",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c48",
+  "label": "review",
+  "prompt": "Go through this runbook step list and point out missing steps or unsafe orderings, citing the step numbers: 1. delete old pods 2. apply the new config 3. check health.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c49",
+  "label": "review",
+  "prompt": "Here is a paragraph from our incident report. Point out every unsupported claim or vague statement in it, quoting each: 'The outage was caused by the network. It affected some users for a while. It will not happen again.'",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c50",
+  "label": "review",
+  "prompt": "Look through this proposed on-call policy and flag gaps or contradictions with the exact clause for each: 'Engineers are on call one week in four. Pages must be answered within 5 minutes. Nobody is paged at night.'",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c52",
+  "label": "review",
+  "prompt": "Mark up this release note for accuracy problems and unclear wording, citing each sentence: 'Performance is improved. Some bugs were fixed. Upgrading is recommended for everyone immediately.'",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c54",
+  "label": "summarization",
+  "prompt": "Condense this into one line for a status update: we migrated the queue consumer to the new client library, fixed two reconnect bugs, and throughput is unchanged.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c55",
+  "label": "summarization",
+  "prompt": "Boil the following down to three bullet points: the team merged 14 pull requests, two were reverted for failing canary checks, the release was cut on Friday, and the next release is planned for the 12th.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c57",
+  "label": "summarization",
+  "prompt": "Shorten this incident timeline to a two-sentence overview: 09:02 alerts fired, 09:10 on-call acknowledged, 09:25 bad config identified, 09:31 rollback done, 09:40 all clear.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c58",
+  "label": "summarization",
+  "prompt": "Give a short overview, two sentences max, of this changelog: added retry with backoff to the uploader, removed the deprecated v1 endpoint, bumped the minimum Python to 3.12.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c59",
+  "label": "test",
+  "prompt": "Cover this function with cases for empty input, negative numbers and very large numbers using the standard Python testing framework, one case per function:\ndef clamp(x, lo, hi): return max(lo, min(x, hi))",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c61",
+  "label": "test",
+  "prompt": "Create test cases for the token bucket rate limiter: a burst up to capacity is allowed, the next call is refused, and after one refill interval one more call is allowed. Use a fake clock.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c63",
+  "label": "test",
+  "prompt": "Give me a regression check reproducing the bug where slugify('A  B') returned 'a--b' instead of 'a-b', plus two edge cases around leading and trailing spaces.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c64",
+  "label": "test",
+  "prompt": "Produce parameterised cases verifying that the retry helper stops after three attempts, waits 1, 2 and 4 seconds between them, and re-raises the last exception.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c65",
+  "label": "none_of_these",
+  "prompt": "Reply with exactly the word READY and nothing else.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c66",
+  "label": "none_of_these",
+  "prompt": "ping",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c67",
+  "label": "none_of_these",
+  "prompt": "Respond with the single token OK so I know you are up.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ },
+ {
+  "id": "c68",
+  "label": "none_of_these",
+  "prompt": "Echo back the number 42 and nothing more.",
+  "incumbent": "document",
+  "incumbent_resolution": "fallback"
+ }
+]

@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-23937"
+title: "The lab alarm's dev-tag heartbeat reads the records the lab Kubernetes dev build and rollout write"
+summary: >-
+  The dev-tag heartbeat read a deploy agent that no longer runs and logged heartbeat-unreadable, so a lane that stopped
+  following new builds raised nothing. An overlay lab_record block now reads the image tags in the lab registry and the
+  image tag of each declared dev Deployment, reads current or behind, and keeps INDETERMINATE for a source that cannot
+  be read. Delivers AC4 in code; the deployed job reads it only once its overlay names lab_record and its pod may list
+  the dev Deployments. AC1, AC2 and AC3 stay unbound here.
+delivers: ["AC4"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn23937-lab-record"
+    statement: >-
+      The dev-tag heartbeat condition reads the lab dev build and rollout records and reads current or behind from them.
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: the dev-tag heartbeat condition reads the record the lab Kubernetes dev build and rollout write, not a deploy agent that no longer runs, and reads current or behind from it rather than heartbeat-unreadable -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_dev_tag_heartbeat_reads_lab_rollout.py -q, failing at the merge base"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn23937-lab-record"
+    description: >-
+      Through the runtime-backend builder, against a local registry and cluster API: current, behind inside the bound,
+      behind past the bound, and each unreadable source as INDETERMINATE. This is the hosted proof of AC4.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_alarm/test_dev_tag_heartbeat_reads_lab_rollout.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn23937-integration-proof"
+    description: >-
+      Hosted CI is not the lab, so only the local Done gate runs this unbound check: the lab record tests run on a lab host
+      at the pushed sha. It binds no acceptance criterion.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-5wheartbeat-1250c -- uv run --frozen pytest tests/nodes/node_lab_alarm/test_dev_tag_heartbeat_reads_lab_rollout.py -q --no-cov -p no:randomly'
+        cwd: "."

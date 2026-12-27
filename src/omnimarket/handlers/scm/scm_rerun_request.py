@@ -4,8 +4,8 @@
 
 The command publishes a ``ModelLandingRerunRequest`` to the tick orchestrator's
 contract-declared rerun topics and waits for the answer: completed for a re-run or a
-duplicate, failed for limit_reached, head_moved or job_not_failed. Any principal may
-ask; the tick answers the request, never the requester's lane.
+duplicate, failed for limit_reached, pr_not_read, head_moved or job_not_failed. Any
+principal may ask; the tick answers the request, never the requester's lane.
 
 Exit codes match SCM: 0 completed, 1 failed terminal, 2 usage, 69 bus unavailable,
 75 no terminal (unknown outcome; read before retrying).

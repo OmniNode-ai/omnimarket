@@ -6,6 +6,10 @@ is_seam_ticket: true
 interface_change: true
 interfaces_touched:
 - public_api
+delivers:
+- AC1
+- AC2
+- AC3
 requirements:
 - id: req-omn23994-host-binding
   statement: A host row of the node_projection_read_effect overlay supplies the projection read binding when neither variable is set, and a host without a usable binding is refused by name.
@@ -56,6 +60,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/projection/test_projection_read_binding_host_overlay.py -q -p no:randomly --no-cov -k host_overlay
+    cwd: .
+- id: dod-omn23994-ac3-read-node
+  description: 'AC3: the golden and error chain tests of the read node, in the read node test directory the ticket falsifier names, pass through the overlay row.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_projection_read_effect -q -k host_overlay -p no:randomly --no-cov
     cwd: .
 - id: dod-omn23994-ac4
   description: 'hosted proxy for AC4: the golden chain test reads rows through the overlay row alone; the reading on a lab host is posted as a pull request comment naming the head.'

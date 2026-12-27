@@ -52,7 +52,9 @@ _ANSWER = json.dumps(
 )
 
 
-def _app(*, fail: bool, delay: float = 0.0) -> OnexTui:
+def _app(*, fail: bool, delay: float = 0.0, own_times: bool = False) -> OnexTui:
+    """``own_times``: toasts go after onex's own 3 to 8 seconds. In the other tests they
+    stay a minute, for a busy machine may take longer than that to get to the look."""
     replies = {
         **sup.replies(),
         ("models", "test"): _FAILED if fail else _PASSED,
@@ -71,9 +73,12 @@ def _app(*, fail: bool, delay: float = 0.0) -> OnexTui:
         ("dashboard", "start"),
         ("logout",),
     )
-    return sup.app(
+    made = sup.app(
         sup.Backend(by_command=replies, fail=heads if fail else (), delay=delay)
     )
+    if not own_times:
+        made._toasts._seconds = dict.fromkeys(made._toasts._seconds, 60.0)
+    return made
 
 
 def _toast_words(the_app: OnexTui) -> list[tuple[str, str]]:
@@ -167,6 +172,7 @@ async def test_feedback(
 
         await _ACTIONS[action](the_app, pilot)
         await sup.settle(pilot)
+        await sup.until(pilot, lambda: bool(_toast_words(the_app)))
         said = _toast_words(the_app)
 
     assert said, f"{action} gave no toast"
@@ -253,15 +259,15 @@ async def test_fourth_toast_drops_oldest_non_error() -> None:
 
 
 async def test_toast_times_and_place() -> None:
-    the_app = _app(fail=False)
+    the_app = _app(fail=False, own_times=True)
     async with the_app.run_test(size=(140, 40), notifications=True) as pilot:
         await sup.start(pilot)
         the_app.clear_notifications()
         for kind in ("success", "info", "warning"):
             the_app.toast(kind, kind)
-        await sup.settle(pilot)
         times = {n.message.split()[-1]: n.timeout for n in the_app._notifications}
         assert times == {"success": 3.0, "info": 5.0, "warning": 8.0}
+        await sup.settle(pilot)
         for toast in the_app.screen.query(Toast):
             assert toast.has_class("dp-toast")
             assert toast.region.right >= 137, toast.region

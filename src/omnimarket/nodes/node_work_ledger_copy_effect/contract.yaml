@@ -33,11 +33,23 @@ cli_operations:
     handler:
       module: omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_daily
       class: HandlerWorkLedgerDaily
+  # OMN-27588 AC4: the settings store and both key stores, dumped, restored and compared in the daily unit.
+  - operation: work_ledger_store_snapshot
+    handler:
+      module: omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_store_snapshot
+      class: HandlerWorkLedgerStoreSnapshot
   # OMN-27588 AC1: the freshness check; an hourly unit alarms when the newest verified copy is older than the overlay's bound.
   - operation: work_ledger_daily_freshness
     handler:
       module: omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_daily_freshness
       class: HandlerWorkLedgerDailyFreshness
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The hourly copy unit and the daily snapshot unit run the node's own commands; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one scheduled run of the unit read back on its host"
+    host_classes: [lab]
+
 descriptor:
   node_archetype: effect
   purity: impure

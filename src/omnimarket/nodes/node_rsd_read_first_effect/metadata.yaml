@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_rsd_read_first_effect
+version: 1.0.0
+description: Before a job writes, run its criteria's falsifier commands on the default branch head and answer NOTHING-CHANGED only when every one passes.
+pack: operator_tooling
+node_role: effect
+display_name: RSD Read First Effect
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_rsd_read_first_effect: omnimarket.nodes.node_rsd_read_first_effect
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: true
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_only
+dependencies:
+- omnibase_core>=0.39.0
+- omnibase_spi>=0.20.0
+- pydantic>=2.0
+- pyyaml>=6.0
+# rsd_stand_in_watch.py imports it; the falsifier's own pytest process loads that file (OMN-28221).
+- pytest>=9.0.3
+authors:
+- OmniNode Platform Team
+license: MIT
+tags:
+- effect
+- rsd-read-first
+- OMN-28203

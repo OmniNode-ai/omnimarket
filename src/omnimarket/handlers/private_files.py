@@ -10,14 +10,19 @@ when this user owns it. The same pattern as omnibase_infra's ``_make_private_dir
 
 from __future__ import annotations
 
+import errno
 import os
+import stat
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import IO
 
 #: The folder whose contents are tightened when found open.
 _PRIVATE_ROOT = ".omninode"
+
+#: What every account but the owner may do.
+_OTHERS = 0o077
 
 
 def _tighten(path: Path, mode: int) -> None:
@@ -74,4 +79,58 @@ def private_write_text(path: Path, text: str) -> None:
     temporary.replace(path)
 
 
-__all__: list[str] = ["make_private_dirs", "private_append", "private_write_text"]
+def own_private_folder(folder: Path) -> None:
+    """``folder`` at 0700, in a place where other accounts can make folders too (OMN-28240).
+
+    In /tmp another account may have been first, or may have put a link there. Then
+    ``PermissionError`` says so and nothing is stored. A folder of this user that others
+    can open is closed here, before anything is written to it.
+    """
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    with suppress(FileExistsError):
+        folder.mkdir(mode=0o700)
+    found = folder.lstat()
+    wrong = ""
+    if not stat.S_ISDIR(found.st_mode):
+        wrong = "nothing is stored here, it is a link or a file and not a folder"
+    elif found.st_uid != os.getuid():
+        wrong = "nothing is stored here, the folder belongs to another account"
+    if wrong:
+        raise PermissionError(errno.EPERM, wrong, str(folder))
+    if found.st_mode & _OTHERS:
+        folder.chmod(0o700)
+
+
+def close_to_others(folder: Path) -> None:
+    """Take every right of other accounts from what is in ``folder`` (OMN-28240).
+
+    For what an older onex left. What the owner may do stays as it is. A link is not
+    followed. A file that another onex takes in the same moment, or that belongs to
+    another account, is passed over.
+    """
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            with suppress(OSError):
+                found = entry.stat(follow_symlinks=False)
+                if stat.S_ISLNK(found.st_mode) or found.st_uid != os.getuid():
+                    continue
+                if found.st_mode & _OTHERS:
+                    os.chmod(entry.path, stat.S_IMODE(found.st_mode) & ~_OTHERS)
+                if stat.S_ISDIR(found.st_mode):
+                    close_to_others(Path(entry.path))
+
+
+def private_new(path: Path) -> IO[str]:
+    """A new file to write, 0600 from its first moment (OMN-28240)."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    return os.fdopen(os.open(path, flags, 0o600), "w", encoding="utf-8")
+
+
+__all__: list[str] = [
+    "close_to_others",
+    "make_private_dirs",
+    "own_private_folder",
+    "private_append",
+    "private_new",
+    "private_write_text",
+]

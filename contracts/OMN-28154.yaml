@@ -5,8 +5,8 @@ ticket_id: "OMN-28154"
 title: "Move pilot test data out of the package"
 summary: >-
   The pilot node ships no test data. It reads its set from pilot_dir in its settings, a missing set refuses by name, and
-  the tests use a small made-up example set. Delivers AC2, AC3 and AC4.
-delivers: ["AC2", "AC3", "AC4"]
+  the tests use a small made-up example set. Delivers AC2, AC3, AC4 and AC7 (the setter declares the set's location keys).
+delivers: ["AC2", "AC3", "AC4", "AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -20,6 +20,11 @@ requirements:
         statement: "AC3: a run whose set directory is absent or incomplete refuses and names the directory or file. Falsifier: a test with a missing set that completes or does not name it."
       - id: "AC4"
         statement: "AC4: the node's tests pass on a made-up public example set only. Falsifier: a test that reads a removed path."
+  - id: "req-omn28154-set-location-settable"
+    statement: "The pilot's set location is changed through the settings setter."
+    acceptance:
+      - id: "AC7"
+        statement: "AC7: the settings setter declares the memory pilot's overlay, pilot_dir and frozen_hash keys, so the set location is a store setting. Falsifier: a set of one of those keys is refused as not declared, or a value the pilot's model refuses is published."
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -65,4 +70,22 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28154 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_memory_pilot_effect -q --no-cov -p no:randomly'
+        cwd: "."
+  - id: "dod-omn28154-pilot-setting-keys"
+    description: >-
+      The settings setter declares the pilot's overlay, pilot_dir and frozen_hash keys: a first record is created, each
+      value reads back, and a value the pilot model refuses publishes nothing.
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_memory_pilot_omn28154.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28154-pilot-setting-keys-integration-proof"
+    description: "The local Done gate runs the setter's pilot-key tests on a lab host at the pushed head."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28154 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_memory_pilot_omn28154.py -q --no-cov -p no:randomly'
         cwd: "."

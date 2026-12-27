@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Node scenario tests the merge checks leave out. This list only gets shorter:
+# test_node_scenario_coverage.py refuses a new entry. Remove the entry, and the
+# matching --deselect in ci.yml and .pre-commit-config.yaml, when the file is green.
+not_run: []

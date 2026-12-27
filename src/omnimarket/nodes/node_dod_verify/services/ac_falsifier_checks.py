@@ -507,5 +507,6 @@ def derive_falsifier_items(
         retired_bindings=resolution.applied_summaries,
         refused_retirements=resolution.refused,
         unbound_criteria=unbound_criteria,
+        declared_criteria=tuple(dict.fromkeys(_declared_criterion_ids(contract))),
     )
     return items, summary

@@ -602,7 +602,7 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
         db_path = str(self._db_path)
         if db_path != ":memory:" and not db_path.startswith("file:"):
             verify_sqlite_store_header(Path(db_path))
-        conn = sqlite3.connect(db_path)  # no-contract-check: projection boundary
+        conn = self._open_connection(db_path)
         # A step raising after its write began would leave the connection and
         # its lock alive in the exception's traceback; on 2026-10-22 this
         # wedged a long-lived review gateway (OMN-17427).

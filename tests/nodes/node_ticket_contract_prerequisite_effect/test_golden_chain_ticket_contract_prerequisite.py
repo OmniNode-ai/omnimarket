@@ -39,7 +39,7 @@ def test_golden_chain_contract_resolves_handler_and_returns_verdict(
     def git(*args: str) -> str:
         commands.append(args)
         return (
-            "ticket_id: OMN-20864\ndod_evidence: [{id: probe, checks: [{check_type: test_passes, check_value: 'uv run pytest tests/ci/test_ticket_contract_prerequisite_omn20864.py -q'}]}]"
+            "ticket_id: OMN-20864\ndod_evidence: [{id: probe, binds_ac: [AC1], checks: [{check_type: test_passes, check_value: 'uv run pytest tests/ci/test_ticket_contract_prerequisite_omn20864.py -q'}]}]"
             if args[0] == "show"
             else SHA
         )

@@ -202,6 +202,11 @@ class ModelIntegrationProjection(_Frozen):
     rows: dict[str, ModelIntegrationReading]
     counts: ModelIntegrationCounts
     groups: tuple[ModelIntegrationGroup, ...]
+    # A reference to a stored summary of this pass. Nothing sets it yet; left out of the dump when unset, so a
+    # snapshot with no summary keeps its bytes (OMN-27670).
+    summary_ref: str | None = Field(
+        default=None, min_length=1, exclude_if=lambda value: value is None
+    )
 
 
 class ModelIntegrationPublishCommand(_Frozen):

@@ -184,17 +184,17 @@ class ModelSnapshotOverlay(BaseModel):
     )
 
     controller_tick_open_wait_seconds: int | None = Field(
-        default=None,
+        default=75,
         ge=1,
         description=(
             "Cutover only: how long a pass that finds the controller's tick open (its facts written, its tick-log row "
-            "not yet) reads again before it ends controller_tick_open (OMN-28101). Unset waits not at all. Measured on "
+            "not yet) reads again before it ends controller_tick_open (OMN-28101). An overlay that names none waits 75 s. Measured on "
             "the lab host: the controller's facts file preceded the tick-log row by 33 s and by 53 s in two ticks "
-            "watched, so the cutover example names 75 s, inside the 110 s the lab Job is allowed. Needs the poll interval."
+            "watched, so the default is 75 s, inside the 110 s the lab Job is allowed. Needs the poll interval."
         ),
     )
     controller_tick_open_poll_seconds: int | None = Field(
-        default=None,
+        default=5,
         ge=1,
         description="Cutover only: seconds between reads while waiting out an open controller tick (OMN-28101).",
     )

@@ -13,7 +13,7 @@ requirements:
   statement: An open controller tick is read again until it finishes, up to the overlay's bound, and the pass then records.
   acceptance:
   - id: AC1
-    statement: 'AC1: a controller tick that is open at the first read is read again until it finishes, up to a bound the overlay declares, and the pass then records'
+    statement: 'AC1: a controller tick that is open at the first read is read again until it finishes, up to a bound the overlay declares and the contract default sets from the measured open window, and the pass then records'
 - id: req-omn28101-bound
   statement: A tick still open at the bound ends controller_tick_open as before. The lab Job landing-snapshot-cutover ending Complete on its next run is read by the unbound local Done gate item, not bound here.
   acceptance:
@@ -37,6 +37,16 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_pr_landing_snapshot_effect/test_controller_carry.py -q --no-cov -p no:randomly -k wait
+    cwd: .
+- id: dod-omn28101-tick-open
+  description: The ticket's tick_open selection passes at the pushed head and fails at the merge base, where an overlay naming no bound does not wait.
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_pr_landing_snapshot_effect -q --no-cov -p no:randomly -k tick_open
     cwd: .
 - id: dod-omn28101-integration-proof
   description: The pushed head, run on a lab host, passes the carry tests. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.

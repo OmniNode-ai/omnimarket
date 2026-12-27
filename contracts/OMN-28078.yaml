@@ -1,0 +1,39 @@
+schema_version: 1.0.0
+ticket_id: OMN-28078
+title: "The pull request projection's address is read from the settings store first"
+summary: "Piece 9 of the hourly reading and onex pr-state read projection_api_url from the settings store before an overlay file, and the key is declared settable. It does not set the value in any store and runs no scheduled Job, so it delivers no acceptance criterion of the ticket."
+delivers: []
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28078-hourly-reading-completes
+    statement: A scheduled reading-hourly Job on the lab reads every piece.
+    acceptance:
+      - id: AC2
+        statement: "AC2: integrated: a scheduled reading-hourly Job on the lab ends Complete with every piece read -- falsifier: the newest reading-hourly Job in namespace lab-checks is Failed or its log names a source-unreadable piece"
+evidence_requirements:
+  - kind: tests
+    description: The projection address tests pass at the pushed head.
+    command: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_pr_state_address_from_store_omn28078.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28078-projection-address-from-store
+    description: "The projection address is declared settable, piece 9 and onex pr-state take the stored address over the file, a process with no store takes the file, and a store that does not answer leaves the piece unread. It is partial evidence for AC2 only: no store value is set and no scheduled Job runs in this check, so AC2 is not delivered."
+    binds_ac: [AC2]
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_pr_state_address_from_store_omn28078.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28078-integration-proof
+    description: On a lab host, at the pushed sha, the projection address tests pass through the lab work unit. It binds no acceptance criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28078 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_pr_state_address_from_store_omn28078.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

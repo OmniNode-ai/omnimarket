@@ -117,7 +117,8 @@ def _probabilities(
     content = logprobs.get("content") if isinstance(logprobs, dict) else None
     if not isinstance(content, list) or not content:
         raise ValueError("response has no logprobs content")
-    codes = OPTION_CODES[: len(labels)]
+    # A tuple, not a substring test: the end token's text can be empty.
+    codes = tuple(OPTION_CODES[: len(labels)])
     answer = next(
         (entry for entry in reversed(content) if entry.get("token") in codes), None
     )

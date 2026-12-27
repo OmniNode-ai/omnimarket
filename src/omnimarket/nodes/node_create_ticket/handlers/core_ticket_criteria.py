@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Insert one labelled criterion line into a ticket description (OMN-26918).
+"""Edit labelled criterion lines of a ticket description (OMN-26918, OMN-27663).
 
-Pure text: no existing line is ever altered, so a bound criterion's own line
-keeps its hash.
+Pure text. An append alters no existing line, so a bound criterion's own line
+keeps its hash. A replace or remove alters only the one line the caller named by
+its exact text.
 """
 
 from __future__ import annotations
@@ -11,7 +12,10 @@ from __future__ import annotations
 import re
 from typing import Literal
 
+from omnimarket.models.model_ticket_io import CRITERION_LINE_RE
+
 CriteriaStatus = Literal["unchanged", "conflict", "appended"]
+LineEditStatus = Literal["unchanged", "conflict", "missing", "replaced", "removed"]
 
 _HEADING_RE = re.compile(r"^#{1,6}\s*acceptance criteria\s*$", re.IGNORECASE)
 _ANY_HEADING_RE = re.compile(r"^#{1,6}\s")
@@ -64,3 +68,35 @@ def insert_criterion(
         else:
             lines[heading_idx + 1 : heading_idx + 1] = ["", line, ""]
     return "appended", "\n".join(lines)
+
+
+def _label_of(line: str) -> str:
+    found = CRITERION_LINE_RE.match(line)
+    return found.group("label") if found else ""
+
+
+def edit_criterion(
+    description: str, current: str, replacement: str | None
+) -> tuple[LineEditStatus, str]:
+    """Replace the line equal to ``current``, or remove it when ``replacement`` is None.
+
+    Exactly one line changes; of identical twins the last one does. A replacement
+    that takes a label another line already carries is a conflict. A replace whose
+    line is gone while the replacement is present already happened.
+    """
+    lines = description.split("\n")
+    found = [i for i, ln in enumerate(lines) if ln == current]
+    if not found:
+        done = replacement is not None and replacement in lines
+        return ("unchanged" if done else "missing"), description
+    index = found[-1]
+    if replacement is None:
+        del lines[index]
+        return "removed", "\n".join(lines)
+    if replacement == current:
+        return "unchanged", description
+    label = _label_of(replacement)
+    if label != _label_of(current) and any(_label_of(ln) == label for ln in lines):
+        return "conflict", description
+    lines[index] = replacement
+    return "replaced", "\n".join(lines)

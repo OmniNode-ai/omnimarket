@@ -26,7 +26,7 @@ name: Deployment Fact Gate
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, dev]
 
 # OMN-19643: cancel only superseded pull request runs.
@@ -43,6 +43,7 @@ env:
 
 jobs:
   deployment-fact-gate:
+    if: ${{ !github.event.pull_request.draft }}
     name: Deployment Fact Gate
     runs-on: ubuntu-latest
     steps:

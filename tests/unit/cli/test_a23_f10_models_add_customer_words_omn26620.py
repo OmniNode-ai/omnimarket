@@ -263,6 +263,23 @@ def test_item2_a_failed_test_names_its_cause(
     assert _key_files(tmp_path) == []
 
 
+@pytest.fixture
+def _no_signal_ignored() -> Iterator[None]:
+    """A test run started with ``nohup … &`` ignores two of them, so the program that it
+    starts ignores them too, as it should."""
+    ignored = [
+        each
+        for each in (signal.SIGINT, signal.SIGHUP)
+        if signal.getsignal(each) is signal.SIG_IGN
+    ]
+    for each in ignored:
+        signal.signal(each, signal.SIG_DFL)
+    yield
+    for each in ignored:
+        signal.signal(each, signal.SIG_IGN)
+
+
+@pytest.mark.usefixtures("_no_signal_ignored")
 @pytest.mark.parametrize("sig", ["SIGINT", "SIGTERM", "SIGHUP"])
 def test_item3_an_add_stopped_during_its_test_keeps_nothing(
     sig: str, fake: _Fake, tmp_path: Path

@@ -141,6 +141,25 @@ def with_executed_check_verdict(
     )
 
 
+def zero_refused_score_at_bar(
+    result: ModelQualityGateResult,
+    authority: RequiredBarAuthority,
+    *,
+    accepted: bool,
+) -> ModelQualityGateResult:
+    """Never let a refused answer read at or above the bar (OMN-19016).
+
+    A refusal can come from the gate or from a verdict applied after it, and
+    each may keep the graded score. Both delegation paths apply this once, after
+    the acceptance verdict, so no record says ``at_or_above_bar`` beside a
+    failure. An accepted result, or a score already below the bar, is returned
+    unchanged; per-rule outcomes stay on ``rule_evaluations``.
+    """
+    if accepted or result.quality_score < authority.required_bar:
+        return result
+    return result.model_copy(update={"quality_score": 0.0})
+
+
 def is_quality_accepted(
     result: ModelQualityGateResult,
     authority: RequiredBarAuthority,
@@ -311,4 +330,5 @@ __all__ = [
     "passes_executed_checks",
     "resolve_required_bar_authority",
     "with_executed_check_verdict",
+    "zero_refused_score_at_bar",
 ]

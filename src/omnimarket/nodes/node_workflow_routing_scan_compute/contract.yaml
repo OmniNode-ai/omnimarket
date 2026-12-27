@@ -3,7 +3,7 @@
 name: node_workflow_routing_scan_compute
 contract_version:
   major: 1
-  minor: 0
+  minor: 1
   patch: 0
 node_type: compute
 node_version:
@@ -16,7 +16,8 @@ description: >
   with the runners, or unresolved. An expected repository that was not read, a workflow that does not
   parse, a lab label, a runner group, a computed or undeclared-variable runs-on and an unread seam
   variable each stay unresolved and are counted, so the count of unresolved scenarios is zero only when
-  every definition of every expected repository was read and resolved. Settings live in overlay.yaml.
+  every definition of every expected repository was read and resolved. A scheduled job of a public
+  repository is also listed unless it is shown to run on a GitHub-hosted label. Settings live in overlay.yaml.
 handler_routing:
   routing_strategy: operation_match
   handlers:
@@ -40,6 +41,9 @@ event_bus:
 terminal_event: onex.evt.omnimarket.workflow-routing-scanned.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.workflow-routing-scan-requested.v1
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_workflow_routing_scan_compute < <request.json>
+    owner: OmniNode Platform Team
 externally_consumed_topics:
 - onex.evt.omnimarket.workflow-routing-scanned.v1
 metadata:

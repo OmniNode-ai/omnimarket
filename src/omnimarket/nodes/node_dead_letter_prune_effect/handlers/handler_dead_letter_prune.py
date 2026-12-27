@@ -343,7 +343,7 @@ class HandlerDeadLetterPrune:
                 for i in range(0, len(offsets), self._batch):
                     batch = offsets[i : i + self._batch]
                     n = self._store.delete_offsets(
-                        topic=d.topic, partition=d.partition, offsets=batch
+                        topic=d.topic, partition=d.partition, day=d.day, offsets=batch
                     )
                     pruned += n
                     if n != len(batch):

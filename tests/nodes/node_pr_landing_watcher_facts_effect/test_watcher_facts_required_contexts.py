@@ -56,6 +56,7 @@ def _state() -> dict[str, object]:
     ]
     return {
         "last_tick": STAMP,
+        "branches": {"omnimarket@dev": {"sha": "b" * 40}},
         "prs": {
             "omnimarket#9": {
                 "facts": {

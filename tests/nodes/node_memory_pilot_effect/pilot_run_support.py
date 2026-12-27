@@ -130,6 +130,7 @@ def make_run_overlay(
             "embeddings": endpoint,
             "embedding_dimensions": 8,
             "ingest_data_per_batch": 2,
+            "lab_max_in_flight": 2,
             "storage_root": tmp / "store",
             "run": {
                 "corpus_root": corpus,

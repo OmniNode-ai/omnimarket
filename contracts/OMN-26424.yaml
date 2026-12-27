@@ -3,7 +3,7 @@ ticket_id: OMN-26424
 title: Every setting a lane, host, CI job or image build reads is declared in overlays, and a check fails on any undeclared read
 summary: Adds node_undeclared_read_check_compute (a pure check over a unified diff and the overlay documents), a CI job and a pre-commit hook that run it, so a change that adds a read of a setting that
   no overlay declares is refused. This pull request serves AC7 only; AC1 to AC6 are the declarations in the overlays pull request of the same ticket and are bound there.
-delivers: ["AC4", "AC7"]
+delivers: ["AC9"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -20,6 +20,11 @@ requirements:
   - id: AC4
     statement: 'AC4: The omnimarket ENABLE_SMART_TESTS flag is read by CI from the declared overlay value at the name and scope CI reads -- falsifier: uv run pytest tests/test_smart_tests_flag_declared.py
       -q in omnimarket'
+- id: req-omn26424-build-args-set
+  statement: The settings store setter writes the declared build-argument list the undeclared-read check reads.
+  acceptance:
+  - id: AC9
+    statement: 'AC9: the settings store setter writes declared_settings declared_build_args and refuses a line the undeclared-read check cannot read -- falsifier: uv run pytest tests/unit/nodes/node_overlay_setting_set -q -k declared_build_args fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The undeclared read check tests pass at the pushed head.
@@ -110,4 +115,20 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_undeclared_read_register_from_store.py tests/test_undeclared_read_tree_ceiling.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26424-ac9-build-args-set
+  description: 'AC9: the setter accepts declared_settings declared_build_args, marks it operator-set so a refresh keeps it, and refuses a line the undeclared-read check cannot read.'
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set -q -k declared_build_args --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26424-ac9-deploy-probe
+  description: 'Deploy probe for AC9: the setter contract read from GitHub at the checked-out commit declares the key declared_build_args. A head without the row fails the probe.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -cF 'key: declared_build_args'"
     cwd: .

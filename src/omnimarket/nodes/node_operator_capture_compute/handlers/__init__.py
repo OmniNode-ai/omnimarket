@@ -5,8 +5,14 @@
 from omnimarket.nodes.node_operator_capture_compute.handlers.handler_capture_rows import (
     HandlerCaptureRows,
 )
+from omnimarket.nodes.node_operator_capture_compute.handlers.handler_captures_read import (
+    HandlerCapturesRead,
+)
 from omnimarket.nodes.node_operator_capture_compute.handlers.handler_open_asks import (
     HandlerOpenAsks,
+)
+from omnimarket.nodes.node_operator_capture_compute.handlers.handler_raw_rows import (
+    HandlerRawRows,
 )
 from omnimarket.nodes.node_operator_capture_compute.handlers.handler_ruling_drift import (
     HandlerRulingDrift,
@@ -20,7 +26,9 @@ from omnimarket.nodes.node_operator_capture_compute.handlers.handler_words_promo
 
 __all__: list[str] = [
     "HandlerCaptureRows",
+    "HandlerCapturesRead",
     "HandlerOpenAsks",
+    "HandlerRawRows",
     "HandlerRulingDrift",
     "HandlerUtteranceClassify",
     "HandlerWordsPromotion",

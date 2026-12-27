@@ -4,8 +4,8 @@
 
 A runtime that declares a store kind with a secret (``store_valkey`` needs ``ONEX_SETTINGS_STORE_PASSWORD``) carries
 that secret in its environment, resolved from the secret store at deploy. A caller that builds the store with no secret
-fetcher refuses with StoreWiringRefusedError, and the gateway command door builds it while the runtime mounts it, so the
-whole runtime fails to boot. Each caller here must build the store with the secret its environment carries.
+fetcher refuses with StoreWiringRefusedError, and a caller built while the runtime mounts it then makes the whole
+runtime fail to boot. Each caller here must build the store with the secret its environment carries.
 
 Exemplar followed: tests/settings_store/test_store_wiring.py (the recording backend double).
 """
@@ -21,9 +21,6 @@ from omnimarket.handlers import alarm_post_policy_source
 from omnimarket.handlers.overlay_store import store_wiring
 from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
 from omnimarket.models.overlay_store.model_store_backend import ModelStoreBackendSpec
-from omnimarket.nodes.node_gateway_command_door_effect import (
-    overlay as command_door_overlay,
-)
 from omnimarket.nodes.node_host_table_keys_ingest_effect.handlers.handler_overlay_snapshot_write import (
     HandlerOverlaySnapshotWrite,
 )
@@ -71,16 +68,6 @@ def backend(monkeypatch: pytest.MonkeyPatch) -> _RecordingBackend:
 
 def _secret_given(backend: _RecordingBackend) -> None:
     assert backend.built == [{SECRET_NAME: ENV[SECRET_NAME]}]
-
-
-def test_command_door_builds_the_store_with_the_environment_secret(
-    backend: _RecordingBackend, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    built = command_door_overlay.load_overlay(
-        dict(ENV), default=command_door_overlay.closed_overlay()
-    )
-    _secret_given(backend)
-    assert built.tenants == ()
 
 
 def test_alarm_post_policy_builds_the_store_with_the_environment_secret(

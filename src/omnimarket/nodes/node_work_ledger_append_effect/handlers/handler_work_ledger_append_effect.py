@@ -16,6 +16,7 @@ from typing import Literal
 from omnimarket.events.model_ledger_row_event import work_ledger_row_id
 from omnimarket.handlers import ledger_row_grammar as grammar
 from omnimarket.handlers import ledger_running_path_cell as running_path_cell
+from omnimarket.handlers.ledger_host_reads import without_worktree_disk
 from omnimarket.handlers.relay_admission import (
     CoreRelayAdmission,
     load_relay_requires_rule,
@@ -35,6 +36,10 @@ from omnimarket.models.work_ledger_append import (
     ModelWorkLedgerJudgeAcceptance,
     ModelWorkLedgerTerminalRefused,
 )
+from omnimarket.nodes.node_work_ledger_append_effect.adapters.append_stage_times import (
+    count_reopen,
+    stage,
+)
 from omnimarket.nodes.node_work_ledger_append_effect.handlers.ledger_flip_fence import (
     LedgerFlipFence,
 )
@@ -46,6 +51,7 @@ from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
     ProtocolLedgerReader,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store import (
+    LedgerStoreConnectionLostError,
     LedgerStoreUnavailableError,
     ProtocolBusAcceptedSink,
     ProtocolBusLedgerJudge,
@@ -438,7 +444,8 @@ class HandlerWorkLedgerAppendEffect:
             if mode is EnumLedgerAppendMode.BUS
             else self._append_locked
         )
-        try:
+
+        def step() -> ModelWorkLedgerAppendReceipt:
             # OMN-19609: another host may serve this ledger too. On the database the step is taken under the
             # database's lock as well, so the two never judge and append at the same time.
             ledger_held = (
@@ -447,7 +454,7 @@ class HandlerWorkLedgerAppendEffect:
                 else contextlib.nullcontext()
             )
             with self._append_lock.hold(), ledger_held:
-                answer = locked(
+                return locked(
                     request,
                     receipt,
                     rows,
@@ -456,8 +463,24 @@ class HandlerWorkLedgerAppendEffect:
                     stamped_rows,
                     (legacy_with_via, unstamped_rows, unstamped_legacy),
                 )
-            for held in held_rows:
-                self._hand_on(held)
+
+        try:
+            try:
+                answer = step()
+            except LedgerStoreConnectionLostError as exc:
+                # OMN-20275: the dropped connection took its transaction and the lock with it, so the step runs
+                # again from the lookup: rows whose commit did land answer duplicate, and none is written twice.
+                logger.warning(
+                    "work-ledger request %s: the database connection dropped (%s); opening it once more",
+                    request.request_id,
+                    exc,
+                )
+                count_reopen()
+                held_rows.clear()
+                answer = step()
+            with stage("hand_on"):
+                for held in held_rows:
+                    self._hand_on(held)
             return answer
         except LedgerLockTimeoutError as exc:
             return receipt(EnumWorkLedgerAppendStatus.ERROR, 75, str(exc))
@@ -668,7 +691,16 @@ class HandlerWorkLedgerAppendEffect:
                 70,
                 "the serve stands on the database with no judge bound; nothing was written",
             )
-        refusal = judge.refusal(stamped_rows)
+        # OMN-20275: another host's worktree is not on this disk, so this host's cannot answer for it.
+        with (
+            (
+                contextlib.nullcontext()
+                if request.requesting_host == self.host_name
+                else without_worktree_disk()
+            ),
+            stage("judge"),
+        ):
+            refusal = judge.refusal(stamped_rows)
         if refusal is not None:
             return receipt(EnumWorkLedgerAppendStatus.REFUSED, 65, refusal)
         landed = store.append(request.request_id, len(rows), stamped_rows)

@@ -29,6 +29,13 @@ runtime_dispatch:
   # The host timer that runs this node's tick module, in node_host_installer_registry_units (OMN-26638).
   host_unit:
     unit: overlay-store-refresh
+# Where the node runs and what proves it, read by the lab proof judge (OMN-28118): no runtime consumes a topic for it.
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "A lab host's timer runs the node's own tick module every five minutes; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one tick of the installed unit read from its last-run record"
+    host_classes: [lab]
 event_bus:
   subscribe_topics: []
   publish_topics:
@@ -41,7 +48,7 @@ externally_consumed_topics:
   # The floor reads each host's published view of the fleet through node_floor_projection_read_effect (OMN-23391).
   # onex-topic-allow: a projection snapshot topic has the projection's own name form.
   - onex.snapshot.projection.floor-overlay-store-fleet.v1
-# Read directly by a host's bus client within read_window_s, never dispatched by a runtime, so it is no
+# Read directly by a host's bus client to its end offset (OMN-28081), never dispatched by a runtime, so it is no
 # subscription of this node: node_projection_overlay_store publishes it.
 snapshot_read:
   # onex-topic-allow: a projection snapshot topic has the projection's own name form.

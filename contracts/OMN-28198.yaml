@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28198
+title: "Direct lab-work placement honors an advertised capacity refusal before selecting a host"
+summary: >-
+  A host with capacity pressure may publish a positive worker slot limit and
+  refuse work in the same advertisement. Direct placement must respect the
+  refusal until the host publishes a newer reading that clears it.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28198-capacity-refusal
+    statement: A host that refuses work cannot receive a direct lab work unit.
+    acceptance:
+      - id: AC1
+        statement: "AC1: The direct placer excludes a host whose newest advertisement carries a capacity refusal, preserves its reason, chooses a healthy alternative, and permits a newer clear advertisement to restore eligibility -- falsifier: uv run pytest tests/unit/lab_work/test_lab_work_placement.py -k capacity_refusal"
+      - id: AC2
+        statement: "AC2: A pool with only capacity-refused candidates returns over_capacity including for a pinned read-only request, and lab-work exits 75 without sending a work unit -- falsifier: uv run pytest tests/unit/lab_work/test_lab_work_host_bus.py -k capacity_refusal"
+      - id: AC3
+        statement: "AC3: integrated: At the pushed revision a lab host runs the refusal and recovery cases through the dev lab work runner and reports success -- falsifier: onex lab-work run --bus-lane dev --kind test -- uv run pytest tests/unit/lab_work/test_lab_work_placement.py tests/unit/lab_work/test_lab_work_host_bus.py -k capacity_refusal exits nonzero or has no matching terminal on the lab host"
+evidence_requirements:
+  - kind: tests
+    description: Cover selection, recovery, and refusal before dispatch through the CLI.
+    command: uv run --frozen pytest tests/unit/lab_work/test_lab_work_placement.py tests/unit/lab_work/test_lab_work_host_bus.py -k capacity_refusal -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28198-placement
+    description: A refusal excludes the preferred host until a newer clear reading arrives.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/lab_work/test_lab_work_placement.py -k capacity_refusal -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28198-refusal-bus
+    description: The CLI exits 75 with the advertised reason before dispatch, including for a read-only pin. The lab runner repeats the cases at the pushed revision below.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2, AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/lab_work/test_lab_work_host_bus.py -k capacity_refusal -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28198-integration-proof
+    description: Run the refusal and recovery tests on a lab host at the exact pushed revision and check its terminal receipt.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28198 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/lab_work/test_lab_work_placement.py tests/unit/lab_work/test_lab_work_host_bus.py -k capacity_refusal -q --no-cov -n 0 -p no:randomly'
+        cwd: .

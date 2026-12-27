@@ -5,6 +5,7 @@ summary: The free-text create path of the ticket node returns the compact typed 
 delivers:
 - AC1
 - AC4
+- AC8
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -16,6 +17,11 @@ requirements:
     statement: 'AC1: every operation returns a compact typed result (ticket id, operation, ok or the refusal, a hash of the description before and after, and the lines it added) and no full description unless the caller asks for read -- falsifier: uv run pytest src/omnimarket/nodes/node_create_ticket/tests -k compact_result -q, red-first at the merge base'
   - id: AC4
     statement: 'AC4: a read still returns the full description when asked, and a test over every operation shows no other operation echoes it -- falsifier: uv run pytest src/omnimarket/nodes/node_create_ticket/tests -k read_returns_description -q'
+- id: req-omn27663-criterion-line-edit
+  statement: The ticket write node replaces or removes one criterion line named by its exact text.
+  acceptance:
+  - id: AC8
+    statement: 'AC8: the ticket write node replaces one criterion line, named by its exact current text, or removes it, so a ticket that carries one label twice can be repaired through the node -- falsifier: uv run pytest src/omnimarket/nodes/node_linear_ticket_write_effect/tests -k criterion_line_replace exits non-zero when a two-label description cannot be brought to one label per line'
 evidence_requirements:
 - kind: tests
   description: The compact-result and read tests pass at the pushed head.
@@ -35,6 +41,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest src/omnimarket/nodes/node_create_ticket/tests tests/nodes/node_create_ticket -q --no-cov -p no:randomly
     cwd: .
+- id: dod-omn27663-criterion-line-edit
+  description: A two-label description is brought to one label per line by a replace or a remove through the write node, with the assignee refusal on both; the tests were written red first and fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest src/omnimarket/nodes/node_linear_ticket_write_effect/tests -q --no-cov -p no:randomly -k criterion_line_replace
+    cwd: .
 - id: dod-omn27663-integration-proof
   description: The pushed head, run on a lab host, passes the compact-result and read tests of the ticket node. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.
   source: manual
@@ -49,4 +64,11 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_create_ticket/handlers/handler_create_ticket.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "description_sha256_before=_sha256(\"\")" > /dev/null'
+    cwd: .
+- id: dod-omn27663-criterion-line-deploy-probe
+  description: 'Deploy probe: the pushed head carries the criterion line edit path of the ticket node, which the merge base does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_create_ticket/handlers/handler_create_ticket.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "def _edit_criterion(" > /dev/null'
     cwd: .

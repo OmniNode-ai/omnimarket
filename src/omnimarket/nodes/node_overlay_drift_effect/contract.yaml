@@ -29,6 +29,14 @@ handler:
   class: HandlerOverlayDrift
   input_model: omnimarket.nodes.node_overlay_drift_effect.models.model_overlay_drift.ModelOverlayDriftCommand
 
+# OMN-28118: no runtime consumes this node, so the lab proof is the node's own tests.
+lab_proof_surface:
+  runs_by: schedule
+  reason: "The node's own daily systemd user timer runs it on a lab host; it subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host: both revision reads with the subprocess boundary replaced, and the chain events on the in-memory bus"
+    host_classes: [lab]
+
 # HandlerOverlayDrift takes the overlay, host, home, validator, appender and clock as constructor
 # parameters, so the node runs through its own CLI and schedule, not handler_routing.
 

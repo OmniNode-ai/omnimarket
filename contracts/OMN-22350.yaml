@@ -1,0 +1,53 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-22350"
+title: "A harness delegation that ends not_logged_in records which credential leg failed"
+summary: >-
+  The Claude harness runner keeps one closed token per credential mode and cause when no mode gave a login. The attempt
+  record and the delegation terminal carry the tokens; the runner's free text stays off them. Only AC4 is delivered here.
+delivers: ["AC4"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn22350-login-reason-token"
+    statement: "A not_logged_in attempt record says which credential leg failed, as a closed token."
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: a harness delegation that ends not_logged_in keeps a closed per-credential-mode reason token on its attempt record -- falsifier: uv run pytest tests/unit/delegation/test_harness_login_reason_tokens_omn22350.py -q"
+evidence_requirements:
+  - kind: tests
+    description: "The tokens of each credential leg on the receipt, the attempt record and the terminal."
+    command: "uv run pytest tests/unit/delegation/test_harness_login_reason_tokens_omn22350.py -q"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn22350-login-reason-token"
+    description: "A not_logged_in attempt record keeps a closed per-credential-mode token."
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_harness_login_reason_tokens_omn22350.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn22350-deploy-head-content"
+    description: >-
+      Deploy-gate evidence: two handlers-side modules change and no topic, migration or image is added. The process runner at
+      the checked-out head sets the login reason tokens, read from GitHub at that sha; the base does not.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "bash -o pipefail -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_llm_delegation_call_effect/handlers/handler_harness_process_runner.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -F \"login_reasons=\"'"
+        cwd: "."
+  - id: "dod-omn22350-integration-proof"
+    description: >-
+      The pushed head, run on a lab host, passes the focused login-token test. Hosted CI cannot reach the lab, so only the
+      local Done gate runs this unbound check.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-22350 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_harness_login_reason_tokens_omn22350.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."

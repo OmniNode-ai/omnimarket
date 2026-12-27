@@ -27,6 +27,9 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     NodeOverlayNotFoundError,
 )
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    SETTINGS_UNLOADABLE_ERRORS,
+)
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
 from omnimarket.handlers.scheduled_run_guard import ScheduledRunGuard
@@ -106,9 +109,10 @@ class HandlerLabAlarmScheduled:
                 raise NodeOverlayNotFoundError(
                     f"{NODE_NAME}: the overlay is not a lab alarm schedule overlay"
                 )
-        except NodeOverlayNotFoundError as exc:
+        except SETTINGS_UNLOADABLE_ERRORS as exc:
             self._refusals.refuse(exc)
             return None
+        self._refusals.recovered()
         lag = self._run_due(
             request, overlay, self._gate, self._tick, self._build_handler
         )

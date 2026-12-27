@@ -19,17 +19,19 @@ lifecycle: experimental
 node_type: "COMPUTE_GENERIC"
 contract_version:
   major: 0
-  minor: 1
+  minor: 2
   patch: 0
 node_version:
   major: 0
-  minor: 1
+  minor: 2
   patch: 0
 description: >
   Refuses a heavy Bash command (a pytest run over a directory, several files, -n or -m; an all-files
   pre-commit run; a directory mypy check; a build; a Codex exec) when the host's load per core is over
   the bar. A single pytest file with a redirect or -n 0 is not heavy. The refusal names the installed
   onex_lab_run.py shim with --repo, --sha and the push hint read from the directory the command runs in.
+  At any load it refuses a recursive search (grep -r, rg, find, fd) rooted at the home folder itself and
+  says to name a folder; a search of a named folder under it passes.
 input_model:
   name: "ModelHeavyWorkGuardRequest"
   module: "omnimarket.nodes.node_heavy_work_guard_compute.models.model_heavy_work_guard"
@@ -69,7 +71,7 @@ env_dependencies:
   - name: HOME
     required: false
     default: ""
-    description: Home directory that a cd to a tilde path is resolved against.
+    description: Home folder whose recursive search is refused, and that a cd to a tilde path is resolved against.
 descriptor:
   node_archetype: compute
   purity: impure  # runs read-only git commands in the command's directory

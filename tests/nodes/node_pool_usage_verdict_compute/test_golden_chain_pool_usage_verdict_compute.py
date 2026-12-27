@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import importlib
 import json
 from pathlib import Path
@@ -12,7 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
-from omnibase_core.models.event_bus.model_event_message import ModelEventMessage
+from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka
 
 import omnimarket.nodes.node_pool_usage_verdict_compute as node_package
 from omnimarket.nodes.node_pool_usage_verdict_compute.handlers.handler_pool_usage_verdict import (
@@ -22,6 +21,7 @@ from omnimarket.nodes.node_pool_usage_verdict_compute.models import (
     ModelPoolUsageRequest,
     ModelPoolUsageResult,
 )
+from tests.nodes.node_pool_usage_verdict_compute.bus_profiles import run_chain
 
 pytestmark = pytest.mark.unit
 
@@ -113,35 +113,35 @@ def test_golden_chain_json_request_to_one_verdict_per_label() -> None:
     assert wire == result
 
 
-def test_golden_chain_over_the_inmemory_bus_command_topic_to_terminal_event() -> None:
+async def test_golden_chain_over_the_inmemory_bus_and_real_broker(
+    profile_bus: EventBusInmemory | EventBusKafka,
+) -> None:
     """The contract's command topic carries the request; the terminal topic carries the verdicts."""
-    contract = yaml.safe_load((NODE_DIR / "contract.yaml").read_text())
-    command_topic = contract["runtime_dispatch"]["command_topic"]
-    terminal_topic = contract["terminal_event"]
-    node = node_package.NodePoolUsageVerdictCompute()
-    terminal: list[str] = []
+    results, refusals = await run_chain(profile_bus, [REQUEST_JSON])
 
-    async def run() -> None:
-        bus = EventBusInmemory()
-        await bus.start()
-
-        async def collect(message: ModelEventMessage) -> None:
-            terminal.append(bytes(message.value).decode())
-
-        async def serve(message: ModelEventMessage) -> None:
-            request = ModelPoolUsageRequest.model_validate_json(bytes(message.value))
-            await bus.publish(
-                terminal_topic, None, node.handle(request).model_dump_json().encode()
-            )
-
-        await bus.subscribe(terminal_topic, on_message=collect, group_id="golden")
-        await bus.subscribe(command_topic, on_message=serve, group_id="node")
-        await bus.publish(command_topic, None, REQUEST_JSON.encode())
-        await bus.close()
-
-    asyncio.run(run())
-
-    assert len(terminal) == 1
-    direct = node.handle(ModelPoolUsageRequest.model_validate_json(REQUEST_JSON))
-    assert ModelPoolUsageResult.model_validate_json(terminal[0]) == direct
+    assert refusals == []
+    direct = node_package.NodePoolUsageVerdictCompute().handle(
+        ModelPoolUsageRequest.model_validate_json(REQUEST_JSON)
+    )
+    assert results == [direct]
     assert direct.drain_labels == ("bravo-drain",)
+
+
+def test_hosted_ci_runs_both_chains_on_redpanda_and_refuses_skips() -> None:
+    """The chains pass in memory without a broker; this fails if the real one is unused."""
+    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    steps = [
+        step
+        for job in workflow["jobs"].values()
+        for step in job.get("steps", [])
+        if step.get("env", {}).get("ONEX_POOL_USAGE_VERDICT_TEST_PROFILE") == "redpanda"
+    ]
+
+    assert len(steps) == 1
+    arguments = steps[0]["run"].split()
+    chains = {
+        f"tests/nodes/node_pool_usage_verdict_compute/test_{kind}_chain_pool_usage_verdict_compute.py"
+        for kind in ("golden", "error")
+    }
+    assert chains <= set(arguments)
+    assert "--refuse-skips" in arguments

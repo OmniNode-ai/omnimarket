@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-19092
+title: "The emit drain reads the one shared Kafka permanent verdict"
+summary: "node_event_emit_effect drops its own topic ACL predicate and reads classify_permanent_kafka_failure from omnibase_infra (omnibase_infra#5005), the last private definition the ticket names. What the drain does with the verdict is unchanged."
+delivers: [AC1, AC2, AC3, AC4, AC5]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-one-permanent-verdict
+    statement: One declaration answers whether a Kafka failure is permanent, and the callers consume it.
+    acceptance:
+      - id: AC1
+        statement: "AC1: One declaration answers \"is this Kafka failure permanent\", and it can express BOTH a connect-time authentication rejection and a publish-time topic authorization refusal without either caller having to widen it locally. Falsifier: a caller still keeps a private list beside the shared one."
+      - id: AC2
+        statement: "AC2: The shared answer keys on exception type and walks the cause chain, never on message text. Falsifier: any string match on an exception message; the transport sanitizes its messages before they escape, so a text match is a second definition that diverges the first time a broker rewords a response."
+      - id: AC3
+        statement: "AC3: Each caller keeps its own decision about WHAT TO DO with a permanent verdict. Connect raises at once; publish fails that attempt and reports a typed error. Falsifier: the consolidation also unifies the handling and changes one caller's behaviour as a side effect."
+      - id: AC4
+        statement: "AC4: A positive control proves the transient cases still retry after the consolidation. Falsifier: only the permanent cases are covered, which is how a shared predicate quietly grows until it swallows the retry feature entirely."
+      - id: AC5
+        statement: "AC5: The layering is resolved explicitly rather than by where the code happened to be written. The predicate today lives in omnimarket while two of its three consumers are in omnibase_infra, which is backwards under the repo layering rule. Falsifier: the shared definition lands in a layer above one of its consumers."
+evidence_requirements:
+  - kind: tests
+    description: The emit drain's shared-verdict and quarantine cases pass at the pushed head.
+    command: uv run pytest tests/unit/nodes/node_event_emit_effect/test_emit_reads_shared_kafka_verdict_omn19092.py tests/unit/nodes/node_event_emit_effect/test_quarantine_unpublishable_omn18627.py tests/unit/nodes/node_event_emit_effect/test_quarantine_payload_too_large_omn19513.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn19092-emit-reads-shared-verdict
+    description: "The drain imports the shared classifier and keeps no topic ACL definition (AC1, AC5); a wrapped refusal is quarantined by type and a look-alike message is not (AC2); only a topic authorization refusal is quarantined, a connect authentication rejection stays spooled (AC3); connection, timeout and leadership failures stay spooled and go out on the next call (AC4)."
+    source: manual
+    binds_ac: [AC1, AC2, AC3, AC4, AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_event_emit_effect/test_emit_reads_shared_kafka_verdict_omn19092.py -q -n 0 --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn19092-deploy-head-content
+    description: "Deploy-gate evidence: the emit handler changes; no topic, migration or image is added. The handler at the checked-out head, read from GitHub at that sha, asks the shared classifier; the base does not."
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "bash -o pipefail -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_event_emit_effect/handlers/handler_event_emit_effect.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -F \"classify_permanent_kafka_failure(exc)\"'"
+        cwd: .
+  - id: dod-omn19092-integration-proof
+    description: "On a lab host, at the pushed sha, the emit node's cases run through the lab work unit."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-19092 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_event_emit_effect -q --no-cov"
+        cwd: .

@@ -16,17 +16,44 @@ from typing import Any
 
 import yaml
 
-from omnimarket.handlers.node_overlay_reader import find_node_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayError,
+    find_node_overlay,
+    load_structured_overlay,
+)
+from omnimarket.models.overlay_documents.model_review_voter_models_overlay import (
+    ModelReviewVoterModelsOverlay,
+)
 
 Finding = tuple[str, str, str, str]
 
 
-def packaged_checks() -> list[dict[str, Any]]:
+def _with_model_ids(
+    check: Mapping[str, Any], environ: Mapping[str, str] | None
+) -> dict[str, Any]:
+    """The check with the expected ids its setting holds; an unread setting never matches."""
+    overlay_id = check.get("model_ids_overlay")
+    if not overlay_id:
+        return dict(check)
+    try:
+        ids = sorted(
+            load_structured_overlay(
+                str(overlay_id), ModelReviewVoterModelsOverlay, environ
+            ).models.values()
+        )
+    except (NodeOverlayError, OSError):
+        ids = []
+    return {**check, "model_ids": ids or [f"unset-setting:{overlay_id}"]}
+
+
+def packaged_checks(
+    environ: Mapping[str, str] | None = None,
+) -> list[dict[str, Any]]:
     """The two standing invariants; no cached reading or cached configuration."""
     data = yaml.safe_load(
         (Path(__file__).parents[1] / "ruling_checks.yaml").read_text(encoding="utf-8")
     )
-    return list(data["checks"])
+    return [_with_model_ids(check, environ) for check in data["checks"]]
 
 
 def evaluate_check(check: Mapping[str, Any], reading: Any) -> Finding | None:

@@ -215,17 +215,24 @@ class HandlerProdRuntimeArgocdSync:
                 EnumGateCheck.SYNC,
                 f"the sync of {target.application} to {revision} did not start",
             )
-        if not self._argo.wait_synced(revision, target.sync_timeout_seconds):
+        reading = self._argo.wait_synced(revision, target.sync_timeout_seconds)
+        if not reading.settled:
             return failed(
                 EnumGateCheck.SYNC,
-                f"{target.application} did not reach Synced, Healthy and Succeeded at {revision} "
-                f"within {target.sync_timeout_seconds}s",
+                f"{target.application} did not settle at {revision} within "
+                f"{target.sync_timeout_seconds}s: {reading.why_unsettled()}",
+            )
+        settled_detail = f"{target.application} synced to {revision}"
+        if reading.prunable:
+            settled_detail += (
+                f"; {len(reading.prunable)} resource(s) await pruning and did not "
+                f"block: {', '.join(reading.prunable)}"
             )
         checks.append(
             ModelGateCheckResult(
                 check=EnumGateCheck.SYNC,
                 passed=True,
-                detail=f"{target.application} synced to {revision}",
+                detail=settled_detail,
             )
         )
 

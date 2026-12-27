@@ -110,6 +110,31 @@ def test_refusal_alarm_within_ten_minutes_of_the_first_row_of_each_cause() -> No
         assert alarm.orchestrator == ORCHESTRATOR
 
 
+def test_refusal_alarm_is_raised_once_when_a_later_lane_hits_the_same_cause() -> None:
+    """A second lane refused with exit 69 after the alarm adds no second alarm row or message."""
+    key = "pr-create-refusal:reader-exit-69"
+    ports = FakePorts(rows_until(at("2026-11-23T08:28:50Z")))
+    assert key in causes(fire(at("2026-11-23T08:28:50Z"), ports))
+    ports.rows.append(
+        "2026-11-23T08:30:00Z | STATUS | lane=second-lane-0830 | ticket=OMN-26433 |"
+        " PR-DUPLICATE-GUARD unchecked, reader pr-duplicate-guard-claims exit 69"
+    )
+
+    again = fire(at("2026-11-23T08:40:00Z"), ports)
+
+    assert key not in causes(again)
+    assert key not in [resolved.cause for resolved in again.resolved]
+    written = [row for _, rows in ports.appends for row in rows]
+    assert sum(f"| cause={key} |" in row for row in written) == 1
+    assert (
+        sum(
+            " | MSG | " in row and "pr-create-refusal on reader-exit-69" in row
+            for row in written
+        )
+        == 1
+    )
+
+
 def test_seam_not_working_alarm_within_ten_minutes_of_the_first_reading() -> None:
     """The work-ledger-query seam read NOT_WORKING at 12:35:24Z; the answerer stayed silent until 20:00Z."""
     ports = FakePorts(rows_until(at("2026-11-23T12:40:24Z")))

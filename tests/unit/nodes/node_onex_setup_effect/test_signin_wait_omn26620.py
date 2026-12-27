@@ -44,7 +44,7 @@ async def test_signin_wait_hints(
     app = _app(onex)
     async with app.run_test() as pilot:
         await pilot.pause(0.3)
-        await _choose(pilot, 0)
+        await _choose(pilot, app, "sign-in")
         said = _said(app)
     assert "Waiting" in said, said
     # Amended 2026-12-06 (operator: key names lowercase in sentences too).
@@ -72,7 +72,7 @@ async def test_esc_hint_shows_before_the_first_line(disk: _Disk) -> None:
     app = _app(onex)
     async with app.run_test() as pilot:
         await pilot.pause(0.3)
-        await _choose(pilot, 0)
+        await _choose(pilot, app, "sign-in")
         said = _said(app)
     # Amended 2026-12-06 (operator: key names lowercase in sentences too).
     assert "esc cancel" in said, said

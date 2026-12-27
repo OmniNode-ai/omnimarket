@@ -27,6 +27,8 @@ from omnibase_core.enums.enum_delegation_traffic_class import (
 )
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from omnimarket.models.model_code_job import ModelCodeInterface
+
 #: The tool_use rubric's turn budget (delegation_class_rubrics.v1.yaml).
 MAX_TURNS_CEILING = 100
 #: Actions one turn may carry.
@@ -109,6 +111,8 @@ class EnumCodeEditStatus(StrEnum):
     BUDGET_EXHAUSTED = "budget_exhausted"
     DELEGATE_FAILED = "delegate_failed"
     INFRA_ERROR = "infra_error"
+    #: The last model call was cut off by time: not a pass, not a wrong answer (OMN-28279).
+    CUT_OFF = "cut_off"
 
 
 class ModelDeclaredCheck(BaseModel):
@@ -185,6 +189,11 @@ class ModelDelegatedCodeEditRequest(BaseModel):
         description="How many finish calls over an empty diff end the loop as no_change.",
     )
     task_type: Literal["code_generation"] = "code_generation"
+    code_interface: ModelCodeInterface | None = Field(
+        default=None,
+        description="The names the job must write. With one, the job is sized before "
+        "the first model turn and split when over the stored limit (OMN-28244).",
+    )
     caller_lane: str | None = Field(
         default=None,
         description="The ledger lane each onex delegate run is attributed to.",
@@ -301,6 +310,17 @@ class ModelTurnReply(BaseModel):
     model: str = ""
     #: The model revision the endpoint reported for this turn's response; empty when it reported none (OMN-24173).
     model_revision: str = ""
+    #: The routing backend the turn's receipt names; empty when it named none.
+    backend_id: str = ""
+    #: This turn's call was cut off by time, so it carries no answer (OMN-28279).
+    cut_off: bool = False
+    #: Calls of this turn that were cut off before this one was asked.
+    earlier_cut_off: int = Field(default=0, ge=0)
+
+    def after(self, earlier: ModelTurnReply) -> ModelTurnReply:
+        """This reply, counting the cut-off calls of the attempt it retried."""
+        count = earlier.earlier_cut_off + earlier.cut_off
+        return self.model_copy(update={"earlier_cut_off": count})
 
 
 class ModelObservation(BaseModel):

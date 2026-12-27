@@ -54,6 +54,10 @@ in_process_handlers:
     handler:
       module: omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_live_probe
       class: HandlerLiveProbe
+  contract_surface:
+    handler:
+      module: omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_contract_surface
+      class: HandlerContractSurface
   select_tests:
     handler:
       module: omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_test_selection
@@ -86,6 +90,9 @@ output_model:
 
 runtime_dispatch:
   external_trigger: "The pool driver calls `python -m omnimarket.nodes.node_lab_proof_judge_compute pool-run` (or changed-path-live) with one JSON request on stdin; the node answers with one JSON result on stdout."
+  on_demand:
+    command: python -m omnimarket.nodes.node_lab_proof_judge_compute <verb> with one JSON request on stdin (contract-surface reads the touched node directories instead)
+    owner: OmniNode Platform Team
 
 topics:
   lab_proof_judge_requested: onex.cmd.omnimarket.lab-proof-judge-requested.v1

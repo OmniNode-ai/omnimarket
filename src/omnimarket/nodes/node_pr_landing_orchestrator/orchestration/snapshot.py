@@ -29,6 +29,7 @@ OBSERVED; it is not part of the snapshot.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from datetime import datetime
 
 from omnimarket.events.pr_landing_github.model_github_pr_state_fact import (
@@ -117,8 +118,8 @@ def snapshot_observations(
 
     kinds = EnumPrLandingObservationKind
     if fact.merged:
-        if landing is not None:
-            observe(kinds.MERGED, head=fact.head_sha)
+        # A prompted PR can merge before its first correlated read returns.
+        observe(kinds.MERGED, head=fact.head_sha)
         return tuple(out)
     if fact.state == "closed":
         if landing is not None:
@@ -134,24 +135,41 @@ def snapshot_observations(
     if fact.head_sha != landing.head_sha:
         observe(kinds.PUSHED, head=fact.head_sha, flags=True)
         return tuple(out)
-    head = landing.head_sha
+    for kind in _same_head_changes(landing, fact, held=held, tickets=tickets):
+        observe(
+            kind,
+            head=landing.head_sha,
+            flags=kind
+            in (kinds.READY_FOR_REVIEW, kinds.HOLD_LIFTED, kinds.TITLE_EDITED),
+        )
+    return tuple(out)
+
+
+def _same_head_changes(
+    landing: ModelPrLandingState,
+    fact: ModelGithubPrStateFact,
+    *,
+    held: bool,
+    tickets: tuple[str, ...],
+) -> Iterator[EnumPrLandingObservationKind]:
+    """Yield the reducer's draft, hold, title and arm changes in order."""
+    kinds = EnumPrLandingObservationKind
     if fact.draft and not landing.draft:
-        observe(kinds.CONVERTED_TO_DRAFT, head=head)
+        yield kinds.CONVERTED_TO_DRAFT
     elif landing.draft and not fact.draft:
-        observe(kinds.READY_FOR_REVIEW, head=head)
+        yield kinds.READY_FOR_REVIEW
     if held and not landing.held:
-        observe(kinds.HOLD_APPLIED, head=head)
+        yield kinds.HOLD_APPLIED
     elif landing.held and not held:
-        observe(kinds.HOLD_LIFTED, head=head)
+        yield kinds.HOLD_LIFTED
     if tickets != landing.ticket_ids:
-        observe(kinds.TITLE_EDITED, head=head)
+        yield kinds.TITLE_EDITED
     if (
         landing.state is EnumPrLandingState.ARMED
         and landing.armed is EnumPrLandingArmMethod.AUTO_MERGE
         and not fact.auto_merge_armed
     ):
-        observe(kinds.DISARMED, head=head)
-    return tuple(out)
+        yield kinds.DISARMED
 
 
 __all__: list[str] = [

@@ -417,7 +417,8 @@ class TestGradedResponsesKeepTheirScoreAndGetAVerdict:
         assert isinstance(terminal, ModelDelegationFailed)
         assert terminal.operational_outcome is _OUTCOME.QUALITY_REJECTED
         assert terminal.content_verdict is _VERDICT.UNUSABLE
-        assert terminal.quality_score == pytest.approx(1.0)
+        # OMN-19016: a refused answer never reads at or above the bar.
+        assert terminal.quality_score == 0.0
 
 
 class TestGateOutcomePair:
@@ -753,6 +754,7 @@ class TestConstructionFailureIsTheReservedPair:
         assert terminal.content_verdict is _VERDICT.UNDETERMINED
         assert terminal.quality_score is None
         assert terminal.terminal_failure_reason == "terminal_construction_failed"
+        assert terminal.tenant_id == "tenant-of-the-run"
 
 
 class _ConstructionInputs:
@@ -761,6 +763,7 @@ class _ConstructionInputs:
     def __init__(self, cid: UUID) -> None:
         self.correlation_id = cid
         self.task_type = "test"
+        self.tenant_id = "tenant-of-the-run"
         self.model_used = "qwen3-coder-30b"
         self.endpoint_url = "http://lab-llm.invalid:8000/v1/chat/completions"
         self.content = "def test_x():\n    assert True"

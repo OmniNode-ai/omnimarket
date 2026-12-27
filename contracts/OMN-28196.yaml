@@ -1,0 +1,57 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-28196"
+title: "The queue refuses a continued pull request that declares no criteria instead of asking its author to narrow the list"
+summary: >-
+  declare_row_proves takes a job's criteria from the contract's delivers labels or the labels the pull request title names. With
+  neither it refuses the row and gives the proves cell to add, so no job starts with a list its author has to change after the claim.
+  AC3 is read on the lab placer's image after the merge.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28196-scope-refused"
+    statement: "a continued pull request that declares no criterion is refused before the claim"
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: declare_row_proves refuses a continued pull request on an open ticket when neither its contract nor its title names an open criterion one lane can show, the refusal gives the `proves:` cell to add with the open labels, and no answer tells the author to change `delivers:` or choose a criterion after the claim -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_proves_declare.py -q -k scope_refused in omnimarket, which fails at the merge base"
+      - id: "AC2"
+        statement: "AC2: build_producer_row answers such a row as refused with that reason and writes no brief, and a row whose contract or title names a label is written with exactly those labels -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_producer_row.py -q -k scope in omnimarket, which fails at the merge base"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28196-scope-refused"
+    description: >-
+      Three recorded pull requests that declared no criterion are refused with the exact cell to add, and the cell is one the lane runner
+      reads whole. The three cases fail on the code at the merge base, which names every open label and asks the author to narrow it.
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_proves_declare.py -q --no-cov -p no:randomly -k scope_refused"
+        cwd: "."
+  - id: "dod-omn28196-producer-row"
+    description: >-
+      The producer's one call answers refused, with no brief, for a row with no declared criterion, and writes exactly the contract's or
+      the title's labels otherwise. The refused case fails on the code at the merge base.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_producer_row.py -q --no-cov -p no:randomly -k scope"
+        cwd: "."
+  - id: "dod-omn28196-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the queue intake tests pass. It binds no acceptance criterion; AC3 is read on the placer's image
+      after the merge.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28196 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q --no-cov -p no:randomly"
+        cwd: "."

@@ -8,6 +8,11 @@ ones the deployed lane answered, which is every one whose answering backend does
 answering backend is not a deployed answer (SQL ``NOT LIKE`` over NULL excludes it too). ``failed_rate`` is the share of the
 window's real, non-shadow rows that did not end ``terminal_ok``. The window, the prefix, the data source word and every bound are
 the overlay's (``ModelDelegationRateOverlay``); nothing here has a default.
+
+The overlay's optional ``day`` section adds a second, longer window (24 hours where the floor owner sets it). Over its real,
+non-shadow rows ``unfinished_share`` is the share that did not end ``terminal_ok``, and ``failures_without_reason`` counts and
+names the ones among those that carry no typed ``terminal_failure_cause``, or a cause and no words beside it where the source
+reads the words (OMN-18925). With no ``day`` section neither is reported.
 """
 
 from __future__ import annotations
@@ -36,8 +41,18 @@ class ModelDelegationRateBounds(BaseModel):
     max_failed_rate: float = Field(ge=0.0, le=1.0)
 
 
+class ModelDelegationRateDay(BaseModel):
+    """The long window and its bounds. The share must be under its bound, the count at or under its bound."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    window_seconds: int = Field(ge=60)
+    unfinished_share_below: float = Field(gt=0.0, le=1.0)
+    max_failures_without_reason: int = Field(ge=0)
+
+
 class ModelDelegationRateOverlay(BaseModel):
-    """The overlay of node_delegation_completion_rate_compute. No key has a default."""
+    """The overlay of node_delegation_completion_rate_compute. No number has a default; an absent ``day`` reads no day."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -48,6 +63,7 @@ class ModelDelegationRateOverlay(BaseModel):
     row_lane: str = Field(min_length=1)
     row_src: str = Field(min_length=1)
     bounds: ModelDelegationRateBounds
+    day: ModelDelegationRateDay | None = None
 
 
 class ModelDelegationEventFact(BaseModel):
@@ -61,6 +77,10 @@ class ModelDelegationEventFact(BaseModel):
     terminal_ok: bool | None
     quality_gate_passed: bool | None
     answering_backend: str | None
+    correlation_id: str | None = None
+    failure_cause: str | None = None
+    #: Whether the row has words beside its cause; None where the source does not read them. The words never leave the source.
+    says_why: bool | None = None
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -104,6 +124,9 @@ class ModelDelegationCompletionRate(BaseModel):
     window_seconds: int
     read_at: AwareDatetime
     ledger_row: str
+    unfinished_share: float | None = None
+    failures_without_reason: int | None = None
+    failures_without_reason_ids: tuple[str, ...] = ()
 
 
 __all__: list[str] = [
@@ -111,5 +134,6 @@ __all__: list[str] = [
     "ModelDelegationCompletionRateRequest",
     "ModelDelegationEventFact",
     "ModelDelegationRateBounds",
+    "ModelDelegationRateDay",
     "ModelDelegationRateOverlay",
 ]

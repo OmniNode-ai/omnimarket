@@ -152,6 +152,29 @@ def test_a_repository_with_no_analysis_is_a_completed_unavailable_answer(
     assert answer["result"]["alerts"] == []
 
 
+def test_a_server_fault_is_a_completed_typed_refusal_on_the_bus(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = RecordedGatewayTransport(
+        [
+            JsonExchange(
+                get(_PR_URL),
+                json_response({"message": "Server Error"}, status=500),
+            )
+        ]
+    )
+    _install(monkeypatch, _gateway_bus(transport))
+
+    result = _run(["code-scanning-alerts", f"{REPO}#6096"])
+
+    assert result.exit_code == 0, result.output
+    answer = _answer(result)
+    assert answer["outcome"] == "completed"
+    assert answer["result"]["available"] is False
+    assert answer["result"]["unavailable_reason"] == "transport_failure"
+    assert answer["result"]["alerts"] == []
+
+
 def test_the_result_and_alert_shapes_are_pinned() -> None:
     assert set(ModelCodeScanningAlert.model_fields) == {
         "number",

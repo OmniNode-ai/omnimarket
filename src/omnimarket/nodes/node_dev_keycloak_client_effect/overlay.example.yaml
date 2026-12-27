@@ -16,9 +16,9 @@ keycloak:
   client_protocol_mappers_path_template: /admin/realms/{realm}/clients/{client_uuid}/protocol-mappers/models
   client_protocol_mapper_path_template: /admin/realms/{realm}/clients/{client_uuid}/protocol-mappers/models/{mapper_id}
 bootstrap:
-  env_file: .example/.env
-  username_name: ADMIN_USERNAME
-  password_name: ADMIN_PASSWORD
+  username: example-bootstrap-admin
+  secret_folder: /example/keycloak
+  secret_key: KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD
   admin_client_id: admin-cli
 client:
   client_id: provisioner-client

@@ -33,6 +33,13 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayNotFoundError,
     load_structured_overlay,
 )
+from omnimarket.nodes.node_workflow_gateway_effect.container.container_workflow_gateway import (
+    build_tenant_key_register,
+    build_workflow_contracts_read,
+    build_workflow_receipt_read,
+    build_workflow_status_read,
+    build_workflow_submit,
+)
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.adapters_memory import (
     InProcessTokenBucketLimiter,
 )
@@ -242,7 +249,7 @@ class OverlayWorkflowGatewayDependencies:
         return WorkflowGatewayDependencies(
             identity=identity,
             api_key_header=overlay.api_key.header,
-            submit=HandlerWorkflowSubmit(
+            submit=build_workflow_submit(
                 catalog=catalog,
                 store=store,
                 publisher=publisher,
@@ -251,12 +258,12 @@ class OverlayWorkflowGatewayDependencies:
                 clock=lambda: datetime.now(UTC),
                 new_uuid=uuid4,
             ),
-            status=HandlerWorkflowStatusRead(store=store),
-            receipt=HandlerWorkflowReceiptRead(store=store),
-            contracts=HandlerWorkflowContractsRead(catalog=catalog),
+            status=build_workflow_status_read(store=store),
+            receipt=build_workflow_receipt_read(store=store),
+            contracts=build_workflow_contracts_read(catalog=catalog),
             max_body_bytes=int(config["http"]["max_body_bytes"]),
             # No injected store or bus: the intake builds its own, with its writer identity.
-            tenant_keys=HandlerTenantKeyRegister(),
+            tenant_keys=build_tenant_key_register(),
             closers=(publisher.close, pool.close),
         )
 

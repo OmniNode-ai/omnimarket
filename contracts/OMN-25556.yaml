@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-25556
+title: "The lane-brief context pack names the delegation rung that assembled each judgement tier, refuses a Claude rung, and fills its ledger tier from node_context_source_ledger_effect"
+summary: "node_enola_graph_effect says where the first-party names that named files import are defined, and the lane-brief context pack carries those as file and line ranges, marking the names the graph did not link. AC1 to AC4 are not delivered here."
+delivers: [AC5]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: [public_api]
+requirements:
+  - id: req-contract-ranges-in-the-pack
+    statement: A lane-brief context pack carries the contracts of the parts the named files work with as ranges from a graph reading.
+    acceptance:
+      - id: AC5
+        statement: "AC5: a lane-brief context pack carries the contracts of the parts the named files work with, as file and line ranges from a node_enola_graph_effect reading, and marks names the graph did not link -- falsifier: uv run pytest tests/nodes/node_context_pack_orchestrator/test_lane_brief_contract_ranges.py -q --no-cov fails at the merge base, where the file is absent"
+evidence_requirements:
+  - kind: tests
+    description: The contract range cases pass at the pushed head.
+    command: uv run pytest tests/nodes/node_context_pack_orchestrator/test_lane_brief_contract_ranges.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn25556-contract-ranges
+    description: "AC5: the node's reading on recorded facts links the imported parts to ranges, the pack carries them inside its hash, and unlinked and unread names are marked."
+    source: manual
+    binds_ac: [AC5]
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_context_pack_orchestrator/test_lane_brief_contract_ranges.py -q --no-cov -p no:randomly
+        cwd: .
+  - id: dod-omn25556-integration-proof
+    description: "AC5: on a lab host, at the pushed sha, the contract range cases run through the lab work unit."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25556 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_context_pack_orchestrator/test_lane_brief_contract_ranges.py -q --no-cov
+        cwd: .

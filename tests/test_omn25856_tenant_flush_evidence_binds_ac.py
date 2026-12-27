@@ -14,6 +14,9 @@ from typing import Any
 import pytest
 import yaml
 
+from omnimarket.nodes.node_dod_verify.services.ac_binding_retirements import (
+    resolve_retirements,
+)
 from omnimarket.nodes.node_dod_verify.services.occ_replay import (
     carried_evidence_ids,
     must_fail_control_line,
@@ -55,15 +58,28 @@ def test_criterion_ids_are_unique() -> None:
 
 
 def test_item_binds_a_declared_or_retired_criterion() -> None:
-    # The live ticket carries AC1 to AC6; the item's own criterion was retired from it, and the
-    # contract records that retirement instead of declaring a criterion the ticket no longer has.
+    # The item's criterion was retired from the ticket, and the contract records that retirement.
     document = _document()
     bound = set(_item(document).get("binds_ac", []))
     assert bound, "the tenant provisioning item binds no criterion"
-    declared = _declared_acs(document)
-    retired = _retired(document).get(ITEM_ID, set())
-    assert bound <= declared | retired
-    assert not (bound & declared) or not (bound & retired)
+    assert bound <= _declared_acs(document) | _retired(document).get(ITEM_ID, set())
+
+
+def test_retired_binding_does_not_count_for_a_reused_label() -> None:
+    # The ticket reused AC16 for the recorded-copy criterion. The verifier must keep this item's claim on
+    # the old AC16 withdrawn, and another item must be the one that binds the new one.
+    document = _document()
+    reused = _retired(document).get(ITEM_ID, set()) & _declared_acs(document)
+    assert reused == {"AC16"}
+    withdrawn = resolve_retirements(document["dod_evidence"]).pairs
+    for label in reused:
+        assert (ITEM_ID, label) in withdrawn
+        assert [
+            item["id"]
+            for item in document["dod_evidence"]
+            if label in item.get("binds_ac", [])
+            and (item["id"], label) not in withdrawn
+        ] == ["dod-omn25856-ac16-recorded-copy"]
 
 
 def test_control_accepts_the_item_as_own_evidence() -> None:

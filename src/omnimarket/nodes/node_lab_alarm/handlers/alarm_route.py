@@ -4,7 +4,8 @@
 
 The router is the delivery port node_lab_alarm's conditions hand their verdicts to. It wraps the existing delivery
 (node_lab_alarm_deliver_effect's HandlerLabAlarmDeliver) and changes only where that delivery's channel posts go;
-the episode rule (a subject posts when it ENTERS the alarm state and not again until its condition reads OK), the
+the episode rule (a subject posts when it ENTERS the alarm state, and again only past the delivery's repeat
+interval while it still reads ALARM; PAGE and FIX-CAUSE only), the
 ledger row and its dedupe window, and the owner route stay the delivery's own. There is no second dedupe layer:
 
 - PAGE and FIX-CAUSE: the delivery posts as it always has (once per new condition); when the condition's OK ends

@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27305"
+title: "Four merged omnimarket nodes read NOT RUNNING on the dev runtime: each contract names what runs it"
+summary: >-
+  None of the four nodes subscribes to a topic. Each contract already named an on-demand command with its owner. Two also
+  have a caller in this repository that the contract did not list: the auto-merge workflow runs the landing proof gate,
+  and the agent message client adapter runs the agent message node. Both contracts now list it under
+  runtime_dispatch.callers. The stability gateway key and dev identity nodes write identities and keys and stay
+  on-demand only; no schedule is added. Delivers AC1, on the reading that an on-demand command with an owner is a
+  declared trigger for those two; AC2 is a dev runtime reading and stays unbound.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27305-triggers-declared"
+    statement: "Each of the four nodes names what runs it in its contract, and a test reads the real contracts."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: each of the six has either a declared trigger (a schedule entry or the producer that emits its input) merged with lab proof of the exact head, or a contract-file reading that shows it is a library or CI-only by design -- falsifier: uv run pytest of the contract test for the trigger and the lab receipt"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27305-four-triggers"
+    description: >-
+      The trigger test reads the four real contracts: each on-demand command names its node and carries an owner, the
+      landing proof gate lists the auto-merge workflow as a caller and the agent message node lists the client adapter,
+      each caller file holds the call, and the repository's trigger declaration check reports no finding over the four.
+      The two caller assertions fail at the merge base. It also feeds the last stage of the deploy check below and fails
+      when that stage exits before its input ends, which under pipefail ends the check with exit 141.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/contracts/test_four_nodes_declare_their_trigger_omn27305.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27305-deploy"
+    description: >-
+      Deploy assessment: the change adds a declaration to two node contracts and no handler code. The check reads the
+      landing proof gate contract from the repository at the commit under test and fails when the declared caller is absent.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_landing_proof_gate_compute/contract.yaml?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c 'path: .github/workflows/auto-merge.yml'"
+        cwd: "."
+  - id: "dod-omn27305-integration-proof"
+    description: >-
+      Hosted CI is not the lab, so only the local Done gate runs this unbound check: the trigger test runs on a lab host
+      at the pushed sha.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane omn-27305-proof -- uv run --frozen pytest tests/unit/contracts/test_four_nodes_declare_their_trigger_omn27305.py -q --no-cov -p no:randomly"
+        cwd: "."

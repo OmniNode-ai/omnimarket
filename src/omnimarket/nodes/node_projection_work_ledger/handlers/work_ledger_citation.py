@@ -27,14 +27,14 @@ from itertools import accumulate
 from pathlib import PurePosixPath
 
 from omnimarket.events.model_ledger_row_event import work_ledger_row_id
-from omnimarket.nodes.node_projection_work_ledger.handlers.work_ledger_history_files import (
-    LIVE_KEY,
-    LedgerHistory,
-)
-from omnimarket.nodes.node_projection_work_ledger.models.model_work_ledger_history import (
+from omnimarket.models.work_ledger_history import (
     ModelCitationEntry,
     ModelCitationResolution,
     ModelHistoryImportPlan,
+)
+from omnimarket.nodes.node_projection_work_ledger.handlers.work_ledger_history_files import (
+    LIVE_KEY,
+    LedgerHistory,
 )
 
 # The fields that count as acknowledging or continuing another row (the guard's ACK and

@@ -4,8 +4,8 @@
 
 Given a tenant id the run reads that tenant over the bus (the runtime's tenant read command), creates the named user,
 sets the user's tenant attributes (the ones the sign-in client's mappers turn into the tenant claims), signs in and
-reads the claims back out of the token it got: the audience and the two tenant claims the inference-credentials route's
-identity resolver checks. It never asks the runtime to provision a tenant in this mode. Every name (attributes, claims,
+reads the claims back out of the token it got: the audience, the two tenant claims the inference-credentials route's
+identity resolver checks, and the principal_id onex-api's signed-in reads require. It never asks the runtime to provision a tenant in this mode. Every name (attributes, claims,
 audience, topics) comes from the contract; the seams below check them against the repo's own edge resolver and the
 sign-in client overlay.
 """
@@ -208,6 +208,7 @@ def _keycloak(**overrides: Any) -> FakeBindKeycloak:
         "mappers": {
             binding.tenant_id_attribute: binding.tenant_id_claim,
             binding.tenant_slug_attribute: binding.tenant_slug_claim,
+            binding.principal_id_attribute: binding.principal_id_claim,
         },
     }
     fields.update(overrides)
@@ -280,13 +281,53 @@ def test_a_user_is_bound_to_the_existing_tenant_and_the_token_carries_the_claims
         "aud",
         binding.tenant_id_claim,
         binding.tenant_slug_claim,
+        binding.principal_id_claim,
     ]
     assert [r.tenant_id for r in reader.requests] == [TENANT_ID]
     # The attributes the mappers read were written on the user, by the contract's names.
     (put,) = transport.put_bodies
     assert put["attributes"][binding.tenant_id_attribute] == [str(TENANT_ID)]
     assert put["attributes"][binding.tenant_slug_attribute] == [TENANT_SLUG]
+    assert put["attributes"][binding.principal_id_attribute] == [f"t-{TENANT_ID.hex}"]
     assert list(transport.users) == [USERNAME]
+
+
+def test_the_bound_token_carries_every_claim_a_signed_in_onex_api_read_requires() -> (
+    None
+):
+    """Seam: onex-api answers 401 tenant_not_provisioned unless a signed-in token holds all three (OMN-27397).
+
+    The attribute and claim names are written out here, not read from the binding, so a binding that stops naming one
+    of them fails this test.
+    """
+    transport = _keycloak(
+        mappers={name: name for name in ("tenant_id", "tenant_slug", "principal_id")}
+    )
+    result = _bind(
+        _rig(transport, FakeTenantReader(), FakeTenantProvisioner(), binding=_binding())
+    )
+    assert result.outcome is EnumDevIdentityOutcome.BOUND
+    token = transport._signed_token({"username": USERNAME})
+    claims = jwt.decode(token, options={"verify_signature": False})
+    assert claims["tenant_id"] == str(TENANT_ID)
+    assert claims["tenant_slug"] == TENANT_SLUG
+    assert claims["principal_id"] == f"t-{TENANT_ID.hex}"
+
+
+def test_a_client_with_no_principal_mapper_fails_the_readback_naming_the_claim() -> (
+    None
+):
+    binding = _binding()
+    result, transport, _, _ = _bound(
+        mappers={
+            binding.tenant_id_attribute: binding.tenant_id_claim,
+            binding.tenant_slug_attribute: binding.tenant_slug_claim,
+        }
+    )
+    assert result.outcome is EnumDevIdentityOutcome.TOKEN_CLAIMS_MISMATCH
+    assert binding.principal_id_claim in result.detail
+    assert result.cleanup is EnumDevIdentityCleanup.DELETED
+    assert USERNAME not in transport.users
 
 
 def test_binding_never_asks_the_runtime_to_provision_a_tenant() -> None:

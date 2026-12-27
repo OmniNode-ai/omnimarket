@@ -53,7 +53,6 @@ from omnimarket.codegen.models import (
     ModelCodegenHandlerTestCommand,
     ModelCodegenHandlerTestResult,
     ModelCodegenSerializeOutcome,
-    ModelCodegenSpec,
     ModelCodegenTypecheckOutcome,
     ModelCodegenValidationOutcome,
     ModelFileWriteCommand,
@@ -68,6 +67,7 @@ from omnimarket.contract_assembly.models import (
     ModelContractAssemblyRequest,
     ModelContractDocument,
 )
+from omnimarket.models.model_codegen_spec import ModelCodegenSpec
 from omnimarket.nodes.node_codegen_file_writer_effect.handlers.handler_codegen_file_writer import (
     HandlerCodegenFileWriter,
 )
@@ -88,6 +88,12 @@ from omnimarket.nodes.node_generated_code_validator.models.model_generated_code_
 )
 from omnimarket.nodes.node_hybrid_codegen_orchestrator.handlers.handler_hybrid_codegen_orchestrator import (
     HandlerHybridCodegenOrchestrator,
+)
+from omnimarket.nodes.node_hybrid_codegen_orchestrator.handlers.program_structure import (
+    render_decision_frame,
+)
+from omnimarket.nodes.node_llm_codegen_effect.handlers.decision_join import (
+    join_answer,
 )
 from omnimarket.nodes.node_llm_codegen_effect.handlers.handler_llm_codegen import (
     HandlerLlmCodegen,
@@ -167,62 +173,27 @@ _OUTCOME_TOPIC: dict[type[BaseModel], str] = {
     ModelCodegenSerializeOutcome: _T_SERIALIZE_OUTCOME,
 }
 
-# A clean node that passes BOTH the real validator and real mypy.
+_SIGNATURE = (
+    "def decide(request: ModelNodeGreeterComputeRequest)"
+    " -> ModelNodeGreeterComputeResult:\n"
+)
+# A clean decision that passes BOTH the real validator and real mypy.
 _GENERATED_NODE_SOURCE = (
-    "class NodeCompute:\n"
-    '    """Minimal base class for the generated node."""\n'
-    "\n"
-    "\n"
-    "class NodeGreeterCompute(NodeCompute):\n"
-    '    """Greets a subject by name."""\n'
-    "\n"
-    "    def handle(self, name: str) -> str:\n"
-    '        return f"hello {name}"\n'
+    _SIGNATURE
+    + '    return ModelNodeGreeterComputeResult(greeting=f"hello {request.name}")\n'
 )
-_FENCED_LLM_RESPONSE = f"Here is the node:\n```python\n{_GENERATED_NODE_SOURCE}```\n"
+_FENCED_LLM_RESPONSE = f"Here it is:\n```python\n{_GENERATED_NODE_SOURCE}```\n"
 
-# Parses and defines the expected class (the OLD _double_validate would PASS
-# this) but the ``handle`` body is a bare ``...`` stub — the REAL validator
-# rejects it. This is the discriminating input for the validation leg.
-_STUB_BODY_SOURCE = (
-    "class NodeCompute:\n"
-    "    pass\n"
-    "\n"
-    "\n"
-    "class NodeGreeterCompute(NodeCompute):\n"
-    "    def handle(self, name: str) -> str:\n"
-    "        ...\n"
-)
+# A bare ``...`` body: the REAL validator rejects it.
+_STUB_BODY_SOURCE = _SIGNATURE + "    ...\n"
 
-# Passes the validator (parses, defines the class, non-stub body) but returns an
-# int from a ``-> str`` method: the REAL mypy flags it. The OLD hardcoded
-# ``success=True`` type-check leg could never surface this.
-_TYPE_ERROR_SOURCE = (
-    "class NodeCompute:\n"
-    "    pass\n"
-    "\n"
-    "\n"
-    "class NodeGreeterCompute(NodeCompute):\n"
-    "    def handle(self, name: str) -> str:\n"
-    "        return 123\n"
-)
+# A real body that returns an int for the result model: the REAL mypy flags it.
+_TYPE_ERROR_SOURCE = _SIGNATURE + "    return 123\n"
 
-# Passes validation and is type-clean except that it imports a module that does
-# not exist. Before OMN-21150 the mypy leg ran with --ignore-missing-imports
-# (the consumer request model's default), so a phantom import sailed through
-# and the factory wrote files whose imports blow up at runtime. The pipeline
-# must reject generated code that imports modules that do not exist.
+# A standard-library submodule that does not exist: the answer check lets a
+# standard-library import through, the REAL mypy leg must not.
 _MISSING_IMPORT_SOURCE = (
-    "import omnimarket.does_not_exist\n"
-    "\n"
-    "\n"
-    "class NodeCompute:\n"
-    "    pass\n"
-    "\n"
-    "\n"
-    "class NodeGreeterCompute(NodeCompute):\n"
-    "    def handle(self, name: str) -> str:\n"
-    '        return f"hello {name}"\n'
+    "import collections.does_not_exist\n\n" + _GENERATED_NODE_SOURCE
 )
 
 
@@ -232,23 +203,20 @@ _HANDLER_TEST_SOURCE = """\
 from node_greeter_compute.handlers.handler_greeter_compute import (
     NodeGreeterCompute,
 )
+from node_greeter_compute.models.model_greeter_compute import (
+    ModelNodeGreeterComputeRequest,
+)
 
 
 def test_handle_greets_by_name():
-    assert NodeGreeterCompute().handle("omni") == "hello omni"
+    request = ModelNodeGreeterComputeRequest(name="omni")
+    assert NodeGreeterCompute().handle(request).greeting == "hello omni"
 """
 
-# Behaviorally broken but structurally clean (non-empty body, no stub markers,
-# type-checks): the validator and mypy legs pass it; only the acceptance
-# control's test catches it.
+# Behaviorally broken but structurally clean (real body, type-checks): only the
+# acceptance control's test catches it.
 _STUB_MUTANT_HANDLER_SOURCE = (
-    "class NodeCompute:\n"
-    "    pass\n"
-    "\n"
-    "\n"
-    "class NodeGreeterCompute(NodeCompute):\n"
-    "    def handle(self, name: str) -> str:\n"
-    '        return ""\n'
+    _SIGNATURE + '    return ModelNodeGreeterComputeResult(greeting="")\n'
 )
 
 
@@ -456,8 +424,17 @@ class _RealFactory:
         )
 
 
+def _joined(answer: str) -> str:
+    """The handler module the program makes of an answer."""
+    frame = render_decision_frame(_spec("NodeGreeterCompute", Path("unused")))
+    return join_answer(frame, answer)[0]
+
+
 def _spec(node_name: str, target_root: Path) -> ModelCodegenSpec:
     return ModelCodegenSpec(
+        inputs={"name": {"type": "str"}},
+        outputs={"greeting": {"type": "str"}},
+        rule="Greet by name.",
         node_name=node_name,
         namespace="omninode.services.greeter.compute",
         archetype="compute",
@@ -498,9 +475,9 @@ async def test_real_factory_produces_compliant_node(
     # metadata.yaml, handlers/{__init__.py, handler_<x>.py},
     # .rsd_provenance.json}.
     pkg_dir = target_root / "omnimarket" / "nodes" / "node_greeter_compute"
-    assert (
-        pkg_dir / "handlers" / "handler_greeter_compute.py"
-    ).read_text().strip() == (_GENERATED_NODE_SOURCE.strip())
+    assert (pkg_dir / "handlers" / "handler_greeter_compute.py").read_text() == _joined(
+        _GENERATED_NODE_SOURCE
+    )
     # The contract.yaml carries the REAL serializer's lint-passed body plus the
     # canonical envelope, and its handler_routing names the generated class
     # (OMN-21152).
@@ -547,7 +524,7 @@ async def test_stub_source_rejected_by_real_validator(
     assert len(factory.completed) == 1
     assert factory.completed[0].status is EnumCodegenStatus.REJECTED_VALIDATION
     assert any(
-        "stub method: handle" in issue for issue in factory.completed[0].issues
+        "stub method: decide" in issue for issue in factory.completed[0].issues
     ), factory.completed[0].issues
     assert factory.validator.calls == 1
     # The type-check leg is never reached; the fake would have run it green.
@@ -682,7 +659,7 @@ async def test_real_handler_accepted_and_written(
         / "node_greeter_compute"
         / "handlers"
         / "handler_greeter_compute.py"
-    ).read_text().strip() == _GENERATED_NODE_SOURCE.strip()
+    ).read_text() == _joined(_GENERATED_NODE_SOURCE)
 
     await factory.close()
     await event_bus.close()

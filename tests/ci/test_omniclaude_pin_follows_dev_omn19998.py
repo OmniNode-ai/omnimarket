@@ -16,7 +16,12 @@ wirings here follow from that:
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
+import threading
+from collections import Counter
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -50,13 +55,13 @@ def test_a_dev_merge_no_longer_dispatches_the_pin_refresh_to_omniclaude() -> Non
     """OMN-18594: omniclaude moves its omnimarket pin only when it needs to.
 
     RULING 2026-11-09T21:54:25Z lane=orchestrator-31d9. The merge-triggered
-    ``notify-omniclaude-pin`` job is gone, and nothing in the trigger workflow
-    sends ``omnimarket-dev-moved`` any more.
+    ``notify-omniclaude-pin`` job is gone, its workflow went with OMN-22949, and
+    no workflow sends ``omnimarket-dev-moved``.
     """
-    text = (WORKFLOWS / "runtime-rebuild-trigger.yml").read_text(encoding="utf-8")
-    assert "notify-omniclaude-pin" not in _load("runtime-rebuild-trigger.yml")["jobs"]
-    assert DISPATCH_TYPE not in text
-    assert "repos/OmniNode-ai/omniclaude/dispatches" not in text
+    for workflow in sorted(WORKFLOWS.glob("*.yml")):
+        text = workflow.read_text(encoding="utf-8")
+        assert DISPATCH_TYPE not in text, workflow.name
+        assert "repos/OmniNode-ai/omniclaude/dispatches" not in text, workflow.name
 
 
 def test_the_wire_gate_grades_omniclaudes_pinned_dev_tag() -> None:
@@ -86,3 +91,44 @@ def test_the_wire_gate_step_names_every_declared_consumer() -> None:
     for consumer in PINNED_CONSUMERS:
         assert f'--consumer-pyproject "{consumer}=' in run
         assert f'--consumer-lock "{consumer}=' in run
+
+
+def test_the_pin_fetch_outlasts_four_503_answers(tmp_path: Path) -> None:
+    """OMN-21901: a short outage of the raw file host does not redden the gate."""
+    fetches = [
+        line.strip()
+        for line in _gate_step_run().splitlines()
+        if line.strip().startswith("curl ")
+    ]
+    assert len(fetches) == 2
+    asked: Counter[str] = Counter()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            asked[self.path] += 1
+            self.send_response(503 if asked[self.path] <= 4 else 200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    env = {
+        "PATH": os.environ["PATH"],
+        "pins": str(tmp_path),
+        "consumer_dev": f"http://127.0.0.1:{server.server_address[1]}",
+    }
+    try:
+        runs = [
+            subprocess.Popen(["bash", "-c", f"set -euo pipefail\n{fetch}"], env=env)
+            for fetch in fetches
+        ]
+        codes = [run.wait(timeout=120) for run in runs]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert codes == [0, 0]
+    assert sorted(asked.values()) == [5, 5]

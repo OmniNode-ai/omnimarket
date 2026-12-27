@@ -22,7 +22,6 @@ shelled-CLI tier remains. The former ``cli://`` subprocess backend was removed.
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import logging
 import time
 from collections.abc import Callable, Iterator
@@ -30,11 +29,13 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from pathlib import Path
 from typing import Any, Final, Literal
-from urllib.parse import urlparse
 from uuid import uuid4
 
 import httpx
 from omnibase_core.container import ModelONEXContainer
+from omnibase_core.enums.enum_delegation_failure_class import (
+    EnumDelegationFailureClass as CoreDelegationFailureClass,
+)
 from omnibase_core.models.delegation.wire import (
     EnumCredentialSource,
     ModelDelegationContractEvidence,
@@ -44,11 +45,18 @@ from omnibase_core.models.delegation.wire import (
 )
 
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
+from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
 from omnimarket.handlers.delegation_call_budget_reader import (
     require_call_budget_s,
     require_call_ceiling_s,
 )
-from omnimarket.handlers.network_bindings import network_host
+from omnimarket.handlers.delegation_thinking_control import (
+    REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
+)
+from omnimarket.handlers.delegation_tool_format_control import (
+    is_unexpected_tool_format_answer,
+    with_no_tools_note,
+)
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
     discover_byok_model_sync,
@@ -95,6 +103,12 @@ from omnimarket.models.model_tenant_machine_model import OWN_MACHINE_ROUTE
 from omnimarket.nodes.contract_topics import (
     contract_publish_topics,
     contract_topic_of_payload,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
+    is_self_hosted_endpoint as _is_self_hosted_endpoint,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
+    with_reserved_slot,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_inference_call_budget import (
@@ -246,8 +260,8 @@ class ProviderRefusalError(RuntimeError):
     """A typed provider refusal about the account or the model (OMN-20157).
 
     Raised for a 402 or billing refusal (``PROVIDER_BILLING``) and a 404
-    model-not-found (``PROVIDER_MODEL_NOT_FOUND``). The message leads with the
-    class value, which the orchestrator's text classifier matches first, and
+    model-not-found (``PROVIDER_MODEL_NOT_FOUND``). The inference response carries
+    the class typed (OMN-20612); the message also leads with the class value and
     quotes the provider with credential shapes scrubbed.
     """
 
@@ -259,8 +273,30 @@ class ProviderRefusalError(RuntimeError):
         )
 
 
+def _wire_failure_class(exc: Exception) -> CoreDelegationFailureClass | None:
+    """The typed class of a provider refusal, as the inference response carries it.
+
+    OMN-20612. ``None`` for any other failure, and for a class the core enum does
+    not declare; the orchestrator then reads the message.
+    """
+    if not isinstance(exc, ProviderRefusalError):
+        return None
+    try:
+        return CoreDelegationFailureClass(exc.failure_class.value)
+    except ValueError:
+        return None
+
+
 class ProviderThrottledError(RuntimeError):
     """The provider answered HTTP 429, keeping its existing error text (OMN-20555)."""
+
+
+class UnexpectedToolFormatError(RuntimeError):
+    """The server refused the model's output as an unexpected tool format (OMN-18925).
+
+    The message leads with the class value, which is how the orchestrator, that
+    receives only the text, gives it its own failure reason.
+    """
 
 
 class ModelListUnavailableError(RuntimeError):
@@ -390,6 +426,22 @@ def _reported_charge_fields(data: dict[str, Any]) -> dict[str, Any]:
         return {}
     charge = provider_reported_cost(data)
     return {} if charge is None else {"provider_reported_cost_usd": charge}
+
+
+def _finish_reason_fields(reason: EnumProviderFinishReason) -> dict[str, Any]:
+    """Why the provider stopped, as a response kwarg, if the pinned core can carry it.
+
+    OMN-27474 AC39: this boundary reads the provider's ``finish_reason`` (to refuse a
+    truncated answer) and then dropped it, so every cloud run's accepted attempt recorded
+    ``absent`` and the hosted Workflow page showed no finish reason. ABSENT (the provider
+    said nothing) is sent as no value, never as a stated reason. Guarded on the pinned
+    omnibase_core declaring the field, as the reported charge is.
+    """
+    if "finish_reason" not in ModelInferenceResponseData.model_fields:
+        return {}
+    if reason is EnumProviderFinishReason.ABSENT:
+        return {}
+    return {"finish_reason": reason.value}
 
 
 def _tenant_round_trip_fields(intent: ModelInferenceIntent) -> dict[str, Any]:
@@ -759,18 +811,6 @@ def _is_upstream_unavailable(exc: Exception) -> bool:
     )
 
 
-def _is_self_hosted_endpoint(endpoint_url: str) -> bool:
-    """Whether ``endpoint_url`` is a lab or local model server (OMN-20299)."""
-    host = (urlparse(endpoint_url).hostname or "").lower()
-    if host == network_host("loopback.name"):
-        return True
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return address.is_private or address.is_loopback
-
-
 def _resolve_effective_timeout(intent: ModelInferenceIntent) -> float:
     """Return the seconds this provider call may occupy, clamped to the ceiling.
 
@@ -966,6 +1006,7 @@ class HandlerInferenceIntent:
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,
                 error_message=error_msg,
+                failure_class=_wire_failure_class(exc),
                 **_attempt_round_trip_fields(intent),
                 **_tenant_round_trip_fields(intent),
                 **_provenance_stamp_fields(intent, credential_source),
@@ -1093,6 +1134,51 @@ class HandlerInferenceIntent:
         api_key: str | None,
         credential_source: EnumCredentialSource | None,
     ) -> ModelInferenceResponseData:
+        """Call the provider, asking the same model once more after a tool call.
+
+        OMN-18925. The second request says that no tools exist. It runs inside
+        what is left of the first call's time limit; with too little left to
+        hold a call, the first failure stands.
+        """
+        started = time.monotonic()
+        limit = _resolve_effective_timeout(intent)
+        try:
+            return self._post_llm(
+                intent, call_id, api_key=api_key, credential_source=credential_source
+            )
+        except UnexpectedToolFormatError:
+            remaining = limit - (time.monotonic() - started)
+            retry = intent.model_copy(
+                update={
+                    "system_prompt": with_no_tools_note(intent.system_prompt),
+                    "timeout_seconds": remaining,
+                }
+            )
+            if _resolve_effective_timeout(retry) > remaining:
+                raise
+            logger.warning(
+                "re-asking the same model without tools after %s: model=%s "
+                "remaining_seconds=%.3f correlation_id=%s",
+                EnumDelegationFailureClass.UNEXPECTED_TOOL_FORMAT.value,
+                intent.model,
+                remaining,
+                intent.correlation_id,
+            )
+            response = self._post_llm(
+                retry, call_id, api_key=api_key, credential_source=credential_source
+            )
+            return response.model_copy(
+                update={"latency_ms": int((time.monotonic() - started) * 1000)}
+            )
+
+    def _post_llm(
+        self,
+        intent: ModelInferenceIntent,
+        call_id: str,
+        *,
+        api_key: str | None,
+        credential_source: EnumCredentialSource | None,
+    ) -> ModelInferenceResponseData:
         # OMN-13215: every tier (including the ceiling) executes through this single
         # canonical HTTP inference path. The endpoint URL is the COMPLETE verbatim
         # URL resolved per-tier from the routing contract + overlay. A non-HTTP
@@ -1173,6 +1259,13 @@ class HandlerInferenceIntent:
             correlation_id = str(intent.correlation_id)
             params = {SELF_HOSTED_CORRELATION_QUERY_PARAM: correlation_id}
             headers[SELF_HOSTED_CORRELATION_HEADER] = correlation_id
+
+        payload = with_reserved_slot(
+            payload,
+            endpoint_url=base_url,
+            tenant_id=intent.tenant_id,
+            correlation_id=str(intent.correlation_id),
+        )
 
         ceiling_seconds = _ceiling_seconds_for(intent)
         timeout = _resolve_effective_timeout(intent)
@@ -1259,6 +1352,13 @@ class HandlerInferenceIntent:
                 if provider_said_do_not_retry(exc.response.headers)
                 else str
             )
+            if is_unexpected_tool_format_answer(
+                exc.response.status_code, exc.response.text
+            ):
+                raise UnexpectedToolFormatError(
+                    f"{EnumDelegationFailureClass.UNEXPECTED_TOOL_FORMAT.value}: "
+                    + keep(_provider_http_error_message(exc, sent_keys))
+                ) from exc
             if refusal is EnumDelegationFailureClass.RATE_LIMITED:
                 raise ProviderThrottledError(
                     keep(_provider_http_error_message(exc, sent_keys))
@@ -1321,14 +1421,18 @@ class HandlerInferenceIntent:
             )
 
         choice = choices[0]
+        finish_reason = finish_reason_from_choice(choice)
         # OMN-18278: the comparison and the refusal message both live in
         # ``omnimarket.inference.provider_finish_reason`` now. This handler and
         # ``HandlerLlmDelegationCall`` are the two effect boundaries that read a
         # provider's ``choices[]``, and writing ``== "length"`` inline here is
         # exactly how the sibling came to have no truncation check at all.
-        if is_truncated_by_output_budget(finish_reason_from_choice(choice)):
+        if is_truncated_by_output_budget(finish_reason):
+            answer = choice.get("message", {}).get("content")
             raise InferenceUsageError(
-                TRUNCATED_RESPONSE_ERROR_MESSAGE,
+                TRUNCATED_RESPONSE_ERROR_MESSAGE
+                if isinstance(answer, str) and answer.strip()
+                else REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,
@@ -1382,6 +1486,7 @@ class HandlerInferenceIntent:
             **_tenant_round_trip_fields(intent),
             **_provenance_stamp_fields(intent, credential_source),
             **_reported_charge_fields(data),
+            **_finish_reason_fields(finish_reason),
         )
 
 

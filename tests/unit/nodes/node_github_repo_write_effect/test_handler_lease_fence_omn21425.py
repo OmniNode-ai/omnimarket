@@ -203,6 +203,11 @@ _VERB_FIELDS: dict[EnumRepoWriteOperation, dict[str, object]] = {
     EnumRepoWriteOperation.ORG_SECRET_SET: {"secret_name": "KAFKA_SASL_USERNAME"},
     EnumRepoWriteOperation.RUNNER_REMOVE: {"runner_name": "example-runner-1"},
     EnumRepoWriteOperation.RUNNER_GROUP_GET: {"runner_group_id": 7},
+    EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_ADD: {
+        "runner_group_id": 7,
+        "runner_name": "example-runner-1",
+    },
+    EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_LIST: {"runner_group_id": 7},
     EnumRepoWriteOperation.WORKFLOW_DISPATCH: {"workflow": "ci.yml", "ref": "dev"},
     EnumRepoWriteOperation.CHECK_RUN_CREATE: {
         "name": "lab-pass",

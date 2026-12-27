@@ -16,6 +16,9 @@ from omnimarket.models.model_merged_change_reading import (
     ModelMcrNodeReading,
     ModelMcrReading,
 )
+from omnimarket.nodes.node_integration_reading_publish_effect.handlers.owner_check import (
+    owner_refusals,
+)
 from omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_runner_reading_integration import (
     HandlerRunnerReadingIntegration,
 )
@@ -169,6 +172,23 @@ def test_not_running_rules_and_unit_target():
         "onex-host-drift.service on h051",
     )
     assert undeclared.gap_class == "needs_reader"
+
+
+def test_unintegrated_readings_pass_the_publish_owner_door():
+    result = map_outcomes(
+        [
+            outcome(
+                1,
+                reading(1, verdict="NOT_RUNNING", missing_step="not_in_build"),
+            ),
+            outcome(
+                2,
+                reading(2, verdict="NOT_RUNNING", missing_step="last_run_failed"),
+            ),
+        ]
+    )
+    assert [r.state for r in result.batch.readings] == ["not_running", "defect"]
+    assert owner_refusals(result.batch, frozenset()) == ()
 
 
 def test_unread_and_library_mappings():

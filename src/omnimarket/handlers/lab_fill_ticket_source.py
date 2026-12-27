@@ -271,8 +271,13 @@ def _run[T](coro_factory: Callable[[], Coroutine[Any, Any, T]]) -> T:
 def read_open_launch_issues(
     environ: Mapping[str, str] | None = None,
     registry: Mapping[str, AdapterFactory] | None = None,
+    *,
+    with_blockers: bool = False,
 ) -> tuple[str, list[dict[str, Any]]]:
-    """(operator, open launch tickets) through the declared adapter's ``list_tickets``."""
+    """(operator, open launch tickets) through the declared adapter's ``list_tickets``.
+
+    ``with_blockers`` reads each ticket's open blockers even when the coordination rule does not ask (OMN-24520).
+    """
     cfg = ticket_source(environ)
     service = resolve_ticket_service(environ, registry)
     filters: dict[str, Any] = {
@@ -284,7 +289,7 @@ def read_open_launch_issues(
         lambda: service.list_tickets(filters, cfg.limit)
     )
     rule = coordination(environ).dependencies
-    if rule is not None and rule.skip_blocked:
+    if with_blockers or (rule is not None and rule.skip_blocked):
         # OMN-26762: read the blockers now, so a ticket whose blocker closed is free on this read
         ids = [str(i["id"]) for i in issues]
         blocked = _run(lambda: read_open_blockers(service, ids))

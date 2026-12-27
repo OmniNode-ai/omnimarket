@@ -1,0 +1,61 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-28285"
+title: "The queue backfill derives no line after two unchanged jobs with the same criteria, and none that quotes no criterion"
+summary: >-
+  The queue backfill compute skips, by name, a line whose newest two ended jobs changed nothing on the same criterion text, and a
+  line that would quote no criterion. The fill tick's floor step reads the ledger's TERMINAL rows and hands each ticket's ended
+  jobs to the compute. AC3 is read on the running lab fill after the merge.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28285-backfill-skips"
+    statement: "the backfill writes no repeat of an unchanged line and no line without a criterion"
+    acceptance:
+      - id: "AC1"
+        statement: 'AC1: the backfill derives no line for a ticket whose newest two ended jobs under that line name changed nothing while the ticket''s criterion text is the same, and prints one skipped line with the reason; a changed criterion text or a job that changed something derives the line again -- falsifier: `uv run pytest tests/nodes -q -k backfill_two_unchanged_jobs` in omnimarket fails at the merge base and passes on the change'
+      - id: "AC2"
+        statement: 'AC2: the backfill writes no line that quotes no criterion, and prints one skipped line naming the ticket and the reason -- falsifier: `uv run pytest tests/nodes -q -k backfill_line_names_criteria` in omnimarket fails at the merge base and passes on the change'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28285-two-unchanged-jobs"
+    description: "Two unchanged jobs on the same criteria give no line; a changed text, a job that changed something and one remote job's two rows do not. The test module does not import at the merge base."
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_backfill_no_change_omn28285.py -q -k backfill_two_unchanged_jobs --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28285-line-names-criteria"
+    description: "No line without a quoted criterion, each skip named. The test module does not import at the merge base."
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_backfill_no_change_omn28285.py -q -k backfill_line_names_criteria --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28285-deploy-head-content"
+    description: >-
+      Deploy-gate evidence: the floor step of the fill tick changes, and no topic, migration or image is added. Reads the
+      checked-out head.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -F 'job_history=read_job_history or ledger_history_reader(config, env)' src/omnimarket/nodes/node_lane_fill_tick_effect/runtime_fill_tick.py"
+        cwd: "."
+  - id: "dod-omn28285-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the new test file passes. It binds no acceptance criterion; AC3 is read on the lab after the merge.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28285 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_backfill_no_change_omn28285.py -q --no-cov -p no:randomly"
+        cwd: "."

@@ -1,5 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-26623
+delivers:
+- AC1
 title: 'The local onex dashboard shows delegation quality each week by task type and model: first-try pass rate, moves down the chain and ends with Claude'
 summary: 'delegation.quality-weekly.v1 is a new singleton exposure of node_projection_delegation, one row per tenant from the SQLite view projection_delegation_quality_weekly over delegation_events, whose cells list holds every ISO week, task type and first-rung model with runs, first-try passes and moves down the chain, by the definitions Jonah confirmed on the ticket on 2026-11-26: a first-try pass is a first rung of attempt_kind first_try that passed the quality gate with no failure_class in a run whose terminal_ok is true; a run moved down the chain when a later rung''s model differs from the first rung''s, a second rung on the same model being a redraw, and escalation_count is not read. A week with no runs for a task type and model is served with runs 0 and null rates, never 0%. The third figure (ended with Claude) is not built yet: the local store never records returned_to_caller, and that cause is reported on the ticket first. The local store gains the view through a one-time store step.'
 is_seam_ticket: false
@@ -64,6 +66,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: 'uv run pytest tests/projection/test_omn26623_delegation_quality_weekly.py -q -p no:randomly --no-cov -k "week_with_no_runs_serves_no_rate_never_zero or empty_week_between_two_weeks or no_served_cell_pairs_runs_with_a_missing_rate"'
     cwd: "${OMNI_HOME}/omnimarket"
+- id: dod-omn26623-ac1-non-array-history
+  description: 'AC1: the last migration that defines the weekly view takes the length of attempt_history only inside a CASE that has checked it is an array, so one row with an object or scalar history cannot stop the figures being served; fails on dev. The real-Postgres behaviour test runs in the integration suite.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q --no-cov tests/contracts/test_omn26623_quality_weekly_length_guard.py
+    cwd: .
 - id: dod-omn26623-quality-weekly-ownership
   description: The ownership manifest declares projection_delegation_quality_weekly exactly once as a tenant view owned by the migration runner; fails on dev, where the entry is absent.
   source: manual

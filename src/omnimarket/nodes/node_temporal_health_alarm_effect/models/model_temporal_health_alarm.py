@@ -11,6 +11,15 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class ModelScheduleRuns(BaseModel):
+    """The statuses of one schedule's newest closed runs, newest first."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    schedule_id: str
+    statuses: tuple[str, ...] = ()
+
+
 class ModelTemporalHealthFacts(BaseModel):
     """One reading of the server and the worker's task queue."""
 
@@ -21,6 +30,8 @@ class ModelTemporalHealthFacts(BaseModel):
     worker_polling: bool
     newest_poll_at: datetime | None = None
     detail: str = ""
+    schedule_runs: tuple[ModelScheduleRuns, ...] = ()
+    unread_schedules: tuple[str, ...] = ()
 
 
 class ModelTemporalHealthSettings(BaseModel):
@@ -40,6 +51,7 @@ class ModelTemporalHealthSettings(BaseModel):
     namespace: str = "default"
     task_queue: str = ""
     cli_timeout_s: float = Field(default=20.0, gt=0)
+    schedules: tuple[str, ...] = ()
 
 
 class ModelTemporalHealthAlarmRequest(BaseModel):
@@ -50,6 +62,19 @@ class ModelTemporalHealthAlarmRequest(BaseModel):
     facts: ModelTemporalHealthFacts
     host: str
     state_dir: Path
+
+
+class ModelScheduleAlarmRow(BaseModel):
+    """One alarm or recovery row of one schedule's runs."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    schedule_id: str
+    row_kind: Literal["alarm", "recovery"]
+    row: str
+    outcome: Literal["appended", "unappended"]
+    episode: str
+    error: str = ""
 
 
 class ModelTemporalHealthAlarmResult(BaseModel):
@@ -64,3 +89,5 @@ class ModelTemporalHealthAlarmResult(BaseModel):
     outcome: Literal["none", "appended", "unappended"] = "none"
     episode: str = ""
     error: str = ""
+    schedule_rows: tuple[ModelScheduleAlarmRow, ...] = ()
+    unread_schedules: tuple[str, ...] = ()

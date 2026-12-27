@@ -94,7 +94,7 @@ def test_the_guard_exits_green_without_the_planted_model_choice(
 def test_the_ci_job_that_runs_the_guard_cannot_be_skipped() -> None:
     job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"][JOB_KEY]
     assert job["uses"] == "./.github/workflows/hardcoded-model-config-reusable.yml"
-    assert "if" not in job
+    assert job.get("if") in (None, "${{ !github.event.pull_request.draft }}")
     assert "needs" not in job
 
 

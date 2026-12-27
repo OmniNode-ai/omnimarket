@@ -409,3 +409,34 @@ async def test_foreign_machine_answer_ignored(
     assert terminal["failure_reason"] == "own-machine-timeout"
     assert took < LIMIT_S + 5
     await _assert_asked_nobody_else(bus)
+
+
+async def test_own_machine_answer_ends_workflow_request_names_no_machine_or_model(
+    tmp_path: Path,
+) -> None:
+    """OMN-28111: the caller names no machine and no model; routing picks the tenant's own.
+
+    Another tenant's machine sorts ahead of it, and the tenant's stored provider row names a different model.
+    """
+
+    async def reply(bus: Bus, record: dict[str, Any]) -> None:
+        assert (record["payload"]["provider"], record["payload"]["model"]) == (
+            MACHINE,
+            OWN_MODEL,
+        )
+        await _say(bus, record["payload"])
+
+    bus = await _bus()
+    await bus.session(T2, "edge-0", served_models=("another-tenant-model",))
+    topic, terminal, _ = await _delegate(bus, tmp_path, reply)
+    assert topic == COMPLETED, terminal.get("failure_reason")
+    [sent] = await _values(bus, REQUEST)
+    named = {"model", "runtime_id", "target_runtime_id", "provider", "backend_id"}
+    assert not named & sent["payload"].keys()
+    receipt = await _receipt(topic, terminal)
+    assert receipt.answering_backend == "customer_local"
+    assert (receipt.target_runtime_id, receipt.terminal_model_used) == (
+        MACHINE,
+        OWN_MODEL,
+    )
+    await _assert_asked_nobody_else(bus)

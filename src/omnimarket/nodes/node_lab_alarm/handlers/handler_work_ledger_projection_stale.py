@@ -1,13 +1,14 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The work-ledger-projection-stale condition: the projection is not behind the ledger file by more than the bound.
+"""The work-ledger-projection-stale condition: the newest stored ledger row is not older than the bound.
 
-The old lab alarm's work-ledger projection condition, ported with its rule unchanged: the newest canonical row of the
-rolling ledger file against the newest row of the projection. A projection that trails the file by more than the
-overlay's bound, or holds no row in the overlay's window, is a breach. A subject alarms only after its streak of
-consecutive breaching runs reaches the overlay's persistence bound; before that the run is OK with a waiting
-reason. An unreadable file or projection is INDETERMINATE, never ALARM and never OK. It measures file-versus-projection
-freshness only, never the liveness of the emit path or of the projection writer.
+The age of the newest stored row is read from the live source, the work-ledger query node. A newest row older than the
+overlay's bound, no row in the overlay's window, or a source that cannot be read is a breach: an unreadable source is
+itself an alarm, never silence. The rule compares against the clock, never against a ledger file, so it reads the same
+on every host (OMN-28167: the file it compared against stopped moving when the ledger moved to the bus, and the alarm's
+one episode stayed open). A subject alarms only after its streak of consecutive breaching runs reaches the overlay's
+persistence bound; before that the run is OK with a waiting reason. It measures the age of stored rows only, never the
+liveness of the emit path or of the projection writer by themselves.
 """
 
 from __future__ import annotations
@@ -34,11 +35,8 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelWorkLedgerProjectionStaleSettings,
 )
 from omnimarket.nodes.node_lab_alarm.protocols import (
-    LedgerUnreadableError,
-    ProjectionUnreadableError,
     ProtocolAlarmDelivery,
     ProtocolGrowthStreakStore,
-    ProtocolLedgerNewestReader,
     ProtocolProjectionNewestReader,
 )
 
@@ -54,20 +52,18 @@ def load_topics(path: Path = CONTRACT) -> dict[str, str]:
 
 
 class HandlerWorkLedgerProjectionStale:
-    """Compare the ledger file's newest row with the projection's; the subject alarms when its streak reaches the bound."""
+    """Read the age of the newest stored row; the subject alarms when its streak of breaches reaches the bound."""
 
     def __init__(
         self,
         *,
         settings: ModelWorkLedgerProjectionStaleSettings,
-        ledger: ProtocolLedgerNewestReader,
         projection: ProtocolProjectionNewestReader,
         streaks: ProtocolGrowthStreakStore,
         delivery: ProtocolAlarmDelivery | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._settings = settings
-        self._ledger = ledger
         self._projection = projection
         self._streaks = streaks
         self._delivery = delivery
@@ -80,7 +76,7 @@ class HandlerWorkLedgerProjectionStale:
         subject = f"work-ledger-projection:{settings.projection_name}"
         if request.fault is EnumWorkLedgerProjectionStaleFault.PROJECTION_BEHIND:
             detail = (
-                f"{settings.projection_name} is (injected) behind the ledger file, past its "
+                f"{settings.projection_name}'s newest row is (injected) older than its "
                 f"declared bound of {settings.max_lag_seconds:g}s"
             )
             return self._finish(
@@ -92,63 +88,50 @@ class HandlerWorkLedgerProjectionStale:
                 ("injected: projection-behind",),
                 detail,
             )
-        try:
-            file_newest, row_type = self._ledger.newest()
-        except LedgerUnreadableError as exc:
-            return self._finish(
-                request,
-                EnumWorkLedgerProjectionStaleOutcome.INDETERMINATE,
-                subject,
-                (),
-                (),
-                ("ledger-unreadable",),
-                f"the ledger file could not be read, so undated is not current: {exc}",
-            )
-        since = file_newest - timedelta(seconds=settings.projection_window_seconds)
-        try:
-            projection_newest = self._projection.newest(since)
-        except ProjectionUnreadableError as exc:
-            return self._finish(
-                request,
-                EnumWorkLedgerProjectionStaleOutcome.INDETERMINATE,
-                subject,
-                (f"ledger newest {row_type} at {file_newest.isoformat()}",),
-                (),
-                ("projection-unreadable",),
-                f"the projection could not be read, so unread is not caught up: {exc}",
-            )
-        ledger_fact = f"ledger newest {row_type} at {file_newest.isoformat()}"
+        now = self._clock()
+        since = now - timedelta(seconds=settings.projection_window_seconds)
         breach: tuple[str, str] | None = None
+        unread: tuple[str, ...] = ()
         evidence = ""
-        reading = ""
-        if projection_newest is None:
-            reading = (
-                f"{ledger_fact}; the projection holds no row since {since.isoformat()}"
-            )
+        try:
+            newest = self._projection.newest(since)
+        except (
+            Exception
+        ) as exc:  # whatever stopped the read, an unread source is never healthy
+            reading = "the live ledger source could not be read"
+            unread = ("projection-unreadable",)
             breach = (
                 reading,
-                f"the ledger's newest canonical row is {row_type} at {file_newest.isoformat()} and "
-                f"{settings.projection_name} holds no row since {since.isoformat()} -- the projection "
-                f"is behind the ledger file by at least the {settings.projection_window_seconds:g}s window",
+                f"the newest stored row of {settings.projection_name} could not be read "
+                f"({type(exc).__name__}: {exc}); a source that cannot be read is not a healthy one",
             )
         else:
-            lag = (file_newest - projection_newest).total_seconds()
-            reading = (
-                f"{ledger_fact}, projection newest {projection_newest.isoformat()}, "
-                f"lag {lag:.0f}s (bound {settings.max_lag_seconds:g}s)"
-            )
-            if lag > settings.max_lag_seconds:
+            if newest is None:
+                reading = (
+                    f"{settings.projection_name} holds no row since {since.isoformat()}"
+                )
                 breach = (
                     reading,
-                    f"{settings.projection_name} is {lag:.0f}s behind the ledger file, past its declared "
-                    f"bound of {settings.max_lag_seconds:g}s: {reading}. Consumer-group lag can read 0 "
-                    "through this: nothing new reaching the topics looks caught up from the broker's side",
+                    f"{reading}: nothing was stored in the last {settings.projection_window_seconds:g}s",
                 )
             else:
-                evidence = (
-                    f"{reading}; this measures file-versus-projection freshness only and is not a "
-                    "liveness statement about the emit path or the projection writer"
+                age = (now - newest).total_seconds()
+                reading = (
+                    f"newest stored row at {newest.isoformat()}, "
+                    f"age {age:.0f}s (bound {settings.max_lag_seconds:g}s)"
                 )
+                if age > settings.max_lag_seconds:
+                    breach = (
+                        reading,
+                        f"the newest stored row of {settings.projection_name} is {age:.0f}s old, past its "
+                        f"declared bound of {settings.max_lag_seconds:g}s: {reading}. Consumer-group lag can "
+                        "read 0 through this: nothing new reaching the topics looks caught up from the broker's side",
+                    )
+                else:
+                    evidence = (
+                        f"{reading}; this measures the age of stored rows only and is not a "
+                        "liveness statement about the emit path or the projection writer"
+                    )
         stored = self._streaks.load()
         if breach is None:
             if request.write:
@@ -182,7 +165,7 @@ class HandlerWorkLedgerProjectionStale:
             subject,
             (breach_reading,),
             tuple(alarms),
-            tuple(reasons),
+            (*unread, *reasons),
             detail,
         )
 
@@ -267,10 +250,7 @@ class HandlerWorkLedgerProjectionStale:
             return self._with_delivery_failure(
                 result, (), f"delivery-unavailable:{type(exc).__name__}"
             )
-        entries = tuple(
-            f"{d.key} channel={d.channel.value} ledger={d.ledger.value}"
-            for d in reply.deliveries
-        )
+        entries = tuple(d.line() for d in reply.deliveries)
         if reply.outcome is EnumDeliveryOutcome.FAILED:
             return self._with_delivery_failure(
                 result, entries, f"delivery-failed:{reply.failure}"

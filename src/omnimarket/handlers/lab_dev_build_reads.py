@@ -10,6 +10,7 @@ nothing. The decision itself is ``omnimarket.handlers.lab_dev_build_decision``.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import urllib.error
@@ -142,6 +143,104 @@ class HttpImageTagSource:
             f"{self._base}{path}", headers={"Accept": accept}
         )
         return json.loads(self._fetch(request))
+
+    def manifest_digest(
+        self,
+        repository: str,
+        ref: str,
+        *,
+        expected_head: str | None = None,
+        require_base: bool = False,
+    ) -> str:
+        """Identify the top-level manifest exactly as returned by the registry."""
+        raw = self._fetch(
+            urllib.request.Request(
+                f"{self._base}/v2/{repository}/manifests/{ref}",
+                headers={"Accept": MANIFEST_ACCEPT},
+            )
+        )
+        doc = json.loads(raw)
+        if (
+            not isinstance(doc, dict)
+            or doc.get("schemaVersion") != 2
+            or doc.get("mediaType") not in MANIFEST_ACCEPT.split(", ")
+        ):
+            raise LabDevBuildError("unsupported image manifest")
+        digest = "sha256:" + hashlib.sha256(raw).hexdigest()
+        if require_base and expected_head is not None:
+            raise LabDevBuildError("conflicting image roles")
+        if require_base or expected_head is not None:
+            if digest != ref:
+                raise LabDevBuildError(
+                    "revision check requires the exact immutable manifest"
+                )
+            self._verify_configs(repository, doc, expected_head)
+        return digest
+
+    def _pinned_document(
+        self, repository: str, kind: str, digest: object
+    ) -> dict[str, object]:
+        if not isinstance(digest, str) or not re.fullmatch(
+            r"sha256:[0-9a-f]{64}", digest
+        ):
+            raise LabDevBuildError("missing descriptor digest")
+        request = urllib.request.Request(
+            f"{self._base}/v2/{repository}/{kind}/{digest}",
+            headers={
+                "Accept": MANIFEST_ACCEPT
+                if kind == "manifests"
+                else "application/octet-stream"
+            },
+        )
+        raw = self._fetch(request)
+        if "sha256:" + hashlib.sha256(raw).hexdigest() != digest:
+            raise LabDevBuildError("registry descriptor mismatch")
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            raise LabDevBuildError("image descriptor is not an object")
+        return parsed
+
+    def _verify_configs(
+        self, repository: str, manifest: dict[str, object], expected: str | None
+    ) -> None:
+        """Reject a base with a dev revision label and check each output commit."""
+        images = [manifest]
+        if "manifests" in manifest:
+            children = manifest["manifests"]
+            if not isinstance(children, list):
+                raise LabDevBuildError("malformed image index")
+            images = []
+            for item in children:
+                if not isinstance(item, dict):
+                    raise LabDevBuildError("malformed image reference")
+                annotations = item.get("annotations")
+                if (
+                    isinstance(annotations, dict)
+                    and annotations.get("vnd.docker.reference.type")
+                    == "attestation-manifest"
+                ):
+                    continue
+                images.append(
+                    self._pinned_document(repository, "manifests", item.get("digest"))
+                )
+        if not images:
+            raise LabDevBuildError("no runnable manifest")
+        for image in images:
+            config = image.get("config")
+            if not isinstance(config, dict):
+                raise LabDevBuildError("no image config")
+            blob = self._pinned_document(repository, "blobs", config.get("digest"))
+            info = blob.get("config")
+            if not isinstance(info, dict):
+                raise LabDevBuildError("unreadable image configuration")
+            labels = info.get("Labels", {})
+            if not isinstance(labels, dict):
+                raise LabDevBuildError("unreadable image labels")
+            if expected is None:
+                if LABEL_HEAD in labels:
+                    raise LabDevBuildError("runtime base includes a dev overlay")
+            elif labels.get("com.omninode.omnimarket_vcs_ref") != expected:
+                raise LabDevBuildError("image revision mismatch")
 
     def tags(self, repository: str) -> tuple[str, ...]:
         body = self._get(f"/v2/{repository}/tags/list")

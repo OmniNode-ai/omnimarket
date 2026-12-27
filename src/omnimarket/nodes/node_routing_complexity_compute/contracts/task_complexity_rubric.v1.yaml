@@ -128,6 +128,22 @@ features:
     max_points: 3
 
 # --------------------------------------------------------------------------
+# Size of work of a code job (OMN-28244). Read from the declared interface, never
+# from the request's own numbers. It does not move the score or the rung above:
+# no weight for it has been measured. What a job of a given size may be given in
+# one call is a per-model setting of the settings store and is written nowhere here.
+# --------------------------------------------------------------------------
+size_of_work:
+  version: declared-names-v1
+  tokens_per_declared_name: 305
+  how: >-
+    functions_to_write is the number of declared names. Expected answer tokens is
+    that number times tokens_per_declared_name. The factor is the mean, rounded
+    down, of the reference answer (characters / 4) per written name over four real
+    changes to this repository measured on 2026-12-24 (28 names; per change 213
+    to 544). It is a rough estimate from a small sample, not a fitted model.
+
+# --------------------------------------------------------------------------
 # Derivations from the scorer, so the task cannot declare these to suit itself
 # --------------------------------------------------------------------------
 output_kind_by_scorer:

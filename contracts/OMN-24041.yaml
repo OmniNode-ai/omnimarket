@@ -3,6 +3,9 @@ ticket_id: OMN-24041
 title: A decision request can be answered by the lab model, switched by a setting
 summary: 'node_typed_decision_effect answered every typed decision through one outside service. This adds a local engine behind the same typed interface: the engine is a value of the node''s overlay (node_typed_decision_effect/overlay.yaml: engine jev or local, and for local the routing backend id and abstention threshold), the local engine asks the lab vLLM server with guided decoding constrained to the offered options (structured_outputs choice over one-token option codes) and returns per-option probabilities from the answer token''s logprobs, renormalised to sum to one, in the result shape the Jev engine returns. A site with no overlay keeps the contract-pinned Jev engine; an invalid overlay refuses with the overlay reader''s typed error.'
 is_seam_ticket: false
+delivers:
+- AC1
+- AC2
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -34,13 +37,13 @@ dod_evidence:
     check_value: uv run pytest tests/unit/nodes/node_typed_decision_effect/test_local_engine.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn24041-ac2
-  description: 'AC2: hosted proxy: the typed decision tests pass; the per-engine eval table with Wilson intervals is in the pull request body and the lane report.'
+  description: 'AC2: the committed eval report under docs/evals/typed-decision-engines carries accuracy, calibration and latency with Wilson intervals for both engines, recomputed from the committed rows.'
   source: manual
   binds_ac:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_typed_decision_effect -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_typed_decision_effect/test_engine_eval_report.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn24041-ac3
   description: 'hosted proxy for AC3: the error chain tests pass (http error, transport error, malformed reply, unresolved backend, too many options); the reading of a decision request on the running dev runtime is named in the pull request and read after the merge.'

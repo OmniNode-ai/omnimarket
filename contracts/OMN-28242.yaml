@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28242"
+title: "A consumer node that starts reading another node's overlay needs that overlay declared as a setting"
+summary: >-
+  The branch-claim check started running the ledger rows loader as a process. No node was added, so the overlay check
+  never judged the change, and the loader's overlay file on the main branch of the overlay repository would have satisfied it. The runtime pod reads
+  the settings store, which had no declared way to hold that overlay, and every pull request was posted did-not-run. The
+  added-nodes judgement now also judges a changed topic-consuming node and refuses a newly read overlay that the settings
+  setter does not declare.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28242-gained-overlay-is-settable"
+    statement: >-
+      A change that makes a topic-consuming node read or run another node needs that node's required overlay to be a
+      declared setting.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: added-nodes refuses a topic-consuming node that newly reads or runs a node whose required overlay has no settable_settings row, and passes it when the row exists -- falsifier: uv run pytest tests/unit/nodes/node_overlay_main_load_check_effect/test_run_node_overlay_setting_omn28242.py -q fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28242-gained-overlay-refused"
+    description: >-
+      The newly run node with no declared setting is refused, a declared one passes, an existing dependency and a node
+      that consumes no topic are not judged, and the real branch-claim check's reads include the two ledger documents.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_main_load_check_effect/test_run_node_overlay_setting_omn28242.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28242-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the gained-read tests run through the lab work unit: the real branch-claim check
+      reading and the added-nodes entry point over a real git history.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28242 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overlay_main_load_check_effect/test_run_node_overlay_setting_omn28242.py -q --no-cov -p no:randomly"
+        cwd: "."

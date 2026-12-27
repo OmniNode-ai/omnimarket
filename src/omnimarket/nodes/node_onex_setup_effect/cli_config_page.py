@@ -194,6 +194,34 @@ async def read_keys(
     return store.source is EnumSecretSource.LOCAL_STORE, hints
 
 
+def found_details(
+    name: str,
+    address: str,
+    models: Sequence[str],
+    *,
+    say: Say,
+    style: Style,
+    width: int = _WIDTH,
+) -> Text:
+    """The Details of a model server that answers on this computer, before a model is
+    added from it (AC190): what it is, its address and the models it has."""
+    text = Text()
+
+    def said(words: str, role: str) -> None:
+        text.append(words + "\n", style=style(role))
+
+    about = say("config_here_about" if models else "config_here_empty", server=name)
+    said("\n".join(textwrap.wrap(about, width=width)) + "\n", "foreground")
+    text.append(say("config_address").ljust(_LABEL), style=style("muted"))
+    said(address, "foreground")
+    if models:
+        said("\n" + say("config_models_title"), "muted")
+    for model in models:
+        said("\n".join(id_lines(model, width)), "foreground")
+    text.rstrip()
+    return text
+
+
 def details(
     label: str,
     models: Sequence[GivenModel],

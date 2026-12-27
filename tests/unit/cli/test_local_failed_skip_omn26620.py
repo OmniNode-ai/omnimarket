@@ -39,7 +39,7 @@ from omnimarket.handlers.model_catalog import (
     shipped_pricing_index,
     stored_entries,
 )
-from omnimarket.handlers.routing import byok_model_discovery
+from omnimarket.handlers.routing import byok_model_discovery, local_byok_route
 from omnimarket.handlers.routing.delegation_backend_resolution import (
     ModelResolvedDelegationBackend,
     resolve_delegation_backend,
@@ -85,13 +85,8 @@ class _Pinned:
     def __call__(self, backend_id: str) -> tuple[int, str, str]:
         if backend_id in self.failing:
             return 1, "", "onex delegate failed: connection refused\n"
-        model = next(
-            (
-                b["model_name"]
-                for b in _backends(self.state)
-                if b["backend_id"] == backend_id
-            ),
-            _KEY_MODEL,
+        own = next(
+            (b for b in _backends(self.state) if b["backend_id"] == backend_id), {}
         )
         receipt = self.tmp_path / f"run-{uuid4().hex}" / "receipt.json"
         receipt.parent.mkdir()
@@ -100,8 +95,10 @@ class _Pinned:
                 {
                     "status": "success",
                     "backend_id": backend_id,
-                    "model": model,
-                    "endpoint": "stub",
+                    "model": own.get("model_name", _KEY_MODEL),
+                    # Amended 2026-12-23 (OMN-26620 AC189): a run names the server it
+                    # asked, and since AC185 a test counts for that one only.
+                    "endpoint": own.get("endpoint_url", "stub"),
                 }
             ),
             encoding="utf-8",
@@ -384,15 +381,20 @@ def test_with_nothing_left_the_run_fails_and_says_what_it_skipped(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """L6: no key, so no model is called, selected or not."""
+    """L6: no key, so no model is called, selected or not.
+
+    Amended 2026-12-24 (AC211): with nothing else to ask, the server is asked again at
+    once, so it has to be off here.
+    """
     _two_models(server)
     _test_local(pinned, "local-url", "local-url-2")
+    monkeypatch.setattr(local_byok_route, "_listed_models", lambda _: frozenset())
     effect = _Effect()
     result = _dispatch(monkeypatch, tmp_path, effect)
     assert effect.calls == [], result
     assert result["status"] == "failed", result
     assert [model for model, _ in _skips(result)] == [_A, _B], result
-    assert "failed its last test" in str(result["error_message"]), result
+    assert "still not answering" in str(result["error_message"]), result
     assert _A in str(result["error_message"])
 
 

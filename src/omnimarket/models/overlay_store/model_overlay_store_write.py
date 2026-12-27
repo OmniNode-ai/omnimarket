@@ -31,6 +31,8 @@ class EnumOverlayValueSource(StrEnum):
     """Where the value at a path came from. A path with no entry holds the default of the record's ``source_ref``."""
 
     OPERATOR = "operator"
+    # An operator removed the value: the path holds the default of the next load again (OMN-26495).
+    REMOVED = "removed"
 
 
 class EnumOverlayWriteOutcome(StrEnum):
@@ -51,6 +53,8 @@ class ModelOverlaySettingAudit(_Frozen):
     new_value: JsonValue
     document_digest: str
     set_at: datetime
+    # True: the set deleted the value. Left out of the row when false, so a set reads as it did before (OMN-26495).
+    removed: bool = Field(default=False, exclude_if=lambda removed: not removed)
 
 
 class ModelOverlayStoreWrite(ModelOverlayStoreRecord):
@@ -59,6 +63,20 @@ class ModelOverlayStoreWrite(ModelOverlayStoreRecord):
     write_id: str | None = Field(default=None, min_length=1)
     based_on_revision: int | None = Field(default=None, ge=0)
     audit: ModelOverlaySettingAudit | None = None
+    # The paths a removal deletes: the store drops their operator marks. Left out of the write when there are none, and
+    # a store that does not know the field refuses a removal instead of keeping the mark (OMN-26495).
+    removed_paths: tuple[str, ...] = Field(
+        default=(), exclude_if=lambda paths: not paths
+    )
+
+    @model_validator(mode="after")
+    def _a_removal_is_a_set(self) -> ModelOverlayStoreWrite:
+        removed = self.audit is not None and self.audit.removed
+        if bool(self.removed_paths) is not removed:
+            raise ValueError(
+                f"overlay {self.overlay_id}: removed paths and a removal audit row go together"
+            )
+        return self
 
     @model_validator(mode="after")
     def _a_lab_host_table_has_whole_rows(self) -> ModelOverlayStoreWrite:

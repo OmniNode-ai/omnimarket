@@ -6,6 +6,11 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
+from omnimarket.models.goal_scope_admission import (
+    ModelGoalCandidate,
+    ModelGoalScopeAdmissionRequest,
+    ModelGoalScopeAdmissionResult,
+)
 from omnimarket.models.landing_decision import ModelLandingFacts
 
 
@@ -40,7 +45,25 @@ class InMemoryWatcherFactsPublisher:
         self.published.append((topic, event))
 
 
+class GoalRuleOff:
+    """The in-memory default: no goal rule is installed, so nothing is kept out."""
+
+    def declared_write_logins(self) -> frozenset[str]:
+        return frozenset()
+
+    def admission_request(
+        self, candidates: dict[str, ModelGoalCandidate]
+    ) -> ModelGoalScopeAdmissionRequest | None:
+        return None
+
+    def admit(
+        self, request: ModelGoalScopeAdmissionRequest
+    ) -> ModelGoalScopeAdmissionResult:
+        return ModelGoalScopeAdmissionResult()
+
+
 __all__: list[str] = [
+    "GoalRuleOff",
     "InMemoryLandingFactsSink",
     "InMemoryWatcherFactsPublisher",
     "InMemoryWatcherStateSource",

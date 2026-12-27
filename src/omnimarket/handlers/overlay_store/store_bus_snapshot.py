@@ -29,30 +29,53 @@ read that stopped there answered revision 33 of the goal's ticket rule while the
 2026-12-15, OMN-24028). The loader asserts every overlay each cycle, so the end of the topic holds records minutes old. A
 reader that sets ``tail_max_age_s`` takes a quiet spell as the end only once the newest record it has been delivered was loaded
 within that many seconds; before that it listens on, still bounded by ``max_window_s``.
+
+That replay is the last resort. It hands the records over one at a time: 22,413 records took 117 s, and the same topic read
+by position took 4.4 s, or 0.08 s from where the host's last read had ended (measured 2026-12-22, OMN-24028). So a reader
+with no group of its own reads by position to the log's end, through the one copy all readers of the host share, and
+replays only on a bus that cannot be read by position. A read that does not reach the end raises.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import hashlib
 import inspect
 import json
+import os
+import tempfile
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, cast
 
 from omnibase_core.types import JsonType
 
+from omnimarket.handlers.container.container_bus_record_reader import log_reader_of
 from omnimarket.handlers.overlay_store.group_release import (
     GroupDeleter,
     release_quietly,
 )
+from omnimarket.handlers.overlay_store.overlay_errors import OverlayStoreReadOnlyError
+from omnimarket.handlers.overlay_store.store_bus_to_end import (
+    BusEndOffsetOverlayStore,
+    OpenBus,
+)
+from omnimarket.protocols.protocol_bus_record_reader import ProtocolBusRecordReader
 
-OpenBus = Callable[[], Any]
 
+def reader_cursor_path(environ: Mapping[str, str], broker: str) -> Path | None:
+    """The copy of the store that the readers of this host share, one per broker, beside the snapshots the host keeps; None
+    on a host whose overlay home declares no snapshot root."""
+    from omnimarket.nodes.node_overlay_store_read_effect.runtime_overlay_store_read import (
+        host_snapshot_root,
+    )
 
-class OverlayStoreReadOnlyError(RuntimeError):
-    """A host asked to write the store: the loader publishes and the projection stores."""
+    root = host_snapshot_root(environ)
+    name = hashlib.sha256(broker.encode("utf-8")).hexdigest()[:12]
+    return None if root is None else root / f".readers-{name}.json"
 
 
 class BusSnapshotOverlayStore:
@@ -165,6 +188,8 @@ class BusSnapshotOverlayStore:
                 newest[overlay_id] = cast("dict[str, JsonType]", record)
 
         async with self._open_bus() as bus:
+            if self._group_id is None and (found := log_reader_of(bus)) is not None:
+                return await self._read_by_position(bus, *found)
             subscribe = cast("Callable[..., Awaitable[Any]]", bus.subscribe)
             # A broker replays from the earliest retained offset; the in-memory bus takes no such policy.
             extra = (
@@ -183,6 +208,27 @@ class BusSnapshotOverlayStore:
                 # A per-call group is deleted when the read ends (OMN-21996); a stable group is the reader's own.
                 if self._group_id is None:
                     await release_quietly(self._group_deleter, bus, group_id)
+        return newest
+
+    async def _read_by_position(
+        self, bus: Any, reader: ProtocolBusRecordReader, broker: str
+    ) -> dict[str, dict[str, JsonType]]:
+        """Every overlay's newest record at the log's end, through the copy this host's readers share."""
+        with contextlib.ExitStack() as own:
+            cursor = reader_cursor_path(os.environ, broker)
+            if cursor is None:
+                own_dir = own.enter_context(tempfile.TemporaryDirectory())
+                cursor = Path(own_dir) / "cursor.json"
+            log = BusEndOffsetOverlayStore(
+                open_bus=lambda: contextlib.nullcontext(bus),
+                reader_of=lambda _bus: reader,
+                topic=self._topic,
+                cursor_path=cursor,
+                source=f"{broker}|{self._topic}",
+                budget_s=self._max_window_s,
+            )
+            newest = dict(await log.read_all())
+        self.delivered = log.delivered
         return newest
 
     async def _wait(
@@ -225,4 +271,8 @@ def _is_of(record: Mapping[str, JsonType] | None, revision: str) -> bool:
     )
 
 
-__all__ = ["BusSnapshotOverlayStore", "OverlayStoreReadOnlyError"]
+__all__ = [
+    "BusSnapshotOverlayStore",
+    "OverlayStoreReadOnlyError",
+    "reader_cursor_path",
+]

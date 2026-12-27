@@ -73,9 +73,14 @@ runtime_dispatch:
   command_topic: onex.cmd.omnimarket.work-ledger-graph-query-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.work-ledger-graph-query-completed.v1
+  external_trigger: true
+  on_demand:
+    command: uv run onex node node_work_ledger_graph_query_effect --input <request.json>
+    owner: OmniNode Platform Team
 terminal_event: onex.evt.omnimarket.work-ledger-graph-query-completed.v1
 descriptor:
   runtime_profiles:
+    - main
     - effects
 event_bus:
   subscribe_topics: [onex.cmd.omnimarket.work-ledger-graph-query-requested.v1]

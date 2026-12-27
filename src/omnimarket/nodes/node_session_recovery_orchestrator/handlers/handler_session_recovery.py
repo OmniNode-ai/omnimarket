@@ -214,12 +214,7 @@ class HandlerSessionRecovery:
             return bool(entity and entity.get("is_open") and not entity.get("expired"))
 
         in_window = parse_stamp
-        amendments: dict[str, list[_Row]] = {}
-        for row in rows:
-            target = row.cells.get("amends")
-            if row.row_type == "RULING" and target and live(row):
-                amendments.setdefault(target, []).append(row)
-        attached = {a.stamp for group in amendments.values() for a in group}
+        rulings: list[_Row] = []
         items: list[_Item] = []
         for row in rows:
             if not live(row):
@@ -228,15 +223,8 @@ class HandlerSessionRecovery:
                 label = f"HOLD surface={row.cells.get('surface', '?')} lane={row.cells.get('lane', '?')}"
                 items.append(self._row_item("hold", row, label))
             elif row.row_type in {"RULING", "OPERATOR-CONSENT"}:
-                if in_window(row.stamp) < request.window_from or row.stamp in attached:
-                    continue
-                kind = "ruling" if row.row_type == "RULING" else "consent"
-                item = self._row_item(kind, row, row.row_type)
-                for amend in amendments.get(row.stamp, []):
-                    note = f" | amended {amend.stamp}: {_quote(amend.text, 'ledger')}"
-                    item.full += note
-                    item.amendments.append(amend.stamp)
-                items.append(item)
+                if in_window(row.stamp) >= request.window_from:
+                    rulings.append(row)
             elif (
                 row.row_type == "MSG"
                 and row.cells.get("to") == "operator"
@@ -248,6 +236,33 @@ class HandlerSessionRecovery:
             elif row.row_type == "CLAIM":
                 label = f"CLAIM lane={row.cells.get('lane', '?')} ticket={row.cells.get('ticket', '?')}"
                 items.append(self._row_item("open_claim", row, label))
+        items.extend(self._ruling_items(rulings))
+        return items
+
+    def _ruling_items(self, rows: list[_Row]) -> list[_Item]:
+        """One item per RULING or consent; an amendment hangs under a listed target.
+
+        ``amends=`` may list several stamps and may name another amendment. A row
+        with no listed target is its own item, so none leaves the block.
+        """
+        host_of: dict[str, _Item] = {}
+        items: list[_Item] = []
+        for row in sorted(rows, key=lambda r: r.stamp):
+            host: _Item | None = None
+            if row.row_type == "RULING":
+                targets = row.cells.get("amends", "").split(",")
+                host = next(
+                    (host_of[t.strip()] for t in targets if t.strip() in host_of), None
+                )
+            if host is None:
+                kind = "ruling" if row.row_type == "RULING" else "consent"
+                host = self._row_item(kind, row, row.row_type)
+                items.append(host)
+            else:
+                host.full += f" | amended {row.stamp}: {_quote(row.text, 'ledger')}"
+                host.short += f" amended {row.stamp}"
+                host.amendments.append(row.stamp)
+            host_of[row.stamp] = host
         return items
 
     @staticmethod

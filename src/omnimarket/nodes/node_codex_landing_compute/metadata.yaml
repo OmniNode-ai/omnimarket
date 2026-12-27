@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 name: node_codex_landing_compute
-version: 1.0.0
+version: 1.1.0
 description: Prepare Codex landing commands and decide hook failures and handoff
   readiness.
 pack: distributed_validation

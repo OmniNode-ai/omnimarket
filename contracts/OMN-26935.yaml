@@ -2,6 +2,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-26935"
 title: "Every scheduled Temporal run and step on h051 has a time limit, so a stuck run ends and the next tick runs"
 summary: "Scheduled Temporal runs on h051 stayed open for days and the overlap policy Skip dropped every later tick. The sprint-closer and worktree-prune schedules and starts now pass an execution timeout (nine tenths of the interval, two hours by default), and every activity call in both workflow handlers passes a schedule-to-start timeout next to its start-to-close timeout. A source ratchet over src flags any start or activity call that declares no bound."
+delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -19,6 +20,12 @@ requirements:
       - id: "AC3"
         statement: |-
           AC3: after the worker on h051 runs this revision, sprint-closer-every-2h records a run newer than 2026-11-28 -- falsifier: no closer run is recorded within four hours of the worker update
+      - id: "AC4"
+        statement: |-
+          AC4: a schedule whose two newest closed runs did not complete raises one alarm row naming the schedule, and one recovery row when a run completes -- falsifier: uv run pytest tests/nodes/node_temporal_health_alarm_effect/test_run_not_completed.py -q, failing at the merge base
+      - id: "AC5"
+        statement: |-
+          AC5: the persistent worker ends and is started again by its restart policy when the checkout it serves has advanced past the revision it loaded in a file a hosted worker module imports, waiting for no running activity, so a merged change to a scheduled workflow runs without a hand restart -- falsifier: uv run pytest tests/nodes/node_temporal_health_alarm_effect -q -k worker_revision_advanced
 evidence_requirements:
   - kind: "tests"
     description: "The run-bounds tests and the existing prune and sprint-closer workflow tests pass at the pushed head."
@@ -67,4 +74,36 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26935 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_temporal_schedule_run_bounds.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26935-ac4-run-not-completed"
+    description: "The Temporal health alarm reads the closed runs of each declared schedule: two newest not completed raise one alarm row naming the schedule, a completed newest run raises one recovery row. The test module fails at the merge base."
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_temporal_health_alarm_effect/test_run_not_completed.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26935-ac4-deploy-schedules-declared"
+    description: "Deploy check: the settings the installed alarm tick loads name the sprint-closer schedule. Fails at the merge base, where the tick reads no schedule. No topic, migration or image is added."
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "command"
+        check_value: "uv run --frozen python -c 'from omnimarket.nodes.node_temporal_health_alarm_effect.runtime_temporal_health_alarm import load_settings; assert \"sprint-closer-every-2h\" in load_settings({}).schedules'"
+        cwd: "."
+  - id: "dod-omn26935-ac5-worker-revision-advanced"
+    description: "In a scratch git checkout the worker supervisor ends with a non-zero code after a commit to a file a hosted worker module imports, while its child is still running, and names no change for a file none imports. The test module fails at the merge base."
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_temporal_health_alarm_effect -q -k worker_revision_advanced --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26935-ac5-deploy-revision-watch-declared"
+    description: "Deploy check: the settings the installed worker unit loads declare how often it reads the checkout's revision. Fails at the merge base, where the key is absent. No unit text, topic, migration or image changes."
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "command"
+        check_value: "uv run --frozen python -c 'from omnimarket.nodes.node_temporal_health_alarm_effect.runtime_temporal_worker import worker_settings; assert float(worker_settings()[\"revision_poll_s\"]) > 0'"
         cwd: "."

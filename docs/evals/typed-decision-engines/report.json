@@ -1,0 +1,104 @@
+{
+ "frozen_set": "frozen_set.json",
+ "frozen_set_sha256": "f7bd7c5ad183694c6560062fe5783dc928296f822e7f1a783c5813eb2d9998eb",
+ "n": 56,
+ "engines": {
+  "jev": {
+   "accuracy": {
+    "correct": 56,
+    "n": 56,
+    "value": 1.0,
+    "wilson95": [
+     0.9358,
+     1.0
+    ]
+   },
+   "calibration": {
+    "n": 56,
+    "mean_top_probability": 0.9986,
+    "ece": 0.0014,
+    "bins": [
+     {
+      "from": 0.95,
+      "to": 1.0,
+      "n": 56,
+      "correct": 56,
+      "mean_probability": 0.9986,
+      "accuracy": 1.0,
+      "wilson95": [
+       0.9358,
+       1.0
+      ]
+     }
+    ]
+   },
+   "latency_ms": {
+    "n": 56,
+    "median": 129.5,
+    "p95": 255,
+    "max": 1122,
+    "within_1s": {
+     "count": 55,
+     "n": 56,
+     "wilson95": [
+      0.9055,
+      0.9968
+     ]
+    }
+   },
+   "backend_id": "cloud-typesafe-jev"
+  },
+  "local": {
+   "accuracy": {
+    "correct": 56,
+    "n": 56,
+    "value": 1.0,
+    "wilson95": [
+     0.9358,
+     1.0
+    ]
+   },
+   "calibration": {
+    "n": 56,
+    "mean_top_probability": 0.9999,
+    "ece": 0.0001,
+    "bins": [
+     {
+      "from": 0.95,
+      "to": 1.0,
+      "n": 56,
+      "correct": 56,
+      "mean_probability": 0.9999,
+      "accuracy": 1.0,
+      "wilson95": [
+       0.9358,
+       1.0
+      ]
+     }
+    ]
+   },
+   "latency_ms": {
+    "n": 56,
+    "median": 3223.5,
+    "p95": 43123,
+    "max": 80507,
+    "within_1s": {
+     "count": 0,
+     "n": 56,
+     "wilson95": [
+      0.0,
+      0.0642
+     ]
+    }
+   },
+   "backend_id": "local-coder"
+  }
+ },
+ "limits": [
+  "Every item was answered correctly by both engines, so this set does not separate them on accuracy or calibration.",
+  "The prompts are synthetic and were written together with the option descriptions, which favours both engines.",
+  "Calls were sequential, one pass. The local server is shared and its load was not read, so local latency includes any queueing.",
+  "The local engine ran with model reasoning turned off and an abstention threshold of zero; accuracy is of the top option.",
+  "A Wilson interval applies to a proportion, so for latency it is given for the share of calls answered within one second."
+ ]
+}

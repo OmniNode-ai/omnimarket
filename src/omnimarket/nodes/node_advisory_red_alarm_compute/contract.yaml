@@ -1,0 +1,81 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_advisory_red_alarm_compute
+node_type: compute
+lifecycle: experimental
+runtime_profiles: [main]
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+description: >-
+  The alarm on checks that are not required (OMN-28193). A check that fails and does not block raises nothing, so
+  its reds pile up unseen. Given one row per red check (repository, pull request, check, whether the check is
+  required, the refusal text) and a threshold, it answers one group per (check, cause) with its pull requests, and
+  one finding per group at or over the threshold. The cause comes from the refusal text by the rules in
+  config.advisory_red_alarm.causes, first match wins; a text no rule matches groups by its annotation with every
+  ticket id, evidence item id and pull request number removed; no text is the cause "unread". Pure: the reads of
+  the watcher state and the refusal texts belong to the caller. Every repository name comes from the input.
+handler:
+  module: omnimarket.nodes.node_advisory_red_alarm_compute.handlers.handler_advisory_red_alarm
+  class: HandlerAdvisoryRedAlarm
+  input_model: omnimarket.nodes.node_advisory_red_alarm_compute.models.ModelAdvisoryRedAlarmRequest
+  output_model: omnimarket.nodes.node_advisory_red_alarm_compute.models.ModelAdvisoryRedAlarmResult
+input_model:
+  name: ModelAdvisoryRedAlarmRequest
+  module: omnimarket.nodes.node_advisory_red_alarm_compute.models
+  description: The red rows of one reading and the threshold.
+output_model:
+  name: ModelAdvisoryRedAlarmResult
+  module: omnimarket.nodes.node_advisory_red_alarm_compute.models
+  description: The groups, the findings and the rows left alone because their check is required.
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_advisory_red_alarm_compute.handlers.handler_advisory_red_alarm:HandlerAdvisoryRedAlarm
+  handlers:
+    - operation: group_advisory_reds
+      topic: onex.cmd.omnimarket.advisory-red-alarm-requested.v1
+      handler:
+        name: HandlerAdvisoryRedAlarm
+        module: omnimarket.nodes.node_advisory_red_alarm_compute.handlers.handler_advisory_red_alarm
+terminal_event: onex.evt.omnimarket.advisory-red-alarm-completed.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.advisory-red-alarm-requested.v1
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_advisory_red_alarm_compute.runtime_advisory_red_alarm --state-file <watcher state> --rows <rows.json>
+    owner: OmniNode Platform Team
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.advisory-red-alarm-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.advisory-red-alarm-completed.v1
+externally_consumed_topics:
+  - onex.evt.omnimarket.advisory-red-alarm-completed.v1
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.advisory-red-alarm-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.advisory-red-alarm-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.advisory-red-alarm-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.advisory-red-alarm-completed.v1, operation: DESCRIBE}
+config:
+  advisory_red_alarm:
+    default_threshold: 5
+    # First match wins, in this order. A text matches a cause when it holds any of its strings.
+    causes:
+      - {cause: unsigned_binding, any_of: ["AC_BINDING_SELF_ACCEPTED"]}
+      - {cause: nothing_bound, any_of: ["zero bound checks"]}
+      - {cause: no_contract_of_its_own, any_of: ["carries no contracts/", "carried unchanged", "must cite at least one"]}
+      - {cause: runner_database, any_of: ["could not reach the Postgres service", "server tools are absent"]}
+      - {cause: time_budget, any_of: ["DISPATCH_BUDGET_EXHAUSTED"]}
+      - {cause: base_contract_unparsed, any_of: ["YAML parse error"]}
+      - {cause: old_verifier, any_of: ["INVALID_CHECK_VALUE_NOT_A_COMMAND"]}
+      - {cause: unprovable_binding, any_of: ["NO_ACCEPTANCE_CHECKS", "control did not fail", "control could not run", "no test-side change"]}
+      - {cause: own_check_fails, any_of: ["EVIDENCE_CHECK_FAILED"]}
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 30000
+  side_effects: []
+metadata:
+  ticket: OMN-28193
+  transport_type: inmemory

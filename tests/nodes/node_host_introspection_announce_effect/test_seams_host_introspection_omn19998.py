@@ -67,6 +67,30 @@ _WORKSPACE = os.environ.get("HOST_INTROSPECTION_SEAM_WORKSPACE")
 SEAM_WORKSPACE = Path(_WORKSPACE) if _WORKSPACE else None
 SEAM_WAIT_SECONDS = float(os.environ.get("HOST_INTROSPECTION_SEAM_WAIT", "20"))
 
+#: The old capacity advertisement's wire fields, spelled out: the announcement's capacity and the advertisement share
+#: one model, so comparing the two to each other cannot see a field added to or removed from both (OMN-24409 AC2).
+CAPACITY_ADVERTISEMENT_FIELDS = frozenset(
+    {
+        "advertised_at",
+        "cadence_seconds",
+        "capacity_refusal",
+        "cores",
+        "cpu_psi_avg60",
+        "host_name",
+        "io_psi_avg60",
+        "load1",
+        "max_units",
+        "mem_available_bytes",
+        "mem_total_bytes",
+        "rank_penalty",
+        "running_units",
+        "slot_cap_record",
+        "swap_in_kb_s",
+        "swap_out_kb_s",
+        "tools",
+    }
+)
+
 
 async def _announce_on_bus(
     overlay: Any, host: str
@@ -126,8 +150,9 @@ async def test_s1_the_nested_capacity_is_the_advertisement_the_old_producer_make
     overlay = install_overlay(monkeypatch, tmp_path)
     host = f"seam-{uuid.uuid4().hex[:8]}.test"
     payload, old = await _announce_on_bus(overlay, host)
-    # field for field: every field of the advertisement is in the nested capacity, and nothing else is
-    assert set(payload["capacity"]) == set(ModelHostCapacityAdvertisement.model_fields)
+    # field for field: the nested capacity has the advertisement's wire fields, no more and no fewer
+    assert set(payload["capacity"]) == CAPACITY_ADVERTISEMENT_FIELDS
+    assert set(old.model_dump(mode="json")) == CAPACITY_ADVERTISEMENT_FIELDS
     nested = ModelHostCapacityAdvertisement.model_validate(payload["capacity"])
     assert nested == old
     # the field the announcement's ``capacity`` is typed as is the advertisement model itself

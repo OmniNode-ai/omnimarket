@@ -61,3 +61,5 @@ build/
 docs/evidence/
 /merge-sweep/
 # === end onex-managed: public_repo_hygiene ===
+# OMN-21261: the undeclared-read CI job downloads the declared settings export here; it is never committed.
+/.declared-settings-export/

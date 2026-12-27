@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from omnimarket.events.evidence_dashboard import (
     ModelDashboardProjectionEvent,
 )
+from omnimarket.models.model_projection_request import ModelProjectionRequest
 from omnimarket.nodes.node_evidence_dashboard_reducer.models.model_projection_result import (
     ModelEvidenceDashboardReductionResult,
 )
@@ -22,11 +23,11 @@ class HandlerEvidenceDashboardReducer:
     """Project normalized evidence events into dashboard-owned state."""
 
     def handle(self, input_data: dict[str, object]) -> dict[str, object]:
-        payload = dict(input_data)
-        db_raw = payload.pop("_db", None)
+        db_raw = input_data.get("_db")
         if not isinstance(db_raw, DatabaseAdapter):
             raise TypeError("handle() requires a DatabaseAdapter in input_data['_db']")
-        event = ModelDashboardProjectionEvent(**payload)
+        record = ModelProjectionRequest.from_injected(input_data).record_payload()
+        event = ModelDashboardProjectionEvent.model_validate(record)
         return self.project(event, db_raw).model_dump(mode="json")
 
     def project(

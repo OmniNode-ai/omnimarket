@@ -81,6 +81,13 @@ descriptor:
   purity: effectful
   idempotent: true
   timeout_ms: 600000
+# Where the node runs and what proves it, read by the lab proof judge (OMN-28118): no runtime consumes a topic for it.
+lab_proof_surface:
+  runs_by: command
+  reason: "The remote-lane runner asks this node one operation at a time; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, and the changed operation run there over a scratch store"
+    host_classes: [lab]
 runtime_dispatch:
   command_topic: "onex.cmd.omnimarket.remote-lane-effect-requested.v1"
   # The remote-lane runner asks this node one operation at a time from a request file; no bus subscription starts it.

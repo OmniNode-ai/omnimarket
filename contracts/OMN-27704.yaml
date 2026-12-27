@@ -1,8 +1,8 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-27704"
 title: "The lab queue worker tree follows merges: the host reconcile re-renders every pinned unit that is not held, dirty or inside a branch install"
-summary: "The host reconcile re-renders each pinned registry unit that nothing holds, writes one pinned_trees row per unit, and the installer writes held and branch_install into the install record the reconcile reads. AC5 (the integrated read-back on the lab queue host after merge) is not claimed here."
-delivers: ["AC1", "AC2", "AC3", "AC4"]
+summary: "The host reconcile re-renders each pinned registry unit that nothing holds, writes one pinned_trees row per unit, and the installer writes held and branch_install into the install record the reconcile reads. The re-render request carries every input the unit's contract requires, read back from its install record or rendered unit, the installer's stderr is logged, and a re-render failure no longer ends VERDICT: IN_SYNC; the AC5 read-back on the lab queue host is made after the merge."
+delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -18,6 +18,8 @@ requirements:
         statement: "AC3: the installer writes held and branch_install into the install record, and the reconcile reads them from there -- falsifier: uv run pytest -q -k install_record_held_branch_install in omnimarket, failing when the record lacks either key"
       - id: "AC4"
         statement: "AC4: a regression test built from the recorded worker-tree state of 2026-12-16 (HEAD b0390f0916, not holding the ancestor of #8008; scrubbed fixture, path named in the pull request) fails on the broken code and passes on the fix -- falsifier: uv run pytest -q -k pinned_tree_recorded_state in omnimarket"
+      - id: "AC5"
+        statement: "AC5: integrated: after the change merges and the reconcile has run once on the lab queue host, the worker tree has the merge commit of #8008 as an ancestor and a queue-load of a line whose pull request cell names a kept-out change exits 65 -- falsifier: read-back on the lab host of git merge-base --is-ancestor of that commit against the running worker tree HEAD exiting non-zero, or the queue-load exiting 0"
 evidence_requirements:
   - kind: "tests"
     description: "The pinned-tree reconcile and install-record tests pass."
@@ -42,6 +44,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_installer_registry_units/test_install_record_held_branch_install.py -q --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27704-rerender-request"
+    description: "Binds AC5: the re-render request the reconcile sends is accepted by the real installer in dry-run mode in an environment holding only HOME, OMNI_HOME and PATH, the installer's stderr text reaches the reconcile output, and a rerender-failed row is not an IN_SYNC verdict; the three tests fail at the merge base. The post-merge worker-tree read-back is made on the lab queue host and recorded in the pull request."
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_host_reconcile_pinned_trees.py -q --no-cov -p no:cacheprovider -k pinned_tree_rerender"
         cwd: "."
   - id: "dod-omn27704-integration-proof"
     description: "On a lab host, at the pushed sha, the pinned-tree reconcile and install-record tests run through the lab work unit. It binds no acceptance criterion."

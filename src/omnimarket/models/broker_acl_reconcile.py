@@ -88,6 +88,8 @@ class ModelBrokerAclReconcileResult(BaseModel):
     removed_rows: tuple[str, ...] = ()
     out_of_scope_rows: tuple[str, ...] = ()
     held_rows: tuple[str, ...] = ()
+    # apply only: the rows that were missing before the apply and that the readback holds.
+    created_rows: tuple[str, ...] = ()
     # Rows derived from contract topics for the declared principals, and topics that still have no row (None: not derived).
     derived: int | None = Field(default=None, ge=0)
     uncovered_topics: int | None = Field(default=None, ge=0)

@@ -112,11 +112,6 @@ def _stay_unfocused(the_app: OnexTui) -> None:
     the_app.__dict__["_notify_desktop"] = _looked_away
 
 
-async def _chip_after_a_while(the_app: OnexTui, pilot: Pilot[int]) -> list[str]:
-    await pilot.pause(0.8)
-    return [sup.text_in(the_app, chip) for chip in the_app.screen.query("#job-chip")]
-
-
 # 1e-6: the success toast has expired before Textual mounts it, as on a runner
 # starved for longer than its lifetime (Tests split 17, omnimarket#7705)
 @pytest.mark.parametrize("lifetime", [None, 0.4, 1e-6])
@@ -190,14 +185,15 @@ async def _chip_within(
     the_app: OnexTui, pilot: Pilot[int], seconds: float = 6.0
 ) -> list[str]:
     """The chip once it is drawn, however loaded the runner is (a fixed pause
-    read the screen before a starved timer had fired, OMN-19998)."""
+    read the screen before a starved timer had fired, OMN-19998). A chip that is
+    mounted and not yet painted reads as empty, so wait for its words too."""
     deadline = asyncio.get_running_loop().time() + seconds
     while True:
         await pilot.pause(0.1)
         chips = [
             sup.text_in(the_app, chip) for chip in the_app.screen.query("#job-chip")
         ]
-        if chips or asyncio.get_running_loop().time() >= deadline:
+        if any(chips) or asyncio.get_running_loop().time() >= deadline:
             return chips
 
 
@@ -218,7 +214,8 @@ async def test_a_slow_dashboard_start_has_a_chip() -> None:
         await sup.start(pilot)
         await sup.command(pilot, "dashboard")
         await pilot.press("s")
-        assert await _chip_within(the_app, pilot)
+        assert await _chip_within(the_app, pilot), "no job chip while it starts"
+        assert await _no_chip_within(the_app, pilot), "the chip outlived the start"
 
 
 async def test_a_slow_delegation_switch_spins_on_its_running_step() -> None:
@@ -230,13 +227,21 @@ async def test_a_slow_delegation_switch_spins_on_its_running_step() -> None:
     async with the_app.run_test(size=(120, 34)) as pilot:
         await sup.start(pilot)
         await sup.command(pilot, "delegation")
-        backend.delay = 1.5
+        backend.delay = 5.0
         await pilot.press("space")
-        chips = await _chip_after_a_while(the_app, pilot)
-        steps = sup.text_in(the_app, the_app.screen.query_one("#dsteps"))
-    assert not chips, chips
-    frames = tui_design().spinner.frames
-    assert sum(any(f in line for f in frames) for line in steps.splitlines()) == 1
+        frames = tui_design().spinner.frames
+        # poll for the spinner: a fixed pause read the steps before a starved
+        # timer had drawn it
+        deadline = asyncio.get_running_loop().time() + 6.0
+        spinning = 0
+        while not spinning and asyncio.get_running_loop().time() < deadline:
+            await pilot.pause(0.1)
+            steps = sup.text_in(the_app, the_app.screen.query_one("#dsteps"))
+            spinning = sum(any(f in ln for f in frames) for ln in steps.splitlines())
+        await pilot.pause(0.1)  # a chip mounted with the spinner is up by now
+        chips = the_app.screen.query("#job-chip")
+        assert not chips, chips
+    assert spinning == 1
 
 
 async def test_a_slow_task_has_a_chip_at_the_right_of_the_bottom_line() -> None:

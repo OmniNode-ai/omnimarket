@@ -26,6 +26,22 @@ class ModelDrainerObservation(BaseModel):
     last_cycle_at: AwareDatetime | None = None
     last_publish_at: AwareDatetime | None = None
     journal_depth: int = Field(default=0, ge=0)
+    # The commit the installed unit records when it runs a revision rather than the clone.
+    revision: str | None = None
+    # A ``--revision`` run of the installer is under way on this host.
+    install_in_progress: bool = False
+
+    def revision_hold(self) -> str | None:
+        """Why a reinstall from the clone must not replace this drainer; None when it may."""
+        if self.install_in_progress:
+            return "a revision install is in progress"
+        if (
+            self.revision is not None
+            and self.job_state == "running"
+            and self.interpreter_present is not False
+        ):
+            return f"the job runs recorded revision {self.revision}"
+        return None
 
 
 class ModelDrainerRepair(BaseModel):
@@ -36,6 +52,8 @@ class ModelDrainerRepair(BaseModel):
     succeeded: bool
     detail: str = ""
     after: ModelDrainerObservation
+    # True when no installer ran because a recorded revision or its install was found.
+    held: bool = False
 
 
 class ModelDrainerRequest(BaseModel):

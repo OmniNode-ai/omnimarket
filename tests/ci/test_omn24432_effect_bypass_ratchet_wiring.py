@@ -20,6 +20,7 @@ from omnimarket.models.effect_bypass import (
 )
 from omnimarket.nodes.node_effect_bypass_scan_effect.runtime_bypass_scan import main
 from scripts.ci.ci_summary_gate import STRICT_GATE_JOBS
+from tests.ci.lint_jobs import check_job
 
 pytestmark = [pytest.mark.unit]
 
@@ -35,9 +36,7 @@ def _job() -> dict[str, Any]:
     workflow = yaml.safe_load(
         (REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     )
-    assert JOB_ID in workflow["jobs"], f"ci.yml has no job {JOB_ID!r}"
-    job: dict[str, Any] = workflow["jobs"][JOB_ID]
-    return job
+    return check_job(workflow, JOB_ID)
 
 
 def _job_text() -> str:
@@ -60,7 +59,7 @@ def test_job_is_named_and_unconditional() -> None:
     job = _job()
     assert job["name"] == JOB_NAME
     assert "needs" not in job
-    assert "if" not in job
+    assert job.get("if") in (None, "${{ !github.event.pull_request.draft }}")
 
 
 def test_job_is_a_strict_ci_summary_gate() -> None:

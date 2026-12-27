@@ -41,13 +41,22 @@ def req(overlay: str, key: str, value: object) -> ModelOverlaySettingSetRequest:
 
 
 def test_contract_declares_the_row() -> None:
-    """The overlay contract declares the required_local_model key."""
+    """The overlay contract declares the required_local_model key and the model failure share keys."""
     rows = [
         (row["key"], row["path"], row["document_model"])
         for row in contract()["settable_settings"]
         if row["overlay_id"] == OVERLAY_ID
     ]
-    assert rows == [(KEY, KEY, DOC_MODEL)]
+    assert rows == [
+        (key, key, DOC_MODEL)
+        for key in (
+            KEY,
+            "model_failure_share_percent",
+            "model_failure_min_attempts",
+            "model_failure_window_minutes",
+            "model_failure_row_limit",
+        )
+    ]
 
 
 async def test_a_set_value_is_read_back_by_read_ruled_model(

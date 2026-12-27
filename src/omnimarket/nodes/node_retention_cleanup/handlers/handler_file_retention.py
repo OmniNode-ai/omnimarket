@@ -73,9 +73,6 @@ from omnimarket.nodes.node_retention_cleanup.models.model_file_retention import 
 from omnimarket.nodes.node_retention_cleanup.models.model_file_retention import (
     FileRetentionResult as FileRetentionResult,
 )
-from omnimarket.nodes.node_retention_cleanup.models.model_retention_references import (
-    ModelRetentionReferencesRequest,
-)
 
 _CONTRACT_PATH = Path(__file__).resolve().parent.parent / "contract.yaml"
 _PROTECTED_NAMES: frozenset[str] = frozenset({"memory", "MEMORY.md"})
@@ -451,13 +448,12 @@ class NodeFileRetention:
                     _verify_archive(unit.path, dest)
                     counts["verified"] += len(unit.files)
                 if not request.dry_run:
-                    if references is not None:
-                        HandlerRetentionReferences().handle(
-                            ModelRetentionReferencesRequest(
-                                patterns=entry.reference_paths,
-                                expected_snapshot=references.snapshot,
-                            )
-                        )
+                    names = tuple(f.name for u in units for f in u.files)
+                    references = HandlerRetentionReferences().follow(references, names)
+                    cited |= references.cited_names if references else frozenset()
+                    if any(file.name in cited for file in unit.files):
+                        referenced += 1
+                        continue
                     for file in _remove_verified(unit, snapshots):
                         counts["files"] += 1
                         counts["bytes"] += snapshots[file][2]

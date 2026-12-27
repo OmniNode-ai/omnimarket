@@ -13,7 +13,7 @@ from omnimarket.models.overlay_store.model_overlay_store import OverlayId
 _PLACEHOLDER = re.compile(r"^\{([a-z_]+)\}$")
 # A path segment that addresses a list item by its identifier may carry the placeholder inside the brackets:
 # ``[backend_id={backend}]`` stands for the backend the key names.
-_ITEM_PLACEHOLDER = re.compile(r"^\[(name|backend_id)=\{([a-z_]+)\}\]$")
+_ITEM_PLACEHOLDER = re.compile(r"^\[(name|backend_id|id|check_id)=\{([a-z_]+)\}\]$")
 
 
 def _placeholder_name(segment: str) -> str | None:

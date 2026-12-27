@@ -50,6 +50,7 @@ from omnimarket.events.provider_quota import (
     EnumProviderQuotaSource,
     ModelProviderQuotaObserved,
 )
+from omnimarket.handlers import answer_parts
 from omnimarket.handlers import openai_compatible_endpoint as endpoints
 from omnimarket.handlers.model_catalog import (
     SHIPPED_PRICE_SOURCE,
@@ -100,6 +101,7 @@ from omnimarket.inference.secret_store_resolver import (
     SecretResolutionError,
     resolve_api_key_with_source_loop_safe,
 )
+from omnimarket.models.delegation.delegation_attempt_lineage import NOT_THERE
 from omnimarket.models.delegation.llm_cost_routing.model_llm_delegation_all_tiers_failed_event import (
     ModelLlmDelegationAllTiersFailedEvent,
 )
@@ -122,9 +124,15 @@ from omnimarket.nodes.contract_topics import (
     contract_publish_topics,
     contract_subscribe_topics,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
+    with_reserved_slot,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     anthropic_messages,
     transport,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.claude_credit_guard import (
+    ClaudeCreditGuard,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.credential_failover import (
     run_across_credentials,
@@ -677,6 +685,10 @@ class HandlerLlmDelegationCall:
     HTTP call and emits exactly one terminal event.
     """
 
+    def __init__(self, *, credit_guard: ClaudeCreditGuard | None = None) -> None:
+        # OMN-27099: every call on the operator's own Claude keys passes this guard.
+        self._credit_guard = credit_guard or ClaudeCreditGuard()
+
     def _observe_quota(
         self,
         request: ModelLlmDelegationCallRequest,
@@ -803,7 +815,7 @@ class HandlerLlmDelegationCall:
             result = self._failure_result(
                 request,
                 EnumDelegationFailureClass.MODEL_UNAVAILABLE,
-                f"endpoint {request.endpoint_ref} failed health probe",
+                f"endpoint {request.endpoint_ref} {NOT_THERE}",
                 endpoint_healthy=False,
             )
             self._emit_all_tiers_failed(request, event_publisher)
@@ -889,8 +901,11 @@ class HandlerLlmDelegationCall:
         """
         if request.credential_refs:
             # OMN-27099: ordered keys for one backend, tried inside this request.
+            ordered = self._credit_guard.on_declared_accounts(request)
+            if isinstance(ordered, ModelLlmDelegationCallResult):
+                return ordered
             return run_across_credentials(
-                request,
+                ordered,
                 lambda slot_request: self._execute_call_attempts(
                     slot_request, endpoint_url, event_publisher
                 ),
@@ -1126,6 +1141,18 @@ class HandlerLlmDelegationCall:
         endpoint_url: str,
         event_publisher: Any,
     ) -> ModelLlmDelegationCallResult:
+        """One provider call, behind the spend limit of the operator's Claude keys (OMN-27099)."""
+        return self._credit_guard.run(
+            request,
+            lambda: self._send_call_once(request, endpoint_url, event_publisher),
+        )
+
+    def _send_call_once(
+        self,
+        request: ModelLlmDelegationCallRequest,
+        endpoint_url: str,
+        event_publisher: Any,
+    ) -> ModelLlmDelegationCallResult:
         """Make one provider call and report it to the bound observer when it ends.
 
         OMN-20910: the same ``finished`` observation is the cost record's
@@ -1236,6 +1263,20 @@ class HandlerLlmDelegationCall:
                         request.max_tokens, model_entry.max_output_tokens
                     )
 
+            # OMN-28167: this request carries no tenant; a tenant-shaped
+            # credential is a customer's, and a pinned body is sent as pinned.
+            if (
+                not native
+                and request.expected_payload_sha256 is None
+                and not is_tenant_credential_ref(request.secret_ref)
+            ):
+                payload = with_reserved_slot(
+                    payload,
+                    endpoint_url=endpoint_url,
+                    tenant_id=None,
+                    correlation_id=request.correlation_id,
+                )
+
             # OMN-16419: fail-closed model-attribution guard. A live GET
             # /v1/models reconciliation runs BEFORE the chat-completion POST —
             # never after — because the response body's echoed ``model`` field is
@@ -1340,12 +1381,17 @@ class HandlerLlmDelegationCall:
                         raise ValueError(
                             "provider payload differs from the pinned request"
                         )
-                return transport.post_chat_completion(
-                    endpoint_url=endpoint_url,
-                    payload=body,
-                    timeout_seconds=request.timeout_seconds,
-                    extra_headers=outbound_headers,
-                )
+                try:
+                    return transport.post_chat_completion(
+                        endpoint_url=endpoint_url,
+                        payload=body,
+                        timeout_seconds=request.timeout_seconds,
+                        extra_headers=outbound_headers,
+                    )
+                except answer_parts.PartsRefusedError:
+                    # OMN-26620 AC196: it is asked once more, for the whole answer.
+                    answer_parts.listener.set(None)
+                    return _post(body)
 
             file_tool_calls: tuple[dict[str, Any], ...] = ()
             if request.file_tools_root and not native:

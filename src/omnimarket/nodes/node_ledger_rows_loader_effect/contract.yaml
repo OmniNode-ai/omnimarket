@@ -76,6 +76,13 @@ overlay:
   node: node_ledger_rows_loader_effect
   roots_env: ONEX_SKILL_OVERLAY_ROOTS
 
+lab_proof_surface:
+  runs_by: command
+  reason: "A lane, an operator or another tick runs one rows read; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, and one CLI read under the reading tick's environment"
+    host_classes: [lab]
+
 metadata:
   ticket: OMN-23977
   transport_type: inmemory

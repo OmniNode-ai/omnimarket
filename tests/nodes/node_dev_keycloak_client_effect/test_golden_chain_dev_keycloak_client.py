@@ -29,7 +29,6 @@ from omnimarket.nodes.node_dev_keycloak_client_effect.overlay import (
 )
 
 from .fakes import (
-    FakeCredentialSource,
     FakeKeycloak,
     FakeKeyGenerator,
     FakeSettingStore,
@@ -49,6 +48,7 @@ _CLIENTS_SUFFIX = "/admin/realms/omninode/clients"
 _MAPPERS_FRAGMENT = "/protocol-mappers/models"
 _ADMIN_USERNAME = "bootstrap-admin"
 _ADMIN_PASSWORD = "bootstrap-password-value"
+_ADMIN_REF = ("/example/keycloak", "KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD")
 _SECRET = "Gk7!dev-client-secret"
 _ADMIN_TOKEN = "admin-access-token"
 _CLIENT_TOKEN = "client-access-token"
@@ -73,9 +73,9 @@ def _overlay() -> ModelDevKeycloakClientOverlay:
             "client_protocol_mapper_path_template": "/admin/realms/{realm}/clients/{client_uuid}/protocol-mappers/models/{mapper_id}",
         },
         bootstrap={
-            "env_file": ".example/.env",
-            "username_name": "ADMIN_USERNAME",
-            "password_name": "ADMIN_PASSWORD",
+            "username": _ADMIN_USERNAME,
+            "secret_folder": _ADMIN_REF[0],
+            "secret_key": _ADMIN_REF[1],
             "admin_client_id": "admin-cli",
         },
         client={
@@ -123,26 +123,19 @@ def _build(
     transport: FakeKeycloak,
     store: FakeSettingStore,
     gen: FakeKeyGenerator,
-    credentials: FakeCredentialSource,
 ) -> HandlerDevKeycloakClient:
     return HandlerDevKeycloakClient(
         overlay=_overlay(),
         transport=transport,
         settings_store=store,
         key_generator=gen,
-        credential_source=credentials,
         contract_path=CONTRACT_PATH,
     )
 
 
 def _seed(store: FakeSettingStore) -> None:
     store.set("/shared/env", "KEYCLOAK_DEV_CLIENT_SECRET", _SECRET)
-
-
-def _credentials() -> FakeCredentialSource:
-    return FakeCredentialSource(
-        {"ADMIN_USERNAME": _ADMIN_USERNAME, "ADMIN_PASSWORD": _ADMIN_PASSWORD}
-    )
+    store.set(*_ADMIN_REF, _ADMIN_PASSWORD)
 
 
 def _assert_secretless(result: object, caplog_text: str) -> None:
@@ -164,7 +157,7 @@ def test_golden_chain_ensured(caplog: pytest.LogCaptureFixture) -> None:
     store = FakeSettingStore()
     _seed(store)
     gen = FakeKeyGenerator(outcome="created", value=_SECRET)
-    handler = _build(transport, store, gen, _credentials())
+    handler = _build(transport, store, gen)
 
     result = asyncio.run(
         handler.handle(ModelDevKeycloakClientCommand(lane="dev", write=True))
@@ -265,7 +258,7 @@ def test_second_run_finds_the_client_and_puts_the_same_secret(
     store = FakeSettingStore()
     _seed(store)
     gen = FakeKeyGenerator(outcome="exists", value=_SECRET)
-    handler = _build(transport, store, gen, _credentials())
+    handler = _build(transport, store, gen)
 
     first = asyncio.run(
         handler.handle(ModelDevKeycloakClientCommand(lane="dev", write=True))
@@ -307,8 +300,8 @@ def test_probe_verb_returns_ready_and_calls_nothing(
     transport = FakeKeycloak()
     store = FakeSettingStore()
     gen = FakeKeyGenerator()
-    credentials = _credentials()
-    handler = _build(transport, store, gen, credentials)
+    _seed(store)
+    handler = _build(transport, store, gen)
 
     result = asyncio.run(
         handler.handle(ModelDevKeycloakClientCommand(lane="dev", write=False))
@@ -322,8 +315,7 @@ def test_probe_verb_returns_ready_and_calls_nothing(
     assert result.lane == "dev"
     assert transport.call_log == []
     assert transport.sent == []
-    # The probe read one credential -- the bootstrap admin -- and generated and stored nothing.
-    assert credentials.calls == [["ADMIN_USERNAME", "ADMIN_PASSWORD"]]
+    # The probe read one secret -- the bootstrap admin password -- and generated and stored nothing.
     assert gen.calls == []
-    assert store.calls == []
+    assert store.calls == [_ADMIN_REF]
     _assert_secretless(result, caplog.text)

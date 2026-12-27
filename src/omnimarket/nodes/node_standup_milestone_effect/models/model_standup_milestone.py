@@ -14,6 +14,15 @@ class ModelLedgerReading(BaseModel):
     error: str = ""
 
 
+class ModelRsdVersionsRowSettings(BaseModel):
+    """The contract's ``rsd_versions_row`` block."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    max_age_hours: float = Field(gt=0)
+    row_lane: str = Field(min_length=1)
+    read_timeout_seconds: int = Field(gt=0)
+
+
 class ModelStandupMilestoneRequest(BaseModel):
     """Read the milestone setting and run its checks.
 

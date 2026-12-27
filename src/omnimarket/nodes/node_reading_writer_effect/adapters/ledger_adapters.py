@@ -506,6 +506,27 @@ def _required_env(name: str, environ: Mapping[str, str]) -> str:
     return value
 
 
+def _without_removed_onex_script(argv: list[str]) -> list[str]:
+    """``argv`` with an absent ``<venv>/bin/onex`` run as omnibase-core's CLI module (OMN-24955).
+
+    omnibase-core stopped declaring that console script (OMN-25070) and host read commands still
+    name it. The same venv's interpreter runs the module, as ``scripts/onex`` does. A script that
+    is there, any other program, and a venv with no interpreter are left as declared.
+    """
+    if not argv:
+        return argv
+    program = Path(argv[0])
+    interpreter = program.with_name("python")
+    if (
+        program.name != "onex"
+        or program.parent.name != "bin"
+        or program.exists()
+        or not interpreter.exists()
+    ):
+        return argv
+    return [str(interpreter), "-P", "-m", "omnibase_core.cli.cli_commands", *argv[1:]]
+
+
 @singledispatch
 def build_row_source(
     route: ModelLedgerReadRoute, environ: Mapping[str, str] | None = None
@@ -532,7 +553,9 @@ def _command_row_source(
 ) -> ProtocolLedgerRowSource:
     env = os.environ if environ is None else environ
     return CommandLedgerRowSource(
-        shlex.split(_required_env(route.command_env, env)),
+        _without_removed_onex_script(
+            shlex.split(_required_env(route.command_env, env))
+        ),
         route.timeout_seconds,
         route.row_limit,
     )

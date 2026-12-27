@@ -52,7 +52,7 @@ def modelled_terminal_savings(
         or event.baseline_state != "RESOLVED"
         or event.status != "completed"
         or not event.quality_gate_passed
-        or metrics.input_tokens + metrics.output_tokens == 0
+        or metrics.total_tokens == 0
     ):
         return None
     model_local = event.model_name or event.provider

@@ -21,7 +21,9 @@ from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
-    NodeOverlayNotFoundError,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    SETTINGS_UNLOADABLE_ERRORS,
 )
 from omnimarket.models.model_host_hygiene_orchestrator import (
     EnumHostHygieneRunOutcome,
@@ -61,7 +63,7 @@ class HandlerHostHygieneRunRequested(HostHygieneRunBase):
         except NodeOverlayError as exc:
             # A missing overlay and an invalid one (its text names fields, never values) are both
             # answered with a refused run: a caller that gets no answer can only time out.
-            if isinstance(exc, NodeOverlayNotFoundError):
+            if isinstance(exc, SETTINGS_UNLOADABLE_ERRORS):
                 self._refusals.refuse(exc)
             now = self._clock().astimezone(dt.UTC)
             run = ModelHostHygieneRunCompleted(

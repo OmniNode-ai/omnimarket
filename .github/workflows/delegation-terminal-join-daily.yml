@@ -3,7 +3,7 @@
 #
 # delegation-terminal-join-daily.yml (OMN-19440)
 #
-# Once a day, join the delegate-skill command topic to its terminal topics on
+# Join the delegate-skill command topic to its terminal topics on
 # the dev lane broker and publish, in the run summary and a JSON artifact:
 #
 #   * the share of command correlation ids that got a terminal, and the ids
@@ -30,12 +30,12 @@
 # Requiring arch-amd64 keeps it on the LAN amd64 pools and excludes the off-LAN
 # h203-light runners that joined omnibase-ci on 2026-10-24.
 
-name: Delegation terminal join (daily)
+name: Delegation terminal join
 
+# NO SCHEDULE (OMN-22949). This repository is public and the lab runner groups
+# take no public repository, so a scheduled run of this file could never start.
+# Nothing runs this join daily now.
 on:
-  schedule:
-    # 06:05Z, clear of the 07:30Z delegation nightly.
-    - cron: '5 6 * * *'
   workflow_dispatch:
     inputs:
       lane:

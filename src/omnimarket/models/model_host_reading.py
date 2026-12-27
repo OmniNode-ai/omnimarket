@@ -86,6 +86,8 @@ class ModelCanaryHostReading(BaseModel):
     host: str = Field(min_length=1)
     ending: EnumCanaryEnding
     free_disk_gb: float | None = None
+    #: The mount point ``free_disk_gb`` was read on; empty when the host gave none.
+    free_disk_volume: str = ""
     slots: int | None = None
     #: The host's own load, available memory and hottest thermal zone as the canary read them;
     #: ``None`` when the host gave none (never zero).

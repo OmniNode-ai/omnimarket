@@ -4,9 +4,14 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
+    ModelFloorBackfillResult,
+)
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 
@@ -16,6 +21,7 @@ __all__ = [
     "ModelLaneFillTickRequest",
     "ModelLaneFillTickResult",
     "ModelPassBudget",
+    "ModelPreviousPass",
 ]
 
 
@@ -54,6 +60,10 @@ class ModelPassBudget(BaseModel):
     #: The longest one placement was measured to take with a full wave of them running.
     placement_s: int = Field(ge=1)
     margin_s: int = Field(ge=0)
+    #: Kept back from the floor step for the FILL line, the alarms and the waiting report that follow it.
+    closing_s: int = Field(ge=0)
+    #: Lines leased for each lane of room, since a refused line places nothing.
+    lease_factor: int = Field(ge=1)
 
     @model_validator(mode="after")
     def _a_placement_fits(self) -> ModelPassBudget:
@@ -65,6 +75,24 @@ class ModelPassBudget(BaseModel):
     def last_start_s(self) -> int:
         """The latest a placement may start, in seconds after the job's start."""
         return self.deadline_s - self.placement_s - self.margin_s
+
+
+class ModelPreviousPass(BaseModel):
+    """The last pass that could place, kept in the queue's store: what the next one counts ended lanes from."""
+
+    model_config = _FROZEN
+
+    #: When that pass read the lane rows; a lane that ended later ended since it.
+    read_at: datetime
+    #: The lanes whose missing TERMINAL that pass wrote: it counted them, so their rows do not count again.
+    settled: tuple[str, ...] = ()
+
+
+class EnumLaneBoundSource(StrEnum):
+    """Where a floor or ceiling in force came from."""
+
+    STORE = "store"
+    COMMAND_LINE = "command-line"
 
 
 class ModelLaneFillTickRequest(BaseModel):
@@ -94,10 +122,16 @@ class ModelLaneFillTickResult(BaseModel):
     model_config = _FROZEN
 
     min_lanes: int = Field(ge=0)
-    #: The ceiling in force: the smaller of the request's and the settings' ``max_running_lanes``.
+    floor_source: EnumLaneBoundSource = EnumLaneBoundSource.COMMAND_LINE
+    ceiling_source: EnumLaneBoundSource = EnumLaneBoundSource.COMMAND_LINE
+    #: The ceiling in force: the smaller of the store's (else the request's) and the settings' ``max_running_lanes``.
     ceiling: int = Field(ge=0)
     running: int = Field(ge=0)
+    #: The running lanes the floor does not count (the contract's ``floor_count``); the ceiling counts them too.
+    not_workers: int = Field(default=0, ge=0)
     room: int = Field(ge=0)
+    #: The lanes that ended since the previous pass; the room is the floor less the running count, plus these.
+    ended: int = Field(default=0, ge=0)
     leased: int = Field(ge=0)
     placed: int = Field(ge=0)
     pending: int = Field(ge=0)
@@ -105,23 +139,56 @@ class ModelLaneFillTickResult(BaseModel):
     #: Under the floor with nothing pending: the session must add work.
     queue_empty: bool = False
     shortfall: str = ""
+    #: The live lane processes the lab hosts reported; ``running`` adds the lanes still starting and those of an unread host.
+    live: int = Field(default=0, ge=0)
+    unread_hosts: tuple[str, ...] = ()
+    #: ``lane:outcome`` of each lane this pass wrote the missing TERMINAL of.
+    settled_lanes: tuple[str, ...] = ()
     refusal: ModelLaneFillRefusal | None = None
     #: The pass read every input it places with and leased nothing (a dry run); ``room`` is what a real pass would take.
     dry_run: bool = False
+    #: Each P0 line the pass left unplaced, as ``lane: refusal``.
+    p0_unplaced: tuple[str, ...] = ()
+    #: What the floor step did; None on a pass that did not run it.
+    floor: ModelFloorBackfillResult | None = None
+    #: The lines this pass named to the parent lane in its one MSG, and why that MSG could not be sent.
+    waiting_report: tuple[str, ...] = ()
+    waiting_report_failed: str = ""
 
     def tick_line(self) -> str:
         """The one line the pass prints; a refusal reads ``REFUSED <kind>: <detail>`` first."""
+        left = "".join(f"\nP0-UNPLACED {line}" for line in self.p0_unplaced)
+        floor = (
+            "".join(f"\n{each}" for each in self.floor.lines()) if self.floor else ""
+        )
+        report = (
+            f"\nWAITING-REPORT {','.join(self.waiting_report)}"
+            if self.waiting_report
+            else ""
+        )
+        if self.waiting_report_failed:
+            report += f"\nWAITING-REPORT-FAILED {self.waiting_report_failed}"
         if self.refusal is not None:
-            return f"FILL REFUSED {self.refusal.kind.value}: {self.refusal.detail}"
+            return f"FILL REFUSED {self.refusal.kind.value}: {self.refusal.detail}{floor}{left}{report}"
         label = "FILL DRY-RUN" if self.dry_run else "FILL"
         line = (
             f"{label} running={self.running} floor={self.min_lanes} ceiling={self.ceiling} "
             f"room={self.room} leased={self.leased} placed={self.placed} pending={self.pending}"
         )
+        line += f" live={self.live}"
+        if self.not_workers:
+            line += f" not-workers={self.not_workers}"
+        if self.ended:
+            line += f" ended={self.ended}"
         if self.placed_lanes:
             line += " lanes=" + ",".join(self.placed_lanes)
+        if self.unread_hosts:
+            line += " unread=" + ",".join(self.unread_hosts)
+        line += f" floor-source={self.floor_source.value} ceiling-source={self.ceiling_source.value}"
+        if self.settled_lanes:
+            line += "\nSETTLED " + ",".join(self.settled_lanes)
         if self.queue_empty:
             line += "\nQUEUE-EMPTY under the floor with nothing queued to send"
         if self.shortfall:
             line += f"\nSHORTFALL {self.shortfall}"
-        return line
+        return line + floor + left + report

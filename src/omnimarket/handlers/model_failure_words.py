@@ -73,7 +73,7 @@ def plain_failure(
 
     ``headline`` says a silent model in AC51's sentence, "No model answered:
     ... Check ..., then ``then``." ``app`` words the fix without a terminal
-    command or flag, for the onex app's pages.
+    command or flag, for the onex TUI's pages.
     """
     raw = " ".join((reason or "").split())
     if not _INTERNAL.search(raw):

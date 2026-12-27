@@ -162,6 +162,33 @@ def clone_reader(
     return ask
 
 
+#: Answers whether one ``repo#number`` is open and a draft; False when the watcher does not know it.
+DraftPrReader = Callable[[str], bool]
+
+
+def watcher_drafts(state_file: Path) -> DraftPrReader:
+    """The open drafts in the PR watcher's state file, read once on the first question. A change held by the ready
+    limit, or set back to draft by hand, is a draft here; a file that cannot be read holds no line back."""
+    drafts: frozenset[str] | None = None
+
+    def ask(pr: str) -> bool:
+        nonlocal drafts
+        if drafts is None:
+            try:
+                prs = json.loads(state_file.read_text(encoding="utf-8"))["prs"]
+                drafts = frozenset(
+                    name
+                    for name, record in prs.items()
+                    if (facts := record.get("facts") or {}).get("draft") is True
+                    and str(facts.get("state", "")).upper() == "OPEN"
+                )
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                drafts = frozenset()
+        return pr in drafts
+
+    return ask
+
+
 def chained(*readers: GonePrReader) -> GonePrReader:
     def ask(pr: str) -> ModelGonePr | None:
         for reader in readers:
@@ -171,6 +198,11 @@ def chained(*readers: GonePrReader) -> GonePrReader:
         return None
 
     return ask
+
+
+def drafts_from_config(config: Mapping[str, Any]) -> DraftPrReader:
+    """The contract's ``pr_state`` block as a draft reader: the watcher's state, the one source that knows a draft."""
+    return watcher_drafts(Path(str(config["watcher_state"])))
 
 
 def reader_from_config(

@@ -26,9 +26,11 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-PHASE_BOUND_MARKER = "GATE_PHASE_BOUND_EXCEEDED:"
+from omnimarket.models.model_dod_verify_state import (
+    PHASE_BOUND_MARKER,
+    PHASE_TICKET_READ,
+)
 
-PHASE_TICKET_READ = "ticket_read"
 PHASE_CLONE_FRESHNESS = "clone_freshness"
 PHASE_ITEM = "item"
 

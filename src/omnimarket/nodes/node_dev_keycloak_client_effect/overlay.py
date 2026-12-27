@@ -3,16 +3,16 @@
 """The dev keycloak client overlay (OMN-24237): every deployment fact the node needs, found by reference.
 
 No defaults for deployment facts: a lane, a realm, a host or a key the overlay leaves out is refused, not filled. The
-bootstrap admin credential is read from the host env file by name only and the client secret from the secret store by
-folder and key name only; no value is held here.
+bootstrap admin password and the client secret are read from the secret store by folder and key name only; no value is
+held here. One exception while the deployed document moves (OMN-27397): it still holds the old host env file bootstrap
+block, so that block still loads; it names no store login and a run on it is refused.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.models.secret_store.model_secret_store_overlay import (
@@ -43,14 +43,34 @@ class ModelKeycloakOverlay(BaseModel):
 
 
 class ModelBootstrapOverlay(BaseModel):
-    """The Keycloak bootstrap admin credential, read from the host env file by name only."""
+    """The Keycloak bootstrap admin login: the user name, and where the secret store holds its password.
+
+    ``username``, ``secret_folder`` and ``secret_key`` are absent only in the old host env file document, tolerated
+    during the OMN-27397 transition; a document holds all of one shape or all of the other, never a mix.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    env_file: Path
-    username_name: str
-    password_name: str
+    username: str | None = Field(default=None, min_length=1)
+    secret_folder: str | None = None
+    secret_key: str | None = None
     admin_client_id: str
+
+    # These three keys belong to the retired host env file read; they are read by nothing and are removed, with the
+    # store login above made required again, once the deployed document names the store login (OMN-27397 follow-up).
+    env_file: str | None = None
+    username_name: str | None = None
+    password_name: str | None = None
+
+    @model_validator(mode="after")
+    def _one_whole_shape(self) -> ModelBootstrapOverlay:
+        store = (self.username, self.secret_folder, self.secret_key)
+        retired = (self.env_file, self.username_name, self.password_name)
+        whole_store = None not in store and retired == (None, None, None)
+        whole_retired = None not in retired and store == (None, None, None)
+        if not (whole_store or whole_retired):
+            raise ValueError("bootstrap needs username, secret_folder and secret_key")
+        return self
 
 
 class ModelClientOverlay(BaseModel):

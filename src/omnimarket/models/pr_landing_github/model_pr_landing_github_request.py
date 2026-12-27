@@ -130,6 +130,23 @@ class ModelPrLandingGithubRequest(BaseModel):
         ),
     )
 
+    frozen_base_ref: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "arm_auto_merge and enqueue only: the base branch the decision was made on; "
+            "the effect refuses when its own read names another (OMN-28008)."
+        ),
+    )
+    frozen_base_sha: str | None = Field(
+        default=None,
+        pattern=r"^[0-9a-f]{40}$",
+        description=(
+            "arm_auto_merge and enqueue only: the base branch head the decision was made "
+            "on; the effect reads the live head and refuses when it moved (OMN-28008)."
+        ),
+    )
+
     comment_body: str | None = Field(
         default=None,
         min_length=1,
@@ -195,6 +212,15 @@ class ModelPrLandingGithubRequest(BaseModel):
         ):
             raise ValueError(
                 f"base_ref is only valid on read_head_checks, not {op.value}"
+            )
+        if (
+            self.frozen_base_ref is not None or self.frozen_base_sha is not None
+        ) and op not in (
+            EnumPrLandingGithubOperation.ARM_AUTO_MERGE,
+            EnumPrLandingGithubOperation.ENQUEUE,
+        ):
+            raise ValueError(
+                f"frozen_base_ref and frozen_base_sha are not used by {op.value}"
             )
         if self.etag is not None and op not in _CONDITIONAL_READS:
             raise ValueError(

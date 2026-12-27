@@ -167,3 +167,38 @@ class TestDerivedSplitIntegrity:
         # sanity: the unmodified fixture set exactly matches the derived reachable
         # set (collect_census enforces this equality; here we assert it directly).
         assert set(original()) == set(reach.reachable)
+
+
+_REQUEST_CHAINS = {"sea_acceptance", "d9_wheel_module", "f1_publish_loop"}
+
+
+@pytest.mark.unit
+class TestNonClosingTopic:
+    """OMN-27474: a topic a node consumes without a row closes no chain there."""
+
+    def test_request_chains_stay_routed_while_the_writer_holds_the_request(
+        self,
+    ) -> None:
+        reach = derive_chain_reachability(load_registry())
+        assert set(reach.routed) >= _REQUEST_CHAINS
+        assert not set(reach.reachable) & _REQUEST_CHAINS
+
+    def test_only_the_declaring_node_is_exempt(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import omnimarket.nodes.node_golden_chain_sweep.reachability as reachability
+
+        (chain,) = (c for c in load_registry() if c.name == "sea_acceptance")
+        node = {
+            "node": "node_fixture_projection",
+            "text": f"subscribe_topics: [{chain.head_topic}]",
+            "tables": [chain.tail_table],
+            "handler_module": "",
+            "handler_class": "",
+            "non_closing": (),
+        }
+        monkeypatch.setattr(reachability, "_scan_node_contracts", lambda: (node,))
+        assert reachability._closing_projection(chain) == node
+        declared = {**node, "non_closing": (chain.head_topic,)}
+        monkeypatch.setattr(reachability, "_scan_node_contracts", lambda: (declared,))
+        assert reachability._closing_projection(chain) is None

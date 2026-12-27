@@ -111,6 +111,8 @@ def run_steps_for_terminal(
             elapsed = latency if isinstance(latency, int) and latency >= 0 else 0
             started_at = datetime.now(UTC) - timedelta(milliseconds=elapsed)
             task_type = str(flat.get("task_type") or "unknown")
+        # OMN-27474 AC39: the terminal does not carry the route's model list.
+        candidates = handler.recorded_route_candidates(correlation_id)
         elapsed_s = max(0.0, (datetime.now(UTC) - started_at).total_seconds())
         buffer = BufferedRunStepPublisher()
         record_bus_run(
@@ -126,6 +128,7 @@ def run_steps_for_terminal(
             status=status,
             flat=flat,
             started_at=started_at,
+            candidates=candidates,
         )
         return [
             ModelDelegationRunStep.model_validate(step.payload)

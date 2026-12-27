@@ -1,0 +1,46 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-19415"
+title: "The settings setter declares the database pools' connection limit overlay"
+summary: "The database pools read their connection limit from the overlay runtime_database_connection_limits, and the settings setter declared no such overlay, so no limit could be stored. The setter now declares it. This change stores no value and delivers AC7 only; AC5 stays open."
+delivers: ["AC7"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn19415-limits-overlay-declared"
+    statement: "The setter accepts a connection limit for each pool and refuses a value a pool cannot use."
+    acceptance:
+      - id: "AC7"
+        statement: "AC7: isolated: the settings setter declares the runtime_database_connection_limits overlay, so each key the pools of AC6 read can be stored -- falsifier: uv run pytest tests -k connection_limits_overlay fails at the merge base and passes on the change"
+evidence_requirements:
+  - kind: "tests"
+    description: "The first set, one limit per service, and the refused documents."
+    command: "uv run pytest tests/nodes/node_overlay_setting_set_effect/test_connection_limits_overlay_omn19415.py -q -n 0 --no-cov"
+dod_evidence:
+  - id: "dod-omn19415-ac7-overlay-declared"
+    description: "AC7: the setter stores the whole document and each of the nine service limits, and publishes nothing for a value a pool cannot use. The test file is absent at the merge base."
+    source: manual
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/node_overlay_setting_set_effect/test_connection_limits_overlay_omn19415.py -q -n 0 --no-cov"
+        cwd: .
+  - id: "dod-omn19415-hosted-deploy-probe"
+    description: "Deploy scope: the setter contract at the checked-out revision declares the overlay. The deployed node is not read here."
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "grep -F 'overlay_id: runtime_database_connection_limits' src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml"
+        cwd: .
+  - id: "dod-omn19415-integration-proof"
+    description: "Run the setter tests on a lab host at the pushed head; the local Done gate runs this unbound check. It stores no value and does not read the deployed node."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-19415 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_connection_limits_overlay_omn19415.py -q --no-cov"
+        cwd: .
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""

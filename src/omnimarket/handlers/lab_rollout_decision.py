@@ -24,6 +24,7 @@ from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
 )
 
 _TAG = re.compile(r"^(\d{8}T\d{4})(\d{2})?Z-([0-9a-f]{8})$")
+_STAMPED = re.compile(r"^(\d{8}T\d{4})(\d{2})?Z-")
 _STAMP = "%Y%m%dT%H%M%S"
 _OLDEST = datetime.min.replace(tzinfo=UTC)
 
@@ -49,6 +50,24 @@ def build_time(tag: str) -> datetime | None:
     """The UTC build time a tag names, or None when the tag is not of the declared shape."""
     parsed = parse_build_tag(tag)
     return None if parsed is None else parsed[0]
+
+
+def pin_age(tag: str, now: datetime) -> timedelta | None:
+    """How long before ``now`` a pinned tag was built, or None when the tag does not start with a build stamp.
+
+    Wider than ``build_time``: a hand-built tag (``<stamp>Z-28116-<sha>-<sha>``) is never ranked for a roll, and is
+    still a pin with an age (OMN-28116).
+    """
+    match = _STAMPED.match(tag)
+    if match is None:
+        return None
+    try:
+        stamp = datetime.strptime(
+            match.group(1) + (match.group(2) or "00"), _STAMP
+        ).replace(tzinfo=UTC)
+    except ValueError:
+        return None
+    return now.astimezone(UTC) - stamp
 
 
 def decide_lab_rollout(
@@ -102,4 +121,4 @@ def decide_lab_rollout(
     )
 
 
-__all__: list[str] = ["build_time", "decide_lab_rollout"]
+__all__: list[str] = ["build_time", "decide_lab_rollout", "pin_age"]

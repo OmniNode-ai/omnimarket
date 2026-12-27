@@ -141,7 +141,6 @@ from omnimarket.models.delegation.wire.model_quality_gate import (
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.code_artifact_blocks import (
     _JSON_FENCE_LANG_TAGS,
-    _MARKDOWN_FENCE_RE,
     _PYTHON_FENCE_LANG_TAGS,
     _YAML_FENCE_LANG_TAGS,
     _block_is_code_artifact,
@@ -149,6 +148,7 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.code_artifac
     _declared_artifact_blocks,
     _extract_fenced_code_blocks,
     _extract_fenced_code_blocks_with_lang,
+    _fenced_code_blocks,
     _is_json_edit_artifact,
     _is_search_replace_artifact,
     _python_tree_is_code_artifact,
@@ -181,7 +181,14 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prompt_artif
     prompt_requested_artifact_language,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prose_sentence_count import (
+    SENTENCE_LIMIT_WORDS,
+    first_whole_answer_match,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prose_sentence_count import (
     count_prose_sentences as _count_prose_sentences,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prose_sentence_count import (
+    sentence_limit as _sentence_limit,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.response_contract_class_checks import (
     scored_when_unvetoed,
@@ -1218,13 +1225,12 @@ def _check_final_artifact_only(content: str) -> str | None:
     two blocks, one short label line (OMN-21258: ``**Usage:**`` above a usage
     example) is a caption and is allowed; anything longer is prose.
     """
-    fences = list(_MARKDOWN_FENCE_RE.finditer(content))
+    fences = _fenced_code_blocks(content)
     if not fences:
         return None
-    outside = [content[: fences[0].start()], content[fences[-1].end() :]]
+    outside = [content[: fences[0][0]], content[fences[-1][1] :]]
     gaps = [
-        content[before.end() : after.start()]
-        for before, after in itertools.pairwise(fences)
+        content[before[1] : after[0]] for before, after in itertools.pairwise(fences)
     ]
     outside.extend(gap for gap in gaps if not _is_caption(gap))
     if any(text.strip() for text in outside):
@@ -1494,42 +1500,6 @@ def _check_exactly_two_sentences(content: str) -> str | None:
 # answer to "at most 4" and a 6-sentence answer to "at most 5") were faithful, so
 # no grounding check could see them; only a count can.
 _SENTENCE_LIMIT_CHECK = "within_sentence_limit"
-_SENTENCE_LIMIT_WORDS: dict[str, int] = {
-    word: value
-    for value, word in enumerate(
-        (
-            "one",
-            "two",
-            "three",
-            "four",
-            "five",
-            "six",
-            "seven",
-            "eight",
-            "nine",
-            "ten",
-            "eleven",
-            "twelve",
-        ),
-        start=1,
-    )
-}
-_SENTENCE_LIMIT_RE = re.compile(
-    r"\b(?:at\s+most|no\s+more\s+than)\s+(\d+|" + "|".join(_SENTENCE_LIMIT_WORDS) + r")"
-    r"\s+sentences?\b",
-    re.IGNORECASE,
-)
-
-
-def _sentence_limit(prompt: str | None) -> int | None:
-    """The first "at most N sentences" limit the prompt states, if any."""
-    if prompt is None:
-        return None
-    match = _SENTENCE_LIMIT_RE.search(prompt)
-    if match is None:
-        return None
-    raw = match.group(1).lower()
-    return int(raw) if raw.isdigit() else _SENTENCE_LIMIT_WORDS[raw]
 
 
 def _check_within_sentence_limit(
@@ -1559,21 +1529,19 @@ def _check_within_sentence_limit(
 # words per sentence") is a different rule and is not read as a total.
 _WORD_LIMIT_CHECK = "within_word_limit"
 _WORD_LIMIT_RE = re.compile(
-    r"\b(?:at\s+most|no\s+more\s+than)\s+(\d+|" + "|".join(_SENTENCE_LIMIT_WORDS) + r")"
+    r"\b(?:at\s+most|no\s+more\s+than)\s+(\d+|" + "|".join(SENTENCE_LIMIT_WORDS) + r")"
     r"\s+words?\b(?!\s+(?:per|a|each|every)\b)",
     re.IGNORECASE,
 )
 
 
 def _word_limit(prompt: str | None) -> int | None:
-    """The first "at most N words" limit the prompt states, if any."""
-    if prompt is None:
-        return None
-    match = _WORD_LIMIT_RE.search(prompt)
+    """The first "at most N words" limit the prompt sets on the whole answer."""
+    match = first_whole_answer_match(_WORD_LIMIT_RE, prompt or "")
     if match is None:
         return None
     raw = match.group(1).lower()
-    return int(raw) if raw.isdigit() else _SENTENCE_LIMIT_WORDS[raw]
+    return int(raw) if raw.isdigit() else SENTENCE_LIMIT_WORDS[raw]
 
 
 def _check_within_word_limit(

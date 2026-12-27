@@ -4,7 +4,9 @@
 
 ``onex --help`` reads ``[project.entry-points."onex.cli.help"]`` instead of importing
 each command, and prints a stand-in ``click.Command(name, help=<declared text>)``.
-So the declared text must print exactly what the real command prints.
+Each entry value is a ``module:ATTRIBUTE`` reference to the declared text (OMN-24239:
+``importlib_metadata`` 8.x raises ValueError on a value that is not one). So the
+declared text must print exactly what the real command prints.
 
 Failure modes covered:
 - declared line drifts from the command's own help
@@ -13,11 +15,13 @@ Failure modes covered:
 - entry for a command that does not exist
 - missing entry for a visible command
 - truncation differs at some terminal width
+- an entry value that is not a ``module:attr`` reference, or does not name a string
 """
 
 from __future__ import annotations
 
 import importlib
+import re
 import tomllib
 from pathlib import Path
 
@@ -37,7 +41,25 @@ def _tables() -> tuple[dict[str, str], dict[str, str]]:
     return entry_points.get("onex.cli", {}), entry_points.get("onex.cli.help", {})
 
 
-CLI, HELP = _tables()
+CLI, HELP_REFERENCES = _tables()
+_REFERENCE = re.compile(r"[\w.]+\s*:\s*[\w.]+\s*$")
+
+
+def _declared(reference: str) -> str:
+    module_name, attr = reference.split(":", 1)
+    line = getattr(importlib.import_module(module_name), attr.strip())
+    assert isinstance(line, str), f"{reference} does not name a string"
+    return line
+
+
+@pytest.mark.parametrize("name", sorted(HELP_REFERENCES))
+def test_every_help_value_is_an_object_reference_to_a_string(name: str) -> None:
+    """importlib_metadata 8.x raises ValueError for any other value."""
+    assert _REFERENCE.match(HELP_REFERENCES[name]), HELP_REFERENCES[name]
+    assert _declared(HELP_REFERENCES[name])
+
+
+HELP = {name: _declared(ref) for name, ref in HELP_REFERENCES.items()}
 
 
 def _command(target: str) -> click.Command:

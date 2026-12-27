@@ -49,3 +49,23 @@ def list_runner_group_repositories_request(
         method="GET",
         path=f"/orgs/{organization}/actions/runner-groups/{group_id}/repositories?per_page=100&page={page}",
     )
+
+
+def list_runner_group_runners_request(
+    organization: str, group_id: int, page: int
+) -> ModelGithubHttpRequest:
+    """One page of the self-hosted runners in a runner group."""
+    return ModelGithubHttpRequest(
+        method="GET",
+        path=f"/orgs/{organization}/actions/runner-groups/{group_id}/runners?per_page=100&page={page}",
+    )
+
+
+def add_runner_to_group_request(
+    organization: str, group_id: int, runner_id: int
+) -> ModelGithubHttpRequest:
+    """Add one self-hosted runner to a runner group."""
+    return ModelGithubHttpRequest(
+        method="PUT",
+        path=f"/orgs/{organization}/actions/runner-groups/{group_id}/runners/{runner_id}",
+    )

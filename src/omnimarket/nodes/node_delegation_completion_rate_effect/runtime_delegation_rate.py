@@ -24,7 +24,10 @@ from datetime import UTC, datetime
 
 from pydantic import ValidationError
 
-from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayError,
+    load_projection_api_url,
+)
 from omnimarket.handlers.routing.paid_rungs import read_provider_credits
 from omnimarket.handlers.routing.routing_tiers_path import (
     load_delegation_routing_overlay,
@@ -33,6 +36,7 @@ from omnimarket.models.model_delegation_completion_rate import (
     ModelDelegationRateOverlay,
 )
 from omnimarket.nodes.node_delegation_completion_rate_effect.adapters.events_source import (
+    ProjectionApiEventSource,
     SshPostgresEventSource,
 )
 from omnimarket.nodes.node_delegation_completion_rate_effect.adapters.paid_rung_calls_source import (
@@ -40,6 +44,7 @@ from omnimarket.nodes.node_delegation_completion_rate_effect.adapters.paid_rung_
 )
 from omnimarket.nodes.node_delegation_completion_rate_effect.handlers.handler_delegation_completion_rate_run import (
     HandlerDelegationCompletionRateRun,
+    load_decisions_exposure,
 )
 from omnimarket.nodes.node_delegation_completion_rate_effect.handlers.handler_paid_rung_burn_read import (
     HandlerPaidRungBurnRead,
@@ -53,10 +58,30 @@ from omnimarket.nodes.node_delegation_completion_rate_effect.overlay import (
     load_overlay,
     load_rate_overlay,
 )
+from omnimarket.nodes.node_delegation_completion_rate_effect.protocols import (
+    ProtocolDelegationEventSource,
+)
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     LedgerRouteError,
     build_appender,
 )
+
+
+def build_source(
+    overlay: ModelDelegationRateEffectOverlay, environ: Mapping[str, str]
+) -> ProtocolDelegationEventSource:
+    """The projection API when the overlay names it, else postgres over ssh."""
+    projection = overlay.projection
+    if projection is None:
+        return SshPostgresEventSource(overlay.events_source, environ)
+    return ProjectionApiEventSource(
+        url_reader=lambda: load_projection_api_url(environ),
+        exposure=load_decisions_exposure(),
+        tenant=projection.tenant,
+        timeout_seconds=projection.timeout_seconds,
+        max_pages=projection.max_pages,
+        clock=lambda: datetime.now(UTC),
+    )
 
 
 def build_handler(
@@ -67,7 +92,7 @@ def build_handler(
 ) -> HandlerDelegationCompletionRateRun:
     return HandlerDelegationCompletionRateRun(
         rate_overlay=rate_overlay,
-        source=SshPostgresEventSource(overlay.events_source, environ),
+        source=build_source(overlay, environ),
         appender=build_appender(overlay.ledger_append, rate_overlay.row_lane, environ)
         if write
         else None,
@@ -90,6 +115,8 @@ def _run(write: bool) -> int:
     sys.stdout.write(
         f"READING verdict={result.verdict.value} r_all={result.r_all} r_dep={result.r_dep} "
         f"failed_rate={result.failed_rate} rows={result.rows_in_window} ledger={result.ledger} "
+        f"unfinished_share={result.unfinished_share} failures_without_reason={result.failures_without_reason} "
+        f"failures_without_reason_ids={','.join(result.failures_without_reason_ids) or 'none'} "
         f"reason={','.join(result.reasons) or 'none'}\n"
     )
     return 0

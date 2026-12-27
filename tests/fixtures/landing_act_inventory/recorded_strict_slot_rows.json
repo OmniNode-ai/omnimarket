@@ -1,0 +1,155 @@
+{
+  "source": "the landing controller's decision log, update_branch rows of the named ticks; a private repository's name is replaced by private-repo",
+  "ticks": {
+    "16464": [
+      {
+        "kind": "update_branch",
+        "subject": "OmniNode-ai/omnibase_infra#6673",
+        "head_sha": "5fab5a3f3b302f6be5bec6c733e42a0598398230",
+        "outcome": "updated",
+        "detail": "{\"message\":\"Updating pull request branch.\",\"url\":\"https://api.github.com/repos/OmniNode-ai/omnibase_infra/pulls/6673\"}"
+      },
+      {
+        "kind": "update_branch",
+        "subject": "OmniNode-ai/omnimarket#6943",
+        "head_sha": "bc4435a1b5bce43c4a07bbbe69ea118ffad7744e",
+        "outcome": "skipped",
+        "detail": "conflicts with the landing base: update-branch cannot apply it, its conflict worker can"
+      }
+    ],
+    "16465": [
+      {
+        "kind": "update_branch",
+        "subject": "OmniNode-ai/omnibase_infra#6697",
+        "head_sha": "db043b3b42e8dbc8f8ca8976f9f77b0bb481f622",
+        "outcome": "skipped",
+        "detail": "red again on deploy-gate / deploy-gate after the refresh at 2026-12-14T04:40:51Z brought it to b165c94b9e: not a stale-base red, so no update until a fix of its cause merges"
+      },
+      {
+        "kind": "update_branch",
+        "subject": "OmniNode-ai/omnimarket#7759",
+        "head_sha": "3d657c3758d11fde00931b75b2e9a7cb32d798b9",
+        "outcome": "skipped",
+        "detail": "checks still run on the current head: an update would cancel them"
+      },
+      {
+        "kind": "update_branch",
+        "subject": "OmniNode-ai/private-repo#2397",
+        "head_sha": "b2ddbfdf3fe3a24df5bd0581dbf977a377aeefb4",
+        "outcome": "updated",
+        "detail": "local update clean: main merges into omn-25856-ruling-mechanism-needs-ticket without a conflict; {\"message\":\"Updating pull request branch.\",\"url\":\"https://api.github.com/repos/OmniNode-ai/private-repo"
+      }
+    ],
+    "16481": [
+      {
+        "kind": "update_branch",
+        "subject": "OmniNode-ai/omnibase_infra#6673",
+        "head_sha": "51a5bf20f65f65b5e709f55f002955bdcb974f53",
+        "outcome": "updated",
+        "detail": "{\"message\":\"Updating pull request branch.\",\"url\":\"https://api.github.com/repos/OmniNode-ai/omnibase_infra/pulls/6673\"}"
+      },
+      {
+        "kind": "update_branch",
+        "subject": "OmniNode-ai/omnibase_infra#6705",
+        "head_sha": "9dc70500c96685c96ef39a70adc8c23591a1ab73",
+        "outcome": "skipped",
+        "detail": "red again on repo-evidence / dod-verify after the refresh at 2026-12-14T05:18:21Z brought it to b165c94b9e: not a stale-base red, so no update until a fix of its cause merges"
+      },
+      {
+        "kind": "update_branch",
+        "subject": "OmniNode-ai/omnibase_infra#6706",
+        "head_sha": "f06905b35a54c05034ed636f43657687a107b71c",
+        "outcome": "skipped",
+        "detail": "checks still run on the current head: an update would cancel them"
+      },
+      {
+        "kind": "update_branch",
+        "subject": "OmniNode-ai/private-repo#2398",
+        "head_sha": "504f8ae43ae171389b32a231fc986b176a0fba37",
+        "outcome": "deferred",
+        "detail": "strict base private-repo:main: update-branch cap 1 per tick reached; the node picks it again next tick",
+        "strict_deferred": true,
+        "strict_base": "private-repo:main"
+      },
+      {
+        "kind": "update_branch",
+        "subject": "OmniNode-ai/private-repo#2397",
+        "head_sha": "86ebf97d88097c548993b126cf0d986556f969e7",
+        "outcome": "updated",
+        "detail": "local update clean: main merges into omn-25856-ruling-mechanism-needs-ticket without a conflict; {\"message\":\"Updating pull request branch.\",\"url\":\"https://api.github.com/repos/OmniNode-ai/private-repo",
+        "strict_base": "private-repo:main"
+      }
+    ],
+    "16482": [
+      {
+        "kind": "update_branch",
+        "subject": "OmniNode-ai/omnibase_infra#6705",
+        "head_sha": "9dc70500c96685c96ef39a70adc8c23591a1ab73",
+        "outcome": "skipped",
+        "detail": "landing-controller lease"
+      },
+      {
+        "kind": "update_branch",
+        "subject": "OmniNode-ai/omnibase_infra#6706",
+        "head_sha": "f06905b35a54c05034ed636f43657687a107b71c",
+        "outcome": "skipped",
+        "detail": "landing-controller lease"
+      },
+      {
+        "kind": "update_branch",
+        "subject": "OmniNode-ai/private-repo#2398",
+        "head_sha": "504f8ae43ae171389b32a231fc986b176a0fba37",
+        "outcome": "deferred",
+        "detail": "strict base private-repo:main: private-repo#2397 is up to date at ec8ec0a with checks pending since its update at 2026-12-14T07:16:23Z; an update now would be behind once it merges, so it waits",
+        "strict_deferred": true,
+        "strict_base": "private-repo:main"
+      }
+    ],
+    "16575": [
+      {
+        "kind": "update_branch",
+        "subject": "OmniNode-ai/omnibase_infra#6719",
+        "head_sha": "9a10ac0fed046d6d0d878a454cc1e52c96a662b5",
+        "outcome": "failed",
+        "detail": "gh: merge conflict between base and head (HTTP 422)"
+      },
+      {
+        "kind": "update_branch",
+        "subject": "OmniNode-ai/omnibase_infra#6673",
+        "head_sha": "98a7f676cc77f2b12b8e6d5af30c2763635b26b2",
+        "outcome": "skipped",
+        "detail": "checks still run on the current head: an update would cancel them"
+      },
+      {
+        "kind": "update_branch",
+        "subject": "OmniNode-ai/omnimarket#7759",
+        "head_sha": "851eccc2c1ef76ba76ec433dbfe5e4cafe153a45",
+        "outcome": "skipped",
+        "detail": "landing-controller lease"
+      },
+      {
+        "kind": "update_branch",
+        "subject": "OmniNode-ai/omnibase_infra#6673",
+        "head_sha": "98a7f676cc77f2b12b8e6d5af30c2763635b26b2",
+        "outcome": "updated",
+        "detail": "{\"message\":\"Updating pull request branch.\",\"url\":\"https://api.github.com/repos/OmniNode-ai/omnibase_infra/pulls/6673\"}"
+      },
+      {
+        "kind": "update_branch",
+        "subject": "OmniNode-ai/omnimarket#7783",
+        "head_sha": "25529d927498fc69546b95e2153e5de4ac02a38c",
+        "outcome": "skipped",
+        "detail": "checks still run on the current head: an update would cancel them"
+      }
+    ],
+    "16596": [
+      {
+        "kind": "update_branch",
+        "subject": "OmniNode-ai/omnimarket#7748",
+        "head_sha": "2148c36b9d88061267e13fc94261d85887b28768",
+        "outcome": "failed",
+        "detail": "gh: expected head sha didn’t match current head ref. (HTTP 422)"
+      }
+    ]
+  }
+}

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Self
 
 import yaml
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
@@ -23,12 +23,14 @@ NODE_NAME = "node_llm_delegation_call_effect"
 
 
 class ModelOwnMachineSettings(BaseModel):
-    """The machine this runtime answers as, and where its model endpoint is; both are empty on a hosted runtime."""
+    """This node's settings record: the machine this runtime answers as, and the customer slot reserve."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    own_machine_runtime_id: str
-    own_machine_endpoint_url: str
+    own_machine_runtime_id: str = ""
+    own_machine_endpoint_url: str = ""
+    # OMN-28167: slots of a shared model server that factory work never names; 0 limits nothing.
+    customer_reserved_slots: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
     def _both_or_neither(self) -> Self:

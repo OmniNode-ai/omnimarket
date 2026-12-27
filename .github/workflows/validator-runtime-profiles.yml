@@ -34,6 +34,7 @@ on:
   push:
     branches: [main, develop, dev, "hotfix/**"]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, develop, dev]
 
 env:
@@ -46,6 +47,7 @@ concurrency:
 
 jobs:
   repo-evidence-preflight:
+    if: ${{ !github.event.pull_request.draft }}
     name: Repo Evidence Dependency
     runs-on: ubuntu-latest
     permissions:

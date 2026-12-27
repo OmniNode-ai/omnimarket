@@ -95,3 +95,9 @@ def test_host_drift_fleet_contract_source_scan() -> None:
         source = path.read_text()
         for pattern in denied:
             assert re.search(pattern, source) is None, (path.name, pattern)
+
+
+def test_host_drift_fleet_contract_retirement_step() -> None:
+    step = yaml.safe_load((PACKAGE / "contract.yaml").read_text())["retirement_step"]
+    for required in (*load_topics(), "`fold_host_drift_fleet`", "`read_ok`"):
+        assert required in step, required

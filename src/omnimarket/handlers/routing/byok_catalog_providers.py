@@ -40,6 +40,7 @@ from urllib.parse import urlsplit
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.handlers.libyaml_loader import load_yaml_text
 from omnimarket.handlers.routing.provider_feature_flags import provider_turned_off
 
 if TYPE_CHECKING:
@@ -136,6 +137,9 @@ class ModelByokCatalogAddedProvider(ModelByokCatalogProvider):
     #: The provider's own page the base URL was read from.
     source: str = Field(pattern=r"^https://[^\s\x00-\x1f\x7f]+$")
     read_on: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    #: Whether /config and ``onex models add`` offer it. This row is then all a new
+    #: provider needs: its address, its name and its place in the list (OMN-26620 AC14).
+    offered: bool = False
 
     def listed(self) -> ModelByokCatalogProvider:
         return ModelByokCatalogProvider(
@@ -250,7 +254,7 @@ def render_catalog_providers(providers: Iterable[ModelByokCatalogProvider]) -> s
 def _read_yaml(path: Path, schema: str) -> dict[str, Any]:
     if not path.is_file():
         raise ByokCatalogListError(f"{path.name} not found at {path}")
-    raw: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw: Any = load_yaml_text(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict) or raw.get("schema_version") != schema:
         raise ByokCatalogListError(f"{path} does not declare schema_version {schema!r}")
     return raw
@@ -450,14 +454,17 @@ def turned_on(
 
 
 def usable(status: ModelModelStatus) -> bool:
-    """Set up, still offered, and its last pinned test passed (OMN-20816 decision (a))."""
+    """Set up, still offered, and its last pinned test passed (OMN-20816 decision (a)).
+
+    One of a Local Provider's models is enough, whatever another's test said
+    (OMN-26620 AC185)."""
     from omnimarket.models.model_provider_name import RETIRED_PROVIDERS
 
+    tests = (status.last_test, *(model.last_test for model in status.local_models))
     return (
         status.set_up
         and status.provider not in RETIRED_PROVIDERS
-        and status.last_test is not None
-        and status.last_test.status == "passed"
+        and any(test is not None and test.status == "passed" for test in tests)
     )
 
 

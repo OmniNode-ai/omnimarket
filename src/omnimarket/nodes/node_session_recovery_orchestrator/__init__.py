@@ -5,10 +5,17 @@
 from omnimarket.nodes.node_session_recovery_orchestrator.handlers.handler_session_recovery import (
     HandlerSessionRecovery,
 )
+from omnimarket.nodes.node_session_recovery_orchestrator.handlers.handler_session_recovery_deferred import (
+    HandlerSessionRecoveryDeferred,
+)
 
 
 class NodeSessionRecoveryOrchestrator(HandlerSessionRecovery):
     """ONEX entrypoint for the session recovery block."""
 
 
-__all__ = ["HandlerSessionRecovery", "NodeSessionRecoveryOrchestrator"]
+__all__ = [
+    "HandlerSessionRecovery",
+    "HandlerSessionRecoveryDeferred",
+    "NodeSessionRecoveryOrchestrator",
+]

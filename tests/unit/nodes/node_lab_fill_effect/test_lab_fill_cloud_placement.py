@@ -364,7 +364,7 @@ def test_cloud_lane_age_line_on_a_tick_with_no_headroom(tmp_path: Path) -> None:
     assert result.outcome == "no-headroom"
     assert result.cloud_line == (
         "cloud: placement=off reason=overlay flag cloud.enabled is off "
-        "newest_cloud_claim_age=none credit_left=unmeasured"
+        "newest_cloud_claim_age=not-read credit_left=unmeasured"
     )
 
 
@@ -372,7 +372,13 @@ def test_cloud_lane_age_line_says_unreadable_when_the_ledger_is_missing(
     tmp_path: Path,
 ) -> None:
     handler, _ = _tick([], ledger_fail="reader exited 69: unreadable")
-    result = handler.handle(_request(tmp_path, tmp_path / "missing.md"))
+    result = handler.handle(
+        _request(
+            tmp_path,
+            tmp_path / "missing.md",
+            cloud=ModelLabFillTickCloud(enabled=True, lane_kinds=("small-code",)),
+        )
+    )
     assert " newest_cloud_claim_age=unreadable " in result.cloud_line
 
 

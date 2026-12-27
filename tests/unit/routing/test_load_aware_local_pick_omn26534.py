@@ -25,12 +25,14 @@ from pathlib import Path
 from uuid import NAMESPACE_DNS, UUID, uuid5
 
 import pytest
+from omnibase_core.models.delegation.wire import ModelRoutingIntent
 
 from omnimarket.handlers.routing.endpoint_load_pick import pick_least_busy_index
 from omnimarket.handlers.routing.endpoint_load_reader import (
     LOAD_READ_TIMEOUT_SECONDS,
     endpoint_load_targets,
     metrics_url,
+    parse_running_count,
     parse_waiting_count,
     read_endpoint_load,
 )
@@ -38,9 +40,13 @@ from omnimarket.models.delegation.model_endpoint_load import ModelEndpointLoad
 from omnimarket.models.delegation.model_endpoint_load_snapshot import (
     ModelEndpointLoadSnapshot,
 )
+from omnimarket.models.model_tenant_routing_overlay_backend import (
+    ModelTenantRoutingOverlayBackend,
+)
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_request import (
     ModelDelegationRequest,
 )
+from omnimarket.nodes.node_delegation_routing_reducer import routing_intent_decider
 from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
     handler_delegation_routing as routing,
 )
@@ -337,6 +343,111 @@ def test_the_customer_local_path_reads_the_load_for_its_initial_backend(
         port._ACTIVE_PROMPT.reset(token)
 
 
+# --- the deployed runtime's decision (OMN-28167) --------------------------------
+
+
+def _decide_deployed(
+    monkeypatch: pytest.MonkeyPatch,
+    snapshot: ModelEndpointLoadSnapshot | None,
+    *,
+    tenant_overlay: ModelTenantRoutingOverlayBackend | None = None,
+    backend_id: str | None = None,
+) -> tuple[Counter[str], int]:
+    """What the deployed decision picks for every key, and how often it read the servers' queues."""
+    reads: list[None] = []
+
+    def read(*, tenant_id: str | None = None) -> ModelEndpointLoadSnapshot | None:
+        reads.append(None)
+        return snapshot
+
+    monkeypatch.setattr(routing_intent_decider, "read_spread_load_snapshot", read)
+    monkeypatch.setattr(
+        routing_intent_decider,
+        "resolve_tenant_overlay",
+        lambda *_a, **_k: tenant_overlay,
+    )
+    decider = routing_intent_decider.RoutingIntentDecider()
+    picks: Counter[str] = Counter()
+    for key in _KEYS:
+        tenant_id = tenant_overlay.tenant_id if tenant_overlay is not None else None
+        payload = _request(key).model_copy(
+            update={"backend_id": backend_id, "tenant_id": tenant_id}
+        )
+        decision = decider.decide(ModelRoutingIntent(payload=payload))
+        picks[str(decision.selected_backend_ref)] += 1
+    return picks, len(reads)
+
+
+@pytest.mark.usefixtures("_bound", "stub_provider_quota_reader")
+def test_the_deployed_decision_picks_the_least_busy_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The counts of 2026-12-22T06:04:48Z: the server the lab update's check waited on, and an idle peer.
+    picks, reads = _decide_deployed(monkeypatch, _snapshot(rung=16, peer=0))
+    assert picks == {_PEER: len(_KEYS)}
+    assert reads == len(_KEYS)
+    # Positive control: with no reading the hash still sends requests to the busy server.
+    assert _decide_deployed(monkeypatch, None)[0][_RUNG] > 0
+
+
+@pytest.mark.usefixtures("_bound", "stub_provider_quota_reader")
+def test_the_deployed_decision_reads_no_queue_when_there_is_nothing_to_pick(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pinned = _decide_deployed(monkeypatch, _snapshot(rung=16, peer=0), backend_id=_RUNG)
+    assert pinned == ({_RUNG: len(_KEYS)}, 0)
+    own_provider = ModelTenantRoutingOverlayBackend(
+        tenant_id="d562bf4a-a3f1-4016-8e33-7d4214f62fce",
+        task_type="document",
+        backend_id="byok-route",
+        endpoint_url="https://provider.test/v1/chat/completions",
+        model_name="provider-model",
+        provider="openrouter",
+        secret_ref="tenant-key-ref",
+        max_tokens=4096,
+    )
+    assert (
+        _decide_deployed(
+            monkeypatch, _snapshot(rung=16, peer=0), tenant_overlay=own_provider
+        )[1]
+        == 0
+    )
+
+
+@pytest.mark.usefixtures("_bound", "stub_provider_quota_reader")
+def test_an_idle_server_comes_before_a_full_one_nobody_waits_on_yet(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OMN-28167. Read 2026-12-22T08:12:42Z: both slots taken, 0 waiting, and the request went there."""
+
+    def at(rung_running: int | None, peer_running: int | None) -> dict[str, int]:
+        snapshot = ModelEndpointLoadSnapshot(
+            as_of=_AS_OF,
+            loads=(
+                ModelEndpointLoad(backend_ref=_RUNG, waiting=0, running=rung_running),
+                ModelEndpointLoad(backend_ref=_PEER, waiting=0, running=peer_running),
+            ),
+        )
+        return dict(_decide_deployed(monkeypatch, snapshot)[0])
+
+    assert at(2, 0) == {_PEER: len(_KEYS)}
+    assert at(0, 2) == {_RUNG: len(_KEYS)}
+    # Positive control: with the same number running, or no reading of it, the declaration order decides as before.
+    assert at(2, 2) == {_RUNG: len(_KEYS)}
+    assert at(None, None) == {_RUNG: len(_KEYS)}
+
+
+def test_waiting_still_decides_before_running() -> None:
+    snapshot = ModelEndpointLoadSnapshot(
+        as_of=_AS_OF,
+        loads=(
+            ModelEndpointLoad(backend_ref=_RUNG, waiting=1, running=0),
+            ModelEndpointLoad(backend_ref=_PEER, waiting=0, running=9),
+        ),
+    )
+    assert pick_least_busy_index((_RUNG, _PEER), snapshot) == 1
+
+
 # --- the pure pick -------------------------------------------------------------
 
 
@@ -369,6 +480,12 @@ _LLAMACPP_BODY = (
 
 def test_a_vllm_scrape_reads_requests_waiting() -> None:
     assert parse_waiting_count(_VLLM_BODY) == 3
+
+
+def test_a_scrape_reads_the_requests_being_worked_on() -> None:
+    assert parse_running_count(_VLLM_BODY) == 4
+    assert parse_running_count(_LLAMACPP_BODY) == 1
+    assert parse_running_count("something_else 4\n") is None
 
 
 def test_a_vllm_scrape_sums_the_label_sets() -> None:
@@ -488,3 +605,235 @@ def test_a_busy_first_server_loses_to_an_idle_second_end_to_end(
         finally:
             _reset()
     assert picks == {_PEER: len(_KEYS)}
+
+
+# --- the status form and a server that answers nothing (OMN-19215 AC5) -------
+
+
+@contextmanager
+def _status_server(
+    metrics_status: int, metrics_body: str, status_body: str
+) -> Iterator[str]:
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path == "/metrics":
+                payload = metrics_body.encode()
+                self.send_response(metrics_status)
+            else:
+                payload = status_body.encode()
+                self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+    server = ThreadingHTTPServer(("localhost", 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.server_address[0], server.server_address[1]
+        yield f"http://{host!s}:{port}/v1/chat/completions"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_an_omlx_server_is_read_from_its_status_form_when_metrics_is_404() -> None:
+    status_body = '{"active_requests": 2, "waiting_requests": 5}'
+    with _status_server(404, "not found\n", status_body) as url:
+        snapshot = read_endpoint_load({"omlx-fallback": url}, as_of=_AS_OF)
+
+    assert len(snapshot.loads) == 1
+    load = snapshot.loads[0]
+    assert load.waiting == 5
+    assert load.running == 2
+    assert load.answering is True
+
+
+def test_an_omlx_status_form_is_read_when_metrics_has_no_known_counter() -> None:
+    status_body = '{"active_requests": 3, "waiting_requests": 7}'
+    with _status_server(200, "# no known metrics here\n", status_body) as url:
+        snapshot = read_endpoint_load({"omlx-no-counter": url}, as_of=_AS_OF)
+
+    assert len(snapshot.loads) == 1
+    load = snapshot.loads[0]
+    assert load.waiting == 7
+    assert load.running == 3
+    assert load.answering is True
+
+
+def test_an_omlx_status_form_without_a_waiting_count_is_unreadable() -> None:
+    status_body = '{"active_requests": 1}'
+    with _status_server(404, "not found\n", status_body) as url:
+        snapshot = read_endpoint_load({"omlx-partial": url}, as_of=_AS_OF)
+
+    assert len(snapshot.loads) == 1
+    load = snapshot.loads[0]
+    assert load.waiting is None
+    assert load.answering is True
+
+
+def test_an_omlx_status_form_that_is_not_json_is_unreadable() -> None:
+    with _status_server(404, "not found\n", "this is not json") as url:
+        snapshot = read_endpoint_load({"omlx-bad-json": url}, as_of=_AS_OF)
+
+    assert len(snapshot.loads) == 1
+    load = snapshot.loads[0]
+    assert load.waiting is None
+    assert load.answering is True
+
+
+def test_a_refused_port_is_read_as_unanswering() -> None:
+    with _status_server(200, "metrics\n", "{}") as url:
+        pass  # server is now closed
+
+    snapshot = read_endpoint_load({"unanswering-refused": url}, as_of=_AS_OF)
+
+    assert len(snapshot.loads) == 1
+    load = snapshot.loads[0]
+    assert load.waiting is None
+    assert load.answering is False
+
+
+def test_a_server_error_is_unreadable_but_not_unanswering() -> None:
+    with _status_server(500, "error\n", "error\n") as url:
+        snapshot = read_endpoint_load({"unanswering-500": url}, as_of=_AS_OF)
+
+    assert len(snapshot.loads) == 1
+    load = snapshot.loads[0]
+    assert load.waiting is None
+    assert load.answering is True
+
+
+_SECOND = "local-fallback-second"
+_SECOND_URL = "http://198.51.100.30:8000/v1/chat/completions"
+
+
+@pytest.fixture
+def _fallbacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Generator[None, None, None]:
+    """The rung with two ordered (fallback mode) entries, neither of them spread."""
+    _bind(tmp_path, monkeypatch)
+    second = textwrap.dedent(
+        f"""\
+        - backend_id: {_SECOND}
+          provider: local
+          endpoint_url: "{_SECOND_URL}"
+          model_name: second-served-model
+          max_tokens: 4096
+          timeout_ms: 30000
+          tier: local
+          capabilities: [document]
+          placement:
+            tier: local
+            fallback_for: [{_RUNG}]
+            max_context_tokens: 131072
+        """
+    )
+    text = _bifrost_yaml().replace("      mode: spread\n", "")
+    text = text.replace(
+        "  - backend_id: cloud-x",
+        textwrap.indent(second, "  ") + "  - backend_id: cloud-x",
+    )
+    (tmp_path / "bifrost_delegation.yaml").write_text(text)
+    _reset()
+    yield
+    _reset()
+
+
+def _three(
+    rung: int | None, peer: int | None, second: int | None, *, dead: tuple[str, ...]
+) -> ModelEndpointLoadSnapshot:
+    return ModelEndpointLoadSnapshot(
+        as_of=_AS_OF,
+        loads=tuple(
+            _load(ref, waiting).model_copy(update={"answering": ref not in dead})
+            for ref, waiting in ((_RUNG, rung), (_PEER, peer), (_SECOND, second))
+        ),
+    )
+
+
+def _sibling(load: ModelEndpointLoadSnapshot | None) -> str | None:
+    return routing.sibling_backend_available_in_tier(
+        "local", "document", frozenset({_RUNG}), prompt="", load_state=load
+    )
+
+
+@pytest.mark.usefixtures("_fallbacks")
+def test_an_unanswering_fallback_entry_is_not_selected_by_order() -> None:
+    snapshot = _three(None, None, 0, dead=(_PEER,))
+    assert _sibling(snapshot) == _SECOND
+    rerouted = routing.delta(
+        _request(_KEYS[0]),
+        min_tier_name="local",
+        excluded_backend_refs=frozenset({_RUNG}),
+        load_state=snapshot,
+    )
+    assert rerouted.selected_backend_ref == _SECOND
+    assert f"{_PEER}=unreadable" in rerouted.rationale
+    # Positive control: with no reading the first entry in order is taken.
+    assert _sibling(None) == _PEER
+
+
+@pytest.mark.usefixtures("_fallbacks")
+def test_an_unanswering_rung_is_not_the_first_pick_while_an_entry_is_read() -> None:
+    snapshot = _three(None, 0, 0, dead=(_RUNG,))
+    assert _picks(snapshot) == {_PEER: len(_KEYS)}
+    assert (
+        routing.backend_id_for_tier("local", "document", prompt="", load_state=snapshot)
+        == _PEER
+    )
+
+
+@pytest.mark.usefixtures("_fallbacks")
+def test_an_unanswering_entry_is_kept_when_no_other_can_be_read() -> None:
+    # The other entry answers but says nothing about its load: the existing pick stays.
+    assert _sibling(_three(None, None, None, dead=(_PEER,))) == _PEER
+    assert _sibling(_three(None, None, None, dead=(_PEER, _SECOND))) == _PEER
+
+
+@pytest.mark.usefixtures("_fallbacks")
+def test_an_unanswering_free_but_unreadable_entry_keeps_its_order() -> None:
+    assert _sibling(_three(None, None, 0, dead=())) == _PEER
+
+
+@pytest.mark.usefixtures("_fallbacks")
+def test_the_unanswering_read_covers_fallback_entries() -> None:
+    assert routing.spread_load_targets(ordered=True) == {
+        _RUNG: _RUNG_URL,
+        _PEER: _PEER_URL,
+        _SECOND: _SECOND_URL,
+    }
+    # The spread groups alone are unchanged: none of these entries is spread.
+    assert routing.spread_load_targets() == {}
+
+
+@pytest.mark.usefixtures("_fallbacks")
+def test_the_in_process_sibling_skips_an_unanswering_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
+        port_local_delegation_dispatch as port,
+    )
+
+    dispatcher = object.__new__(port.LocalDelegationDispatchPort)
+    monkeypatch.setattr(
+        port,
+        "read_spread_load_snapshot",
+        lambda: _three(None, None, 0, dead=(_PEER,)),
+    )
+    token = port._ACTIVE_PROMPT.set("Summarize: ok.")
+    try:
+        sibling = dispatcher._resolve_sibling_backend(
+            current_tier="local",
+            task_type="document",
+            excluded_backend_refs=frozenset({_RUNG}),
+        )
+    finally:
+        port._ACTIVE_PROMPT.reset(token)
+    assert sibling is not None
+    assert sibling.backend_id == _SECOND

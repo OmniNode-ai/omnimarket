@@ -17,7 +17,10 @@ pytestmark = pytest.mark.unit
 
 
 def test_golden_chain_catalogue() -> None:
-    fixture = Path(__file__).parents[2] / "fixtures/openrouter_models_2026_11_20.json"
+    fixture = (
+        Path(__file__).parents[2]
+        / "fixtures/receipts/openrouter_models_2026_12_24.json"
+    )
     result = HandlerProviderModelCatalogue().handle(
         ModelProviderModelCatalogueRequest(catalogue_json=fixture)
     )

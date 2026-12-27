@@ -1,0 +1,76 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-28219"
+title: "The prod deploy's sync check settles on a healthy rollout that has resources awaiting pruning"
+summary: >-
+  node_prod_runtime_argocd_sync_effect judged a rollout by the application-level Synced status. Argo reports an application
+  OutOfSync while any tracked resource awaits pruning, and a superseded resource never prunes itself, so the check could not
+  pass however well the deploy went. The node now classifies one status reading into a settled verdict over the deployed set,
+  records resources that are out of sync only because they await pruning, and names both sets in its refusal.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched:
+  - "protocols"
+requirements:
+  - id: "req-omn28219-settle-over-the-deployed-set"
+    statement: >-
+      the sync check settles on a succeeded, healthy rollout at the requested revision whose only out-of-sync resources await
+      pruning, still refuses a real fault, and names what it saw
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          AC1: the sync check passes when the application is Healthy and its operation phase is Succeeded at the target
+          revision, while a resource outside the deployed set is OutOfSync pending pruning -- falsifier: uv run pytest over the
+          prod runtime sync node with a fixture application payload carrying Healthy, Succeeded and one OutOfSync prunable
+          ConfigMap, red before the fix and green after
+      - id: "AC2"
+        statement: >-
+          AC2: the check still refuses when a resource in the deployed set is Degraded, or when the operation phase is not
+          Succeeded -- falsifier: uv run pytest with a Degraded Deployment fixture and with a Running-phase fixture, both
+          expecting a refusal
+      - id: "AC3"
+        statement: >-
+          AC3: a failed sync check names which resources were OutOfSync and whether each is prunable, so the next reader does
+          not need cluster access to tell a real failure from this one -- falsifier: uv run pytest asserting the refusal record
+          lists the resource kind, name and prunable flag
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28219-settles-and-refuses"
+    description: >-
+      A prune-pending ConfigMap does not hold a succeeded, healthy rollout unsettled; a degraded resource, a non-succeeded
+      phase and a revision mismatch each still leave it unsettled; the refusal names the resources and whether they prune.
+      Every case fails at the merge base, where the predicate required the application-level Synced.
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_prod_runtime_argocd_sync_effect/test_prod_runtime_argocd_sync.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28219-deploy-head-content"
+    description: >-
+      Deploy-gate evidence, read from the merge head on GitHub rather than from the working tree: the head carries the
+      classifier the adapter waits on. Hermetic under onex_change_control's OMN-14051 guard, and it goes red if the symbol is
+      absent from the deployed head.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_prod_runtime_argocd_sync_effect/adapters/__init__.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def read_sync_state(' > /dev/null"
+        cwd: "."
+      - check_type: "command"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_prod_runtime_argocd_sync_effect/handlers/handler_prod_runtime_argocd_sync.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'if not reading.settled:' > /dev/null"
+        cwd: "."
+  - id: "dod-omn28219-integration-proof-live-sync"
+    description: >-
+      Against the live production application: prod-runtime reports a settled rollout, which is the condition this node now
+      waits on. Reads the cluster, so its exit status depends on the deployed system and not on text this pull request wrote.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "kubectl -n argocd get application prod-runtime -o jsonpath='{.status.health.status} {.status.operationState.phase}' | grep -qx 'Healthy Succeeded'"
+        cwd: "."

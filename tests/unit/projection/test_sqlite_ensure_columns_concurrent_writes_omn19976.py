@@ -18,6 +18,8 @@ Each test names the failure it exists to catch:
 * the same race on a table other than ``delegation_events``;
 * a write whose columns all exist still takes the write lock for the schema
   step, so steady-state writes queue behind it;
+* a writer that waits longer than sqlite3's 5 s default behind another
+  writer's lock fails with a locked database and its row is lost;
 * a failed column addition leaves part of the schema behind, or keeps the
   write lock held.
 
@@ -229,6 +231,25 @@ def test_only_a_write_that_adds_a_column_takes_the_schema_lock(
     _write_delegation(adapter, _correlation_id(0, 1))
     assert adapter.statements, "the trace saw no statement at all"
     assert _schema_locks(adapter.statements) == []
+
+
+def test_a_write_waits_out_a_lock_held_longer_than_the_sqlite_default(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "claims.sqlite"
+    adapter = SqliteDatabaseAdapter(db_path)
+    _write_claim(adapter, 0)
+    holder = sqlite3.connect(db_path, check_same_thread=False)
+    holder.execute("BEGIN IMMEDIATE")
+    # Past sqlite3's 5 s default, which a loaded disk reaches with 8 writers.
+    release = threading.Timer(6.0, holder.rollback)
+    release.start()
+    try:
+        _write_claim(adapter, 1)
+    finally:
+        release.join()
+        holder.close()
+    assert _count(db_path, _CLAIMS) == 2
 
 
 class _FailingAlterConnection:

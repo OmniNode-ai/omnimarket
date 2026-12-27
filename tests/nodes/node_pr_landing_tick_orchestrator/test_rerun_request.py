@@ -184,3 +184,45 @@ def test_a_granted_rerun_survives_in_the_ledger_so_a_later_tick_answers_duplicat
         rerun_limit=LIMIT, rerun_ledger=FileRerunLedger(path)
     ).handle(_tick((_ask(),)))
     assert later.rerun_answers[0].verdict is EnumRerunVerdict.DUPLICATE
+
+
+def test_rerun_request_pr_outside_tick_is_answered_pr_not_read_never_head_moved() -> (
+    None
+):
+    """An open pull request the tick's facts do not hold is not a moved head (AC4).
+
+    The recorded tick reads omnimarket only, as the live tick reads only its cutover
+    repositories; the asked pull request is in another repository.
+    """
+    publisher = InMemoryTickPublisher()
+    handler = HandlerPrLandingTickOrchestrator(publisher=publisher, rerun_limit=LIMIT)
+    ask = _ask(pr="OmniNode-ai/omnibase_infra#2619")
+
+    (answer,) = handler.handle(_tick((ask,))).rerun_answers
+
+    assert answer.verdict.value == "pr_not_read"
+    assert answer.current_head_sha is None
+    assert answer.reruns_on_head == 0
+    assert not answer.would_rerun
+    assert not answer.written
+    _completed, failed = rerun_topics()
+    assert (failed, answer) in publisher.published
+
+
+def test_rerun_request_pr_outside_tick_head_moved_with_no_head_cannot_be_built() -> (
+    None
+):
+    """head_moved names the head the tick read; an answer with none is refused."""
+    ask = _ask()
+    with pytest.raises(ValueError, match="current_head_sha"):
+        ModelLandingRerunAnswer(
+            correlation_id=ask.correlation_id,
+            pr=ask.pr,
+            head_sha=ask.head_sha,
+            job=ask.job,
+            requester=ask.requester,
+            reason=ask.reason,
+            verdict=EnumRerunVerdict.HEAD_MOVED,
+            reruns_on_head=0,
+            limit=LIMIT,
+        )

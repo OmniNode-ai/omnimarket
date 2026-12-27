@@ -270,6 +270,22 @@ class TestArmAndBoundRows:
         assert disarmed.state.state is _S.CHECKS_PENDING
         assert disarmed.state.armed is None
 
+    @pytest.mark.parametrize("method", ["auto_merge", "queue"])
+    def test_only_a_provisional_arm_at_the_same_head_can_be_withheld(
+        self, method: str
+    ) -> None:
+        row = start_row({"state": "READY", "head": "h1", "seq": 1, "armed": method})
+        refused = {"kind": "gate_withheld", "head": "h1"}
+        assert _step(row, {**refused, "head": "h2"}).state == row
+        confirmed = _step(row, {"kind": "armed_confirmed", "head": "h1"})
+        assert _step(confirmed.state, refused).state == confirmed.state
+        pending = _step(row, refused)
+        assert pending.state.state is _S.CHECKS_PENDING
+        assert pending.state.armed is None
+        assert _kinds(pending) == [_I.GITHUB_READ_HEAD_CHECKS]
+        assert pending.intents[0].detail == "after_poll_interval"
+        assert _step(pending.state, refused).state == pending.state
+
     def test_row_42_names_the_state_the_bound_expired_in(self) -> None:
         row = start_row(
             {"state": "READY", "head": "h1", "seq": 1, "state_entry_generation": 5}
@@ -295,6 +311,7 @@ class TestTheNewObservationFields:
     @pytest.mark.parametrize(
         ("kind", "fields"),
         [
+            (EnumPrLandingObservationKind.GATE_WITHHELD, {}),
             (EnumPrLandingObservationKind.HEAD_CHECKS, {"head_sha": head("h1")}),
             (
                 EnumPrLandingObservationKind.HEAD_CHECKS,

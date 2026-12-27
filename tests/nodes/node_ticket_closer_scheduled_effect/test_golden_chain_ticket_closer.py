@@ -38,6 +38,9 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers import (
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.handler_ticket_closer_scheduled import (
     HandlerTicketCloserScheduled,
 )
+from tests.nodes.node_dod_closeout_sweep_compute.clear_guard_facts import (
+    CLEAR_GUARD_FACTS,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -118,6 +121,7 @@ def candidate(
     with_proof: bool = True,
 ) -> ModelCloserCandidate:
     return ModelCloserCandidate(
+        guard_facts=CLEAR_GUARD_FACTS,
         ticket_id=ticket_id,
         criteria=criteria,
         all_prs_merged=all_prs_merged,

@@ -152,12 +152,20 @@ def test_the_adequacy_authority_and_grounding_survive_a_waiver() -> None:
 
 def test_the_resolution_records_which_rules_the_prompt_waived() -> None:
     waived = resolve_task_class_dod_resolution("reasoning", _ONE_LINE_PER_ITEM)
-    assert waived.waived_rules == ("step_by_step_explanation",)
+    assert waived.waived_rules == (
+        "step_by_step_explanation",
+        "within_sentence_limit",
+    )
     open_question = resolve_task_class_dod_resolution("reasoning", _OPEN_QUESTION)
     # OMN-26044: an open question drafts no document and asks for no decision,
     # so operator_voice is waived by its own trigger; the layout waives nothing.
+    # OMN-28294: it asks for no sentence count, so that rule is waived too.
     assert "step_by_step_explanation" not in open_question.waived_rules
-    assert set(open_question.waived_rules) <= {"numbers_grounded", "operator_voice"}
+    assert set(open_question.waived_rules) <= {
+        "numbers_grounded",
+        "operator_voice",
+        "within_sentence_limit",
+    }
 
 
 def test_no_prompt_resolves_the_class_band_unchanged() -> None:

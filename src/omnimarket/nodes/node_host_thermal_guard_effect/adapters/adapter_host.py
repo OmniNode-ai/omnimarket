@@ -10,16 +10,28 @@ import subprocess
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
+from importlib import resources
 from pathlib import Path
+
+import yaml
 
 from omnimarket.nodes.node_host_thermal_observe_effect.handlers.handler_host_thermal_observe import (
     read_cpu_temp,
     read_gpus,
 )
 
-from ..models import ModelThermalReading
+from ..models import ModelCardProcess, ModelThermalReading
 
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
+_NODE_PACKAGE = "omnimarket.nodes.node_host_thermal_guard_effect"
+
+
+def _card_query_timeout_s() -> float:
+    """The node contract's ``config.card_query_timeout_s``."""
+    text = (resources.files(_NODE_PACKAGE) / "contract.yaml").read_text(
+        encoding="utf-8"
+    )
+    return float(yaml.safe_load(text)["config"]["card_query_timeout_s"])
 
 
 class HostThermalSensors:
@@ -45,6 +57,40 @@ class HostThermalSensors:
         return ModelThermalReading(
             datetime.now(UTC).strftime(_STAMP), cpu, tuple(g.temp_c for g in gpus)
         )
+
+    def _smi(self, query: str) -> list[list[str]] | None:
+        try:
+            done = self._run(
+                ["nvidia-smi", query, "--format=csv,noheader,nounits"],
+                capture_output=True,
+                text=True,
+                timeout=_card_query_timeout_s(),
+                check=False,
+            )
+        except (subprocess.TimeoutExpired, OSError):
+            return None
+        if done.returncode != 0:
+            return None
+        return [
+            [cell.strip() for cell in line.split(",", 2)]
+            for line in done.stdout.splitlines()
+            if line.strip()
+        ]
+
+    def card_processes(self, above_c: float) -> tuple[ModelCardProcess, ...] | None:
+        cards = self._smi("--query-gpu=uuid,temperature.gpu")
+        apps = self._smi("--query-compute-apps=gpu_uuid,pid,process_name")
+        if cards is None or apps is None:
+            return None
+        try:
+            hot = {uuid for uuid, temp in cards if float(temp) > above_c}
+            return tuple(
+                ModelCardProcess(int(pid), Path(name).name)
+                for uuid, pid, name in apps
+                if uuid in hot
+            )
+        except ValueError:
+            return None
 
 
 class HostLaneCutter:
@@ -107,9 +153,22 @@ class HostLaneCutter:
                 pids.append(int(entry.name))
         return pids
 
-    def cut(self) -> tuple[str, ...]:
+    def _holds(self, scope: str, pids: frozenset[int]) -> bool:
+        """Whether one of ``pids`` runs inside ``scope``, read from its control group."""
+        for pid in pids:
+            try:
+                groups = (self._proc / str(pid) / "cgroup").read_text(encoding="utf-8")
+            except OSError:
+                continue
+            if any(scope in line.split("/") for line in groups.splitlines()):
+                return True
+        return False
+
+    def cut(self, only_pids: frozenset[int] | None) -> tuple[str, ...]:
         stopped: list[str] = []
         for scope in self._scopes():
+            if only_pids is not None and not self._holds(scope, only_pids):
+                continue
             self._run(
                 ["systemctl", "--user", "stop", scope],
                 capture_output=True,
@@ -121,6 +180,8 @@ class HostLaneCutter:
         self._sleep(2.0)
         killed: list[int] = []
         for pid in self._tagged():
+            if only_pids is not None and pid not in only_pids:
+                continue
             try:
                 os.kill(pid, 15)
             except OSError:

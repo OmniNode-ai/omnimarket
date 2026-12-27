@@ -3,11 +3,10 @@
 """WS-5 Wave 3 — multi-parameter integration coverage for node_ci_watch.
 
 COMPUTE node (Variant A): the handler is driven in-process. The gh-CLI boundary
-(``_fetch_ci_status`` / ``_wait_and_repoll``) and the fixer dispatch
-(``_dispatch_fix_worker``) are overridden via a subclass that replays a scripted
+(``_fetch_ci_status``) is overridden via a subclass that replays a scripted
 sequence of typed ``ModelCiStatusFetch`` snapshots — never subprocess
 monkeypatch. Each parametrized case asserts the TYPED ``ModelCiWatchResult``
-terminal_status + failed_checks + cycle records.
+terminal_status + failed_checks + auto_fix_status + number of status reads.
 
 Negative controls:
   * a failing snapshot with auto_fix off must terminate FAILED and surface the
@@ -54,95 +53,70 @@ def _query_error() -> ModelCiStatusFetch:
 
 
 class _StubCiWatch(HandlerCiWatch):
-    """Replay scripted CI snapshots; stub the fixer dispatch outcome."""
+    """Replay scripted CI snapshots and count how many were read."""
 
-    def __init__(
-        self, fetches: list[ModelCiStatusFetch], *, dispatch_ok: bool = True
-    ) -> None:
+    def __init__(self, fetches: list[ModelCiStatusFetch]) -> None:
         self._fetches = list(fetches)
-        self._cursor = 0
-        self._dispatch_ok = dispatch_ok
-
-    def _next(self) -> ModelCiStatusFetch:
-        fetch = self._fetches[self._cursor]
-        self._cursor += 1
-        return fetch
+        self.reads = 0
 
     def _fetch_ci_status(self, repo: str, pr_number: int) -> ModelCiStatusFetch:
-        return self._next()
-
-    def _wait_and_repoll(self, repo: str, pr_number: int) -> ModelCiStatusFetch:
-        return self._next()
-
-    def _dispatch_fix_worker(  # type: ignore[override]
-        self, *, command, cycle_num, failed_checks, failure_summary
-    ) -> tuple[str, str, str]:
-        if self._dispatch_ok:
-            return ("ci-fix-worker", "delegated:1", "")
-        return ("ci-fix-worker", "rejected", "fixer dispatch rejected")
+        fetch = self._fetches[self.reads]
+        self.reads += 1
+        return fetch
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("fetches", "kwargs", "dispatch_ok", "expect"),
+    ("fetches", "kwargs", "expect"),
     [
         # dry_run short-circuits to PASSED with no fetch consumed.
         pytest.param(
             [],
             {"dry_run": True},
-            True,
-            {"status": EnumCiTerminalStatus.PASSED, "failed": 0, "cycles": 0},
+            {"status": EnumCiTerminalStatus.PASSED, "failed": 0, "reads": 0},
             id="dry-run-passed",
         ),
         # A truly-green snapshot is PASSED.
         pytest.param(
             [_green()],
             {},
-            True,
-            {"status": EnumCiTerminalStatus.PASSED, "failed": 0, "cycles": 0},
+            {"status": EnumCiTerminalStatus.PASSED, "failed": 0, "reads": 1},
             id="green-passed",
         ),
         # NEGATIVE CONTROL: failing + auto_fix off -> FAILED, names surfaced.
         pytest.param(
             [_failing("pytest", "mypy")],
             {"auto_fix": False},
-            True,
-            {"status": EnumCiTerminalStatus.FAILED, "failed": 2, "cycles": 0},
+            {"status": EnumCiTerminalStatus.FAILED, "failed": 2, "reads": 1},
             id="failing-no-autofix",
         ),
         # NEGATIVE CONTROL: gh query error -> ERROR (never green).
         pytest.param(
             [_query_error()],
             {},
-            True,
-            {"status": EnumCiTerminalStatus.ERROR, "failed": 0, "cycles": 0},
+            {"status": EnumCiTerminalStatus.ERROR, "failed": 0, "reads": 1},
             id="query-error",
         ),
-        # auto_fix: failing then green after one fix cycle -> FIXED.
+        # auto_fix: a green second snapshot is on offer and is never read.
         pytest.param(
-            [_failing("pytest"), _green()],
+            [_failing("pytest", "mypy"), _green()],
             {"auto_fix": True, "max_fix_cycles": 3},
-            True,
-            {"status": EnumCiTerminalStatus.FIXED, "failed": 0, "cycles": 1},
-            id="autofix-fixed",
-        ),
-        # auto_fix where the fixer dispatch is rejected -> UNFIXABLE.
-        pytest.param(
-            [_failing("pytest")],
-            {"auto_fix": True, "max_fix_cycles": 2},
-            False,
-            {"status": EnumCiTerminalStatus.UNFIXABLE, "failed": 1, "cycles": 1},
-            id="autofix-dispatch-rejected-unfixable",
+            {
+                "status": EnumCiTerminalStatus.FAILED,
+                "failed": 2,
+                "reads": 1,
+                "auto_fix_status": "repair_not_sent: no repair was sent",
+            },
+            id="autofix-repair-not-sent",
         ),
     ],
 )
 async def test_ci_watch_multiparam(
     fetches: list[ModelCiStatusFetch],
     kwargs: dict[str, object],
-    dispatch_ok: bool,
     expect: dict[str, object],
 ) -> None:
-    handler = _StubCiWatch(fetches, dispatch_ok=dispatch_ok)
+    handler = _StubCiWatch(fetches)
     command = ModelCiWatchCommand(
         pr_number=321,
         repo=REPO,
@@ -157,7 +131,9 @@ async def test_ci_watch_multiparam(
     assert result.repo == REPO
     assert result.terminal_status == expect["status"]
     assert len(result.failed_checks) == expect["failed"]
-    assert len(result.cycles) == expect["cycles"]
+    assert result.cycles == []
+    assert handler.reads == expect["reads"]
+    assert result.auto_fix_status == expect.get("auto_fix_status", "")
     if expect["status"] == EnumCiTerminalStatus.FAILED:
         names = {c.name for c in result.failed_checks}
         assert names == {"pytest", "mypy"}

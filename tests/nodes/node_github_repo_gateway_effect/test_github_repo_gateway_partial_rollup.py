@@ -119,6 +119,30 @@ def test_partial_rollup_failure_past_first_page_is_red(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("operation", _OPERATIONS)
+@pytest.mark.parametrize(
+    ("status", "conclusion", "expected"),
+    [
+        pytest.param("COMPLETED", "FAILURE", "red", id="later-red"),
+        pytest.param("IN_PROGRESS", None, "pending", id="later-pending"),
+    ],
+)
+def test_partial_rollup_one_later_check_after_100_passes_is_not_green(
+    monkeypatch: pytest.MonkeyPatch,
+    operation: EnumGithubGatewayOperation,
+    status: str,
+    conclusion: str | None,
+    expected: str,
+) -> None:
+    later = {**_check_run(_PAGE), "status": status, "conclusion": conclusion}
+    fake = _PagedGraphql(rows=[*_rollup(_PAGE), later], total=_PAGE + 1)
+
+    result = _read(monkeypatch, fake, operation)
+
+    assert result.overall == expected
+
+
+@pytest.mark.unit
 def test_partial_rollup_every_page_is_counted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

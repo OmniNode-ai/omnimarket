@@ -23,7 +23,7 @@ from omnimarket.nodes.node_lab_placement_compute.models import (
     ModelPlacement,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 NOW = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
 GIB = 1024**3

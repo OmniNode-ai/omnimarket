@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-27346
+title: "A submit refused by the gateway's per-minute window is waited out and sent again"
+summary: "The client half of AC2: onex cloud delegate waits out a per-minute 429 on submit inside the delegation budget instead of exiting with no receipt. The completion read on cloud dev stays open until the published board reads it."
+delivers: [AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-customer-delegation-completes
+    statement: A signed-in customer's delegation is not lost to the per-minute request window at submission.
+    acceptance:
+      - id: AC2
+        statement: "AC2: the cause is fixed on cloud dev, and a signed-in customer's delegation completes there with its receipt read back -- falsifier: python3 tools/beta_board/read_published_board.py --summary"
+evidence_requirements:
+  - kind: tests
+    description: The submit-refusal cases pass at the pushed head.
+    command: uv run pytest tests/unit/cloud/test_transport_cloud_delegation.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27346-submit-rate-window
+    description: "AC2, code half only: a per-minute 429 on submit is followed by the accepted resend; a blocked tenant or a plan quota stays immediate."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/cloud/test_transport_cloud_delegation.py -k "per_minute_429 or no_wait_can_clear or submit_waited" -q -n 0 --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn27346-board-green
+    description: "AC2, live half: the published board reads the customer pass GREEN. Read after a release carrying this change; BOARD_ROOT names the checkout that holds the board reader; hosted CI cannot run it."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: python3 "${BOARD_ROOT:?}/tools/beta_board/read_published_board.py" --summary | grep -E 'm4-customer-pass-verdict.*GREEN'
+        cwd: .
+  - id: dod-omn27346-integration-proof
+    description: "On a lab host, at the pushed sha, the submit-refusal cases run through the lab work unit."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27346 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/cloud/test_transport_cloud_delegation.py -q --no-cov
+        cwd: .

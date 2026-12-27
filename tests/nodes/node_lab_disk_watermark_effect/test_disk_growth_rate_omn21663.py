@@ -151,7 +151,7 @@ def test_disk_growth_rate_run_exits_at_the_page_code_and_names_the_rate(
         home=tmp_path,
     )
     monkeypatch.setattr(
-        runtime_lab_disk_watermark, "HandlerLabDiskWatermark", lambda: handler
+        runtime_lab_disk_watermark, "HandlerLabDiskWatermark", lambda **_: handler
     )
     code = main(["run", "--host", "pool-a", "--overlay", str(overlay)])
     err = capsys.readouterr().err

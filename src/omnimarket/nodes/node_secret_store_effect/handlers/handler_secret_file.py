@@ -18,7 +18,7 @@ import binascii
 import hashlib
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Literal
 
 from omnimarket.models.secret_store.model_secret_store_request import (
     EnumSecretStoreOperation,
@@ -26,7 +26,6 @@ from omnimarket.models.secret_store.model_secret_store_request import (
 )
 from omnimarket.models.secret_store.model_secret_store_result import (
     EnumSecretStoreOutcome,
-    ModelSecretStoreResult,
 )
 from omnimarket.nodes.node_secret_store_effect.models.model_secret_env_file import (
     ModelSecretEnvFileReading,
@@ -40,17 +39,12 @@ from omnimarket.nodes.node_secret_store_effect.private_file import (
     destination,
     replace_file,
 )
+from omnimarket.nodes.node_secret_store_effect.protocols.protocol_secret_resolver import (
+    ProtocolSecretResolver,
+)
 
 if TYPE_CHECKING:
     from omnibase_core.container import ModelONEXContainer
-
-
-class ProtocolSecretResolver(Protocol):
-    """The one store call the writer makes: resolve a secret by folder and key."""
-
-    async def handle(
-        self, request: ModelSecretStoreRequest, *, report_detail: bool = True
-    ) -> ModelSecretStoreResult: ...
 
 
 def _destination_of(

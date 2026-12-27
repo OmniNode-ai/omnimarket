@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28272"
+title: "The scheduled lab fill reads its work sources and runs its launch checks"
+summary: >-
+  The integration rows read goes by position and applies tombstones, the goal ticket snapshot is read under its written
+  name, and the scheduled launch step runs its ticket, claim and fence reads from this pass's rows.
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: [public_api]
+delivers: [AC1, AC2, AC3, AC4, AC5]
+requirements:
+  - id: req-omn28272-scheduled-lab-fill-reads
+    statement: The scheduled lab fill reads its work sources and runs its launch checks.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: a tombstone on the integration rows topic deletes its key, the read joins no consumer group and ends within read_window_s -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_integration_rows_projection_source.py -q'
+      - id: AC2
+        statement: 'AC2: a declared snapshot directory is read from the dated linear-<date>.json files the snapshot node writes -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_live_work_source.py -q'
+      - id: AC3
+        statement: 'AC3: the scheduled launch step, run as its own process on the plan step''s output, places the live work instead of ending approved-work-unreadable -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_launch_step_reads_the_planned_work_omn19998.py -q'
+      - id: AC4
+        statement: 'AC4: the pre-launch ticket check reads through the ticket read command the step environment declares, so a host with no tracker key can launch and an assigned ticket is still skipped -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_ticket_read_command_omn19998.py -q'
+      - id: AC5
+        statement: 'AC5: the launch step hands the ownership reads and the lane the rows of this pass from the bus, never the ledger file the host holds -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_launch_step_reads_the_planned_work_omn19998.py -q'
+      # AC6 of the ticket is not listed here: this change does not prove it, and no hosted test can.
+      # AC6: integrated: the scheduled lab fill running on a lab host reads all three work sources in its
+      # plan step -- falsifier: the run result of that plan step on the lab host, read back, names each of
+      # the three sources as read
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28272-lab-fill-reads
+    description: >-
+      The integration rows, snapshot, launch step and ticket read tests pass. This does not assert that a lab host's fill
+      has read the live topic or placed a worker.
+    source: manual
+    binds_ac: [AC1, AC2, AC3, AC4, AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_integration_rows_projection_source.py tests/nodes/node_lab_fill_effect/test_live_work_source.py tests/nodes/node_lab_fill_temporal_effect/test_launch_step_reads_the_planned_work_omn19998.py tests/nodes/node_lab_fill_effect/test_ticket_read_command_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28272-deploy-read
+    description: >-
+      Hosted deploy check with no lab route: gh api reads the ticket read command adapter at the checked-out commit; the
+      file does not exist at the merge base.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: >-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_effect/protocols/local_lab_fill_ticket_read_command.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "class " > /dev/null'
+        cwd: .
+  - id: dod-omn28272-integration-proof
+    description: >-
+      The changed behaviour's tests run on a lab host at the head under check. This does not read a running schedule.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28272 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_integration_rows_projection_source.py tests/nodes/node_lab_fill_effect/test_live_work_source.py tests/nodes/node_lab_fill_temporal_effect/test_launch_step_reads_the_planned_work_omn19998.py tests/nodes/node_lab_fill_effect/test_ticket_read_command_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

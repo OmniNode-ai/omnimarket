@@ -194,9 +194,10 @@ async def test_multi_row_one_request(tmp_path: Path, ledger: Path) -> None:
     result = HandlerCaptureProcess(_delegate(), append, now=CAPTURE_NOW).handle(
         ModelCaptureProcessRequest(store_dir=root, ledger_path=ledger)
     )
-    assert (result.processed, result.rows_appended, result.pending) == (1, 2, 0)
+    assert (result.processed, result.rows_appended, result.pending) == (1, 3, 0)
     assert len(sent) == 1
     rows = sent[0].splitlines()
-    assert len(rows) == 2
-    assert "kind=decision" in rows[0]
-    assert "kind=ask" in rows[1]
+    assert len(rows) == 3
+    assert "kind=raw" in rows[0]
+    assert "kind=decision" in rows[1]
+    assert "kind=ask" in rows[2]

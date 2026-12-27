@@ -1697,6 +1697,8 @@ def _terminal_worktree_refusal(terminal: Row, claims: _ClaimIndex) -> str | None
 # ACK, HOLD), a HOLD's surface lease, and the CLAIM a TERMINAL closes.
 ID_ROW_TYPES = frozenset({"MSG", "ACK", "HOLD"})
 STATE_ROW_TYPES = ID_ROW_TYPES | {"TERMINAL"}
+# The rows of the ledger the state half folds: declared ids, surface leases with their RELEASE, and CLAIMs.
+_STATE_FOLDED_TYPES = ID_ROW_TYPES | {"RELEASE", "CLAIM"}
 
 
 def refusal_for_state(payload: str, existing: str, ledger_name: str) -> str | None:
@@ -1736,7 +1738,8 @@ def refusal_for_state(payload: str, existing: str, ledger_name: str) -> str | No
     leases = _SurfaceLeases()
     claims = _ClaimIndex()
     for line in existing.splitlines():
-        row = parse_row(line)
+        # OMN-28167: only the types folded below are split into cells, not the STATUS rows between them.
+        row = parse_row(line, types=_STATE_FOLDED_TYPES)
         if row is not None:
             if row.row_type in ID_ROW_TYPES:
                 value = row.token("id")

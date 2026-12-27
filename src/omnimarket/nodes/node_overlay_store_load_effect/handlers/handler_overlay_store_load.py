@@ -18,7 +18,7 @@ import importlib
 import subprocess
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -50,6 +50,25 @@ _MODEL_PACKAGE = "omnimarket."
 
 class OverlayLoadRefusedError(NodeOverlayError):
     """The overlay is absent, names no model, or its model refuses it."""
+
+
+class OverlayLoadInterruptedError(RuntimeError):
+    """The bus stopped answering part way through a run: what went out before it, and what was refused.
+
+    The caller records the loads that went out, so its next run sends only the rest."""
+
+    def __init__(self, batch: ModelOverlayStoreLoadBatch, cause: Exception) -> None:
+        super().__init__(f"{type(cause).__name__}: {cause}")
+        self.batch = batch
+
+
+def _as_json(value: Any) -> Any:
+    """A YAML value as the JSON the store holds: a date or a time becomes its ISO text, everything else stays."""
+    if isinstance(value, dict):
+        return {key: _as_json(held) for key, held in value.items()}
+    if isinstance(value, list):
+        return [_as_json(held) for held in value]
+    return value.isoformat() if isinstance(value, date) else value
 
 
 class ProtocolOverlaySource(Protocol):
@@ -90,7 +109,7 @@ class OverlayHomeSource:
             raise OverlayLoadRefusedError(
                 f"overlay {overlay_id}: {path} is not a mapping"
             )
-        return raw, f"{overlay_id}@{self._revision()}"
+        return _as_json(raw), f"{overlay_id}@{self._revision()}"
 
     def model_of(self, overlay_id: str) -> type[BaseModel]:
         spec = self._pins().get(overlay_id)
@@ -211,15 +230,21 @@ class HandlerOverlayStoreLoad:
                     )
                     for found in merged.drift
                 )
-        record = ModelOverlayStoreRecord(
-            overlay_id=overlay_id,
-            digest=document_digest(document),
-            document=document,
-            source_ref=source_ref,
-            loaded_by=self._loaded_by,
-            loaded_at=self._clock(),
-            operator_paths=operator_paths,
-        )
+        try:
+            record = ModelOverlayStoreRecord(
+                overlay_id=overlay_id,
+                digest=document_digest(document),
+                document=document,
+                source_ref=source_ref,
+                loaded_by=self._loaded_by,
+                loaded_at=self._clock(),
+                operator_paths=operator_paths,
+            )
+        except (TypeError, ValueError) as exc:
+            # The text may quote a value of the document: name the kind of failure only.
+            raise OverlayLoadRefusedError(
+                f"overlay {overlay_id}: the document is no JSON record ({type(exc).__name__})"
+            ) from None
         return record, drift
 
     @staticmethod
@@ -320,8 +345,9 @@ class HandlerOverlayStoreLoad:
         """Load each id in order; a refused id is named and the ids after it still publish.
 
         Only a refusal of the overlay itself is carried on: a broker that does not answer still raises, because
-        every id after it would fail the same way and the caller reports the bus, not the documents. One id for
-        the whole run, so every load, drift report and refusal of it reads as one chain.
+        every id after it would fail the same way and the caller reports the bus, not the documents. What went out
+        before it rides in the error, so the caller never sends it again. One id for the whole run, so every load,
+        drift report and refusal of it reads as one chain.
         """
         run = correlation_id or str(uuid.uuid4())
         results: list[ModelOverlayStoreLoadResult] = []
@@ -329,12 +355,16 @@ class HandlerOverlayStoreLoad:
         for overlay_id in overlay_ids:
             try:
                 record, drift = await self._prepare(overlay_id, run)
+                results.append(await self._publish(record, drift, run))
             except OverlayLoadRefusedError as exc:
                 refused.append(
                     ModelOverlayStoreRefusal(overlay_id=overlay_id, reason=str(exc))
                 )
-                continue
-            results.append(await self._publish(record, drift, run))
+            except Exception as exc:  # the bus, not a document: the ids after it would fail the same way
+                sent = ModelOverlayStoreLoadBatch(
+                    results=tuple(results), refused=tuple(refused)
+                )
+                raise OverlayLoadInterruptedError(sent, exc) from exc
         return ModelOverlayStoreLoadBatch(
             results=tuple(results), refused=tuple(refused)
         )
@@ -343,6 +373,7 @@ class HandlerOverlayStoreLoad:
 __all__ = [
     "HandlerOverlayStoreLoad",
     "OverlayHomeSource",
+    "OverlayLoadInterruptedError",
     "OverlayLoadRefusedError",
     "ProtocolOverlayBus",
     "ProtocolOverlayLive",

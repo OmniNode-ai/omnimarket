@@ -1,9 +1,9 @@
 schema_version: 1.0.0
 ticket_id: OMN-27878
 title: Host drift status line names only hosts that can heartbeat and says when the pass dispatcher is off
-summary: The running-vs-merged alarm skips an open item whose host the host-drift fleet overlay declares read-only, reading the same read_only_hosts setting the fold's required set honours; the same item on a required host still alarms. This change delivers AC5 only.
+summary: The host drift owner dispatch reads the fleet record and turns a required host's stale or never-received heartbeat into one owned item. This change delivers AC6; AC5 landed earlier.
 delivers:
-- AC5
+- AC6
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -13,10 +13,18 @@ requirements:
   acceptance:
   - id: AC5
     statement: 'AC5: the running-vs-merged alarm raises nothing for an open item whose host is on the read-only role, while the same item on a required host still alarms -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_compute -n 0 --no-cov -q -k read_only_host_open_item_no_alarm, failing at the merge base (the control row keeps the alarm).'
+- id: req-omn27878-silent-host-owner
+  statement: A required host's silence is one owned item with one live lane at a time.
+  acceptance:
+  - id: AC6
+    statement: 'AC6: the owner dispatch step turns a required host''s stale or never-received heartbeat, as read from the fleet record, into one owned item with one live lane at a time, and a host on a read-only or retired role yields none -- falsifier: uv run pytest tests/test_host_drift_owner_silent_host.py -q in omnimarket, failing at the merge base'
 evidence_requirements:
 - kind: tests
   description: The running-vs-merged alarm tests pass at the pushed head.
   command: uv run --frozen pytest tests/nodes/node_silent_failure_alarm_compute -n 0 --no-cov -q -k running_vs_merged or read_only
+- kind: tests
+  description: The silent-host owner dispatch tests pass at the pushed head.
+  command: uv run --frozen pytest tests/test_host_drift_owner_silent_host.py -n 0 --no-cov -q
 emergency_bypass:
   enabled: false
   justification: ''
@@ -38,4 +46,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27878 --kind test -- uv run --frozen pytest tests/nodes/node_silent_failure_alarm_compute -n 0 --no-cov -q -k "running_vs_merged or read_only"
+    cwd: .
+- id: dod-omn27878-silent-host-owner
+  description: 'AC6: the silent-host tests pass at the pushed head and fail at the merge base.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_host_drift_owner_silent_host.py -n 0 --no-cov -q
     cwd: .

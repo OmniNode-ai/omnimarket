@@ -14,6 +14,7 @@ from datetime import datetime
 
 from omnibase_core.types import JsonType
 
+from omnimarket.handlers.overlay_store.setting_paths import paths_outside
 from omnimarket.handlers.overlay_store.store_operator_values import (
     keep_operator_values,
 )
@@ -27,7 +28,7 @@ from omnimarket.models.overlay_store import (
     ModelOverlayWriteReply,
 )
 
-_WRITE_ONLY_FIELDS = {"write_id", "based_on_revision", "audit"}
+_WRITE_ONLY_FIELDS = {"write_id", "based_on_revision", "audit", "removed_paths"}
 
 
 class InMemoryOverlayStore:
@@ -78,6 +79,13 @@ class InMemoryOverlayStore:
         if write.audit is None:
             return self._apply_load(write)
         return self._apply_set(write, write.audit)
+
+    async def adopt_version(self, record: ModelOverlayStoreRecord) -> bool:
+        """Take a record another store holds at a higher revision, under its own number."""
+        if record.revision <= self._revision(record.overlay_id):
+            return False
+        self._records[record.overlay_id] = self._held(record)
+        return True
 
     def _revision(self, overlay_id: str) -> int:
         current = self._records.get(overlay_id)
@@ -135,13 +143,16 @@ class InMemoryOverlayStore:
             )
         new_revision = revision + 1
         current = self._records.get(overlay_id)
-        paths = sorted({*_operator_paths(current), *write.operator_paths})
+        before = [*_operator_paths(current), *write.operator_paths]
+        paths = paths_outside(before, write.removed_paths)
         # Everything below is built aside and committed last, so a failure leaves the store as it was.
         audits = dict(self._audits)
         self._write_audit(audits, write_id, audit)
         provenance = dict(self._provenance.get(overlay_id, {}))
         provenance[audit.setting_path] = ModelOverlayPathProvenance(
-            source=EnumOverlayValueSource.OPERATOR,
+            source=EnumOverlayValueSource.REMOVED
+            if audit.removed
+            else EnumOverlayValueSource.OPERATOR,
             actor=audit.actor,
             revision=new_revision,
             write_id=write_id,

@@ -6,5 +6,12 @@ from omnimarket.nodes.node_compaction_loss_compute.handlers.handler_compaction_l
     HandlerCompactionLoss,
     HandlerCompactionPairs,
 )
+from omnimarket.nodes.node_compaction_loss_compute.handlers.handler_compaction_restore import (
+    HandlerCompactionRestore,
+)
 
-__all__ = ["HandlerCompactionLoss", "HandlerCompactionPairs"]
+__all__ = [
+    "HandlerCompactionLoss",
+    "HandlerCompactionPairs",
+    "HandlerCompactionRestore",
+]

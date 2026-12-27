@@ -39,7 +39,8 @@ def test_the_contract_declares_the_topic_it_reads() -> None:
     reads = _contract()["caller_subscription"]
     assert isinstance(reads, dict)
     assert reads["topics"] == [TOPIC]
-    assert reads["group_id_prefix"] == "agent-message-read"
+    assert reads["mode"] == "ungrouped"
+    assert "group_id_prefix" not in reads
 
 
 def test_the_registry_declares_the_same_topic_as_duty_critical() -> None:

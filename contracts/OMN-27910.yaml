@@ -2,10 +2,10 @@ schema_version: 1.0.0
 ticket_id: OMN-27910
 title: A runtime's delegation terminals reach the cloud delegation projection under the runtime's tenant
 summary: A delegation sender beside a runtime forwards that runtime tenant's delegation-completed and delegation-failed events to the cloud batch ingest door, the door declares both topics and writes each only on the token tenant's wire topic, and a cloud fold puts each tenant's terminals onto the canonical topics under the tenant the door verified, which the delegation projection writer reads.
+  A second change of this ticket adds one command that reads the delegation projection per backend for a window, and a comparison that sends
+  the delegation quality set once to each named backend, every run pinned to it over the dev lane.
 delivers:
-- AC1
-- AC2
-- AC3
+- AC4
 is_seam_ticket: true
 interface_change: false
 interfaces_touched: []
@@ -25,10 +25,28 @@ requirements:
   acceptance:
   - id: AC3
     statement: 'AC3: two tenants'' terminals with one correlation id fold onto the canonical topic each under its own stamped tenant, and a record with no door stamp, a stamp that disagrees with its wire topic, or its own tenant claim naming another tenant is refused by name -- falsifier: uv run pytest tests/unit/nodes/node_delegation_tenant_fold_effect -q fails with the claim check removed'
+- id: req-omn27910-backend-read
+  statement: One command reads the delegation projection per backend for a window and prints runs, accepted by the quality gate, rejected, median latency and tokens per second; a read that fails says why and is never an empty table.
+  acceptance:
+  - id: DoD1
+    statement: 'the read sends one read only transaction grouped by backend id, parses its rows into the table, and names an unset ssh target, a failed command and an unparsable answer as a failed read with exit 1 -- falsifier: uv run --frozen pytest tests/nodes/node_delegation_backend_results_effect -q --no-cov -p no:randomly fails with the read only transaction removed'
+- id: req-omn27910-model-compare
+  statement: A comparison sends the delegation quality set once to each named backend, every run pinned to it over the dev lane and only that lane, so every lab model gets real work that lands in the delegation projection.
+  acceptance:
+  - id: DoD2
+    statement: 'every named backend gets every task of the ten-task set once with --backend-id, a lane other than dev is refused by the request model, an answer from another backend is not counted as the pinned backend''s, and a run that printed no receipt exits 1 while a gate-rejected run does not -- falsifier: uv run --frozen pytest tests/nodes/node_delegation_model_compare_effect -q --no-cov -p no:randomly fails with the dev-lane check removed'
+- id: req-omn27910-red-checks
+  statement: The checks that were red on the per-backend read change are green at the head it is handed off at.
+  acceptance:
+  - id: AC4
+    statement: 'the checks that were red on omnimarket#8308 are green at the head it is handed off at, each fixed at its cause and none removed or weakened -- falsifier: `onex scm pr-checks OmniNode-ai/omnimarket#8308` reports one of them failed at that head'
 evidence_requirements:
 - kind: tests
   description: The sender, door and fold tests pass at the pushed head.
   command: uv run --frozen pytest tests/unit/nodes/node_delegation_cloud_forward_effect tests/unit/nodes/node_delegation_tenant_fold_effect tests/nodes/node_gateway_batch_ingest_effect -q --no-cov -p no:randomly
+- kind: tests
+  description: The read and comparison tests pass at the pushed head.
+  command: uv run --frozen pytest tests/nodes/node_delegation_backend_results_effect tests/nodes/node_delegation_model_compare_effect -q --no-cov -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
@@ -84,4 +102,39 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegation_tenant_fold_effect/handlers/handler_delegation_tenant_fold.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "def fold_terminal" > /dev/null'
+    cwd: .
+- id: dod-omn27910-compare-integration-proof
+  description: The pushed head, run on a lab host, passes the read and comparison tests. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27910-compare --kind test -- uv run --frozen pytest tests/nodes/node_delegation_backend_results_effect tests/nodes/node_delegation_model_compare_effect -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27910-red-checks
+  description: The terminal test that was red on the earlier head of the per-backend read change passes beside that change's own tests at the pushed head.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_tui_polish_1205_omn26620.py tests/nodes/node_delegation_backend_results_effect tests/nodes/node_delegation_model_compare_effect -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27910-backend-read
+  description: The per-backend read tests pass at the pushed head; they cover the read only transaction and every named failure of the read.
+  source: manual
+  binds_ac:
+  - DoD1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_backend_results_effect -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27910-model-compare
+  description: The comparison tests pass at the pushed head; they cover the dev-lane refusal, the pinned call and the receipt outcomes.
+  source: manual
+  binds_ac:
+  - DoD2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_model_compare_effect -q --no-cov -p no:randomly
     cwd: .

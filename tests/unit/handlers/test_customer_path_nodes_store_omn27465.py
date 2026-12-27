@@ -29,8 +29,6 @@ SRC = Path(node_overlay_reader.__file__).resolve().parents[1]
 MOVED_MODULES = (
     "nodes/node_gateway_batch_ingest_effect/overlay.py",
     "nodes/node_gateway_batch_ingest_effect/asgi.py",
-    "nodes/node_gateway_command_door_effect/overlay.py",
-    "nodes/node_gateway_command_door_effect/asgi.py",
     "nodes/node_gateway_workflow_terminal_effect/handlers/wiring_overlay.py",
     "nodes/node_tenant_outbox_flush_effect/overlay.py",
     "nodes/node_tenant_outbox_flush_effect/runtime_tenant_outbox_flush.py",
@@ -101,7 +99,6 @@ def test_customer_path_reads_store_not_clone_module_names_no_root(
     "module",
     [
         "omnimarket.nodes.node_gateway_batch_ingest_effect.overlay",
-        "omnimarket.nodes.node_gateway_command_door_effect.overlay",
         "omnimarket.nodes.node_tenant_outbox_flush_effect.overlay",
         "omnimarket.nodes.node_tenant_provision_effect.overlay",
         "omnimarket.nodes.node_stability_gateway_key_provision_effect.overlay",
@@ -144,19 +141,6 @@ def test_customer_path_runs_without_overlays_clone_empty_store_refuses_by_name(
 
     with pytest.raises(NodeOverlayNotFoundError, match=overlay.NODE_NAME):
         overlay.load_overlay({}, store=_FakeStore({}))
-    assert no_root_opened() == []
-
-
-def test_customer_path_runs_without_overlays_clone_command_door_default(
-    no_root_opened: Callable[[], list[str]],
-) -> None:
-    from omnimarket.nodes.node_gateway_command_door_effect import overlay
-
-    loaded = overlay.load_overlay(
-        {}, store=_FakeStore({}), default=overlay.closed_overlay()
-    )
-    assert loaded.tenants == ()
-    assert loaded.limits.max_body_bytes > 0
     assert no_root_opened() == []
 
 

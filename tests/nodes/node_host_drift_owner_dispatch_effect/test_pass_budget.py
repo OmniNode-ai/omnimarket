@@ -28,7 +28,7 @@ from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
     ModelDriftOwnerRequest,
 )
 
-from .support import NOW, item, overlay, rig
+from .support import NOW, causes, item, overlay, rig
 
 pytestmark = pytest.mark.unit
 
@@ -70,7 +70,7 @@ def test_a_started_lane_is_recorded_before_the_pass_ends(
     monkeypatch.setattr(r.record, "save", spy)
     r.handler.handle(ModelDriftOwnerRequest(dry_run=False))
 
-    assert [len(s) for s in saves[:3]] == [1, 2, 3]
+    assert [len(causes(s)) for s in saves[:3]] == [1, 2, 3]
 
 
 def test_a_deferred_lane_does_not_fail_the_pass(

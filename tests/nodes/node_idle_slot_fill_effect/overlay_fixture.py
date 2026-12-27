@@ -110,7 +110,12 @@ def write_overlay(
     idle_slot_fill: dict[str, Any] | None = IDLE_SLOT_FILL,
 ) -> dict[str, str]:
     """Write the overlay files under ``root`` and return the environment that names it."""
-    for overlay_id, document in (("repos", repos), ("idle_slot_fill", idle_slot_fill)):
+    voters = {"schema_version": 1, "models": {"sonnet": "ruled-s", "opus": "ruled-o"}}
+    for overlay_id, document in (
+        ("repos", repos),
+        ("idle_slot_fill", idle_slot_fill),
+        ("review_voter_models", voters),
+    ):
         if document is None:
             continue
         path = root / overlay_id / "overlay.yaml"

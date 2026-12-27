@@ -367,7 +367,9 @@ def test_failed_terminal_keeps_best_answered_rung(
     assert [attempt["tier_name"] for attempt in history] == ["local"] * 3 + [
         "cheap_frontier"
     ] * 2 + ["cheap_cloud"] * 2
-    assert [attempt["quality_score"] for attempt in history] == [*scores, 0.0, 0.0]
+    # OMN-19016: a refused score at or above the bar (the truncated 0.9) is 0.0.
+    recorded = [0.0 if i == truncated_index else s for i, s in enumerate(scores)]
+    assert [attempt["quality_score"] for attempt in history] == [*recorded, 0.0, 0.0]
     assert [attempt["acceptance_reason"] for attempt in history] == [
         "deterministic_floor_failed"
     ] * 5 + ["provider_call_failed"] * 2

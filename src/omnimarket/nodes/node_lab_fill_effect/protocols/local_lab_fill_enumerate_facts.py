@@ -151,6 +151,7 @@ class WatcherSprintPrs:
         now = self._now()
         state = fresh_watcher_state(*self._args, now)
         out: list[LabFillWatcherPr] = []
+        operator = state.get("operator")
         prs = state.get("prs")
         for record in prs.values() if isinstance(prs, dict) else []:
             pr = record.get("facts") or {}
@@ -177,6 +178,7 @@ class WatcherSprintPrs:
                     head_read=bool(head) and not record.get("unread"),
                     ci_head_matches=ci.get("sha") == head,
                     ci_verdict=str(ci.get("verdict", "")),
+                    by_operator=bool(operator) and pr.get("author") == operator,
                 )
             )
         return out

@@ -9,6 +9,10 @@ a pair's shape lives in model code, so the base revision's package source is ext
 with ``git archive`` into a temporary directory and the standalone ``pair_loader`` runs
 there in a subprocess with that directory first on ``PYTHONPATH``; the base models it
 imports are the base's own, never the working tree's.
+
+The base revision is the merge base of ``--base-ref`` and what is checked out, not the tip of
+``--base-ref``: a CI step fetches the base branch after the merge commit it checks was made, and
+a change the base gained in between is not a difference this change adds.
 """
 
 from __future__ import annotations
@@ -78,6 +82,24 @@ def _git(root: Path, *args: str) -> bytes:
         detail = completed.stderr.decode("utf-8", errors="replace").strip()
         raise SeamCheckUnreadableError(f"git {' '.join(args)}: {detail}")
     return completed.stdout
+
+
+def _base_commit(repo_root: Path, base_ref: str) -> str:
+    """The commit of ``base_ref`` the checked-out tree was built on.
+
+    While a merge is uncommitted HEAD is still the branch, so the incoming side is a head too.
+    """
+    merge_head = _git(repo_root, "rev-parse", "--git-path", "MERGE_HEAD")
+    heads = ["HEAD"]
+    if (repo_root / merge_head.decode("utf-8").strip()).is_file():
+        heads.append("MERGE_HEAD")
+    try:
+        found = _git(repo_root, "merge-base", base_ref, *heads)
+    except SeamCheckUnreadableError as error:
+        raise SeamCheckUnreadableError(
+            f"no merge base of {base_ref} and {' '.join(heads)}: {error}"
+        ) from error
+    return found.decode("utf-8").strip()
 
 
 def _strings(config: Mapping[str, object], key: str) -> tuple[str, ...]:
@@ -159,9 +181,10 @@ class HandlerSeamFieldDiffCheck:
             for package in contract_packages
         }
         head_loaded = pair_loader.collect_pairs(head_roots, envelope_models)
+        base_commit = _base_commit(repo_root, request.base_ref)
         base_loaded = self._base_pairs(
             repo_root,
-            request.base_ref,
+            base_commit,
             repo_packages,
             {p: r for p, r in head_roots.items() if p not in repo_packages},
             envelope_models,
@@ -192,7 +215,7 @@ class HandlerSeamFieldDiffCheck:
                 f"the scan resolved {resolved} pairs, fewer than the {floor} the "
                 "contract config requires"
             )
-        return _result(verdict, unreadable, request.base_ref)
+        return _result(verdict, unreadable, f"{request.base_ref} at {base_commit[:10]}")
 
     @staticmethod
     def _base_pairs(
@@ -266,7 +289,7 @@ def _pairs(loaded: Mapping[str, object]) -> tuple[ModelSeamPairFacts, ...]:
 
 
 def _result(
-    verdict: ModelSeamFieldDiffVerdict, unreadable: tuple[str, ...], base_ref: str
+    verdict: ModelSeamFieldDiffVerdict, unreadable: tuple[str, ...], base_label: str
 ) -> ModelSeamFieldDiffCheckResult:
     lines = tuple(
         f"{f.issue.value}: {f.topic} | {_contracts(f.pair_key)} | "
@@ -282,7 +305,7 @@ def _result(
         f"seam field diff: {verdict.status}; {verdict.pairs_compared} pairs compared, "
         f"{len(verdict.adapter_skipped)} skipped for a consumer adapter, "
         f"{len(unreadable)} unreadable, {len(verdict.new_findings)} new differences "
-        f"since {base_ref}"
+        f"since {base_label}"
     )
     refused = verdict.status == "refused"
     return ModelSeamFieldDiffCheckResult(

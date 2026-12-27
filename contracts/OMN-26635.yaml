@@ -19,6 +19,8 @@ requirements:
     statement: 'AC3: a test of two concurrent sets of different keys of one dev-only test overlay that declares two settable keys keeps both values -- falsifier: uv run pytest tests/unit/nodes/node_projection_overlay_store -q -k concurrent_sets'
   - id: AC4
     statement: 'AC4: integrated: done only when a real set on dev appears in the table with its provenance and exactly one audit row (counts and digests only, no values; needs Task 2 for the live read) -- falsifier: select count(*) from the audit table for the set''s write id returns 1 and the record row carries provenance operator for the path, read back on the running dev lane'
+  - id: AC5
+    statement: 'AC5: a set published on the dev bus is answered inside the client deadline with applied or a typed refusal, also in the first minutes after a runtime roll -- falsifier: uv run pytest -q -k overlay_set_answered_after_restart fails when a command published before the consumer attaches is never answered'
 evidence_requirements:
 - kind: tests
   description: The projection's and the set command's focused tests, written first and failing on the code before the change.
@@ -27,7 +29,18 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+delivers:
+- AC5
 dod_evidence:
+- id: dod-omn26635-answered-after-restart
+  description: A set published before the runtime attaches the store's consumer is answered, because the store is attached at boot and readiness waits for it.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_projection_overlay_store -q --no-cov -n 0 -p no:randomly -k overlay_set_answered_after_restart
+    cwd: .
 - id: dod-omn26635-provenance-revision
   description: The projection accepts a set record with operator_paths, stores provenance per path with a revision, and refuses a write built on a stale revision with a conflict reply carrying the write id.
   source: manual

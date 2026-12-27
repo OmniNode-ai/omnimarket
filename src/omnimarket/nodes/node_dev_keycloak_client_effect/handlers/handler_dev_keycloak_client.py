@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The dev keycloak client handler (OMN-24237): one confidential service-account client, two realm-management roles.
 
-The bootstrap admin password moves only from the host env file into the admin token request; the client secret moves
+The bootstrap admin password moves only from the secret store into the admin token request; the client secret moves
 only between the key generator, the client representation and the token requests. Neither is ever printed, logged,
 serialized or returned, and the proof request's ``access_token`` is never stored or returned. The result carries names,
 ids and a status code only. The dev-only guard refuses, before any secret read or HTTP call, when the lane, realm, a
@@ -35,7 +35,6 @@ from omnimarket.nodes.node_dev_keycloak_client_effect.overlay import (
     ModelDevKeycloakClientOverlay,
 )
 from omnimarket.nodes.node_dev_keycloak_client_effect.protocols.protocol_dev_keycloak_client import (
-    ProtocolBootstrapCredentialSource,
     ProtocolKeycloakTransport,
     ProtocolKeyGenerator,
 )
@@ -66,14 +65,12 @@ class HandlerDevKeycloakClient:
         transport: ProtocolKeycloakTransport,
         settings_store: ProtocolSettingStore,
         key_generator: ProtocolKeyGenerator,
-        credential_source: ProtocolBootstrapCredentialSource,
         contract_path: Path | None = None,
     ) -> None:
         self._overlay = overlay
         self._transport = transport
         self._settings_store = settings_store
         self._key_generator = key_generator
-        self._credential_source = credential_source
         self._contract_path = contract_path
 
     def _result(
@@ -162,33 +159,39 @@ class HandlerDevKeycloakClient:
         if guard is not None:
             return guard
 
-        credentials = await self._credential_source.read(
-            [bootstrap.username_name, bootstrap.password_name]
-        )
-        username = credentials.get(bootstrap.username_name)
-        password = credentials.get(bootstrap.password_name)
-        if username is None or password is None:
+        if (
+            bootstrap.username is None
+            or bootstrap.secret_folder is None
+            or bootstrap.secret_key is None
+        ):
             return self._result(
                 EnumDevKeycloakClientOutcome.BOOTSTRAP_CREDENTIAL_MISSING,
-                detail=(
-                    f"the bootstrap credential {bootstrap.env_file} does not hold "
-                    f"{bootstrap.username_name} and {bootstrap.password_name}"
-                ),
-                expected_location=(
-                    f"{bootstrap.env_file}:{bootstrap.username_name},{bootstrap.password_name}"
-                ),
+                detail="the overlay names no store login for the bootstrap admin (it still holds the retired host env file fields)",
+            )
+        location = f"{bootstrap.secret_folder}/{bootstrap.secret_key}"
+        password = await self._settings_store.read(
+            bootstrap.secret_folder, bootstrap.secret_key
+        )
+        if password is None:
+            return self._result(
+                EnumDevKeycloakClientOutcome.BOOTSTRAP_CREDENTIAL_MISSING,
+                detail=f"the secret store does not hold the bootstrap admin password {location}",
+                expected_location=location,
             )
         if not command.write:
             return self._result(
                 EnumDevKeycloakClientOutcome.READY,
-                detail="the bootstrap credential is present; the probe verb wrote nothing and called nothing",
+                detail="the bootstrap credential is present; the probe verb wrote nothing and called no Keycloak",
             )
 
         admin_token_url = (
             f"{kc.base_url}{kc.token_path_template.format(realm=kc.admin_realm)}"
         )
         admin_token = await self._admin_token(
-            admin_token_url, bootstrap.admin_client_id, username, password
+            admin_token_url,
+            bootstrap.admin_client_id,
+            SecretStr(bootstrap.username),
+            password,
         )
         if admin_token is None:
             return self._result(
