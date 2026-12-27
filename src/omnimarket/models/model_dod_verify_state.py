@@ -444,6 +444,19 @@ class ModelEvidenceCheckResult(BaseModel):
         default=EnumCheckProofClass.INDETERMINATE,
         description="What this check binds: behavior / merge-state / surrogate.",
     )
+    # OMN-28577: where the words of THIS check were read. Both left out when unset, so a
+    # result written before them is read and written back byte for byte. Neither is validated:
+    # a malformed stored value stays visible to the reader that judges it.
+    contract_repository: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Full owner/name of the contract that states this check.",
+    )
+    contract_commit_sha: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Full commit that contract was read at.",
+    )
     is_disposition: bool = Field(
         default=False,
         exclude_if=lambda value: not value,
