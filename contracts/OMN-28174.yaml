@@ -79,6 +79,11 @@ dod_evidence:
     description: A run whose one slow entry alone spends the scan budget stops inside it, reads the class as unread with the count, and publishes the reading.
     source: manual
     binds_ac: [AC5]
+    ac_bindings:
+      - label: AC5
+        criterion_hash: 'sha256:9ab442abf667299cf4f8683921a66b70b3ac814bd96fa780c731db7a746f0dfa'
+        accepted_by: lane=reader-0215
+        accepted_at: '2026-12-27T04:09:42Z'
     checks:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_scan_stops_inside_one_entry.py -q -n 0 --no-cov
