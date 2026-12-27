@@ -1,0 +1,63 @@
+BUILD: the interface each rule asks for. No code is written. No placer code may be built
+until the queue's own model discharges A-CAS (README.txt).
+
+Interface that stays
+  ProtocolPlacerFactory(settings) -> Placer
+  Placer(line) -> tuple[int, str] | None
+
+The one constraint the signature puts on the build
+  The fill calls queue.mark_started(lane, placer), then place(line), then judges the returned
+  exit code and output, and calls queue.complete on a "placed" verdict (lane_queue.py,
+  launch_tick). That is settlement on an exit code, which rule OnlyReceiptSettles forbids.
+  A None answer leaves the line unsettled and marked. So the placer for an assigned line
+  returns None once it has sent, and settlement is a separate step on a receipt. Returning a
+  tuple is safe only for a refusal before any send, and only if the fill's handling of that
+  refusal never clears a mark that an earlier send left.
+
+AtMostOneStart, NoSendOverUnresolved
+  - The mark is taken before the send and refused while a mark is held. It records attempt,
+    lease generation and assignment digest, not only a time (today: started_at).
+  - One send per mark. No retry of the send on a timeout, a lost answer or a restart.
+  - The start request carries attempt, lease generation and assignment digest, and the start
+    workflow refuses a second CLAIM for one attempt (A-DELIVERY).
+  - release, clear_started and activate never drop a mark whose send has no receipt.
+
+NoStaleSettle
+  - Queue writes take (line version, owner, lease generation, assignment digest) and compare
+    all four in one compare-and-set. Today they compare name and state (A-CAS).
+  - A receipt is applied only when its generation, attempt and digest equal the mark's.
+  - The generation is stored on the line, only goes up and survives release and activate.
+
+OnlyReceiptSettles
+  - Settlement is its own step, reading a durable receipt. The Placer's exit code and output
+    never reach queue.complete for an assigned line.
+  - failed frees a counted attempt; refused-before-launch frees the same attempt number.
+
+UnresolvedStaysHeld, progress
+  - A bounded number of reads, from the settings store (the contract names key, type and unit,
+    no value), then state "review": mark kept, nothing sent, no result written.
+  - The read count is on the line, so it survives a change of owner.
+  - Something must take the lease again and reconcile (A-RECONCILE).
+
+MarkedWhatWasRead
+  - The placer passes to the mark what it read (version, generation, digest); a changed line
+    refuses the mark and starts nothing.
+
+ObservationTouchesNothing
+  - The observation gets a copied line and no handle on the live queue's writes.
+
+What the runner's receipt must carry
+  attempt, lease generation, assignment digest, run id, lane, host, repository, commit,
+  ticket, brief digest, arm, delivered criteria, and the kind: ok, failed, or refused before
+  launch. It is stored durably, apart from the answer to the start call. An answer of exit 0
+  to a detached start is not a receipt. No refused receipt may be written unless the request
+  can no longer start.
+
+The test with two takers at a barrier (to be written with the code)
+  Two placers, one line, the real queue handler over its real conditional store, a fake runner
+  that counts physical starts. Both take and read, then wait at a barrier; then both mark.
+  Required: exactly one mark, one send, one physical start. Then, with the winner's receipt
+  withheld, lapse its lease, let the other take over and run again: still one start, line not
+  done, mark held, then review. Then deliver the receipt: the line is done once. Then deliver
+  a receipt of an older generation: the line does not change. The barrier is threading.Barrier
+  placed after the read and before the mark, so the two compare-and-sets really race.

@@ -1,0 +1,1541 @@
+TLC2 Version 2026.11.03.180953 (rev: 309e489)
+Running breadth-first search Model-Checking with fp 6 and seed 1856579678359293539 with 4 workers on 4 cores with 3641MB heap and 64MB offheap memory.
+Parsing file <work>/Reach.tla
+Parsing file <work>/PlacerQueueGrant.tla
+Parsing file <tlc>/_TLCTrace.tla (jar:file:<jar>!/tla2sany/StandardModules/_TLCTrace.tla)
+Parsing file <tlc>/Integers.tla (jar:file:<jar>!/tla2sany/StandardModules/Integers.tla)
+Parsing file <tlc>/FiniteSets.tla (jar:file:<jar>!/tla2sany/StandardModules/FiniteSets.tla)
+Parsing file <tlc>/Naturals.tla (jar:file:<jar>!/tla2sany/StandardModules/Naturals.tla)
+Parsing file <work>/PlacerGrant.tla
+Parsing file <tlc>/Sequences.tla (jar:file:<jar>!/tla2sany/StandardModules/Sequences.tla)
+Parsing file <tlc>/TLC.tla (jar:file:<jar>!/tla2sany/StandardModules/TLC.tla)
+Parsing file <tlc>/TLCExt.tla (jar:file:<jar>!/tla2sany/StandardModules/TLCExt.tla)
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module PlacerGrant
+Semantic processing of module PlacerQueueGrant
+Semantic processing of module TLC
+Semantic processing of module TLCExt
+Semantic processing of module _TLCTrace
+Semantic processing of module Reach
+Linting of module PlacerGrant
+Linting of module PlacerQueueGrant
+Linting of module TLCExt
+Linting of module _TLCTrace
+Linting of module Reach
+Starting... (2026-12-27 21:09:10)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-27 21:09:10.
+Progress(11) at 2026-12-27 21:09:13: 79,917 states generated (79,917 s/min), 26,000 distinct states found (26,000 ds/min), 14,763 states left on queue.
+Error: Action property NeverSettledAfterCrashMidRun is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ down = FALSE
+/\ g = {}
+/\ h = {}
+/\ w = {}
+/\ x = [ txt |-> [text |-> "a", rev |-> 1],
+  drv |-> 0,
+  vr |-> [rev |-> 0, sno |-> 0],
+  pv |->
+      [ st |-> "none",
+        grant |-> 0,
+        on |-> FALSE,
+        holder |-> "none",
+        lapsed |-> FALSE ],
+  rej |-> FALSE,
+  audited |-> FALSE,
+  rd |-> 0 ]
+/\ sat = 0
+/\ mom = 0
+/\ fl = 0
+/\ dups = 0
+/\ row = [ reported |-> FALSE,
+  st |-> "released",
+  grant |-> 0,
+  att |-> 1,
+  gen |-> 0,
+  ep |-> 0,
+  sno |-> 0,
+  holder |-> "none",
+  lapsedAt |-> 0,
+  asg |-> [text |-> "a", rev |-> 1],
+  mark |->
+      [ att |-> 0,
+        gen |-> 0,
+        dig |-> [text |-> "a", rev |-> 1],
+        num |-> 0,
+        on |-> FALSE ],
+  since |-> 0,
+  pend |-> [text |-> "a", rev |-> 0] ]
+/\ crashes = 0
+/\ slot = <<"free", "free">>
+/\ pl = [ p1 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ],
+  p2 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ] ]
+/\ losts = 0
+/\ aged = FALSE
+/\ sends = << [ ran |-> FALSE,
+     st |-> "none",
+     rcpt |-> "none",
+     gid |-> 0,
+     att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     num |-> 0,
+     by |-> "none",
+     road |-> "none",
+     ep |-> 0,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ],
+   [ ran |-> FALSE,
+     st |-> "none",
+     rcpt |-> "none",
+     gid |-> 0,
+     att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     num |-> 0,
+     by |-> "none",
+     road |-> "none",
+     ep |-> 0,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ] >>
+
+State 2: <Reassign line 230, col 3 to line 237, col 84 of module PlacerQueueGrant>
+/\ down = FALSE
+/\ g = {}
+/\ h = {}
+/\ w = {}
+/\ x = [ txt |-> [text |-> "b", rev |-> 2],
+  drv |-> 0,
+  vr |-> [rev |-> 0, sno |-> 0],
+  pv |->
+      [ st |-> "none",
+        grant |-> 0,
+        on |-> FALSE,
+        holder |-> "none",
+        lapsed |-> FALSE ],
+  rej |-> FALSE,
+  audited |-> FALSE,
+  rd |-> 0 ]
+/\ sat = 0
+/\ mom = 0
+/\ fl = 0
+/\ dups = 0
+/\ row = [ reported |-> FALSE,
+  st |-> "released",
+  grant |-> 0,
+  att |-> 1,
+  gen |-> 0,
+  ep |-> 1,
+  sno |-> 0,
+  holder |-> "none",
+  lapsedAt |-> 0,
+  asg |-> [text |-> "b", rev |-> 2],
+  mark |->
+      [ att |-> 0,
+        gen |-> 0,
+        dig |-> [text |-> "a", rev |-> 1],
+        num |-> 0,
+        on |-> FALSE ],
+  since |-> 0,
+  pend |-> [text |-> "a", rev |-> 0] ]
+/\ crashes = 0
+/\ slot = <<"free", "free">>
+/\ pl = [ p1 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ],
+  p2 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ] ]
+/\ losts = 0
+/\ aged = FALSE
+/\ sends = << [ ran |-> FALSE,
+     st |-> "none",
+     rcpt |-> "none",
+     gid |-> 0,
+     att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     num |-> 0,
+     by |-> "none",
+     road |-> "none",
+     ep |-> 0,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ],
+   [ ran |-> FALSE,
+     st |-> "none",
+     rcpt |-> "none",
+     gid |-> 0,
+     att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     num |-> 0,
+     by |-> "none",
+     road |-> "none",
+     ep |-> 0,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ] >>
+
+State 3: <Lease("p1") line 167, col 3 to line 186, col 80 of module PlacerQueueGrant>
+/\ down = FALSE
+/\ g = {}
+/\ h = {}
+/\ w = {}
+/\ x = [ txt |-> [text |-> "b", rev |-> 2],
+  drv |-> 0,
+  vr |-> [rev |-> 0, sno |-> 0],
+  pv |->
+      [ st |-> "none",
+        grant |-> 0,
+        on |-> FALSE,
+        holder |-> "none",
+        lapsed |-> FALSE ],
+  rej |-> FALSE,
+  audited |-> FALSE,
+  rd |-> 0 ]
+/\ sat = 0
+/\ mom = 0
+/\ fl = 0
+/\ dups = 0
+/\ row = [ reported |-> FALSE,
+  st |-> "leased",
+  grant |-> 0,
+  att |-> 1,
+  gen |-> 1,
+  ep |-> 1,
+  sno |-> 0,
+  holder |-> "p1",
+  lapsedAt |-> 0,
+  asg |-> [text |-> "b", rev |-> 2],
+  mark |->
+      [ att |-> 0,
+        gen |-> 0,
+        dig |-> [text |-> "a", rev |-> 1],
+        num |-> 0,
+        on |-> FALSE ],
+  since |-> 0,
+  pend |-> [text |-> "a", rev |-> 0] ]
+/\ crashes = 0
+/\ slot = <<"free", "free">>
+/\ pl = [ p1 |->
+      [ gen |-> 1,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "leased",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ],
+  p2 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ] ]
+/\ losts = 0
+/\ aged = FALSE
+/\ sends = << [ ran |-> FALSE,
+     st |-> "none",
+     rcpt |-> "none",
+     gid |-> 0,
+     att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     num |-> 0,
+     by |-> "none",
+     road |-> "none",
+     ep |-> 0,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ],
+   [ ran |-> FALSE,
+     st |-> "none",
+     rcpt |-> "none",
+     gid |-> 0,
+     att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     num |-> 0,
+     by |-> "none",
+     road |-> "none",
+     ep |-> 0,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ] >>
+
+State 4: <Mark("p1") line 258, col 3 to line 265, col 71 of module PlacerQueueGrant>
+/\ down = FALSE
+/\ g = {}
+/\ h = {}
+/\ w = {}
+/\ x = [ txt |-> [text |-> "b", rev |-> 2],
+  drv |-> 0,
+  vr |-> [rev |-> 0, sno |-> 0],
+  pv |->
+      [ st |-> "none",
+        grant |-> 0,
+        on |-> FALSE,
+        holder |-> "none",
+        lapsed |-> FALSE ],
+  rej |-> FALSE,
+  audited |-> FALSE,
+  rd |-> 0 ]
+/\ sat = 0
+/\ mom = 0
+/\ fl = 0
+/\ dups = 0
+/\ row = [ reported |-> FALSE,
+  st |-> "leased",
+  grant |-> 0,
+  att |-> 1,
+  gen |-> 1,
+  ep |-> 1,
+  sno |-> 1,
+  holder |-> "p1",
+  lapsedAt |-> 0,
+  asg |-> [text |-> "b", rev |-> 2],
+  mark |->
+      [ att |-> 1,
+        gen |-> 1,
+        dig |-> [text |-> "b", rev |-> 2],
+        num |-> 1,
+        on |-> TRUE ],
+  since |-> 0,
+  pend |-> [text |-> "a", rev |-> 0] ]
+/\ crashes = 0
+/\ slot = <<"free", "free">>
+/\ pl = [ p1 |->
+      [ gen |-> 1,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "marked",
+        own |->
+            [ att |-> 1,
+              gen |-> 1,
+              dig |-> [text |-> "b", rev |-> 2],
+              num |-> 1 ] ],
+  p2 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ] ]
+/\ losts = 0
+/\ aged = FALSE
+/\ sends = << [ ran |-> FALSE,
+     st |-> "none",
+     rcpt |-> "none",
+     gid |-> 0,
+     att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     num |-> 0,
+     by |-> "none",
+     road |-> "none",
+     ep |-> 0,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ],
+   [ ran |-> FALSE,
+     st |-> "none",
+     rcpt |-> "none",
+     gid |-> 0,
+     att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     num |-> 0,
+     by |-> "none",
+     road |-> "none",
+     ep |-> 0,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ] >>
+
+State 5: <Send("p1") line 269, col 3 to line 279, col 84 of module PlacerQueueGrant>
+/\ down = FALSE
+/\ g = {}
+/\ h = {}
+/\ w = {}
+/\ x = [ txt |-> [text |-> "b", rev |-> 2],
+  drv |-> 0,
+  vr |-> [rev |-> 0, sno |-> 0],
+  pv |->
+      [ st |-> "none",
+        grant |-> 0,
+        on |-> FALSE,
+        holder |-> "none",
+        lapsed |-> FALSE ],
+  rej |-> FALSE,
+  audited |-> FALSE,
+  rd |-> 0 ]
+/\ sat = 0
+/\ mom = 0
+/\ fl = 0
+/\ dups = 0
+/\ row = [ reported |-> FALSE,
+  st |-> "leased",
+  grant |-> 0,
+  att |-> 1,
+  gen |-> 1,
+  ep |-> 1,
+  sno |-> 1,
+  holder |-> "p1",
+  lapsedAt |-> 0,
+  asg |-> [text |-> "b", rev |-> 2],
+  mark |->
+      [ att |-> 1,
+        gen |-> 1,
+        dig |-> [text |-> "b", rev |-> 2],
+        num |-> 1,
+        on |-> TRUE ],
+  since |-> 0,
+  pend |-> [text |-> "a", rev |-> 0] ]
+/\ crashes = 0
+/\ slot = <<"free", "free">>
+/\ pl = [ p1 |->
+      [ gen |-> 1,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "sent",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ],
+  p2 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ] ]
+/\ losts = 0
+/\ aged = FALSE
+/\ sends = << [ ran |-> FALSE,
+     st |-> "sent",
+     rcpt |-> "none",
+     gid |-> 1,
+     att |-> 1,
+     gen |-> 1,
+     dig |-> [text |-> "b", rev |-> 2],
+     num |-> 1,
+     by |-> "p1",
+     road |-> "main",
+     ep |-> 1,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ],
+   [ ran |-> FALSE,
+     st |-> "none",
+     rcpt |-> "none",
+     gid |-> 0,
+     att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     num |-> 0,
+     by |-> "none",
+     road |-> "none",
+     ep |-> 0,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ] >>
+
+State 6: <Consume(1) line 306, col 3 to line 313, col 65 of module PlacerQueueGrant>
+/\ down = FALSE
+/\ g = {}
+/\ h = {}
+/\ w = {}
+/\ x = [ txt |-> [text |-> "b", rev |-> 2],
+  drv |-> 0,
+  vr |-> [rev |-> 0, sno |-> 0],
+  pv |->
+      [ st |-> "none",
+        grant |-> 0,
+        on |-> FALSE,
+        holder |-> "none",
+        lapsed |-> FALSE ],
+  rej |-> FALSE,
+  audited |-> FALSE,
+  rd |-> 0 ]
+/\ sat = 0
+/\ mom = 0
+/\ fl = 0
+/\ dups = 0
+/\ row = [ reported |-> FALSE,
+  st |-> "leased",
+  grant |-> 1,
+  att |-> 1,
+  gen |-> 1,
+  ep |-> 1,
+  sno |-> 1,
+  holder |-> "p1",
+  lapsedAt |-> 0,
+  asg |-> [text |-> "b", rev |-> 2],
+  mark |->
+      [ att |-> 1,
+        gen |-> 1,
+        dig |-> [text |-> "b", rev |-> 2],
+        num |-> 1,
+        on |-> TRUE ],
+  since |-> 0,
+  pend |-> [text |-> "a", rev |-> 0] ]
+/\ crashes = 0
+/\ slot = <<"free", "free">>
+/\ pl = [ p1 |->
+      [ gen |-> 1,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "sent",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ],
+  p2 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ] ]
+/\ losts = 0
+/\ aged = FALSE
+/\ sends = << [ ran |-> FALSE,
+     st |-> "granted",
+     rcpt |-> "none",
+     gid |-> 1,
+     att |-> 1,
+     gen |-> 1,
+     dig |-> [text |-> "b", rev |-> 2],
+     num |-> 1,
+     by |-> "p1",
+     road |-> "main",
+     ep |-> 1,
+     yes |-> TRUE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ],
+   [ ran |-> FALSE,
+     st |-> "none",
+     rcpt |-> "none",
+     gid |-> 0,
+     att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     num |-> 0,
+     by |-> "none",
+     road |-> "none",
+     ep |-> 0,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ] >>
+
+State 7: <Step(1,"granted","replied") line 324, col 3 to line 326, col 88 of module PlacerQueueGrant>
+/\ down = FALSE
+/\ g = {}
+/\ h = {}
+/\ w = {}
+/\ x = [ txt |-> [text |-> "b", rev |-> 2],
+  drv |-> 0,
+  vr |-> [rev |-> 0, sno |-> 0],
+  pv |->
+      [ st |-> "none",
+        grant |-> 0,
+        on |-> FALSE,
+        holder |-> "none",
+        lapsed |-> FALSE ],
+  rej |-> FALSE,
+  audited |-> FALSE,
+  rd |-> 0 ]
+/\ sat = 0
+/\ mom = 0
+/\ fl = 0
+/\ dups = 0
+/\ row = [ reported |-> FALSE,
+  st |-> "leased",
+  grant |-> 1,
+  att |-> 1,
+  gen |-> 1,
+  ep |-> 1,
+  sno |-> 1,
+  holder |-> "p1",
+  lapsedAt |-> 0,
+  asg |-> [text |-> "b", rev |-> 2],
+  mark |->
+      [ att |-> 1,
+        gen |-> 1,
+        dig |-> [text |-> "b", rev |-> 2],
+        num |-> 1,
+        on |-> TRUE ],
+  since |-> 0,
+  pend |-> [text |-> "a", rev |-> 0] ]
+/\ crashes = 0
+/\ slot = <<"free", "free">>
+/\ pl = [ p1 |->
+      [ gen |-> 1,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "sent",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ],
+  p2 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ] ]
+/\ losts = 0
+/\ aged = FALSE
+/\ sends = << [ ran |-> FALSE,
+     st |-> "replied",
+     rcpt |-> "none",
+     gid |-> 1,
+     att |-> 1,
+     gen |-> 1,
+     dig |-> [text |-> "b", rev |-> 2],
+     num |-> 1,
+     by |-> "p1",
+     road |-> "main",
+     ep |-> 1,
+     yes |-> TRUE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ],
+   [ ran |-> FALSE,
+     st |-> "none",
+     rcpt |-> "none",
+     gid |-> 0,
+     att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     num |-> 0,
+     by |-> "none",
+     road |-> "none",
+     ep |-> 0,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ] >>
+
+State 8: <ClaimRow(1) line 331, col 3 to line 333, col 88 of module PlacerQueueGrant>
+/\ down = FALSE
+/\ g = {}
+/\ h = {}
+/\ w = {}
+/\ x = [ txt |-> [text |-> "b", rev |-> 2],
+  drv |-> 0,
+  vr |-> [rev |-> 0, sno |-> 0],
+  pv |->
+      [ st |-> "none",
+        grant |-> 0,
+        on |-> FALSE,
+        holder |-> "none",
+        lapsed |-> FALSE ],
+  rej |-> FALSE,
+  audited |-> FALSE,
+  rd |-> 0 ]
+/\ sat = 0
+/\ mom = 0
+/\ fl = 0
+/\ dups = 0
+/\ row = [ reported |-> FALSE,
+  st |-> "leased",
+  grant |-> 1,
+  att |-> 1,
+  gen |-> 1,
+  ep |-> 1,
+  sno |-> 1,
+  holder |-> "p1",
+  lapsedAt |-> 0,
+  asg |-> [text |-> "b", rev |-> 2],
+  mark |->
+      [ att |-> 1,
+        gen |-> 1,
+        dig |-> [text |-> "b", rev |-> 2],
+        num |-> 1,
+        on |-> TRUE ],
+  since |-> 0,
+  pend |-> [text |-> "a", rev |-> 0] ]
+/\ crashes = 0
+/\ slot = <<"free", "free">>
+/\ pl = [ p1 |->
+      [ gen |-> 1,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "sent",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ],
+  p2 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ] ]
+/\ losts = 0
+/\ aged = FALSE
+/\ sends = << [ ran |-> FALSE,
+     st |-> "claimed",
+     rcpt |-> "none",
+     gid |-> 1,
+     att |-> 1,
+     gen |-> 1,
+     dig |-> [text |-> "b", rev |-> 2],
+     num |-> 1,
+     by |-> "p1",
+     road |-> "main",
+     ep |-> 1,
+     yes |-> TRUE,
+     claim |-> "written",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ],
+   [ ran |-> FALSE,
+     st |-> "none",
+     rcpt |-> "none",
+     gid |-> 0,
+     att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     num |-> 0,
+     by |-> "none",
+     road |-> "none",
+     ep |-> 0,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ] >>
+
+State 9: <TakeSlot(1) line 336, col 3 to line 342, col 82 of module PlacerQueueGrant>
+/\ down = FALSE
+/\ g = {}
+/\ h = {}
+/\ w = {}
+/\ x = [ txt |-> [text |-> "b", rev |-> 2],
+  drv |-> 0,
+  vr |-> [rev |-> 0, sno |-> 0],
+  pv |->
+      [ st |-> "none",
+        grant |-> 0,
+        on |-> FALSE,
+        holder |-> "none",
+        lapsed |-> FALSE ],
+  rej |-> FALSE,
+  audited |-> FALSE,
+  rd |-> 0 ]
+/\ sat = 0
+/\ mom = 0
+/\ fl = 0
+/\ dups = 0
+/\ row = [ reported |-> FALSE,
+  st |-> "leased",
+  grant |-> 1,
+  att |-> 1,
+  gen |-> 1,
+  ep |-> 1,
+  sno |-> 1,
+  holder |-> "p1",
+  lapsedAt |-> 0,
+  asg |-> [text |-> "b", rev |-> 2],
+  mark |->
+      [ att |-> 1,
+        gen |-> 1,
+        dig |-> [text |-> "b", rev |-> 2],
+        num |-> 1,
+        on |-> TRUE ],
+  since |-> 0,
+  pend |-> [text |-> "a", rev |-> 0] ]
+/\ crashes = 0
+/\ slot = <<"exec", "free">>
+/\ pl = [ p1 |->
+      [ gen |-> 1,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "sent",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ],
+  p2 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ] ]
+/\ losts = 0
+/\ aged = FALSE
+/\ sends = << [ ran |-> FALSE,
+     st |-> "slotted",
+     rcpt |-> "none",
+     gid |-> 1,
+     att |-> 1,
+     gen |-> 1,
+     dig |-> [text |-> "b", rev |-> 2],
+     num |-> 1,
+     by |-> "p1",
+     road |-> "main",
+     ep |-> 1,
+     yes |-> TRUE,
+     claim |-> "written",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ],
+   [ ran |-> FALSE,
+     st |-> "none",
+     rcpt |-> "none",
+     gid |-> 0,
+     att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     num |-> 0,
+     by |-> "none",
+     road |-> "none",
+     ep |-> 0,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ] >>
+
+State 10: <Exec(1) line 353, col 3 to line 361, col 82 of module PlacerQueueGrant>
+/\ down = FALSE
+/\ g = {}
+/\ h = {}
+/\ w = {}
+/\ x = [ txt |-> [text |-> "b", rev |-> 2],
+  drv |-> 0,
+  vr |-> [rev |-> 0, sno |-> 0],
+  pv |->
+      [ st |-> "none",
+        grant |-> 0,
+        on |-> FALSE,
+        holder |-> "none",
+        lapsed |-> FALSE ],
+  rej |-> FALSE,
+  audited |-> FALSE,
+  rd |-> 0 ]
+/\ sat = 0
+/\ mom = 0
+/\ fl = 0
+/\ dups = 0
+/\ row = [ reported |-> FALSE,
+  st |-> "leased",
+  grant |-> 1,
+  att |-> 1,
+  gen |-> 1,
+  ep |-> 1,
+  sno |-> 1,
+  holder |-> "p1",
+  lapsedAt |-> 0,
+  asg |-> [text |-> "b", rev |-> 2],
+  mark |->
+      [ att |-> 1,
+        gen |-> 1,
+        dig |-> [text |-> "b", rev |-> 2],
+        num |-> 1,
+        on |-> TRUE ],
+  since |-> 0,
+  pend |-> [text |-> "a", rev |-> 0] ]
+/\ crashes = 0
+/\ slot = <<"exec", "free">>
+/\ pl = [ p1 |->
+      [ gen |-> 1,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "sent",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ],
+  p2 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ] ]
+/\ losts = 0
+/\ aged = FALSE
+/\ sends = << [ ran |-> TRUE,
+     st |-> "running",
+     rcpt |-> "none",
+     gid |-> 1,
+     att |-> 1,
+     gen |-> 1,
+     dig |-> [text |-> "b", rev |-> 2],
+     num |-> 1,
+     by |-> "p1",
+     road |-> "main",
+     ep |-> 1,
+     yes |-> TRUE,
+     claim |-> "written",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ],
+   [ ran |-> FALSE,
+     st |-> "none",
+     rcpt |-> "none",
+     gid |-> 0,
+     att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     num |-> 0,
+     by |-> "none",
+     road |-> "none",
+     ep |-> 0,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ] >>
+
+State 11: <Crash("p1") line 210, col 3 to line 221, col 65 of module PlacerQueueGrant>
+/\ down = FALSE
+/\ g = {}
+/\ h = {}
+/\ w = {"cutAfterStart"}
+/\ x = [ txt |-> [text |-> "b", rev |-> 2],
+  drv |-> 0,
+  vr |-> [rev |-> 0, sno |-> 0],
+  pv |->
+      [ st |-> "none",
+        grant |-> 0,
+        on |-> FALSE,
+        holder |-> "none",
+        lapsed |-> FALSE ],
+  rej |-> FALSE,
+  audited |-> FALSE,
+  rd |-> 0 ]
+/\ sat = 0
+/\ mom = 1
+/\ fl = 1
+/\ dups = 0
+/\ row = [ reported |-> FALSE,
+  st |-> "leased",
+  grant |-> 1,
+  att |-> 1,
+  gen |-> 1,
+  ep |-> 1,
+  sno |-> 1,
+  holder |-> "p1",
+  lapsedAt |-> 1,
+  asg |-> [text |-> "b", rev |-> 2],
+  mark |->
+      [ att |-> 1,
+        gen |-> 1,
+        dig |-> [text |-> "b", rev |-> 2],
+        num |-> 1,
+        on |-> TRUE ],
+  since |-> 0,
+  pend |-> [text |-> "a", rev |-> 0] ]
+/\ crashes = 1
+/\ slot = <<"exec", "free">>
+/\ pl = [ p1 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ],
+  p2 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ] ]
+/\ losts = 0
+/\ aged = FALSE
+/\ sends = << [ ran |-> TRUE,
+     st |-> "running",
+     rcpt |-> "none",
+     gid |-> 1,
+     att |-> 1,
+     gen |-> 1,
+     dig |-> [text |-> "b", rev |-> 2],
+     num |-> 1,
+     by |-> "p1",
+     road |-> "main",
+     ep |-> 1,
+     yes |-> TRUE,
+     claim |-> "written",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ],
+   [ ran |-> FALSE,
+     st |-> "none",
+     rcpt |-> "none",
+     gid |-> 0,
+     att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     num |-> 0,
+     by |-> "none",
+     road |-> "none",
+     ep |-> 0,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ] >>
+
+State 12: <Seen(1) line 364, col 3 to line 367, col 83 of module PlacerQueueGrant>
+/\ down = FALSE
+/\ g = {}
+/\ h = {}
+/\ w = {"cutAfterStart"}
+/\ x = [ txt |-> [text |-> "b", rev |-> 2],
+  drv |-> 0,
+  vr |-> [rev |-> 0, sno |-> 0],
+  pv |->
+      [ st |-> "none",
+        grant |-> 0,
+        on |-> FALSE,
+        holder |-> "none",
+        lapsed |-> FALSE ],
+  rej |-> FALSE,
+  audited |-> FALSE,
+  rd |-> 0 ]
+/\ sat = 2
+/\ mom = 1
+/\ fl = 1
+/\ dups = 0
+/\ row = [ reported |-> FALSE,
+  st |-> "leased",
+  grant |-> 1,
+  att |-> 1,
+  gen |-> 1,
+  ep |-> 1,
+  sno |-> 1,
+  holder |-> "p1",
+  lapsedAt |-> 1,
+  asg |-> [text |-> "b", rev |-> 2],
+  mark |->
+      [ att |-> 1,
+        gen |-> 1,
+        dig |-> [text |-> "b", rev |-> 2],
+        num |-> 1,
+        on |-> TRUE ],
+  since |-> 0,
+  pend |-> [text |-> "a", rev |-> 0] ]
+/\ crashes = 1
+/\ slot = <<"exec", "free">>
+/\ pl = [ p1 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ],
+  p2 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ] ]
+/\ losts = 0
+/\ aged = FALSE
+/\ sends = << [ ran |-> TRUE,
+     st |-> "running",
+     rcpt |-> "none",
+     gid |-> 1,
+     att |-> 1,
+     gen |-> 1,
+     dig |-> [text |-> "b", rev |-> 2],
+     num |-> 1,
+     by |-> "p1",
+     road |-> "main",
+     ep |-> 1,
+     yes |-> TRUE,
+     claim |-> "written",
+     evid |-> TRUE,
+     lost |-> FALSE,
+     old |-> FALSE ],
+   [ ran |-> FALSE,
+     st |-> "none",
+     rcpt |-> "none",
+     gid |-> 0,
+     att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     num |-> 0,
+     by |-> "none",
+     road |-> "none",
+     ep |-> 0,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ] >>
+
+State 13: <Lease("p1") line 167, col 3 to line 186, col 80 of module PlacerQueueGrant>
+/\ down = FALSE
+/\ g = {}
+/\ h = {}
+/\ w = {"cutAfterStart"}
+/\ x = [ txt |-> [text |-> "b", rev |-> 2],
+  drv |-> 0,
+  vr |-> [rev |-> 0, sno |-> 0],
+  pv |->
+      [ st |-> "none",
+        grant |-> 0,
+        on |-> FALSE,
+        holder |-> "none",
+        lapsed |-> FALSE ],
+  rej |-> FALSE,
+  audited |-> FALSE,
+  rd |-> 0 ]
+/\ sat = 2
+/\ mom = 1
+/\ fl = 1
+/\ dups = 0
+/\ row = [ reported |-> FALSE,
+  st |-> "leased",
+  grant |-> 1,
+  att |-> 1,
+  gen |-> 2,
+  ep |-> 1,
+  sno |-> 1,
+  holder |-> "p1",
+  lapsedAt |-> 0,
+  asg |-> [text |-> "b", rev |-> 2],
+  mark |->
+      [ att |-> 1,
+        gen |-> 1,
+        dig |-> [text |-> "b", rev |-> 2],
+        num |-> 1,
+        on |-> TRUE ],
+  since |-> 1,
+  pend |-> [text |-> "a", rev |-> 0] ]
+/\ crashes = 1
+/\ slot = <<"exec", "free">>
+/\ pl = [ p1 |->
+      [ gen |-> 2,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "leased",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ],
+  p2 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ] ]
+/\ losts = 0
+/\ aged = FALSE
+/\ sends = << [ ran |-> TRUE,
+     st |-> "running",
+     rcpt |-> "none",
+     gid |-> 1,
+     att |-> 1,
+     gen |-> 1,
+     dig |-> [text |-> "b", rev |-> 2],
+     num |-> 1,
+     by |-> "p1",
+     road |-> "main",
+     ep |-> 1,
+     yes |-> TRUE,
+     claim |-> "written",
+     evid |-> TRUE,
+     lost |-> FALSE,
+     old |-> FALSE ],
+   [ ran |-> FALSE,
+     st |-> "none",
+     rcpt |-> "none",
+     gid |-> 0,
+     att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     num |-> 0,
+     by |-> "none",
+     road |-> "none",
+     ep |-> 0,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ] >>
+
+State 14: <EndRow(1) line 369, col 14 to line 369, col 68 of module PlacerQueueGrant>
+/\ down = FALSE
+/\ g = {}
+/\ h = {}
+/\ w = {"cutAfterStart"}
+/\ x = [ txt |-> [text |-> "b", rev |-> 2],
+  drv |-> 0,
+  vr |-> [rev |-> 0, sno |-> 0],
+  pv |->
+      [ st |-> "none",
+        grant |-> 0,
+        on |-> FALSE,
+        holder |-> "none",
+        lapsed |-> FALSE ],
+  rej |-> FALSE,
+  audited |-> FALSE,
+  rd |-> 0 ]
+/\ sat = 2
+/\ mom = 1
+/\ fl = 1
+/\ dups = 0
+/\ row = [ reported |-> FALSE,
+  st |-> "leased",
+  grant |-> 1,
+  att |-> 1,
+  gen |-> 2,
+  ep |-> 1,
+  sno |-> 1,
+  holder |-> "p1",
+  lapsedAt |-> 0,
+  asg |-> [text |-> "b", rev |-> 2],
+  mark |->
+      [ att |-> 1,
+        gen |-> 1,
+        dig |-> [text |-> "b", rev |-> 2],
+        num |-> 1,
+        on |-> TRUE ],
+  since |-> 1,
+  pend |-> [text |-> "a", rev |-> 0] ]
+/\ crashes = 1
+/\ slot = <<"exec", "free">>
+/\ pl = [ p1 |->
+      [ gen |-> 2,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "leased",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ],
+  p2 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ] ]
+/\ losts = 0
+/\ aged = FALSE
+/\ sends = << [ ran |-> TRUE,
+     st |-> "ended",
+     rcpt |-> "none",
+     gid |-> 1,
+     att |-> 1,
+     gen |-> 1,
+     dig |-> [text |-> "b", rev |-> 2],
+     num |-> 1,
+     by |-> "p1",
+     road |-> "main",
+     ep |-> 1,
+     yes |-> TRUE,
+     claim |-> "written",
+     evid |-> TRUE,
+     lost |-> FALSE,
+     old |-> FALSE ],
+   [ ran |-> FALSE,
+     st |-> "none",
+     rcpt |-> "none",
+     gid |-> 0,
+     att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     num |-> 0,
+     by |-> "none",
+     road |-> "none",
+     ep |-> 0,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ] >>
+
+State 15: <Receipt(1,"ok") line 372, col 3 to line 374, col 88 of module PlacerQueueGrant>
+/\ down = FALSE
+/\ g = {}
+/\ h = {}
+/\ w = {"cutAfterStart"}
+/\ x = [ txt |-> [text |-> "b", rev |-> 2],
+  drv |-> 0,
+  vr |-> [rev |-> 0, sno |-> 0],
+  pv |->
+      [ st |-> "none",
+        grant |-> 0,
+        on |-> FALSE,
+        holder |-> "none",
+        lapsed |-> FALSE ],
+  rej |-> FALSE,
+  audited |-> FALSE,
+  rd |-> 0 ]
+/\ sat = 2
+/\ mom = 1
+/\ fl = 1
+/\ dups = 0
+/\ row = [ reported |-> FALSE,
+  st |-> "leased",
+  grant |-> 1,
+  att |-> 1,
+  gen |-> 2,
+  ep |-> 1,
+  sno |-> 1,
+  holder |-> "p1",
+  lapsedAt |-> 0,
+  asg |-> [text |-> "b", rev |-> 2],
+  mark |->
+      [ att |-> 1,
+        gen |-> 1,
+        dig |-> [text |-> "b", rev |-> 2],
+        num |-> 1,
+        on |-> TRUE ],
+  since |-> 1,
+  pend |-> [text |-> "a", rev |-> 0] ]
+/\ crashes = 1
+/\ slot = <<"exec", "free">>
+/\ pl = [ p1 |->
+      [ gen |-> 2,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "leased",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ],
+  p2 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ] ]
+/\ losts = 0
+/\ aged = FALSE
+/\ sends = << [ ran |-> TRUE,
+     st |-> "done",
+     rcpt |-> "ok",
+     gid |-> 1,
+     att |-> 1,
+     gen |-> 1,
+     dig |-> [text |-> "b", rev |-> 2],
+     num |-> 1,
+     by |-> "p1",
+     road |-> "main",
+     ep |-> 1,
+     yes |-> TRUE,
+     claim |-> "written",
+     evid |-> TRUE,
+     lost |-> FALSE,
+     old |-> FALSE ],
+   [ ran |-> FALSE,
+     st |-> "none",
+     rcpt |-> "none",
+     gid |-> 0,
+     att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     num |-> 0,
+     by |-> "none",
+     road |-> "none",
+     ep |-> 0,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ] >>
+
+State 16: <Settle("p1",1) line 658, col 3 to line 686, col 59 of module PlacerQueueGrant>
+/\ down = FALSE
+/\ g = {}
+/\ h = {}
+/\ w = {"cutAfterStart"}
+/\ x = [ txt |-> [text |-> "b", rev |-> 2],
+  drv |-> 0,
+  vr |-> [rev |-> 0, sno |-> 0],
+  pv |->
+      [ st |-> "none",
+        grant |-> 0,
+        on |-> FALSE,
+        holder |-> "none",
+        lapsed |-> FALSE ],
+  rej |-> FALSE,
+  audited |-> FALSE,
+  rd |-> 0 ]
+/\ sat = 2
+/\ mom = 1
+/\ fl = 1
+/\ dups = 0
+/\ row = [ reported |-> FALSE,
+  st |-> "done",
+  grant |-> 1,
+  att |-> 1,
+  gen |-> 2,
+  ep |-> 1,
+  sno |-> 1,
+  holder |-> "p1",
+  lapsedAt |-> 0,
+  asg |-> [text |-> "b", rev |-> 2],
+  mark |->
+      [ att |-> 1,
+        gen |-> 1,
+        dig |-> [text |-> "b", rev |-> 2],
+        num |-> 1,
+        on |-> TRUE ],
+  since |-> 1,
+  pend |-> [text |-> "a", rev |-> 0] ]
+/\ crashes = 1
+/\ slot = <<"exec", "free">>
+/\ pl = [ p1 |->
+      [ gen |-> 2,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "leased",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ],
+  p2 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ] ]
+/\ losts = 0
+/\ aged = FALSE
+/\ sends = << [ ran |-> TRUE,
+     st |-> "done",
+     rcpt |-> "ok",
+     gid |-> 1,
+     att |-> 1,
+     gen |-> 1,
+     dig |-> [text |-> "b", rev |-> 2],
+     num |-> 1,
+     by |-> "p1",
+     road |-> "main",
+     ep |-> 1,
+     yes |-> TRUE,
+     claim |-> "written",
+     evid |-> TRUE,
+     lost |-> FALSE,
+     old |-> FALSE ],
+   [ ran |-> FALSE,
+     st |-> "none",
+     rcpt |-> "none",
+     gid |-> 0,
+     att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     num |-> 0,
+     by |-> "none",
+     road |-> "none",
+     ep |-> 0,
+     yes |-> FALSE,
+     claim |-> "no",
+     evid |-> FALSE,
+     lost |-> FALSE,
+     old |-> FALSE ] >>
+
+1716839 states generated, 426629 distinct states found, 147372 states left on queue.
+The depth of the complete state graph search is 16.
+Finished in 17s at (2026-12-27 21:09:26)
+Trace exploration spec path: ./Reach_TTrace_1798405748.tla

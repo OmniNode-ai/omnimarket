@@ -1,0 +1,55 @@
+BUILD: the interface each rule asks for. No code is written.
+Line numbers are of the base commit of this patch. Paths are under src/omnimarket/.
+"queue" = nodes/node_floor_fill_orchestrator/handlers/handler_floor_fill_work_queue.py
+
+BUILD ONE: the queue's decision and its readers
+-----------------------------------------------
+B1 One document (A-CAS). queue:341 mark_started stores only started_at beside the holder;
+   queue:49 _CARRIED keeps it across leases; queue:493 _write and
+   handlers/floor_fill_state_store_postgres.py:100 compare_and_set give one key and one
+   version. Ask: the line's row holds assignment revision (grows on every write of the
+   assignment, equal text too), lease generation, send number, attempt, mark and consumed
+   grant. queue:195 put_document, queue:207 enqueue_documents and queue:283 activate write
+   through that row. Readers: the grant, the takeover, the settlement.
+B2 Mark. queue:341 returns the send number as the identity of this send, made before the
+   send, instead of True. Reader: the placer; it goes into the start request.
+B3 Grant (new queue operation): inputs identity, revision, owner, generation, send number,
+   attempt; expiry read after the lock; answers yes once, refused on every repeat.
+   Writes the consumed identity. Reader: the launcher at the target.
+B4 Takeover. queue:306 lease takes a lapsed line unconditionally. Ask: with a consumed,
+   undecided grant it refuses until the caller shows the slot revoked or the start seen,
+   and it never drops the mark. The generation grows and survives release and reopen.
+B5 Every other way out: queue:358 clear_started, queue:379 release, queue:406 refuse,
+   queue:412 retire, queue:442 reopen, queue:283 activate. Ask: none drops a mark whose
+   launch is neither excluded nor answered; none lowers the send number.
+B6 REPLACED by point 7 of ../placer_queue_grant/BUILD.txt (queue note B6a):
+   settlement compares the mark, never the lease generation. Old text follows.
+   Settlement. queue:367 complete takes the exact identity (grant, send number, revision,
+   attempt, generation) from a stored receipt. nodes/node_lab_fill_temporal_effect/
+   handlers/lane_queue.py:1225 completes on an exit code, and lines 535, 870 and 937
+   complete on other readings: none of these may apply to an assigned line.
+B7 Placer. nodes/node_lane_fill_tick_effect/runtime_fill_tick.py:457 make_placer. The
+   assigned placer answers None after sending (lane_queue.py:1208-1213), never retries the
+   send, and runs no fall back.
+B8 Held and reported: a lapsed, marked line whose slot cannot be read or is taken with no
+   start evidence is shown as held by a reader of the row.
+
+BUILD TWO: carrying the identity through the roads
+--------------------------------------------------
+C1 Start request: identity, revision, attempt, generation, send number, target host.
+   Writer: placer. Readers: the start workflow and the launcher.
+C2 Target slot: one atomic create keyed by the identity, on the target named by the
+   assignment. Writers: the launcher (take) and a successor (revoke). Readers: takeover,
+   release, reset.
+C3 Start evidence: written after the engine process exists. Reader: takeover.
+C4 Receipt: the identity and the fields of C1, stored apart from the start answer.
+   Reader: settlement.
+C5 nodes/node_remote_lane_start_effect/adapters/adapter_ssh_transport.py:470
+   start_engine_detached: the script takes the slot before it starts the engine, and a
+   refused slot starts nothing. Its "unresolved" answer already holds; nothing may start
+   again on it.
+C6 The other runner, kept outside this repository (files and lines in the lane report):
+   its first engine path takes the grant and the slot; its separate resume, cloud road,
+   automatic overflow, inline run after a lost confirmation and local run after a lost
+   acknowledgment refuse an assigned job; a runner without the guard is never given one.
+C7 The CLAIM row stays evidence written before the first start. It wins nothing.

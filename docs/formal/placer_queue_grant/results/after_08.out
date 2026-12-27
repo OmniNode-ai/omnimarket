@@ -1,0 +1,40 @@
+TLC2 Version 2026.11.03.180953 (rev: 309e489)
+Running breadth-first search Model-Checking with fp 37 and seed 3306356668108193513 with 4 workers on 4 cores with 3641MB heap and 64MB offheap memory.
+Parsing file <work>/PlacerQueueGrant.tla
+Parsing file <tlc>/Integers.tla (jar:file:<jar>!/tla2sany/StandardModules/Integers.tla)
+Parsing file <tlc>/FiniteSets.tla (jar:file:<jar>!/tla2sany/StandardModules/FiniteSets.tla)
+Parsing file <tlc>/_TLCTrace.tla (jar:file:<jar>!/tla2sany/StandardModules/_TLCTrace.tla)
+Parsing file <tlc>/Naturals.tla (jar:file:<jar>!/tla2sany/StandardModules/Naturals.tla)
+Parsing file <work>/PlacerGrant.tla
+Parsing file <tlc>/Sequences.tla (jar:file:<jar>!/tla2sany/StandardModules/Sequences.tla)
+Parsing file <tlc>/TLC.tla (jar:file:<jar>!/tla2sany/StandardModules/TLC.tla)
+Parsing file <tlc>/TLCExt.tla (jar:file:<jar>!/tla2sany/StandardModules/TLCExt.tla)
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module TLCExt
+Semantic processing of module _TLCTrace
+Semantic processing of module PlacerGrant
+Semantic processing of module PlacerQueueGrant
+Linting of module TLCExt
+Linting of module _TLCTrace
+Linting of module PlacerGrant
+Linting of module PlacerQueueGrant
+Starting... (2026-12-27 20:08:35)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-27 20:08:36.
+Progress(10) at 2026-12-27 20:08:39: 12,933 states generated (12,933 s/min), 3,657 distinct states found (3,657 ds/min), 1,952 states left on queue.
+Progress(20) at 2026-12-27 20:09:39: 3,795,442 states generated (3,782,509 s/min), 599,105 distinct states found (595,448 ds/min), 137,421 states left on queue.
+Progress(23) at 2026-12-27 20:10:39: 7,876,627 states generated (4,081,185 s/min), 1,115,776 distinct states found (516,671 ds/min), 160,793 states left on queue.
+Progress(27) at 2026-12-27 20:11:39: 12,364,216 states generated (4,487,589 s/min), 1,598,638 distinct states found (482,862 ds/min), 84,955 states left on queue.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 1.1E-6
+  based on the actual fingerprints:  val = 9.4E-7
+13903947 states generated, 1720930 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 36.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 9 and the 95th percentile is 3).
+Finished in 03min 24s at (2026-12-27 20:11:59)

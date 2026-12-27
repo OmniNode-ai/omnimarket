@@ -1,0 +1,11 @@
+P1 expected=VIOLATED Projection seen=VIOLATED Projection states=842 distinct=315 seconds=5
+P3 expected=VIOLATED Projection seen=VIOLATED Projection states=4010 distinct=1659 seconds=6
+P4 expected=VIOLATED Projection seen=VIOLATED Projection states=1058 distinct=415 seconds=6
+P5 expected=VIOLATED Projection seen=VIOLATED Projection states=24572 distinct=8654 seconds=12
+P8 expected=VIOLATED EveryHeldNamed seen=VIOLATED EveryHeldNamed states=3332 distinct=1370 seconds=6
+P9 expected=VIOLATED EveryHeldNamed seen=VIOLATED EveryHeldNamed states=1763 distinct=732 seconds=6
+P10 expected=VIOLATED Projection seen=VIOLATED Projection states=2934 distinct=1198 seconds=5
+P12 expected=VIOLATED Projection seen=VIOLATED Projection states=1702 distinct=705 seconds=7
+P13 expected=VIOLATED AtMostOneStart seen=VIOLATED AtMostOneStart states=2545652 distinct=569271 seconds=52
+P2a expected=PASS seen=PASS states=1234248 distinct=278805 seconds=206
+P11 expected=PASS seen=PASS states=1234248 distinct=278805 seconds=175
