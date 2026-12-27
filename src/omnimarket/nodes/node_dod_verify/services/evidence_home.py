@@ -61,13 +61,16 @@ def refuse_retired_path(path: Path, *, source: str) -> None:
 
 def open_receipt_destinations(
     output_path: Path | None,
+    *,
+    dry_run: bool,
 ) -> tuple[str | None, FilesystemDodVerifyRetryLedger | None]:
     """Return ``(ONEX_EVIDENCE_ROOT, retry ledger)`` after refusing a retired destination.
 
     A refused ``ONEX_EVIDENCE_ROOT`` or ``--output-path`` is reported on stderr and exits 2 before
     the retry record, or anything else, is written there. With the root unset the node is in its
     documented stdout-only mode (OMN-17022): there is nowhere durable to record an attempt and no
-    fallback path is invented, so the ledger is ``None``.
+    fallback path is invented, so the ledger is ``None``. A dry run gets ``(None, None)`` after the
+    same refusal: it stores no attempt and no report (OMN-28600).
     """
     root = os.environ.get("ONEX_EVIDENCE_ROOT")
     try:
@@ -78,6 +81,8 @@ def open_receipt_destinations(
     except EvidenceRootRetiredError as exc:
         sys.stderr.write(f"{exc}\n")
         sys.exit(2)
+    if dry_run:
+        return None, None
     ledger = (
         FilesystemDodVerifyRetryLedger(ticket_state_root=Path(root)) if root else None
     )

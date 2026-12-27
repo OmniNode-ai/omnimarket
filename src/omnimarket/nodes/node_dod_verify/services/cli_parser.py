@@ -37,11 +37,17 @@ def build_verify_parser() -> argparse.ArgumentParser:
             "--contract-path. Needs --contract-path."
         ),
     )
-    parser.add_argument(
+    # A dry run writes no report, so a named report path beside it is refused at parse time.
+    preview = parser.add_mutually_exclusive_group()
+    preview.add_argument(
         "--dry-run",
         action="store_true",
         default=False,
-        help="Run verification checks but do not emit events",
+        help=(
+            "Run verification checks and print the state JSON, but emit no events "
+            "and neither open nor write the retry record or the report, whatever "
+            "ONEX_EVIDENCE_ROOT says. Not allowed with --output-path."
+        ),
     )
     parser.add_argument(
         "--lab-checks-by-record",
@@ -67,7 +73,7 @@ def build_verify_parser() -> argparse.ArgumentParser:
         default=None,
         help="Correlation ID (UUID) of the delegation run this verification judges",
     )
-    parser.add_argument(
+    preview.add_argument(
         "--output-path",
         type=Path,
         default=None,

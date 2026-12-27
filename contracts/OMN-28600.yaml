@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28600
+title: "A dry run of the ticket verifier stores nothing and answers with one JSON document"
+summary: >-
+  The verifier command line prints the state as the only document on standard output and sends its notices to
+  the error output. A dry run neither opens nor writes the retry record or the report, and a report path named
+  beside the dry flag is refused at parse time. The ticket closer's reader is unchanged.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28600-preview
+    statement: A preview of the ticket verifier answers with one JSON document and leaves nothing behind.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the verifier's standard output is exactly one JSON document in every mode, with and without an evidence folder, and its notices go to the error output; the ticket closer keeps the check of a dry answer in both cases"
+      - id: AC2
+        statement: "AC2: a dry run stores no attempt and no report and opens neither file, and an output path given beside the dry flag is refused by name before anything is opened"
+      - id: AC3
+        statement: "AC3: a run that is not dry stores its attempts and its report as before, and a live closer keeps its own number of tries, its waits and its remaining time when its check is dry"
+evidence_requirements:
+  - kind: tests
+    description: Run the preview tests of the verifier and the closer.
+    command: uv run --frozen pytest tests/nodes/node_dod_verify tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28600-one-json-answer
+    description: Standard output is one JSON document in every mode, and the closer's reader keeps the check of a dry answer.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_dod_verify tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k one_json_answer
+        cwd: .
+  - id: dod-omn28600-dry-run-stores-nothing
+    description: A dry run attempts no open of either file, and a report path beside the dry flag is refused before the checks run.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_dod_verify -q --no-cov -n 0 -p no:randomly -k dry_run_stores_nothing
+        cwd: .
+  - id: dod-omn28600-real-run-keeps-records
+    description: A run that is not dry stores as before, and a live closer keeps its tries and waits when its check is dry.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_dod_verify tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k real_run_keeps_its_records
+        cwd: .
+  - id: dod-omn28600-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      dry-run return of the receipt destinations.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_dod_verify/services/evidence_home.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'if dry_run:' > /dev/null"
+        cwd: .
+  - id: dod-omn28600-integration-proof
+    description: Run the preview tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28600 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_dod_verify tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .
