@@ -455,7 +455,9 @@ def unconfigured_reporter(
         row_actor=config.row_actor,
         row_ticket=config.row_ticket,
         owner=config.alarm_owner,
-        append=ledger_appender(environ, config.row_lane),
+        append=ledger_appender(
+            environ, config.row_lane, orchestrator_lane=config.orchestrator_lane
+        ),
     )
     host = environ.get("ONEX_HOST_NAME", "") or socket.gethostname()
 
