@@ -10,6 +10,7 @@ reads, so the walk itself spends the budget.
 from __future__ import annotations
 
 import os
+import shlex
 from pathlib import Path
 
 import pytest
@@ -31,6 +32,9 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_ports im
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
     ModelLabDiskWatermarkRequest,
+)
+from omnimarket.nodes.node_lab_disk_watermark_effect.watermark_schedule import (
+    render_units,
 )
 from omnimarket.nodes.node_temp_retention_effect.handlers.handler_temp_retention import (
     ProcessReferences,
@@ -135,4 +139,37 @@ def test_the_unit_run_gives_the_scan_its_share_of_the_start_timeout(
     runtime_lab_disk_watermark.main(["run", "--host", "pool-a"])
 
     schedule = runtime_lab_disk_watermark.load_schedule()
+    assert sent == [schedule.scan_budget_percent / 100 * schedule.timeout_start_seconds]
+
+
+def test_the_installed_unit_command_gives_the_scan_its_share(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The timer runs the rendered ``ExecStart``; an argument there must not change or turn off the share."""
+    sent: list[float | None] = []
+
+    def capture(request: ModelLabDiskWatermarkRequest) -> None:
+        sent.append(request.budget_seconds)
+        raise ValueError("request captured")
+
+    monkeypatch.setattr(runtime_lab_disk_watermark, "_read", capture)
+    schedule = runtime_lab_disk_watermark.load_schedule()
+    service, _timer = render_units(
+        schedule,
+        "pool-a",
+        python=Path("/usr/bin/python3"),
+        source_root=tmp_path,
+        overlay_file=tmp_path / "overlay.yaml",
+        home=tmp_path,
+        workspace_root=tmp_path,
+        workspace_config_root=tmp_path,
+    )
+    (command,) = [
+        line.removeprefix("ExecStart=")
+        for line in service.splitlines()
+        if line.startswith("ExecStart=")
+    ]
+
+    runtime_lab_disk_watermark.main(shlex.split(command)[3:])
+
     assert sent == [schedule.scan_budget_percent / 100 * schedule.timeout_start_seconds]
