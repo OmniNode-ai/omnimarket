@@ -16,7 +16,7 @@ import pytest
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
     InMemoryFloorStateStore,
 )
-from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from tests.nodes.node_lab_fill_temporal_effect import plan_step as lane_queue
 from tests.nodes.node_lab_fill_temporal_effect.test_missing_claim_sends_nothing_twice import (
     PLACED,
     T0,

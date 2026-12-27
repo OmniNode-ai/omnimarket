@@ -18,7 +18,7 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
     InMemoryFloorStateStore,
 )
-from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from tests.nodes.node_lab_fill_temporal_effect import plan_step as lane_queue
 from tests.nodes.node_lab_fill_temporal_effect.test_second_lane_lease_omn24049 import (
     _BRIEF as _PR_BRIEF,
 )
@@ -98,7 +98,7 @@ class _Lab:
         return self
 
     def _reader(self) -> Callable[[Mapping[str, datetime]], Mapping[str, Any]]:
-        from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.send_evidence import (
+        from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_record_reading import (
             send_reading,
         )
         from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (

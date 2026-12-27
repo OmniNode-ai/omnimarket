@@ -54,6 +54,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     drafts_from_config,
     reader_from_config,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_sent_lines import (
+    HandlerSentLines,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     AlreadyMet,
     ModelLaneQueueBounds,
@@ -61,7 +64,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueuePlan,
     ModelLaneQueueSettings,
     launch_tick,
-    plan_tick,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     pass_umbrella_tickets,
@@ -309,7 +311,7 @@ def lane_planner(
     bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
 
     def plan(room: int, lanes: ModelLaneRows, /) -> ModelLaneQueuePlan:
-        return plan_tick(
+        return HandlerSentLines.plan_tick(
             queue,
             placer=placer_id,
             room=room,

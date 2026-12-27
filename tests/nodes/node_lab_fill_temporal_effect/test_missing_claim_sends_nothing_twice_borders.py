@@ -16,7 +16,7 @@ import pytest
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
 )
-from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from tests.nodes.node_lab_fill_temporal_effect import plan_step as lane_queue
 from tests.nodes.node_lab_fill_temporal_effect import (
     test_missing_claim_sends_nothing_twice as shared,
 )

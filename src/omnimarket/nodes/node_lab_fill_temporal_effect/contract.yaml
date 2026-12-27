@@ -54,6 +54,14 @@ handler_routing:
       handler:
         name: HandlerQueueEmptyEndings
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_empty_endings
+    - operation: sent_lines
+      handler:
+        name: HandlerSentLines
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_sent_lines
+    - operation: record_reading
+      handler:
+        name: HandlerRecordReading
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_record_reading
 event_bus:
   subscribe_topics: []
   publish_topics: []

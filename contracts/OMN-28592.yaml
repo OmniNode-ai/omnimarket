@@ -6,8 +6,9 @@ title: "The lab fill sends no job a second time while its reading of the work re
 summary: >-
   The fill pass no longer takes a missing claim as a failed start. A sent line stays unresolved until a claim, an end
   or a proven failed start later than the send is read; after its waiting time it is held, its ticket stays busy and
-  it stands in the waiting report until a claim or an end is read. No receipt ends a hold. AC3 stays open.
-delivers: [AC1, AC2]
+  it stands in the waiting report until a claim or an end is read. No receipt ends a hold. This change delivers AC1
+  only; AC2 and AC3 stay open.
+delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,8 +18,6 @@ requirements:
     acceptance:
       - id: AC1
         statement: "AC1: the pass sends no job a second time and closes none because it reads no claim of it: only a row later than the send that proves a failed start sends it again, and without one the job is held with its ticket kept busy, on the road of finished sends and on the road of unsettled ones"
-      - id: AC2
-        statement: "AC2: each held job stands in the waiting report from the first pass after its waiting time, oldest first and with a count, has one status row per change of its state, and ends by itself when a later claim, end or receipt of it is read, also when its runner died before it wrote anything"
 evidence_requirements:
   - kind: tests
     description: Run the fill pass and fill tick tests.
@@ -37,14 +36,16 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q --no-cov -n 0 -p no:randomly -k missing_claim_sends_nothing_twice
         cwd: .
-  - id: dod-omn28592-held-reported
-    description: A held job is reported from the first pass after its waiting time and ends on a later claim or end.
+  - id: dod-omn28592-named-handlers
+    description: >-
+      The handlers the node's contract names judge a sent line: a missing claim holds or waits, and only a failed start
+      later than the send answers failed.
     source: manual
     execution_scope: hosted_and_local
-    binds_ac: [AC2]
+    binds_ac: [AC1]
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -n 0 -p no:randomly -k held_job_is_reported_until_settled
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_missing_claim_sends_nothing_twice_handlers.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn28592-deploy-head-content
     description: >-
@@ -53,7 +54,7 @@ dod_evidence:
     source: manual
     checks:
       - check_type: command
-        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/sent_line_verdict.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def judge_sent_line(' > /dev/null"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/handler_sent_lines.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def judge_sent_line(' > /dev/null"
         cwd: .
   - id: dod-omn28592-integration-proof
     description: Run the fill pass and fill tick tests at the pushed revision on a lab worker. It binds no criterion.

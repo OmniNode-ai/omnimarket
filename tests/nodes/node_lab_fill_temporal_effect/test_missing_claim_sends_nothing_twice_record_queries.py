@@ -304,6 +304,10 @@ def test_missing_claim_sends_nothing_twice_a_row_of_another_lane_is_not_taken(
 def test_missing_claim_sends_nothing_twice_a_refused_part_leaves_the_good_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import (
+        handler_record_reading as fill,
+    )
+
     sent_at = NOW - timedelta(hours=1)
     node = _node(monkeypatch, _record("CLAIM", "q-a", sent_at))
     node.spoil = lambda query, _answer: (

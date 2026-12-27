@@ -10,7 +10,13 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, StrictBool
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 
-__all__ = ["EnumSentLineVerdict", "ModelSentLine", "ModelStartEvidence"]
+__all__ = [
+    "EnumSentLineVerdict",
+    "ModelSentLine",
+    "ModelSentLineAnswer",
+    "ModelSentLineRequest",
+    "ModelStartEvidence",
+]
 
 
 class EnumSentLineVerdict(StrEnum):
@@ -33,3 +39,16 @@ class ModelStartEvidence(BaseModel):
     claim_at: AwareDatetime | None
     end_at: AwareDatetime | None
     failed_at: AwareDatetime | None
+
+
+class ModelSentLineRequest(BaseModel):
+    model_config = _FROZEN
+
+    send: ModelSentLine
+    evidence: ModelStartEvidence
+
+
+class ModelSentLineAnswer(BaseModel):
+    model_config = _FROZEN
+
+    verdict: EnumSentLineVerdict

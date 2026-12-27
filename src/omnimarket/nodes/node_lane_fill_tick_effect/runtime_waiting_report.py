@@ -17,7 +17,6 @@ from typing import Any
 
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
-    is_unresolved,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelHolding,
@@ -25,12 +24,12 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     APPEND_CHARS,
-    LOADED_AT_PREFIX,
     ledger_appender,
     placement_settings,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_waiting_report import (
     HandlerWaitingReport,
+    WaitingLineReads,
     line_key,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
@@ -61,7 +60,7 @@ def _parent_of(place_flags: tuple[str, ...]) -> str:
     return ""
 
 
-class WaitingReport:
+class WaitingReport(WaitingLineReads):
     def __init__(
         self,
         queue: HandlerFloorFillWorkQueue,
@@ -127,63 +126,6 @@ class WaitingReport:
         return result.model_copy(
             update={"waiting_report": named, "waiting_report_failed": failed}
         )
-
-    def _age(self, lane: str) -> int | None:
-        loaded = self._queue.document(LOADED_AT_PREFIX + lane)
-        if not loaded:
-            return None
-        return int((self._now() - datetime.fromisoformat(loaded)).total_seconds())
-
-    def _waiting(
-        self, result: ModelLaneFillTickResult, *, every: bool
-    ) -> tuple[ModelWaitingLine, ...]:
-        said = dict(each.partition(": ")[::2] for each in result.p0_unplaced)
-        fallback = (
-            f"{result.refusal.kind.value}: {result.refusal.detail}"
-            if result.refusal
-            else result.shortfall or "not tried by this pass"
-        )
-        rows = self._queue.rows()
-        lines = []
-        for lane in self._queue.pending(rows):
-            if is_unresolved(rows[lane]) and rows[lane].get("held_reason"):
-                continue
-            p0 = self._queue.is_p0(lane)
-            if not (p0 or every):
-                continue
-            reason = said.get(lane) or str(rows[lane].get("reason", "")) or fallback
-            lines.append(
-                ModelWaitingLine(lane=lane, reason=reason, age_s=self._age(lane), p0=p0)
-            )
-        return tuple(lines)
-
-    def _held(self) -> tuple[ModelWaitingLine, ...]:
-        """The lines held on an open send, oldest first; the age is the send's. A line the pass judged held counts
-        also when its write did not land."""
-        found: dict[str, tuple[int, str, datetime]] = {
-            each.lane: (each.send_no, each.reason, each.sent_at)
-            for each in self._holding
-        }
-        rows = self._queue.rows()
-        for lane, row in rows.items():
-            if is_unresolved(row) and row.get("held_reason"):
-                found[lane] = (
-                    int(row.get("send_no", 0)),
-                    str(row["held_reason"]),
-                    datetime.fromisoformat(str(row["started_at"])),
-                )
-            elif lane in found and not is_unresolved(row):
-                del found[lane]
-        lines = (
-            ModelWaitingLine(
-                lane=lane,
-                reason=reason,
-                age_s=int((self._now() - began).total_seconds()),
-                send_no=send_no,
-            )
-            for lane, (send_no, reason, began) in found.items()
-        )
-        return tuple(sorted(lines, key=lambda line: -(line.age_s or 0)))
 
     def _send(self, result: ModelLaneFillTickResult) -> tuple[tuple[str, ...], str]:
         stored = json.loads(self._queue.document(_STATE_KEY) or "{}")

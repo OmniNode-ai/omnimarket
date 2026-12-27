@@ -8,14 +8,14 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
-from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.send_evidence import (
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_record_reading import (
     start_evidence,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_sent_line import (
     ModelSentLine,
     ModelStartEvidence,
 )
+from tests.nodes.node_lab_fill_temporal_effect import plan_step as lane_queue
 
 pytestmark = pytest.mark.unit
 

@@ -15,13 +15,13 @@ from typing import Any
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
 )
-from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_send_reading import (
     ModelSendReading,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_sent_line import (
     ModelStartEvidence,
 )
+from tests.nodes.node_lab_fill_temporal_effect import plan_step as lane_queue
 
 
 def reading_of(

@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_sent_line import (
@@ -12,7 +14,12 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_sent_line impor
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 
-__all__ = ["ModelFailedProof", "ModelSendReading"]
+__all__ = [
+    "ModelFailedProof",
+    "ModelSendReading",
+    "ModelSentRows",
+    "ModelSentRowsReading",
+]
 
 
 class ModelFailedProof(BaseModel):
@@ -35,3 +42,19 @@ class ModelSendReading(BaseModel):
     proofs: tuple[ModelFailedProof, ...] = ()
     #: The kinds of the ends at the newest instant of one: an empty string is an ordinary end.
     end_kinds: tuple[str, ...] = ()
+
+
+class ModelSentRows(BaseModel):
+    """The rows read of one lane, and when its line was sent."""
+
+    model_config = _FROZEN
+
+    sent_at: AwareDatetime
+    rows: tuple[dict[str, Any], ...] = ()
+
+
+class ModelSentRowsReading(BaseModel):
+    model_config = _FROZEN
+
+    #: None when the rows are ambiguous.
+    reading: ModelSendReading | None

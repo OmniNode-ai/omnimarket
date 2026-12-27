@@ -28,7 +28,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     ProtocolFloorStateBulkReader,
@@ -87,8 +87,26 @@ def _utc(when: datetime, name: str = "not_before") -> datetime:
     return when.astimezone(UTC)
 
 
+def is_unresolved(row: Mapping[str, Any]) -> bool:
+    """Whether a send of the line has no recorded outcome. A row written before sends were numbered carries a started
+    mark and no ``start``; one that was refused is over."""
+    if "start" in row:
+        return row["start"] == START_UNRESOLVED and row.get("state") != STATE_REFUSED
+    return bool(row.get("started_at")) and row.get("state") != STATE_REFUSED
+
+
 class HandlerFloorFillWorkQueue:
     """Queue and lease operations over the shared conditional store; the store holds the queue's state."""
+
+    #: Read from the queue that is handed in by a step that may not import this module.
+    state_queued: ClassVar[str] = STATE_QUEUED
+    state_leased: ClassVar[str] = STATE_LEASED
+    state_released: ClassVar[str] = STATE_RELEASED
+    state_refused: ClassVar[str] = STATE_REFUSED
+    state_done: ClassVar[str] = STATE_DONE
+    start_started: ClassVar[str] = START_STARTED
+    start_failed: ClassVar[str] = START_FAILED
+    unresolved = staticmethod(is_unresolved)
 
     def __init__(
         self,
@@ -728,14 +746,6 @@ def _carried(row: Mapping[str, Any] | None) -> dict[str, Any]:
 def _failed_send(row: Mapping[str, Any]) -> dict[str, str]:
     """A holder that puts its own send back or refuses it has seen it fail; the same write says so."""
     return {"start": START_FAILED} if row.get("start") == START_UNRESOLVED else {}
-
-
-def is_unresolved(row: Mapping[str, Any]) -> bool:
-    """Whether a send of the line has no recorded outcome. A row written before sends were numbered carries a started
-    mark and no ``start``; one that was refused is over."""
-    if "start" in row:
-        return row["start"] == START_UNRESOLVED and row.get("state") != STATE_REFUSED
-    return bool(row.get("started_at")) and row.get("state") != STATE_REFUSED
 
 
 def lease_next(

@@ -45,7 +45,7 @@ import socket
 import subprocess
 import sys
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -101,6 +101,18 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_alrea
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_empty_endings import (
     HandlerQueueEmptyEndings,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_record_reading import (
+    HandlerRecordReading,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_record_reading import (
+    LaneQueueInputError as LaneQueueInputError,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_record_reading import (
+    _AnswerTooLargeError as _AnswerTooLargeError,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_sent_lines import (
+    HandlerSentLines,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ALREADY_MET_REASON_PREFIX,
     BLOCKED_LANE_KEY,
@@ -114,11 +126,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueueSettings,
     ModelLineRefusal,
     ResendGuard,
-    SendReader,
     ended_status_row,
     launch_tick,
     place_argv,
-    plan_tick,
     refusal_status_row,
     retire_gone_pr,
     retire_line,
@@ -162,9 +172,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     with_head_delivers,
     without_head_delivers,
 )
-from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.send_evidence import (
-    send_reading,
-)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.sent_criteria import (
     SENT_PREFIX,
     note_sent,
@@ -198,15 +205,17 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings i
     ModelOwedReadingsRequest,
     ModelOwedReadingsSettings,
 )
-from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_send_reading import (
-    ModelSendReading,
-)
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     CommandLedgerAppender,
 )
 
 if TYPE_CHECKING:
     from omnibase_spi.protocols.storage import ProtocolOverlayStore
+
+#: The reading of the work record, under the names the steps of this module and their callers use.
+_ask = HandlerRecordReading.ask
+_stamp = HandlerRecordReading.stamp
+send_reader = HandlerRecordReading.send_reader
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
 VERBS = (
@@ -245,10 +254,6 @@ class LoadRefusedError(Exception):
         super().__init__(answer)
         self.answer = answer
         self.refused = tuple(refused)
-
-
-class LaneQueueInputError(Exception):
-    """An input of the pass could not be read; the text names the source."""
 
 
 def _status_appender(
@@ -352,165 +357,6 @@ def with_store_limits(
 
 #: The most characters of rows one append carries: under the request's 65536, with room for each row's ``req`` cell.
 APPEND_CHARS = 60000
-
-
-#: Lanes named by one read; a longer list is read in parts, each part whole or held.
-_LANES_A_READ = 100
-
-
-def _spans(since: datetime, until: datetime) -> Iterator[tuple[datetime, datetime]]:
-    """``since`` to ``until`` cut at each UTC midnight, both bounds inclusive: no read covers more than one day."""
-    start = since
-    while start <= until:
-        end = min(until, start.replace(hour=23, minute=59, second=59))
-        yield start, end
-        start = datetime.fromordinal(end.toordinal() + 1).replace(tzinfo=end.tzinfo)
-
-
-def _ends_at(answer: Mapping[str, Any], until: datetime) -> bool:
-    try:
-        return datetime.fromisoformat(str(answer["window_until"])) == until
-    except (KeyError, ValueError):
-        return False
-
-
-def _send_rows(
-    config: Mapping[str, Any],
-    argv: Sequence[str],
-    lanes: Sequence[str],
-    since: datetime,
-    until: datetime,
-) -> list[dict[str, Any]]:
-    """Every page of the lanes' CLAIM, TERMINAL and STATUS rows from ``since`` to ``until``, or a refusal.
-
-    A page over the byte bound is asked again smaller, and a span the node refuses for its row count is read as two
-    halves. Nothing is left out: a page that is cut or refused, or whose window ends elsewhere, raises, and so does a
-    chain whose total moves or whose rows do not add up to it. So does a cursor given twice and a row on two pages:
-    either can stand in for a row that was never read. An equal total does not prove one state of the source.
-    """
-    query: dict[str, Any] = {
-        "query": "rows",
-        "kinds": ["CLAIM", "TERMINAL", "STATUS"],
-        "lanes": list(lanes),
-        "since": _stamp(since),
-        "until": _stamp(until),
-        "full": True,
-    }
-    page_size = int(config["row_limit"])
-    rows: list[dict[str, Any]] = []
-    cursor: str | None = None
-    total: object = None
-    cursors: set[str] = set()
-    paged_rows: set[str] = set()
-    while True:
-        paged = {**query, "page_size": page_size}
-        if cursor:
-            paged["cursor"] = cursor
-        try:
-            answer = _ask(config, argv, paged)
-        except _AnswerTooLargeError as exc:
-            if exc.over_rows:
-                first, last = int(since.timestamp()), int(until.timestamp())
-                if first >= last:
-                    raise
-                middle = (first + last) // 2
-                return [
-                    row
-                    for low, high in ((first, middle), (middle + 1, last))
-                    for row in _send_rows(
-                        config,
-                        argv,
-                        lanes,
-                        datetime.fromtimestamp(low, UTC),
-                        datetime.fromtimestamp(high, UTC),
-                    )
-                ]
-            if page_size <= 1:
-                raise
-            page_size = max(1, min(exc.offered or page_size // 2, page_size - 1))
-            continue
-        if not _ends_at(answer, until):
-            raise LaneQueueInputError(
-                "lane-rows: the answer's window does not end at the asked mark"
-            )
-        if total is None:
-            total = answer.get("matched")
-        if answer.get("matched") != total:
-            raise LaneQueueInputError("lane-rows: the total moved between pages")
-        page = {str(row["raw_row"]) for row in answer["rows"]}
-        if page & paged_rows:
-            raise LaneQueueInputError("lane-rows: a row came on two pages")
-        paged_rows |= page
-        rows.extend(answer["rows"])
-        cursor = answer.get("next_cursor")
-        if not cursor:
-            if len(rows) != total:
-                raise LaneQueueInputError(
-                    f"lane-rows: {len(rows)} rows read of a total of {total}"
-                )
-            return rows
-        if cursor in cursors:
-            raise LaneQueueInputError("lane-rows: a cursor came again")
-        cursors.add(cursor)
-
-
-def send_reader(
-    config: Mapping[str, Any],
-    environ: Mapping[str, str],
-    now: Callable[[], datetime] | None = None,
-) -> SendReader:
-    """Reads each sent lane's CLAIM, TERMINAL and STATUS rows by name, one query at a time.
-
-    A part of the lanes is read from its earliest send, with no lookback, up to one upper mark taken when the reading
-    starts, a day at a time and every page of it. A part that cannot be read whole is left out of the answer, so its
-    lines are judged on no evidence.
-    """
-
-    def read(sent: Mapping[str, datetime]) -> dict[str, ModelSendReading]:
-        command = shlex.split(environ.get(str(config["command_env"]), ""))
-        found: dict[str, ModelSendReading] = {}
-        if not command:
-            sys.stderr.write(f"lane-rows: {config['command_env']} is not set\n")
-            return found
-        argv = [*command, *map(str, config["command_args"])]
-        mark = (now() if now else datetime.now(UTC)).astimezone(UTC)
-        mark = mark.replace(microsecond=0)
-        # Lanes sent at about the same time share a part, so an old send does not widen the read of every new one.
-        lanes = sorted(sent, key=lambda lane: (sent[lane], lane))
-        parts = [
-            lanes[at : at + _LANES_A_READ] for at in range(0, len(lanes), _LANES_A_READ)
-        ]
-        while parts:
-            part = parts.pop(0)
-            since = min(sent[lane] for lane in part).astimezone(UTC)
-            try:
-                rows = [
-                    row
-                    for low, high in _spans(
-                        min(since.replace(microsecond=0), mark), mark
-                    )
-                    for row in _send_rows(config, argv, part, low, high)
-                ]
-            except _AnswerTooLargeError as exc:
-                if len(part) > 1 and not exc.over_rows:
-                    half = len(part) // 2
-                    parts[:0] = [part[:half], part[half:]]
-                else:
-                    sys.stderr.write(f"lane-rows: {part[0]} not read: {exc}\n")
-                continue
-            except LaneQueueInputError as exc:
-                sys.stderr.write(f"lane-rows: {len(part)} sent lanes not read: {exc}\n")
-                continue
-            for lane in part:
-                own = [row for row in rows if str(row.get("row_lane")) == lane]
-                reading = send_reading(sent[lane], own, end_kind=_end_identity)
-                if reading is None:
-                    sys.stderr.write(f"lane-rows: {lane} has a row with no time\n")
-                    continue
-                found[lane] = reading
-        return found
-
-    return read
 
 
 class LedgerRowBatch:
@@ -1087,60 +933,9 @@ class ModelLaneRows(NamedTuple):
         }
 
 
-def _stamp(moment: datetime) -> str:
-    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 #: Every STATUS row the plan reads carries this cell, so a STATUS read narrowed to it leaves out writers whose rows
 #: hold nothing the plan reads (OMN-28003).
 _STATUS_CELL = " | status="
-#: The ledger node's two refusals of an answer too large to send (its byte bound, its row bound), and the limit it offers.
-_OVER_BYTES = re.compile(r"against the bound of \d+ bytes")
-_OVER_ROWS = re.compile(r"the read would take over \d+ rows")
-_OFFERED_LIMIT = re.compile(r"set limit=(\d+)")
-
-
-class _AnswerTooLargeError(LaneQueueInputError):
-    """The reader refused a query for its size; a narrower one can be asked."""
-
-    def __init__(self, message: str, said: str) -> None:
-        super().__init__(message)
-        found = _OFFERED_LIMIT.search(said)
-        self.over_rows = _OVER_ROWS.search(said) is not None
-        self.offered = int(found[1]) if found else None
-
-
-def _ask(
-    config: Mapping[str, Any],
-    argv: Sequence[str],
-    query: Mapping[str, Any],
-    *,
-    cut_ok: bool = False,
-) -> dict[str, Any]:
-    """One query's answer; an answer that is not whole refuses, unless the caller takes one cut to its limit."""
-    try:
-        done = subprocess.run(
-            argv,
-            input=json.dumps(query),
-            capture_output=True,
-            text=True,
-            timeout=int(config["timeout_seconds"]),
-            check=False,
-        )
-        if done.returncode != 0:
-            said = (done.stderr.strip().splitlines() or ["no output"])[-1]
-            message = f"lane-rows: exit={done.returncode} {said[:200]}"
-            if _OVER_BYTES.search(said) or _OVER_ROWS.search(said):
-                raise _AnswerTooLargeError(message, said)
-            raise LaneQueueInputError(message)
-        answer = json.loads(done.stdout)
-        if answer["status"] != "ok" or (answer["truncated"] and not cut_ok):
-            raise LaneQueueInputError(
-                f"lane-rows: status={answer['status']} truncated={answer['truncated']}"
-            )
-        return cast(dict[str, Any], answer)
-    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError) as exc:
-        raise LaneQueueInputError(f"lane-rows: {type(exc).__name__}") from exc
 
 
 def _window_query(
@@ -2392,7 +2187,7 @@ def _answer(
         until = now() + timedelta(minutes=1)
         since = until - timedelta(seconds=bounds.claim_lookback_seconds)
         lanes = lane_rows(config["lane_rows"], since, until, env, cache=queue)
-        plan = plan_tick(
+        plan = HandlerSentLines.plan_tick(
             queue,
             placer=placer,
             room=max(0, settings.max_running_lanes - len(lanes.running)),
