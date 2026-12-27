@@ -21,10 +21,12 @@ import json
 import math
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from omnimarket.handlers.declared_write_logins import login_key
+from omnimarket.handlers.node_overlay_reader import read_write_logins
 from omnimarket.models.model_throughput_goal_scope import ModelGoalScope
 from omnimarket.nodes.node_throughput_tick_facts_effect.handlers.tick_facts_ports import (
     HostTickFactsSource,
@@ -134,7 +136,9 @@ class HandlerThroughputTickFacts:
         self,
         source: ProtocolTickFactsSource | None = None,
         ruling_register: ProtocolRulingRegisterSource | None = None,
+        write_logins: Callable[[], frozenset[str]] = read_write_logins,
     ) -> None:
+        self._write_logins = write_logins
         self._source: ProtocolTickFactsSource = source or HostTickFactsSource()
         self._ruling_register: ProtocolRulingRegisterSource = (
             ruling_register or RulingRegisterSource()
@@ -258,6 +262,14 @@ class HandlerThroughputTickFacts:
             str((pr.get("facts") or {}).get("author") or "") for pr in prs.values()
         }
         facts["land_like_operator"] = sorted(login for login in logins if login)
+        # OMN-28574: the floors count a bot's pull request only when its login is declared ours
+        rows = [pr.get("facts") or {} for pr in prs.values()]
+        bots = {str(r.get("author") or "") for r in rows if r.get("author_is_bot")}
+        if bots:
+            declared = {login_key(x) for x in self._write_logins()} - {""}
+            ours = sorted(bot for bot in bots if login_key(bot) in declared)
+            if ours:
+                facts["our_bot_logins"] = ours
 
     def _open_history(self, state: Path, basis: str) -> list[dict[str, Any]]:
         """The open counts earlier runs recorded on the current basis, oldest first; an absent or unreadable file is no history."""
