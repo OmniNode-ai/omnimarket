@@ -4835,10 +4835,15 @@ class HandlerDelegationWorkflow:
                 backend_ref=_route_identity(workflow)[0],
                 pricing_manifest_version=_route_identity(workflow)[1],
             )
+            # A call the request's time limit cut is the call that ended the run:
+            # it keeps its own name, not an earlier model's usage (OMN-18925).
             last_served = workflow.last_served_attempt
-            # Only the same model's earlier usage may be reported as this
-            # call's; another model's would rename the run (OMN-18925).
-            if last_served is None or last_served.model_used == model_used:
+            if not (
+                failure_class is EnumDelegationFailureClass.TIMEOUT
+                and _request_time_passed(workflow.request)
+                and last_served is not None
+                and last_served.model_used != model_used
+            ):
                 terminal_inputs = self._retain_last_served_usage(
                     workflow, terminal_inputs
                 )
