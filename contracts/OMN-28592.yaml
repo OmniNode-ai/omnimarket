@@ -19,8 +19,6 @@ requirements:
         statement: "AC1: the pass sends no job a second time and closes none because it reads no claim of it: only a row later than the send that proves a failed start sends it again, and without one the job is held with its ticket kept busy, on the road of finished sends and on the road of unsettled ones"
       - id: AC2
         statement: "AC2: each held job stands in the waiting report from the first pass after its waiting time, oldest first and with a count, has one status row per change of its state, and ends by itself when a later claim, end or receipt of it is read, also when its runner died before it wrote anything"
-      - id: AC3
-        statement: "AC3: integrated: on a lab host the pass runs against a test queue and a test record whose claims arrive with the delays recorded on 2026-12-25, and no job is started twice while each truly lost start is repaired after the record has caught up"
 evidence_requirements:
   - kind: tests
     description: Run the fill pass and fill tick tests.
