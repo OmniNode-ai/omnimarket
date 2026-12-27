@@ -8,6 +8,8 @@ The maximum is the settings store's ``max_rows_window_days`` for the node, else 
 
 from __future__ import annotations
 
+import json
+import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,6 +26,18 @@ from omnimarket.models.work_ledger_query import (
     ModelWorkLedgerQueryResult,
     ModelWorkLedgerWindowBoundRefusal,
 )
+from omnimarket.nodes.node_commitment_check_runner_effect.handlers.handler_commitment_check_runner import (
+    HandlerCommitmentCheckRunner,
+)
+from omnimarket.nodes.node_commitment_check_runner_effect.models import (
+    ModelCheckExecution,
+    ModelCommitmentCheckCommand,
+)
+from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
+    CommandLedgerRowSource,
+    InMemoryLedger,
+)
+from omnimarket.nodes.node_reading_writer_effect.protocols import ModelLedgerQuery
 from omnimarket.nodes.node_red_main_alarm_effect.ports import AlarmBusPorts
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query import (
     HandlerWorkLedgerQuery,
@@ -33,6 +47,13 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_i
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_reader import (
     ProtocolWorkLedgerQueryReader,
+)
+from tests.nodes.node_commitment_check_runner_effect.support import (
+    RUN_AT,
+    commitment_id,
+    ledger_rules,
+    open_commitment_line,
+    runner_rules,
 )
 from tests.unit.nodes.node_work_ledger_query_effect.state_fixtures import (
     CORRELATION,
@@ -313,3 +334,113 @@ async def test_the_red_main_alarm_lookup_follows_a_shorter_settings_maximum(
 
     assert bus.refused == 1
     assert bus.windows == [timedelta(days=5)] * 2
+
+
+class _ReadCommand:
+    """The read command, answered by the real query handler; a refusal exits as the CLI does."""
+
+    def __init__(self, lines: list[str], now: datetime) -> None:
+        reader = InMemoryWorkLedgerQueryReader()
+        for index, line in enumerate(lines):
+            reader.ingest({"row_id": str(index), "raw_row": line})
+        self.handler = HandlerWorkLedgerQuery(reader=reader, now=lambda: now)
+        self.windows: list[timedelta] = []
+        self.refused = 0
+
+    def __call__(
+        self, args: list[str], **kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        sent = json.loads(kwargs["input"])
+        request = ModelWorkLedgerQueryRequest.model_validate(
+            {"correlation_id": uuid4(), **sent}
+        )
+        result = self.handler.handle(request)
+        if result.refusal is not None:
+            self.refused += 1
+            stderr = (
+                "Error: Work-ledger read refused (WorkLedgerQueryError): "
+                f"Ledger node refused the request: {result.refusal.suggestion}"
+            )
+            return subprocess.CompletedProcess(args, 1, stdout="", stderr=stderr)
+        assert request.since is not None
+        assert request.until is not None
+        self.windows.append(request.until - request.since)
+        return subprocess.CompletedProcess(
+            args, 0, stdout=result.model_dump_json(), stderr=""
+        )
+
+
+class _PassingCheck:
+    def run(self, argv: list[str], timeout_seconds: int) -> ModelCheckExecution:
+        return ModelCheckExecution(exit_code=0)
+
+
+def _commitment_run(
+    monkeypatch: pytest.MonkeyPatch, command: _ReadCommand
+) -> tuple[Any, InMemoryLedger]:
+    monkeypatch.setattr(subprocess, "run", command)
+    appender = InMemoryLedger()
+    runner = HandlerCommitmentCheckRunner(
+        rules=runner_rules(),
+        commitment_rules=ledger_rules(),
+        source=CommandLedgerRowSource(["read"], timeout_seconds=30, row_limit=5000),
+        appender=appender,
+        executor=_PassingCheck(),
+        clock=lambda: RUN_AT,
+    )
+    return runner.handle(ModelCommitmentCheckCommand(correlation_id="run-1")), appender
+
+
+def test_the_commitment_runner_read_at_its_live_lookback_is_paged_inside_the_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """2160 h back plus a day ahead is 91 days; every commitment in it is still checked."""
+    ages = (10, 45 * 24 * 60, 89 * 24 * 60)
+    command = _ReadCommand([open_commitment_line(age) for age in ages], RUN_AT)
+    assert runner_rules().ledger_lookback_hours == 2160
+
+    result, appender = _commitment_run(monkeypatch, command)
+
+    assert result.status == "completed", result.failure
+    assert {o.commitment_id for o in result.outcomes} == {
+        commitment_id(age) for age in ages
+    }
+    assert len(appender.lines) == len(ages)
+    assert command.refused == 0
+    days = timedelta(days=_declared_days())
+    assert command.windows == [days, days, timedelta(days=91) - 2 * days]
+
+
+def test_the_command_route_follows_a_shorter_settings_maximum(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    overlay = tmp_path / "overlay.yaml"
+    overlay.write_text(
+        "default_rows_window_days: 3\nmax_rows_window_days: 5\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("ONEX_LEDGER_QUERY_OVERLAY", str(overlay))
+    ages = (10, 20 * 24 * 60)
+    command = _ReadCommand([open_commitment_line(age) for age in ages], RUN_AT)
+
+    result, _ = _commitment_run(monkeypatch, command)
+
+    assert result.status == "completed", result.failure
+    assert len(result.outcomes) == len(ages)
+    assert max(command.windows) == timedelta(days=5)
+
+
+def test_a_row_on_the_cut_between_two_reads_is_returned_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    since = RUN_AT - timedelta(days=_declared_days() + 2, microseconds=-500_000)
+    cut = since.replace(microsecond=0) + timedelta(days=_declared_days())
+    line = f"{cut:%Y-%m-%dT%H:%M:%SZ} | STATUS | lane=a | on the cut"
+    command = _ReadCommand([line], RUN_AT)
+    monkeypatch.setattr(subprocess, "run", command)
+    source = CommandLedgerRowSource(["read"], timeout_seconds=30, row_limit=50)
+
+    read = source.read(ModelLedgerQuery(since=since, until=RUN_AT, row_type="STATUS"))
+
+    assert read.error is None
+    assert [row.raw for row in read.rows] == [line]
+    assert len(command.windows) == 2
