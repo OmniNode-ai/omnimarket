@@ -152,13 +152,13 @@ class InMemoryLedgerStore:
         since: datetime | None,
         until: datetime,
         kinds: tuple[str, ...],
-        contains: str | None,
+        contains: tuple[str, ...],
     ) -> tuple[ModelWorkLedgerRowRecord, ...]:
         return tuple(
             r
             for r in self.read_rows(since=since, until=until)
             if (not kinds or r.row_type in kinds)
-            and (not contains or contains in r.raw_row)
+            and all(text in r.raw_row for text in contains)
         )
 
     def read_parity_receipts(
