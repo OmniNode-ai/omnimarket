@@ -18,11 +18,16 @@ from omnibase_core.models.container.model_onex_container import ModelONEXContain
 from omnimarket.nodes.node_pr_landing_heal_effect.handlers.handler_pr_landing_heal import (
     AUTOBIND_PORT,
     HEAL_PORT,
+    ContractGitPort,
+    ContractMergePort,
+    ContractUnionHealPort,
     HandlerPrLandingHeal,
 )
 from omnimarket.nodes.node_pr_landing_heal_effect.models.model_pr_landing_heal import (
+    ModelAutobindDispatch,
     ModelHealEntry,
     ModelHealMergeRow,
+    ModelHealRepoState,
     ModelHealSettings,
     ModelHealState,
     ModelPrLandingHealRequest,
@@ -50,6 +55,7 @@ class Port:
         self.answers = list(answers)
         self.calls: list[tuple[str, str, str, str]] = []
         self.touched = touched
+        self.touch_calls: list[tuple[str, str, str, str]] = []
 
     def heal(
         self, subject: str, head_ref: str, head: str, base: str
@@ -60,16 +66,20 @@ class Port:
     def base_touches(
         self, subject: str, old_base: str, new_base: str, head: str
     ) -> bool | None:
+        self.touch_calls.append((subject, old_base, new_base, head))
         return self.touched
 
 
 class Autobind:
-    def __init__(self) -> None:
+    """A dispatch port answering from a script; ``dispatched`` once the script is used up."""
+
+    def __init__(self, *answers: tuple[str, str]) -> None:
+        self.answers = list(answers)
         self.calls: list[str] = []
 
     def dispatch(self, subject: str) -> tuple[str, str]:
         self.calls.append(subject)
-        return "dispatched", ""
+        return self.answers.pop(0) if self.answers else ("dispatched", "")
 
 
 class Container:
@@ -211,10 +221,14 @@ def merge_request(
 
 
 def merge_row(
-    number: int, head: str = HEAD, outcome: str = "failed", detail: str = REFUSED
+    number: int,
+    head: str = HEAD,
+    outcome: str = "failed",
+    detail: str = REFUSED,
+    kind: str = "merge",
 ) -> ModelHealMergeRow:
     return ModelHealMergeRow(
-        kind="merge",
+        kind=kind,
         subject=f"OmniNode-ai/omnimarket#{number}",
         head_sha=head,
         outcome=outcome,
@@ -269,6 +283,28 @@ def test_portheal_merge_refusal_past_the_tick_budget_waits() -> None:
     assert rows(result) == [("contract_heal", PR, "deferred")]
     assert result.outcomes[0].merge_refused
     assert port.calls == []
+
+
+@pytest.mark.parametrize(
+    "row",
+    [merge_row(837, outcome="merged"), merge_row(837, kind="arm")],
+    ids=["outcome-not-failed", "kind-not-merge"],
+)
+def test_portheal_only_a_failed_merge_row_is_healed(row: ModelHealMergeRow) -> None:
+    port = Port()
+    result = handle(merge_request(row), port)
+    assert result.outcomes == ()
+    assert port.calls == []
+
+
+def test_portheal_merge_heal_keeps_the_heals_running_elsewhere() -> None:
+    running = ModelHealRepoState(running={"omnibase_infra#5": HEAD})
+    state = ModelHealState(repos={"omnibase_infra": running})
+    result = handle(
+        merge_request(merge_row(837), state=state), Port(("healed", "pushed"))
+    )
+    assert rows(result) == [("contract_heal", PR, "healed")]
+    assert result.state.repos == {"omnibase_infra": running}
 
 
 def autobind_request(
@@ -375,3 +411,257 @@ def test_portheal_autobind_without_a_dispatch_port_fails_and_keeps_its_memory() 
     assert result.state == request.state
     assert result.terminal_failure_cause is not None
     assert "autobind port unresolved" in result.terminal_failure_cause
+
+
+def test_portheal_autobind_dispatches_no_more_than_the_read_budget() -> None:
+    other = "omnimarket#838"
+    autobind = Autobind()
+    result = handle(
+        ModelPrLandingHealRequest(
+            operation="autobind_redrive",
+            targets={PR: HEAD, other: HEAD},
+            declines={PR: DECLINE, other: DECLINE},
+            window_states={13448: "MERGED"},
+            read_budget=1,
+        ),
+        autobind=autobind,
+    )
+    assert rows(result) == [
+        ("autobind_redrive", PR, "dispatched"),
+        ("autobind_redrive", other, "skipped"),
+    ]
+    assert autobind.calls == [PR]
+
+
+def test_portheal_autobind_retries_a_failed_dispatch_for_the_same_window() -> None:
+    autobind = Autobind(("failed", "the producer refused"))
+    first = handle(autobind_request(), autobind=autobind)
+    assert rows(first) == [("autobind_redrive", PR, "failed")]
+    second = handle(autobind_request(first.state, declines={}), autobind=autobind)
+    assert rows(second) == [("autobind_redrive", PR, "dispatched")]
+    assert autobind.calls == [PR, PR]
+
+
+def test_portheal_contract_heal_drops_memory_of_prs_it_no_longer_targets() -> None:
+    state = ModelHealState(
+        memo={"omnimarket#1": ModelHealEntry(head=HEAD)},
+        repos={
+            "omnibase_infra": ModelHealRepoState(running={"omnibase_infra#5": HEAD})
+        },
+    )
+    request = ModelPrLandingHealRequest(
+        operation="contract_heal", targets={PR: HEAD}, state=state
+    )
+    result = handle(request, Port(("healed", "pushed")))
+    assert result.state.memo == {}
+    assert result.state.repos == {}
+
+
+def test_portheal_contract_heal_tries_a_moved_head_at_once() -> None:
+    state = ModelHealState(memo={PR: ModelHealEntry(head=HEAD, tick=100)})
+    request = ModelPrLandingHealRequest(
+        operation="contract_heal", tick=101, targets={PR: MOVED}, state=state
+    )
+    assert rows(handle(request, Port(("healed", "pushed")))) == [
+        ("contract_heal", PR, "healed")
+    ]
+
+
+def test_portheal_held_targets_need_no_heal_port() -> None:
+    holds = {PR: "a lane owns it", WINDOW: "a lane owns it"}
+    contract = handle(
+        ModelPrLandingHealRequest(
+            operation="contract_heal", targets={PR: HEAD}, holds=holds
+        )
+    )
+    assert rows(contract) == [("contract_heal", PR, "held")]
+    window = handle(window_request(1, holds=holds))
+    assert rows(window) == [("window_heal", WINDOW, "held")]
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        merge_request(
+            merge_row(837),
+            state=ModelHealState(memo={"omnimarket#1": ModelHealEntry(head=HEAD)}),
+        ),
+        window_request(101, refused_window(), head=MOVED),
+    ],
+    ids=["merge_conflict_heal", "window_heal"],
+)
+def test_portheal_heal_without_a_port_fails_and_keeps_its_memory(
+    request_: ModelPrLandingHealRequest,
+) -> None:
+    result = handle(request_)
+    assert result.outcomes == ()
+    assert result.state == request_.state
+    assert result.terminal_failure_cause is not None
+    assert "heal port unresolved" in result.terminal_failure_cause
+
+
+def test_portheal_merge_heal_needs_the_tick_budget() -> None:
+    request = ModelPrLandingHealRequest(
+        operation="merge_conflict_heal", targets={PR: HEAD}
+    )
+    with pytest.raises(ValueError, match="tick_budget_s"):
+        handle(request)
+
+
+def test_portheal_merge_row_without_a_head_is_not_healed() -> None:
+    result = handle(merge_request(merge_row(837, head=""), targets={PR: ""}), Port())
+    assert result.outcomes == ()
+
+
+def test_portheal_merge_heal_that_just_fits_the_tick_budget_runs() -> None:
+    result = handle(
+        merge_request(merge_row(837), elapsed_s=1260.0), Port(("healed", "pushed"))
+    )
+    assert rows(result) == [("contract_heal", PR, "healed")]
+
+
+def test_portheal_merge_heal_leaves_the_request_state_as_it_was() -> None:
+    request = merge_request(merge_row(837))
+    handle(request, Port(("refused", "no")))
+    assert request.state == ModelHealState()
+
+
+def test_portheal_window_memory_lasts_while_the_window_is_open() -> None:
+    def request(open_subjects: tuple[str, ...]) -> ModelPrLandingHealRequest:
+        return ModelPrLandingHealRequest(
+            operation="window_heal",
+            targets={},
+            open_subjects=open_subjects,
+            state=refused_window(),
+        )
+
+    assert handle(request((WINDOW,))).state.window_memo == refused_window().window_memo
+    assert handle(request(())).state.window_memo == {}
+
+
+def test_portheal_refused_window_records_its_base_and_a_moved_head_is_tried() -> None:
+    first = handle(window_request(10), Port(("refused", "no")))
+    assert first.state.window_memo[WINDOW].base == BASE
+    moved = handle(
+        window_request(11, first.state, head=MOVED), Port(("healed", "pushed"))
+    )
+    assert rows(moved) == [("window_heal", WINDOW, "healed")]
+
+
+def test_portheal_window_asks_what_the_base_advance_touched() -> None:
+    port = Port(touched=False)
+    handle(window_request(101, refused_window(), base_head=ADVANCED), port)
+    assert port.touch_calls == [(WINDOW, BASE, ADVANCED, HEAD)]
+
+
+def test_portheal_window_port_that_cannot_read_the_base_waits_for_the_backoff() -> None:
+    class HealOnly:
+        def heal(
+            self, subject: str, head_ref: str, head: str, base: str
+        ) -> tuple[str, str]:
+            return "healed", "pushed"
+
+    request = window_request(101, refused_window(), base_head=ADVANCED)
+    assert handle(request, cast(Port, HealOnly())).outcomes == ()
+
+
+def test_portheal_window_head_that_moved_under_the_heal_is_forgotten() -> None:
+    result = handle(window_request(200, refused_window()), Port(("head-moved", "")))
+    assert result.state.window_memo == {}
+
+
+def test_portheal_union_port_over_a_git_that_cannot_read_the_base_says_none() -> None:
+    port = ContractUnionHealPort(
+        cast(ContractGitPort, object()), cast(ContractMergePort, object())
+    )
+    assert port.base_touches(PR, BASE, ADVANCED, HEAD) is None
+
+
+def test_portheal_autobind_records_the_window_and_time_of_a_redrive() -> None:
+    request = autobind_request()
+    result = handle(request, autobind=Autobind())
+    assert result.outcomes[0].window == "OCC#13448"
+    assert result.state.autobind_dispatched[f"{PR}@{HEAD}"] == (
+        ModelAutobindDispatch(
+            window=13448, at="2026-10-02T12:00:00Z", outcome="dispatched"
+        ),
+    )
+    assert request.state == ModelHealState()
+
+
+def test_portheal_autobind_keeps_memory_only_of_live_pull_requests() -> None:
+    gone, kept = f"omnimarket#1@{HEAD}", f"omnimarket#2@{HEAD}"
+    tried = (ModelAutobindDispatch(window=1, outcome="dispatched"),)
+    result = handle(
+        ModelPrLandingHealRequest(
+            operation="autobind_redrive",
+            targets={PR: HEAD},
+            open_subjects=("omnimarket#2",),
+            state=ModelHealState(
+                autobind_seen={gone: 1, kept: 1},
+                autobind_dispatched={gone: tried, kept: tried},
+            ),
+        )
+    )
+    assert result.state.autobind_seen == {kept: 1}
+    assert result.state.autobind_dispatched == {kept: tried}
+
+
+@pytest.mark.parametrize(
+    "declines",
+    [
+        {"omnimarket#9": DECLINE},
+        {PR: "reason=skip:PR_DRAFT batch window companion: OCC#13448"},
+    ],
+    ids=["not-a-target", "another-reason-naming-a-window"],
+)
+def test_portheal_autobind_records_no_window_for_that_decline(
+    declines: dict[str, str],
+) -> None:
+    result = handle(autobind_request(declines=declines), autobind=Autobind())
+    assert result.terminal_failure_cause is None
+    assert result.outcomes == ()
+    assert result.state.autobind_seen == {}
+
+
+def test_portheal_autobind_newer_decline_for_another_reason_clears_the_window() -> None:
+    waiting = handle(autobind_request(window="OPEN"), autobind=Autobind())
+    result = handle(
+        autobind_request(waiting.state, declines={PR: "reason=skip:PR_DRAFT"}),
+        autobind=Autobind(),
+    )
+    assert result.outcomes == ()
+    assert result.state.autobind_seen == {}
+
+
+def test_portheal_autobind_dispatch_that_raises_is_an_error_row() -> None:
+    class Broken(Autobind):
+        def dispatch(self, subject: str) -> tuple[str, str]:
+            raise RuntimeError("producer unreachable")
+
+    result = handle(autobind_request(), autobind=Broken())
+    assert rows(result) == [("autobind_redrive", PR, "error")]
+    assert result.outcomes[0].detail == "RuntimeError: producer unreachable"
+
+
+def test_portheal_autobind_resolves_its_port_once_a_pass() -> None:
+    resolved: list[type] = []
+
+    class Counting(Container):
+        def get_service(self, protocol: type) -> object:
+            resolved.append(protocol)
+            return super().get_service(protocol)
+
+    other = "omnimarket#838"
+    request = ModelPrLandingHealRequest(
+        operation="autobind_redrive",
+        targets={PR: HEAD, other: HEAD},
+        declines={PR: DECLINE, other: DECLINE},
+        window_states={13448: "MERGED"},
+        read_budget=2,
+    )
+    handler = HandlerPrLandingHeal(
+        cast(ModelONEXContainer, Counting(autobind=Autobind()))
+    )
+    assert len(handler.handle(request).outcomes) == 2
+    assert resolved == [AUTOBIND_PORT]
