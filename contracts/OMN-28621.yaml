@@ -11,6 +11,16 @@ delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+# Second-worker reading of the acceptance records, at head 24dbc46042873722b49bc65c141ddd828590c83e. AC1 and AC2 are
+# not accepted at that head and have no record.
+context:
+  ac_binding_provenance:
+    dod-omn28621-names-the-difference:
+      - label: AC3
+        criterion_hash: "b553532c1e993056d5235df3987d6e21cf9e8943bd924ecf069d92747fe832bb"
+        proposed_by: "lane=q-rsd-startseen-1225"
+        accepted_by: "lane=q-rsd-startreader-1415"
+        accepted_at: "2026-12-27T15:08:00Z"
 requirements:
   - id: req-omn28621-start-look
     statement: One look at the finished job text writes down what it saw and changes no start.
