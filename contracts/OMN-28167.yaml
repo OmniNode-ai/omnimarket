@@ -10,6 +10,13 @@ delivers: ["AC42"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28167-stall-alert-logs-once:
+      - label: AC42
+        criterion_hash: 'sha256:889b23ac797a1c49842c138052fd94b4cd4d26b98f30e117ef5c3a9f61226fdb'
+        accepted_by: 'lane=reader-0518'
+        accepted_at: '2026-12-27T06:53:08Z'
 requirements:
   - id: "req-omn28167-local-servers-from-the-store"
     statement: "A runtime that declares a settings store knows the model servers the store names."
