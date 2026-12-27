@@ -27,7 +27,7 @@ requirements:
   - id: AC5
     statement: 'AC5: every number that the factory''s nodes write under a limit''s name is named in one committed list, a new one is refused, one that left the tree must leave the list, and the list cannot grow past the merge base'
   - id: AC8
-    statement: 'AC8: the integration publisher sends the next full copy when the seconds held by the store record `integration_publish_limits` have passed since the last one, and while that record is unread each pass sends a full copy of every row it retains and writes a line naming the record'
+    statement: 'AC8: isolated: the integration publisher sends the next full copy when the seconds held by the store record `integration_publish_limits` have passed since the last one, and while that record is unread each pass sends a full copy of every row it retains and writes a line naming the record'
 evidence_requirements:
 - kind: tests
   description: Run the limits tests.
