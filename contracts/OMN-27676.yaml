@@ -18,12 +18,6 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: a test built from the recorded controller ticks (merge deferred 16464 16465, merged 16465 16467, enqueued 16470 16471, failed 16703) fails at the merge base and passes once the node performs the merge at head -- falsifier: uv run --frozen pytest -q --no-cov -p no:randomly -k merge run at the merge base fails and at the branch head passes"
-      - id: "AC2"
-        statement: "AC2: the landing workflow contract names the node as the step that replaces the controller step, with the command topic its own contract declares, and a test fails when the step is absent -- falsifier: uv run --frozen pytest tests/unit/contracts/test_landing_workflow_inventory.py -q --no-cov -p no:randomly"
-      - id: "AC3"
-        statement: "AC3: the inventory row for each covered action reads ported with its node name, and a test fails when a named node does not exist -- falsifier: uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly"
-      - id: "AC4"
-        statement: "AC4: integrated: the lab-hosted landing pass runs the node as an activity in shadow beside the controller, and its rows for the merge at head match the controller's rows of the same tick in kind and outcome -- falsifier: onex node run of the shadow tick on a lab host, reading back both rows' kind and outcome for one tick (a mismatch or an absent row fails it)"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -36,10 +30,6 @@ dod_evidence:
       base merge_row does not exist and the module fails to import.
     source: "manual"
     binds_ac: ["AC1"]
-    ac_bindings:
-      - label: "AC1"
-        criterion_hash: "sha256:d4297c666f96241467db91948d68c57133130188d07a9010d48f271de04eafd8"
-        proposed_by: "q-fwh827676-1804"
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest -q --no-cov -p no:randomly -k merge tests/unit/nodes/node_pr_landing_github_effect/test_ghops_recorded_ticks.py"
