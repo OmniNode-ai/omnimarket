@@ -23,6 +23,10 @@ from omnibase_infra.runtime.boundary_failure_terminal import (
     ModelBoundaryFailureTerminal,
 )
 
+from omnimarket.enums.enum_delegation_acceptance import (
+    EnumDelegationAcceptanceDecision,
+    EnumDelegationAcceptanceReason,
+)
 from omnimarket.handlers.overlay_store.overlay_errors import (
     NodeOverlayStoreUnansweredError,
 )
@@ -46,6 +50,9 @@ from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
 from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
     HandlerDelegationWorkflow,
 )
+from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_escalation_attempt import (
+    ModelDelegationEscalationAttempt,
+)
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_request import (
     ModelDelegationRequest,
 )
@@ -62,6 +69,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("stub_provider_quota_rea
 _OVERLAY = "node_delegation_code_budget_compute"
 _RECORDED = f"{_OVERLAY}: the settings store did not answer (ConnectionError)"
 _STORE = EnumDelegationTerminalFailureCause.SETTINGS_STORE_UNAVAILABLE
+_GATE = EnumDelegationTerminalFailureCause.QUALITY_GATE_REFUSED
 
 
 def _attempt(error_message: str) -> ModelDelegateSkillAttemptRecord:
@@ -90,6 +98,32 @@ def test_the_recorded_message_names_the_settings_store(message: str) -> None:
 def test_another_stores_silence_is_still_a_provider_error() -> None:
     assert (
         resolve_terminal_failure_cause((), error_message="the store did not answer")
+        is EnumDelegationTerminalFailureCause.PROVIDER_ERROR
+    )
+
+
+def _gate_refused_attempt(error_message: str) -> ModelDelegateSkillAttemptRecord:
+    return _attempt(error_message).model_copy(
+        update={
+            "acceptance_decision": EnumDelegationAcceptanceDecision.CLIMB,
+            "acceptance_reason": (
+                EnumDelegationAcceptanceReason.DETERMINISTIC_FLOOR_FAILED
+            ),
+        }
+    )
+
+
+def test_a_gate_decided_ladder_keeps_the_gate_cause() -> None:
+    attempts = [_gate_refused_attempt(""), _attempt(_RECORDED)]
+
+    assert resolve_terminal_failure_cause(attempts, error_message=_RECORDED) is _GATE
+
+
+def test_an_earlier_rungs_store_silence_does_not_decide_the_run() -> None:
+    attempts = [_attempt(_RECORDED), _attempt("HTTP 500 from the provider")]
+
+    assert (
+        resolve_terminal_failure_cause(attempts)
         is EnumDelegationTerminalFailureCause.PROVIDER_ERROR
     )
 
@@ -185,7 +219,9 @@ def test_the_routing_leg_terminal_names_the_settings_store(
     assert _failed_terminal(events).terminal_failure_cause is _STORE
 
 
-def test_the_inference_leg_terminal_names_the_settings_store() -> None:
+def _inference_leg_terminal(
+    earlier_rung: ModelDelegationEscalationAttempt | None,
+) -> ModelDelegationResult:
     correlation_id = uuid4()
     handler = _accepted_workflow(correlation_id)
     handler.handle_routing_decision(
@@ -204,6 +240,9 @@ def test_the_inference_leg_terminal_names_the_settings_store() -> None:
         )
     )
 
+    if earlier_rung is not None:
+        handler.workflows[correlation_id].escalation_history.append(earlier_rung)
+
     events = handler.handle_inference_response(
         ModelInferenceResponseData(
             correlation_id=correlation_id,
@@ -214,4 +253,36 @@ def test_the_inference_leg_terminal_names_the_settings_store() -> None:
         )
     )
 
-    assert _failed_terminal(events).terminal_failure_cause is _STORE
+    return _failed_terminal(events)
+
+
+def _earlier_rung(**overrides: Any) -> ModelDelegationEscalationAttempt:
+    return ModelDelegationEscalationAttempt.model_validate(
+        {
+            "tier_name": "free_local",
+            "model_used": "local/routing-test-model",
+            "quality_score": 0.2,
+            "latency_ms": 1,
+            "fallback_recommended": True,
+            "attempted_at": datetime.now(UTC),
+            "acceptance_decision": EnumDelegationAcceptanceDecision.CLIMB,
+            "acceptance_reason": EnumDelegationAcceptanceReason.PROVIDER_CALL_FAILED,
+            **overrides,
+        }
+    )
+
+
+def test_the_inference_leg_terminal_names_the_settings_store() -> None:
+    assert _inference_leg_terminal(None).terminal_failure_cause is _STORE
+
+
+def test_the_inference_leg_keeps_the_gate_cause() -> None:
+    terminal = _inference_leg_terminal(
+        _earlier_rung(
+            acceptance_reason=(
+                EnumDelegationAcceptanceReason.DETERMINISTIC_FLOOR_FAILED
+            )
+        )
+    )
+
+    assert terminal.terminal_failure_cause is _GATE
