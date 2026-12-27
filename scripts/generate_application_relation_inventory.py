@@ -209,11 +209,8 @@ def _service_migration_sql() -> str:
     )
 
 
-def _load_contracts() -> tuple[
-    dict[str, list[dict[str, Any]]], dict[str, dict[str, Any]]
-]:
+def _load_contracts() -> dict[str, list[dict[str, Any]]]:
     declarations: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    contracts: dict[str, dict[str, Any]] = {}
     required = {"name", "database_ref", "schema", "migration", "access", "role"}
 
     def validate_declaration(path: Path, declaration: Any) -> dict[str, Any]:
@@ -247,7 +244,6 @@ def _load_contracts() -> tuple[
             or {}
         )
         node = path.parent.name
-        contracts[node] = payload
         for raw_declaration in (payload.get("db_io") or {}).get("db_tables") or []:
             declaration = validate_declaration(path, raw_declaration)
             if declaration["database_ref"] != "application":
@@ -273,7 +269,7 @@ def _load_contracts() -> tuple[
         item["node"] = SERVICE_OWNER
         item["contract"] = str(SERVICE_MANIFEST.relative_to(REPO_ROOT))
         declarations[str(declaration["name"]).lower()].append(item)
-    return declarations, contracts
+    return declarations
 
 
 def _source_readers(table_names: set[str]) -> dict[str, set[str]]:
@@ -321,7 +317,7 @@ def _target_schema(
 
 def build_inventory() -> dict[str, Any]:
     """Return a deterministic source-only relation inventory."""
-    declarations, _contracts = _load_contracts()
+    declarations = _load_contracts()
     sources: dict[tuple[str, str], set[str]] = defaultdict(set)
     owners: dict[tuple[str, str], set[str]] = defaultdict(set)
     current_schemas: dict[tuple[str, str], set[str]] = defaultdict(set)

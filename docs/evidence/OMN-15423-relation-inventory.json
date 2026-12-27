@@ -5083,7 +5083,9 @@
       "owner_declaration": "node_projection_delegation",
       "partitioning": [],
       "producer": "node_projection_delegation",
-      "readers": [],
+      "readers": [
+        "node_projection_dlq_redrive_effect"
+      ],
       "target_schema": "public",
       "writers": [
         "node_projection_delegation",
@@ -5599,6 +5601,7 @@
         "node_projection_delegation",
         "node_projection_delegation_capability_map",
         "node_projection_delegation_disposition",
+        "node_projection_dlq_redrive_effect",
         "node_projection_live_events",
         "node_projection_metering_summary",
         "node_projection_pattern_learning",
@@ -9713,6 +9716,7 @@
         "node_delegation_second_arm_scheduled_effect",
         "node_dev_deploy_reading_effect",
         "node_dev_identity_provision_effect",
+        "node_dod_verify",
         "node_dropped_work_audit_scheduled_effect",
         "node_eval_tracking_schedule_compute",
         "node_failure_alarm_router_effect",
