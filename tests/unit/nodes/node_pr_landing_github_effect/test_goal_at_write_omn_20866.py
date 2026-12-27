@@ -763,3 +763,53 @@ async def test_goal_at_write_the_same_reader_switched_off_binds_no_more(
     result, writes = await queued.send(after_seconds=660)
     assert writes == []
     assert result.detail == f"{_DENIED}: binding_missing"
+
+
+_AT = T0 + timedelta(seconds=30)
+_HOLD = {
+    "verdict": EnumPrLandingGoalVerdict.HELD,
+    "reason": "out of scope",
+    "observed_at": _AT,
+}
+_APPROVAL = {"observed_at": _AT}
+
+
+@pytest.mark.parametrize("write", WRITES)
+@pytest.mark.parametrize(
+    "arrival",
+    [
+        (_APPROVAL, _HOLD),
+        (_HOLD, _APPROVAL),
+        (_APPROVAL, _HOLD, _APPROVAL),
+    ],
+    ids=["hold_after", "approval_after", "approval_replayed"],
+)
+async def test_goal_at_write_a_hold_of_the_same_time_stays(
+    write: str, arrival: tuple[dict[str, Any], ...]
+) -> None:
+    """Two answers of one head at one observation time: the hold, in either order."""
+    queued = await _queued(write)
+    for judgment in arrival:
+        await queued.judge(**judgment)
+    assert (await queued.row()).goal.verdict is EnumPrLandingGoalVerdict.HELD
+    result, writes = await queued.send()
+    await _assert_refused_up_to_the_record(queued, result, writes, "goal_held")
+
+
+@pytest.mark.parametrize("write", WRITES)
+async def test_goal_at_write_only_a_strictly_newer_observation_lifts_a_hold(
+    write: str,
+) -> None:
+    queued = await _queued(write)
+    await queued.judge(**_HOLD)
+    await queued.judge(observed_at=_AT + timedelta(microseconds=1))
+    assert (await queued.row()).goal.verdict is EnumPrLandingGoalVerdict.ADMITTED
+
+
+@pytest.mark.parametrize("write", WRITES)
+async def test_goal_at_write_an_identical_replay_changes_nothing(write: str) -> None:
+    queued = await _queued(write)
+    await queued.judge(**_APPROVAL)
+    _, version = await queued.store.load(queued.key)
+    await queued.judge(**_APPROVAL)
+    assert (await queued.store.load(queued.key))[1] == version

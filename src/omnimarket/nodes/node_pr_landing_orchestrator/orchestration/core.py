@@ -41,6 +41,9 @@ from uuid import UUID, uuid5
 
 from pydantic import BaseModel
 
+from omnimarket.enums.enum_pr_landing_goal_verdict import (
+    EnumPrLandingGoalVerdict,
+)
 from omnimarket.enums.enum_pr_landing_refusal_detail import (
     is_known_refusal,
 )
@@ -1163,6 +1166,18 @@ def _on_goal_judged(
         return PrLandingStepResult(row=None, dropped_reason="terminal row")
     if row.goal is not None and message.observed_at < row.goal.observed_at:
         return PrLandingStepResult(row=None, dropped_reason="older goal judgment")
+    if (
+        row.goal is not None
+        and (row.goal.head_sha, row.goal.observed_at)
+        == (message.head_sha, message.observed_at)
+        and not (
+            message.verdict is EnumPrLandingGoalVerdict.HELD
+            and row.goal.verdict is not EnumPrLandingGoalVerdict.HELD
+        )
+    ):
+        # Two answers of one head at one time: the hold stays in either order of
+        # arrival, and a replay changes nothing. Only a newer observation lifts it.
+        return PrLandingStepResult(row=None, dropped_reason="goal judgment kept")
     leg = _Leg(
         row,
         now=max(message.observed_at, row.updated_at),
