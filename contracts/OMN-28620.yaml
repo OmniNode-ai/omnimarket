@@ -11,27 +11,29 @@ delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-# Second-worker reading of the acceptance records, at head 2416a310012198943ed87b1bf82105a7aba30ae8.
+# Second-worker reading of the acceptance records, at head a76d48730cf76c45e0523502d924c7f5f52ac16f, after the logic moved
+# into node handler files. The first such reading, by lane=q-bindingreader-1430, was at head
+# 2416a310012198943ed87b1bf82105a7aba30ae8.
 context:
   ac_binding_provenance:
     dod-omn28620-once:
       - label: AC1
         criterion_hash: "f1d9899f7dbc7d9b8c22cdd421092b1f4ddf899b75d988bd4f72fa8aae77cf82"
         proposed_by: "lane=q-bindingseen-1225"
-        accepted_by: "lane=q-bindingreader-1430"
-        accepted_at: "2026-12-27T15:41:00Z"
+        accepted_by: "lane=q-rsd-bindingreader2-2110"
+        accepted_at: "2026-12-27T22:10:00Z"
     dod-omn28620-four-answers:
       - label: AC2
         criterion_hash: "b0121d158921598f1f8097ecb479202aa38e36a83da7826558507c0725ba58c9"
         proposed_by: "lane=q-bindingseen-1225"
-        accepted_by: "lane=q-bindingreader-1430"
-        accepted_at: "2026-12-27T15:41:00Z"
+        accepted_by: "lane=q-rsd-bindingreader2-2110"
+        accepted_at: "2026-12-27T22:10:00Z"
     dod-omn28620-not-judged:
       - label: AC3
         criterion_hash: "f8c8f196bfb6ab739291d52efb7640bd9199551386f08df86af799f6028d7aa8"
         proposed_by: "lane=q-bindingseen-1225"
-        accepted_by: "lane=q-bindingreader-1430"
-        accepted_at: "2026-12-27T15:41:00Z"
+        accepted_by: "lane=q-rsd-bindingreader2-2110"
+        accepted_at: "2026-12-27T22:10:00Z"
 requirements:
   - id: req-omn28620-first-look
     statement: A bad proof entry is seen when the contract is first complete, and nothing changes because of it.
