@@ -178,6 +178,11 @@ def test_lab_line_control_red_is_not_excused_about_the_head(
     assert not passed(lab(f"exit 0; {about_the_head}"))
 
 
+def test_lab_line_head_failure_takes_an_earlier_pass_away() -> None:
+    newest = f"{lab('exit 0')}\n\n{lab('exited with 1')}"
+    assert not passed(newest)
+
+
 @pytest.mark.parametrize("rest", ["3 failed", "exit-code=0; exit 01", "exit 1"])
 def test_lab_line_head_failure_leaves_a_refused_line_refused(rest: str) -> None:
     assert not passed(lab(rest))

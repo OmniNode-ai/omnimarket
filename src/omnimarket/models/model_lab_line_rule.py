@@ -34,11 +34,6 @@ class ModelLabLineRule(BaseModel):
     lab_baseline: (
         str  # a regex; a failed clause about the base or the state before the change
     )
-    lab_nonzero_exit: str  # a regex for an exit code other than zero
-    lab_zero_counts: str  # a regex for a count of no failures, removed before a failure is looked for
-    lab_failure_trace: (
-        str  # a regex; with lab_failed, the words that are a trace of a failure
-    )
     # OMN-28654: the second check, on the head's own words. It is the landing proof gate handler's
     # ``load_head_lab_line_rule``, and it can only take a pass away.
     lab_head_failed: (

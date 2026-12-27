@@ -5,7 +5,7 @@ ticket_id: OMN-28638
 title: "The lab proof is read together with its author"
 summary: >-
   One function in the landing proof gate's handler answers, for one full head, whether the newest eligible lab line
-  with a result on it records a pass, reading each text together with its author. The landing proof gate answers through it, and the auto-merge workflow hands it
+  that names it records a pass, reading each text together with its author. The landing proof gate answers through it, and the auto-merge workflow hands it
   the author, the fork state and each comment's author, then arms only the head that was proved. The integrated
   reading over recorded pull requests stays open.
 delivers: [AC1, AC2, AC3]
@@ -66,6 +66,28 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/models/test_lab_line_proof.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn28638-newest-line-decides
+    description: >-
+      The newest eligible lab line that names the head decides, and only a recorded pass on it passes: a later line
+      with other words, or none, gives no pass. It supersedes the earlier claim on AC1, whose acceptance was made at
+      an earlier head; no second worker has checked AC1 at this one.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/models/test_lab_line_proof.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+    supersedes_ac_binding:
+      - item: dod-omn28638-function
+        label: AC1
+        reason_kind: superseded_by
+        superseded_by: dod-omn28638-newest-line-decides
+        reason: >-
+          The rule of the function changed after the acceptance: the newest line naming the head now decides whatever
+          its words are, so that acceptance does not cover this head.
+        retired_by: q-rsd-proofstrict-2325
+        retired_at: "2026-12-27T23:39:22Z"
   - id: dod-omn28638-workflow-hands-authors
     description: The workflow's own step hands the authors over and input without them is unread.
     source: manual

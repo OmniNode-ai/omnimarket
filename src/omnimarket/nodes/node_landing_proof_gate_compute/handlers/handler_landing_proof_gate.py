@@ -6,9 +6,9 @@ A pull request merges only when the lab proof it carries is for the change that 
 do-not-land. The answer is PROVEN or DRAFT; a DRAFT names every reason. It fails closed: a proof, a patch id or a
 ledger that cannot be read answers DRAFT with the reason "proof unreadable".
 
-* The text is read together with its author (``read_lab_proof``): the newest eligible Lab line with a result on the
-  head decides, a pass or any trace of a failure; a line naming the head with neither cancels nothing. A head that
-  eligible lines name without a pass is a final DRAFT. Only when no eligible line names the head may an eligible
+* The text is read together with its author (``read_lab_proof``): the newest eligible Lab line that names the head
+  decides, and the head passes only when that line records a pass. Any other words on it, or none, give no pass. A head
+  whose deciding line records no pass is a final DRAFT. Only when no eligible line names the head may an eligible
   passing line for another commit count, if that commit has the head's patch id (``base...sha``), so only a base
   merge may differ. Unread input is DRAFT before any exemption.
 * A change to a grader, check, gate or judge also names a known good answer that passed and a known bad one that failed.
@@ -78,20 +78,6 @@ def load_head_lab_line_rule() -> ModelLabLineRule:
     return _HeadLabLineRule(**load_lab_line_rule().model_dump())
 
 
-def _verdict_on_head(rule: ModelLabLineRule, record: str) -> bool | None:
-    if rule.passes(record):
-        return True
-    said = re.sub(rule.lab_command, "", record)
-    said = re.sub(rule.lab_zero_counts, "", said)
-    if (
-        re.search(rule.lab_failed, said)
-        or re.search(rule.lab_nonzero_exit, said)
-        or re.search(rule.lab_failure_trace, said)
-    ):
-        return False
-    return None
-
-
 def read_lab_proof(request: ModelLabProofRequest) -> ModelLabProofResult:
     if (
         _FULL_HEAD.fullmatch(request.head) is None
@@ -115,7 +101,7 @@ def read_lab_proof(request: ModelLabProofRequest) -> ModelLabProofResult:
 
     rule = load_head_lab_line_rule()
     head_lower = request.head.lower()
-    decided_passed: bool | None = None
+    decided_passed = False
     decided_in_body = False
     decided_by_comment: int | None = None
     names_head = False
@@ -133,11 +119,9 @@ def read_lab_proof(request: ModelLabProofRequest) -> ModelLabProofResult:
             record = rule.records(lines, i)
             if any(head_lower.startswith(name.lower()) for name in names):
                 names_head = True
-                verdict = _verdict_on_head(rule, record)
-                if verdict is not None:
-                    decided_passed = verdict
-                    decided_in_body = is_body
-                    decided_by_comment = None if is_body else comment_index
+                decided_passed = rule.passes(record)
+                decided_in_body = is_body
+                decided_by_comment = None if is_body else comment_index
             else:
                 has_other_named = True
                 if rule.passes(record):
