@@ -1,0 +1,944 @@
+{
+ "messages": [
+  {
+   "correlation_id": "b358f61f-3747-5061-bacc-7d718422b8f5",
+   "envelope_id": "28992196-a8fd-55ce-9915-124f203ce299",
+   "model": "ModelPrLandingAutobindPrompt",
+   "payload": {
+    "block_reason": "receipt_evidence_source_autobind",
+    "correlation_id": "3d88a7a1-ca43-5a9a-93f4-8cb3c9b553e4",
+    "pr_number": 4242,
+    "repo": "OmniNode-ai/omnimarket",
+    "requested_at": "2026-09-27T08:00:00Z",
+    "ticket_id": "OMN-19829"
+   }
+  },
+  {
+   "correlation_id": "eb15a834-b1d6-5184-854a-cc15af5b3df6",
+   "envelope_id": "02ea7c5b-34ff-5162-8c94-c92da17d368a",
+   "model": "ModelPrLandingGithubCompletedIngress",
+   "payload": {
+    "check_runs": [],
+    "correlation_id": "3a50a226-b789-5fe8-a960-9564271db2a0",
+    "etag": "W/\"e\"",
+    "head_sha": null,
+    "http_statuses": [
+     200
+    ],
+    "mode": "enforce",
+    "not_modified": false,
+    "operation": "read_pr_state",
+    "pr_number": 4242,
+    "pr_state": {
+     "auto_merge_allowed": null,
+     "auto_merge_armed": false,
+     "auto_merge_method": null,
+     "base_ref": "dev",
+     "base_sha": null,
+     "draft": false,
+     "head_sha": "1111111111111111111111111111111111111111",
+     "in_merge_queue": null,
+     "labels": [],
+     "merge_queue_enabled": null,
+     "mergeable_state": null,
+     "merged": false,
+     "pr_node_id": "PR_kwDOtest0000000001",
+     "pr_number": 4242,
+     "state": "open",
+     "title": "feat(OMN-19829): land the orchestrator"
+    },
+    "quota": {
+     "identity": "GITHUB_TOKEN",
+     "limit": 5000,
+     "remaining": 4000,
+     "reset": 1790496983,
+     "resource": "core",
+     "used": 1000
+    },
+    "repository": "OmniNode-ai/omnimarket",
+    "requests": [
+     {
+      "if_none_match": null,
+      "method": "GET",
+      "path": "/repos/OmniNode-ai/omnimarket/pulls/4242"
+     }
+    ]
+   }
+  },
+  {
+   "correlation_id": "054d30c0-21bb-5cff-8101-43be71219632",
+   "envelope_id": "10b2cb75-3612-533e-8701-bc508e71707a",
+   "model": "ModelPrLandingGoalJudgedIngress",
+   "payload": {
+    "correlation_id": "7bfedc67-e2ad-5a91-ae4d-88313a7bfff2",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "observed_at": "2026-09-27T08:00:00Z",
+    "pr_number": 4242,
+    "repository": "OmniNode-ai/omnimarket",
+    "verdict": "admitted"
+   }
+  },
+  {
+   "correlation_id": "d544536d-75f6-577c-9f0f-61b43bf12e26",
+   "envelope_id": "28be22c9-c7c8-5def-a24d-2d4897bd06a6",
+   "model": "ModelPrLandingGithubCompletedIngress",
+   "payload": {
+    "check_runs": [
+     {
+      "app_slug": "github-actions",
+      "check_run_id": 1,
+      "check_suite_id": null,
+      "conclusion": "success",
+      "details_url": "https://github.com/OmniNode-ai/omnimarket/actions/runs/1/job/1",
+      "head_sha": "1111111111111111111111111111111111111111",
+      "name": "ci",
+      "status": "completed"
+     }
+    ],
+    "correlation_id": "873f15dc-46de-569c-94c2-b1115f116dfe",
+    "etag": "W/\"e\"",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "http_statuses": [
+     200
+    ],
+    "mode": "enforce",
+    "not_modified": false,
+    "operation": "read_head_checks",
+    "pr_number": 4242,
+    "pr_state": null,
+    "quota": {
+     "identity": "GITHUB_TOKEN",
+     "limit": 5000,
+     "remaining": 4000,
+     "reset": 1790496983,
+     "resource": "core",
+     "used": 1000
+    },
+    "repository": "OmniNode-ai/omnimarket",
+    "requests": [
+     {
+      "if_none_match": null,
+      "method": "GET",
+      "path": "/repos/OmniNode-ai/omnimarket/commits/1111111111111111111111111111111111111111/check-runs?filter=all&per_page=100&page=1"
+     }
+    ]
+   }
+  }
+ ],
+ "recorded_from": "99eb0c98be66afcbad0ef5e566caadf716336add",
+ "restarted": [
+  {
+   "lost_clearing": false,
+   "published": [
+    {
+     "payload": {
+      "from_state": "CHECKS_PENDING",
+      "head_sha": "1111111111111111111111111111111111111111",
+      "intents": [
+       {
+        "agent_reason": null,
+        "check_runs": [],
+        "command_id": null,
+        "detail": null,
+        "head_sha": "1111111111111111111111111111111111111111",
+        "kind": "github.arm",
+        "pr_number": 4242,
+        "repository": "OmniNode-ai/omnimarket",
+        "target_pr": null
+       }
+      ],
+      "pr_number": 4242,
+      "repository": "OmniNode-ai/omnimarket",
+      "seq": 3,
+      "to_state": "READY",
+      "transitioned_at": "2026-09-27T08:00:00Z",
+      "trigger": "verdict_green",
+      "withheld_reason": null
+     },
+     "topic": "onex.evt.omnimarket.pr-landing-transitioned.v1"
+    },
+    {
+     "payload": {
+      "armed_method": null,
+      "base_ref": null,
+      "comment_body": null,
+      "correlation_id": "86aaf288-a330-5622-8570-19f61493f615",
+      "etag": null,
+      "frozen_base_ref": "dev",
+      "frozen_base_sha": null,
+      "head_sha": "1111111111111111111111111111111111111111",
+      "job_id": null,
+      "merge_method": "SQUASH",
+      "mode": "dry_run",
+      "new_base": null,
+      "operation": "arm_auto_merge",
+      "pr_node_id": "PR_kwDOtest0000000001",
+      "pr_number": 4242,
+      "repository": "OmniNode-ai/omnimarket",
+      "run_ids": []
+     },
+     "topic": "onex.cmd.omnimarket.pr-landing-github-requested.v1"
+    }
+   ],
+   "refused": null,
+   "row": {
+    "in_flight": false,
+    "payload": {
+     "agent_needed_sent": [],
+     "base_ref": "dev",
+     "base_sha": null,
+     "bound_expired_for": null,
+     "check_runs": [
+      {
+       "check": "ci",
+       "run_id": 1
+      }
+     ],
+     "conflict_requested": [],
+     "dispatches": 3,
+     "effect_in_flight": {
+      "correlation_id": "86aaf288-a330-5622-8570-19f61493f615",
+      "intent": {
+       "agent_reason": null,
+       "check_runs": [],
+       "command_id": null,
+       "detail": null,
+       "head_sha": "1111111111111111111111111111111111111111",
+       "kind": "github.arm",
+       "pr_number": 4242,
+       "repository": "OmniNode-ai/omnimarket",
+       "target_pr": null
+      },
+      "read_id": null,
+      "sent_at": "2026-09-27T08:00:00Z"
+     },
+     "frozen_triple": {
+      "base_ref": "dev",
+      "base_sha": null,
+      "head_sha": "1111111111111111111111111111111111111111"
+     },
+     "github_armed": false,
+     "goal": {
+      "correlation_id": "7bfedc67-e2ad-5a91-ae4d-88313a7bfff2",
+      "head_sha": "1111111111111111111111111111111111111111",
+      "observed_at": "2026-09-27T08:00:00Z",
+      "pr_number": 4242,
+      "reason": "",
+      "repository": "OmniNode-ai/omnimarket",
+      "verdict": "admitted"
+     },
+     "head_checks_etag": "W/\"e\"",
+     "head_checks_head_sha": "1111111111111111111111111111111111111111",
+     "head_checks_read_at": "2026-09-27T08:00:00Z",
+     "in_flight": true,
+     "landing": {
+      "armed": "auto_merge",
+      "base_ref": null,
+      "budgets": {
+       "derive_left": 2,
+       "regenerate_left": 3,
+       "rerun_checks": [],
+       "update_branch_left": 2
+      },
+      "companion": {
+       "command_id": null,
+       "occ_pr": null,
+       "status": "none"
+      },
+      "draft": false,
+      "entered_state_at": "2026-09-27T08:00:00Z",
+      "episode": 0,
+      "expected_attempts": [],
+      "head_sha": "1111111111111111111111111111111111111111",
+      "held": false,
+      "landing_key": "OmniNode-ai/omnimarket#4242",
+      "merge_state": null,
+      "outbox": [],
+      "pr_number": 4242,
+      "repository": "OmniNode-ai/omnimarket",
+      "seq": 3,
+      "source_seq": 9,
+      "stamp_present": false,
+      "state": "READY",
+      "state_entry_generation": 3,
+      "ticket_ids": [
+       "OMN-19829"
+      ]
+     },
+     "landing_key": "OmniNode-ai/omnimarket#4242",
+     "merge_state_status": null,
+     "observed_ticket_ids": [
+      "OMN-19829"
+     ],
+     "pending_read": false,
+     "pr_node_id": "PR_kwDOtest0000000001",
+     "pr_number": 4242,
+     "pr_state_etag": "W/\"e\"",
+     "reads_answered": 1,
+     "reads_issued": 1,
+     "repository": "OmniNode-ai/omnimarket",
+     "state": "READY",
+     "tenant_id": "platform",
+     "terminal_episodes": [],
+     "updated_at": "2026-09-27T08:00:00Z",
+     "write_refusal": null
+    },
+    "pending": null,
+    "version": 6
+   }
+  },
+  {
+   "lost_clearing": false,
+   "published": [],
+   "refused": null,
+   "row": {
+    "in_flight": false,
+    "payload": {
+     "agent_needed_sent": [],
+     "base_ref": "dev",
+     "base_sha": null,
+     "bound_expired_for": null,
+     "check_runs": [
+      {
+       "check": "ci",
+       "run_id": 1
+      }
+     ],
+     "conflict_requested": [],
+     "dispatches": 3,
+     "effect_in_flight": null,
+     "frozen_triple": {
+      "base_ref": "dev",
+      "base_sha": null,
+      "head_sha": "1111111111111111111111111111111111111111"
+     },
+     "github_armed": false,
+     "goal": {
+      "correlation_id": "7bfedc67-e2ad-5a91-ae4d-88313a7bfff2",
+      "head_sha": "1111111111111111111111111111111111111111",
+      "observed_at": "2026-09-27T08:00:00Z",
+      "pr_number": 4242,
+      "reason": "",
+      "repository": "OmniNode-ai/omnimarket",
+      "verdict": "admitted"
+     },
+     "head_checks_etag": "W/\"e\"",
+     "head_checks_head_sha": "1111111111111111111111111111111111111111",
+     "head_checks_read_at": "2026-09-27T08:00:00Z",
+     "in_flight": false,
+     "landing": {
+      "armed": "auto_merge",
+      "base_ref": null,
+      "budgets": {
+       "derive_left": 2,
+       "regenerate_left": 3,
+       "rerun_checks": [],
+       "update_branch_left": 2
+      },
+      "companion": {
+       "command_id": null,
+       "occ_pr": null,
+       "status": "none"
+      },
+      "draft": false,
+      "entered_state_at": "2026-09-27T08:00:00Z",
+      "episode": 0,
+      "expected_attempts": [],
+      "head_sha": "1111111111111111111111111111111111111111",
+      "held": false,
+      "landing_key": "OmniNode-ai/omnimarket#4242",
+      "merge_state": null,
+      "outbox": [],
+      "pr_number": 4242,
+      "repository": "OmniNode-ai/omnimarket",
+      "seq": 3,
+      "source_seq": 9,
+      "stamp_present": false,
+      "state": "READY",
+      "state_entry_generation": 3,
+      "ticket_ids": [
+       "OMN-19829"
+      ]
+     },
+     "landing_key": "OmniNode-ai/omnimarket#4242",
+     "merge_state_status": null,
+     "observed_ticket_ids": [
+      "OMN-19829"
+     ],
+     "pending_read": false,
+     "pr_node_id": "PR_kwDOtest0000000001",
+     "pr_number": 4242,
+     "pr_state_etag": "W/\"e\"",
+     "reads_answered": 1,
+     "reads_issued": 1,
+     "repository": "OmniNode-ai/omnimarket",
+     "state": "READY",
+     "tenant_id": "platform",
+     "terminal_episodes": [],
+     "updated_at": "2026-09-27T08:00:00Z",
+     "write_refusal": null
+    },
+    "pending": null,
+    "version": 7
+   }
+  }
+ ],
+ "row_refusals": [],
+ "settle": {
+  "correlation_id": "ed5517e3-e531-5870-a11d-062615b48d4d",
+  "envelope_id": "9826c36b-b899-5ff2-ad19-e1d105e90c30",
+  "model": "ModelPrLandingGithubCompletedIngress",
+  "payload": {
+   "check_runs": [],
+   "correlation_id": "86aaf288-a330-5622-8570-19f61493f615",
+   "etag": null,
+   "head_sha": "1111111111111111111111111111111111111111",
+   "http_statuses": [],
+   "mode": "dry_run",
+   "not_modified": false,
+   "operation": "arm_auto_merge",
+   "pr_number": 4242,
+   "pr_state": null,
+   "quota": null,
+   "repository": "OmniNode-ai/omnimarket",
+   "requests": [
+    {
+     "body": {
+      "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { autoMergeAllowed pullRequest(number: $number) { id number headRefOid baseRefName baseRefOid isDraft title state merged isMergeQueueEnabled isInMergeQueue mergeStateStatus labels(first: 100) { nodes { name } } autoMergeRequest { mergeMethod } } } }",
+      "variables": {
+       "name": "omnimarket",
+       "number": 4242,
+       "owner": "OmniNode-ai"
+      }
+     },
+     "method": "POST",
+     "path": "/graphql"
+    },
+    {
+     "body": {
+      "query": "mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: $method, expectedHeadOid: $head}) { pullRequest { number } } }",
+      "variables": {
+       "head": "1111111111111111111111111111111111111111",
+       "id": "PR_kwDOtest0000000001",
+       "method": "SQUASH"
+      }
+     },
+     "method": "POST",
+     "path": "/graphql"
+    }
+   ]
+  }
+ },
+ "written": [
+  {
+   "lost_clearing": false,
+   "published": [
+    {
+     "payload": {
+      "armed_method": null,
+      "base_ref": null,
+      "comment_body": null,
+      "correlation_id": "3a50a226-b789-5fe8-a960-9564271db2a0",
+      "etag": null,
+      "frozen_base_ref": null,
+      "frozen_base_sha": null,
+      "head_sha": null,
+      "job_id": null,
+      "merge_method": "SQUASH",
+      "mode": "enforce",
+      "new_base": null,
+      "operation": "read_pr_state",
+      "pr_node_id": null,
+      "pr_number": 4242,
+      "repository": "OmniNode-ai/omnimarket",
+      "run_ids": []
+     },
+     "topic": "onex.cmd.omnimarket.pr-landing-github-requested.v1"
+    }
+   ],
+   "refused": null,
+   "row": {
+    "in_flight": false,
+    "payload": {
+     "agent_needed_sent": [],
+     "base_ref": null,
+     "base_sha": null,
+     "bound_expired_for": null,
+     "check_runs": [],
+     "conflict_requested": [],
+     "dispatches": 1,
+     "effect_in_flight": {
+      "correlation_id": "3a50a226-b789-5fe8-a960-9564271db2a0",
+      "intent": {
+       "agent_reason": null,
+       "check_runs": [],
+       "command_id": null,
+       "detail": null,
+       "head_sha": null,
+       "kind": "github.read_pr_state",
+       "pr_number": 4242,
+       "repository": "OmniNode-ai/omnimarket",
+       "target_pr": null
+      },
+      "read_id": 1,
+      "sent_at": "2026-09-27T08:00:00Z"
+     },
+     "frozen_triple": null,
+     "github_armed": false,
+     "goal": null,
+     "head_checks_etag": null,
+     "head_checks_head_sha": null,
+     "head_checks_read_at": null,
+     "in_flight": true,
+     "landing": null,
+     "landing_key": "OmniNode-ai/omnimarket#4242",
+     "merge_state_status": null,
+     "observed_ticket_ids": null,
+     "pending_read": false,
+     "pr_node_id": null,
+     "pr_number": 4242,
+     "pr_state_etag": null,
+     "reads_answered": 0,
+     "reads_issued": 1,
+     "repository": "OmniNode-ai/omnimarket",
+     "state": "UNSEEN",
+     "tenant_id": "platform",
+     "terminal_episodes": [],
+     "updated_at": "2026-09-27T08:00:00Z",
+     "write_refusal": null
+    },
+    "pending": null,
+    "version": 1
+   }
+  },
+  {
+   "lost_clearing": false,
+   "published": [
+    {
+     "payload": {
+      "from_state": null,
+      "head_sha": "1111111111111111111111111111111111111111",
+      "intents": [],
+      "pr_number": 4242,
+      "repository": "OmniNode-ai/omnimarket",
+      "seq": 1,
+      "to_state": "OBSERVED",
+      "transitioned_at": "2026-09-27T08:00:00Z",
+      "trigger": "pushed",
+      "withheld_reason": null
+     },
+     "topic": "onex.evt.omnimarket.pr-landing-transitioned.v1"
+    },
+    {
+     "payload": {
+      "from_state": "OBSERVED",
+      "head_sha": "1111111111111111111111111111111111111111",
+      "intents": [
+       {
+        "agent_reason": null,
+        "check_runs": [],
+        "command_id": null,
+        "detail": null,
+        "head_sha": "1111111111111111111111111111111111111111",
+        "kind": "github.read_head_checks",
+        "pr_number": 4242,
+        "repository": "OmniNode-ai/omnimarket",
+        "target_pr": null
+       }
+      ],
+      "pr_number": 4242,
+      "repository": "OmniNode-ai/omnimarket",
+      "seq": 2,
+      "to_state": "CHECKS_PENDING",
+      "transitioned_at": "2026-09-27T08:00:00Z",
+      "trigger": "evaluated_checks_required",
+      "withheld_reason": null
+     },
+     "topic": "onex.evt.omnimarket.pr-landing-transitioned.v1"
+    },
+    {
+     "payload": {
+      "armed_method": null,
+      "base_ref": "dev",
+      "comment_body": null,
+      "correlation_id": "873f15dc-46de-569c-94c2-b1115f116dfe",
+      "etag": null,
+      "frozen_base_ref": null,
+      "frozen_base_sha": null,
+      "head_sha": "1111111111111111111111111111111111111111",
+      "job_id": null,
+      "merge_method": "SQUASH",
+      "mode": "enforce",
+      "new_base": null,
+      "operation": "read_head_checks",
+      "pr_node_id": null,
+      "pr_number": 4242,
+      "repository": "OmniNode-ai/omnimarket",
+      "run_ids": []
+     },
+     "topic": "onex.cmd.omnimarket.pr-landing-github-requested.v1"
+    }
+   ],
+   "refused": null,
+   "row": {
+    "in_flight": false,
+    "payload": {
+     "agent_needed_sent": [],
+     "base_ref": "dev",
+     "base_sha": null,
+     "bound_expired_for": null,
+     "check_runs": [],
+     "conflict_requested": [],
+     "dispatches": 2,
+     "effect_in_flight": {
+      "correlation_id": "873f15dc-46de-569c-94c2-b1115f116dfe",
+      "intent": {
+       "agent_reason": null,
+       "check_runs": [],
+       "command_id": null,
+       "detail": null,
+       "head_sha": "1111111111111111111111111111111111111111",
+       "kind": "github.read_head_checks",
+       "pr_number": 4242,
+       "repository": "OmniNode-ai/omnimarket",
+       "target_pr": null
+      },
+      "read_id": null,
+      "sent_at": "2026-09-27T08:00:00Z"
+     },
+     "frozen_triple": null,
+     "github_armed": false,
+     "goal": null,
+     "head_checks_etag": null,
+     "head_checks_head_sha": null,
+     "head_checks_read_at": null,
+     "in_flight": true,
+     "landing": {
+      "armed": null,
+      "base_ref": null,
+      "budgets": {
+       "derive_left": 2,
+       "regenerate_left": 3,
+       "rerun_checks": [],
+       "update_branch_left": 2
+      },
+      "companion": {
+       "command_id": null,
+       "occ_pr": null,
+       "status": "none"
+      },
+      "draft": false,
+      "entered_state_at": "2026-09-27T08:00:00Z",
+      "episode": 0,
+      "expected_attempts": [],
+      "head_sha": "1111111111111111111111111111111111111111",
+      "held": false,
+      "landing_key": "OmniNode-ai/omnimarket#4242",
+      "merge_state": null,
+      "outbox": [],
+      "pr_number": 4242,
+      "repository": "OmniNode-ai/omnimarket",
+      "seq": 2,
+      "source_seq": 9,
+      "stamp_present": false,
+      "state": "CHECKS_PENDING",
+      "state_entry_generation": 2,
+      "ticket_ids": [
+       "OMN-19829"
+      ]
+     },
+     "landing_key": "OmniNode-ai/omnimarket#4242",
+     "merge_state_status": null,
+     "observed_ticket_ids": [
+      "OMN-19829"
+     ],
+     "pending_read": false,
+     "pr_node_id": "PR_kwDOtest0000000001",
+     "pr_number": 4242,
+     "pr_state_etag": "W/\"e\"",
+     "reads_answered": 1,
+     "reads_issued": 1,
+     "repository": "OmniNode-ai/omnimarket",
+     "state": "CHECKS_PENDING",
+     "tenant_id": "platform",
+     "terminal_episodes": [],
+     "updated_at": "2026-09-27T08:00:00Z",
+     "write_refusal": null
+    },
+    "pending": null,
+    "version": 3
+   }
+  },
+  {
+   "lost_clearing": false,
+   "published": [],
+   "refused": null,
+   "row": {
+    "in_flight": true,
+    "payload": {
+     "agent_needed_sent": [],
+     "base_ref": "dev",
+     "base_sha": null,
+     "bound_expired_for": null,
+     "check_runs": [],
+     "conflict_requested": [],
+     "dispatches": 2,
+     "effect_in_flight": {
+      "correlation_id": "873f15dc-46de-569c-94c2-b1115f116dfe",
+      "intent": {
+       "agent_reason": null,
+       "check_runs": [],
+       "command_id": null,
+       "detail": null,
+       "head_sha": "1111111111111111111111111111111111111111",
+       "kind": "github.read_head_checks",
+       "pr_number": 4242,
+       "repository": "OmniNode-ai/omnimarket",
+       "target_pr": null
+      },
+      "read_id": null,
+      "sent_at": "2026-09-27T08:00:00Z"
+     },
+     "frozen_triple": null,
+     "github_armed": false,
+     "goal": {
+      "correlation_id": "7bfedc67-e2ad-5a91-ae4d-88313a7bfff2",
+      "head_sha": "1111111111111111111111111111111111111111",
+      "observed_at": "2026-09-27T08:00:00Z",
+      "pr_number": 4242,
+      "reason": "",
+      "repository": "OmniNode-ai/omnimarket",
+      "verdict": "admitted"
+     },
+     "head_checks_etag": null,
+     "head_checks_head_sha": null,
+     "head_checks_read_at": null,
+     "in_flight": true,
+     "landing": {
+      "armed": null,
+      "base_ref": null,
+      "budgets": {
+       "derive_left": 2,
+       "regenerate_left": 3,
+       "rerun_checks": [],
+       "update_branch_left": 2
+      },
+      "companion": {
+       "command_id": null,
+       "occ_pr": null,
+       "status": "none"
+      },
+      "draft": false,
+      "entered_state_at": "2026-09-27T08:00:00Z",
+      "episode": 0,
+      "expected_attempts": [],
+      "head_sha": "1111111111111111111111111111111111111111",
+      "held": false,
+      "landing_key": "OmniNode-ai/omnimarket#4242",
+      "merge_state": null,
+      "outbox": [],
+      "pr_number": 4242,
+      "repository": "OmniNode-ai/omnimarket",
+      "seq": 2,
+      "source_seq": 9,
+      "stamp_present": false,
+      "state": "CHECKS_PENDING",
+      "state_entry_generation": 2,
+      "ticket_ids": [
+       "OMN-19829"
+      ]
+     },
+     "landing_key": "OmniNode-ai/omnimarket#4242",
+     "merge_state_status": null,
+     "observed_ticket_ids": [
+      "OMN-19829"
+     ],
+     "pending_read": false,
+     "pr_node_id": "PR_kwDOtest0000000001",
+     "pr_number": 4242,
+     "pr_state_etag": "W/\"e\"",
+     "reads_answered": 1,
+     "reads_issued": 1,
+     "repository": "OmniNode-ai/omnimarket",
+     "state": "CHECKS_PENDING",
+     "tenant_id": "platform",
+     "terminal_episodes": [],
+     "updated_at": "2026-09-27T08:00:00Z",
+     "write_refusal": null
+    },
+    "pending": null,
+    "version": 4
+   }
+  },
+  {
+   "lost_clearing": true,
+   "published": [],
+   "refused": null,
+   "row": {
+    "in_flight": true,
+    "payload": {
+     "agent_needed_sent": [],
+     "base_ref": "dev",
+     "base_sha": null,
+     "bound_expired_for": null,
+     "check_runs": [
+      {
+       "check": "ci",
+       "run_id": 1
+      }
+     ],
+     "conflict_requested": [],
+     "dispatches": 3,
+     "effect_in_flight": {
+      "correlation_id": "86aaf288-a330-5622-8570-19f61493f615",
+      "intent": {
+       "agent_reason": null,
+       "check_runs": [],
+       "command_id": null,
+       "detail": null,
+       "head_sha": "1111111111111111111111111111111111111111",
+       "kind": "github.arm",
+       "pr_number": 4242,
+       "repository": "OmniNode-ai/omnimarket",
+       "target_pr": null
+      },
+      "read_id": null,
+      "sent_at": "2026-09-27T08:00:00Z"
+     },
+     "frozen_triple": {
+      "base_ref": "dev",
+      "base_sha": null,
+      "head_sha": "1111111111111111111111111111111111111111"
+     },
+     "github_armed": false,
+     "goal": {
+      "correlation_id": "7bfedc67-e2ad-5a91-ae4d-88313a7bfff2",
+      "head_sha": "1111111111111111111111111111111111111111",
+      "observed_at": "2026-09-27T08:00:00Z",
+      "pr_number": 4242,
+      "reason": "",
+      "repository": "OmniNode-ai/omnimarket",
+      "verdict": "admitted"
+     },
+     "head_checks_etag": "W/\"e\"",
+     "head_checks_head_sha": "1111111111111111111111111111111111111111",
+     "head_checks_read_at": "2026-09-27T08:00:00Z",
+     "in_flight": true,
+     "landing": {
+      "armed": "auto_merge",
+      "base_ref": null,
+      "budgets": {
+       "derive_left": 2,
+       "regenerate_left": 3,
+       "rerun_checks": [],
+       "update_branch_left": 2
+      },
+      "companion": {
+       "command_id": null,
+       "occ_pr": null,
+       "status": "none"
+      },
+      "draft": false,
+      "entered_state_at": "2026-09-27T08:00:00Z",
+      "episode": 0,
+      "expected_attempts": [],
+      "head_sha": "1111111111111111111111111111111111111111",
+      "held": false,
+      "landing_key": "OmniNode-ai/omnimarket#4242",
+      "merge_state": null,
+      "outbox": [],
+      "pr_number": 4242,
+      "repository": "OmniNode-ai/omnimarket",
+      "seq": 3,
+      "source_seq": 9,
+      "stamp_present": false,
+      "state": "READY",
+      "state_entry_generation": 3,
+      "ticket_ids": [
+       "OMN-19829"
+      ]
+     },
+     "landing_key": "OmniNode-ai/omnimarket#4242",
+     "merge_state_status": null,
+     "observed_ticket_ids": [
+      "OMN-19829"
+     ],
+     "pending_read": false,
+     "pr_node_id": "PR_kwDOtest0000000001",
+     "pr_number": 4242,
+     "pr_state_etag": "W/\"e\"",
+     "reads_answered": 1,
+     "reads_issued": 1,
+     "repository": "OmniNode-ai/omnimarket",
+     "state": "READY",
+     "tenant_id": "platform",
+     "terminal_episodes": [],
+     "updated_at": "2026-09-27T08:00:00Z",
+     "write_refusal": null
+    },
+    "pending": [
+     {
+      "causation_envelope_id": "28be22c9-c7c8-5def-a24d-2d4897bd06a6",
+      "class_name": "ModelPrLandingTransitioned",
+      "correlation_id": "OmniNode-ai/omnimarket#4242",
+      "index": 0,
+      "module": "omnimarket.events.pr_landing.model_pr_landing_transitioned",
+      "payload": {
+       "from_state": "CHECKS_PENDING",
+       "head_sha": "1111111111111111111111111111111111111111",
+       "intents": [
+        {
+         "agent_reason": null,
+         "check_runs": [],
+         "command_id": null,
+         "detail": null,
+         "head_sha": "1111111111111111111111111111111111111111",
+         "kind": "github.arm",
+         "pr_number": 4242,
+         "repository": "OmniNode-ai/omnimarket",
+         "target_pr": null
+        }
+       ],
+       "pr_number": 4242,
+       "repository": "OmniNode-ai/omnimarket",
+       "seq": 3,
+       "to_state": "READY",
+       "transitioned_at": "2026-09-27T08:00:00Z",
+       "trigger": "verdict_green",
+       "withheld_reason": null
+      },
+      "tenant_id": "platform"
+     },
+     {
+      "causation_envelope_id": "28be22c9-c7c8-5def-a24d-2d4897bd06a6",
+      "class_name": "ModelPrLandingGithubRequest",
+      "correlation_id": "OmniNode-ai/omnimarket#4242",
+      "index": 1,
+      "module": "omnimarket.models.pr_landing_github.model_pr_landing_github_request",
+      "payload": {
+       "armed_method": null,
+       "base_ref": null,
+       "comment_body": null,
+       "correlation_id": "86aaf288-a330-5622-8570-19f61493f615",
+       "etag": null,
+       "frozen_base_ref": "dev",
+       "frozen_base_sha": null,
+       "head_sha": "1111111111111111111111111111111111111111",
+       "job_id": null,
+       "merge_method": "SQUASH",
+       "mode": "dry_run",
+       "new_base": null,
+       "operation": "arm_auto_merge",
+       "pr_node_id": "PR_kwDOtest0000000001",
+       "pr_number": 4242,
+       "repository": "OmniNode-ai/omnimarket",
+       "run_ids": []
+      },
+      "tenant_id": "platform"
+     }
+    ],
+    "version": 5
+   }
+  }
+ ]
+}
