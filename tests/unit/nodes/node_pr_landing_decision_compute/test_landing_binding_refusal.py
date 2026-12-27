@@ -163,6 +163,11 @@ def test_refused_binding_holds_merge_after_a_newer_refusal() -> None:
     )
 
 
+def test_refused_binding_holds_merge_after_a_refusal_in_the_same_second() -> None:
+    # Ledger stamps are whole seconds, so a tie is decided by the later row.
+    assert _decide(_typed("accepted", ts=REFUSAL_ROW[:20]), REFUSAL_ROW) == HELD
+
+
 def test_refused_binding_holds_merge_when_another_binding_is_accepted() -> None:
     assert _decide(REFUSAL_ROW, _typed("accepted", binding="AC1")) == HELD
 

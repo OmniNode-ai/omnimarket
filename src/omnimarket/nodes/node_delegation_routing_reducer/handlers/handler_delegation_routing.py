@@ -422,7 +422,7 @@ def _select_model_for_task(
         )
         if selected is not None:
             break
-    if selected is None or spread_key is None or not spread_peers:
+    if selected is None or spread_key is None:
         return selected
     return pick_spread_member(
         selected,
@@ -430,7 +430,7 @@ def _select_model_for_task(
         task_type,
         estimated_tokens,
         exclude_backend_refs,
-        spread_peers,
+        spread_peers or {},
         spread_member_weights or {},
         spread_key,
         lambda ref: (
@@ -3076,7 +3076,7 @@ def delta(
                 and selected.id == contract_model_ref
             ):
                 rationale += f" Contract-override: model='{contract_model_ref}'."
-            if load_state and load_state.explains(selected.backend_ref, spread_members):
+            if load_state and load_state.explains(selected, spread_members):
                 rationale += f" Load-aware (OMN-26534), {load_state.describe()}."
             if requested_backend_ref is None and entry is not None:
                 policy_val = entry.get("cloud_routing_policy")

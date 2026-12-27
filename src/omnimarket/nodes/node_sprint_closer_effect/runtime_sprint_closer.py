@@ -26,6 +26,7 @@ import yaml
 if TYPE_CHECKING:
     from temporalio.client import Client
 
+from omnimarket.models.readings_owed import ModelReadingsOwedList
 from omnimarket.models.runtime_proof.model_runtime_proof_close import (
     ModelProofCloseRequest,
 )
@@ -46,6 +47,7 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_close
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     LiveSprintCloserSources,
     live_sources_from_env,
+    readings_owed_publication_error,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     ModelSprintCloserPlan,
@@ -131,7 +133,12 @@ async def run_worker(target: str, namespace: str, queue: str, home_root: Path) -
             client,
             task_queue=queue,
             workflows=[SprintCloserWorkflow],
-            activities=[acts.list_tickets, acts.run_ticket, acts.run_verdict],
+            activities=[
+                acts.list_tickets,
+                acts.run_ticket,
+                acts.run_verdict,
+                acts.publish_readings_owed,
+            ],
             activity_executor=pool,
             max_concurrent_activities=width,
         ).run()
@@ -352,12 +359,20 @@ def main(argv: list[str] | None = None) -> int:
         if args.journal:
             with open(args.journal, "a") as fh:
                 fh.write(line + "\n")
+    listing = ModelReadingsOwedList(
+        run_id="run-once",
+        finished_at=datetime.now(UTC),
+        trigger="manual",
+        readings_owed=readings_owed_of(outcomes),
+    )
+    publish_error = readings_owed_publication_error(sources, listing)
     sys.stderr.write(
         ModelSprintCloserRunResult(
             workflow_id="run-once",
             trigger="manual",
             outcomes=tuple(outcomes),
-            readings_owed=readings_owed_of(outcomes),
+            readings_owed=listing.readings_owed,
+            readings_owed_publish_error=publish_error,
         ).model_dump_json()
         + "\n"
     )

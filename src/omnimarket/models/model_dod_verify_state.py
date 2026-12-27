@@ -539,6 +539,11 @@ class ModelEvidenceCheckResult(BaseModel):
         exclude_if=lambda value: not value,
         description="The commands of the item's passing test and command checks.",
     )
+    lab_commands: tuple[str, ...] = Field(
+        default=(),
+        exclude_if=lambda value: not value,
+        description="The lab commands this run did not start, for a caller that reads their recorded runs.",
+    )
 
     @model_validator(mode="after")
     def _cause_requires_skipped(self) -> Self:

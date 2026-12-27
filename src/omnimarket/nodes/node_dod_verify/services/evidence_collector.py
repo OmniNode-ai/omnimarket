@@ -3906,6 +3906,13 @@ class EvidenceCollector:
             refused = self._absent_tool_refusal(item, index, execution_audience)
             if refused is not None:
                 return [refused]
+            if isinstance(item, dict):
+                recorded = self._left_to_recorded_run(item, index)
+                if recorded is not None:
+                    return [
+                        recorded,
+                        *self._live_pr_checks_for_item(item, ticket_id, path),
+                    ]
             results = [self._check_evidence_item(item, ticket_id, path)]
             # OMN-25856: a check that finished at the budget's edge starts no
             # follow-up step (live-PR ``gh`` reads, the must-fail control run):
@@ -3943,6 +3950,43 @@ class EvidenceCollector:
                     ),
                 )
             ]
+
+    # OMN-28442: set when the caller answers lab checks from their recorded runs, so none is started here.
+    lab_checks_by_record: bool = False
+
+    def _left_to_recorded_run(
+        self, item: dict[str, Any], index: int
+    ) -> ModelEvidenceCheckResult | None:
+        """OMN-28442: for a caller that reads recorded runs, a lab check is not started here.
+
+        Returns an unrun result for an item holding a lab check, else None. ``lab_commands`` is set only when the
+        item's one check is the lab check, so a record never stands for another check of the same item.
+        """
+        if not self.lab_checks_by_record:
+            return None
+        checks = item.get("checks")
+        commands = [
+            str(c.get("command") or c.get("check_value") or "")
+            for c in (checks if isinstance(checks, list) else [])
+            if isinstance(c, dict)
+        ]
+        lab = [c for c in commands if integration_proof_ceiling_s(c) is not None]
+        if not lab:
+            return None
+        evidence_id = str(item.get("id") or f"dod_evidence[{index}]")
+        only = len(commands) == 1
+        return ModelEvidenceCheckResult(
+            evidence_id=evidence_id,
+            description=str(item.get("description", evidence_id)),
+            status=EnumEvidenceCheckStatus.SKIPPED,
+            proof_class=classify_item_checks(
+                checks if isinstance(checks, list) else []
+            ),
+            lab_commands=tuple(lab) if only else (),
+            message="NOT_STARTED: a lab check is answered by its recorded run"
+            if only
+            else "NOT_STARTED: the item mixes a lab check with other checks, which no record answers",
+        )
 
     def _clear_clone_missing_from_receipt(
         self,

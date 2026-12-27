@@ -143,6 +143,63 @@ def test_mirror_names_failed_checks_and_the_time_limit_on_a_timeout() -> None:
     assert "time_limit_seconds=180" in cells
 
 
+def _timed_out_attempt(limit: str) -> dict[str, object]:
+    return {
+        "tier": "local",
+        "backend_id": "local",
+        "model_id": "lab-model",
+        "quality_gate_passed": False,
+        "failure_class": "timeout",
+        "error_message": "Inference call exceeded its total deadline: provider call "
+        f"timed out after 180.001s against a resolved timeout of {limit} {ANSWER}",
+    }
+
+
+BUDGET = {
+    "requested_timeout_seconds": None,
+    "task_class_timeout_ceiling_seconds": 540,
+    "execution_timeout_seconds": 540,
+    "terminal_delivery_margin_seconds": 60,
+    "ceiling_source": "packaged",
+}
+
+
+@pytest.mark.parametrize("cause", ["timeout", None])
+def test_mirror_names_the_provider_limit_of_a_run_that_failed_on_it(
+    cause: str | None,
+) -> None:
+    cells = _cells(
+        status="failed",
+        terminal_failure_cause=cause,
+        attempts=[_timed_out_attempt("180.000s")],
+        budget_evidence=BUDGET,
+    )
+    assert "reason=timeout" in cells
+    assert "provider_time_limit_seconds=180" in cells
+    # The request limit did not end this run, so it is not named as its limit.
+    assert not any(cell.startswith("time_limit_seconds=") for cell in cells)
+    assert "SECRET" not in " | ".join(cells)
+
+
+def test_mirror_names_the_request_limit_of_a_failed_timeout_without_a_provider_limit() -> (
+    None
+):
+    cells = _cells(
+        status="failed", terminal_failure_cause="timeout", budget_evidence=BUDGET
+    )
+    assert "time_limit_seconds=540" in cells
+
+
+def test_mirror_names_no_limit_on_a_failure_that_is_not_a_timeout() -> None:
+    cells = _cells(
+        status="failed",
+        terminal_failure_cause="returned_to_caller",
+        attempts=[_timed_out_attempt("180.000s")],
+        budget_evidence=BUDGET,
+    )
+    assert not any("time_limit_seconds=" in cell for cell in cells)
+
+
 def test_mirror_names_failed_checks_in_the_gate_log_line(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

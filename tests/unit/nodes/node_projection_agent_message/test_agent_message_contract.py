@@ -55,10 +55,10 @@ def test_the_table_is_served_by_the_projection_api_with_its_cached_read() -> Non
     assert "vote_count" in served[0].columns
 
 
-def test_the_contract_declares_the_sender_proof_as_not_deployed() -> None:
+def test_the_contract_declares_the_sender_proof_as_deployed() -> None:
     proof = _contract()["sender_proof"]
     assert isinstance(proof, dict)
-    assert proof["deployed"] is False
+    assert proof["deployed"] is True
 
 
 DLQ_TOPIC = "onex.evt.omnimarket.agent-message-dlq.v1"

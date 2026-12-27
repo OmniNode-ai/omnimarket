@@ -130,7 +130,7 @@ class ModelLaneFillTickResult(BaseModel):
     #: The running lanes the floor does not count (the contract's ``floor_count``); the ceiling counts them too.
     not_workers: int = Field(default=0, ge=0)
     room: int = Field(ge=0)
-    #: The lanes that ended since the previous pass; under the floor the room holds them beside the shortfall.
+    #: The lanes that ended since the previous pass; the room is the floor less the running count, plus these.
     ended: int = Field(default=0, ge=0)
     leased: int = Field(ge=0)
     placed: int = Field(ge=0)

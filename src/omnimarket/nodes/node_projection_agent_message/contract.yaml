@@ -16,8 +16,8 @@ description: >
   are not a JSON object (unreadable) or a message the agent message model refuses (refused) is a refused row that names
   the reason, so the page can count what it could not show. The primary key is the record's partition and offset: a
   replay of a record is one row. A message sent twice is also one row: a readable row is unique by its sender and message
-  id, and the first is kept (migration 0002). The sender is never marked
-  verified while sender_proof.deployed is false. The reader and the store are injected (ProtocolAgentMessageReader,
+  id, and the first is kept (migration 0002). A row is marked sender
+  verified only when the sender proof verifies against the registry. The reader and the store are injected (ProtocolAgentMessageReader,
   ProtocolAgentMessageStore); the projection API serves the table, cached in the shared Valkey as the other dashboard
   projections are.
 
@@ -44,9 +44,17 @@ injected_ports:
   reader: omnimarket.nodes.node_projection_agent_message.ports.protocol_agent_message_reader.ProtocolAgentMessageReader
   store: omnimarket.nodes.node_projection_agent_message.ports.protocol_agent_message_store.ProtocolAgentMessageStore
 
-# The sender proof is a separate change. Until it is deployed no row is marked verified and the page says so on every row.
+# The writer verifies each record's sender against the registry: a spoofed or unknown sender is a refused row with a typed
+# reason, and a legacy message is an ok unverified row until the cutover. The settings_store block is kept equal to
+# node_agent_message_effect's message_contract by test_agent_message_projection_sender_proof.py.
 sender_proof:
-  deployed: false
+  deployed: true
+  settings_store:
+    senders_folder: /agent-message/senders
+    keys_folder: /agent-message/keys
+    revoked_prefix: _revoked_
+    policy_folder: /agent-message/policy
+    accept_legacy_name: accept_legacy
 
 golden_path:
   - "Consume a record of the agent message topic"

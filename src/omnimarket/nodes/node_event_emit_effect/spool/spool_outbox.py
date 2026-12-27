@@ -13,7 +13,8 @@ Format: one JSON file per pending **(event, fan-out topic)** pair, filename
 ``{monotonic_seq:020d}{D|T}_{event_id}.json``, sorted lexically for FIFO. The letter is
 the tier, so that storing an event opens none of the others (OMN-26620 AC215). An older
 onex wrote no letter: such a file is opened once, and its tier is kept in
-``older-tiers``.
+``older-tiers``. How many there are is kept in ``counted`` (``spool_count.py``), so
+storing an event does not list the folder either.
 Contents: ``event_id``, ``event_type``, ``topic``, ``tier``, ``payload``,
 ``partition_key``, ``correlation_id``, ``queued_at`` (UTC, tz-aware).
 
@@ -66,6 +67,13 @@ from omnimarket.handlers.private_files import (
 )
 from omnimarket.nodes.node_event_emit_effect.spool.model_quarantine_reason import (
     ModelQuarantineReason,
+)
+from omnimarket.nodes.node_event_emit_effect.spool.spool_count import (
+    FolderCount,
+    changed_at,
+    held_count,
+    keep_count,
+    read_count,
 )
 from omnimarket.nodes.node_event_emit_effect.spool.topic_resolver import (
     EnumDurabilityTier,
@@ -245,7 +253,21 @@ class SpoolOutbox:
         # operate -- never silently degrade to in-memory-only loss.
         self._make_folder(self._spool_dir)
         if owner_only:
+            self._close_to_others()
+
+    def _close_to_others(self) -> None:
+        """Close what others can read. While nobody has added a file since the last event
+        was stored, only the folders inside can hold one. What lies in quarantine was
+        closed before it was moved there."""
+        with held_count(self._spool_dir) as kept:
+            count = read_count(kept)
+        if count is None or count.changed != changed_at(self._spool_dir):
             close_to_others(self._spool_dir)
+            return
+        for name in count.folders:
+            if name != self.quarantine_dir.name:
+                with contextlib.suppress(OSError):
+                    close_to_others(self._spool_dir / name)
 
     def _make_folder(self, folder: Path) -> None:
         if self._owner_only:
@@ -302,15 +324,22 @@ class SpoolOutbox:
                 self._replace(kept, json.dumps(tiers))
         return tiers
 
-    def _replace(self, path: Path, text: str) -> None:
-        """Write ``path`` beside its place and move it there in one step."""
+    def _replace(self, path: Path, text: str, count: FolderCount | None = None) -> None:
+        """Write ``path`` beside its place and move it there in one step. Between its own
+        two changes of the folder it looks whether somebody else has changed it: writing
+        to the disk takes a while, and an older onex does not wait."""
+        count = count or FolderCount()
         tmp_path = path.with_suffix(f".tmp-{os.getpid()}-{_next_monotonic_seq()}")
         try:
+            self._still(count)
             with self._new_file(tmp_path) as stream:
+                self._changed_here(count)
                 stream.write(text)
                 stream.flush()
                 os.fsync(stream.fileno())
+            self._still(count)
             os.replace(tmp_path, path)
+            self._changed_here(count)
         finally:
             tmp_path.unlink(missing_ok=True)
 
@@ -353,7 +382,7 @@ class SpoolOutbox:
             return self._append_duty_critical(record)
         return self._append_telemetry(record)
 
-    def _write(self, record: SpoolRecord) -> Path:
+    def _write(self, record: SpoolRecord, count: FolderCount) -> Path:
         """Write one spool file atomically: temp file + ``os.replace``.
 
         An in-place ``write_text`` lets a concurrent reader observe a
@@ -365,7 +394,7 @@ class SpoolOutbox:
         """
         place = f"{_next_monotonic_seq():020d}{_TIER_LETTER[record.tier]}"
         path = self._spool_dir / f"{place}_{record.event_id}.json"
-        self._replace(path, record.to_json())
+        self._replace(path, record.to_json(), count)
         directory = os.open(self._spool_dir, os.O_RDONLY)
         try:
             os.fsync(directory)
@@ -373,31 +402,95 @@ class SpoolOutbox:
             os.close(directory)
         return path
 
+    def _counted(self) -> FolderCount:
+        """What lies in the folder, counted now."""
+        changed = changed_at(self._spool_dir)
+        results = [
+            self._size_of(path)
+            for path in self._tier_paths(EnumDurabilityTier.DUTY_CRITICAL)
+        ]
+        with os.scandir(self._spool_dir) as entries:
+            folders = [entry.name for entry in entries if entry.is_dir()]
+        return FolderCount(
+            changed=changed,
+            results=len(results),
+            result_bytes=sum(results),
+            progress=[
+                (path.name, self._size_of(path))
+                for path in self._tier_paths(EnumDurabilityTier.TELEMETRY)
+            ],
+            folders=folders,
+        )
+
+    def _count(self, kept: IO[bytes] | None) -> FolderCount:
+        """What lies in the folder: as it was kept, or counted when it has changed."""
+        count = read_count(kept)
+        if count is None or count.changed != changed_at(self._spool_dir):
+            return self._counted()
+        return count
+
+    def _write_and_keep(
+        self, record: SpoolRecord, kept: IO[bytes] | None, count: FolderCount
+    ) -> Path:
+        """Store the event and count it. ``count.changed`` is 0 when somebody else has
+        changed the folder meanwhile: then the next one counts again."""
+        path = self._write(record, count)
+        size = self._size_of(path)
+        if record.tier is EnumDurabilityTier.DUTY_CRITICAL:
+            count.results += 1
+            count.result_bytes += size
+        else:
+            count.progress.append((path.name, size))
+        keep_count(kept, count)
+        return path
+
+    def _still(self, count: FolderCount) -> None:
+        """Before the folder is changed here: has somebody else changed it?"""
+        if count.changed != changed_at(self._spool_dir):
+            count.changed = 0
+
+    def _changed_here(self, count: FolderCount) -> None:
+        """The folder was changed here, and the count is right for it as it is now."""
+        if count.changed:
+            count.changed = changed_at(self._spool_dir)
+
+    def _move(self, path: Path, to: Path) -> None:
+        """Move an event into the folder or out of it, while no other program counts. The
+        next one that is stored counts again."""
+        with held_count(self._spool_dir):
+            os.replace(path, to)
+
     def _append_duty_critical(self, record: SpoolRecord) -> AppendOutcome:
-        existing = self._tier_paths(EnumDurabilityTier.DUTY_CRITICAL)
         body_bytes = len(record.to_json().encode("utf-8"))
-        if len(existing) >= self._max_duty_critical_messages:
-            raise SpoolFullError(
-                f"Duty-critical spool full: {len(existing)}/"
-                f"{self._max_duty_critical_messages} pending; refusing to "
-                f"drop event {record.event_id}"
-            )
-        existing_bytes = sum(self._size_of(p) for p in existing)
-        if existing_bytes + body_bytes > self._max_duty_critical_bytes:
-            raise SpoolFullError(
-                f"Duty-critical spool byte cap reached: "
-                f"{existing_bytes}+{body_bytes} > "
-                f"{self._max_duty_critical_bytes}; refusing to drop event "
-                f"{record.event_id}"
-            )
-        path = self._write(record)
+        with held_count(self._spool_dir) as kept:
+            count = self._count(kept)
+            if self._too_many(count, body_bytes):
+                count = self._counted()  # nothing is refused on a count that was kept
+            if count.results >= self._max_duty_critical_messages:
+                raise SpoolFullError(
+                    f"Duty-critical spool full: {count.results}/"
+                    f"{self._max_duty_critical_messages} pending; refusing to "
+                    f"drop event {record.event_id}"
+                )
+            if self._too_many(count, body_bytes):
+                raise SpoolFullError(
+                    f"Duty-critical spool byte cap reached: "
+                    f"{count.result_bytes}+{body_bytes} > "
+                    f"{self._max_duty_critical_bytes}; refusing to drop event "
+                    f"{record.event_id}"
+                )
+            path = self._write_and_keep(record, kept, count)
         return AppendOutcome(
             spool_file=SpoolFile(record=record, path=path), dropped_count=0
         )
 
+    def _too_many(self, count: FolderCount, body_bytes: int) -> bool:
+        return (
+            count.results >= self._max_duty_critical_messages
+            or count.result_bytes + body_bytes > self._max_duty_critical_bytes
+        )
+
     def _append_telemetry(self, record: SpoolRecord) -> AppendOutcome:
-        existing = self._tier_paths(EnumDurabilityTier.TELEMETRY)
-        existing_bytes = sum(self._size_of(p) for p in existing)
         body_bytes = len(record.to_json().encode("utf-8"))
 
         # A single record whose own serialized size exceeds the byte cap can
@@ -415,19 +508,21 @@ class SpoolOutbox:
             return AppendOutcome(spool_file=None, dropped_count=1)
 
         dropped = 0
-        while existing and (
-            len(existing) >= self._max_telemetry_messages
-            or existing_bytes + body_bytes > self._max_telemetry_bytes
-        ):
-            oldest = existing.pop(0)
-            try:
-                size = oldest.stat().st_size
-                oldest.unlink()
+        with held_count(self._spool_dir) as kept:
+            count = self._count(kept)
+            self._still(count)
+            existing_bytes = count.progress_bytes
+            while count.progress and (
+                len(count.progress) >= self._max_telemetry_messages
+                or existing_bytes + body_bytes > self._max_telemetry_bytes
+            ):
+                oldest, size = count.progress.pop(0)
                 existing_bytes -= size
-                dropped += 1
-            except OSError:
-                pass
-        path = self._write(record)
+                with contextlib.suppress(OSError):
+                    (self._spool_dir / oldest).unlink()
+                    dropped += 1
+            self._changed_here(count)
+            path = self._write_and_keep(record, kept, count)
         return AppendOutcome(
             spool_file=SpoolFile(record=record, path=path), dropped_count=dropped
         )
@@ -469,7 +564,7 @@ class SpoolOutbox:
         destination = self.quarantine_dir / path.name
         staging = self.quarantine_dir / f"{path.name}{_STAGING_SUFFIX}"
         try:
-            os.replace(path, staging)
+            self._move(path, staging)
         except FileNotFoundError:
             # A peer emitter drained the same record first (it published and acked it,
             # or quarantined it with its own reason). The record has left the pending
@@ -492,7 +587,7 @@ class SpoolOutbox:
         except BaseException:
             tmp_reason.unlink(missing_ok=True)
             with contextlib.suppress(OSError):
-                os.replace(staging, path)
+                self._move(staging, path)
             raise
         logger.warning(
             "Quarantined spool record %s: %s (topic %s, event %s). It is moved, "
@@ -589,7 +684,7 @@ class SpoolOutbox:
             try:
                 if record_path.stat().st_size > fits_within_bytes:
                     continue
-                os.replace(record_path, self._spool_dir / record_path.name)
+                self._move(record_path, self._spool_dir / record_path.name)
             except FileNotFoundError:
                 continue
             with contextlib.suppress(FileNotFoundError):
@@ -611,8 +706,23 @@ class SpoolOutbox:
 
     def ack(self, path: Path) -> None:
         """Delete a spooled file after a confirmed publish. Idempotent."""
-        with contextlib.suppress(FileNotFoundError):
-            path.unlink()
+        name = _RECORD_NAME.fullmatch(path.name)
+        with held_count(self._spool_dir) as kept:
+            count = read_count(kept)
+            right = count is not None and count.changed == changed_at(self._spool_dir)
+            size = self._size_of(path)
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                return
+            if count is None or not right or name is None or not name["tier"]:
+                return  # the next event that is stored counts again
+            tier = _TIER_OF[name["tier"]]
+            count.take(
+                path.name, result=tier is EnumDurabilityTier.DUTY_CRITICAL, size=size
+            )
+            count.changed = changed_at(self._spool_dir)
+            keep_count(kept, count)
 
 
 __all__: list[str] = [

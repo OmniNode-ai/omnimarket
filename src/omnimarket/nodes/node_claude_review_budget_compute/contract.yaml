@@ -70,6 +70,9 @@ handler_routing:
 # The review gateway asks before each upstream call; the decided event is what
 # a budget readback shows (each key's spend this cycle, and the key chosen).
 runtime_dispatch:
+  # OMN-27099: run in-process, before each call on the operator's Claude API keys.
+  callers:
+    - path: src/omnimarket/handlers/container/container_claude_credit.py
   command_topic: "onex.cmd.omnimarket.claude-review-budget-decide-requested.v1"
   terminal_events:
     success: "onex.evt.omnimarket.claude-review-budget-decided.v1"

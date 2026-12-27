@@ -29,6 +29,10 @@ from omnimarket.nodes.node_work_ledger_delegation_mirror.models.model_delegation
 )
 
 _LEADING_CODE = re.compile(r"([a-z][a-z0-9]*(?:_[a-z0-9]+)+):")
+# The inference effect's own words for a call stopped at its limit.
+_PROVIDER_LIMIT = re.compile(
+    r"provider call timed out after [0-9.]+s against a resolved timeout of ([0-9]+(?:\.[0-9]+)?)s"
+)
 
 
 class HandlerWorkLedgerDelegationMirror:
@@ -86,11 +90,8 @@ class HandlerWorkLedgerDelegationMirror:
             cells.append("refusal_code=" + quote(code, safe="-_."))
         if names := self._failed_checks(request):
             cells.append("failed_checks=" + quote(",".join(names), safe="-_.:,"))
-        if request.status == "timeout" and request.budget_evidence is not None:
-            cells.append(
-                "time_limit_seconds="
-                f"{request.budget_evidence.execution_timeout_seconds}"
-            )
+        if reason.reason == EnumDelegationTerminalFailureCause.TIMEOUT.value:
+            cells.extend(self._time_limit(request))
         cells.append("Delegation terminal observed")
         return ModelWorkLedgerAppendRequest(
             request_id=request_id,
@@ -117,6 +118,23 @@ class HandlerWorkLedgerDelegationMirror:
         # The handler's refusals open their message with the code and a colon.
         leading = _LEADING_CODE.match(request.error_message)
         return leading.group(1) if leading else "unreported"
+
+    @staticmethod
+    def _time_limit(request: ModelDelegateSkillTerminalProjection) -> list[str]:
+        """The limit that ended a timed-out run: the provider call's, else the request's.
+
+        A provider timeout ends the run as ``failed``, and only the message of the
+        last attempt (or of the run) holds the call's own limit. Its number is read, no other word.
+        """
+        last = request.attempts[-1] if request.attempts else request
+        if limit := _PROVIDER_LIMIT.search(last.error_message):
+            return [f"provider_time_limit_seconds={float(limit.group(1)):g}"]
+        if request.budget_evidence is not None:
+            return [
+                "time_limit_seconds="
+                f"{request.budget_evidence.execution_timeout_seconds}"
+            ]
+        return []
 
     @staticmethod
     def _failed_checks(

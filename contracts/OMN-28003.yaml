@@ -18,10 +18,20 @@ summary: >-
   The twelfth criterion keeps the ticket backfill from ending placement: it runs as its own limited process, each stage is
   written as it happens, and a pass starts no more runners than the pod's memory holds. The run on the lab cluster needs
   the image built after the merge and is not delivered here.
-delivers: ["AC10"]
+  The fourteenth criterion reads the queued-tickets part's stored lines in bulk. The run on the lab cluster needs the
+  image built after the merge and is not delivered here.
+delivers: ["AC14"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28003-ac14-queued-tickets-bulk:
+    - label: AC14
+      criterion_hash: "sha256:64e919cab6047d37700cce4ef7d771773dfeb16a063674fa73b991b5b990f791"
+      proposed_by: lane=q-queuedread28003-1752
+      accepted_by: lane=accept2-1855
+      accepted_at: "2026-12-26T19:53:13Z"
 requirements:
   - id: "req-omn28003-ac1"
     statement: "one queued lane is sent end to end under the floor and ceiling rule"
@@ -73,6 +83,11 @@ requirements:
     acceptance:
       - id: "AC12"
         statement: "AC12: the scheduled lab fill pass finishes placement when the ticket backfill runs out of memory or time, and each stage is written as it happens (falsifier: a backfill forced over its limit leaves no line placed)"
+  - id: "req-omn28003-ac14"
+    statement: "the queued-tickets part of a fill pass reads the queue's stored lines in bulk"
+    acceptance:
+      - id: "AC14"
+        statement: "AC14: isolated: the queued-tickets part of a fill pass reads the queue's stored lines in bulk, so its count of store reads does not grow with the number of done and refused lines -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect/test_queued_tickets_bulk_read_omn28003.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -214,4 +229,29 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_open_change_lines_omn28003.py tests/nodes/node_lab_fill_temporal_effect/test_held_draft_repair_line.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28003-ac11-top-up-at-the-floor"
+    description: >-
+      The lanes ended since the previous pass are replaced when the count reads at the floor, never past the ceiling, and
+      the room they open is no shortfall: the floor step under the floor still derives lines and raises its one alarm, and
+      at the floor stores nothing and counts no pass. The floor step is unchanged by this pull request. Red at the merge
+      base, where the room at the floor is zero.
+    source: "manual"
+    binds_ac: ["AC5", "AC11"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_floor_topup_omn28003.py tests/nodes/node_lane_fill_tick_effect/test_floor_backfill.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28003-ac14-queued-tickets-bulk"
+    description: >-
+      The queued-tickets part runs over a counting queue store with 3 and with 300 done and refused lines: two store
+      reads either way, and the same ticket cells as a store without the bulk read. At the merge base it reads 12 and 606
+      times.
+    source: "manual"
+    binds_ac: ["AC14"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_queued_tickets_bulk_read_omn28003.py -q --no-cov -p no:randomly"
         cwd: "."

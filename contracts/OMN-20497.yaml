@@ -28,6 +28,11 @@ requirements:
     acceptance:
       - id: "AC7"
         statement: "AC7: isolated: a ledger verdict row that refuses a binding at the present head of a pull request keeps the landing decision from merging it until a newer verdict or a new head -- falsifier: uv run pytest tests -q -k refused_binding_holds_merge fails at the merge base and passes on the change"
+  - id: "req-no-path-updates-a-queue-base"
+    statement: "No path of the changed landing controller updates a branch on a merge-queue base that does not conflict with that base."
+    acceptance:
+      - id: "AC6"
+        statement: "AC6: isolated: no path of either landing controller updates a branch on a merge-queue base that does not conflict with that base -- falsifier: uv run pytest tests/test_landing_no_base_update_omn20497.py -q in the repository of the changed controller fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: "tests"
     description: "AC1 and AC2: the workflow files are read and the job name and triggers asserted."
@@ -79,6 +84,13 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_binding_refusal.py -q -p no:randomly --no-cov -n 0 -k refused_binding_holds_merge"
+  - id: "dod-omn20497-no-path-updates-queue-base"
+    description: "The landing decision emits no update_branch for a red, green or pending behind head on a merge-queue base."
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_landing_no_base_update_omn20497.py -q -p no:randomly --no-cov -n 0"
   - id: "dod-omn20497-integration-proof"
     description: "On a lab host, at the pushed sha, the landing strict plan, decision, ledger facts and watcher facts node tests run through the lab work unit. It binds no acceptance criterion."
     source: "manual"
