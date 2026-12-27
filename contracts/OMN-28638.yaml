@@ -12,6 +12,20 @@ delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28638-function:
+      - label: AC1
+        criterion_hash: "70483d5432763e6af0edcbdd894a28c97c440d540716c120da5c44470ff2304b"
+        proposed_by: "lane=q-rsd-proofauthor-1535"
+        accepted_by: "lane=q-proofreader-1700"
+        accepted_at: "2026-12-27T18:59:12Z"
+    dod-omn28638-workflow-hands-authors:
+      - label: AC2
+        criterion_hash: "8b37ff3c794431071bb50a2b76f72f7ace5fb31008bbfda826107c2a986b1b99"
+        proposed_by: "lane=q-rsd-proofauthor-1535"
+        accepted_by: "lane=q-proofreader-1700"
+        accepted_at: "2026-12-27T18:59:12Z"
 requirements:
   - id: req-omn28638-proof-with-author
     statement: The lab proof of a pull request is read together with its author.
