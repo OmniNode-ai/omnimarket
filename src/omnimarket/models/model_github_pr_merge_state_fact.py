@@ -15,10 +15,10 @@ from typing import Annotated
 from pydantic import BeforeValidator, Field
 
 from omnimarket.events.pr_landing_github.model_github_pr_state_fact import (
-    _FULL_SHA,
     GithubPrStateParseError,
     ModelGithubPrStateFact,
 )
+from omnimarket.models.github_pr_state_parse import FULL_SHA as _FULL_SHA
 
 
 def _merged_by_login(body: dict[str, object]) -> str | None:

@@ -148,7 +148,16 @@ def decide_gate(
         )
     proof = next((p for p in facts.lab_passes if _passes_head(p, facts.head_sha)), None)
     if proof is None:
+        failed = next(
+            (
+                p
+                for p in facts.lab_passes
+                if p.source == "lab_proof_receipt" and p.head_sha == facts.head_sha
+            ),
+            None,
+        )
         return ModelPrLandingGateDecision(
+            lab_failed_ref=failed.ref if failed is not None else None,
             withheld=EnumPrLandingWithheldReason.LAB_PASS_MISSING,
             detail=f"no PASS lab proof for head {facts.head_sha[:_SHORT_HEAD]}",
         )

@@ -110,11 +110,13 @@ def pr_fact(
     state: str = "open",
     merged_: bool = False,
     auto_merge: bool = False,
+    same_repository: bool | None = True,
 ) -> ModelGithubPrStateFact:
     return ModelGithubPrStateFact.model_validate(
         {
             "pr_number": PR,
             "head_sha": head,
+            "head_in_base_repository": same_repository,
             "base_ref": "dev",
             "state": state,
             "merged": merged_,

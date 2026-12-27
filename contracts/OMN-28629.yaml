@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28629
+title: "The landing workflow asks for a missing lab proof"
+summary: >-
+  A green pull request that only its missing lab proof stops sends one request per head to the lab prover node, which
+  places it as a lab work unit and reads the receipt back onto the pull request's row. The integrated reading on a lab
+  host and the lab line as the proof source stay open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28629-ask-for-proof
+    statement: The landing workflow asks for a missing lab proof.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a green pull request stopped only by a missing proof of its exact head sends one request bound to repository, number and head"
+      - id: AC2
+        statement: "AC2: a head is asked for once, a new head anew, a failed proof is handed over as work and an older head never counts"
+      - id: AC3
+        statement: "AC3: the prover node places the request as a lab work unit and its result reaches the pull request's row"
+evidence_requirements:
+  - kind: tests
+    description: Run the landing workflow's request tests and the prover adapter tests.
+    command: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator tests/unit/nodes/node_pr_landing_lab_prover_effect -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28629-asked-for
+    description: Only a green head that the missing proof alone stops is asked for.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_lab_proof_request.py -q --no-cov -n 0 -p no:randomly -k missing_proof_is_asked_for
+        cwd: .
+  - id: dod-omn28629-one-per-head
+    description: One request per head, across repeats and a restart, and a failed one is work.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_lab_proof_request.py -q --no-cov -n 0 -p no:randomly -k one_proof_per_head
+        cwd: .
+  - id: dod-omn28629-reaches-the-lab
+    description: The request becomes a lab work unit and its receipt becomes the head's result.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_lab_prover_effect -q --no-cov -n 0 -p no:randomly -k request_reaches_the_lab
+        cwd: .
+  - id: dod-omn28629-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      placement handler. It binds no criterion.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_pr_landing_lab_prover_effect/handlers/handler_pr_landing_lab_proof_placement.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class HandlerPrLandingLabProofPlacement' > /dev/null"
+        cwd: .
+  - id: dod-omn28629-integration-proof
+    description: Run the request, adapter and golden-chain tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28629 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator tests/unit/nodes/node_pr_landing_lab_prover_effect tests/unit/nodes/test_golden_chain_pr_landing_lab_prover_effect.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

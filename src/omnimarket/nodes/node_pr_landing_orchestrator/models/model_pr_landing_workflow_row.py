@@ -37,6 +37,7 @@ from omnimarket.models.pr_landing_github.model_landing_frozen_triple import (
     ModelLandingFrozenTriple,
 )
 from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
+from omnimarket.models.pr_landing_lab_proof import ModelPrLandingLabProofResult
 from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_agent_reason import (
     EnumPrLandingAgentReason,
 )
@@ -198,6 +199,18 @@ class ModelPrLandingWorkflowRow(BaseModel):
             "GitHub reported auto-merge armed or the PR in the merge queue on "
             "the newest PR read, whoever armed it (OMN-20750)."
         ),
+    )
+    head_in_base_repository: bool | None = Field(
+        default=None,
+        description="From the newest PR read; only True lets a proof be requested.",
+    )
+    lab_proof_requested: tuple[str, ...] = Field(
+        default=(),
+        description="Heads a lab proof was requested for; each is asked once.",
+    )
+    lab_proof: ModelPrLandingLabProofResult | None = Field(
+        default=None,
+        description="The newest result of a requested lab proof at the row's head.",
     )
     check_runs: tuple[ModelPrLandingCheckRunRef, ...] = Field(default=())
     bound_expired_for: tuple[int, int] | None = Field(

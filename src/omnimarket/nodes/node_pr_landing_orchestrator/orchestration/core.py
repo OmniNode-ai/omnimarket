@@ -35,13 +35,14 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid5
 
 from pydantic import BaseModel
 
 from omnimarket.events.pr_arm_gate import (
+    EnumArmActionMode,
     EnumArmDecision,
     ModelArmCandidate,
     ModelArmGatePolicy,
@@ -92,6 +93,14 @@ from omnimarket.models.pr_landing_github.model_landing_frozen_triple import (
 )
 from omnimarket.models.pr_landing_github_failure_reason_rules import NO_REQUEST_REASONS
 from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
+from omnimarket.models.pr_landing_lab_proof import (
+    EnumPrLandingLabProofOutcome,
+    ModelPrLandingLabProofRequested,
+    ModelPrLandingLabProofResult,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_agent_reason import (
+    EnumPrLandingAgentReason,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_arm_method import (
     EnumPrLandingArmMethod,
 )
@@ -129,6 +138,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingre
     ModelPrLandingGithubCompletedIngress,
     ModelPrLandingGithubFailedIngress,
     ModelPrLandingGoalJudgedIngress,
+    ModelPrLandingLabProofResultIngress,
     ModelPrLandingMergedIngress,
     ModelPrLandingObservedPrompt,
     ModelPrLandingReconcileCommand,
@@ -201,6 +211,9 @@ _RECONCILED = frozenset(
     for state in EnumPrLandingState
     if state not in _TERMINAL  # every non-terminal row, PARKED included (section 6)
 )
+# Heads remembered as already asked for a lab proof; older ones cannot be a head again
+# in practice, and the row stays bounded.
+_LAB_PROOF_MEMORY = 20
 # OBSERVED evaluates at once; a well-formed reducer leaves OBSERVED in one step.
 _MAX_EVALUATIONS = 4
 GATE_RELATION_RE = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$")
@@ -578,6 +591,78 @@ class _Leg:
             now=self.now,
             lab_proof_required=gate.requires_lab_proof(landing.repository),
             ledger_freshness_bound=gate.ledger_freshness_bound,
+        )
+
+    # --------------------------------------------------------------- lab proof
+
+    async def ask_for_lab_proof(
+        self, head_sha: str, gate: ModelPrLandingGateDecision
+    ) -> None:
+        """Ask once for the proof of a head that only its absence stops."""
+        landing = self.row.landing
+        if (
+            gate.withheld is not EnumPrLandingWithheldReason.LAB_PASS_MISSING
+            or landing is None
+            or landing.draft
+            or landing.held
+            # The proof runs the head's code on a lab host: never a fork's, and
+            # never one whose origin was not read.
+            or self.row.head_in_base_repository is not True
+            or head_sha in self.row.lab_proof_requested
+            or self.goal_decision(head_sha).withheld is not None
+            or (self.row.merge_state_status or "").lower() == _MERGE_STATE_CONFLICTED
+        ):
+            return
+        # Would the arm gate arm a proven head? Asked as an acting lane would, since
+        # a proof request is not a GitHub write.
+        acting = replace(
+            self.config,
+            arm_policy=self.config.arm_policy.model_copy(
+                update={"action_mode": EnumArmActionMode.ENFORCE}
+            ),
+        )
+        if not await _arm_allowed(
+            landing,
+            self.row.merge_state_status or landing.merge_state,
+            acting,
+            self.ports.arm_gate,
+        ):
+            return
+        if gate.lab_failed_ref is not None:
+            self.hand_over_failed_proof(head_sha, gate.lab_failed_ref)
+            return
+        asked = (*self.row.lab_proof_requested, head_sha)[-_LAB_PROOF_MEMORY:]
+        self.row = self.row.model_copy(update={"lab_proof_requested": asked})
+        self.emitted.append(
+            ModelPrLandingLabProofRequested(
+                correlation_id=uuid5(
+                    PR_LANDING_NAMESPACE,
+                    f"{self.row.landing_key}|lab-proof|{head_sha}",
+                ),
+                repository=landing.repository,
+                pr_number=landing.pr_number,
+                head_sha=head_sha,
+                requested_at=self.now,
+            )
+        )
+
+    def hand_over_failed_proof(self, head_sha: str, detail: str) -> None:
+        """A proof that did not pass is work for an agent, never a repeat request."""
+        landing = self.row.landing
+        if landing is None or landing.head_sha != head_sha:
+            return
+        self._agent_needed(
+            ModelPrLandingIntent(
+                kind=EnumPrLandingIntentKind.AGENT_NEEDED,
+                repository=landing.repository,
+                pr_number=landing.pr_number,
+                head_sha=head_sha,
+                agent_reason=EnumPrLandingAgentReason.REAL_RED,
+                detail=f"lab proof did not pass: {detail}"[:500],
+            ),
+            landing,
+            landing,
+            self.now,
         )
 
     # ------------------------------------------------------------------ events
@@ -1032,6 +1117,8 @@ async def run_leg(
         )
     if isinstance(message, ModelPrLandingGoalJudgedIngress):
         return _on_goal_judged(row, message, config=config, ports=ports)
+    if isinstance(message, ModelPrLandingLabProofResultIngress):
+        return _on_lab_proof_result(row, message, config=config, ports=ports)
     if isinstance(message, ModelPrLandingReconcileCommand):
         return await _on_reconcile(row, message, config=config, ports=ports)
     if isinstance(message, ModelPrLandingMergedIngress):
@@ -1130,6 +1217,41 @@ def _on_goal_judged(
     )
     judged = ModelPrLandingGoalJudged(**message.model_dump())
     leg.row = leg.row.model_copy(update={"goal": judged})
+    leg.dispatch()
+    return _finish(leg, row)
+
+
+def _on_lab_proof_result(
+    row: ModelPrLandingWorkflowRow,
+    message: ModelPrLandingLabProofResultIngress,
+    *,
+    config: PrLandingOrchestratorConfig,
+    ports: PrLandingOrchestratorPorts,
+) -> PrLandingStepResult:
+    """Keep the result on the row. It authorizes nothing: the gate reads the proof."""
+    landing = row.landing
+    if landing is None or landing.state in _TERMINAL:
+        return PrLandingStepResult(row=None, dropped_reason="no active landing")
+    if (
+        message.head_sha != landing.head_sha
+        or message.head_sha not in row.lab_proof_requested
+    ):
+        return PrLandingStepResult(
+            row=None, dropped_reason="a proof of another head or one not asked for"
+        )
+    result = ModelPrLandingLabProofResult(**message.model_dump())
+    if row.lab_proof == result:
+        return PrLandingStepResult(row=None, dropped_reason="duplicate result")
+    leg = _Leg(row, now=row.updated_at, config=config, ports=ports)
+    leg.row = leg.row.model_copy(update={"lab_proof": result})
+    if result.outcome is EnumPrLandingLabProofOutcome.PASSED:
+        # The next check read is a full one, so the gate reads the proof.
+        leg.row = leg.row.model_copy(update={"head_checks_etag": None})
+    else:
+        leg.hand_over_failed_proof(
+            message.head_sha,
+            f"{result.outcome.value} on {result.host or 'no host'} {result.detail}",
+        )
     leg.dispatch()
     return _finish(leg, row)
 
@@ -1459,6 +1581,7 @@ async def _apply_snapshot(
     leg.row = leg.row.model_copy(
         update={
             "observed_ticket_ids": tickets,
+            "head_in_base_repository": fact.head_in_base_repository,
             "head_checks_etag": None if refresh_checks else leg.row.head_checks_etag,
             "pr_node_id": fact.pr_node_id,
             "base_ref": fact.base_ref,
@@ -1543,6 +1666,7 @@ async def _apply_head_checks(
     withheld_reason: str | None = None
     if verdict.verdict is EnumHeadCheckVerdict.GREEN:
         gate = await leg.gate_decision(message.head_sha)
+        await leg.ask_for_lab_proof(message.head_sha, gate)
         if gate.withheld is None:
             gate = leg.goal_decision(message.head_sha)
         if gate.withheld is not None:

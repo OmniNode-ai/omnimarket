@@ -11,68 +11,40 @@ markers are not judged here; the caller applies
 
 from __future__ import annotations
 
-import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-_FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
-
-
-class GithubPrStateParseError(ValueError):
-    """A pull request response did not carry a field the fact needs."""
-
-
-def _require(mapping: object, key: str, context: str) -> object:
-    if not isinstance(mapping, dict) or key not in mapping:
-        raise GithubPrStateParseError(f"{context} has no {key!r}")
-    return mapping[key]
-
-
-def _require_str(mapping: object, key: str, context: str) -> str:
-    value = _require(mapping, key, context)
-    if not isinstance(value, str) or not value:
-        raise GithubPrStateParseError(f"{context}.{key} is not a non-empty string")
-    return value
-
-
-def _require_bool(mapping: object, key: str, context: str) -> bool:
-    value = _require(mapping, key, context)
-    if not isinstance(value, bool):
-        raise GithubPrStateParseError(f"{context}.{key} is not a boolean")
-    return value
-
-
-def _optional_str(mapping: dict[str, object], key: str) -> str | None:
-    value = mapping.get(key)
-    return value if isinstance(value, str) and value else None
-
-
-def _head_sha(value: str, context: str) -> str:
-    if not _FULL_SHA.match(value):
-        raise GithubPrStateParseError(f"{context} head is not a full sha")
-    return value
-
-
-def _base_sha(base: object, key: str = "sha") -> str | None:
-    """A missing or malformed target revision cannot authorize a mutation."""
-    value = base.get(key) if isinstance(base, dict) else None
-    return value if isinstance(value, str) and _FULL_SHA.fullmatch(value) else None
-
-
-def _label_names(nodes: object, context: str) -> tuple[str, ...]:
-    if not isinstance(nodes, list):
-        raise GithubPrStateParseError(f"{context} labels is not a list")
-    names: list[str] = []
-    for node in nodes:
-        names.append(_require_str(node, "name", f"{context} label"))
-    return tuple(names)
-
-
-def _merge_state_status(pr: object) -> str | None:
-    """The GraphQL mergeStateStatus in the REST mergeable_state's lower case."""
-    value = pr.get("mergeStateStatus") if isinstance(pr, dict) else None
-    return value.lower() if isinstance(value, str) else None
+from omnimarket.models.github_pr_state_parse import (
+    GithubPrStateParseError,
+)
+from omnimarket.models.github_pr_state_parse import (
+    base_sha as _base_sha,
+)
+from omnimarket.models.github_pr_state_parse import (
+    head_sha as _head_sha,
+)
+from omnimarket.models.github_pr_state_parse import (
+    label_names as _label_names,
+)
+from omnimarket.models.github_pr_state_parse import (
+    merge_state_status as _merge_state_status,
+)
+from omnimarket.models.github_pr_state_parse import (
+    optional_str as _optional_str,
+)
+from omnimarket.models.github_pr_state_parse import (
+    require as _require,
+)
+from omnimarket.models.github_pr_state_parse import (
+    require_bool as _require_bool,
+)
+from omnimarket.models.github_pr_state_parse import (
+    require_str as _require_str,
+)
+from omnimarket.models.github_pr_state_parse import (
+    same_repository as _same_repository,
+)
 
 
 class ModelGithubPrStateFact(BaseModel):
@@ -90,6 +62,13 @@ class ModelGithubPrStateFact(BaseModel):
         description=(
             "The base branch tip reported alongside this head in the REST pull "
             "or GraphQL policy read. None when the tip could not be established."
+        ),
+    )
+    head_in_base_repository: bool | None = Field(
+        default=None,
+        description=(
+            "Whether the head branch lives in the base repository (not a fork), "
+            "from the REST pull read; None when that read did not say."
         ),
     )
     draft: bool
@@ -149,6 +128,7 @@ class ModelGithubPrStateFact(BaseModel):
             head_sha=_head_sha(_require_str(head, "sha", f"{ctx}.head"), ctx),
             base_ref=_require_str(base, "ref", f"{ctx}.base"),
             base_sha=_base_sha(base),
+            head_in_base_repository=_same_repository(head, base),
             draft=_require_bool(body, "draft", ctx),
             title=_require_str(body, "title", ctx),
             labels=_label_names(_require(body, "labels", ctx), ctx),

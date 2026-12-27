@@ -7,8 +7,8 @@ entry_points:
     node_pr_landing_lab_prover_effect: "omnimarket.nodes.node_pr_landing_lab_prover_effect"
 capabilities:
   standalone: true
-  # false until a caller publishes the command: the live controller still runs its own lab step.
-  full_runtime: false
+  # The per-head proof adapter runs in the runtime; the tick-form lab step is not subscribed.
+  full_runtime: true
   requires_network: false
   requires_repo: false
   requires_secrets: false
@@ -17,6 +17,7 @@ capabilities:
 dependencies:
   - node_lab_proof_record_compute
   - node_lab_proof_judge_compute
+  - node_lab_work_unit_effect
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["effect", "pr-landing", "landing-controller", "lab-prover"]

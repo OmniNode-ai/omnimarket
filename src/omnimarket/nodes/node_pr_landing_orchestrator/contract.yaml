@@ -56,7 +56,7 @@ contract_name: "node_pr_landing_orchestrator"
 node_name: "node_pr_landing_orchestrator"
 contract_version:
   major: 0
-  minor: 4
+  minor: 5
   patch: 0
 node_version:
   major: 0
@@ -742,6 +742,8 @@ event_bus:
     - onex.evt.omnimarket.pr-state-observed.v1
     # OMN-20866: the watcher facts node's goal judgment of one PR.
     - onex.evt.omnimarket.pr-landing-goal-judged.v1
+    # The lab prover node's result of one requested proof.
+    - onex.evt.omnimarket.pr-landing-lab-proof-result.v1
   publish_topics:
     # Companion commands (op derive, regenerate, verify) to the producer.
     - onex.cmd.omnimarket.occ-autobind.v1
@@ -752,7 +754,12 @@ event_bus:
     - onex.evt.omnimarket.pr-landing-agent-needed.v1
     - onex.evt.omnimarket.pr-landing-merged.v1
     - onex.evt.omnimarket.pr-landing-closed.v1
+    # One request per head for the lab proof that alone stops a green PR.
+    - onex.cmd.omnimarket.pr-landing-lab-proof-requested.v1
 published_events:
+  - event_type: "PrLandingLabProofRequested"
+    topic: onex.cmd.omnimarket.pr-landing-lab-proof-requested.v1
+    description: "One per head, to the lab prover node, when only the missing proof stops a green PR."
   - event_type: "PrLandingTransitioned"
     topic: onex.evt.omnimarket.pr-landing-transitioned.v1
     description: "One per transition, with the per-key seq the landing projection orders by."
@@ -862,6 +869,16 @@ handler_routing:
 #     no row within the bound, is UNKNOWN and withholds the arm.
 # A withheld head stays CHECKS_PENDING with its reason on the transition, and
 # the next poll reads it again in full.
+    - operation: "pr_landing.orchestrate.lab_proof_result"
+      message_category: "event"
+      handler:
+        name: "HandlerPrLandingOrchestrator"
+        module: "omnimarket.nodes.node_pr_landing_orchestrator.handlers.handler_pr_landing_orchestrator"
+      event_model:
+        name: "ModelPrLandingLabProofResultIngress"
+        module: "omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingress"
+      topic: onex.evt.omnimarket.pr-landing-lab-proof-result.v1
+      description: "The result of a requested lab proof, kept on the row; a failed one is handed over as work."
 landing_gate_facts:
   lab_proof_repositories:
     - OmniNode-ai/omnibase_infra
@@ -886,6 +903,10 @@ broker_acl_grants:
     grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-goal-judged.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-goal-judged.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-lab-proof-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-lab-proof-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-lab-proof-result.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-lab-proof-result.v1, operation: DESCRIBE}
 # The landing goal and the repository scope (rebuild piece 9, OMN-22918): read from the node's overlay, no key has a default.
 overlay:
   node: node_pr_landing_orchestrator

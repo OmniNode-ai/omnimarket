@@ -87,6 +87,10 @@ class ModelPrLandingGateDecision(BaseModel):
     detail: str = ""
     hold_ids: tuple[str, ...] = ()
     lab_pass_ref: str | None = None
+    lab_failed_ref: str | None = Field(
+        default=None,
+        description="A receipt for this exact head that did not pass, if any.",
+    )
 
     @property
     def reason_text(self) -> str | None:

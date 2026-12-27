@@ -21,7 +21,7 @@ lifecycle: experimental
 node_type: "EFFECT_GENERIC"
 contract_version:
   major: 0
-  minor: 1
+  minor: 2
   patch: 0
 node_version:
   major: 0
@@ -48,14 +48,61 @@ dependencies:
     dependency_type: protocol
     description: "probes, reads, kills, releases, saves and spawns the lab prover; resolved from the container. No adapter is registered yet."
     required: true
+runtime_profiles:
+  - main
+# The per-head adapter. The orchestrator asks here; the proof runs as a lab work
+# unit and its receipt is read back as the head's result. The tick-form lab step
+# above has no port adapter and is not subscribed.
 handler_routing:
-  routing_strategy: "operation_match"
-  default_handler: "omnimarket.nodes.node_pr_landing_lab_prover_effect.handlers.handler_pr_landing_lab_prover:HandlerPrLandingLabProver"
+  routing_strategy: "topic_match"
   handlers:
-    - operation: "step_lab_prover"
+    - operation: "pr_landing.lab_proof.place"
+      message_category: "command"
       handler:
-        name: "HandlerPrLandingLabProver"
-        module: "omnimarket.nodes.node_pr_landing_lab_prover_effect.handlers.handler_pr_landing_lab_prover"
+        name: "HandlerPrLandingLabProofPlacement"
+        module: "omnimarket.nodes.node_pr_landing_lab_prover_effect.handlers.handler_pr_landing_lab_proof_placement"
+      event_model:
+        name: "ModelPrLandingLabProofRequested"
+        module: "omnimarket.models.pr_landing_lab_proof"
+      handler_module: "omnimarket.nodes.node_pr_landing_lab_prover_effect.handlers.handler_pr_landing_lab_proof_placement"
+      topic: onex.cmd.omnimarket.pr-landing-lab-proof-requested.v1
+      description: "One head's proof request, placed as a lab work unit."
+    - operation: "pr_landing.lab_proof.receipt"
+      message_category: "event"
+      handler:
+        name: "HandlerPrLandingLabProofReceipt"
+        module: "omnimarket.nodes.node_pr_landing_lab_prover_effect.handlers.handler_pr_landing_lab_proof_receipt"
+      event_model:
+        name: "ModelLabWorkUnitReceipt"
+        module: "omnimarket.models.model_lab_work_unit"
+      handler_module: "omnimarket.nodes.node_pr_landing_lab_prover_effect.handlers.handler_pr_landing_lab_proof_receipt"
+      topic: onex.evt.omnimarket.lab-work-unit-completed.v1
+      description: "A receipt of the proof lane becomes the head's result; any other is ignored."
+event_bus:
+  version:
+    major: 1
+    minor: 0
+    patch: 0
+  subscribe_topics:
+    - onex.cmd.omnimarket.pr-landing-lab-proof-requested.v1
+    - onex.evt.omnimarket.lab-work-unit-completed.v1
+  publish_topics:
+    - onex.cmd.omnimarket.lab-work-unit-requested.v1
+    - onex.evt.omnimarket.pr-landing-lab-proof-result.v1
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-lab-proof-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-lab-proof-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-lab-proof-result.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-lab-proof-result.v1, operation: DESCRIBE}
+published_events:
+  - event_type: "LabWorkUnitRequest"
+    topic: onex.cmd.omnimarket.lab-work-unit-requested.v1
+    description: "The proof of one head, addressed to the declared pool host."
+  - event_type: "PrLandingLabProofResult"
+    topic: onex.evt.omnimarket.pr-landing-lab-proof-result.v1
+    description: "What became of a requested proof, back to the pull request's row."
 # A step of the landing workflow; no caller publishes the command until the tick cutover.
 runtime_dispatch:
   command_topic: "onex.cmd.omnimarket.pr-landing-lab-prover-requested.v1"

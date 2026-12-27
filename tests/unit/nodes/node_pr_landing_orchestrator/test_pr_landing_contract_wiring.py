@@ -83,11 +83,14 @@ _ORCHESTRATOR_SUBSCRIBES = {
     topics.PR_STATE_OBSERVED_TOPIC_V1: "ModelPrLandingObservedPrompt",
     # OMN-20866: the watcher facts node's goal judgment of each open PR.
     "onex.evt.omnimarket.pr-landing-goal-judged.v1": "ModelPrLandingGoalJudgedIngress",
+    # The lab prover node's result of one requested proof.
+    "onex.evt.omnimarket.pr-landing-lab-proof-result.v1": "ModelPrLandingLabProofResultIngress",
 }
 _ORCHESTRATOR_PUBLISHES = {
     topics.OCC_AUTOBIND_COMMAND_TOPIC_V1,
     topics.PR_LIFECYCLE_FIX_START_COMMAND_TOPIC_V1,
     topics.PR_LANDING_GITHUB_REQUESTED_TOPIC_V1,
+    "onex.cmd.omnimarket.pr-landing-lab-proof-requested.v1",
     *_OWNED_EVENTS,
 }
 _EFFECT_RESULTS = {
@@ -156,6 +159,7 @@ class TestTheOrchestratorDeclaresItsWiring:
             "PrLandingAgentNeeded": topics.PR_LANDING_AGENT_NEEDED_TOPIC_V1,
             "PrLandingMerged": topics.PR_LANDING_MERGED_TOPIC_V1,
             "PrLandingClosed": topics.PR_LANDING_CLOSED_TOPIC_V1,
+            "PrLandingLabProofRequested": "onex.cmd.omnimarket.pr-landing-lab-proof-requested.v1",
             "PrLandingGithubRequest": topics.PR_LANDING_GITHUB_REQUESTED_TOPIC_V1,
             "PrLifecycleFixCommand": topics.OCC_AUTOBIND_COMMAND_TOPIC_V1,
             "PrLandingConflictCommand": topics.PR_LIFECYCLE_FIX_START_COMMAND_TOPIC_V1,
