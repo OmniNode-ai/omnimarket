@@ -1,0 +1,159 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""``schedule <action> --dry-run`` acts on nothing and names what the live run would do (OMN-28590).
+
+The commands run through a recording runner and every file lives under a scratch home, so no real unit is touched.
+The live runs are the control: they show the recorder sees each command, so an empty record means something.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from omnimarket.nodes.node_lab_alarm import runtime_lab_alarm
+from omnimarket.nodes.node_lab_alarm.handlers.schedule import LabAlarmScheduler
+from omnimarket.nodes.node_lab_alarm.overlay import ModelLabAlarmOverlay
+
+_NODE = Path(runtime_lab_alarm.__file__).parent
+_MAC = "example-mac"
+_LINUX = "example-linux"
+_HOSTS = (_MAC, _LINUX)
+_CONDITIONS = (None, "dev-tag-heartbeat")
+
+
+def _raw() -> dict[str, Any]:
+    loaded = yaml.safe_load(
+        (_NODE / "overlay.example.yaml").read_text(encoding="utf-8")
+    )
+    assert isinstance(loaded, dict)
+    return loaded
+
+
+def _overlay() -> ModelLabAlarmOverlay:
+    return ModelLabAlarmOverlay.model_validate(_raw())
+
+
+class _Runner:
+    """Records each command; every command succeeds."""
+
+    def __init__(self) -> None:
+        self.commands: list[list[str]] = []
+
+    def __call__(self, command: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        self.commands.append(list(command))
+        return subprocess.CompletedProcess(list(command), 0, "", "")
+
+
+def _snapshot(root: Path) -> dict[str, bytes | None]:
+    """Every path under the scratch root: a file's bytes, or None for a directory."""
+    return {
+        str(path): path.read_bytes() if path.is_file() else None
+        for path in sorted(root.rglob("*"))
+    }
+
+
+def _argv(
+    tmp_path: Path, action: str, host: str, condition: str | None, *, dry_run: bool
+) -> list[str]:
+    argv = ["schedule", action, "--host", host]
+    argv += ["--overlay-root", str(tmp_path / "unit-roots")]
+    if condition is not None:
+        argv += ["--condition", condition]
+    if dry_run:
+        argv.append("--dry-run")
+    return argv
+
+
+def _unit_files(tmp_path: Path) -> list[str]:
+    return [str(p) for p in sorted((tmp_path / "home").rglob("*")) if p.is_file()]
+
+
+@pytest.fixture
+def recorder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Runner:
+    runner = _Runner()
+    monkeypatch.setattr(runtime_lab_alarm, "load_overlay", _overlay)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("OMNI_HOME", str(tmp_path / "registry"))
+    # The default runner is bound at definition time, so it is replaced there.
+    monkeypatch.setitem(LabAlarmScheduler.__init__.__kwdefaults__, "run", runner)
+    python = tmp_path / "registry/examplepkg/.venv/bin/python"
+    python.parent.mkdir(parents=True)
+    python.write_text("", encoding="utf-8")
+    return runner
+
+
+def _main(
+    tmp_path: Path, action: str, host: str, condition: str | None, *, dry_run: bool
+) -> int:
+    return runtime_lab_alarm.main(
+        _argv(tmp_path, action, host, condition, dry_run=dry_run)
+    )
+
+
+@pytest.mark.parametrize("condition", _CONDITIONS)
+@pytest.mark.parametrize("host", _HOSTS)
+@pytest.mark.parametrize("action", ["install", "uninstall", "run-now"])
+def test_schedule_dry_run_acts_on_nothing(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    recorder: _Runner,
+    action: str,
+    host: str,
+    condition: str | None,
+) -> None:
+    if action != "install":
+        assert _main(tmp_path, "install", host, condition, dry_run=False) == 0
+    recorder.commands.clear()
+    capsys.readouterr()
+    before = _snapshot(tmp_path)
+
+    assert _main(tmp_path, action, host, condition, dry_run=True) == 0
+
+    assert recorder.commands == []
+    assert _snapshot(tmp_path) == before
+    named = capsys.readouterr().out
+
+    # Control: the same action live reaches the recorder, and the dry output named each of its commands and files.
+    files_before = _unit_files(tmp_path)
+    assert _main(tmp_path, action, host, condition, dry_run=False) == 0
+    assert recorder.commands
+    for command in recorder.commands:
+        assert f"would run: {' '.join(command)}\n" in named
+    changed = set(files_before) ^ set(_unit_files(tmp_path))
+    assert changed or action == "run-now"
+    verb = {"install": "would write", "uninstall": "would remove"}
+    for path in changed:
+        assert f"{verb[action]}: {path}\n" in named
+
+
+@pytest.mark.parametrize("host", _HOSTS)
+def test_schedule_dry_run_acts_on_nothing_and_names_no_absent_file_on_uninstall(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    recorder: _Runner,
+    host: str,
+) -> None:
+    assert _main(tmp_path, "uninstall", host, None, dry_run=True) == 0
+    assert recorder.commands == []
+    assert "would remove" not in capsys.readouterr().out
+    assert not (tmp_path / "home").exists()
+
+
+@pytest.mark.parametrize("action", ["install", "uninstall", "run-now"])
+def test_schedule_dry_run_acts_on_nothing_and_still_refuses_an_unknown_host(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    recorder: _Runner,
+    action: str,
+) -> None:
+    assert _main(tmp_path, action, "example-unknown", None, dry_run=True) == 1
+    assert (
+        "not in the node_lab_alarm overlay's schedule hosts" in capsys.readouterr().err
+    )
+    assert recorder.commands == []

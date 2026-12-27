@@ -114,7 +114,9 @@ def run_node_schedule(
         done = scheduler.run_now(host)
     else:
         done = scheduler.status(host)
-    return result(done.exit_code, out=done.stdout, err=done.stderr)
+    # A dry run's output is compared as the unit file itself, so it carries the rendered text and not the command lines.
+    out = done.rendered if request.mode == "dry-run" else done.stdout
+    return result(done.exit_code, out=out, err=done.stderr)
 
 
 __all__ = ["SCHEDULE_NODES", "default_overlay", "run_node_schedule"]
