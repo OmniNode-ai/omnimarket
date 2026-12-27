@@ -436,11 +436,12 @@ repos:
         require_serial: true
         stages: [pre-commit]
       # OMN-28642: logic lives only in node handlers, declarations only in contracts. The first hook reads the staged
-      # change against its merge base with origin/dev, the second judges it. SYNC with the CI step in lint-group-4.
+      # change against its merge base with origin/dev, the second judges it. SYNC with the CI step in lint-group-4. Both run this
+      # checkout's own nodes, as CI does; OMNIBASE_PATH would make the node command demand the canonical clone's commit instead.
       - id: canonical-architecture-facts
         name: Canonical architecture ratchet, read the change (OMN-28642)
         language: system
-        entry: env -u PYTHONPATH uv run --frozen python -m omnibase_core.cli.cli_commands node node_canonical_architecture_facts_effect
+        entry: env -u PYTHONPATH -u OMNIBASE_PATH uv run --frozen python -m omnibase_core.cli.cli_commands node node_canonical_architecture_facts_effect
         files: \.(py|yaml)$
         pass_filenames: false
         require_serial: true
@@ -448,7 +449,7 @@ repos:
       - id: canonical-architecture-check
         name: Canonical architecture ratchet (OMN-28642)
         language: system
-        entry: env -u PYTHONPATH uv run --frozen python -m omnibase_core.cli.cli_commands node node_canonical_architecture_check_compute --input .onex_state/canonical_architecture/facts.json
+        entry: env -u PYTHONPATH -u OMNIBASE_PATH uv run --frozen python -m omnibase_core.cli.cli_commands node node_canonical_architecture_check_compute --input .onex_state/canonical_architecture/facts.json
         files: \.(py|yaml)$
         pass_filenames: false
         require_serial: true

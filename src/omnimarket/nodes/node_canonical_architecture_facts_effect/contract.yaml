@@ -13,7 +13,8 @@ description: >
   node_canonical_architecture_check_compute. For a change it reads each changed file that can hold code at the merge
   base and at the head, each with the contract its node had on that side; a symbolic link is read as the file it
   points to. For a changed handler file it also reads the modules of the repository its classes inherit from. Without a head it reads the staged files. The policy comes from this contract as the merge base holds it,
-  so a change cannot loosen the rule that judges it; a key the merge base does not have yet comes from the change. For a repair
+  so a change cannot loosen the rule that judges it; a key the merge base does not have yet comes from the change. It also says
+  when the change was opened: the time the caller gives, or that of its oldest commit. For a repair
   share it reads the repair commits since a date. A revision that cannot be read ends the run as failed; it is never
   read as an empty change.
 
@@ -22,6 +23,8 @@ inputs:
   base: {type: string, required: false, default: origin/dev}
   head: {type: string, required: false, default: ""}
   since: {type: string, required: false, default: ""}
+  # When the change was opened; empty means the oldest commit of the change says it.
+  opened_at: {type: string, required: false, default: ""}
   output: {type: string, required: false, default: .onex_state/canonical_architecture/facts.json}
 
 outputs:
@@ -38,6 +41,9 @@ config:
     repair_subject_pattern: '^(fix|hotfix|bug)(\([^)]*\))?!?:'
     # Where logic may live. The facts file carries these to the check node, which reads nothing itself.
     policy:
+      # The day the check goes live, one value. A change opened before it is not refused, its findings are only named. As with
+      # the rest of the policy, the value the merge base holds is the one that counts.
+      go_live_at: ['2026-12-28T05:00:00Z']
       # A file with one of these names in a node package only wires the node; it holds no logic.
       shell_files: [node.py, __init__.py, __main__.py, plugin.py]
       # A file below one of these folders, or with one of these name prefixes, declares typed data and holds no logic.

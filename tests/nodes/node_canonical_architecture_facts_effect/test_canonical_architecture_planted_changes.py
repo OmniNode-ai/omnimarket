@@ -43,6 +43,7 @@ from omnimarket.nodes.node_canonical_architecture_facts_effect.models.model_cano
 
 pytestmark = pytest.mark.unit
 
+AFTER_GO_LIVE = "2099-01-01T00:00:00Z"
 NODE = "src/pkg/nodes/node_a_compute"
 FACTS_CONTRACT = "src/omnimarket/nodes/node_canonical_architecture_facts_effect/contract.yaml"  # fmt: skip
 HANDLER = """
@@ -145,7 +146,11 @@ class Checkout:
         self.commit()
         facts = HandlerCanonicalArchitectureFactsEffect().handle(
             ModelCanonicalArchitectureFactsRequest(
-                root=str(self.root), base="dev", head="HEAD", output="out/facts.json"
+                root=str(self.root),
+                base="dev",
+                head="HEAD",
+                opened_at=AFTER_GO_LIVE,
+                output="out/facts.json",
             )
         )
         assert facts.status == "completed", facts.error_message

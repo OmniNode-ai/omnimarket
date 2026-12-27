@@ -18,6 +18,7 @@ class ModelCanonicalArchitectureFactsRequest(BaseModel):
     base: str = "origin/dev"
     head: str = ""
     since: str = ""
+    opened_at: str = ""
     output: str = ".onex_state/canonical_architecture/facts.json"
 
 

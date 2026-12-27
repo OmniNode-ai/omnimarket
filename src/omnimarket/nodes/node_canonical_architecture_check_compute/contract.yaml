@@ -15,7 +15,8 @@ description: >
   new or grown logic anywhere else, naming the file, the line, the rule and the canonical place. A handler is a class
   with a handle method, its own or inherited, in a handler file that the node's contract names by module and class. What the merge
   base already holds outside a handler may stay at its size and may only shrink; the size of python is its number of
-  syntax nodes, that of a shell script its number of words and signs. Given commits instead, it answers per week how many repairs touched a node and how many of them stayed in handlers,
+  syntax nodes, that of a shell script its number of words and signs. A change opened before the go-live day the policy
+  names passes with its findings named. Given commits instead, it answers per week how many repairs touched a node and how many of them stayed in handlers,
   contracts and models. No I/O.
 
 inputs:
@@ -40,6 +41,11 @@ inputs:
     type: "dict[str, str]"
     required: true
     description: The text of the modules the handler classes of the change inherit from, by dotted module name.
+  opened_at:
+    type: string
+    required: false
+    default: ""
+    description: When the change was opened. Before the go-live day of the policy its findings are named and it is not refused; empty is judged.
   commits:
     type: list
     required: true

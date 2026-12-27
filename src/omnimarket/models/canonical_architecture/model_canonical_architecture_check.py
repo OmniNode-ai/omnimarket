@@ -40,6 +40,7 @@ class ModelCanonicalArchitectureCheckRequest(BaseModel):
     changes: list[ModelArchitectureFileChange]
     policy: dict[str, list[str]]
     modules: dict[str, str]
+    opened_at: str = ""
     commits: list[ModelArchitectureCommit]
 
 

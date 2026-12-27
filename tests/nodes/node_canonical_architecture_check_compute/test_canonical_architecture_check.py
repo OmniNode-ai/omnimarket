@@ -198,6 +198,33 @@ def test_refused_findings_are_sorted_and_counted() -> None:
     assert result.files_judged == 2
 
 
+@pytest.mark.parametrize(
+    ("opened_at", "status"),
+    [
+        ("2026-12-28T04:59:59Z", "passed"),
+        ("2026-12-28T05:00:00Z", "failed"),
+        ("", "failed"),
+    ],
+)
+def test_refused_from_the_go_live_day_on_and_only_named_before(
+    opened_at: str, status: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    result = HandlerCanonicalArchitectureCheckCompute().handle(
+        ModelCanonicalArchitectureCheckRequest(
+            changes=[
+                ModelArchitectureFileChange(path="scripts/a.py", head_text=HELPER)
+            ],
+            policy={**POLICY, "go_live_at": ["2026-12-28T05:00:00Z"]},
+            modules={},
+            commits=[],
+            opened_at=opened_at,
+        )
+    )
+    assert result.status == status
+    assert [f.path for f in result.findings] == ["scripts/a.py"]
+    assert result.findings[0].message in caplog.text
+
+
 def test_repair_share_counts_repairs_that_stay_in_handlers_contracts_and_models() -> (
     None
 ):

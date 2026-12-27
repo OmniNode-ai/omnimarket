@@ -10,6 +10,7 @@ import posixpath
 import re
 import subprocess
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
 
@@ -412,6 +413,22 @@ def settle_policy(own: object, base_contract_text: str | None) -> dict[str, list
     return {**policy, **extract(node)}
 
 
+def change_opened_at(root: str, merge_base: str, head: str, timeout: float) -> str:
+    """Return the oldest commit author time in the change as UTC text, or '' if none."""
+    raw = git_bytes(
+        root, ["log", "--format=%at", f"{merge_base}..{head or 'HEAD'}"], timeout
+    )
+    times: list[int] = []
+    for line in raw.decode("utf-8", errors="ignore").splitlines():
+        try:
+            times.append(int(line.strip()))
+        except ValueError:
+            continue
+    if not times:
+        return ""
+    return datetime.fromtimestamp(min(times), UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 class HandlerCanonicalArchitectureFactsEffect:
     """Handle canonical architecture facts requests."""
 
@@ -425,6 +442,7 @@ class HandlerCanonicalArchitectureFactsEffect:
         changes: list[ModelArchitectureFileChange] = []
         commits: list[ModelArchitectureCommit] = []
         error = ""
+        opened_at = ""
         modules: dict[str, str] = {}
         try:
             base_contract: str | None = None
@@ -437,6 +455,9 @@ class HandlerCanonicalArchitectureFactsEffect:
                     request.root, request.base, request.head, timeout
                 )
                 changes = read_changes(request.root, merge_base, request.head, timeout)
+                opened_at = request.opened_at or change_opened_at(
+                    request.root, merge_base, request.head, timeout
+                )
                 name = f"{merge_base}:{CONTRACT_IN_GIT}"
                 base_contract = read_texts(request.root, [name], timeout).get(name)
                 start: list[tuple[str, str]] = []
@@ -461,7 +482,11 @@ class HandlerCanonicalArchitectureFactsEffect:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(
                 ModelCanonicalArchitectureCheckRequest(
-                    changes=changes, policy=policy, modules=modules, commits=commits
+                    changes=changes,
+                    policy=policy,
+                    modules=modules,
+                    commits=commits,
+                    opened_at=opened_at,
                 ).model_dump_json(),
                 encoding="utf-8",
             )

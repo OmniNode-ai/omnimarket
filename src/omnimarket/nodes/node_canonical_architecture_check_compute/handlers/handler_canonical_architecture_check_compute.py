@@ -9,6 +9,7 @@ import logging
 import re
 import textwrap
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from pathlib import PurePosixPath
 
 import yaml
@@ -793,6 +794,16 @@ def repair_shares(
     ]
 
 
+def was_opened_before_go_live(opened_at: str, policy: Policy) -> bool:
+    """Return True when opened before the go-live day."""
+    if not opened_at:
+        return False
+    days = policy.get("go_live_at", [])
+    if not days:
+        return False
+    return datetime.fromisoformat(opened_at) < datetime.fromisoformat(days[0])
+
+
 class HandlerCanonicalArchitectureCheckCompute:
     """Compute canonical architecture check results for a request."""
 
@@ -809,10 +820,14 @@ class HandlerCanonicalArchitectureCheckCompute:
             ),
             key=lambda finding: (finding.path, finding.line),
         )
+        old = was_opened_before_go_live(request.opened_at, policy)
         for finding in findings:
-            LOG.error("%s", finding.message)
+            if old:
+                LOG.warning("opened before go-live, not refused: %s", finding.message)
+            else:
+                LOG.error("%s", finding.message)
         return ModelCanonicalArchitectureCheckResult(
-            status="failed" if findings else "passed",
+            status="failed" if findings and not old else "passed",
             files_judged=len(request.changes),
             findings=findings,
             shares=repair_shares(request.commits, policy),
