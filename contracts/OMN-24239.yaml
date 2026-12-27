@@ -8,6 +8,19 @@ delivers:
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24239-list-variable-shortened:
+    - label: AC44
+      criterion_hash: d7827d6e0e1d7abc46f8e0d11900c308071c96de2b335a74e2790f72b6c7649c
+      proposed_by: lane=prooflist-2000
+      accepted_by: lane=q-fwread9244-2230
+      accepted_at: '2026-12-27T00:10:22Z'
+    - label: AC45
+      criterion_hash: 23f92f10f1139d5c02dc8e15902e86228063bfc6093fb7193e617df560cc5dd2
+      proposed_by: lane=prooflist-2000
+      accepted_by: lane=q-fwread9244-2230
+      accepted_at: '2026-12-27T00:10:22Z'
 requirements:
 - id: req-omn24239-owner-dispatch
   statement: An open drift item past its owner bound with no live lane covering its cause is answered with exactly one lane start, and a second pass starts no second lane for it.
