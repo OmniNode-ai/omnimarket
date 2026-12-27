@@ -23,6 +23,7 @@ import click
 from omnibase_core.errors.model_onex_error import ModelOnexError
 
 from omnimarket.handlers.cli_failure import fail, log_detail, say
+from omnimarket.handlers.design_colours import main_colour, terminal_colour
 from omnimarket.handlers.load_in_words import (
     arrived,
     size_of,
@@ -110,6 +111,8 @@ class ProgressBar:
             sys.stdout.isatty() and not os.environ.get("CI") and not _term_is_dumb()
         )
         self._colour = self._live and not os.environ.get("NO_COLOR")
+        self._full_colour = main_colour()
+        self._empty_colour = terminal_colour("muted")
         encoding = (getattr(sys.stdout, "encoding", None) or "").lower()
         self._full, self._empty = (
             ("■", "■" if self._colour else "･") if "utf" in encoding else ("#", "-")
@@ -147,9 +150,9 @@ class ProgressBar:
         done = self._full * filled
         rest = self._empty * (self._width - filled)
         if self._colour:
-            done = click.style(done, fg=(96, 165, 250))
-            rest = click.style(rest, fg="bright_black")
-            label = click.style(f"{percent:3d}%", fg=(96, 165, 250))
+            done = click.style(done, fg=self._full_colour)
+            rest = click.style(rest, fg=self._empty_colour)
+            label = click.style(f"{percent:3d}%", fg=self._full_colour)
         else:
             label = f"{percent:3d}%"
         click.echo(f"\r{done}{rest} {label}{beside}", nl=False)

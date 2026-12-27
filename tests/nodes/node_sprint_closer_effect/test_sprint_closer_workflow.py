@@ -43,7 +43,10 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserRunResult,
 )
 from tests.helpers.operating_limits import limits
-from tests.nodes.node_sprint_closer_effect.closer_seam import AllowingCloseout
+from tests.nodes.node_sprint_closer_effect.closer_seam import (
+    AllowingCloseout,
+    stored_limits,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -180,7 +183,10 @@ async def test_one_activity_per_ticket_retry_and_collaborator(
         fail_first={"OMN-2"},
     )
     sources = LiveSprintCloserSources(
-        linear=cast(Any, linear), dod=cast(Any, dod), closeout=AllowingCloseout()
+        ticket_read_limits=stored_limits(),
+        linear=cast(Any, linear),
+        dod=cast(Any, dod),
+        closeout=AllowingCloseout(),
     )
     wf_id = f"closer-{uuid.uuid4()}"
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -213,6 +219,7 @@ async def test_repeatedly_failing_ticket_resumes_without_rerunning_finished(
     dod.gated = {"OMN-2"}
     # one ticket at a time, so the ticket after the failing one is not yet started
     sources = LiveSprintCloserSources(
+        ticket_read_limits=stored_limits(),
         linear=cast(Any, linear),
         dod=cast(Any, dod),
         limits_reader=lambda: limits(batch_width=1),
@@ -249,7 +256,10 @@ async def test_ticket_that_exhausts_its_retries_is_recorded_and_the_run_complete
     dod = FakeDod({"OMN-1": PASS, "OMN-2": PASS, "OMN-3": PASS})
     dod.gated = {"OMN-2"}  # the gate is never opened: OMN-2 fails on every attempt
     sources = LiveSprintCloserSources(
-        linear=cast(Any, linear), dod=cast(Any, dod), closeout=AllowingCloseout()
+        ticket_read_limits=stored_limits(),
+        linear=cast(Any, linear),
+        dod=cast(Any, dod),
+        closeout=AllowingCloseout(),
     )
     with ThreadPoolExecutor(max_workers=2) as pool:
         async with _worker(env.client, sources, pool):
@@ -278,6 +288,7 @@ async def test_seen_running_signal_start_records_the_mark(
 ) -> None:
     linear = FakeLinear({"OMN-1": "Owner"})
     sources = LiveSprintCloserSources(
+        ticket_read_limits=stored_limits(),
         linear=cast(Any, linear),
         dod=cast(Any, FakeDod({"OMN-1": FAIL})),
     )

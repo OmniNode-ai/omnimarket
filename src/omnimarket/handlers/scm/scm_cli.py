@@ -21,7 +21,7 @@ A lane does GitHub work through this command and no ``gh`` verb:
 - **PR authoring writes** (pr-create, pr-edit, pr-ready, pr-close, pr-comment,
   pr-thread-reply, pr-thread-resolve, pr-review-post, pr-label, workflow-run,
   check-run-create, commit-status-create, required-context-apply, variable-set, variable-get, runner-list, runner-remove,
-  runner-group-get, runner-group-member-add, runner-group-member-list, org-secret-set)
+  runner-group-get, runner-group-member-add, runner-group-member-list, org-secret-set, repo-secret-set)
   publish node_github_repo_write_effect's typed
   request. Its guards apply: quota floor, expected head, idempotency, and the claim pr-close
   needs. pr-edit, pr-ready, pr-close, pr-review-post and pr-label take the expected head from the
@@ -976,6 +976,7 @@ _WRITE_OPTIONS: Final[dict[str, tuple[str, ...]]] = {
     "runner_group_member_add": ("runner_group", "runner"),
     "runner_group_member_list": ("runner_group",),
     "org_secret_set": ("org_secret",),
+    "repo_secret_set": ("org_secret",),
     "pr_review_post": ("body", "body_file"),
     "workflow_dispatch": ("workflow", "ref", "input"),
     "commit_status_create": (
@@ -1009,6 +1010,7 @@ _REPO_SCOPED_WRITES: Final[frozenset[str]] = frozenset(
         "runner_group_member_add",
         "runner_group_member_list",
         "org_secret_set",
+        "repo_secret_set",
     }
 )
 _HEAD_FROM_WATCHER: Final[frozenset[str]] = frozenset(
@@ -1161,10 +1163,11 @@ _OPTION_DECORATORS: Final[
         "--secret",
         "secret_name",
         required=True,
-        help="The organization Actions secret's name. The pair of the "
-        "repository's organization and this name must be in the write node's "
-        "overlay org_secret_sets; the value is read from the secret store by "
-        "the entry's declared reference, never from this command line.",
+        help="The Actions secret's name. org-secret-set: the repository's "
+        "organization and this name must be in the write node's overlay "
+        "org_secret_sets. repo-secret-set: the repository and this name must be "
+        "in repo_secret_sets. The value is read from the secret store by the "
+        "entry's declared reference, never from this command line.",
     ),
     "add_label": click.option(
         "--add", "add_labels", multiple=True, help="A label to add (repeatable)."

@@ -26,6 +26,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelSprintCloserTicketList,
 )
 from tests.helpers.operating_limits import CLOSER_LIMITS, LimitsStore
+from tests.nodes.node_sprint_closer_effect.closer_seam import stored_limits
 
 pytestmark = pytest.mark.unit
 
@@ -166,7 +167,9 @@ def test_closer_limits_from_store_travel_with_the_run(
             return ["OMN-1"]
 
     sources = LiveSprintCloserSources(
-        linear=cast(Any, Tracker()), dod=cast(Any, object())
+        linear=cast(Any, Tracker()),
+        dod=cast(Any, object()),
+        ticket_read_limits=stored_limits(),
     )
     raw = SprintCloserActivities(sources, cast(Any, None)).list_tickets(
         PLAN.model_dump_json()

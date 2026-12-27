@@ -7,7 +7,7 @@ The live limits are only in the settings store. These are a test's own values, n
 
 from __future__ import annotations
 
-from omnimarket.models.model_operating_limits import ModelSprintCloserLimits
+from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
 
 CLOSER_LIMITS: dict[str, object] = {
     "check_timeout_s": 240,
@@ -27,8 +27,8 @@ GATE_LIMITS: dict[str, object] = {
 }
 
 
-def limits(**changed: object) -> ModelSprintCloserLimits:
-    return ModelSprintCloserLimits.model_validate({**CLOSER_LIMITS, **changed})
+def limits(**changed: object) -> ModelSprintCloserRunLimits:
+    return ModelSprintCloserRunLimits.model_validate({**CLOSER_LIMITS, **changed})
 
 
 class LimitsStore:

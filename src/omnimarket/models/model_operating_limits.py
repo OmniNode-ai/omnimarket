@@ -10,7 +10,7 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class ModelSprintCloserLimits(BaseModel):
+class ModelSprintCloserRunLimits(BaseModel):
     """The ``sprint_closer_limits`` record of the settings store."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -29,7 +29,7 @@ class ModelSprintCloserLimits(BaseModel):
     )
     batch_width: int = Field(ge=1, description="Tickets read at once.")
     run_budget_s: int = Field(
-        ge=1, description="Seconds after which a run starts no new batch."
+        ge=1, description="Seconds after which a run starts no new ticket."
     )
     unrun_retry_wait_s: int = Field(
         ge=0, description="Seconds before a ticket with unrun checks is read again."
@@ -56,4 +56,4 @@ class ModelDodVerifyGateLimits(BaseModel):
     item_bound_s: float = Field(gt=0, description="Seconds one evidence item may take.")
 
 
-__all__ = ["ModelDodVerifyGateLimits", "ModelSprintCloserLimits"]
+__all__ = ["ModelDodVerifyGateLimits", "ModelSprintCloserRunLimits"]

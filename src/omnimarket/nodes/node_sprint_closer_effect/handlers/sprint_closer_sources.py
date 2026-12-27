@@ -24,7 +24,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 import yaml
 from pydantic import ValidationError
@@ -58,8 +58,9 @@ from omnimarket.models.model_dod_verify_state import (
     EnumEvidenceCheckStatus,
     EnumEvidenceUnverifiableCause,
 )
-from omnimarket.models.model_operating_limits import ModelSprintCloserLimits
+from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
 from omnimarket.models.model_ticket_io import ModelCreateTicketResult
+from omnimarket.models.readings_owed import ModelReadingsOwedList
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_by_pr_rules import (
     merged_from_watcher,
@@ -78,6 +79,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout 
     ProtocolCloseoutDecision,
     ProtocolCloseoutNode,
     VerifierReceipt,
+    read_ticket_read_limits,
     write_state,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_decision import (
@@ -96,6 +98,11 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_readi
     read_criterion_readings,
     readings_owed,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_live_approval import (
+    LiveWriteRefusedError,
+    decide_live_write,
+    read_live_write_approval,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_recorded_run import (
     count_answered,
     read_recorded_run_settings,
@@ -106,6 +113,12 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_recorded_
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_requirements import (
     read_requirements,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
+    RunningImageLabels,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_proof import (
+    with_declared_sources,
+)
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckRetryCause,
     EnumCheckStatus,
@@ -114,7 +127,11 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelChangeContainment,
     ModelCheckResult,
     ModelCloseoutRuling,
+    ModelLiveApprovalReading,
+    ModelLiveWriteDecision,
+    ModelLiveWriteRequest,
     ModelMergedChange,
+    ModelSprintCloserLimits,
     ModelSprintCloserPlan,
     ModelTicketEvidence,
     ModelTicketOutcome,
@@ -129,7 +146,7 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_ca
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_done_writer import (
     ProtocolTicketWriteCall,
 )
-from omnimarket.occ_contract_pin import contract_pin_hashes
+from omnimarket.occ_contract_pin import contract_pin_hashes, criteria_by_label
 
 logger = logging.getLogger(__name__)
 
@@ -348,13 +365,16 @@ def _error_name(exc: BaseException) -> str:
 LIMITS_RECORD = "sprint_closer_limits"
 
 
-def read_closer_limits() -> ModelSprintCloserLimits:
+def read_closer_limits() -> ModelSprintCloserRunLimits:
     """The closer's limits, read now; :class:`LimitsUnreadError` names what was not read."""
-    return read_limits(LIMITS_RECORD, ModelSprintCloserLimits)
+    return read_limits(LIMITS_RECORD, ModelSprintCloserRunLimits)
 
 
 class ProtocolSprintCloserSources(Protocol):
-    def start_run(self) -> ModelSprintCloserLimits: ...
+    publish_max_attempts: int
+
+    def ticket_read_limits(self) -> ModelSprintCloserLimits: ...
+    def start_run(self) -> ModelSprintCloserRunLimits: ...
 
     def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]: ...
 
@@ -362,10 +382,15 @@ class ProtocolSprintCloserSources(Protocol):
         self, plan: ModelSprintCloserPlan, ticket_id: str
     ) -> ModelTicketOutcome: ...
 
+    def publish_readings_owed(self, owed: ModelReadingsOwedList) -> None:
+        """Put one finished run's list of owed readings on the bus; raise when it cannot."""
+
 
 NODE_ID = "node_linear_ticket_write_effect"
 CLOSED_STATES = frozenset({"Done", "Canceled", "Cancelled", "Duplicate"})
 STATE_FILE = "closer-comments.json"
+# One key, so a reader of the topic's newest record per key holds the newest run's list.
+READINGS_OWED_KEY = b"sprint-closer-readings-owed"
 READ_ORDER_FILE = "closer-read-order.json"
 UNREAD_FILE = "closer-read-unread.json"
 
@@ -488,6 +513,9 @@ class BusTicketCall:
     missing terminal or an unopenable bus raises too, as an unknown outcome to read before retrying. A transition
     that ends with no terminal is reported and sent once more under the same idempotency key (OMN-26927): the node
     runs the done gate inside the write, so it answers the second send from the first run's record.
+
+    This is the one way the closer reaches the ticket system, so the stored approval is read here, before every send
+    that is not a read (OMN-28496). A refused write raises ``LiveWriteRefusedError`` and nothing is sent.
     """
 
     bus_lane: str = "dev"
@@ -495,6 +523,22 @@ class BusTicketCall:
     # The stored ticket call time; None until a run has read it.
     timeout_seconds: float | None = None
     call: ProtocolTicketWriteCall | None = None
+    # Reads the stored approval; asked anew for every write.
+    approval: Callable[[], ModelLiveApprovalReading] = read_live_write_approval
+
+    def _write_decision(
+        self, request: ModelTicketWriteRequest
+    ) -> ModelLiveWriteDecision | None:
+        """The decision on a write read from the store now; None for a request that only reads."""
+        if request.operation.value in ("read", "list_open"):
+            return None
+        return decide_live_write(
+            ModelLiveWriteRequest(
+                dry_run=False,
+                ticket_id=request.ticket_id or "",
+                approval=self.approval(),
+            )
+        )
 
     def _call(self) -> ProtocolTicketWriteCall:
         if self.call is not None:
@@ -511,6 +555,9 @@ class BusTicketCall:
                 "requested_by_lane": self.lane,
             }
         )
+        decision = self._write_decision(request)
+        if decision is not None and not decision.write:
+            raise LiveWriteRefusedError(decision)
         try:
             try:
                 terminal = self._call()(request)
@@ -519,6 +566,11 @@ class BusTicketCall:
                 if request.operation.value != "transition" or not isinstance(
                     exc.__cause__, TimeoutError
                 ):
+                    raise
+                # A second send is a write too. Refused, it is not sent, and the first send's outcome stays unknown.
+                again = self._write_decision(request)
+                if again is not None and not again.write:
+                    logger.warning("%s: not sent again", again.detail)
                     raise
                 logger.warning(
                     "%s transition: no_terminal, retrying once", request.ticket_id
@@ -726,6 +778,8 @@ class LiveSprintCloserSources:
     recorded_runs: Callable[[], tuple[Sequence[bytes], Sequence[bytes]]] | None = None
     # Reads the stored lab readings; None: no source of readings is declared.
     criterion_readings: ProtocolCriterionReadings | None = None
+    # Puts a finished run's list of owed readings on the bus; None: no publisher is declared.
+    readings_owed_publisher: Callable[[ModelReadingsOwedList], None] | None = None
     # The current PR watcher state, None when it cannot be read as current; None reader: the PR facts stay unread.
     pr_state: Callable[[], Mapping[str, object] | None] | None = None
     overlay: ModelCloseoutScopeOverlay | None = None
@@ -733,14 +787,21 @@ class LiveSprintCloserSources:
     read_order: TicketReadOrder | None = None
     # Asked before any Done; None: nothing answers, so no ticket is set Done.
     closeout: ProtocolCloseoutDecision | None = None
+    publish_max_attempts: int = field(
+        default_factory=lambda: int(
+            str(_declared_closer_setting("readings_owed_publish_max_attempts"))
+        )
+    )
+    # The stored time limits of a ticket read, read when asked; a value not stored refuses.
+    ticket_read_limits: Callable[[], ModelSprintCloserLimits] = read_ticket_read_limits
     # Reads the stored limits; called at the start of every run, never at construction.
-    limits_reader: Callable[[], ModelSprintCloserLimits] = field(
+    limits_reader: Callable[[], ModelSprintCloserRunLimits] = field(
         default=lambda: read_closer_limits()
     )
     # The limits of the latest run; None until one has read them.
-    limits: ModelSprintCloserLimits | None = None
+    limits: ModelSprintCloserRunLimits | None = None
 
-    def use_limits(self, limits: ModelSprintCloserLimits) -> None:
+    def use_limits(self, limits: ModelSprintCloserRunLimits) -> None:
         """Hand a run's limits to the readers that enforce them."""
         self.limits = limits
         if isinstance(self.dod, DodVerifyCall):
@@ -749,12 +810,11 @@ class LiveSprintCloserSources:
                 **(self.dod.child_env or {}),
                 "DOD_VERIFY_CHECK_TIMEOUT_S": str(limits.check_timeout_s),
             }
-        if isinstance(self.linear, LinearTicketNode) and isinstance(
-            self.linear.run, BusTicketCall
-        ):
-            self.linear.run.timeout_seconds = limits.ticket_call_timeout_s
+        run = getattr(self.linear, "run", None)
+        if isinstance(run, BusTicketCall):
+            run.timeout_seconds = limits.ticket_call_timeout_s
 
-    def start_run(self) -> ModelSprintCloserLimits:
+    def start_run(self) -> ModelSprintCloserRunLimits:
         """Read the limits from the store and use them; raises before anything is read of a ticket."""
         limits = self.limits_reader()
         self.use_limits(limits)
@@ -868,6 +928,11 @@ class LiveSprintCloserSources:
             now=datetime.now(UTC),
         )
 
+    def publish_readings_owed(self, owed: ModelReadingsOwedList) -> None:
+        if self.readings_owed_publisher is None:
+            raise RuntimeError("no publisher of the owed readings list is declared")
+        self.readings_owed_publisher(owed)
+
     def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
         if plan.limits is None:
             self.start_run()
@@ -957,6 +1022,10 @@ class LiveSprintCloserSources:
         previous = self.closeout.record(ticket_id, ruling.verdict)
         try:
             self.linear.set_done(ticket_id)
+        except LiveWriteRefusedError:
+            # Nothing was sent, so no Done rests on the new record.
+            self.closeout.record(ticket_id, previous)
+            raise
         except TicketDoneUnconfirmedError as exc:
             # The write node read the ticket back itself and says which restore happened.
             self.closeout.record(ticket_id, previous)
@@ -1068,6 +1137,7 @@ class LiveSprintCloserSources:
             falsifiers=falsifiers,
             requirement_holds=requirement_holds,
             criterion_hashes=contract_pin_hashes(issue.description),
+            criterion_texts=criteria_by_label(issue.description),
             readings=readings,
             readings_error=readings_error,
             merged_changes=changes,
@@ -1099,18 +1169,24 @@ class LiveSprintCloserSources:
         commented = False
         state_set: str | None = None
         unread_back: str | None = None
+        refused: ModelLiveWriteDecision | None = None
         if not plan.dry_run:
             comment = decision.comment
-            if decision.action is EnumCloserAction.SET_DONE and ruling is not None:
-                # The state changes first. A refused change raises here; a change that does not read back as Done
-                # leaves no comment, so no comment ever says Done for a ticket that is not.
-                state_set, unread_back = self._set_done(ticket_id, ruling)
-                if unread_back:
-                    comment = None
-                    logger.warning("%s: %s", ticket_id, unread_back)
-            if comment:
-                self.linear.comment(ticket_id, comment)
-                commented = True
+            try:
+                if decision.action is EnumCloserAction.SET_DONE and ruling is not None:
+                    # The state changes first. A refused change raises here; a change that does not read back as
+                    # Done leaves no comment, so no comment ever says Done for a ticket that is not.
+                    state_set, unread_back = self._set_done(ticket_id, ruling)
+                    if unread_back:
+                        comment = None
+                        logger.warning("%s: %s", ticket_id, unread_back)
+                if comment:
+                    self.linear.comment(ticket_id, comment)
+                    commented = True
+            except LiveWriteRefusedError as exc:
+                # No approval for this write: no further write is tried for the ticket in this run.
+                refused = exc.decision
+                logger.warning("%s", refused.detail)
         return ModelTicketOutcome(
             ticket_id=ticket_id,
             assignee=name,
@@ -1124,7 +1200,38 @@ class LiveSprintCloserSources:
             error=unread_back,
             integration_rows_error=rows_error,
             readings_owed=owed,
+            write_refusal=None if refused is None else refused.refusal,
+            write_refusal_detail=None if refused is None else refused.detail,
         )
+
+
+def readings_owed_publication_error(
+    sources: ProtocolSprintCloserSources, owed: ModelReadingsOwedList
+) -> str | None:
+    """Put the run's list on the bus once; why it could not be, or None. It never raises: the run ends normally."""
+    try:
+        sources.publish_readings_owed(owed)
+    except Exception as exc:
+        logger.warning("the list of owed readings was not published: %s", exc)
+        return f"{type(exc).__name__}: {exc}"[:500]
+    return None
+
+
+def _declared_closer_setting(name: str) -> object:
+    """One value of the node's own contract.yaml ``sprint_closer`` section."""
+    text = (
+        resources.files("omnimarket.nodes.node_sprint_closer_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    return yaml.safe_load(text)["sprint_closer"][name]
+
+
+def readings_owed_publication() -> tuple[str, float]:
+    """The topic of the owed readings list and the seconds one publication may take, as the contract declares them."""
+    return str(_declared_closer_setting("readings_owed_topic")), float(
+        str(_declared_closer_setting("readings_owed_publish_timeout_seconds"))
+    )
 
 
 def _contract_default(name: str) -> str:
@@ -1136,6 +1243,33 @@ def _contract_default(name: str) -> str:
     )
     entry = yaml.safe_load(text)["env_dependencies"][name]
     return str(entry["default"])
+
+
+def _declared_running_receipts() -> dict[str, dict[str, str]]:
+    """The receipt source the node's contract declares for each repository."""
+    text = (
+        resources.files("omnimarket.nodes.node_sprint_closer_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    declared: dict[str, dict[str, str]] = yaml.safe_load(text)["sprint_closer"][
+        "running_receipts"
+    ]
+    return declared
+
+
+def _running_image_declared() -> dict[str, Any]:
+    """The pod the node's contract says runs the runtime, for ``RunningImageLabels``."""
+    text = (
+        resources.files("omnimarket.nodes.node_sprint_closer_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    declared = yaml.safe_load(text)["sprint_closer"]["running_image"]
+    return {
+        "deployment": str(declared["deployment"]),
+        "timeout_seconds": int(declared["timeout_seconds"]),
+    }
 
 
 def read_every_record(
@@ -1194,6 +1328,19 @@ def live_sources_from_env(
             window_s=window(),
         )
 
+    def read_readings() -> Sequence[bytes]:
+        (rows,) = read_every_record(
+            lambda: open_lane_bus(
+                bus="kafka",
+                lane=None if bootstrap else bus_lane,
+                kafka_bootstrap=bootstrap,
+                root=workspace_root(process_environment()),
+            ),
+            (setting("ONEX_SPRINT_CLOSER_CRITERION_READINGS_TOPIC"),),
+            window(),
+        )
+        return rows
+
     overlay = load_scope_overlay()
     watcher_path = watcher_state_path(home_root)
 
@@ -1207,10 +1354,37 @@ def live_sources_from_env(
             node=closeout_node,
             verifier_receipt=verifier_receipt,
             home_root=home_root,
-            overlay=overlay,
+            overlay=with_declared_sources(overlay, _declared_running_receipts()),
             verdicts=DoneVerdictStore(state_dir),
             receipts=build_runtime_receipts(process_environment()),
+            image_labels=RunningImageLabels(
+                kubectl=setting("ONEX_SPRINT_CLOSER_KUBECTL"),
+                registry_url=setting("ONEX_SPRINT_CLOSER_REGISTRY_URL"),
+                namespace=setting("ONEX_SPRINT_CLOSER_RUNTIME_NAMESPACE"),
+                **_running_image_declared(),
+            ),
+            plugin_record=Path(
+                setting("ONEX_SPRINT_CLOSER_PLUGIN_RECORD")
+            ).expanduser(),
         )
+
+    def publish_owed(owed: ModelReadingsOwedList) -> None:
+        topic, timeout_s = readings_owed_publication()
+
+        async def publish() -> None:
+            async with open_lane_bus(
+                bus="kafka",
+                lane=None if bootstrap else bus_lane,
+                kafka_bootstrap=bootstrap,
+                root=workspace_root(process_environment()),
+            ) as bus:
+                await bus.publish(
+                    topic,
+                    READINGS_OWED_KEY,
+                    owed.model_dump_json().encode("utf-8"),
+                )
+
+        asyncio.run(asyncio.wait_for(publish(), timeout_s))
 
     def read_runs() -> tuple[Sequence[bytes], Sequence[bytes]]:
         receipts, requests = read_every_record(
@@ -1227,6 +1401,7 @@ def live_sources_from_env(
 
     sources = LiveSprintCloserSources(
         recorded_runs=read_runs,
+        readings_owed_publisher=publish_owed,
         linear=LinearTicketNode(BusTicketCall(), state_dir),
         dod=DodVerifyCall(
             home_root=home_root,
@@ -1235,6 +1410,7 @@ def live_sources_from_env(
             lab_checks_by_record=True,
         ),
         integration_rows=read_rows,
+        criterion_readings=read_readings,
         pr_state=read_pr_state,
         overlay=overlay,
         read_order=TicketReadOrder(state_dir),

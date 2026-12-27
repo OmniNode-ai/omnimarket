@@ -36,6 +36,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer 
     SprintCloserWorkflow,
 )
 from tests.helpers.operating_limits import limits
+from tests.nodes.node_sprint_closer_effect.closer_seam import stored_limits
 from tests.nodes.node_sprint_closer_effect.test_sprint_closer_batches import (
     IDS,
     FakeDod,
@@ -93,6 +94,7 @@ async def closer_worker(
         dod=cast(Any, dod),
         read_order=TicketReadOrder(tmp_path),
         limits_reader=lambda: limits(batch_width=2, run_budget_s=budget),
+        ticket_read_limits=stored_limits(),
     )
 
     async def client(target: str, namespace: str) -> object:

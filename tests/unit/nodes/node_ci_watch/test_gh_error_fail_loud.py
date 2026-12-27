@@ -90,7 +90,10 @@ class TestFetchStatusStructured:
         handler = HandlerCiWatch()
         completed = MagicMock()
         completed.returncode = 0
-        completed.stdout = '[{"name": "lint", "state": "SUCCESS", "link": ""}]'
+        completed.stdout = (
+            '{"statusCheckRollup": [{"name": "lint", "status": "COMPLETED", '
+            '"conclusion": "SUCCESS"}]}'
+        )
         completed.stderr = ""
 
         with patch(

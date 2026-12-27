@@ -6,9 +6,10 @@ title: "The cloud's HTTPS entrance hands a customer's machine its own commands, 
 summary: >-
   node_gateway_batch_pull_effect serves GET /v1/gateway/batch-pull: the next records of the calling machine of the
   verified token's tenant, read from the runtime's event bus through a reader the container supplies, from a cursor the
-  machine holds (AC1 to AC3, merged earlier). This change delivers AC4: after a delegation went round that path on the lab,
-  the command door node and its poller are removed.
-delivers: ["AC4"]
+  machine holds (AC1 to AC3, merged earlier). After a delegation went round that path on the lab, the command door node and
+  its poller were removed (AC4, merged earlier). This change delivers AC14: the batch ingest door binds its broker from the
+  lane file its own settings record names, not from the one the runtime exports for its other nodes.
+delivers: ["AC14"]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: ["public_api"]
@@ -26,6 +27,19 @@ requirements:
         statement: "AC3: a pull never returns another tenant's records or records addressed to another machine -- falsifier: uv run pytest tests -q -k gateway_command_pull_isolation fails at the merge base and passes on the change"
       - id: "AC4"
         statement: "AC4: once a delegation has gone round the new path on the lab, the command door and its poller are removed -- falsifier: git grep -c node_gateway_command_door_effect -- src prints a match"
+  - id: "req-omn27601-door-own-lane-file"
+    statement: "The batch ingest door publishes to the broker its own settings record leads to."
+    acceptance:
+      - id: "AC14"
+        statement: "AC14: isolated: the batch ingest door publishes to the broker of the lane file its own settings record names, also when the runtime exports another lane file for its other nodes, and the exported one is left as it was -- falsifier: uv run pytest tests/nodes/node_gateway_batch_ingest_effect/test_lifespan_lane_declaration.py -q fails at the merge base and passes on the change"
+context:
+  ac_binding_provenance:
+    dod-omn27601-door-own-lane-file:
+      - label: "AC14"
+        criterion_hash: "sha256:5b9bda2b80cc1d363ff2f2fa21b4495e805a4d900510f065bf9a3bbfb600fa58"
+        proposed_by: "lane=custstart2-1940"
+        accepted_by: "lane=devnext3-0005"
+        accepted_at: "2026-12-27T01:18:26Z"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -87,6 +101,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/ci/test_retired_command_door_omn27601.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27601-door-own-lane-file"
+    description: "With two lane files, the door builds its producer for the broker of the file its record names and restores the exported root; a named root without a lane file fails the door; no named root reads the exported one."
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC14"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_gateway_batch_ingest_effect/test_lifespan_lane_declaration.py -q --no-cov"
         cwd: "."
   - id: "dod-omn27601-deploy-probe"
     description: >-
