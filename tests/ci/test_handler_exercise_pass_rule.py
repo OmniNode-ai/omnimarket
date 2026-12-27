@@ -132,3 +132,37 @@ def test_handler_exercise_pass_rule_requires_the_orphan_reading() -> None:
         ModelDispatchObservation.model_validate(
             {"event_id": "a", "answer": "typed-output", "elapsed_ms": 1}
         )
+
+
+def test_handler_exercise_pass_rule_requires_the_elapsed_reading() -> None:
+    with pytest.raises(ValidationError):
+        ModelDispatchObservation.model_validate(
+            {"event_id": "a", "answer": "typed-output", "orphaned": False}
+        )
+
+
+def test_handler_exercise_pass_rule_lists_both_failures_for_an_orphaned_unanswered_dispatch() -> (
+    None
+):
+    result = _judge(
+        (_expected("a"),),
+        (_observed("a", EnumDispatchAnswer.NO_ANSWER, None, orphaned=True),),
+    )
+    assert not result.passed
+    assert result.verdicts[0].failures == (
+        EnumDispatchFailure.NEVER_RETURNED,
+        EnumDispatchFailure.ORPHANED_DISPATCH,
+    )
+
+
+def test_handler_exercise_pass_rule_refuses_a_negative_elapsed_ms() -> None:
+    with pytest.raises(ValidationError):
+        _observed("a", elapsed_ms=-1)
+
+
+@pytest.mark.parametrize("deadline_ms", [0, -1])
+def test_handler_exercise_pass_rule_refuses_a_non_positive_deadline(
+    deadline_ms: int,
+) -> None:
+    with pytest.raises(ValidationError):
+        ModelExpectedDispatch(event_id="a", deadline_ms=deadline_ms)
