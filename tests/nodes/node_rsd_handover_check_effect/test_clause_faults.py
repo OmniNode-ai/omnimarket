@@ -974,8 +974,16 @@ def test_clause_file_is_pinned_to_delivered_criteria(tmp_path: Path) -> None:
         ".github/workflows/ci.yml",
         "drift/record.yaml",
         "config/test_file_durations.d/entry.json",
+        "scripts/ci/run.py",
+        "contracts/OMN-2.yaml",
+        "docs/evidence/run.json",
+        "src/omnimarket/nodes/node_rsd_handover_check_effect/services/clause_faults.py",
+        "src/omnimarket/nodes/node_rsd_handover_check_effect/services/clause_failure.py",
+        "src/omnimarket/nodes/node_rsd_handover_check_effect/services/failure_facts_plugin.py",
         "uv.lock",
         ".pre-commit-config.yaml",
+        "src/shapes/test_helper.py",
+        "src/shapes/helper_test.py",
         "/etc/outside.py",
     ],
 )
@@ -1215,6 +1223,10 @@ def test_clause_limits_come_from_the_store_whatever_the_environment_holds(
         "src/shapes/testing/helper.py",
         "src/shapes/testing/deep/er/helper.py",
         "testing/helper.py",
+        "src/shapes/deep/testing/helper.py",
+        "src/shapes/deep/er/still/testing/helper.py",
+        "tests/helper.py",
+        "src/shapes/tests/helper.py",
     ],
 )
 @pytest.mark.parametrize("position", [0, 2])
@@ -1245,6 +1257,9 @@ def test_clause_file_is_pinned_refuses_a_fault_on_test_support(
         "src/shapes/testing.py",
         "src/shapes/testingkit/helper.py",
         "src/shapes/contest/helper.py",
+        "testingkit/helper.py",
+        "src/shapes/deep/contest/helper.py",
+        "src/shapes/deep/er/still/testingkit/helper.py",
     ],
 )
 def test_clause_file_is_pinned_takes_a_fault_beside_test_support(
