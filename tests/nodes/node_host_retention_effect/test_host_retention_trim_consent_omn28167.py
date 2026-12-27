@@ -121,3 +121,25 @@ def test_a_trim_class_on_a_consented_root_trims_a_finished_run(
     context = root / f"{RUN}.ctx"
     assert not (context / "ledger").exists()
     assert (context / "run.out").exists()
+
+
+def test_a_dry_run_refuses_a_removing_class_that_protects_names_beside_a_trim_class(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = consented_root(tmp_path, monkeypatch)
+    old = entry(root, "lane-omega", days=10)
+    removing = {
+        **results_class(root, keep_days=7),
+        "protected_name_patterns": ["keep-.*"],
+    }
+
+    result = run(
+        tmp_path,
+        {"age_classes": [trim_class(root), removing]},
+        ports=make_ports(closure=FakeClosure({"omega": NOW - 10 * DAY})),
+        dry_run=True,
+    )
+
+    refused = [r for r in result.refusals if "a plain delete is refused" in r]
+    assert [r.split(":")[0] for r in refused] == ["receipts-a"]
+    assert old.exists()
