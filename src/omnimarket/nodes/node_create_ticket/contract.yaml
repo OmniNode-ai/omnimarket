@@ -1,9 +1,9 @@
 ---
 name: node_create_ticket
-contract_version: {major: 1, minor: 1, patch: 0}
+contract_version: {major: 1, minor: 2, patch: 0}
 node_type: compute
 runtime_profiles: [main]
-node_version: {major: 1, minor: 1, patch: 0}
+node_version: {major: 1, minor: 2, patch: 0}
 
 description: >
   The one Linear ticket node (OMN-20595): create, read, comment, transition, clear_project and
@@ -212,6 +212,9 @@ outputs:
   assignee:
     type: str
     description: "Assignee name of a read ticket, empty when unassigned"
+  assignee_id:
+    type: str
+    description: "Assignee tracker id of a read ticket, empty when unassigned"
   skipped:
     type: list[str]
     description: "repair_project: id and reason for each listed ticket the recheck refused"

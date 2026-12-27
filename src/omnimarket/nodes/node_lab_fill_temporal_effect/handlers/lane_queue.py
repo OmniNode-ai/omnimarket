@@ -173,6 +173,8 @@ class ModelLaneQueuePlan(BaseModel):
     status_rows: tuple[str, ...] = ()
     #: The umbrella ticket set the plan step read, which the launch step of the same pass uses (OMN-28116).
     umbrella_tickets: tuple[str, ...] | None = None
+    #: Why this pass loaded no line from the closer's list of owed lab readings, or from one entry of it (OMN-28330).
+    owed_readings_unread: tuple[str, ...] = ()
 
 
 class ModelLaneQueuePlacement(BaseModel):
