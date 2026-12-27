@@ -14,22 +14,23 @@ import os
 import re
 import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock, Thread
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import uuid4
 
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
 )
+from omnimarket.models.model_rsd_start_papers import (
+    ModelEarlyFinding,
+    ModelStartPapers,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import NO_PR
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     delivers_of,
-)
-from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.start_look_rules import (
-    judge_difference,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_start_look import (
     PHASE,
@@ -43,7 +44,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_start_look impo
 from omnimarket.nodes.node_rsd_early_check_compute.services.early_rules import (
     appended_labels,
     claimed_labels,
-    ticket_label_findings,
+    duplicate_label,
+    judge_sets,
+    unknown_label,
 )
 
 #: The settings store record that switches the look on; its only holder.
@@ -139,6 +142,86 @@ def code_commit(start: Path) -> str | None:
     return None
 
 
+def _convert(findings: Sequence[Any]) -> tuple[ModelStartLookFinding, ...]:
+    """The early check's findings as the row holds them."""
+    return tuple(
+        ModelStartLookFinding(
+            question="difference",
+            verdict=found.verdict.value,
+            labels=found.labels,
+            reason=found.reason,
+        )
+        for found in findings
+    )
+
+
+def judge_difference(
+    request: ModelStartLookInput,
+) -> tuple[ModelStartLookFinding, ...]:
+    reference: tuple[str, ...] | None = None
+    if request.contract_labels is not None:
+        reference = request.contract_labels
+    elif not request.continued:
+        reference = request.original_order
+    if reference is None or request.claimed_labels is None:
+        return (
+            ModelStartLookFinding(
+                question="difference",
+                verdict="not_judged",
+                labels=(),
+                reason="no reference or no claimed labels to judge against",
+            ),
+        )
+    claimed = request.claimed_labels
+    common = tuple(label for label in claimed if label in reference)
+    extras = tuple(label for label in claimed if label not in reference)
+    missing = tuple(label for label in reference if label not in claimed)
+    appended = request.pending_additions or ()
+    if not extras and not missing:
+        return _convert(judge_sets(claimed, reference, appended, None))
+    findings: list[ModelStartLookFinding] = []
+    if extras:
+        findings.extend(_convert(judge_sets(claimed, common, appended, None)))
+    if missing and (not request.repair_declared or not common):
+        findings.extend(_convert(judge_sets(common, reference, (), None)))
+    elif missing:
+        acceptances = request.acceptances or ()
+        unproven: list[str] = []
+        for label in missing:
+            proven = any(
+                acc.label == label
+                and acc.accepted_by != request.lane
+                and (
+                    (
+                        request.continued_head is not None
+                        and acc.accepted_head == request.continued_head
+                    )
+                    or acc.covered_changed_since is False
+                )
+                for acc in acceptances
+            )
+            if not proven:
+                unproven.append(label)
+        if not unproven:
+            findings.extend(
+                _convert(
+                    judge_sets(
+                        common, reference, (), "repair with a current acceptance"
+                    )
+                )
+            )
+        else:
+            findings.append(
+                ModelStartLookFinding(
+                    question="difference",
+                    verdict="not_judged",
+                    labels=tuple(unproven),
+                    reason="acceptance is not proven for the missing labels",
+                )
+            )
+    return tuple(findings)
+
+
 def _answer(findings: tuple[ModelStartLookFinding, ...]) -> EnumStartLookAnswer:
     verdicts = {finding.verdict for finding in findings}
     if "contradiction" in verdicts:
@@ -148,6 +231,22 @@ def _answer(findings: tuple[ModelStartLookFinding, ...]) -> EnumStartLookAnswer:
     if "pending" in verdicts:
         return EnumStartLookAnswer.PENDING
     return EnumStartLookAnswer.CLEAN
+
+
+def ticket_label_findings(
+    job_id: str,
+    job_text: str | None,
+    ticket_text: str | None,
+    ticket_revision: str | None,
+) -> tuple[ModelEarlyFinding, ...]:
+    """The two questions that need only the job's text and the ticket, for a caller that holds no other paper."""
+    papers = ModelStartPapers(
+        job_id=job_id,
+        job_text=job_text,
+        ticket_text=ticket_text,
+        ticket_revision=ticket_revision,
+    )
+    return (*duplicate_label(papers), *unknown_label(papers))
 
 
 class HandlerStartLook:

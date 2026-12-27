@@ -47,7 +47,6 @@ import sys
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import BoundedSemaphore, Lock
@@ -90,6 +89,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     named_prs,
     reader_from_config,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lane_placement import (
+    HandlerLanePlacement,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_already_met import (
     SETTINGS_DOCUMENT as READ_FIRST_DOCUMENT,
 )
@@ -117,14 +119,12 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ResendGuard,
     ended_status_row,
     launch_tick,
-    place_argv,
     plan_tick,
     refusal_status_row,
     retire_gone_pr,
     retire_line,
     split_lines,
     start_until,
-    task_text,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines import (
     TicketReader,
@@ -1511,50 +1511,8 @@ def start_look(
         return None
 
 
-def runner_placer(
-    config: Mapping[str, Any],
-    settings: ModelLaneQueueSettings,
-    environ: Mapping[str, str],
-    look: Any = None,
-) -> Callable[[ModelLaneQueueLine], tuple[int, str] | None]:
-    """Place one line as its own process, its output in a file: a worker that stops does not cut a placement in half."""
-    task_dir = Path(str(config["task_dir"]))
-    (task_dir / "tmp").mkdir(parents=True, exist_ok=True)
-    env = {**environ, **{k: str(v) for k, v in config["place_environment"].items()}}
-    # Read before any line is started: a settings store that does not answer refuses the pass, not a started line.
-    rsd = load_rsd_settings(environ)
-
-    def place(line: ModelLaneQueueLine) -> tuple[int, str] | None:
-        task = task_dir / f"task-{line.lane}.txt"
-        answer = task_dir / f"place-{line.lane}.out"
-        task.write_text(task_text(line, datetime.now(UTC), rsd), encoding="utf-8")
-        if look is not None:
-            with suppress(Exception):
-                look.seen(line, task)
-        argv = place_argv(
-            [str(part) for part in config["launch_prefix"]],
-            str(config["runner_python"]),
-            settings.runner,
-            line,
-            str(task),
-            settings.place_flags,
-        )
-        with answer.open("wb") as out:
-            child = subprocess.Popen(
-                argv,
-                stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=subprocess.STDOUT,
-                env=env,
-                start_new_session=True,
-            )
-        try:
-            code = child.wait(timeout=int(config["place_timeout_seconds"]))
-        except subprocess.TimeoutExpired:
-            return None
-        return code, answer.read_text(encoding="utf-8", errors="replace")
-
-    return place
+#: One leased line's placer, held by the placement handler.
+runner_placer = HandlerLanePlacement().handle
 
 
 def _brief_of(queue: HandlerFloorFillWorkQueue, lane: str) -> str:

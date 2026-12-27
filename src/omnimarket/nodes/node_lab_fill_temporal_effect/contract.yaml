@@ -62,6 +62,10 @@ handler_routing:
       handler:
         name: HandlerStartLookCount
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_start_look_count
+    - operation: place_line
+      handler:
+        name: HandlerLanePlacement
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lane_placement
 event_bus:
   subscribe_topics: []
   publish_topics: []

@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import contextlib
 import re
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -1283,41 +1283,3 @@ def launch_tick(
             if p.lane in plan.p0_taken and p.outcome not in ("placed", ALREADY_MET)
         ),
     )
-
-
-def place_argv(
-    launch_prefix: Sequence[str],
-    python: str,
-    runner: str,
-    line: ModelLaneQueueLine,
-    task_file: str,
-    place_flags: Sequence[str],
-) -> list[str]:
-    """The remote-lane runner's ``place`` command for one line."""
-    argv = [
-        *launch_prefix,
-        python,
-        runner,
-        "place",
-        "--lane",
-        line.lane,
-        "--ticket",
-        line.ticket,
-        "--repo",
-        line.repo,
-        "--host",
-        line.host,
-        "--task-file",
-        task_file,
-        "--model",
-        line.model.partition(":")[0],
-        *place_flags,
-    ]
-    if line.pr != NO_PR:
-        argv += [
-            "--continues-pr",
-            line.pr,
-            "--start-arg=--pr",
-            f"--start-arg={line.pr}",
-        ]
-    return argv

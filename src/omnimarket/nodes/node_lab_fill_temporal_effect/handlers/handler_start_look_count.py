@@ -7,7 +7,10 @@ A start with no readable row is unknown. No start is ever read as clean without 
 
 from __future__ import annotations
 
+import sys
 from collections import Counter
+from collections.abc import Sequence
+from pathlib import Path
 
 from pydantic import ValidationError
 
@@ -47,4 +50,14 @@ class HandlerStartLookCount:
         )
 
 
-__all__ = ["HandlerStartLookCount"]
+def main(argv: Sequence[str], handler: HandlerStartLookCount) -> int:
+    (rows_file,) = argv
+    path = Path(rows_file)
+    request = ModelStartLookCountRequest.model_validate_json(sys.stdin.read())
+    lines = path.read_text().splitlines() if path.is_file() else []
+    count = handler.handle(request.model_copy(update={"row_lines": tuple(lines)}))
+    sys.stdout.write(count.model_dump_json() + "\n")
+    return 0
+
+
+__all__ = ["HandlerStartLookCount", "main"]
