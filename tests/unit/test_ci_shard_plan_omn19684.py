@@ -115,6 +115,42 @@ def test_plan_balances_longest_first() -> None:
     assert planner.shard_loads(weights, shards) == [10.0, 10.0]
 
 
+def test_each_group_is_listed_longest_first() -> None:
+    """Names sort against the seconds, so a listing by name is refused."""
+    weights = {
+        "tests/test_a.py": 1.0,
+        "tests/test_b.py": 5.0,
+        "tests/test_c.py": 9.0,
+        "tests/test_d.py": 5.0,
+        "tests/test_e.py": 2.0,
+    }
+    assert planner.plan_shards(weights, 1) == [
+        [
+            "tests/test_c.py",
+            "tests/test_b.py",
+            "tests/test_d.py",
+            "tests/test_e.py",
+            "tests/test_a.py",
+        ]
+    ]
+    for shard in planner.plan_shards(weights, 2):
+        assert shard == sorted(shard, key=lambda name: (-weights[name], name))
+
+
+def test_parallel_steps_hand_files_out_longest_first() -> None:
+    """``--dist loadfile`` reorders files by test count unless told not to."""
+    parallel = [
+        run
+        for step in _workflow()["jobs"]["test"]["steps"]
+        for run in [str(step.get("run", ""))]
+        if "--dist loadfile" in run
+    ]
+    assert len(parallel) == 2
+    for run in parallel:
+        command = run.split('uv run pytest "${together[@]}"', 1)[1]
+        assert "-n 4 --dist loadfile --no-loadscope-reorder" in command
+
+
 def test_verify_names_a_collected_file_that_is_in_no_shard() -> None:
     shards = [["tests/a.py"], ["tests/b.py"]]
     problems = planner.verify_partition(

@@ -138,10 +138,9 @@ def file_weights(
 
 
 def plan_shards(weights: dict[str, float], splits: int) -> list[list[str]]:
-    """Deal files to ``splits`` shards longest-first onto the lightest shard.
+    """Deal files longest-first onto the lightest shard; each keeps that order.
 
-    Deterministic: ties break on file name, then on shard index, so every
-    runner that reads the same tree and the same record derives the same plan.
+    Ties break on file name, then shard index, so every runner derives one plan.
     """
     if splits < 1:
         raise SystemExit(f"splits must be at least 1, got {splits}")
@@ -151,7 +150,7 @@ def plan_shards(weights: dict[str, float], splits: int) -> list[list[str]]:
         lightest = min(range(splits), key=lambda index: (loads[index], index))
         shards[lightest].append(name)
         loads[lightest] += weights[name]
-    return [sorted(shard) for shard in shards]
+    return shards
 
 
 def shard_loads(weights: dict[str, float], shards: list[list[str]]) -> list[float]:

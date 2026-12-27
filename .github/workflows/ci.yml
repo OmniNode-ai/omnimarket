@@ -2045,7 +2045,7 @@ jobs:
           uv run pytest "${together[@]}" "${ignored[@]}" \
             --splits ${{ needs.detect-changes.outputs.split_count }} \
             --group ${{ matrix.split }} \
-            -n 4 --dist loadfile \
+            -n 4 --dist loadfile --no-loadscope-reorder \
             --cov=src --cov-append --cov-report= \
             -v --tb=short -m "not kafka and not release_proof and not tui_pilot" \
             --timeout=300 --timeout-method=thread \
@@ -2075,8 +2075,9 @@ jobs:
           cat .shard_test_files
 
       # The machine has four cores and one pytest process used one of them, so four
-      # workers share a group. `--dist loadfile` keeps a file's tests in one worker, in
-      # order. A worker that dies fails the test it was running, by name.
+      # workers share a group. `--dist loadfile` keeps a file's tests in one worker, in order;
+      # `--no-loadscope-reorder` starts files in plan order, longest first, not by test count.
+      # A worker that dies fails the test it was running, by name.
       - name: Run pytest (full suite)
         if: vars.ENABLE_SMART_TESTS != 'true' || needs.detect-changes.outputs.is_full_suite == 'true'
         env:
@@ -2123,7 +2124,7 @@ jobs:
           uv run pytest "${together[@]}" \
             --store-durations \
             --durations-path .test_durations.${{ matrix.split }} \
-            -n 4 --dist loadfile \
+            -n 4 --dist loadfile --no-loadscope-reorder \
             --cov=src --cov-append --cov-report= \
             -v --tb=short -m "not kafka and not release_proof and not tui_pilot" \
             --timeout=300 --timeout-method=thread \
