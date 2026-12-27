@@ -7,11 +7,14 @@ The ledger store is the stand-in program of ``test_queue_place_resend_store``, s
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.sent_criteria import (
+    note_sent,
+)
 from tests.nodes.node_lab_fill_temporal_effect import (
     test_queue_place_resend_store as store,
 )
@@ -232,3 +235,88 @@ def test_a_continuation_line_with_a_pr_cell_is_sent(
     )
     run = _run(monkeypatch, tmp_path, _ended("done"))
     assert run.placed == ["q-a"]
+
+
+def _run_with_notes(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    notes: list[tuple[str, str]],
+) -> store._Run:
+    """``_run`` over a done end, q-old holding one note of sent text per (time, brief)."""
+    seed = store.HandlerFloorFillWorkQueue.enqueue_documents
+
+    def with_notes(queue: store.HandlerFloorFillWorkQueue, documents: dict) -> int:
+        for at, brief in notes:
+            text = store.fill._ticket_text(TICKET, brief.replace("\\n", "\n"))
+            assert text is not None
+            when = datetime.fromisoformat(at)
+            note_sent(
+                queue, "q-old", text, when, timedelta(hours=720), store.fill.TEXT_PREFIX
+            )
+        return seed(queue, documents)
+
+    monkeypatch.setattr(
+        store.HandlerFloorFillWorkQueue, "enqueue_documents", with_notes
+    )
+    return _run(monkeypatch, tmp_path, _ended("done"))
+
+
+def test_a_lane_whose_only_note_is_after_its_end_is_not_judged_by_its_stored_brief(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The name was sent again after it ended: its stored brief is that of the later send."""
+    run = _run_with_notes(monkeypatch, tmp_path, [("2026-12-23T09:00:00Z", _brief())])
+    assert run.placed == ["q-a"]
+
+
+def test_the_last_note_before_the_end_judges_the_line(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    first = _brief(ASKS_A.replace("AC1: a", "AC1: a, and more"))
+    run = _run_with_notes(
+        monkeypatch,
+        tmp_path,
+        [("2026-12-23T06:00:00Z", first), ("2026-12-23T07:00:00Z", _brief())],
+    )
+    assert run.placed == []
+    assert run.placement["outcome"] == "refused-resend"
+
+
+def test_an_ended_job_with_no_proves_line_delivered_every_criterion(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    earlier = _brief().replace("\\nproves: AC1", "")
+    assert "proves:" not in earlier
+    run = _run(monkeypatch, tmp_path, _ended("done"), earlier=earlier)
+    assert run.placed == []
+    assert run.placement["outcome"] == "refused-resend"
+
+
+# A read-only line is taken with no criterion line quoted, so its ticket text cannot be read.
+UNQUOTED = "## Task\\nread it\\nkind: analysis"
+
+
+@pytest.mark.parametrize("earlier", [_brief(), UNQUOTED], ids=["quoted", "unquoted"])
+def test_a_line_that_quotes_no_criterion_is_sent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, earlier: str
+) -> None:
+    run = _run(monkeypatch, tmp_path, _ended("done"), brief=UNQUOTED, earlier=earlier)
+    assert run.placed == ["q-a"]
+
+
+def test_a_settings_store_that_fails_keeps_the_contract_hold_hours(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    real = store.fill.load_store_setting
+
+    def failing(
+        overlay_id: str, model: type, *args: object, **kwargs: object
+    ) -> object:
+        if overlay_id == "lane_queue_no_resend":
+            raise RuntimeError("store down")
+        return real(overlay_id, model, *args, **kwargs)
+
+    monkeypatch.setattr(store.fill, "load_store_setting", failing)
+    run = _run(monkeypatch, tmp_path, _ended("done"))
+    assert run.placed == []
+    assert run.placement["outcome"] == "refused-resend"
