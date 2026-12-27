@@ -14,6 +14,12 @@ context:
         proposed_by: "lane=fillwork-0710"
         accepted_by: "lane=apilive-1310"
         accepted_at: "2026-12-27T13:26:00Z"
+    dod-omn27099-measured-or-kept:
+      - label: "AC12"
+        criterion_hash: "55414abbeb4478d60a9d541617bf1a22d5e8fc1d94eb09a5f4738ef251d8153b"
+        proposed_by: "lane=apiguard-1355"
+        accepted_by: "lane=spendreader-1445"
+        accepted_at: "2026-12-27T16:08:37Z"
 requirements:
   - id: req-omn27099-ordered-key-failover
     statement: The delegation call effect fails over across the ordered credential names of one backend inside one request and records the slots tried.
