@@ -12,8 +12,9 @@ the record topic. A tick already recorded is left alone and nothing is published
 takes a snapshot writes one chain (start, then success or failure) to the floor's emission
 journal under the request's correlation id.
 
-The pass holds its own time limit, counted from here (OMN-28101): the contract's
-config.pass_limit_seconds, or the overlay's pass_limit_seconds when it names one.
+The pass holds its own time limit, counted from here (OMN-28101): the overlay's
+pass_limit_seconds. No limit is written in code (OMN-28340); an overlay that names none leaves the
+pass bounded only by whatever runs the program.
 
 Exit 0: recorded, or the tick was already recorded. Exit 1: the tick ended in the typed failed
 event, or the pass was stopped at its limit or by a signal. Exit 3: the overlay or the facts file could not be read; nothing was recorded.
@@ -27,10 +28,7 @@ import os
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
-from importlib.resources import files
 from uuid import UUID, uuid4
-
-import yaml
 
 from omnimarket.handlers.cycle_interrupt import CycleInterrupted, interruptible
 from omnimarket.handlers.emission_sink import ChainEmitter, JsonlEmissionSink
@@ -80,16 +78,6 @@ from omnimarket.nodes.node_pr_landing_snapshot_effect.protocols.protocol_landing
 NODE = "node_pr_landing_snapshot_effect"
 PROBE_FLAG = "--probe"
 PROBE_STATUS = "probe_ok"
-
-
-def contract_pass_limit_seconds() -> int:
-    """The contract's default for one pass's time limit, which the overlay may override."""
-    contract = files(__package__) / "contract.yaml"
-    return int(
-        yaml.safe_load(contract.read_text(encoding="utf-8"))["config"][
-            "pass_limit_seconds"
-        ]
-    )
 
 
 def run_once(
@@ -218,8 +206,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         # The template tests hand main() a stand-in overlay, which names no limit.
         limit = getattr(overlay, "pass_limit_seconds", None)
-        limit = limit or contract_pass_limit_seconds()
-        with interruptible(limit):
+        # Zero arms no deadline; a termination signal still ends the pass as a typed failure.
+        with interruptible(limit or 0):
             code, line = run_once(overlay)
     except CycleInterrupted as exc:
         code, line = 1, {"status": exc.code, "detail": exc.detail}

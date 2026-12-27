@@ -3,8 +3,7 @@
 """The pass holds its own time limit, counted from the start of the program (OMN-28101).
 
 A limit held by the Job that runs the pass starts when the pod is placed, so late container starts
-spend it before the program runs. The overlay declares the limit (the contract default is the
-pass's own bound) and ``main`` ends a pass that overruns it as a typed failure.
+spend it before the program runs. The overlay declares the limit, no code or contract does, and ``main`` ends a pass that overruns it as a typed failure.
 """
 
 from __future__ import annotations
@@ -42,17 +41,16 @@ def _pin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **changes: object) -> 
     monkeypatch.setenv(OVERLAY_FILE_ENV, str(path))
 
 
-def test_pass_limit_has_a_contract_default() -> None:
-    wait = ModelSnapshotOverlay.model_fields["controller_tick_open_wait_seconds"]
-    assert runtime_snapshot.contract_pass_limit_seconds() > wait.default
-
-
-def test_the_contract_default_holds_when_the_overlay_names_none(
+@pytest.mark.parametrize(
+    ("changes", "expected"), [({"pass_limit_seconds": 7}, 7), ({}, 0)]
+)
+def test_the_limit_armed_is_the_overlays_and_none_is_written_in_code(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    changes: dict[str, object],
+    expected: int,
 ) -> None:
-    _pin(tmp_path, monkeypatch)
+    _pin(tmp_path, monkeypatch, **changes)
     armed: list[int] = []
 
     @contextmanager
@@ -65,7 +63,7 @@ def test_the_contract_default_holds_when_the_overlay_names_none(
         runtime_snapshot, "run_once", lambda _o: (0, {"status": "recorded"})
     )
     assert runtime_snapshot.main([]) == 0
-    assert armed == [runtime_snapshot.contract_pass_limit_seconds()]
+    assert armed == [expected]
 
 
 def test_a_pass_over_its_limit_ends_as_a_typed_failure(

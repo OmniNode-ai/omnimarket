@@ -132,7 +132,7 @@ class ModelSnapshotOverlay(BaseModel):
         ge=1,
         description=(
             "How long one pass may run, counted from the start of the program (OMN-28101). A pass over it ends "
-            "cycle_deadline_exceeded. Absent, the contract's config.pass_limit_seconds holds. The limit of whatever "
+            "cycle_deadline_exceeded. Absent, the pass arms no limit of its own. The limit of whatever "
             "runs the program is only the outer bound for a run that never starts, so it sits above this plus the "
             "time a late start takes."
         ),

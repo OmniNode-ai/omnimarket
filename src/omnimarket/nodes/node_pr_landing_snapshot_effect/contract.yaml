@@ -104,11 +104,6 @@ runtime_dispatch:
     command: uv run python -m omnimarket.nodes.node_pr_landing_snapshot_effect
     owner: OmniNode Platform Team
   external_trigger: "A snapshot command once per landing tick; sources, recorder and publisher are injected. On the controller's host a unit runs python -m omnimarket.nodes.node_pr_landing_snapshot_effect each pass: it takes the tick the facts file holds and records it unless already recorded."
-config:
-  # OMN-28101: how long one pass may run, counted from the start of the program; the overlay's pass_limit_seconds
-  # overrides it. It covers the tick-open wait and the pass's own work (about 26 s on the lab cluster). The limit of
-  # whatever runs the program (the lab Job's deadline) is only the outer bound for a run that never starts.
-  pass_limit_seconds: 110
 descriptor:
   node_archetype: effect
   purity: side_effecting
