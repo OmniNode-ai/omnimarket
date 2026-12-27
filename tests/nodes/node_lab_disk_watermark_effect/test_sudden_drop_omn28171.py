@@ -17,6 +17,10 @@ import pytest
 import yaml
 
 from omnimarket.models.model_host_disk_reading import ALL_CLASSES
+from omnimarket.nodes.node_lab_disk_watermark_effect.handlers import (
+    disk_alarm,
+    host_disk_classes,
+)
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark import (
     HandlerLabDiskWatermark,
     Usage,
@@ -30,10 +34,14 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_ports im
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.inode_alarm import (
     InodeUsage,
 )
+from omnimarket.nodes.node_lab_disk_watermark_effect.models import (
+    model_lab_disk_watermark as models,
+)
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
     ModelHostDiskReadingSettings,
     ModelLabDiskWatermarkGrowthReading,
     ModelLabDiskWatermarkRequest,
+    ModelVolumeReading,
     ModelWatermarkHost,
 )
 from omnimarket.nodes.node_reading_writer_effect.protocols import ModelAppendOutcome
@@ -220,26 +228,27 @@ def test_a_folder_this_user_can_read_is_sized_with_its_loose_files(
     assert {g.package for g in reading.groups} == {"entry", "loose"}
 
 
-def test_a_temp_folder_that_grew_deep_inside_since_the_last_run_is_not_read_small(
-    tmp_path: Path,
+@pytest.mark.parametrize("name", _ADDED)
+def test_an_added_class_that_grew_deep_inside_since_the_last_run_is_not_read_small(
+    tmp_path: Path, name: str
 ) -> None:
-    deep = tmp_path / "tmp" / "run-1" / "a" / "b"
+    deep = tmp_path / "data" / "run-1" / "a" / "b"
     _fill(deep / "small", 4096)
     row = ModelWatermarkHost.model_validate(
-        _row(class_roots=[{"name": "temp", "path": str(tmp_path / "tmp")}])
+        _row(class_roots=[{"name": name, "path": str(tmp_path / "data")}])
     )
     # Process references that read, and hold nothing: the condition under which a walk may be kept for the next run.
     reader = HostDiskClassReader(process_references=ProcessReferences)
 
-    def temp_bytes() -> int:
+    def class_bytes() -> int:
         classes = reader.read_classes(
             row, _SETTINGS, entry_cache_file=tmp_path / "walks.json"
         )
-        return next(c.total_bytes for c in classes if c.class_name == "temp")
+        return next(c.total_bytes for c in classes if c.class_name == name)
 
-    assert temp_bytes() < 2 * MIB
+    assert class_bytes() < 2 * MIB
     _fill(deep / "big", 2 * MIB)
-    assert temp_bytes() >= 2 * MIB
+    assert class_bytes() >= 2 * MIB
 
 
 def test_the_row_names_the_folder_class_that_grew_since_the_high_point(
@@ -297,3 +306,184 @@ def test_the_row_says_an_added_class_with_a_closed_subfolder_was_not_measured(
     not_measured = alarm.text.split("not measured: ")[1].split(", ")
     assert "lab_database" in not_measured
     assert "temp" not in not_measured
+
+
+def test_a_fall_of_exactly_the_declared_size_alarms(tmp_path: Path) -> None:
+    host = _Host(tmp_path, **_DROP)
+    host.tick(500)
+    (alarm,) = host.tick(530).disk_alarms
+    assert "lost 30 GiB" in alarm.text
+
+
+def test_a_high_point_exactly_one_window_old_still_counts(tmp_path: Path) -> None:
+    host = _Host(tmp_path, **_DROP)
+    for used in (500, 510, 510, 510, 510, 510):
+        assert host.tick(used).disk_alarms == ()
+    (alarm,) = host.tick(535).disk_alarms
+    assert "lost 35 GiB in 60 minutes" in alarm.text
+
+
+def _volume(path: str, free_gib: int) -> ModelVolumeReading:
+    return ModelVolumeReading(
+        path=path,
+        total_bytes=1000 * GIB,
+        free_bytes=free_gib * GIB,
+        used_percent=50.0,
+        warn_percent=80,
+        page_percent=85,
+        level="ok",
+    )
+
+
+def _drops(
+    volumes: list[ModelVolumeReading],
+    history: list[tuple[datetime, dict[str, int]]],
+    folders: list[tuple[datetime, dict[str, int]]] | None = None,
+    sizes: dict[str, int] | None = None,
+) -> list[disk_alarm.DiskFault]:
+    return disk_alarm.drop_faults(
+        "pool-a",
+        volumes,
+        history,
+        folders or [],
+        sizes or {},
+        (),
+        START + timedelta(minutes=30),
+        models.ModelSuddenDrop(free_gb=30, window_minutes=60),
+    )
+
+
+@pytest.mark.parametrize(
+    "first_history",
+    [{"/a": 500 * GIB}, {}],
+    ids=["first-volume-quiet", "first-volume-without-history"],
+)
+def test_a_fall_on_the_second_volume_alarms(first_history: dict[str, int]) -> None:
+    history = [(START, {**first_history, "/b": 500 * GIB})]
+    faults = _drops([_volume("/a", 500), _volume("/b", 465)], history)
+    assert [fault.key for fault in faults] == ["drop:/b"]
+
+
+def test_the_scan_taken_at_the_high_point_is_the_baseline() -> None:
+    at_high = START + timedelta(minutes=10)
+    (fault,) = _drops(
+        [_volume("/", 465)],
+        [(at_high, {"/": 500 * GIB})],
+        folders=[
+            (START, {"temp": 0, "user_cache": 0}),
+            (at_high, {"temp": 0, "user_cache": 10 * GIB}),
+        ],
+        sizes={"temp": 2 * GIB, "user_cache": 10 * GIB},
+    )
+    assert "since then temp grew most" in fault.text
+
+
+def test_with_no_scan_up_to_the_high_point_the_oldest_scan_is_the_baseline() -> None:
+    (fault,) = _drops(
+        [_volume("/", 465)],
+        [(START, {"/": 500 * GIB})],
+        folders=[
+            (START + timedelta(minutes=10), {"temp": 0}),
+            (START + timedelta(minutes=20), {"temp": 2 * GIB}),
+        ],
+        sizes={"temp": 2 * GIB},
+    )
+    assert "since then temp grew most" in fault.text
+
+
+def test_a_class_unread_at_the_high_point_is_not_named_as_grown(
+    tmp_path: Path,
+) -> None:
+    data = tmp_path / "data"
+    _fill(tmp_path / "tmp" / "run-1" / "a", 4096)
+    host = _Host(
+        tmp_path,
+        scan=True,
+        class_roots=[
+            {"name": "lab_database", "path": str(data)},
+            {"name": "temp", "path": str(tmp_path / "tmp")},
+        ],
+        **_DROP,
+    )
+    host.tick(500)
+    # Readable only now: its size at the high point is unknown, not zero.
+    _fill(data / "entry" / "big", 2 * MIB)
+    (alarm,) = host.tick(535).disk_alarms
+    assert "lab_database grew" not in alarm.text
+
+
+def test_an_added_class_above_the_volume_used_bytes_does_not_refuse_the_reading(
+    tmp_path: Path,
+) -> None:
+    """The added folders can hold one another or another class (a user cache holds the uv cache): no volume sum."""
+    _fill(tmp_path / "cache" / "uv" / "a", 4096)
+    host = _Host(
+        tmp_path,
+        scan=True,
+        volumes=[{"path": str(tmp_path), "warn_percent": 80, "page_percent": 85}],
+        class_roots=[{"name": "user_cache", "path": str(tmp_path / "cache")}],
+    )
+    reading = host.tick(0).host_disk
+    assert reading is not None
+    assert "user_cache" in {
+        c.class_name for c in getattr(reading, "classes", ()) if c.status == "read"
+    }
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
+def test_a_subfolder_listed_but_not_searchable_makes_the_class_unread(
+    tmp_path: Path,
+) -> None:
+    closed = tmp_path / "data" / "entry" / "closed"
+    _fill(closed / "big", 2 * MIB)
+    closed.chmod(0o400)
+    try:
+        reading = _read([{"name": "temp", "path": str(tmp_path / "data")}])["temp"]
+    finally:
+        closed.chmod(0o700)
+    assert reading.status == "unread"
+
+
+@pytest.mark.parametrize("call", ["lstat", "scandir"])
+def test_a_path_that_vanishes_inside_an_entry_leaves_the_class_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, call: str
+) -> None:
+    _fill(tmp_path / "data" / "entry" / "gone" / "a", 4096)
+    real = getattr(os, call)
+
+    def vanished(path: str, *args: object, **kwargs: object) -> object:
+        if str(path).endswith(os.sep + "gone"):
+            raise FileNotFoundError(path)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(host_disk_classes.os, call, vanished)
+    reading = _read([{"name": "temp", "path": str(tmp_path / "data")}])["temp"]
+    assert reading.status == "read"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
+def test_one_closed_entry_of_three_makes_the_class_unread(tmp_path: Path) -> None:
+    for name in ("a", "b"):
+        _fill(tmp_path / "data" / name / "f", 4096)
+    closed = tmp_path / "data" / "c"
+    _fill(closed / "f", 4096)
+    closed.chmod(0)
+    try:
+        reading = _read([{"name": "temp", "path": str(tmp_path / "data")}])["temp"]
+    finally:
+        closed.chmod(0o700)
+    assert reading.status == "unread"
+    assert "1 of 3 entries not readable" in reading.unread_reason
+
+
+@pytest.mark.parametrize("name", _ADDED)
+def test_an_added_class_stops_at_the_scan_budget(tmp_path: Path, name: str) -> None:
+    _fill(tmp_path / "data" / "entry" / "a", 4096)
+    row = ModelWatermarkHost.model_validate(
+        _row(class_roots=[{"name": name, "path": str(tmp_path / "data")}])
+    )
+    reader = HostDiskClassReader(process_references=lambda: None)
+    classes = reader.read_classes(row, _SETTINGS, budget_seconds=0)
+    reading = next(c for c in classes if c.class_name == name)
+    assert reading.status == "unread"
+    assert "scan budget spent" in reading.unread_reason
