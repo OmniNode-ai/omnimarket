@@ -11,6 +11,14 @@ delivers: ["AC1"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27585-shipped-models-fold-with-spend:
+      - label: AC1
+        criterion_hash: "3f7b92471ae941681283ab321e712dc24276c57e8bdf05842b30232d2c8fbe57"
+        proposed_by: "lane=q-fw1127585-1608"
+        accepted_by: "lane=q-fwread9299-2354"
+        accepted_at: "2026-12-27T00:19:40Z"
 requirements:
   - id: "req-omn27585-priced-customer-key-run-folds-measured"
     statement: >-
