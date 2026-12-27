@@ -22,7 +22,8 @@ from typing import Protocol
 
 from pydantic import ValidationError
 
-from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus
+from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
+from omnimarket.handlers.process_environment import process_environment
 from omnimarket.lab_work.bus import LabWorkCaller
 from omnimarket.models.model_dod_verify_state import (
     EnumEvidenceCheckStatus,
@@ -76,13 +77,14 @@ class BusLabHostReader:
 
     async def _dispatch(self, job: ModelLabItemJob) -> ModelLabWorkUnitReceipt | None:
         timeout_s = int(clamp_to_budget(float(self._setting("timeout_seconds"))))
-        # No root is read here: the lane resolver finds the lane declaration itself,
-        # and a host where it cannot leaves the item not run.
+        # The lane declaration is under the workspace root the host declares
+        # ($OMNIBASE_PATH, else $ONEX_WORKSPACE_CONFIG_ROOT); with neither the
+        # resolver refuses and the item stays not run.
         async with open_lane_bus(
             bus="kafka",
             lane=self._setting("bus_lane"),
             kafka_bootstrap=None,
-            root=None,
+            root=workspace_root(process_environment()),
         ) as bus:
             caller = LabWorkCaller(
                 bus, wait_slack_seconds=int(self._setting("wait_slack_seconds"))

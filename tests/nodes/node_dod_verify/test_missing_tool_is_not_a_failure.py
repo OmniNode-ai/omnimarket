@@ -8,7 +8,8 @@ import json
 import os
 import shutil
 import subprocess
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -16,7 +17,9 @@ import pytest
 from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
+from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 
+from omnimarket.delegated_test_loop import lane_bus
 from omnimarket.enums.enum_dod_verify_execution_audience import (
     EnumDodVerifyExecutionAudience,
 )
@@ -424,3 +427,49 @@ def test_lab_host_reading_job_answers_for_one_item(
         "contract_sha": sha,
         "verdict": verdict,
     }
+
+
+def test_lab_host_reading_sender_reaches_the_declared_lane(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bus sender itself, unpatched: only the broker connection is replaced."""
+    declaration = tmp_path / "config" / "lab" / "ci_bus_lanes.yaml"
+    declaration.parent.mkdir(parents=True)
+    declaration.write_text(
+        "lanes:\n  dev:\n    broker: broker.example:9092\n"
+        "    security_protocol: PLAINTEXT\n"
+    )
+    monkeypatch.delenv("OMNIBASE_PATH", raising=False)
+    monkeypatch.setenv("ONEX_WORKSPACE_CONFIG_ROOT", str(tmp_path))
+    contract = tmp_path / "contract.yaml"
+    contract.write_text(
+        "lab_reading:\n  bus_lane: dev\n  timeout_seconds: 5\n"
+        "  wait_slack_seconds: 1\n  collect_window_seconds: 0.1\n"
+    )
+    connected: list[str] = []
+
+    @asynccontextmanager
+    async def connect(**kwargs: object) -> AsyncIterator[EventBusInmemory]:
+        connected.append(str(kwargs["bootstrap"]))
+        bus = EventBusInmemory(environment="local", group="lab-reading")
+        await bus.start()
+        try:
+            yield bus
+        finally:
+            await bus.close()
+
+    monkeypatch.setattr(lane_bus, "open_kafka_bus", connect)
+    job = ModelLabItemJob(
+        work_unit_id="dod-0123456789",
+        ticket_id=TICKET,
+        item_id=ITEM,
+        repo="OmniNode-ai/omnimarket",
+        commit_sha="0" * 40,
+        argv=("true",),
+        need_tools=("docker",),
+        lane="dod-verify-lab-reading",
+    )
+
+    # No host advertises on this bus, so the sender places nothing and says so.
+    assert BusLabHostReader(contract).dispatch(job) is None
+    assert connected == ["broker.example:9092"]
