@@ -377,11 +377,12 @@ def floor_keeper(
         opened: tuple[str, ...] = ()
         open_skipped: dict[str, int] = {}
         open_unread: tuple[str, ...] = ()
+        open_named: tuple[str, ...] = ()
         if open_changes_step is not None and not reading.refusal:
             step("open-changes")
             until = ends - timedelta(seconds=settings.store_reserve_s)
             if (until - now()).total_seconds() >= settings.derive_min_s:
-                opened, skipped_open, open_unread = open_changes_step(
+                opened, skipped_open, open_unread, open_named = open_changes_step(
                     reading.claimed_tickets, until, reading.floor
                 )
                 open_skipped = {f"open-{k}": v for k, v in skipped_open.items()}
@@ -405,6 +406,7 @@ def floor_keeper(
                 stored=opened,
                 skipped=open_skipped,
                 unread=open_unread,
+                skipped_lines=open_named,
             )
 
         unread: list[str] = []
@@ -559,7 +561,7 @@ def floor_keeper(
             alarm=alarm,
             alarm_failure=failure,
             deadline=deadline,
-            skipped_lines=tuple(named),
+            skipped_lines=(*open_named, *named),
         )
 
     return keep

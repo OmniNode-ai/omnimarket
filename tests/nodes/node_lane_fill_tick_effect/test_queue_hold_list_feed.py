@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import io
+import json
 from pathlib import Path
 
 import pytest
@@ -11,6 +13,10 @@ import pytest
 from omnimarket.models.queue_backfill import ModelQueueBackfillRequest
 from omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfill import (
     HandlerQueueBackfill,
+)
+from omnimarket.nodes.node_queue_backfill_effect.cli import run
+from omnimarket.nodes.node_queue_backfill_effect.handlers.handler_queue_backfill_append import (
+    HandlerQueueBackfillAppend,
 )
 from tests.nodes.node_lab_fill_temporal_effect.test_queue_hold_list_door import (
     ENTRY,
@@ -81,7 +87,36 @@ def test_queue_hold_list_open_change_backfill_keeps_a_held_ticket_to_its_prefix(
     stored: int,
 ) -> None:
     _declare(monkeypatch, {**ENTRY, "lane_prefix": prefix})
-    change = _change(1, _head(home, "OMN-9001"), ticket="OMN-9001")
+    head = _head(home, "OMN-9001")
+    change = _change(1, head, ticket="OMN-9001")
     lab = _lab(tmp_path, home, [_issue(9001)], [change])
     assert lab.run() == 0
     assert len(_stored(lab)) == stored
+    floor = lab.kept()["floor"]
+    lane = f"q-pr-omnimarket-1-{head[:8]}"
+    named = [line for line in floor["skipped_lines"] if lane in line]
+    if stored:
+        assert "open-queue-hold" not in floor["skipped"]
+        assert named == []
+    else:
+        assert floor["skipped"]["open-queue-hold"] == 1
+        [line] = named
+        for said in ("OMN-9001", prefix, ENTRY["reason"], ENTRY["end_condition"]):
+            assert said in line
+
+
+def test_queue_hold_list_backfill_cli_prints_the_entry_of_a_held_ticket(
+    tmp_path: Path,
+) -> None:
+    out = io.StringIO()
+    code = run(
+        ["queue-backfill", str(tmp_path / "queue.tsv")],
+        io.StringIO(json.dumps({"sprint_tickets": [FACT], "holds": [ENTRY]})),
+        out,
+        io.StringIO(),
+        HandlerQueueBackfillAppend(),
+    )
+    assert code == 0
+    [line] = [line for line in out.getvalue().splitlines() if "queue-hold" in line]
+    for said in ENTRY.values():
+        assert said in line

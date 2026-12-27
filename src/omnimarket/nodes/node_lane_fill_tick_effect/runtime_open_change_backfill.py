@@ -200,12 +200,13 @@ def open_change_step(
 
     def step(
         claimed_tickets: tuple[str, ...], until: datetime, floor: int
-    ) -> tuple[tuple[str, ...], dict[str, int], tuple[str, ...]]:
-        """``(stored lanes, skipped by reason, unread sources)``."""
+    ) -> tuple[tuple[str, ...], dict[str, int], tuple[str, ...], tuple[str, ...]]:
+        """``(stored lanes, skipped by reason, unread sources, lines left out by name)``."""
         skipped: Counter[str] = Counter()
+        named: list[str] = []
         root = env.get(CLONES_ENV, "").strip()
         if not root:
-            return (), {}, (f"open-changes: {CLONES_ENV} is not set",)
+            return (), {}, (f"open-changes: {CLONES_ENV} is not set",), ()
         try:
             watcher = json.loads(
                 Path(env.get(WATCHER_STATE_ENV, "").strip()).read_text(encoding="utf-8")
@@ -215,9 +216,9 @@ def open_change_step(
                 newest_snapshot(snapshot_dirs, now(), max_age_s)
             )
         except SnapshotUnreadError as exc:
-            return (), {}, (f"open-changes: linear-snapshot: {exc}",)
+            return (), {}, (f"open-changes: linear-snapshot: {exc}",), ()
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            return (), {}, (f"open-changes: pr-watcher: {type(exc).__name__}",)
+            return (), {}, (f"open-changes: pr-watcher: {type(exc).__name__}",), ()
 
         def bound() -> float:
             return max(1.0, min(git_s, (until - now()).total_seconds()))
@@ -288,6 +289,10 @@ def open_change_step(
             taken, held = apply_hold_list(taken, read_queue_holds(env))
             if held:
                 skipped["queue-hold"] += 1
+                named.extend(
+                    f"ticket={each.ticket} reason=queue-hold {each.reason}"
+                    for each in held
+                )
                 return
             queue.enqueue_documents(taken)
             queue.put_document(LOADED_AT_PREFIX + change.lane, stamp)
@@ -362,7 +367,7 @@ def open_change_step(
             unread.append(
                 f"open-changes: lane-queue: {type(exc).__name__}: {exc}"[:200]
             )
-        return tuple(stored), dict(skipped), tuple(unread)
+        return tuple(stored), dict(skipped), tuple(unread), tuple(named)
 
     return step
 

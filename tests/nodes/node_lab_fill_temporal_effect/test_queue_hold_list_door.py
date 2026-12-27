@@ -78,6 +78,31 @@ def test_queue_hold_list_door_refuses_a_held_ticket_and_names_the_entry(
         assert said in refused["reason"]
 
 
+def test_queue_hold_list_door_reads_every_entry_of_the_list(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    second = {**ENTRY, "ticket": "OMN-9002", "lane_prefix": "q-other-"}
+    _declare(monkeypatch, ENTRY, second)
+    queue_store = InMemoryFloorStateStore()
+    _load(
+        tmp_path,
+        queue_store,
+        {},
+        _line("q-hand-9001", 9001),
+        _line("q-hand-9002", 9002),
+    )
+    queue = _queue(queue_store)
+    assert queue.document("q-hand-9001") is None
+    assert queue.document("q-hand-9002") is None
+    answer = json.loads(capsys.readouterr().out)
+    reasons = {refused["lane"]: refused["reason"] for refused in answer["refused"]}
+    assert set(reasons) == {"q-hand-9001", "q-hand-9002"}
+    for said in second.values():
+        assert said in reasons["q-hand-9002"]
+
+
 def test_queue_hold_list_door_takes_every_line_with_no_record(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
