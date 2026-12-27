@@ -21,6 +21,7 @@ from omnimarket.models.pr_handoff import (
     ModelPrHandoffDecision,
     ModelPrHandoffDecisionRequest,
     ModelPrHandoffFailed,
+    ModelPrHandoffLandingScopeOverlay,
     ModelPrHandoffLandingScopeReading,
     ModelPrHandoffLedgerAppendCommand,
 )
@@ -56,10 +57,16 @@ pytestmark = pytest.mark.unit
 
 E = EnumPrHandoffErrorCode
 ROOTS = "ONEX_SKILL_OVERLAY_ROOTS"
+
+
 # Two deployments' ``landing_scope`` overlays: the same request is refused under
 # one and ready under the other.
-LANDING_THE_REPO = {"repos": [b.REPO, "acme-gadgets"]}
-NOT_LANDING_THE_REPO = {"repos": ["acme-gadgets"]}
+def _record(*out_of_scope: str) -> dict[str, Any]:
+    return b.landing_scope(*out_of_scope).model_dump(mode="json")
+
+
+LANDING_THE_REPO = _record("acme-gadgets")
+NOT_LANDING_THE_REPO = _record(b.REPO)
 
 
 def _overlay(root: Path, document: object) -> dict[str, str]:
@@ -121,15 +128,20 @@ async def test_no_overlay_configured_is_refused_scope_unread_naming_the_key() ->
 
 @pytest.mark.parametrize(
     "document",
-    ["repos: [unterminated", "- not\n- a mapping\n", {"repos": [b.REPO, ""]}, {}],
-    ids=["unparseable", "not-a-mapping", "blank-repo", "no-repos"],
+    [
+        "out_of_scope: [unterminated",
+        "- not\n- a mapping\n",
+        {**_record(), "out_of_scope": {b.REPO: ""}},
+        {},
+    ],
+    ids=["unparseable", "not-a-mapping", "blank-ruling", "no-keys"],
 )
 async def test_an_unreadable_or_invalid_overlay_is_refused_scope_unread(
     tmp_path: Path, document: object
 ) -> None:
     environ = _overlay(tmp_path, document)
     reading = read_landing_scope(environ)
-    assert reading.repos is None
+    assert reading.scope is None
     assert reading.problem is not None
     assert b.REPO not in reading.problem
     assert _failed(await _handoff(_handler(environ))).error_code is E.SCOPE_UNREAD
@@ -137,10 +149,14 @@ async def test_an_unreadable_or_invalid_overlay_is_refused_scope_unread(
 
 def test_the_overlay_is_read_into_the_scope(tmp_path: Path) -> None:
     reading = read_landing_scope(_overlay(tmp_path, LANDING_THE_REPO))
-    assert reading == ModelPrHandoffLandingScopeReading(repos=(b.REPO, "acme-gadgets"))
+    assert reading == ModelPrHandoffLandingScopeReading(
+        scope=b.landing_scope("acme-gadgets")
+    )
 
 
-def _decision_request(scope: tuple[str, ...]) -> ModelPrHandoffDecisionRequest:
+def _decision_request(
+    scope: ModelPrHandoffLandingScopeOverlay,
+) -> ModelPrHandoffDecisionRequest:
     return ModelPrHandoffDecisionRequest(
         request=b.request(b.new_cid()),
         observation=b.observation(b.at(60)).observation(),
@@ -158,7 +174,7 @@ def test_the_decision_is_byte_identical_in_process_and_through_the_local_entry()
         consumer_group="pr-handoff-decision-scope",
         timeout_seconds=30,
     )
-    for scope in ((b.REPO,), ("acme-gadgets",), ()):
+    for scope in (b.landing_scope(), b.landing_scope(b.REPO)):
         request = _decision_request(scope)
         direct = HandlerPrHandoffDecision().handle(request)
         payload = json.loads(request.model_dump_json())

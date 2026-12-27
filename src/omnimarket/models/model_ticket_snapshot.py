@@ -23,6 +23,7 @@ class ModelTicketSnapshot(BaseModel):
     description: str
     ticket_status: str
     assignee: str
+    assignee_id: str = ""
     chain_read: bool
     chain_unread_reason: str = ""
     parent_id: str = ""

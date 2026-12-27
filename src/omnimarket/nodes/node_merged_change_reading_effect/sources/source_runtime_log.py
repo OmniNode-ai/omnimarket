@@ -93,10 +93,16 @@ def parse_runtime_log(text: str, labels: ModelMcrLogLabels) -> ModelMcrRuntimeFa
             last, count = published.get(hit["topic"], (at, 0))
             published[hit["topic"]] = (max(last, at), count + 1)
     # A runtime that is booting or degraded has not attached every consumer: what it has not joined or published yet
-    # is not a fact. The facts it did show still count; only their absence is unread.
+    # is not a fact. The facts it did show still count; only their absence is unread. A settled runtime with no
+    # publish line carries no publish evidence either: the dev runtime writes publish lines at DEBUG level.
     settled = health == labels.healthy_status
+    unread = (
+        ("subscriptions", "published")
+        if not settled
+        else (("published",) if not published else ())
+    )
     return ModelMcrRuntimeFacts(
-        unread=() if settled else ("subscriptions", "published"),
+        unread=unread,
         loaded_nodes=tuple(
             ModelMcrLoadedNode(node=n, loaded_at=at) for n, at in sorted(loaded.items())
         ),

@@ -109,6 +109,40 @@ class ModelTerminalGuard(_Frozen):
         return self
 
 
+class ModelTrimRule(_Frozen):
+    """What a finished lane run loses, its folders staying (OMN-26044, RULING 2026-12-16T17:13:06Z point 5).
+
+    A run is ``<run>`` (its git copy) and ``<run><context_suffix>`` (its output, exit code and prompt). The context folder is
+    finished when it holds ``prompt_file`` and one of ``finished_markers``. Only ``context_drop_names`` leave the context folder;
+    the git copy loses everything but ``copy_keep_names``. ``loader`` reads the ledger rows, so a lane with a CLAIM newer than
+    its TERMINAL is kept. At most ``max_runs_per_pass`` runs are trimmed by one pass.
+    """
+
+    consent: NonEmptyStr
+    context_suffix: NonEmptyStr
+    prompt_file: NonEmptyStr
+    finished_markers: Annotated[tuple[NonEmptyStr, ...], Field(min_length=1)]
+    context_drop_names: Annotated[tuple[NonEmptyStr, ...], Field(min_length=1)]
+    copy_keep_names: tuple[NonEmptyStr, ...] = ()
+    max_runs_per_pass: int = Field(ge=1)
+    lane_pattern: NonEmptyStr
+    loader: ModelLedgerLoader
+
+    @model_validator(mode="after")
+    def lane_pattern_names_lane(self) -> Self:
+        try:
+            pattern = re.compile(self.lane_pattern)
+        except re.error as exc:
+            raise ValueError(
+                f"lane_pattern {self.lane_pattern!r} is not a valid regex: {exc}"
+            ) from exc
+        if "lane" not in pattern.groupindex:
+            raise ValueError(
+                f"lane_pattern {self.lane_pattern!r} must have a group named 'lane'"
+            )
+        return self
+
+
 class ModelAgeClass(_Frozen):
     """One directory whose direct entries age out after ``keep_days``.
 
@@ -132,6 +166,20 @@ class ModelAgeClass(_Frozen):
     # by checksum, at most evidence_max_bytes in all; a secret-named file and a symlink are never copied (OMN-27964).
     evidence_globs: tuple[NonEmptyStr, ...] = ()
     evidence_max_bytes: int = Field(default=5_000_000, gt=0)
+    # Trim finished lane runs in place instead of removing the entry (OMN-26044).
+    trim: ModelTrimRule | None = None
+
+    @model_validator(mode="after")
+    def trim_stands_alone(self) -> Self:
+        if self.trim is None:
+            return self
+        if self.kind != "lane_results":
+            raise ValueError("trim is only for lane_results")
+        if self.archive or self.plain_delete_consent or self.terminal is not None:
+            raise ValueError(
+                "trim is exclusive with archive, plain_delete_consent and terminal: it never removes an entry"
+            )
+        return self
 
     @model_validator(mode="after")
     def patterns_compile(self) -> Self:
@@ -518,6 +566,10 @@ class ModelRetentionBounds(_Frozen):
     # The youngest a terminal guard may declare its window: an ended lane's run folder may go within hours of its TERMINAL,
     # while the age classes keep min_keep_days. Unset: the terminal window is bound by min_keep_days too.
     min_terminal_keep_days: float | None = Field(default=None, gt=0)
+    # A trim rule's youngest run and the only names it may drop from a context folder. Unset: no overlay may declare a trim.
+    min_trim_keep_days: float | None = Field(default=None, gt=0)
+    trim_context_drop_names: tuple[NonEmptyStr, ...] = ()
+    trim_git_timeout_seconds: float = Field(gt=0)
     root_leaf_names: Annotated[
         dict[
             Literal[
@@ -599,9 +651,9 @@ class ModelRetentionItem(_Frozen):
     class_name: NonEmptyStr
     path: NonEmptyStr
     bytes: int = Field(default=0, ge=0)
-    action: Literal["remove", "evict", "uv_prune", "archive_move", "list"]
+    action: Literal["remove", "evict", "uv_prune", "archive_move", "list", "trim"]
     reason: str = ""
-    finished_by: Literal["", "ledger", "receipt_final", "receipt_dead"] = ""
+    finished_by: Literal["", "ledger", "receipt_final", "receipt_dead", "marker"] = ""
     archived_to: str = ""
 
 
@@ -644,6 +696,15 @@ class ModelRetentionKept(_Frozen):
         "not_removable",
         "scan_budget_spent",
         "changed_under_pass",
+        "not_finished",
+        "not_a_lane_run",
+        "uncommitted_changes",
+        "unpushed_commit",
+        "nested_git",
+        "linked_worktrees",
+        "git_unreadable",
+        "not_a_git_copy",
+        "batch_limit",
     ]
 
 

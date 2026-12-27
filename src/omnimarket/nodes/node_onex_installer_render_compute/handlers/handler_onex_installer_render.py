@@ -165,7 +165,7 @@ SUPPORT_URL="@SUPPORT_URL@"
 PATH_MARK_START="# >>> onex installer >>>"
 PATH_MARK_END="# <<< onex installer <<<"
 
-# Loads every command onex lists. `onex --help` cannot do this: it prints each
+# Loads all commands onex lists. `onex --help` cannot do this: it prints each
 # command's declared help without importing it.
 COMMAND_LOAD_PROBE='import sys
 import click
@@ -1252,7 +1252,7 @@ After install, in a terminal (onex CLI):
   onex doctor               Check this computer
   onex update               Update onex; settings and login stay
   onex uninstall            Remove onex; --all also removes settings, --dry-run shows what would go
-  onex --help               Every command
+  onex --help               All commands
 
 Inside the onex TUI, type / for:
   /config  /model  /delegation  /dashboard  /docker  /doctor  /resume  /settings

@@ -65,8 +65,22 @@ class _Bucket:
     def complete_multipart_upload(self, **kw: Any) -> dict[str, str]:
         self.calls.append("complete_multipart_upload")
         assert kw["IfNoneMatch"] == "*"
+        if kw["Key"] in self.objects:
+            raise RuntimeError("PreconditionFailed")
         self.objects[kw["Key"]] = b"".join(self._parts[kw["UploadId"]])
         return {}
+
+
+class _WatchedBucket(_Bucket):
+    """Names every client call beyond the create calls, a delete or an abort among them."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.other: list[str] = []
+
+    def __getattr__(self, name: str) -> Any:
+        self.other.append(name)
+        raise AttributeError(name)
 
 
 def _overlay() -> ModelOffsiteOverlay:
@@ -175,6 +189,41 @@ def test_a_refused_write_leaves_no_complete_marker(tmp_path: Path) -> None:
     assert result.outcome is EnumOffsiteOutcome.WRITE_FAILED
     assert f"daily/{_RUN}/COMPLETE" not in bucket.objects
     assert bucket.objects[f"daily/{_RUN}/db/toc.dat.age"] == b"already there"
+
+
+@pytest.mark.parametrize("taken", ["db/data.bin.age", "db/toc.dat.age"])
+def test_the_write_only_adds_objects(tmp_path: Path, taken: str) -> None:
+    """A key already held, sent whole or by parts, keeps its bytes; nothing else is asked of the bucket."""
+    bucket = _WatchedBucket()
+    bucket.objects[f"daily/{_RUN}/{taken}"] = b"already there"
+    handler = HandlerDatabaseOffsiteCopy(
+        store=S3OffsiteStore(_overlay(), bucket), cipher=AgeStreamCipher(_KEY)
+    )
+    request = ModelOffsiteRequest(run_id=_RUN, source_dir=str(_dump(tmp_path / "d")))
+    assert handler.handle(request).outcome is EnumOffsiteOutcome.WRITE_FAILED
+    assert bucket.objects[f"daily/{_RUN}/{taken}"] == b"already there"
+    assert bucket.other == []
+
+
+def test_a_second_run_under_one_id_changes_no_stored_object(tmp_path: Path) -> None:
+    bucket = _WatchedBucket()
+    handler = HandlerDatabaseOffsiteCopy(
+        store=S3OffsiteStore(_overlay(), bucket), cipher=AgeStreamCipher(_KEY)
+    )
+    request = ModelOffsiteRequest(run_id=_RUN, source_dir=str(_dump(tmp_path / "d")))
+    assert handler.handle(request).outcome is EnumOffsiteOutcome.COPIED
+    stored = dict(bucket.objects)
+    assert handler.handle(request).outcome is EnumOffsiteOutcome.WRITE_FAILED
+    assert bucket.objects == stored
+    assert bucket.other == []
+
+
+def test_the_drill_store_never_overwrites(tmp_path: Path) -> None:
+    store = DirectoryOffsiteStore(tmp_path)
+    store.put("run/a", lambda sink: sink.write(b"first"))
+    with pytest.raises(CopyStepError):
+        store.put("run/a", lambda sink: sink.write(b"second"))
+    assert (tmp_path / "run" / "a").read_bytes() == b"first"
 
 
 def test_names_cannot_leave_the_store(tmp_path: Path) -> None:

@@ -80,6 +80,7 @@ from omnimarket.handlers.closeout_boundary_reads import (
     registry_root_from_environment,
 )
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.operating_limits import LimitsUnreadError
 from omnimarket.models.model_criteria_drift import (
     ModelCriteriaCheck,
 )
@@ -195,15 +196,22 @@ from omnimarket.nodes.node_dod_verify.services.durable_evidence_gate import (
 )
 from omnimarket.nodes.node_dod_verify.services.gate_phase_trace import (
     DISABLED_TRACE,
+    GATE_LIMITS_RECORD,
     PHASE_BOUND_MARKER,
     PHASE_CLONE_FRESHNESS,
     PHASE_ITEM,
     PHASE_TICKET_READ,
     GatePhaseBoundExceeded,
     GatePhaseTrace,
+    read_gate_limits,
 )
 from omnimarket.nodes.node_dod_verify.services.integration_proof_budget import (
     integration_proof_ceiling_s,
+)
+from omnimarket.nodes.node_dod_verify.services.lab_host_reading import (
+    BusLabHostReader,
+    ProtocolLabHostReader,
+    read_on_lab_host,
 )
 from omnimarket.nodes.node_dod_verify.services.local_gh_reads import (
     REAL_GH_ENV,
@@ -2505,7 +2513,11 @@ class EvidenceCollector:
         must_fail_runner: ProtocolMustFailTreeRunner | None = None,
         ticket_reader: ProtocolDodTicketCriteriaReader | None = None,
         local_done_gate_receipts: ProtocolLocalDoneGateReceiptSource | None = None,
+        lab_reader: ProtocolLabHostReader | None = None,
     ) -> None:
+        # OMN-28460: sends an item whose tool is missing here to a lab host. None means
+        # the lab bus this node's contract declares, built on first use.
+        self._lab_reader = lab_reader
         # Receipts local Done gate runs published on the bus; None reads the
         # store under the evidence home, built on first use.
         self._local_done_gate_receipts = local_done_gate_receipts
@@ -3114,9 +3126,7 @@ class EvidenceCollector:
         Returns:
             One ModelEvidenceCheckResult per dod_evidence item.
         """
-        self._trace = GatePhaseTrace(
-            enabled=execution_audience is EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE
-        )
+        self._trace = DISABLED_TRACE
         self._gate_ended = None
         self.acceptance_summary = None
         self.contract_subject = None
@@ -3127,6 +3137,20 @@ class EvidenceCollector:
         self._criteria_read_before = None
         self._criteria_delegated = False
         self._last_contract = None
+        # OMN-28340: without its three stored bounds the local Done gate runs no check.
+        if execution_audience is EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE:
+            try:
+                self._trace = GatePhaseTrace(read_gate_limits())
+            except LimitsUnreadError as exc:
+                return [
+                    ModelEvidenceCheckResult(
+                        evidence_id=GATE_LIMITS_RECORD,
+                        description="The local Done gate's stored bounds",
+                        status=EnumEvidenceCheckStatus.SKIPPED,
+                        unverifiable_cause=EnumEvidenceUnverifiableCause.GATE_BOUNDS_UNREAD,
+                        message=f"{exc}. No check was run; this still blocks a Done-flip.",
+                    )
+                ]
         raw: dict[str, Any] | None
         if loaded_contract is not None:
             # OMN-20886: a product-repository contract read at a merge commit.
@@ -3906,6 +3930,13 @@ class EvidenceCollector:
             refused = self._absent_tool_refusal(item, index, execution_audience)
             if refused is not None:
                 return [refused]
+            if isinstance(item, dict):
+                recorded = self._left_to_recorded_run(item, index)
+                if recorded is not None:
+                    return [
+                        recorded,
+                        *self._live_pr_checks_for_item(item, ticket_id, path),
+                    ]
             results = [self._check_evidence_item(item, ticket_id, path)]
             # OMN-25856: a check that finished at the budget's edge starts no
             # follow-up step (live-PR ``gh`` reads, the must-fail control run):
@@ -3943,6 +3974,46 @@ class EvidenceCollector:
                     ),
                 )
             ]
+
+    # OMN-28460: set by the lab-item job, which executes this one item and no other, and sends nothing to a lab host.
+    only_item: str | None = None
+
+    # OMN-28442: set when the caller answers lab checks from their recorded runs, so none is started here.
+    lab_checks_by_record: bool = False
+
+    def _left_to_recorded_run(
+        self, item: dict[str, Any], index: int
+    ) -> ModelEvidenceCheckResult | None:
+        """OMN-28442: for a caller that reads recorded runs, a lab check is not started here.
+
+        Returns an unrun result for an item holding a lab check, else None. ``lab_commands`` is set only when the
+        item's one check is the lab check, so a record never stands for another check of the same item.
+        """
+        if not self.lab_checks_by_record:
+            return None
+        checks = item.get("checks")
+        commands = [
+            str(c.get("command") or c.get("check_value") or "")
+            for c in (checks if isinstance(checks, list) else [])
+            if isinstance(c, dict)
+        ]
+        lab = [c for c in commands if integration_proof_ceiling_s(c) is not None]
+        if not lab:
+            return None
+        evidence_id = str(item.get("id") or f"dod_evidence[{index}]")
+        only = len(commands) == 1
+        return ModelEvidenceCheckResult(
+            evidence_id=evidence_id,
+            description=str(item.get("description", evidence_id)),
+            status=EnumEvidenceCheckStatus.SKIPPED,
+            proof_class=classify_item_checks(
+                checks if isinstance(checks, list) else []
+            ),
+            lab_commands=tuple(lab) if only else (),
+            message="NOT_STARTED: a lab check is answered by its recorded run"
+            if only
+            else "NOT_STARTED: the item mixes a lab check with other checks, which no record answers",
+        )
 
     def _clear_clone_missing_from_receipt(
         self,
@@ -4042,9 +4113,18 @@ class EvidenceCollector:
         )
         if self._gate_ended is not None:
             return [self._gate_phase_result(label, description, started=False)]
+        if self.only_item is not None and label != self.only_item:
+            return [
+                ModelEvidenceCheckResult(
+                    evidence_id=label,
+                    description=description,
+                    status=EnumEvidenceCheckStatus.SKIPPED,
+                    message="NOT_STARTED: this run reads another item only",
+                )
+            ]
         try:
             with self._trace.phase(f"item:{label}", PHASE_ITEM):
-                return self._execute_item(
+                group = self._execute_item(
                     item,
                     ticket_id,
                     path,
@@ -4053,6 +4133,18 @@ class EvidenceCollector:
                     goal_id,
                     contract_schema_version,
                 )
+            if (
+                self.only_item is None
+                and execution_audience is EnumDodVerifyExecutionAudience.HOSTED
+            ):
+                group[0] = read_on_lab_host(
+                    group[0],
+                    reader=self._lab_reader or BusLabHostReader(_CONTRACT_PATH),
+                    contract_path=_CONTRACT_PATH,
+                    ticket_id=ticket_id,
+                    subject=self.contract_subject,
+                )
+            return group
         except GatePhaseBoundExceeded as exc:
             self._gate_ended = exc
             return [self._gate_phase_result(label, description, started=True)]
@@ -6574,6 +6666,18 @@ class EvidenceCollector:
 
         self._product_clone_pins = pins
         return pins
+
+    def pin_checkout(self, repo_root: Path, revision: str) -> None:
+        """Compare this checkout against ``revision``, the one a lab-item job was asked to read (OMN-28460).
+
+        A lab job's tree is detached, with no upstream to compare against. A tree that
+        lacks the revision, is behind it or has modified tracked files is still refused.
+        """
+        root = os.path.realpath(repo_root)
+        self._product_clone_pins = {
+            **self._load_product_clone_pins(),
+            root: ModelProductClonePin(repo_root=root, pinned_sha=revision),
+        }
 
     def _pinned_product_clone_resolution(
         self,

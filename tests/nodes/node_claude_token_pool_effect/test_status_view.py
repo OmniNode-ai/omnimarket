@@ -158,8 +158,12 @@ class Rig:
         )
 
     def revoke(self, label: str) -> None:
+        """A revoked mark this host copied from the source, not a refusal it saw itself."""
         self.pool.handle(
-            ModelClaudeTokenPoolRequest(operation="mark_revoked", label=label)
+            ModelClaudeTokenPoolRequest(
+                operation="sync_marks",
+                marks=(ModelRotationMark(label=label, revoked=True),),
+            )
         )
 
     def local_pool_json(self) -> dict[str, Any]:

@@ -129,7 +129,9 @@ def test_every_dependency_is_pinned_exactly() -> None:
     assert "omninode-claude==0.28.1" in dependencies
     # Amended 2026-12-09 (OMN-25070): omnibase-core 0.47.91, the release that frees `onex uninstall`.
     # Amended 2026-12-15 (OMN-26992): omnibase-core 0.47.93, the core omnibase-infra 0.38.105 locks.
-    assert "omnibase-core==0.47.93" in dependencies
+    # Amended 2026-12-27 (OMN-25070): omnibase-core 0.47.100 and omnibase-infra 0.38.113,
+    # the lowest releases omnimarket allows. Its pyproject.toml says what needs each.
+    assert "omnibase-core==0.47.100" in dependencies
     # Amended 2026-12-09 (OMN-25070, onex 0.0.4): the latest omnibase-infra and
     # omninode-memory releases on PyPI, and the 0.0.4 version.
     # Amended 2026-12-10 (OMN-25070, onex 0.0.5): omnibase-infra 0.38.99, the
@@ -139,7 +141,7 @@ def test_every_dependency_is_pinned_exactly() -> None:
     # Amended 2026-12-15 (OMN-26992): omnibase-infra 0.38.105, the
     # first release that vendors the tenant credentials key slot migration 0011,
     # and omninode-memory 0.18.20, which locks the same core.
-    assert "omnibase-infra==0.38.105" in dependencies
+    assert "omnibase-infra==0.38.113" in dependencies
     assert "omnibase-spi==0.23.16" in dependencies
     assert "omninode-memory==0.18.20" in dependencies
     # Amended 2026-12-15 (OMN-27629 AC10, operator): the next onex release is 0.0.5;
