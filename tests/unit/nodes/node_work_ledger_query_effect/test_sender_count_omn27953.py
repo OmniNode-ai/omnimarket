@@ -8,12 +8,14 @@ asked how often is read once, not rebuilt from the per-request counting lines.
 
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
+import yaml
 
 from omnimarket.models.work_ledger_query import EnumWorkLedgerQueryKind
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query_expiry import (
@@ -176,3 +178,32 @@ def test_sender_count_past_the_declared_bound_is_counted_as_other(
     assert counts["other"] == 3
     assert len(counts) == settings.max_senders + 1
     assert summary["total"] == settings.max_senders + 3
+
+
+def test_sender_count_holds_the_requests_of_every_route_the_contract_declares(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    window = load_sender_count_settings(CONTRACT).window_seconds
+    routes = yaml.safe_load(CONTRACT.read_text())["handler_routing"]["handlers"]
+    clock = Clock()
+    members = [
+        getattr(
+            importlib.import_module(route["handler"]["module"]),
+            route["handler"]["name"],
+        )(now=clock, reader=FakeStateReader((claim_entity(),)))
+        for route in routes
+    ]
+    with caplog.at_level(logging.INFO):
+        for route, member in zip(routes, members, strict=True):
+            _ask(member, sender=route["operation"])
+        clock.now = NOW + timedelta(seconds=window)
+        # Stamped a window ago and taken now: the window passes by the member's clock.
+        _ask(
+            members[0],
+            sender="queued",
+            requested_at=NOW,
+            max_age_seconds=int(2 * window),
+        )
+    assert [s["counts"] for s in _summaries(caplog)] == [
+        {route["operation"]: 1 for route in routes}
+    ]
