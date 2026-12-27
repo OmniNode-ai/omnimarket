@@ -11,22 +11,6 @@ delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-# Second-worker reading of the acceptance records, at head 400f7804a899f980c3a97bef1809dd9e14f4b92b. AC1 is not
-# accepted and has no record.
-context:
-  ac_binding_provenance:
-    dod-omn28584-base-control:
-      - label: AC2
-        criterion_hash: "5123b5465bc7556b83332a2e2549c5fc0dfa0e17a5de3b21c3a64581e5fa4b75"
-        proposed_by: "lane=q-rsd-earlycheck-0500"
-        accepted_by: "lane=q-rsd-earlycheckreader-0700"
-        accepted_at: "2026-12-27T06:53:59Z"
-    dod-omn28584-rendered-contract:
-      - label: AC3
-        criterion_hash: "d5a639c54de6ff1b17f610053b00b0199b44e1ba220e39dd2bf90494f808cb61"
-        proposed_by: "lane=q-rsd-earlycheck-0500"
-        accepted_by: "lane=q-rsd-earlycheckreader-0700"
-        accepted_at: "2026-12-27T06:53:59Z"
 requirements:
   - id: req-omn28584-early-check
     statement: A check before the start says what the later checks would have said, and decides nothing.
