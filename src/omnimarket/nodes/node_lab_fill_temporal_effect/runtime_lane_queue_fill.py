@@ -2304,6 +2304,7 @@ def _answer(
             )
         except (
             LaneQueueError,
+            LaneQueueInputError,
             NodeOverlayError,
             OSError,
             RuntimeError,

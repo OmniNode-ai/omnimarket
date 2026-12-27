@@ -50,6 +50,10 @@ _READER = """
 import json, sys
 rows = json.load(open(sys.argv[1]))
 query = json.loads(sys.stdin.read())
+with open(sys.argv[1] + ".queries", "a") as log:
+    log.write(query.get("term", "") + "\\n")
+if len(sys.argv) > 2 and query.get("term", "") == sys.argv[2]:
+    sys.exit(1)
 kept = [
     r for r in rows
     if r["row_type"] in query["kinds"] and query.get("term", "") in r["raw_row"]
@@ -114,6 +118,8 @@ class _Draft:
         }
         self.rows: list[dict[str, str]] = [self.ask()]
         self.store = InMemoryFloorStateStore()
+        # Other changes the watcher holds, beside this draft.
+        self.others: dict[str, dict[str, Any]] = {}
 
     def row(
         self, kind: str, lane: str, cells: str, text: str = "", hours: int = 1
@@ -136,7 +142,15 @@ class _Draft:
         watcher = self.root / ".claude_scratch" / "pr-watcher" / "state.json"
         watcher.parent.mkdir(parents=True, exist_ok=True)
         watcher.write_text(
-            json.dumps({"prs": {PR: {"facts": self.facts}}, "last_tick": "now"})
+            json.dumps(
+                {
+                    "prs": {
+                        key: {"facts": facts}
+                        for key, facts in {PR: self.facts, **self.others}.items()
+                    },
+                    "last_tick": "now",
+                }
+            )
         )
         ledger = self.root / "rows.json"
         ledger.write_text(json.dumps(self.rows))
@@ -361,3 +375,118 @@ def test_a_contract_that_cannot_be_read_is_named_and_loads_nothing() -> None:
     )
     assert result.lines == ()
     assert result.unread == (f"{PR}: the contract at head {head} is not readable",)
+
+
+@pytest.mark.parametrize("state", ["ready", "merged"])
+def test_another_open_draft_does_not_make_a_settled_change_wait(
+    tmp_path: Path, state: str
+) -> None:
+    draft = _Draft(tmp_path)
+    draft.others["omnimarket#8"] = dict(draft.facts)
+    if state == "ready":
+        draft.facts["draft"] = False
+    else:
+        draft.facts["state"] = "MERGED"
+    assert draft.plan() == []
+
+
+def test_no_open_draft_reads_no_request_rows(tmp_path: Path) -> None:
+    draft = _Draft(tmp_path)
+    draft.facts["draft"] = False
+    assert draft.plan() == []
+    asked_terms = (tmp_path / "rows.json.queries").read_text().splitlines()
+    assert "second reader" not in asked_terms
+
+
+def test_the_owner_prefix_names_the_same_change(tmp_path: Path) -> None:
+    draft = _Draft(tmp_path)
+    draft.rows = [
+        draft.row(
+            "MSG",
+            "q-built",
+            f"ticket=OMN-1 | pr=OmniNode-ai/{PR} | head={draft.head}",
+            ASK,
+        ),
+        draft.row("CLAIM", "reader-1", f"pr=OmniNode-ai/{PR}", "reading", 2),
+    ]
+    assert draft.plan() == []
+    draft.rows.append(draft.row("TERMINAL", "reader-1", "outcome=done", "", 0))
+    assert draft.plan() == [f"{LANE_STEM}{draft.head[:8]}-v"]
+
+
+def test_a_claim_written_after_the_lane_ended_holds_again(tmp_path: Path) -> None:
+    draft = _Draft(tmp_path)
+    draft.rows += [
+        draft.row("TERMINAL", "reader-1", "outcome=done", "", 3),
+        draft.row("CLAIM", "reader-1", f"pr={PR}", "reading again", 2),
+    ]
+    assert draft.plan() == []
+
+
+def test_a_request_with_no_ticket_is_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    draft = _Draft(tmp_path)
+    draft.facts["title"] = "change"
+    draft.rows = [draft.row("MSG", "q-built", "to=x", f"{PR} head {draft.head} {ASK}")]
+    assert draft.plan() == []
+    assert "no ticket in its title or its request" in capsys.readouterr().err
+
+
+def test_an_acceptance_of_one_delivered_label_of_two_still_waits(
+    tmp_path: Path,
+) -> None:
+    contract = {
+        "delivers": ["AC1", "AC2"],
+        "dod_evidence": [{"id": "d", "ac_bindings": [_binding("lane=q-read")]}],
+    }
+    assert len(_Draft(tmp_path, contract).plan()) == 1
+
+
+def test_a_failed_request_read_is_named_and_the_plan_still_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    draft = _Draft(tmp_path)
+    key = fill.load_queue_config(str(tmp_path))["lane_rows"]["command_env"]
+    failing = (
+        f"{sys.executable} {tmp_path / 'reader.py'} {tmp_path / 'rows.json'} "
+        "'second reader'"
+    )
+    assert draft.plan(**{key: failing}) == []
+    assert "SECOND-READER-UNREAD pass failed" in capsys.readouterr().err
+
+
+def test_the_named_watcher_file_is_the_one_read(tmp_path: Path) -> None:
+    draft = _Draft(tmp_path)
+    named = tmp_path / "named-state.json"
+    named.write_text(
+        json.dumps({"prs": {PR: {"facts": draft.facts}}, "last_tick": "now"})
+    )
+    draft.facts = {**draft.facts, "draft": False}
+    assert draft.plan(**{fill.WATCHER_STATE_ENV: str(named)}) == [
+        f"{LANE_STEM}{str(draft.head)[:8]}-v"
+    ]
+
+
+def test_the_built_line_names_the_criteria_it_reads() -> None:
+    head = "a" * 40
+    result = second_reader_lines(
+        ModelSecondReaderRequest(
+            rows=(
+                ModelSecondReaderRow(
+                    row_lane="q-built",
+                    raw_row=f"2026-01-01T00:00:00Z | MSG | ticket=OMN-1 | {PR} head {head} {ASK}",
+                ),
+            ),
+            drafts={
+                PR: ModelSecondReaderDraft(state="OPEN", draft=True, head_sha=head)
+            },
+            read_at=datetime(2026, 1, 1, tzinfo=UTC),
+            max_lines=1,
+            phrase="wants a second reader",
+            line_host="lab",
+        ),
+        lambda _pr, _ticket: HeadDelivers(("AC1", "AC2")),
+        lambda _pr, _ticket, _head: False,
+    )
+    assert "proves: AC1, AC2" in result.lines[0].raw
