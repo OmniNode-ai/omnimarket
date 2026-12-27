@@ -1,0 +1,30 @@
+Shortest trace of each case, step names only (BFS order). Full states: results/<case>.out
+
+mut_age_frees_without_answer: 11 steps: Reassign, Lease(p1), Mark(p1), Send(p1), Consume(1), Age, Pass, Step(1,granted,replied), ClaimRow(1), TakeSlot(1), Exec(1)
+mut_age_marks_row_only: 11 steps: Lease(p2), Mark(p2), Send(p2), Consume(1), Lapse, Age, Pass, Step(1,granted,replied), ClaimRow(1), TakeSlot(1), Exec(1)
+mut_assign_mark_split: 4 steps: Lease(p1), Assign(p1), Reassign, Mark(p1)
+mut_consume_not_stored: 8 steps: Lease(p1), Mark(p1), Send(p1), Consume(1), Step(1,granted,replied), ClaimRow(1), TakeSlot(1), Exec(1)
+mut_first_report_left_out: 7 steps: Reassign, Lease(p1), Mark(p1), Send(p1), Consume(1), Lapse, Pass
+mut_identity_collapsed: 15 steps: Reassign, Lease(p1), Mark(p1), Send(p1), Duplicate(1), Consume(1), Step(1,granted,replied), ClaimRow(1), TakeSlot(1), Exec(1), Consume(2), Step(2,granted,replied), ClaimRow(2), TakeSlot(2), Exec(2)
+mut_moment_set_anew: 10 steps: Reassign, Lease(p1), Mark(p1), Send(p1), Consume(1), Lapse, Renew(p1), Lapse, Pass, Pass
+mut_refuses_all: 0 steps: no counterexample (the rule holds)
+mut_round_writer: 18 steps: Reassign, Lease(p1), Mark(p1), Send(p1), Consume(1), RoundWrite, Lease(p1), Mark(p1), Send(p1), Step(1,granted,replied), ClaimRow(1), TakeSlot(1), Consume(2), Exec(1), Step(2,granted,replied), ClaimRow(2), TakeSlot(2), Exec(2)
+mut_stale_receipt_credited: 9 steps: Lease(p1), Mark(p1), Send(p1), Consume(1), Step(1,granted,replied), ClaimRow(1), RefuseStart(1), Reassign, Settle(p1,1)
+mut_unread_is_empty: 7 steps: Reassign, Lease(p1), Mark(p1), Send(p1), Consume(1), Lapse, UnreadPass
+mut_wrapper_credited: 10 steps: Lease(p1), Mark(p1), Send(p1), Consume(1), Step(1,granted,replied), ClaimRow(1), TakeSlot(1), Accept(1), Reassign, Exec(1)
+strict_projection: 3 steps: Lease(p1), Lapse, Renew(p1)
+wit_clean: 13 steps: Reassign, Lease(p1), Mark(p1), Send(p1), Consume(1), Step(1,granted,replied), ClaimRow(1), TakeSlot(1), Exec(1), Seen(1), EndRow(1), Receipt(1,ok), Settle(p1,1)
+wit_crash_after_commit: 5 steps: Lease(p1), Mark(p1), Crash(p1), Lease(p1), ReadAbsent(p1)
+wit_crash_after_consume: 7 steps: Reassign, Lease(p1), Mark(p1), Send(p1), Consume(1), Crash(p1), Pass
+wit_crash_after_start: 14 steps: Reassign, Lease(p1), Mark(p1), Send(p1), Consume(1), Step(1,granted,replied), ClaimRow(1), TakeSlot(1), Exec(1), Seen(1), EndRow(1), Receipt(1,ok), Settle(p1,1), Crash(p1)
+wit_crash_before_commit: 15 steps: Reassign, Lease(p1), Crash(p1), Lease(p1), Mark(p1), Send(p1), Consume(1), Step(1,granted,replied), ClaimRow(1), TakeSlot(1), Exec(1), Seen(1), EndRow(1), Receipt(1,ok), Settle(p1,1)
+wit_late_receipt: 15 steps: Reassign, Lease(p1), Mark(p1), Send(p1), Consume(1), Lapse, Step(1,granted,replied), ClaimRow(1), TakeSlot(1), Exec(1), Seen(1), Lease(p1), ReadAbsent(p1), EndRow(1), Receipt(1,ok)
+wit_late_start_after_age: 11 steps: Reassign, Lease(p1), Mark(p1), Send(p1), Consume(1), Age, Lapse, Step(1,granted,replied), ClaimRow(1), TakeSlot(1), Exec(1)
+wit_late_start_after_lapse: 10 steps: Reassign, Lease(p1), Mark(p1), Send(p1), Consume(1), Lapse, Step(1,granted,replied), ClaimRow(1), TakeSlot(1), Exec(1)
+wit_race: 4 steps: Lease(p1), Lapse, Mark(p1), Lease(p2)
+wit_revoke_then_takeover: 8 steps: Reassign, Lease(p1), Mark(p1), Send(p1), Consume(1), Lapse, Revoke(p1), Lease(p1)
+wit_stale_equal_text: 5 steps: Lease(p1), Mark(p1), Reassign, Send(p1), Deny(1)
+wit_unresolved_hold: 8 steps: Reassign, TargetDown, Lease(p1), Mark(p1), Send(p1), Consume(1), Lapse, Pass
+wit_start_after_slot_was_taken: 11 steps: Lease(p1), Mark(p1), Send(p1), Consume(1), Lapse, Age, Step(1,granted,replied), ClaimRow(1), TakeSlot(1), Pass, Exec(1)
+chk_no_settle_after_crash_mid_run: 0 steps: no counterexample (no successor ever settles)
+wit_held_with_receipt_after_crash: 14 steps: Reassign, Lease(p1), Mark(p1), Send(p1), Consume(1), ReadAbsent(p1), Step(1,granted,replied), ClaimRow(1), TakeSlot(1), Exec(1), Seen(1), Crash(p1), EndRow(1), Receipt(1,ok)

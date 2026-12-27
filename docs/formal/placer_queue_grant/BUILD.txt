@@ -1,0 +1,58 @@
+What the queue model changes in ../placer_grant/BUILD.txt (B1 to B8)
+=====================================================================
+
+Lines are of handler_floor_fill_work_queue.py (the queue class) and
+lane_queue.py, both unchanged between the grant model's base and this one.
+
+B1 (mark, revision, send number, grant in one document) changes: more fields, and
+   every writer must keep them.
+   - _CARRIED (queue class line 49) must hold the assignment and its revision,
+     the mark, the send number, the lease generation, the attempt, the consumed
+     grant and the first moment of the hold. lease() (306-325), _close (461-470),
+     release (379-404), retire (412-432), _hold (256-264) and activate (283-304)
+     rebuild the row from _CARRIED; reopen (442-459) writes a new row with its
+     own field list; activate drops everything for an edited document.
+   - mark_started (341-349) writes assignment and mark in the same commit, and
+     the request is built from what that commit wrote, never from a later read of
+     the row (a paused placer would otherwise send its successor's mark).
+   - The work text stays at its own key (put_document, 195-205) and may change
+     without a write of the row: the request names the digest the mark wrote.
+
+B2 (consume by one compare-and-set, expiry read inside it) changes: the store's
+   compare_and_set (floor_fill_state_store_postgres.py) tests the version only.
+   A lapse changes no version. The consume needs a statement that also tests the
+   expiry against the database clock. Not built, not tested here.
+
+B3, B4 (slot at the target, revoke before takeover) keep, and add:
+   - lease() refuses a line with an undecided consumed grant.
+   - A revocation by age is the same slot create, tried in every pass, also while
+     the lease is still live. The grant model revokes only after a lapse.
+   - "wrapper accepted" (adapter_ssh_transport.py 487-501, the wrapper's process
+     number) is written down and is never start evidence.
+
+B5 (takeover, release, reset, new revision only when decided) changes: the calls
+   that drop a mark today must refuse an assigned row whose grant is undecided:
+   clear_started (358-365; lane_queue.py 981), reopen (442-459; lane_queue.py 826
+   and 871, runtime_lane_queue_fill.py 1632), activate (283-304;
+   runtime_lane_queue_fill.py 2251), release (379-404; its callers in
+   lane_queue.py), retire (412-432; lane_queue.py 569). release() of a marked
+   line becomes: settle the refused receipt that closed the slot, then give the
+   lease back.
+
+B6 (settle by identity) keeps, and is a change of complete(), refuse() and
+   release(): today they test state and holder only (_mine, 482-491). One thing
+   must CHANGE from the grant model: settling by the current lease generation
+   leaves a line unsettleable after a crash mid-run (README, Finding). The rule
+   by the mark's identity is not modelled yet.
+
+B7 (report of held lines) changes: every completed pass names every held line
+   with the first moment; the first moment is kept in the row, and a write that
+   overwrites a lapsed expiry (renew 351-356, lease) stores it before the expiry
+   is gone. A pass that cannot read the queue says so and is not completed.
+   renew() tests no expiry and stays so; a renewed line keeps the duty.
+
+B8 (roads that never get an assigned job): no change from this model.
+
+New: deployed checkouts of an older version write the same rows with the old
+writers. The build must say how they are kept from an assigned row (for example a
+key prefix of their own). Not decided here.
