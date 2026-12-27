@@ -45,6 +45,9 @@
 # Effects must collect these new optional facts; absent facts keep the
 # previous behavior. This compute performs no collection or GitHub effects.
 #
+# 0.5.0 (OMN-20497) holds a green head on which a recorded verdict refuses a
+# binding (binding_refused), until a newer verdict accepts it or the head moves.
+#
 # Exhausted PRs and causes retain a typed exhaustion_owner in next_state,
 # and their degraded rows carry that owner on every tick. Cause park actions
 # carry it too. A live cause claimant takes precedence; otherwise a parked
@@ -65,11 +68,11 @@ lifecycle: experimental
 node_type: "COMPUTE_GENERIC"
 contract_version:
   major: 0
-  minor: 4
+  minor: 5
   patch: 0
 node_version:
   major: 0
-  minor: 4
+  minor: 5
   patch: 0
 description: >
   Pure definition-B decision of one landing-controller tick. Reads one
