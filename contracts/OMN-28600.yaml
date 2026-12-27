@@ -11,6 +11,23 @@ delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28600-one-json-answer:
+      - label: AC1
+        criterion_hash: 'sha256:a0cb38482626c68c67e099a37cc1d2b55f66e229543fea0ae14fcc02050f0111'
+        accepted_by: lane=q-previewreader-0930
+        accepted_at: '2026-12-27T10:36:30Z'
+    dod-omn28600-dry-run-stores-nothing:
+      - label: AC2
+        criterion_hash: 'sha256:ce5d8175f9474560d573f184bf0a5a1153cfc55ab6cc5a5bfc6ec0bf297d5fd9'
+        accepted_by: lane=q-previewreader-0930
+        accepted_at: '2026-12-27T10:36:30Z'
+    dod-omn28600-real-run-keeps-records:
+      - label: AC3
+        criterion_hash: 'sha256:55ec17d864a7fcd267f70343c8be7c35ccb44964c26d155f2e1fcf779e46ad94'
+        accepted_by: lane=q-previewreader-0930
+        accepted_at: '2026-12-27T10:36:30Z'
 requirements:
   - id: req-omn28600-preview
     statement: A preview of the ticket verifier answers with one JSON document and leaves nothing behind.
