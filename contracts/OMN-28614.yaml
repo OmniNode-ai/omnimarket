@@ -17,6 +17,8 @@ context:
       - label: AC1
         criterion_hash: "sha256:714a4e9d537ae2b9ee3cc679344617ffb63d6f16277b4d028398a15e4c74c05c"
         proposed_by: lane=q-tenantterminal28614-1001
+        accepted_by: lane=q-rd9378-1050
+        accepted_at: '2026-12-27T11:13:32Z'
 requirements:
   - id: req-omn28614-named-tenant
     statement: "A failed workflow terminal event ends only the named tenant's run."
