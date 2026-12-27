@@ -170,6 +170,7 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_harness_delega
     HarnessDelegationDispatch,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delegation_dispatch import (
+    DispatchOptionRefusedError,
     ProtocolDelegationEventBus,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.session_model import (
@@ -2408,6 +2409,14 @@ class HandlerDelegateSkill:
             # A cut connection raises a type with no words; the type is the reason.
             detail = str(exc).strip() or type(exc).__name__
             failure_cause = resolve_terminal_failure_cause((), error_message=detail)
+            # OMN-18925: a path that refuses an option has published nothing, so
+            # the run was refused: no attempt, and the refusal's own code.
+            option_refusal: str | None = None
+            if isinstance(exc, DispatchOptionRefusedError):
+                option_refusal = exc.refusal_code
+                failure_cause = (
+                    EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+                )
             progress.finalize_run_steps(
                 "unknown" if failure_cause is None else failure_cause.value, detail
             )
@@ -2433,6 +2442,8 @@ class HandlerDelegateSkill:
                 # response here routed hard dispatch failures onto the SUCCESS
                 # terminal by map-miss fallback.
                 terminal_failure_cause=failure_cause,
+                terminal_failure_reason=option_refusal,
+                attempts_count=1 if option_refusal is None else 0,
                 budget_evidence=budget_evidence,
                 budget_source=budget_source,
             )

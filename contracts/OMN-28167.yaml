@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC42: the consumer flow stall alert logs a failed publish once per idempotency key and once when
-  publishing returns, in place of one ERROR per key on every window.
-delivers: ["AC42"]
+  This change delivers AC64: the settings command declares customer_reserved_slots of node_llm_delegation_call_effect, so
+  the first set creates the record a delegation reads and a count the reader cannot use is refused.
+delivers: ["AC64"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,6 +17,12 @@ context:
         criterion_hash: 'sha256:889b23ac797a1c49842c138052fd94b4cd4d26b98f30e117ef5c3a9f61226fdb'
         accepted_by: 'lane=reader-0518'
         accepted_at: '2026-12-27T06:53:08Z'
+    dod-omn28167-reserve-settable:
+      - label: "AC64"
+        criterion_hash: "sha256:132e5160009f5c3c073a05ccd0afa11b07a9882ae7f2084a055b443cfa8affd6"
+        proposed_by: "lane=reason2-2010"
+        accepted_by: "lane=q-fwreada9333-0748"
+        accepted_at: "2026-12-27T08:17:27Z"
 requirements:
   - id: "req-omn28167-local-servers-from-the-store"
     statement: "A runtime that declares a settings store knows the model servers the store names."
@@ -35,6 +41,8 @@ requirements:
     acceptance:
       - id: "AC7"
         statement: "AC7: isolated: with customer_reserved_slots set to 1 in the settings store, a request of the house tenant to a server of two slots names a slot outside the reserve and a request of any other tenant names none; with the contract default 0, with no store, or with a server that states no slot count, the body is unchanged -- falsifier: uv run pytest tests/unit/routing/test_customer_reserved_slots.py -q in omnimarket fails at the merge base and passes on the change"
+      - id: "AC64"
+        statement: "AC64: isolated: the settings command declares customer_reserved_slots of node_llm_delegation_call_effect, so that the first set creates the record a delegation reads and a count the reader cannot use is refused -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect/test_customer_reserved_slots_setting_omn18925.py -q in omnimarket fails at the merge base and passes on the change"
   - id: "req-omn28167-late-answer-kept"
     statement: "The delegate-skill time budget is a measured setting and a late answer is kept."
     acceptance:
@@ -311,4 +319,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/test_omn19998_stall_alert_attaches_without_channel.py -q --no-cov -p no:randomly -k once_per_key"
+        cwd: "."
+  - id: "dod-omn28167-reserve-settable"
+    description: >-
+      The settings command declares the reserve count: the first set creates the record a delegation reads, and a count the
+      reader cannot use is refused. All four tests fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC64"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_overlay_setting_set_effect/test_customer_reserved_slots_setting_omn18925.py -q --no-cov -p no:randomly"
         cwd: "."

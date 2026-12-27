@@ -25,6 +25,7 @@ from omnimarket.models.floor_projection import (
     ModelFloorProjectionPublishResult,
 )
 from omnimarket.models.integration_reading import ModelIntegrationPublishCommand
+from omnimarket.models.model_operating_limits import ModelIntegrationPublishLimits
 from omnimarket.nodes.node_floor_owner_map_publish_effect.handlers import (
     ProtocolEnvelopePublisher,
 )
@@ -43,9 +44,9 @@ class IntegrationReadingPublishPass:
     """One publication of the projection it is handed, through the injected publisher.
 
     A projection over the bus's request limit goes out as parts (OMN-26167); the limit is the bus config's and the
-    headroom under it is the contract's. Given what the topic holds, it sends only the changed and removed rows until
-    the contract's full-copy interval has passed; given nothing, a full copy. A pass older than what the topic holds
-    is refused and nothing is published.
+    headroom under it is the contract's. Given what the topic holds and the stored limits, it sends only the changed and
+    removed rows until the record's full-copy interval has passed; given either one not, a full copy. A pass older
+    than what the topic holds is refused and nothing is published.
     """
 
     def __init__(
@@ -55,8 +56,10 @@ class IntegrationReadingPublishPass:
         producer: str,
         event_publisher: ProtocolEnvelopePublisher | None = None,
         held: FoldedPublication | None = None,
+        limits: ModelIntegrationPublishLimits | None = None,
     ) -> None:
         self._held = held
+        self._limits = limits
         self._publisher = publisher
         self._producer = producer
         # OMN-25103: the same envelope on the pass event topic, for the projection writer.
@@ -83,11 +86,11 @@ class IntegrationReadingPublishPass:
         max_bytes = max_record_bytes(_runtime_int("envelope_headroom_bytes"))
         change = (
             None
-            if self._held is None
+            if self._held is None or self._limits is None
             else change_publication(
                 envelope,
                 self._held,
-                full_copy_interval_s=_runtime_int("full_copy_interval_s"),
+                full_copy_interval_s=self._limits.full_copy_interval_s,
                 max_bytes=max_bytes,
             )
         )
