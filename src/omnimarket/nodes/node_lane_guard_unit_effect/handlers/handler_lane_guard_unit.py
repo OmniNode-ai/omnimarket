@@ -13,6 +13,7 @@ host as text, so it stays stdlib-only and Python 3.9 compatible). This handler i
 """
 
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -20,6 +21,12 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.operating_limits import LimitsUnreadError, read_limits
+from omnimarket.models.model_operating_limits import (
+    LANE_GUARD_MEMORY_RECORD,
+    ModelLaneGuardHostMemory,
+    ModelLaneGuardMemoryLimits,
+)
 from omnimarket.nodes.node_lane_guard_unit_effect import (
     runtime_lane_guard_host as host,
 )
@@ -52,6 +59,19 @@ def host_program_source() -> str:
 
 
 class HandlerLaneGuardUnit:
+    def _host_memory(self) -> ModelLaneGuardHostMemory:
+        """This host's lane memory limits, read from the settings store now."""
+        limits = read_limits(LANE_GUARD_MEMORY_RECORD, ModelLaneGuardMemoryLimits)
+        name = socket.gethostname()
+        row = limits.for_host(name)
+        if row is None:
+            raise LimitsUnreadError(
+                LANE_GUARD_MEMORY_RECORD,
+                (f"hosts.{name.split('.', 1)[0]}",),
+                "the record holds no row for this host",
+            )
+        return row
+
     def handle(self, request: ModelLaneGuardUnitRequest) -> ModelLaneGuardUnitResult:
         unit = host.unit_name(request.lane, request.run_id)
         if request.operation is EnumLaneGuardOperation.START:
@@ -76,18 +96,20 @@ class HandlerLaneGuardUnit:
             return self._refused(request, unit, "start needs a command")
         runtime_s = request.timeout_s + host.GRACE_S
         try:
+            memory = self._host_memory()
             mem = (
                 host.parse_size(request.mem_max)
                 if request.mem_max
-                else host.DEFAULT_MEM_BYTES
+                else memory.default_mem_bytes
             )
             limits = host.Limits(
                 runtime_s,
                 mem,
                 request.cpu_quota or host.DEFAULT_CPU_PCT,
                 kind=request.kind,
+                mem_ceiling_bytes=memory.max_mem_bytes,
             )
-        except ValueError as exc:
+        except (ValueError, LimitsUnreadError) as exc:
             return self._refused(request, unit, str(exc))
         record_flags: list[str] = []
         if request.end_record is not None:
@@ -114,6 +136,8 @@ class HandlerLaneGuardUnit:
             str(limits.runtime_s),
             "--mem-bytes",
             str(limits.mem_bytes),
+            "--mem-ceiling-bytes",
+            str(memory.max_mem_bytes),
             "--cpu-pct",
             str(limits.cpu_pct),
             "--tasks-max",

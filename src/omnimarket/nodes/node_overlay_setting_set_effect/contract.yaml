@@ -283,6 +283,26 @@ settable_settings:
     document_model: "omnimarket.models.model_code_job:ModelCodeAnswerLimits"
     first_document: {}
     whole_document: true
+  # OMN-20199: the memory limit a lane runs under when it asks for none, and the largest it may ask for, per host, in
+  # bytes. The store holds the only values; with no row for its host a lane start is refused. The first record is set as
+  # the whole ``document``, which is also how a host is added.
+  - overlay_id: lane_guard_memory_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelLaneGuardMemoryLimits"
+    first_document: {}
+    whole_document: true
+  - overlay_id: lane_guard_memory_limits
+    loader_asserted: false
+    key: "hosts.{host}.default_mem_bytes"
+    path: "hosts/{host}/default_mem_bytes"
+    document_model: "omnimarket.models.model_operating_limits:ModelLaneGuardMemoryLimits"
+  - overlay_id: lane_guard_memory_limits
+    loader_asserted: false
+    key: "hosts.{host}.max_mem_bytes"
+    path: "hosts/{host}/max_mem_bytes"
+    document_model: "omnimarket.models.model_operating_limits:ModelLaneGuardMemoryLimits"
   # OMN-19998: the lane queue fill's operating limits. The store holds the only value; the fill refuses with no record.
   - overlay_id: lane_queue_limits
     loader_asserted: false
