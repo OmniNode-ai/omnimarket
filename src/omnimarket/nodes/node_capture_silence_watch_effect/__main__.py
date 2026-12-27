@@ -101,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     sys.stdout.write(result.model_dump_json() + "\n")
     if (
         any(
-            verdict.state is EnumCaptureWatchState.UNKNOWN
+            verdict.state is EnumCaptureWatchState.UNKNOWN or verdict.error
             for verdict in result.verdicts
         )
         or any(not delivery.published for delivery in result.deliveries)

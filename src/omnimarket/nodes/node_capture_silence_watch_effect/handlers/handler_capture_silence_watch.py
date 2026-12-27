@@ -38,8 +38,12 @@ from omnimarket.nodes.node_capture_silence_watch_effect.handlers.capture_watch_r
 from omnimarket.nodes.node_capture_silence_watch_effect.handlers.classify_capture_silence import (
     classify_capture_silence,
 )
+from omnimarket.nodes.node_capture_silence_watch_effect.handlers.judge_expected_hosts import (
+    judge_expected_hosts,
+)
 from omnimarket.nodes.node_capture_silence_watch_effect.handlers.load_capture_watch_config import (
     load_capture_watch_config,
+    load_expected_hosts,
 )
 from omnimarket.nodes.node_capture_silence_watch_effect.handlers.protocol_capture_watch_reader import (
     ProtocolCaptureWatchReader,
@@ -47,12 +51,15 @@ from omnimarket.nodes.node_capture_silence_watch_effect.handlers.protocol_captur
 from omnimarket.nodes.node_capture_silence_watch_effect.models import (
     CaptureWatchPolicyError,
     EnumCaptureWatchState,
+    ModelActorNewest,
+    ModelCaptureNamedObservation,
     ModelCaptureObservation,
     ModelCaptureSource,
     ModelCaptureWatchDelivery,
     ModelCaptureWatchEvaluation,
     ModelCaptureWatchTrigger,
     ModelCaptureWatchVerdict,
+    ModelExpectedHost,
 )
 
 logger = logging.getLogger(__name__)
@@ -115,7 +122,19 @@ class HandlerCaptureSilenceWatch:
         deliveries: list[ModelCaptureWatchDelivery] = []
         for source in self._sources:
             error: str | None = None
+            list_error: str | None = None
+            expected: tuple[ModelExpectedHost, ...] = ()
             observation: ModelCaptureObservation | None = None
+            named_rows: tuple[ModelActorNewest, ...] = ()
+            lists_hosts = bool(source.expected_hosts_record)
+            if lists_hosts:
+                try:
+                    listed = await asyncio.to_thread(load_expected_hosts, source)
+                    expected = listed.hosts
+                except Exception as exc:
+                    list_error = (
+                        f"expected host list not read: {type(exc).__name__}: {exc}"
+                    )
             try:
                 if self._reader is None:
                     # Resolve at evaluation so a missing DSN becomes UNKNOWN,
@@ -132,11 +151,23 @@ class HandlerCaptureSilenceWatch:
                         self._reader.read, source, active_since=active_since
                     )
                 )
+                if expected:
+                    named_rows = await self._read_listed(source, expected)
             except Exception as exc:
                 error = f"{type(exc).__name__}: {exc}"
             findings = classify_capture_silence(
                 source=source, observation=observation, now=now, error=error
             )
+            if lists_hosts:
+                findings = self._listed_findings(
+                    source,
+                    findings[0],
+                    list_error,
+                    expected,
+                    observation.actors + named_rows if observation else (),
+                    active_since,
+                    now,
+                )
             verdicts.extend(findings)
             source_verdict = findings[0]
             if source_verdict.state is EnumCaptureWatchState.UNKNOWN:
@@ -153,7 +184,10 @@ class HandlerCaptureSilenceWatch:
                 )
             else:
                 for verdict in findings[1:]:
-                    if verdict.state is EnumCaptureWatchState.SILENT:
+                    if verdict.state in (
+                        EnumCaptureWatchState.SILENT,
+                        EnumCaptureWatchState.NO_EVENT,
+                    ):
                         deliveries.append(
                             await self._publish_alarm(
                                 source, verdict, epoch, correlation_id
@@ -183,6 +217,67 @@ class HandlerCaptureSilenceWatch:
             self._terminal_topic, evaluation.model_dump_json().encode("utf-8")
         )
         return evaluation
+
+    async def _read_listed(
+        self,
+        source: ModelCaptureSource,
+        expected: tuple[ModelExpectedHost, ...],
+    ) -> tuple[ModelActorNewest, ...]:
+        """Every listed name must be marked as answered, or the read is incomplete."""
+        assert self._reader is not None
+        names = tuple(name for host in expected for name in (host.name, *host.aliases))
+        named = ModelCaptureNamedObservation.model_validate(
+            await asyncio.to_thread(self._reader.read_named, source, names=names)
+        )
+        missing = sorted(set(names) - set(named.answered))
+        if missing:
+            raise ValueError(f"read of the listed names did not answer for {missing}")
+        return named.rows
+
+    def _listed_findings(
+        self,
+        source: ModelCaptureSource,
+        source_verdict: ModelCaptureWatchVerdict,
+        list_error: str | None,
+        expected: tuple[ModelExpectedHost, ...],
+        observed: tuple[ModelActorNewest, ...],
+        active_since: datetime,
+        now: datetime,
+    ) -> tuple[ModelCaptureWatchVerdict, ...]:
+        """The source verdict, then the decision's findings in its order.
+
+        Without the list nobody is judged and the run ends failed; a stale source still alarms.
+        """
+        if source_verdict.state is EnumCaptureWatchState.UNKNOWN:
+            return (source_verdict,)
+        if list_error is not None:
+            update: dict[str, object] = {"error": list_error}
+            if source_verdict.state is not EnumCaptureWatchState.STALE:
+                update["state"] = EnumCaptureWatchState.UNKNOWN
+            logger.error("Capture list: source_id=%s %s", source.source_id, list_error)
+            return (source_verdict.model_copy(update=update),)
+        return (
+            source_verdict,
+            *(
+                ModelCaptureWatchVerdict(
+                    source_id=source.source_id,
+                    scope="actor",
+                    actor=found.host,
+                    state=found.state,
+                    newest_at=found.newest_at,
+                    age_seconds=found.age_seconds,
+                    bound_seconds=source.actor_silence_seconds,
+                    expected=found.expected,
+                )
+                for found in judge_expected_hosts(
+                    expected,
+                    observed,
+                    active_since,
+                    now,
+                    source.actor_silence_seconds,
+                )
+            ),
+        )
 
     async def _publish_json(self, topic: str, payload: bytes) -> str | None:
         try:

@@ -45,6 +45,17 @@ def build_slack_command(
             f"newest row {newest} "
             f"({age} min old, limit {verdict.bound_seconds / _SECONDS_PER_MINUTE:g} min)"
         )
+        if verdict.newest_at is None:
+            text = (
+                f":warning: *CAPTURE SILENT* — expected host `{verdict.actor}` has no event "
+                f"in `{source.source_id}`"
+            )
+        elif (verdict.age_seconds or 0.0) > policy.active_window_seconds:
+            text = (
+                f":warning: *CAPTURE SILENT* — expected host `{verdict.actor}` last wrote "
+                f"`{source.source_id}` at {newest} "
+                f"({age} min old, limit {verdict.bound_seconds / _SECONDS_PER_MINUTE:g} min)"
+            )
     return ModelCaptureWatchSlackCommand(
         channel=channel,
         text=f"{text}\ncorrelation_id={correlation_id}",

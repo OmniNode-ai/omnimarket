@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: MIT
 """Models owned by the capture silence watch node (OMN-21340)."""
 
+from omnimarket.models.overlay_documents.model_capture_expected_host import (
+    ModelExpectedHost,
+)
 from omnimarket.nodes.node_capture_silence_watch_effect.models.capture_watch_policy_error import (
     CaptureWatchPolicyError,
 )
@@ -10,6 +13,9 @@ from omnimarket.nodes.node_capture_silence_watch_effect.models.enum_capture_watc
 )
 from omnimarket.nodes.node_capture_silence_watch_effect.models.model_actor_newest import (
     ModelActorNewest,
+)
+from omnimarket.nodes.node_capture_silence_watch_effect.models.model_capture_named_observation import (
+    ModelCaptureNamedObservation,
 )
 from omnimarket.nodes.node_capture_silence_watch_effect.models.model_capture_observation import (
     ModelCaptureObservation,
@@ -35,6 +41,9 @@ from omnimarket.nodes.node_capture_silence_watch_effect.models.model_capture_wat
 from omnimarket.nodes.node_capture_silence_watch_effect.models.model_capture_watch_verdict import (
     ModelCaptureWatchVerdict,
 )
+from omnimarket.nodes.node_capture_silence_watch_effect.models.model_host_finding import (
+    ModelHostFinding,
+)
 from omnimarket.nodes.node_capture_silence_watch_effect.models.model_reads_source import (
     ModelReadsSource,
 )
@@ -43,6 +52,7 @@ __all__ = [
     "CaptureWatchPolicyError",
     "EnumCaptureWatchState",
     "ModelActorNewest",
+    "ModelCaptureNamedObservation",
     "ModelCaptureObservation",
     "ModelCaptureSource",
     "ModelCaptureWatchDelivery",
@@ -51,5 +61,7 @@ __all__ = [
     "ModelCaptureWatchSlackCommand",
     "ModelCaptureWatchTrigger",
     "ModelCaptureWatchVerdict",
+    "ModelExpectedHost",
+    "ModelHostFinding",
     "ModelReadsSource",
 ]
