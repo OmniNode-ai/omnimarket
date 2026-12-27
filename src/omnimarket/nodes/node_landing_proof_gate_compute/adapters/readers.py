@@ -159,26 +159,17 @@ class GitPatchIdReader:
     ) -> None:
         self._clone, self._deadline_at, self._now = clone, deadline_at, now
 
-    def patch_id(self, repo: str, base: str, sha: str) -> str | None:
+    def _git(self, *args: str, stdin: bytes | None = None) -> bytes | None:
+        """One git command's output, or None when it failed or no time is left."""
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         git = ["git", "-C", self._clone]
+        left = self._deadline_at - self._now()
+        if left <= 0:
+            return None
         try:
-            left = self._deadline_at - self._now()
-            if left <= 0:
-                return None
-            diff = subprocess.run(
-                [*git, "diff", f"origin/{base}...{sha}"],
-                capture_output=True,
-                timeout=left,
-                check=False,
-                env=env,
-            )
-            left = self._deadline_at - self._now()
-            if diff.returncode != 0 or not diff.stdout or left <= 0:
-                return None
-            pid = subprocess.run(
-                [*git, "patch-id", "--stable"],
-                input=diff.stdout,
+            done = subprocess.run(
+                [*git, *args],
+                input=stdin,
                 capture_output=True,
                 timeout=left,
                 check=False,
@@ -186,8 +177,42 @@ class GitPatchIdReader:
             )
         except (OSError, subprocess.TimeoutExpired):
             return None
-        words = pid.stdout.split()
-        return words[0].decode() if pid.returncode == 0 and words else None
+        return done.stdout if done.returncode == 0 else None
+
+    def patch_id(self, repo: str, base: str, sha: str) -> str | None:
+        diff = self._git("diff", f"origin/{base}...{sha}")
+        if not diff:
+            return None
+        words = (self._git("patch-id", "--stable", stdin=diff) or b"").split()
+        return words[0].decode() if words else None
+
+    def commit_patches(self, after: str, head: str) -> tuple[str, ...] | None:
+        if self._git("merge-base", "--is-ancestor", after, head) is None:
+            return None
+        listed = self._git("rev-list", "--parents", f"{after}..{head}")
+        if not listed:
+            return None
+        patches: list[str] = []
+        for row in listed.decode().splitlines():
+            shas = row.split()
+            if len(shas) != 2:  # a merge commit
+                return None
+            patch = self._git(
+                "diff-tree",
+                "-p",
+                "--no-renames",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--unified=0",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                shas[1],
+                shas[0],
+            )
+            if patch is None:
+                return None
+            patches.append(patch.decode(errors="replace"))
+        return tuple(patches)
 
 
 class DeadlinePatchIdReader:
@@ -206,3 +231,8 @@ class DeadlinePatchIdReader:
         if self._now() - self._started > self._budget_s:
             return None
         return self._inner.patch_id(repo, base, sha)
+
+    def commit_patches(self, after: str, head: str) -> tuple[str, ...] | None:
+        if self._now() - self._started > self._budget_s:
+            return None
+        return self._inner.commit_patches(after, head)

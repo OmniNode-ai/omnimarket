@@ -7,7 +7,8 @@ do-not-land. The answer is PROVEN or DRAFT; a DRAFT names every reason. It fails
 ledger that cannot be read answers DRAFT with the reason "proof unreadable".
 
 * A Lab line naming a commit is required; a commit that is not the head must have the head's patch id
-  (``base...sha``), so only a base merge may differ.
+  (``base...sha``), so only a base merge may differ; or every commit after it up to the head changes nothing but
+  the acceptance record of a ticket contract.
 * A change to a grader, check, gate or judge also names a known good answer that passed and a known bad one that failed.
 * An open HOLD row or do-not-land message naming the pull request answers DRAFT whatever is green.
 * A documentation-only or test-duration-only change needs no Lab line.
@@ -181,14 +182,22 @@ class HandlerLandingProofGate:
             for x in shas
         ):
             return "patch_id"
+        if any(self._record_only_since(x, request.head) for x in shas):
+            return "record_only"
         reasons.append(
             ModelProofReason(
                 code=EnumProofCode.LAB_PROOF_OTHER_CHANGE,
-                item=f"a Lab commit that is the head {request.head[:9]} or has its patch id",
+                item=f"a Lab commit that is the head {request.head[:9]}, has its patch id or differs by acceptance records only",
                 detail=f"Lab names {', '.join(x[:9] for x in shas)}",
             )
         )
         return ""
+
+    def _record_only_since(self, proven: str, head: str) -> bool:
+        patches = self._patch_ids.commit_patches(proven, head)
+        if not patches:
+            return False
+        return all(self._policy.lab_rule.record_only(p) for p in patches)
 
     def _known_answers(
         self, text: ModelProofText, reasons: list[ModelProofReason]
