@@ -11,6 +11,20 @@ delivers: ["AC1", "AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27685-heal-cases:
+      - label: "AC1"
+        criterion_hash: "4a2e5194f66637eafa67cf1bedfebb519a69e74552d04077a344f52541917232"
+        proposed_by: "lane=q-fwh727685-1804"
+        accepted_by: "lane=q-rd9325-0913"
+        accepted_at: "2026-12-27T11:06:00Z"
+    dod-omn27685-workflow-steps:
+      - label: "AC2"
+        criterion_hash: "5aa887dee77c51585bc791f76586bcc8380b70ab8b666231db00d7c07dc1f864"
+        proposed_by: "lane=q-fwh727685-1804"
+        accepted_by: "lane=q-rd9325-0913"
+        accepted_at: "2026-12-27T11:06:00Z"
 requirements:
   - id: "req-omn27685-heals"
     statement: >-
