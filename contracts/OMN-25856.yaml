@@ -12,6 +12,8 @@ context:
       - label: AC23
         criterion_hash: "814a6236ec79e1f1601c544d9195d6229a03a85dfcdcee8aedb93c9d99e75e7a"
         proposed_by: lane=q-waplane25856-0642y
+        accepted_by: lane=q-rd9358-1506
+        accepted_at: "2026-12-27T16:02:50Z"
     dod-omn25856-ac21-verifier-tool-set:
       - label: AC21
         criterion_hash: "6bcf669c13b37dc000e5a6b2acd0c31f8a79a03e187fa99f8e242532e457c9e2"
