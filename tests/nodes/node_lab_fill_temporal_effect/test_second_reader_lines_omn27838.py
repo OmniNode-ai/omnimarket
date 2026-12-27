@@ -27,6 +27,17 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_second_reader_lines import (
+    second_reader_lines,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    HeadDelivers,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
+    ModelSecondReaderDraft,
+    ModelSecondReaderRequest,
+    ModelSecondReaderRow,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -272,7 +283,7 @@ def test_no_line_while_a_lane_holds_the_change_then_one(
     assert draft.plan() == [f"{LANE_STEM}{draft.head[:8]}-v"]
 
 
-@pytest.mark.parametrize("where", ["ac_bindings", "provenance"])
+@pytest.mark.parametrize("where", ["ac_bindings", "provenance", "both"])
 def test_no_line_when_the_head_carries_the_acceptance(
     tmp_path: Path, where: str
 ) -> None:
@@ -282,6 +293,8 @@ def test_no_line_when_the_head_carries_the_acceptance(
         contract["dod_evidence"] = [{"id": "d", "ac_bindings": [record]}]
     else:
         contract["context"] = {"ac_binding_provenance": {"d": [record]}}
+        if where == "both":
+            contract["dod_evidence"] = [{"id": "d", "ac_bindings": [_binding(None)]}]
     assert _Draft(tmp_path, contract).plan() == []
 
 
@@ -312,3 +325,39 @@ def test_a_pass_loads_no_more_than_the_contract_allows(
 
     monkeypatch.setattr(fill, "load_queue_config", none_allowed)
     assert _Draft(tmp_path).plan() == []
+
+
+def test_a_head_whose_line_ended_is_not_answered_again(tmp_path: Path) -> None:
+    draft = _Draft(tmp_path)
+    name = f"{LANE_STEM}{draft.head[:8]}-v"
+    assert draft.plan() == [name]
+    # The pass leased its own line; ended, it no longer holds the change, and only the settled head keeps it from a reload.
+    assert draft.queue().complete(name, "run-1")
+    draft.queue().put_document(name, "kept")
+    draft.plan()
+    assert draft.queue().document(name) == "kept"
+
+
+def test_a_contract_that_cannot_be_read_is_named_and_loads_nothing() -> None:
+    head = "a" * 40
+    result = second_reader_lines(
+        ModelSecondReaderRequest(
+            rows=(
+                ModelSecondReaderRow(
+                    row_lane="q-built",
+                    raw_row=f"2026-01-01T00:00:00Z | MSG | ticket=OMN-1 | {PR} head {head} {ASK}",
+                ),
+            ),
+            drafts={
+                PR: ModelSecondReaderDraft(state="OPEN", draft=True, head_sha=head)
+            },
+            read_at=datetime(2026, 1, 1, tzinfo=UTC),
+            max_lines=1,
+            phrase="wants a second reader",
+            line_host="lab",
+        ),
+        lambda _pr, _ticket: HeadDelivers(("AC1",)),
+        lambda _pr, _ticket, _head: None,
+    )
+    assert result.lines == ()
+    assert result.unread == (f"{PR}: the contract at head {head} is not readable",)
