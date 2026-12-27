@@ -286,3 +286,33 @@ def test_the_inference_leg_keeps_the_gate_cause() -> None:
     )
 
     assert terminal.terminal_failure_cause is _GATE
+
+
+@pytest.mark.parametrize(
+    ("failure_class", "failure_reason"),
+    [
+        ("RuntimeHostError", "the routing effect could not reach its backend"),
+        (
+            "NodeOverlayNotFoundError",
+            f"{_OVERLAY}: the settings store holds no record of it",
+        ),
+    ],
+)
+def test_a_boundary_failure_with_an_answering_store_states_no_cause(
+    failure_class: str, failure_reason: str
+) -> None:
+    correlation_id = uuid4()
+    handler = _accepted_workflow(correlation_id)
+
+    events = handler.handle_boundary_failure_terminal(
+        ModelBoundaryFailureTerminal(
+            correlation_id=correlation_id,
+            failure_class=failure_class,
+            failure_code=None,
+            retryable=False,
+            failure_reason=failure_reason,
+            origin_topic=TOPIC_ID_ROUTING_REQUEST,
+        )
+    )
+
+    assert _failed_terminal(events).terminal_failure_cause is None
