@@ -10,6 +10,14 @@ delivers: [AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28330-dry-run:
+      - label: AC5
+        criterion_hash: 5292166ae7b4c916064403ddc694ee72baf489e45db743612d3a820f64409e34
+        proposed_by: lane=q-dryowed-0410
+        accepted_by: lane=q-dryowedreader2-0715
+        accepted_at: '2026-12-27T07:54:31Z'
 requirements:
   - id: req-omn28330-owed-readings
     statement: The readings the closer is missing become queue lines.
