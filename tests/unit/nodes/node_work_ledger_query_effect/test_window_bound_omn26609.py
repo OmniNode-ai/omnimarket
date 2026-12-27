@@ -8,12 +8,15 @@ The maximum is the settings store's ``max_rows_window_days`` for the node, else 
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import cast
+from types import SimpleNamespace
+from typing import Any, cast
+from uuid import uuid4
 
 import pytest
 import yaml
+from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 
 from omnimarket.models.work_ledger_query import (
     EnumWorkLedgerQueryKind,
@@ -21,8 +24,12 @@ from omnimarket.models.work_ledger_query import (
     ModelWorkLedgerQueryResult,
     ModelWorkLedgerWindowBoundRefusal,
 )
+from omnimarket.nodes.node_red_main_alarm_effect.ports import AlarmBusPorts
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query import (
     HandlerWorkLedgerQuery,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_inmemory import (
+    InMemoryWorkLedgerQueryReader,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_reader import (
     ProtocolWorkLedgerQueryReader,
@@ -190,3 +197,119 @@ def test_the_settings_document_replaces_the_contract_maximum(
     result = _ask(ledger, since=NOW - timedelta(days=6))
 
     _assert_refused(result, ledger, 5)
+
+
+class _QueryBus:
+    """The alarm's bus caller, answered by the real query handler over an in-memory ledger."""
+
+    def __init__(self, reader: InMemoryWorkLedgerQueryReader) -> None:
+        self.handler = HandlerWorkLedgerQuery(reader=reader)
+        self.windows: list[timedelta] = []
+        self.refused = 0
+
+    async def call_topics(
+        self, *, request: ModelWorkLedgerQueryRequest, **_: object
+    ) -> SimpleNamespace:
+        result = self.handler.handle(request)
+        if result.status == "refused":
+            self.refused += 1
+        else:
+            assert request.since is not None
+            assert request.until is not None
+            self.windows.append(request.until - request.since)
+        return SimpleNamespace(
+            failed=False, payload={"result": result.model_dump(mode="json")}
+        )
+
+
+def _alarm_ports(
+    monkeypatch: pytest.MonkeyPatch, reader: InMemoryWorkLedgerQueryReader
+) -> tuple[AlarmBusPorts, _QueryBus]:
+    ports = AlarmBusPorts(
+        None,
+        cast(Any, object()),
+        EventBusInmemory(environment="test", group="test"),
+        cast(Any, object()),
+    )
+    bus = _QueryBus(reader)
+    monkeypatch.setattr(ports, "_calls", bus)
+    return ports, bus
+
+
+def _alarm_pair(request_id: str, at: datetime) -> InMemoryWorkLedgerQueryReader:
+    reader = InMemoryWorkLedgerQueryReader()
+    stamp = at.strftime("%Y-%m-%dT%H:%M:%SZ")
+    for row_type in ("STATUS", "MSG"):
+        reader.ingest(
+            {
+                "row_id": row_type,
+                "row_type": row_type,
+                "raw_row": f"{stamp} | {row_type} | lane=a | req={request_id} | red",
+            }
+        )
+    return reader
+
+
+async def test_the_red_main_alarm_lookup_of_an_unsent_alarm_is_answered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ports, bus = _alarm_ports(monkeypatch, InMemoryWorkLedgerQueryReader())
+
+    assert await ports.recorded(uuid4()) is False
+
+    assert bus.refused == 0
+    assert bus.windows == [timedelta(days=_declared_days())]
+
+
+async def test_the_red_main_alarm_lookup_finds_its_sent_pair(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    request_id = uuid4()
+    at = datetime.now(UTC) - timedelta(days=2)
+    ports, _ = _alarm_ports(monkeypatch, _alarm_pair(str(request_id), at))
+
+    assert await ports.recorded(request_id, at) is True
+
+
+async def test_the_red_main_alarm_lookup_finds_a_pair_older_than_the_maximum(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    request_id = uuid4()
+    days = _declared_days()
+    at = datetime.now(UTC) - timedelta(days=days * 2 + 5)
+    ports, bus = _alarm_ports(monkeypatch, _alarm_pair(str(request_id), at))
+
+    assert await ports.recorded(request_id, at - timedelta(minutes=1)) is True
+
+    assert bus.refused == 0
+    assert bus.windows == [timedelta(days=days)] * 3
+
+
+async def test_the_red_main_alarm_lookup_stops_at_the_time_the_check_turned_red(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ports, bus = _alarm_ports(monkeypatch, InMemoryWorkLedgerQueryReader())
+    days = _declared_days()
+
+    red_since = datetime.now(UTC) - timedelta(days=days + 1)
+    assert await ports.recorded(uuid4(), red_since) is False
+
+    assert len(bus.windows) == 2
+
+
+async def test_the_red_main_alarm_lookup_follows_a_shorter_settings_maximum(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    overlay = tmp_path / "overlay.yaml"
+    overlay.write_text(
+        "default_rows_window_days: 3\nmax_rows_window_days: 5\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("ONEX_LEDGER_QUERY_OVERLAY", str(overlay))
+    request_id = uuid4()
+    at = datetime.now(UTC) - timedelta(days=8)
+    ports, bus = _alarm_ports(monkeypatch, _alarm_pair(str(request_id), at))
+
+    assert await ports.recorded(request_id, at - timedelta(minutes=1)) is True
+
+    assert bus.refused == 1
+    assert bus.windows == [timedelta(days=5)] * 2
