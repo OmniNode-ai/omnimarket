@@ -27,6 +27,14 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+context:
+  ac_binding_provenance:
+    dod-omn26609-ac9-window-bound:
+    - label: AC9
+      criterion_hash: "2d789d492b50e9293488694f5c5a6b822f0bf8925b093cd56e563d5f604bc2fa"
+      proposed_by: "lane=q-ledgerwindow26609-1018"
+      accepted_by: "lane=q-rd9386-1955"
+      accepted_at: "2026-12-27T22:43:30Z"
 dod_evidence:
 - id: dod-omn26609-ac5
   description: 'AC5: the recorded stale requests of the incident (fixture tests/unit/nodes/node_work_ledger_query_effect/fixtures/incident_stale_query_requests.jsonl, twelve requests read from the dev request topic at offsets 225221 and after) never reach the query work once stamped with the deadline their callers waited to; the same requests read while their callers wait are worked; the reader stamps the deadline; the lag ceiling alarms on the incident draining backlog that the growth rule passed.'
