@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18925"
 title: "A delegation whose provider returns nothing is an unscored typed failure"
 summary: "Hand-authored OCC companion for OmniNode-ai/omnimarket#3444."
-delivers: ["AC25"]
+delivers: ["AC14"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -33,6 +33,17 @@ context:
         proposed_by: "lane=q-norecord18925-0625"
         accepted_by: "lane=q-red9173stage-0915"
         accepted_at: "2026-12-26T09:53:00Z"
+    dod-omn18925-giveback-check-names:
+      - label: AC14
+        criterion_hash: 'sha256:66552b213b51715442c3ee4fd233d257ec8c08f0f31995b198d02fe42326676c'
+        accepted_by: 'lane=reader-0215'
+        accepted_at: '2026-12-27T04:24:58Z'
+    dod-omn18925-giveback-names-deploy:
+      - label: AC14
+        criterion_hash: 'sha256:66552b213b51715442c3ee4fd233d257ec8c08f0f31995b198d02fe42326676c'
+        proposed_by: 'lane=cases-0518'
+        accepted_by: 'lane=reader-0518'
+        accepted_at: '2026-12-27T06:40:45Z'
     dod-omn18925-start-wait:
       - label: AC25
         criterion_hash: "7370805c595d08411a6ae0984f578499fc202bb8f513df824d8985ce7841d4a7"
@@ -380,16 +391,16 @@ dod_evidence:
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_bus_mirror/test_delegation_failed_check_names.py -q --no-cov -n 0 -p no:randomly"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_bus_mirror/test_delegation_failed_check_names.py tests/unit/delegation/test_repeated_deterministic_floor_omn18831.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
   - id: "dod-omn18925-giveback-names-deploy"
-    description: "Deploy-gate evidence: the gate intent handler the runtime builds, run at the checked-out head, logs the failed check names. No topic, migration or image is added."
+    description: "Deploy-gate evidence: the gate intent handler and the mirror the runtime builds, run at the checked-out head, log and record the failed check names. No topic, migration or image is added."
     source: "manual"
     binds_ac: ["AC14"]
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_bus_mirror/test_delegation_failed_check_names.py -q --no-cov -n 0 -p no:randomly -k gate_log_line"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_bus_mirror/test_delegation_failed_check_names.py -q --no-cov -n 0 -p no:randomly -k 'gate_log_line or mirror_names_failed_checks'"
         cwd: "."
   - id: "dod-omn18925-giveback-names-integration-proof"
     description: "The failed check name tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
