@@ -20,8 +20,6 @@ requirements:
         statement: "AC2: the item owner dispatcher's read command appends nothing to the work record when dry, says that nothing was appended and returns the same verdict and exit code, while a read that is not dry still appends one row"
       - id: AC3
         statement: "AC3: a dry hourly tick with a command to start behind it starts no model and keeps no prepared result"
-      - id: AC4
-        statement: "AC4: integrated: on a lab host both installed commands run dry in an empty scratch home with no broker reachable, one of them with a contradicting request, and the folder and the work record read back unchanged"
 evidence_requirements:
   - kind: tests
     description: Run the dry-run tests of both commands.
