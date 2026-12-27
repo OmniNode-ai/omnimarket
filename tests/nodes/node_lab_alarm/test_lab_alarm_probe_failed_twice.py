@@ -274,6 +274,25 @@ def _judged(source: HttpProbeVerdictSource):
     ).handle(ModelProbeFailedTwiceCommand(correlation_id=str(uuid4())))
 
 
+def _served_only(
+    transport: httpx.MockTransport,
+) -> httpx.MockTransport:
+    """Answer only the exposure the board probe results node declares; any other name is a 404."""
+    contract = yaml.safe_load(
+        (_SRC / "node_projection_board_probe_results/contract.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    path = f"/projection/{contract['projection_api']['topic']}"
+
+    def _answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path != path:
+            return httpx.Response(404)
+        return transport.handle_request(request)
+
+    return httpx.MockTransport(_answer)
+
+
 def test_failures_past_the_oldest_page_are_read() -> None:
     old = (_verdict(0, passed=True), _verdict(15, passed=True))
     new = (_verdict(30, passed=False), _verdict(45, passed=False))
@@ -332,8 +351,8 @@ def test_the_runner_builds_its_own_reader_and_delivery(
         InMemoryDeliveryState(),
         InMemoryDeliveryState(),
     )
-    transport = _cursor_walk(
-        (_verdict(0, passed=False),), (_verdict(15, passed=False),)
+    transport = _served_only(
+        _cursor_walk((_verdict(0, passed=False),), (_verdict(15, passed=False),))
     )
     monkeypatch.setattr(routed_delivery_adapters, "_parts", lambda *_: parts)
     monkeypatch.setattr(
