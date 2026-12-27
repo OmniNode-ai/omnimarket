@@ -11,6 +11,27 @@ delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+# Second-worker reading of the acceptance records, at head b7acf769a4f1a46158600e874e2b0a00114bbae0.
+context:
+  ac_binding_provenance:
+    dod-omn28584-start-papers:
+      - label: AC1
+        criterion_hash: "aac54cfbc0c02d658c6590e19d7e09453dd6f15acbcf98afa39e28e734421cd2"
+        proposed_by: "lane=q-rsd-earlycheck-0500"
+        accepted_by: "lane=q-rsd-earlycheckreader2-0912"
+        accepted_at: "2026-12-27T09:44:00Z"
+    dod-omn28584-base-control:
+      - label: AC2
+        criterion_hash: "5123b5465bc7556b83332a2e2549c5fc0dfa0e17a5de3b21c3a64581e5fa4b75"
+        proposed_by: "lane=q-rsd-earlycheck-0500"
+        accepted_by: "lane=q-rsd-earlycheckreader2-0912"
+        accepted_at: "2026-12-27T09:44:00Z"
+    dod-omn28584-rendered-contract:
+      - label: AC3
+        criterion_hash: "d5a639c54de6ff1b17f610053b00b0199b44e1ba220e39dd2bf90494f808cb61"
+        proposed_by: "lane=q-rsd-earlycheck-0500"
+        accepted_by: "lane=q-rsd-earlycheckreader2-0912"
+        accepted_at: "2026-12-27T09:44:00Z"
 requirements:
   - id: req-omn28584-early-check
     statement: A check before the start says what the later checks would have said, and decides nothing.
