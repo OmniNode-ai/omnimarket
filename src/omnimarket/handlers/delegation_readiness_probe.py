@@ -51,9 +51,11 @@ from omnimarket.handlers.delegation_readiness_loopback import (
     start_verified_server,
 )
 from omnimarket.handlers.execution_budget_overlay import EXECUTION_BUDGET_OVERLAY_ID
-from omnimarket.handlers.node_overlay_reader import (
-    OVERLAY_FILE_NAME,
-    OVERLAY_ROOTS_ENV,
+from omnimarket.handlers.node_overlay_reader import OVERLAY_ROOTS_ENV
+from omnimarket.handlers.overlay_store.declared_source import overlay_store_scope
+from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
+from omnimarket.handlers.routing.delegation_limits import (
+    stored_delegate_skill_time_budget,
 )
 from omnimarket.handlers.tenant_mirror_requirement import require_tenant_mirrored
 from omnimarket.inference.provider_response_error import failure_class_for_status
@@ -124,8 +126,9 @@ class ModelLegSpec(BaseModel):
     rungs: tuple[ModelRungScript, ...] = Field(min_length=1)
     #: The request's own timeout in seconds, as ``onex delegate --timeout`` sets it; ``None`` leaves the class ceiling.
     requested_timeout_seconds: int | None = Field(default=None, ge=1)
-    #: ``True`` runs the leg under an overlay root of its own: the overlay below when it is set, no overlay when it is not.
-    #: The host's own overlay roots are then not read, so the leg says the same on every host.
+    #: ``True`` runs the leg under a declared settings store and an overlay root of its own: the store holds the overlay
+    #: below when it is set and nothing when it is not. The host's own store and overlay roots are then not read, so the
+    #: leg says the same on every host.
     isolate_overlay_root: bool = False
     budget_overlay: ModelExecutionBudgetOverlay | None = None
 
@@ -548,26 +551,44 @@ def run_leg(
     )
 
 
+def _leg_store(leg: ModelLegSpec) -> InMemoryOverlayStore:
+    """The store one leg declares: its budget overlay's record, or no record at all."""
+    store = InMemoryOverlayStore()
+    if leg.budget_overlay is not None:
+        asyncio.run(
+            store.write_version(
+                {
+                    "overlay_id": EXECUTION_BUDGET_OVERLAY_ID,
+                    "loaded_at": datetime.now(tz=UTC).isoformat(),
+                    "document": leg.budget_overlay.model_dump(
+                        mode="json", exclude_none=True
+                    ),
+                }
+            )
+        )
+    return store
+
+
 @contextmanager
 def _overlay_scope(leg: ModelLegSpec, work_dir: Path) -> Iterator[None]:
-    """Point the overlay roots at a directory of the leg's own for the run, and put the host's value back after."""
+    """Give the leg a settings store and overlay root of its own for the run, and put the host's back after.
+
+    The host's stored settings are neither read nor changed. The process holds one reading of the stored time budget,
+    so it is dropped on the way in and on the way out: a leg reads its own store, and the host's readers read theirs.
+    """
     if not leg.isolate_overlay_root:
         yield
         return
     root = work_dir / f"{leg.name}-overlay-root"
-    overlay_file = root / EXECUTION_BUDGET_OVERLAY_ID / OVERLAY_FILE_NAME
-    if leg.budget_overlay is not None:
-        overlay_file.parent.mkdir(parents=True, exist_ok=True)
-        overlay_file.write_text(
-            leg.budget_overlay.model_dump_json(exclude_none=True), encoding="utf-8"
-        )
-    else:
-        root.mkdir(parents=True, exist_ok=True)
+    root.mkdir(parents=True, exist_ok=True)
     before = os.environ.get(OVERLAY_ROOTS_ENV)
     os.environ[OVERLAY_ROOTS_ENV] = str(root)
+    stored_delegate_skill_time_budget.cache_clear()
     try:
-        yield
+        with overlay_store_scope(_leg_store(leg)):
+            yield
     finally:
+        stored_delegate_skill_time_budget.cache_clear()
         if before is None:
             os.environ.pop(OVERLAY_ROOTS_ENV, None)
         else:

@@ -3,6 +3,8 @@ ticket_id: OMN-23174
 title: Scenario R6 runs daily on the lab as an omnimarket node, a task longer than 240 seconds completes under a configured 600 second ceiling and the same run without the overlay is refused before dispatch
 summary: The readiness plan put the R6 producer in a workflow of the cloud repository. It now lives in omnimarket as node_delegation_scenario_r6_effect, scheduled daily on the lab by its own timer. One run drives the delegation skill handler with a synthetic summarization request and a rungs-mode probe ladder whose one loopback stub rung answers after 300 s under its own 450 s deadline, asked for with a 500 s timeout. With a site overlay that sets the summarization ceiling to 600 s the run completes, lasts longer than 240 s, and its budget evidence names ceiling 600 from the overlay; the same request without the overlay is refused before dispatch because 500 s is above the contract's 240 s ceiling. It writes one ledger STATUS row (the row the green-days reading counts) and emits the result on the bus.
 is_seam_ticket: false
+delivers:
+- AC3
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -13,6 +15,8 @@ requirements:
     statement: 'AC1: the committed R6 inputs pass their own schema test -- falsifier: `uv run pytest tests/nodes/node_delegation_scenario_r6_effect/test_r6_inputs.py -q`'
   - id: AC2
     statement: 'AC2: the run without the overlay is refused before dispatch (red for a named injected break) and the run with it completes with ceiling 600 from the overlay -- falsifier: `uv run pytest tests/nodes/node_delegation_scenario_r6_effect/test_golden_chain_scenario_r6_effect.py -q`'
+  - id: AC3
+    statement: 'AC3: delegation readiness scenario R6 fails on the lab: a stored delegate time budget of 600 s makes the ceiling 540 s, so the leg that must refuse at 500 s runs, and two long legs fail because the probe''s file overlay is no longer read (lane q-fwjobsfive-0253).'
 evidence_requirements:
 - kind: tests
   description: The R6 inputs schema tests and the golden and error chain tests pass.
@@ -39,6 +43,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r6_effect/test_golden_chain_scenario_r6_effect.py -q --no-cov
+    cwd: .
+- id: dod-omn23174-ac3-leg-store
+  description: Runs the golden chain with a declared settings store holding a 600 s delegate time budget, alone and with a 900 s summarization record. Both legs hold every assertion because each runs under its own declared store, the host's stored budget still reads 600 after, a reading already held by the process does not reach a leg, and a leg that is not isolated still reads the host's store.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r6_effect/test_golden_chain_scenario_r6_effect.py -q --no-cov -k "stored_settings or already_holds or not_isolated"
     cwd: .
 - id: dod-omn23174-integration-proof
   description: Run this pull request's own checks on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
