@@ -49,6 +49,35 @@ _FULL_HEAD = re.compile(r"[0-9a-f]{40}", re.IGNORECASE)
 _NAME = re.compile(r"\b[0-9a-f]{7,40}\b", re.IGNORECASE)
 
 
+class _HeadLabLineRule(ModelLabLineRule):
+    """The shared rule with the check on the head's own words; it can only take a pass away (OMN-28654)."""
+
+    def passes(self, line: str) -> bool:
+        if not super().passes(line):
+            return False
+        said = re.sub(self.lab_command, "", line)
+        given = re.findall(self.lab_given_name, said)
+        names = (
+            frozenset(name.lower() for side, name in given if side.lower() == "head"),
+            frozenset(name.lower() for side, name in given if side.lower() == "base"),
+        )
+        failed = re.compile(self.lab_failed)
+        good_ok = any(
+            re.search(self.lab_known_good, clause) and not failed.search(clause)
+            for clause in re.split(self.lab_clause_split, said)
+        )
+        claim = re.sub(rf"{self.lab_start}\s*:?", "", said, count=1)
+        return not any(
+            unexcused_failure(clause, names, self, good_ok)
+            for clause in re.split(self.lab_clause_split, claim)
+        )
+
+
+def load_head_lab_line_rule() -> ModelLabLineRule:
+    """The rule every reader of a Lab line is handed."""
+    return _HeadLabLineRule(**load_lab_line_rule().model_dump())
+
+
 def _verdict_on_head(rule: ModelLabLineRule, record: str) -> bool | None:
     if rule.passes(record):
         return True
@@ -84,7 +113,7 @@ def read_lab_proof(request: ModelLabProofRequest) -> ModelLabProofResult:
             if key and (key == author_key or key in allowed_keys):
                 eligible.append((comment.body, False, index))
 
-    rule = load_lab_line_rule()
+    rule = load_head_lab_line_rule()
     head_lower = request.head.lower()
     decided_passed: bool | None = None
     decided_in_body = False
@@ -132,6 +161,82 @@ def read_lab_proof(request: ModelLabProofRequest) -> ModelLabProofResult:
         eligible_texts=tuple(text for text, _, _ in eligible),
         other_passing_names=tuple(sorted(other_passing)),
     )
+
+
+def _stands_for(token: str, name: str) -> bool:
+    if token == name:
+        return True
+    shorter, longer = (token, name) if len(token) <= len(name) else (name, token)
+    return len(shorter) >= 7 and longer.startswith(shorter)
+
+
+def unexcused_failure(
+    clause: str,
+    names: tuple[frozenset[str], frozenset[str]],
+    rule: ModelLabLineRule,
+    good_ok: bool,
+) -> bool:
+    head_names, base_names = names
+    parts = [part.strip() for part in re.split(rule.lab_part_split, clause)]
+    parts = [part for part in parts if part]
+    own_marks: list[set[str]] = []
+    bare: list[bool] = []
+    for part in parts:
+        marks: set[str] = set()
+        remaining = part
+        if re.search(rule.lab_before_change, part):
+            marks.add("BASE")
+            remaining = re.sub(rule.lab_before_change, " ", part)
+        if re.search(rule.lab_head_mark, remaining):
+            marks.add("HEAD")
+        if re.search(rule.lab_base_mark, remaining):
+            marks.add("BASE")
+        for token in re.findall(r"[\w./-]+", part.lower()):
+            token = token.rstrip(".-/")
+            if not token:
+                continue
+            if any(_stands_for(token, name) for name in head_names):
+                marks.add("HEAD")
+            if any(_stands_for(token, name) for name in base_names):
+                marks.add("BASE")
+        if re.search(rule.lab_known_bad, part):
+            marks.add("KNOWN_BAD")
+        if re.search(rule.lab_known_good, part):
+            marks.add("KNOWN_GOOD")
+        own_marks.append(marks)
+        rest = re.sub(rule.lab_result_words, "", part)
+        rest = re.sub(rule.lab_filler_words, "", rest)
+        bare.append(re.search(r"[^\W\d_]", rest) is None)
+    effective: list[set[str]] = []
+    for index in range(len(parts)):
+        marks = set(own_marks[index])
+        if bare[index] and not marks:
+            if index > 0 and effective[index - 1]:
+                marks = set(effective[index - 1])
+            elif not any(effective[:index]):
+                for later in range(index + 1, len(parts)):
+                    if own_marks[later]:
+                        if (
+                            re.search(rule.lab_trailing_base, parts[later])
+                            and "HEAD" not in own_marks[later]
+                        ):
+                            marks = {"BASE"}
+                        break
+        effective.append(marks)
+    for part, marks in zip(parts, effective, strict=True):
+        if not re.search(rule.lab_head_failed, part):
+            continue
+        if "BASE" in marks and "HEAD" not in marks:
+            continue
+        if (
+            "KNOWN_BAD" in marks
+            and "HEAD" not in marks
+            and "KNOWN_GOOD" not in marks
+            and good_ok
+        ):
+            continue
+        return True
+    return False
 
 
 class HandlerLandingProofGate:

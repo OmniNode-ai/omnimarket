@@ -39,6 +39,25 @@ class ModelLabLineRule(BaseModel):
     lab_failure_trace: (
         str  # a regex; with lab_failed, the words that are a trace of a failure
     )
+    # OMN-28654: the second check, on the head's own words. It is the landing proof gate handler's
+    # ``load_head_lab_line_rule``, and it can only take a pass away.
+    lab_head_failed: (
+        str  # a regex; lab_failed with every nonzero exit spelling and collection ERROR
+    )
+    lab_result_words: (
+        str  # a regex for the words that state a result and name no subject
+    )
+    lab_filler_words: str  # a regex for the words a bare result part may also hold
+    lab_part_split: str  # a regex cutting a clause into parts at its joining words
+    lab_given_name: (
+        str  # a regex; group 1 is head or base, group 2 the name the line gives for it
+    )
+    lab_before_change: str  # a regex for the phrases with "before" that mark the base
+    lab_head_mark: str  # a regex; a part that matches speaks of the head
+    lab_base_mark: str  # a regex; a part that matches speaks of the base
+    lab_trailing_base: (
+        str  # a regex for a base phrase that the parts before it may take over
+    )
 
     def records(self, lines: Sequence[str], at: int) -> str:
         """The Lab line at ``lines[at]`` with the lines that continue it."""
