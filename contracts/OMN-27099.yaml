@@ -22,6 +22,8 @@ requirements:
         statement: "AC1: a request pinned to backend claude-api-fable with three ordered keys where key 1 returns a credit refusal is answered by key 2 and the receipt names slot 2, the model and the cost -- falsifier: uv run pytest tests -q -k claude_api_key_failover fails at the merge base and passes on the change"
       - id: AC2
         statement: "AC2: when every key is refused the request ends credentials_exhausted with no retry loop, and a 429 retries the same key once before moving on -- falsifier: uv run pytest tests -q -k claude_api_credentials_exhausted fails at the merge base and passes on the change"
+      - id: AC12
+        statement: "AC12: isolated: a Claude API answer replaces its reservation only when the reply itself names the requested model and states both token counts, and the counter, the receipt and the completed event then state one price, that of the setting which admitted the call; any other answer keeps its whole reservation and states no price -- falsifier: uv run pytest tests/unit/delegation/test_claude_credit_measured_or_kept_omn27099.py -q --no-cov -n 0 fails at the merge base and passes on the change"
       - id: AC3
         statement: "AC3: (RULING 2026-12-16T01:53:28Z) a harness-claude pin run by onex delegate in process reaches the harness handler on the same machine, and a tier whose credential_order names pool runs on every Claude Code login the secret store's pool holds, in turn, each read by reference into the child's CLAUDE_CODE_OAUTH_TOKEN alone and the next one tried on a usage-limit refusal -- falsifier: uv run pytest tests/unit/delegation/test_claude_harness_pool_logins_omn27099.py tests/unit/delegation/test_harness_pin_in_process_omn27099.py fails at the merge base and passes on the change"
       - id: AC11
@@ -122,6 +124,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/delegation/test_claude_credit_guard_omn27099.py tests/unit/nodes/node_claude_review_budget_reducer/test_daily_limit_omn27099.py tests/unit/nodes/node_overlay_setting_set/test_setting_set_claude_api_credits_omn27099.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn27099-measured-or-kept
+    description: "A Claude API answer settles only at a cost its own reply measured, for the model it names, and the counter, the receipt and the completed event carry that one price; every other answer keeps its whole reservation and has no price. Fails at the merge base, where an answer of another model or with a malformed count was settled at a lower cost and published with a price."
+    source: manual
+    binds_ac: [AC12]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_claude_credit_measured_or_kept_omn27099.py -q --no-cov -n 0
         cwd: .
   - id: dod-omn27099-claude-api-from-the-bus
     description: "The deployed runtime runs a pin to a declared Claude API backend, and sends a task class the setting names to that backend first; with every account full the ordinary route answers. Fails at the merge base, where the pin is refused as not in the routing tiers."
