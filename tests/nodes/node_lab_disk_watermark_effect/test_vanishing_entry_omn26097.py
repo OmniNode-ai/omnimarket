@@ -8,6 +8,7 @@ the cache is rewritten by other lanes while the scan walks it, and the owner rea
 
 from __future__ import annotations
 
+import itertools
 import json
 import shutil
 import subprocess
@@ -220,6 +221,41 @@ def test_a_scan_that_spends_its_budget_stops_reads_unread_and_the_next_run_finis
     assert len(uv_walks) == 2, (
         "only the two entries the first run did not reach are walked"
     )
+
+
+def test_a_stopped_scan_keeps_the_walks_of_the_entries_it_did_not_reach(
+    tmp_path: Path, walks: list[str]
+) -> None:
+    paths = make_host(tmp_path)
+    overlay = write_overlay(tmp_path, overlay_document(paths))
+    _budgeted_handler(tmp_path, walks).handle(_request(overlay, 1000.0))
+    cache_file = tmp_path / "state" / "pool-a.json.uv-entries.json"
+    kept = json.loads(cache_file.read_text())
+    assert len(kept) == 5
+
+    # The entry listed first changes, so the next run walks it and stops there.
+    first_listed = next((paths["uv"] / "archive-v0").iterdir())
+    (first_listed / "new-file").write_bytes(b"n")
+    clock = itertools.count()
+    refs = ProcessReferences(directories=[], blobs=[], commands=[])
+    stopped = HandlerLabDiskWatermark(
+        usage=lambda _path: Usage(100 * GIB, 50 * GIB, 50 * GIB),
+        now=lambda: NOW,
+        home=tmp_path,
+        classes=HostDiskClassReader(
+            now=NOW.timestamp,
+            process_references=lambda: refs,
+            run_docker=fake_docker,
+            monotonic=lambda: next(clock),
+        ),
+        publisher=InMemoryHostDiskPublisher(),
+        new_id=lambda: "corr-2",
+    ).handle(_request(overlay, 0.5))
+
+    assert isinstance(stopped.host_disk, ModelHostDiskRead)
+    cache = next(c for c in stopped.host_disk.classes if c.class_name == "uv_cache")
+    assert cache.unread_reason.startswith("scan budget spent after 0 of 5 entries")
+    assert json.loads(cache_file.read_text()) == kept
 
 
 def test_an_unchanged_uv_entry_is_not_walked_again_and_a_changed_one_is(
