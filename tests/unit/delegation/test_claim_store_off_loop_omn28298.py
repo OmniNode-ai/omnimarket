@@ -518,3 +518,34 @@ async def test_claim_store_does_not_block_the_loop_of_a_duplicate_delivery(
 
     assert held.ran_on_loop == []
     assert released == ["conflicting_delivery", "claim", "hand_backs", "claim"]
+
+
+async def test_claim_store_does_not_block_the_loop_of_the_reap_context(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The claim's reap context reads contract files, so it is built off the loop."""
+    held = _HeldCalls()
+
+    def build(request: ModelDelegateSkillRequest) -> Any:
+        held.hold("reap_context")
+        return _request_reap_context(request)
+
+    monkeypatch.setattr(
+        f"{HandlerDelegateSkill.__module__}._request_reap_context", build
+    )
+    handler = HandlerDelegateSkill(
+        dispatch_port=_as_port(_RecordingPort()),
+        idempotency_port=_SlowClaimPort(
+            SqliteDatabaseAdapter(tmp_path / "claims.sqlite")
+        ),
+    )
+    correlation_id = uuid4()
+
+    async def run_handler() -> None:
+        with bind_dispatch_envelope(_delivery(correlation_id, uuid4())):
+            await handler.handle(_request(correlation_id))
+
+    released = await held.release_while_running(run_handler())
+
+    assert held.ran_on_loop == []
+    assert released == ["reap_context"]
