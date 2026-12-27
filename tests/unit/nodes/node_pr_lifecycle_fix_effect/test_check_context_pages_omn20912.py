@@ -3,10 +3,13 @@
 """Both readers take every status check context of a head (OMN-20912).
 
 The recorded answers span two pages of contexts, with the failure on the second.
+The fake answers only the fields each query selects.
 """
 
 from __future__ import annotations
 
+import copy
+import re
 from typing import Any
 
 import pytest
@@ -56,6 +59,76 @@ def _later(connection: dict[str, Any] | None) -> dict[str, Any]:
     return {"repository": {"object": {"statusCheckRollup": rollup}}}
 
 
+def _selected_fields(query: str, parent: str) -> set[str] | None:
+    """Field names selected directly (depth 1) inside ``parent``'s block."""
+    match = re.search(rf"(?<![\w:]){re.escape(parent)}\b\s*(?:\([^)]*\))?\s*\{{", query)
+    if match is None:
+        return None
+    fields: set[str] = set()
+    depth = 1
+    parens = 0
+    i = match.end()
+    while i < len(query) and depth:
+        ch = query[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        elif ch == "(":
+            parens += 1
+        elif ch == ")":
+            parens -= 1
+        elif depth == 1 and parens == 0 and (ch.isalpha() or ch == "_"):
+            j = i + 1
+            while j < len(query) and (query[j].isalnum() or query[j] == "_"):
+                j += 1
+            name = query[i:j]
+            k = j
+            while k < len(query) and query[k].isspace():
+                k += 1
+            if k < len(query) and query[k] == ":":  # alias: real field follows
+                i = k + 1
+                continue
+            if name != "on":
+                fields.add(name)
+            i = j
+            continue
+        i += 1
+    return fields
+
+
+def _filter_answer(answer: dict[str, Any], query: str) -> dict[str, Any]:
+    result = copy.deepcopy(answer)
+    contexts_fields = _selected_fields(query, "contexts")
+    commit_fields = _selected_fields(query, "commit")
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            if contexts_fields is not None and isinstance(node.get("contexts"), dict):
+                node["contexts"] = {
+                    k: v for k, v in node["contexts"].items() if k in contexts_fields
+                }
+            for key, value in list(node.items()):
+                if (
+                    key == "commit"
+                    and isinstance(value, dict)
+                    and "statusCheckRollup" in value
+                ):
+                    if commit_fields is not None:
+                        for stale in list(value):
+                            if stale not in commit_fields:
+                                del value[stale]
+                    walk(value)
+                else:
+                    walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(result)
+    return result
+
+
 class _Recorded:
     """Answers the first read, then each later page by cursor."""
 
@@ -68,12 +141,12 @@ class _Recorded:
         self, query: str, variables: dict[str, object], **_: object
     ) -> dict[str, Any]:
         if "oid" not in variables:
-            return self.first
+            return _filter_answer(self.first, query)
         self.asked.append(variables)
         answer = self.later[str(variables["after"])]
         if isinstance(answer, Exception):
             raise answer
-        return answer
+        return _filter_answer(answer, query)
 
 
 # A head whose later page is missing, withheld, unfollowable or short.
@@ -216,3 +289,32 @@ async def test_rerun_answers_incomplete_on_a_partial_list(
         await adapter.rerun_failed_checks("example/example", 7)
 
     assert reruns == []
+
+
+def test_open_prs_single_page_with_total_is_complete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pr = _read_open_pr(
+        monkeypatch,
+        _Recorded(_open_prs(_page([_check(i) for i in range(3)], 3)), {}),
+    )
+
+    assert pr["rollupUnread"] == 0
+    assert len(pr["statusCheckRollup"]) == 3
+
+
+async def test_rerun_single_page_with_total_is_complete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    adapter, reruns = _adapter(
+        monkeypatch,
+        _Recorded(
+            _pr_status(_page([_check(0, "FAILURE", run=999), _check(1), _check(2)], 3)),
+            {},
+        ),
+    )
+
+    result = await adapter.rerun_failed_checks("example/example", 7)
+
+    assert reruns == [_FAILED_RUN_PATH]
+    assert "rerequested 1 failed run(s)" in result
