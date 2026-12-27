@@ -26,8 +26,8 @@ context:
       - label: AC1
         criterion_hash: "944aa019b868c698d8dc030a1b5d24e2a742e133f000de86ab5e042718ff9d03"
         proposed_by: "lane=q-rsd-funcloop-0225"
-        accepted_by: "lane=q-rsd-loopreader-1615"
-        accepted_at: "2026-12-26T17:42:00Z"
+        accepted_by: "lane=q-rsd-loopreader5-0750"
+        accepted_at: "2026-12-27T09:24:21Z"
     dod-omn28423-progress:
       - label: AC2
         criterion_hash: "5ad8e15cbbe474730774f8231dcea25f2a9aeec0d99fa3fd48598df5fc38db44"
@@ -62,8 +62,8 @@ context:
       - label: AC9
         criterion_hash: "aa58d040dad493ae57b17f57819185f7e8f96d95761743402cf6a3bf52ea5221"
         proposed_by: "lane=q-sprint-omn-28423"
-        accepted_by: "lane=q-rsd-loopreader-1615"
-        accepted_at: "2026-12-26T17:42:00Z"
+        accepted_by: "lane=q-rsd-loopreader5-0750"
+        accepted_at: "2026-12-27T09:24:21Z"
     dod-omn28423-proof:
       - label: AC10
         criterion_hash: "83c55eac4d2f49db28fc87a7e6022535a97b4c93b780f3fdc817ca2e030a1b73"
@@ -94,6 +94,12 @@ context:
         proposed_by: "lane=q-rsd-looprepair-1505"
         accepted_by: "lane=q-rsd-loopreader-1615"
         accepted_at: "2026-12-26T17:42:00Z"
+    dod-omn28423-ready-before-first-call:
+      - label: AC15
+        criterion_hash: "8fa0ecd93811d198f44af71fa99a8718e6c871bcbbfb0d2551bab7ee42bcf397"
+        proposed_by: "lane=q-rsd-loopready-0230"
+        accepted_by: "lane=q-rsd-loopreader5-0750"
+        accepted_at: "2026-12-27T09:24:21Z"
 delivers: [AC1, AC2, AC3, AC4, AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14, AC15, AC16, AC17]
 is_seam_ticket: false
 interface_change: true
