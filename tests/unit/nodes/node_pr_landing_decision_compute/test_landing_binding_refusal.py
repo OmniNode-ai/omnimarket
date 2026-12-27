@@ -168,6 +168,14 @@ def test_refused_binding_holds_merge_after_a_refusal_in_the_same_second() -> Non
     assert _decide(_typed("accepted", ts=REFUSAL_ROW[:20]), REFUSAL_ROW) == HELD
 
 
+def test_refused_binding_holds_merge_when_an_older_acceptance_is_appended_late() -> (
+    None
+):
+    # A relayed row keeps its own stamp and lands later: the stamp decides, not the order.
+    older = _typed("accepted", ts="2026-12-26T12:00:00Z")
+    assert _decide(REFUSAL_ROW, older) == HELD
+
+
 def test_refused_binding_holds_merge_when_another_binding_is_accepted() -> None:
     assert _decide(REFUSAL_ROW, _typed("accepted", binding="AC1")) == HELD
 
