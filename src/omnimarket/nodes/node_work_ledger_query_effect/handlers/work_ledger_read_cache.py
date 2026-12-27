@@ -12,7 +12,6 @@ still hits. Capacity and TTL are the held rows window's settings; none is in cod
 
 from __future__ import annotations
 
-import threading
 import time
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator, Sequence
@@ -26,6 +25,7 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
     work_ledger_query_replay as replay,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_window_cache import (
+    HeldRowsBound,
     ModelRowsWindowCacheSettings,
 )
 
@@ -210,17 +210,45 @@ class HeldRead:
 class ReadCache:
     """A bounded, thread-safe, TTL-bound cache of held whole-window reads."""
 
+    cache_name = "read_cache"
+
     def __init__(
         self,
         settings: ModelRowsWindowCacheSettings,
         clock: Callable[[], float] = time.monotonic,
+        held_rows: HeldRowsBound | None = None,
     ) -> None:
         self._settings = settings
         self._clock = clock
-        self._lock = threading.Lock()
+        self._held_rows = held_rows or HeldRowsBound(settings.max_held_rows)
+        self._lock = self._held_rows.lock
         self._entries: dict[tuple[object, ...], tuple[HeldRead, float]] = {}
         # when each entry was last asked or put: the entry used least recently is evicted (OMN-27234)
         self._used: dict[tuple[object, ...], float] = {}
+        self._held_rows.register(self)
+
+    @property
+    def held_rows(self) -> HeldRowsBound:
+        return self._held_rows
+
+    @staticmethod
+    def _rows_of(held: HeldRead) -> int:
+        return max(len(held.record_ts), len(held.parsed))
+
+    def rows_held(self) -> int:
+        return sum(self._rows_of(held) for held, _ in self._entries.values())
+
+    def oldest_stamp(self) -> float | None:
+        return min((self._used[k] for k in self._entries), default=None)
+
+    def evict_oldest(self) -> int:
+        """Drop the entry used least recently (OMN-27234); its row count."""
+        if not self._entries:
+            return 0
+        oldest = min(self._entries, key=lambda k: self._used[k])
+        held, _ = self._entries.pop(oldest)
+        del self._used[oldest]
+        return self._rows_of(held)
 
     def get(self, key: tuple[object, ...]) -> HeldRead | None:
         now = self._clock()
@@ -246,12 +274,16 @@ class ReadCache:
                 and current[0].since_covers(held.since)
             ):
                 return
+            rows = self._rows_of(held)
+            if not self._held_rows.admits(self.cache_name, rows):
+                return
+            self._entries.pop(key, None)
+            self._used.pop(key, None)
+            self._held_rows.make_room(rows)
             self._entries[key] = (held, now)
             self._used[key] = now
             while len(self._entries) > self._settings.max_read_windows:
-                oldest = min(self._entries, key=lambda k: self._used.get(k, 0.0))
-                del self._entries[oldest]
-                self._used.pop(oldest, None)
+                self._held_rows.log_eviction(self.cache_name, self.evict_oldest())
 
 
 __all__ = ["HeldRead", "ReadCache", "RowsView", "sort_key"]
