@@ -1487,3 +1487,56 @@ def test_repair_order_the_repair_of_one_check_reads_no_error_of_another(
     assert "def test_line_one_b" in task.prompt
     assert "Its error: error of b" in task.prompt
     assert "MARKER-A" not in task.prompt
+
+
+def test_repair_order_the_same_failure_three_times_is_no_oscillation() -> None:
+    run, _out = _oscillating(_A, _A, _A, max_tries=8)
+    assert not _wholes(run)
+    assert not run.ended()
+
+
+def test_repair_order_the_whole_attempt_names_every_function_of_the_part() -> None:
+    run, _out = _oscillating(_A, _B, _A)
+    (whole,) = _wholes(run)
+    assert "together: line_total, discounted, cart_total." in whole.prompt
+
+
+def test_repair_order_a_helper_that_crashes_with_no_held_value_is_at_fault() -> None:
+    crashing = "return price * quantity if price != 200 else 1 // 0"
+    run, out = _to_the_part({"line_total": crashing})
+    assert _repaired(run, out) == "line_total"
+
+
+def test_repair_order_a_level_at_the_limit_is_stuck_and_asks_no_whole_part() -> None:
+    run, out = _to_the_part({"cart_total": _CALLER_WRONG})
+    asked = run.feed(run_tests(run.tests(out)[0]))
+    out = judged(run, run.tasks(asked)["cart_total"], RIGHT["cart_total"])
+    (part,) = run.tests(out)
+    assert run.state is not None
+    # Two tries are spent and the part failed as A then B; this verdict is A again.
+    ids = "part_ten,part_two"
+    gate = run.state.gates["part:pricing"].model_copy(
+        update={
+            "tries": 2,
+            "passing": frozenset({"part_two"}),
+            "seen": frozenset({frozenset({"part_two"})}),
+            "history": (f"{ids}#part_ten", f"{ids}#part_two"),
+        }
+    )
+    run.state = run.state.model_copy(
+        update={"gates": {**run.state.gates, "part:pricing": gate}}
+    )
+    result = verdict(part, ("part_ten",))
+    result = result.model_copy(
+        update={
+            "results": tuple(
+                r.model_copy(update={"detail": '["caller","cart_total",0,"",{}]'})
+                for r in result.results
+            )
+        }
+    )
+    run.feed(result)
+    assert not _wholes(run)
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.STUCK
+    assert end.whole_attempt == "not_used"
