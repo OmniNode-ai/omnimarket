@@ -78,6 +78,10 @@ from omnimarket.models.delegation.model_delegation_routing_overlay import (
     ModelDelegationRoutingOverlay,
 )
 from omnimarket.models.delegation.model_harness_tier import ModelHarnessTier
+from omnimarket.models.overlay_documents.model_claude_api_credits_overlay import (
+    OVERLAY_ID,
+    ModelClaudeApiCreditsOverlay,
+)
 
 #: Env key a contract overlay / deployment MUST bind to pin the tiers file.
 ROUTING_TIERS_PATH_ENV_KEY = "DELEGATION_ROUTING_TIERS_PATH"
@@ -251,6 +255,13 @@ def _with_declared_local_endpoints(
     return overlay.model_copy(update={"local_endpoints": stored.local_endpoints})
 
 
+def load_claude_api_credits() -> ModelClaudeApiCreditsOverlay:
+    """The ``claude_api_credits`` setting of the settings store (OMN-27099); raises when absent or unreadable."""
+    return load_structured_overlay(
+        OVERLAY_ID, ModelClaudeApiCreditsOverlay, files=False
+    )
+
+
 def load_delegation_routing_overlay(
     overlay_path: Path | None = None,
     *,
@@ -319,6 +330,7 @@ __all__ = [
     "ROUTING_TIERS_OVERLAY_NODE",
     "ROUTING_TIERS_PACKAGED_DEFAULT_PATH",
     "ROUTING_TIERS_PATH_ENV_KEY",
+    "load_claude_api_credits",
     "load_delegation_routing_overlay",
     "load_harness_tiers",
     "resolve_delegation_routing_overlay_path",

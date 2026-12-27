@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import functools
 import hashlib
+import importlib.util
 import os
 import sys
 import time
@@ -271,6 +272,11 @@ def _no_live_model_servers(monkeypatch: pytest.MonkeyPatch) -> None:
     The process's reader answers like a server that states nothing, so only the
     settings declaration bounds a member. A test of the reading builds its own reader.
     """
+    # The evidence gate runs this file over an older merged fix, whose tree has no
+    # reader to block (OMN-28298).
+    name = "omnimarket.handlers.routing.served_window_reader"
+    if importlib.util.find_spec(name) is None:
+        return
     from omnimarket.handlers.routing import served_window_reader
 
     def _states_nothing(*_args: object) -> object:

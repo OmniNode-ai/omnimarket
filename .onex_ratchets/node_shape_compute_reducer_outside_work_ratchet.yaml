@@ -1839,14 +1839,6 @@ entries:
     rule: subprocess_execution
     text: import of subprocess
   - path: 
-      src/omnimarket/nodes/node_llm_delegation_projection/handlers/handler_llm_delegation_projection.py
-    rule: clock
-    text: datetime.now(...)
-  - path: 
-      src/omnimarket/nodes/node_llm_delegation_projection/handlers/handler_llm_delegation_projection.py
-    rule: clock
-    text: datetime.now(...)
-  - path: 
       src/omnimarket/nodes/node_llm_delegation_routing_compute/handlers/handler_delegation_routing.py
     rule: clock
     text: datetime.now(...)
@@ -2510,14 +2502,6 @@ entries:
     rule: clock
     text: datetime.now(...)
   - path: src/omnimarket/nodes/node_projection_cost_by_repo/handlers/row_cost_by_repo.py
-    rule: clock
-    text: datetime.now(...)
-  - path: 
-      src/omnimarket/nodes/node_projection_cost_summary/handlers/handler_projection_cost_summary.py
-    rule: clock
-    text: datetime.now(...)
-  - path: 
-      src/omnimarket/nodes/node_projection_cost_summary/handlers/handler_projection_cost_summary.py
     rule: clock
     text: datetime.now(...)
   - path: 
