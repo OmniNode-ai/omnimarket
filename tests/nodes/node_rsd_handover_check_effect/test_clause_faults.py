@@ -168,6 +168,7 @@ def _repo(
     tests: str = TESTS,
     command: str = COMMAND,
     delivers: tuple[str, ...] = ("AC1", "AC2"),
+    also_bound: tuple[str, ...] = (),
     digest: str | None = None,
     after: dict[str, str] | None = None,
 ) -> Path:
@@ -203,7 +204,15 @@ def _repo(
                 "id": "dod-price",
                 "binds_ac": ["AC1"],
                 "checks": [{"check_type": "test_passes", "check_value": command}],
-            }
+            },
+            *(
+                {
+                    "id": f"dod-{label}",
+                    "binds_ac": [label],
+                    "checks": [{"check_type": "test_passes", "check_value": command}],
+                }
+                for label in also_bound
+            ),
         ],
     }
     _write(root, CLAUSE_FILE, text)
@@ -911,3 +920,149 @@ def test_clause_fault_caught_for_the_right_reason_run_error_is_general(
     for red in reds:
         assert "marker-of-the-run" not in red.tail
         assert "ended in an error" in red.tail
+
+
+def _second_criterion(document: dict[str, Any], *clauses: dict[str, Any]) -> None:
+    document["criteria"].append(
+        {"label": "AC2", "revision": criterion_hash(AC2), "clauses": list(clauses)}
+    )
+
+
+@pytest.mark.parametrize(
+    ("edit", "name"),
+    [
+        (
+            lambda d: _first(d).update(text="the receipt names the currency"),
+            "clause-not-criterion-text",
+        ),
+        (
+            lambda d: d["criteria"][0].update(revision=criterion_hash(AC2)),
+            "criterion-revision-moved",
+        ),
+        (lambda d: _first(d).update(item="dod-AC2"), "item-not-bound"),
+    ],
+)
+def test_clause_file_is_pinned_to_its_own_criterion(
+    tmp_path: Path, edit: Edit, name: str
+) -> None:
+    """Another criterion's words, revision or bound item do not serve this one."""
+    report = _report(_repo(tmp_path, edit=edit, also_bound=("AC2",)))
+
+    assert _line(report, "refused").startswith(f"clause-faults: refused {name}")
+
+
+def test_clause_file_is_pinned_to_delivered_criteria(tmp_path: Path) -> None:
+    def edit(document: dict[str, Any]) -> None:
+        _second_criterion(document, {"text": "names the currency"})
+
+    report = _report(_repo(tmp_path, edit=edit, delivers=("AC1",)))
+
+    assert _line(report, "refused").startswith(
+        "clause-faults: refused criterion-not-delivered"
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/shapes/test/helper.py",
+        "scripts/hooks/run.sh",
+        "scripts/validation/run.py",
+        ".github/workflows/ci.yml",
+        "drift/record.yaml",
+        "config/test_file_durations.d/entry.json",
+        "uv.lock",
+        ".pre-commit-config.yaml",
+        "/etc/outside.py",
+    ],
+)
+def test_clause_file_is_pinned_refuses_a_fault_beside_the_product(
+    tmp_path: Path, path: str
+) -> None:
+    report = _report(_repo(tmp_path, edit=_set_fault("file", path)))
+
+    assert _line(report, "refused").startswith(
+        "clause-faults: refused fault-touches-protected-file"
+    )
+
+
+def test_clause_file_is_pinned_to_the_head_of_other_contracts(tmp_path: Path) -> None:
+    """Only this ticket's contract and its clause file may follow the pinned head."""
+    root = _repo(tmp_path, after={"contracts/OMN-2.yaml": "ticket_id: OMN-2\n"})
+
+    assert _line(_report(root), "refused").startswith(
+        "clause-faults: refused another-head"
+    )
+
+
+def test_every_delivered_criterion_is_counted_and_no_other(tmp_path: Path) -> None:
+    report = _report(_repo(tmp_path, delivers=("AC1",)))
+
+    assert not [x for x in report.lines if x.startswith("clause-faults: AC2 ")]
+    assert "total criteria=1 " in _line(report, "total")
+
+
+def test_every_delivered_criterion_is_counted_when_evidence_predates_the_head(
+    tmp_path: Path,
+) -> None:
+    """The last commit leaves every evidence item as the commit before it had it."""
+    root = _repo(tmp_path)
+    contract = root / "contracts/OMN-1.yaml"
+    contract.write_text(contract.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    _git(root, "commit", "-qam", "touch the contract, not its evidence")
+
+    assert _report(root).caught == 2
+
+
+def test_every_delivered_criterion_is_counted_clause_by_clause(
+    tmp_path: Path,
+) -> None:
+    """A criterion none of whose clauses has a fault still prints each clause."""
+
+    def edit(document: dict[str, Any]) -> None:
+        criterion = document["criteria"][0]
+        criterion["clauses"] = [{"text": x["text"]} for x in criterion["clauses"]]
+
+    report = _report(_repo(tmp_path, edit=edit))
+
+    for number in (1, 2, 3):
+        assert "unproven, no fault" in _line(report, f"AC1 [{number}]")
+
+
+def test_clause_limits_come_from_the_store_time_limit_bounds_a_fault_run(
+    tmp_path: Path,
+) -> None:
+    edit = _set_fault("replace", "__import__('time').sleep(30) or 5 * qty")
+    report = _report(_repo(tmp_path, edit=edit), time_limit_s=8)
+
+    assert "the run passed the time limit" in _line(report, "AC1 [1]")
+
+
+def test_clause_limits_come_from_the_store_cap_is_per_criterion(
+    tmp_path: Path,
+) -> None:
+    def edit(document: dict[str, Any]) -> None:
+        second = _clause(
+            "names the currency",
+            "5 * qty",
+            "6 * qty",
+            "test_unit_price",
+            "unit price",
+        )
+        _second_criterion(document, {**second, "item": "dod-AC2"})
+
+    root = _repo(tmp_path, edit=edit, also_bound=("AC2",))
+
+    assert " caught (" in _line(_report(root, max_faults=1), "AC2 [1]")
+
+
+def test_clause_limits_come_from_the_store_cap_counts_faults_only(
+    tmp_path: Path,
+) -> None:
+    def edit(document: dict[str, Any]) -> None:
+        clauses = document["criteria"][0]["clauses"]
+        clauses[0] = {"text": clauses[0]["text"]}
+
+    report = _report(_repo(tmp_path, edit=edit), max_faults=1)
+
+    assert " caught (" in _line(report, "AC1 [2]")
