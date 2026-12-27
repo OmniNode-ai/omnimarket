@@ -8,6 +8,7 @@ namespace, the build of 20:50 was applied and rolled back, and the followed name
 
 from __future__ import annotations
 
+import base64
 import json
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime
@@ -256,3 +257,122 @@ def _tier_of(tmp_path: Path, *extra: str) -> str:
 def test_the_apply_command_passes_the_tier_it_is_given(tmp_path: Path) -> None:
     assert _tier_of(tmp_path) == "shared"
     assert _tier_of(tmp_path, "--tier", "second-tier") == "second-tier"
+
+
+def _hand_applied(
+    tmp_path: Path,
+    *,
+    running: str,
+    asked: str = PROVEN,
+    answer_ok: bool = True,
+    ready: int = 1,
+    sidecar: str | None = None,
+    marked: bool = True,
+    held: str | None = None,
+) -> tuple[int, FileProvenBuild]:
+    """``--record-running`` through the host run, with the registry, the cluster and the check as commands on PATH."""
+    keys = load_lab_rollout_keys()
+    state = tmp_path / "state"
+    state.mkdir()
+    if marked:
+        (state / runtime_lab_rollout_tick.SCHEDULED_MARK_FILE).write_text("{}")
+    port = FileProvenBuild(state / runtime_lab_rollout_tick.PROVEN_BUILD_FILE)
+    if held is not None:
+        port.write(ModelProvenBuild(namespace="ns-under-test", tag=held, proven_at=NOW))
+    containers = [{"name": "rt", "image": f"r.example/rt:{running}"}]
+    deployments = [("omninode-runtime", containers)]
+    if sidecar is not None:
+        seed = {"name": "seed", "image": f"r.example/rt:{sidecar}"}
+        deployments.append(("sign-in", [seed]))
+    listed = {
+        "items": [
+            {
+                "kind": "Deployment",
+                "metadata": {"name": name},
+                "spec": {"replicas": 1, "template": {"spec": {"containers": held_}}},
+                "status": {"readyReplicas": ready},
+            }
+            for name, held_ in deployments
+        ]
+    }
+    (tmp_path / "workloads.json").write_text(json.dumps(listed))
+    answer = {"signin_ok": True, "answer_ok": answer_ok, "detail": ""}
+    scripts = {
+        "curl": f"echo '{json.dumps({'tags': TAGS})}'",
+        "kubectl": f'case "$*" in *configmap*) ;; *) cat {tmp_path}/workloads.json ;; esac',
+        "lab-check": f"echo '{json.dumps(answer)}'",
+    }
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, body in scripts.items():
+        (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
+        (bin_dir / name).chmod(0o755)
+    kubeconfig = base64.b64encode(b"test").decode()
+    images = (
+        "image_runtime",
+        "image_api",
+        "image_infra_migrate",
+        "image_cloud_migrate",
+    )
+    code = runtime_lab_rollout_tick.record_running(
+        asked,
+        environ={
+            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            keys["namespace"]: "ns-under-test",
+            keys["registry_url"]: "http://registry.example",
+            keys["registry_repository"]: "lab/runtime",
+            keys["read_kubeconfig"]: kubeconfig,
+            keys["deploy_kubeconfig"]: kubeconfig,
+            keys["check_command"]: "lab-check",
+            **{keys[logical]: f"r.example/{logical}" for logical in images},
+            keys["image_runtime"]: "r.example/rt",
+        },
+        now=NOW,
+        state_dir=state,
+        command_timeout_s=30,
+    )
+    return code, port
+
+
+def test_a_hand_applied_build_that_passes_the_check_records_its_tag(
+    tmp_path: Path,
+) -> None:
+    code, port = _hand_applied(tmp_path, running=PROVEN, held=BEFORE)
+    assert code == runtime_lab_rollout_tick.EXIT_COMPLETED
+    recorded = port.read()
+    assert recorded is not None
+    assert (recorded.tag, recorded.namespace) == (PROVEN, "ns-under-test")
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        {"answer_ok": False},
+        {"running": BEFORE},
+        {"sidecar": BEFORE},
+        {"ready": 0},
+        {
+            "running": "20261221T213002Z-2f4bbce5-mkt-0000000000",
+            "asked": "20261221T213002Z-2f4bbce5-mkt-0000000000",
+        },
+        {"running": "20261221T235900Z-00000000", "asked": "20261221T235900Z-00000000"},
+        {"marked": False},
+    ],
+    ids=[
+        "check-failed",
+        "other-build-running",
+        "one-container-behind",
+        "not-ready",
+        "not-a-build-tag",
+        "not-in-registry",
+        "unmarked-state-dir",
+    ],
+)
+def test_a_refused_hand_record_records_nothing_new(
+    tmp_path: Path, case: dict[str, Any]
+) -> None:
+    code, port = _hand_applied(tmp_path, held=OLD, **{"running": PROVEN, **case})
+    assert code == runtime_lab_rollout_tick.EXIT_FAILED
+    recorded = port.read()
+    assert recorded is not None
+    assert recorded.tag == OLD
