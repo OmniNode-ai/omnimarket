@@ -66,7 +66,7 @@ dod_evidence:
     binds_ac: ["AC3"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_query_effect -k sender_count -q --no-cov -p no:randomly"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_sender_count_omn27953.py -k sender_count -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn27953-integration-proof"
     description: >-

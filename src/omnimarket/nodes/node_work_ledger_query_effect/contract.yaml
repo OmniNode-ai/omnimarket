@@ -154,7 +154,7 @@ work_ledger_query:
     # 22 distinct paged windows over 30 minutes, which at 2 evicted each other on every request.
     max_windows: 32
     # Held whole-window reads (OMN-26152), one per request shape (query, whether a start was asked,
-    # lane, kinds, term, principal). Pollers ask for more distinct shapes than max_windows holds;
+    # lane, ticket and pr of a read with a start, kinds, term, principal). Pollers ask for more distinct shapes than max_windows holds;
     # at 2 each new shape evicted the one asked next, so every read on dev logged path=rebuilt and
     # the append path never ran. The overlay field rows_window_cache_max_read_windows replaces it.
     max_read_windows: 16

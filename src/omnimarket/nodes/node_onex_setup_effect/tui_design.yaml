@@ -39,6 +39,34 @@ theme:
   # The welcome's violet cards (operator design 2026-12-06).
   violet: "#A78BFA"
 
+# An ANSI theme's tokens: words in the terminal's own foreground, muted words its
+# bright black, states its named colours; no truecolour of onex-dark's, which reads
+# 1.2:1 on a light terminal (Amendment 23, AC155).
+terminal_tokens:
+  ground: terminal
+  foreground: ansi_default
+  primary: ansi_default
+  secondary: ansi_default
+  accent: ansi_default
+  info: ansi_blue
+  success: ansi_green
+  warning: ansi_bright_red
+  error: ansi_red
+  muted: ansi_bright_black
+  background: ansi_default
+  surface: ansi_default
+  panel: ansi_default
+  border: ansi_bright_black
+  chip: ansi_default
+  toggle_on: ansi_green
+  toggle_off: ansi_bright_black
+  tab_open_fill: ansi_default
+  route_cheap: ansi_green
+  route_fallback: ansi_magenta
+  violet: ansi_magenta
+  faster: ansi_yellow
+  select_tint: null
+
 # The two-row ONEX wordmark on the start screen (OMN-26620 AC2).
 wordmark:
   rows: ["▄▀▄ █▄ █ █▀▀ ▀▄▀", "▀▄▀ █ ▀█ ██▄ █ █"]
@@ -230,7 +258,11 @@ drawing:
   wide_separator: "  ·  "
 
 prompt_placeholder: Ask onex to delegate a task, or type / for commands, @ for files
-prompt_example: "Try “{example}” (press ↓), or type / for commands, @ for files"
+# The longest of these that has room in the prompt is shown (AC2).
+prompt_examples:
+  - "Try “{example}” (press ↓), or type / for commands, @ for files"
+  - "Try “{example}” (press ↓), / commands, @ files"
+  - "Try “{example}” (press ↓)"
 # Once a task was answered. A new task goes alone, for a provider charges for all that is
 # sent; one that starts with ``mark`` follows the last answer (OMN-26620 AC201).
 prompt_follow_up: Type a new task, or + and a follow-up question
@@ -613,6 +645,8 @@ words:
   doctor_left: "{count} checks have no result. See why: onex doctor --verbose"
   doctor_left_one: "1 check has no result. See why: onex doctor --verbose"
   cli_failed_try_doctor: "That did not work. Run onex doctor to see why, then try again."
+  cli_failed_damaged_file: "onex could not read {file}. It may be damaged: it is not valid YAML with settings. Correct it, or move it aside, then try again."
+  cli_failed_unexpected: "Something went wrong in onex. The details are in ~/.onex/logs. Run onex doctor to see what to fix, then try again."
   cli_failed_read_file: "onex could not read {file}. Check that it is there and readable, then try again."
   # OMN-27629 AC16 words: onex models add
   models_add_not_offered: "'{provider}' is not a provider onex can add. Use one of {names}."
