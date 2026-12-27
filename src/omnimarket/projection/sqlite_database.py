@@ -648,15 +648,16 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
         rows = conn.execute("PRAGMA table_info(delegation_events)").fetchall()
         if not set(_DELEGATION_EVENTS_DECLARED_COLUMNS) <= {
             str(row["name"]) for row in rows
-        }:
+        } or any(
+            row["name"] == "quality_gate_passed" and row["notnull"] for row in rows
+        ):
             return False
-        if any(row["name"] == "id" and row["pk"] for row in rows):
-            return True
-        trigger = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'trigger' "
-            "AND name = 'delegation_events_assign_id'"
-        ).fetchone()
-        return trigger is not None
+        return any(row["name"] == "id" and row["pk"] for row in rows) or bool(
+            conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'trigger' "
+                "AND name = 'delegation_events_assign_id'"
+            ).fetchone()
+        )
 
     @classmethod
     def _reconcile_delegation_events(cls, conn: sqlite3.Connection) -> None:
@@ -678,6 +679,31 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
                     conn.execute(
                         f"ALTER TABLE delegation_events ADD COLUMN {typed.strip()}"
                     )
+            # OMN-28293: a foreign-created table may declare quality_gate_passed
+            # NOT NULL, rejecting NULL upserts; make it nullable in place.
+            if any(
+                row["name"] == "quality_gate_passed" and row["notnull"] for row in rows
+            ):
+                views = conn.execute(
+                    "SELECT name, sql FROM sqlite_master WHERE type = 'view' ORDER BY rowid"
+                ).fetchall()
+                for view in views:
+                    conn.execute(f'DROP VIEW IF EXISTS "{view["name"]}"')
+                conn.execute(
+                    "ALTER TABLE delegation_events RENAME COLUMN quality_gate_passed "
+                    "TO quality_gate_passed_required"
+                )
+                conn.execute(
+                    "ALTER TABLE delegation_events ADD COLUMN quality_gate_passed INTEGER DEFAULT 0"
+                )
+                conn.execute(
+                    "UPDATE delegation_events SET quality_gate_passed = quality_gate_passed_required"
+                )
+                conn.execute(
+                    "ALTER TABLE delegation_events DROP COLUMN quality_gate_passed_required"
+                )
+                for view in views:
+                    conn.execute(view["sql"])
             if not any(row["name"] == "id" and row["pk"] for row in rows):
                 if "id" not in existing:
                     conn.execute("ALTER TABLE delegation_events ADD COLUMN id INTEGER")
@@ -736,102 +762,75 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
         """
         # OMN-24615 AC3: the priced models, before any view reads them.
         refresh_local_priced_models(conn, db_path)
-        pending: list[tuple[str, Callable[[sqlite3.Connection], None], str]] = []
-        if not cls._store_step_recorded(
-            conn, _USAGE_SOURCE_VOCABULARY_STEP
-        ) and "usage_source" in cls._existing_columns(conn, "llm_call_metrics"):
-            pending.append(
+        candidates: list[tuple[str, Callable[[sqlite3.Connection], None], str]] = [
+            *(
+                (_USAGE_SOURCE_VOCABULARY_STEP, relabel_usage_source, done)
+                for done in [
+                    "moved llm_call_metrics.usage_source onto the shared vocabulary"
+                ]
+                if "usage_source" in cls._existing_columns(conn, "llm_call_metrics")
+            ),
+            (
+                _USAGE_BY_MODEL_DAY_STEP,
+                cls._add_usage_by_model_day_columns,
+                "added the usage-by-model-day columns and cursor triggers",
+            ),
+            (
+                _USAGE_BY_MODEL_DAY_TIER_STEP,
+                cls._key_usage_by_model_day_on_tier,
+                "keyed usage-by-model-day on the tier with each row's share",
+            ),
+            *(
+                (step, partial(create_delegation_summary_view, resource=resource), done)
+                for step, resource in DELEGATION_SUMMARY_VIEW_STEPS
+                for done in ["created the delegation summary view"]
+            ),
+            (
+                _DELEGATION_ROUTING_QUALITY_VIEWS_STEP,
+                cls._create_delegation_routing_quality_views,
+                "created the delegation model-routing and quality-gate views",
+            ),
+            *(
+                (step, partial(cls._add_metering_summary_columns, columns=added), done)
+                for step, added, done in _METERING_SUMMARY_COLUMN_STEPS
+            ),
+            *(
+                (step, partial(create_delegation_savings_view, resource=resource), done)
+                for step, resource, done in DELEGATION_SAVINGS_VIEW_STEPS
+            ),
+            *(
+                (step, partial(cls._replace_delegation_view, relation=relation), done)
+                for step, relation, done in view_replace_steps(
+                    cls._existing_columns, conn
+                )
+            ),
+            *(
                 (
-                    _USAGE_SOURCE_VOCABULARY_STEP,
-                    relabel_usage_source,
-                    "moved llm_call_metrics.usage_source onto the shared vocabulary",
+                    step,
+                    partial(cls._create_cursor_table, ddl=ddl),
+                    f"created {note} and its cursor",
                 )
-            )
-        if not cls._store_step_recorded(conn, _USAGE_BY_MODEL_DAY_STEP):
-            pending.append(
-                (
-                    _USAGE_BY_MODEL_DAY_STEP,
-                    cls._add_usage_by_model_day_columns,
-                    "added the usage-by-model-day columns and cursor triggers",
-                )
-            )
-        if not cls._store_step_recorded(conn, _USAGE_BY_MODEL_DAY_TIER_STEP):
-            pending.append(
-                (
-                    _USAGE_BY_MODEL_DAY_TIER_STEP,
-                    cls._key_usage_by_model_day_on_tier,
-                    "keyed usage-by-model-day on the tier with each row's share",
-                )
-            )
-        for step, resource in DELEGATION_SUMMARY_VIEW_STEPS:
-            if not cls._store_step_recorded(conn, step):
-                pending.append(
-                    (
-                        step,
-                        partial(create_delegation_summary_view, resource=resource),
-                        "created the delegation summary view",
-                    )
-                )
-        if not cls._store_step_recorded(conn, _DELEGATION_ROUTING_QUALITY_VIEWS_STEP):
-            pending.append(
-                (
-                    _DELEGATION_ROUTING_QUALITY_VIEWS_STEP,
-                    cls._create_delegation_routing_quality_views,
-                    "created the delegation model-routing and quality-gate views",
-                )
-            )
-        for step, columns, lacking in _METERING_SUMMARY_COLUMN_STEPS:
-            if not cls._store_step_recorded(conn, step):
-                pending.append(
-                    (
-                        step,
-                        partial(cls._add_metering_summary_columns, columns=columns),
-                        lacking,
-                    )
-                )
-        for step, resource, done in DELEGATION_SAVINGS_VIEW_STEPS:
-            if not cls._store_step_recorded(conn, step):
-                pending.append(
-                    (
-                        step,
-                        partial(create_delegation_savings_view, resource=resource),
-                        done,
-                    )
-                )
-        for step, relation, done in view_replace_steps(cls._existing_columns, conn):
-            if not cls._store_step_recorded(conn, step):
-                replace = partial(cls._replace_delegation_view, relation=relation)
-                pending.append((step, replace, done))
-        for step, note, ddl in _CURSOR_TABLE_STEPS:
-            if not cls._store_step_recorded(conn, step):
-                create = partial(cls._create_cursor_table, ddl=ddl)
-                pending.append((step, create, f"created {note} and its cursor"))
-        if not cls._store_step_recorded(conn, _CLAIMS_DELIVERY_ID_SHAPE_STEP):
-            pending.append(
-                (
-                    _CLAIMS_DELIVERY_ID_SHAPE_STEP,
-                    cls._migrate_claims_table_to_delivery_id,
-                    "moved legacy delegate-skill command claims aside for delivery ids",
-                )
-            )
-        if not cls._store_step_recorded(conn, _CLAIMS_PENDING_INDEX_STEP):
-            pending.append(
-                (
-                    _CLAIMS_PENDING_INDEX_STEP,
-                    cls._create_claims_pending_index,
-                    "indexed the pending delegate-skill command claims",
-                )
-            )
-        if not cls._store_step_recorded(conn, _CLAIMS_CORRELATION_INDEX_STEP):
-            pending.append(
-                (
-                    _CLAIMS_CORRELATION_INDEX_STEP,
-                    cls._create_claims_correlation_index,
-                    "indexed the delegate-skill command claims by correlation",
-                )
-            )
-        pending.extend(pending_local_run_steps(conn, cls._store_step_recorded))
-        pending.extend(cls._credential_store_steps(conn))
+                for step, note, ddl in _CURSOR_TABLE_STEPS
+            ),
+            (
+                _CLAIMS_DELIVERY_ID_SHAPE_STEP,
+                cls._migrate_claims_table_to_delivery_id,
+                "moved legacy delegate-skill command claims aside for delivery ids",
+            ),
+            (
+                _CLAIMS_PENDING_INDEX_STEP,
+                cls._create_claims_pending_index,
+                "indexed the pending delegate-skill command claims",
+            ),
+            (
+                _CLAIMS_CORRELATION_INDEX_STEP,
+                cls._create_claims_correlation_index,
+                "indexed the delegate-skill command claims by correlation",
+            ),
+        ]
+        pending = [c for c in candidates if not cls._store_step_recorded(conn, c[0])]
+        pending += pending_local_run_steps(conn, cls._store_step_recorded)
+        pending += cls._credential_store_steps(conn)
         if not pending:
             return
         if on_upgrade is not None:

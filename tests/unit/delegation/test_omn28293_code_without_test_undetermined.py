@@ -260,3 +260,65 @@ def test_a_code_answer_whose_named_test_passed_is_still_passed(tmp_path: Path) -
     row = _row(db_path, _RUN)
     assert row["quality_gate_passed"] == 1
     assert row.get("content_verdict") != "undetermined"
+
+
+# The table the omniclaude delegation SQLite adapter creates, cut to the
+# columns it declares NOT NULL or indexes; a view stands for the ones an
+# earlier open of the same store left behind.
+_OMNICLAUDE_STORE = """
+CREATE TABLE delegation_events (
+    "id" INTEGER PRIMARY KEY AUTOINCREMENT,
+    "correlation_id" TEXT NOT NULL UNIQUE,
+    "session_id" TEXT,
+    "task_type" TEXT NOT NULL DEFAULT '',
+    "delegated_to" TEXT NOT NULL DEFAULT '',
+    "model_name" TEXT NOT NULL DEFAULT '',
+    "quality_gate_passed" INTEGER NOT NULL DEFAULT 0,
+    "input_redaction_policy" TEXT NOT NULL DEFAULT 'hash_only',
+    "contract_version" TEXT NOT NULL DEFAULT 'v1',
+    "created_at" REAL NOT NULL DEFAULT (strftime('%s', 'now'))
+);
+CREATE INDEX idx_session ON delegation_events (session_id);
+CREATE VIEW earlier_gate_view AS
+    SELECT correlation_id, quality_gate_passed FROM delegation_events;
+INSERT INTO delegation_events (id, correlation_id, quality_gate_passed)
+    VALUES (7, 'earlier-run', 1);
+"""
+
+
+def test_a_store_the_omniclaude_adapter_created_takes_an_undetermined_row(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "delegation.sqlite"
+    conn = sqlite3.connect(db_path)
+    conn.executescript(_OMNICLAUDE_STORE)
+    conn.close()
+
+    _project(db_path, _RUN, _gate_terminal(_RUN, "refactor", _ANSWER, None))
+
+    row = _row(db_path, _RUN)
+    assert row["quality_gate_passed"] is None
+    assert row["content_verdict"] == "undetermined"
+    conn = sqlite3.connect(db_path)
+    try:
+        assert conn.execute(
+            "SELECT id, quality_gate_passed FROM delegation_events "
+            "WHERE correlation_id = 'earlier-run'"
+        ).fetchone() == (7, 1)
+        assert conn.execute(
+            "SELECT quality_gate_passed FROM earlier_gate_view "
+            "WHERE correlation_id = 'earlier-run'"
+        ).fetchone() == (1,)
+        names = {
+            r[0]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
+        }
+        assert "idx_session" in names
+        # A writer that omits the column still gets the old default.
+        conn.execute("INSERT INTO delegation_events (correlation_id) VALUES ('x')")
+        assert conn.execute(
+            "SELECT quality_gate_passed FROM delegation_events "
+            "WHERE correlation_id = 'x'"
+        ).fetchone() == (0,)
+    finally:
+        conn.close()
