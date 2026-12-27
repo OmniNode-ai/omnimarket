@@ -13,6 +13,14 @@ delivers: ["AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27953-sender-count:
+      - label: "AC3"
+        criterion_hash: "sha256:b8a46952b6a6290f6616a56dfb2e3112c4d8351113cb0b1bd1a9ed425e915dac"
+        proposed_by: "lane=q-fw5227953-1620"
+        accepted_by: "lane=reader-0215"
+        accepted_at: "2026-12-27T03:39:13Z"
 requirements:
   - id: "req-omn27953-request-sender"
     statement: >-
@@ -56,12 +64,6 @@ dod_evidence:
       check fails there.
     source: "manual"
     binds_ac: ["AC3"]
-    ac_bindings:
-      - label: "AC3"
-        criterion_hash: "sha256:b8a46952b6a6290f6616a56dfb2e3112c4d8351113cb0b1bd1a9ed425e915dac"
-        proposed_by: "lane=q-fw5227953-1620"
-        accepted_by: "lane=reader-0215"
-        accepted_at: "2026-12-27T03:39:13Z"
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_work_ledger_query_effect -k sender_count -q --no-cov -p no:randomly"
