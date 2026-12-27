@@ -25,13 +25,51 @@ context:
   # holds the runtime checks, and a kept body is written again from its syntax tree), the closing-checks test of AC15
   # (every check is proven at the end), the pinned-frame test of AC16 (a return type case) and the helpers
   # that drive the AC16 and AC17 tests. Their acceptances, and those of AC1, AC9 and AC15, no longer stand.
+  # Read at 48bcb6493d4b2affcc5af44f462c959ac7390be9: AC1, AC6, AC9, AC10, AC14, AC15 and AC17 are accepted
+  # below. AC16 is not: a frame signature with a type parameter list is not refused.
   ac_binding_provenance:
+    dod-omn28423-levels:
+      - label: AC6
+        criterion_hash: "52dcb6ba1cf754a458160679e96e95965bd3d81e994f2e48406e4068dc4cad91"
+        proposed_by: "lane=q-rsd-funcloop-0225"
+        accepted_by: "lane=q-rsd-loopreader6-1250"
+        accepted_at: "2026-12-27T14:16:31Z"
+    dod-omn28423-runtime-checks-proven:
+      - label: AC10
+        criterion_hash: "83c55eac4d2f49db28fc87a7e6022535a97b4c93b780f3fdc817ca2e030a1b73"
+        proposed_by: "lane=q-rsd-loopfix5-1005"
+        accepted_by: "lane=q-rsd-loopreader6-1250"
+        accepted_at: "2026-12-27T14:16:31Z"
+    dod-omn28423-repair-order:
+      - label: AC14
+        criterion_hash: "962dfa00a066fdce51df045f5b6fcc90344a9717b116e5ca3cb0306eff522525"
+        proposed_by: "lane=q-rsd-repairorder-2145"
+        accepted_by: "lane=q-rsd-loopreader6-1250"
+        accepted_at: "2026-12-27T14:16:31Z"
+    dod-omn28423-repair-faults:
+      - label: AC14
+        criterion_hash: "962dfa00a066fdce51df045f5b6fcc90344a9717b116e5ca3cb0306eff522525"
+        proposed_by: "lane=q-rsd-loopfix3-0015"
+        accepted_by: "lane=q-rsd-loopreader6-1250"
+        accepted_at: "2026-12-27T14:16:31Z"
+    dod-omn28423-trusted-evidence:
+      - label: AC14
+        criterion_hash: "962dfa00a066fdce51df045f5b6fcc90344a9717b116e5ca3cb0306eff522525"
+        proposed_by: "lane=q-rsd-loopfix4-0435"
+        accepted_by: "lane=q-rsd-loopreader6-1250"
+        accepted_at: "2026-12-27T14:16:31Z"
+    dod-omn28423-unfit-state:
+      - label: AC17
+        criterion_hash: "abc747fdad1d5f68d3fa059d5c8a5e8e33f32cbdeec46d57911acc05b19058a3"
+        proposed_by: "lane=q-rsd-looptypes-0540"
+        accepted_by: "lane=q-rsd-loopreader6-1250"
+        accepted_at: "2026-12-27T14:16:31Z"
     dod-omn28423-one-task:
       - label: AC1
         criterion_hash: "944aa019b868c698d8dc030a1b5d24e2a742e133f000de86ab5e042718ff9d03"
         proposed_by: "lane=q-rsd-funcloop-0225"
-        accepted_by: "lane=q-rsd-loopreader5-0750"
-        accepted_at: "2026-12-27T09:24:21Z"
+        accepted_by: "lane=q-rsd-loopreader6-1250"
+        accepted_at: "2026-12-27T14:16:31Z"
     dod-omn28423-progress:
       - label: AC2
         criterion_hash: "5ad8e15cbbe474730774f8231dcea25f2a9aeec0d99fa3fd48598df5fc38db44"
@@ -66,14 +104,14 @@ context:
       - label: AC9
         criterion_hash: "aa58d040dad493ae57b17f57819185f7e8f96d95761743402cf6a3bf52ea5221"
         proposed_by: "lane=q-sprint-omn-28423"
-        accepted_by: "lane=q-rsd-loopreader5-0750"
-        accepted_at: "2026-12-27T09:24:21Z"
+        accepted_by: "lane=q-rsd-loopreader6-1250"
+        accepted_at: "2026-12-27T14:16:31Z"
     dod-omn28423-proof:
       - label: AC10
         criterion_hash: "83c55eac4d2f49db28fc87a7e6022535a97b4c93b780f3fdc817ca2e030a1b73"
         proposed_by: "lane=q-rsd-looprepair-1505"
-        accepted_by: "lane=q-rsd-loopreader-1615"
-        accepted_at: "2026-12-26T17:42:00Z"
+        accepted_by: "lane=q-rsd-loopreader6-1250"
+        accepted_at: "2026-12-27T14:16:31Z"
     dod-omn28423-calls-happen:
       - label: AC11
         criterion_hash: "4349ebdf1863d3ce369349a68d1079b7dde64e0391a461ae7bda30350244abc7"
@@ -102,8 +140,8 @@ context:
       - label: AC15
         criterion_hash: "8fa0ecd93811d198f44af71fa99a8718e6c871bcbbfb0d2551bab7ee42bcf397"
         proposed_by: "lane=q-rsd-loopready-0230"
-        accepted_by: "lane=q-rsd-loopreader5-0750"
-        accepted_at: "2026-12-27T09:24:21Z"
+        accepted_by: "lane=q-rsd-loopreader6-1250"
+        accepted_at: "2026-12-27T14:16:31Z"
 delivers: [AC1, AC6, AC9, AC10, AC14, AC15, AC16, AC17]
 is_seam_ticket: false
 interface_change: true
