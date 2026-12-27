@@ -136,6 +136,15 @@ class ModelResponderOwners(BaseModel):
     redispatch_after_hours: float = Field(gt=0)
 
 
+class ModelDeclaredOwners(BaseModel):
+    """The contract's ``config.declared_owners``: conditions with a declared owner lane."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    conditions: tuple[str, ...]
+    lane: str = Field(min_length=1)
+
+
 class ModelPlacementOutageSettings(BaseModel):
     """The bounds of the lab-wide placement outage and the lane start it triggers (OMN-27317)."""
 
@@ -207,6 +216,8 @@ class ModelDeliveryOverlay(BaseModel):
     #: The delivery probe's bus and time. Absent means the probe refuses, naming this block. A build older than the key
     #: refuses a document that carries it, so it is written only after every reader runs a build that knows it.
     delivery_probe: ModelDeliveryProbeSettings | None = None
+    #: Settings-store override for the declared-owners lane. Absent means the contract's declared lane is used.
+    declared_owner_lane: str | None = Field(default=None, min_length=1)
 
     @model_validator(mode="after")
     def _one_push_per_outage(self) -> ModelDeliveryOverlay:
@@ -227,6 +238,16 @@ def load_responder_owners() -> ModelResponderOwners:
     )
 
 
+def load_declared_owners() -> ModelDeclaredOwners:
+    """The node contract's ``config.declared_owners``."""
+    text = (
+        resources.files(f"omnimarket.nodes.{NODE_NAME}") / "contract.yaml"
+    ).read_text(encoding="utf-8")
+    return ModelDeclaredOwners.model_validate(
+        yaml.safe_load(text)["config"]["declared_owners"]
+    )
+
+
 def load_overlay(environ: Mapping[str, str] | None = None) -> ModelDeliveryOverlay:
     return load_structured_overlay(NODE_NAME, ModelDeliveryOverlay, environ)
 
@@ -234,6 +255,7 @@ def load_overlay(environ: Mapping[str, str] | None = None) -> ModelDeliveryOverl
 __all__ = [
     "NODE_NAME",
     "ModelChannelSettings",
+    "ModelDeclaredOwners",
     "ModelDeliveryOverlay",
     "ModelDeliveryProbeSettings",
     "ModelFallbackRoute",
@@ -241,6 +263,7 @@ __all__ = [
     "ModelOwnerRoute",
     "ModelPlacementOutageSettings",
     "ModelResponderOwners",
+    "load_declared_owners",
     "load_overlay",
     "load_responder_owners",
 ]

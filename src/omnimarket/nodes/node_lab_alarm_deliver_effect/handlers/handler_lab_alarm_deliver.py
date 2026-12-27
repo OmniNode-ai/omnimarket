@@ -14,7 +14,9 @@ inside the overlay's window appends no second row. A condition the overlay route
 per episode under the same window, one push notice on the alert channel and one MSG row addressed to the owner
 lane, retried the same way. A condition the contract lists under ``responder_owners`` gets that row whether or
 not the overlay routes it: its owner is the alarm owner responder's lane, named in the alarm's own text
-(OMN-28302). A request that does not write delivers nothing and keeps nothing.
+(OMN-28302). A condition the contract lists under ``declared_owners`` gets one MSG row to its declared lane
+once its episode is past the responder's first bound, redispatching past the second, whether or not the overlay
+routes it. A request that does not write delivers nothing and keeps nothing.
 """
 
 from __future__ import annotations
@@ -72,6 +74,7 @@ _OWNER_LAST = "owner_last"
 _FALLBACK_PENDING = "fallback_pending"
 _FALLBACK_LAST = "fallback_last"
 _REPEATED = "repeated"
+_DECLARED = "declared_owner"
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 _FAILURE_LIMIT = 300
 _ROW_BREAKERS = re.compile(r"\s+")
@@ -257,6 +260,9 @@ class HandlerLabAlarmDeliver:
         repeated: dict[str, dict[str, str]] = {
             key: dict(marks) for key, marks in dict(loaded.get(_REPEATED, {})).items()
         }
+        declared: dict[str, dict[str, str]] = {
+            key: dict(marks) for key, marks in dict(loaded.get(_DECLARED, {})).items()
+        }
         fallback_last: dict[str, str] = {
             key: stamped
             for key, stamped in dict(loaded.get(_FALLBACK_LAST, {})).items()
@@ -296,6 +302,11 @@ class HandlerLabAlarmDeliver:
             if key in active:
                 del active[key]
                 cleared.append(key)
+            declared.pop(key, None)
+        if request.outcome is EnumDeliveryCondition.OK:
+            for key in tuple(declared):
+                if key.startswith(prefix) and key not in active:
+                    del declared[key]
 
         work: dict[str, dict[str, str]] = dict(pending)
         owner_work: dict[str, dict[str, str]] = dict(owner_pending)
@@ -304,6 +315,16 @@ class HandlerLabAlarmDeliver:
             for alarm in request.alarms:
                 key = alarm.key
                 since = _parse(active[key]) if key in active else now
+                self._declared_owner(
+                    alarm,
+                    key=key,
+                    since=since,
+                    declared=declared,
+                    owner_work=owner_work,
+                    owner_pending=owner_pending,
+                    evidence=request.evidence,
+                    now=now,
+                )
                 if alarm.condition in self._owners.conditions:
                     # The alarm itself carries its owner: the post and both rows read the same detail.
                     alarm = alarm.model_copy(
@@ -440,6 +461,8 @@ class HandlerLabAlarmDeliver:
         }
         if open_marks:
             saved[_REPEATED] = open_marks
+        if declared:
+            saved[_DECLARED] = declared
         self._state.save(saved)
         deliveries = tuple(steps.values())
         failed = [d for d in deliveries if d.failure]
@@ -611,6 +634,44 @@ class HandlerLabAlarmDeliver:
             failure=failure,
         )
 
+    def _declared_owned(self, condition: str) -> bool:
+        return (
+            condition in self._owners.declared_conditions
+            and condition not in self._overlay.owner_routes
+        )
+
+    def _declared_owner(
+        self,
+        alarm: ModelLabAlarm,
+        *,
+        key: str,
+        since: datetime,
+        declared: dict[str, dict[str, str]],
+        owner_work: dict[str, dict[str, str]],
+        owner_pending: Mapping[str, dict[str, str]],
+        evidence: str,
+        now: datetime,
+    ) -> None:
+        if not self._declared_owned(alarm.condition):
+            return
+        marks = declared.setdefault(key, {})
+        marks.setdefault("since", _iso(since))
+        opened = _parse(marks["since"])
+        if now - opened < timedelta(hours=self._owners.owner_required_after_hours):
+            return
+        routed = marks.get("routed")
+        if routed is not None and now - _parse(routed) < timedelta(
+            hours=self._owners.redispatch_after_hours
+        ):
+            return
+        if key in owner_pending:
+            return
+        open_alarm = alarm.model_copy(
+            update={"detail": still_open(alarm.detail, since=opened, now=now)}
+        )
+        owner_work[key] = self._owner_entry(open_alarm, evidence, now, since=opened)
+        marks["routed"] = _iso(now)
+
     def _owned(self, condition: str) -> bool:
         return (
             condition in self._owners.conditions
@@ -731,7 +792,8 @@ class HandlerLabAlarmDeliver:
         settings = self._overlay.ledger
         route = self._overlay.owner_routes.get(entry["condition"])
         answered = entry["condition"] in self._owners.conditions
-        if route is None and not answered:
+        declared = self._declared_owned(entry["condition"])
+        if route is None and not answered and not declared:
             # The overlay no longer routes this condition: a kept entry has nothing left to deliver.
             return EnumDeliveryStep.NOT_DUE, "", ""
         request_id = str(
@@ -764,7 +826,9 @@ class HandlerLabAlarmDeliver:
             "evidence: {evidence}".format(**filled)
         )
         to_lane = (
-            self._responder_owner(
+            self._overlay.declared_owner_lane or self._owners.declared_lane
+            if declared
+            else self._responder_owner(
                 entry["condition"],
                 entry["subject"],
                 _parse(entry.get("since", entry["raised_at"])),
