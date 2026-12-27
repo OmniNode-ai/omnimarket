@@ -39,6 +39,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rol
     FileFailedRollAlarm,
     FilePinAlarm,
     FileRollHold,
+    FileRollWait,
     ModelCommandResult,
     RollLockBusyError,
     roll_lock,
@@ -59,6 +60,8 @@ EXIT_UNREADABLE = 3
 #: The state-directory files a scheduled run and a branch deploy share (OMN-27589).
 ROLL_LOCK_FILE = "roll.lock"
 BRANCH_PIN_FILE = "branch-pin.json"
+#: A recorded roll hold: the namespace takes no roll until the newest build holds its commit or it expires.
+ROLL_WAIT_FILE = "roll-hold.json"
 #: The build this namespace last passed its check on, which another namespace's update may follow (OMN-28156).
 PROVEN_BUILD_FILE = "proven-build.json"
 #: Every scheduled tick writes this into the state directory it uses. A branch deploy or release refuses a directory
@@ -167,6 +170,7 @@ def run_once(
         clock=lambda: datetime.now(UTC),
         hold=FileRollHold(state_dir / "held-roll.json"),
         pin=FileBranchPin(state_dir / BRANCH_PIN_FILE),
+        wait=FileRollWait(state_dir / ROLL_WAIT_FILE),
         pin_alarm=FilePinAlarm(state_dir / "pin-alarm.json"),
         proven=FileProvenBuild(state_dir / PROVEN_BUILD_FILE),
         registry_root=registry_root,

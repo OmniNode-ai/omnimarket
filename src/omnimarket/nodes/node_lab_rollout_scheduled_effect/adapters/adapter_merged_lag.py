@@ -137,6 +137,12 @@ class GitMergedHistory:
         self._git("cat-file", "-e", f"{commit}^{{commit}}")
         return self._missing(commit, paths)
 
+    def holds(self, commit: str, wanted: str) -> bool:
+        """True when ``commit`` holds ``wanted``; raises when the clone lacks either one."""
+        for sha in (commit, wanted):
+            self._git("cat-file", "-e", f"{sha}^{{commit}}")
+        return self._git("rev-list", "--count", f"{commit}..{wanted}").strip() == "0"
+
     def _missing(
         self, commit: str, paths: tuple[str, ...]
     ) -> tuple[ModelMergedChange, ...]:

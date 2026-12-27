@@ -44,6 +44,7 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.controller_tick_environment import controller_tick_environment
 from omnimarket.handlers.overlay_store.snapshot_document import (
     StoreSnapshotUnusableError,
     read_snapshot_overlay,
@@ -312,7 +313,10 @@ def build_controller_plan(cfg: dict[str, Any]) -> ModelLandingPassPlan:
         steps=ModelLandingPassSteps(
             decide=tuple(tick["steps"]["decide"]),
             act=tuple(cfg["steps"]["act"]),
+            sweep_shadow=tuple(tick["steps"]["sweep_shadow"]),
         ),
+        sweep_shadow_timeout_seconds=int(tick["sweep_shadow"]["step_timeout_seconds"]),
+        sweep_shadow_max_attempts=int(tick["sweep_shadow"]["step_max_attempts"]),
         act_enabled=False,
         act_kinds=tuple(str(k) for k in cfg["act_kinds"]),
         step_timeout_seconds=int(tick["step_timeout_seconds"]),
@@ -320,23 +324,9 @@ def build_controller_plan(cfg: dict[str, Any]) -> ModelLandingPassPlan:
     )
 
 
-_ENV_LINE = re.compile(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
-
-
 def tick_environment(command: ModelLandingControllerTickCommand) -> dict[str, str]:
-    """The tick's environment: each named env file that exists (``NAME=value`` lines, ``export`` and quotes allowed,
-    comments skipped), then the command's own variables over them."""
-    merged: dict[str, str] = {}
-    for name in command.env_files:
-        try:
-            lines = Path(name).read_text(encoding="utf-8").splitlines()
-        except OSError:
-            continue
-        for line in lines:
-            match = _ENV_LINE.match(line)
-            if match and not line.lstrip().startswith("#"):
-                merged[match.group(1)] = match.group(2).strip("\"'")
-    return {**merged, **command.env}
+    """The tick's environment: its env files, then the command's own variables over them."""
+    return controller_tick_environment(command.env_files, command.env)
 
 
 def effective_read_routing(declared: Mapping[str, Any]) -> dict[str, Any]:

@@ -16,6 +16,8 @@ from omnibase_core.models.ticket.model_ticket_contract import ModelTicketContrac
 from omnibase_core.models.ticket.model_ticket_draft import ModelTicketDraft
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.models.model_requirement_report import ModelRequirementReport
+
 _TICKET_IO_DEFAULTS = yaml.safe_load(
     (files("omnimarket.models") / "contract.yaml").read_text(encoding="utf-8")
 )["ticket_io"]
@@ -43,6 +45,7 @@ class EnumTicketOperation(StrEnum):
     SEARCH = "search"
     REPLACE_CRITERION = "replace_criterion"
     REMOVE_CRITERION = "remove_criterion"
+    LIST_COMMENTS = "list_comments"
 
 
 def _is_utc_day(value: str) -> bool:
@@ -77,6 +80,7 @@ class ModelTicketBatchEntry(BaseModel):
     read: bool
     ticket_status: str = ""
     assignee: str = ""
+    assignee_id: str = ""
     title: str = ""
     ticket_url: str = ""
     unread_reason: str = Field(
@@ -157,6 +161,19 @@ class ModelTicketSearchEntry(BaseModel):
         default="", description="The parent's identifier, empty when none."
     )
     ticket_url: str = ""
+
+
+class ModelTicketCommentEntry(BaseModel):
+    """One comment created after a cutoff (OMN-28386). Only its first line is carried."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    comment_id: str
+    ticket_id: str = Field(default="", description="Empty for a comment on no ticket.")
+    first_line: str = Field(
+        default="", description="The body's first line, cut at 300."
+    )
+    created_at: str
 
 
 class ModelCreateTicketRequest(BaseModel):
@@ -242,6 +259,11 @@ class ModelCreateTicketRequest(BaseModel):
         ge=1,
         le=MAX_SEARCH_LIMIT,
         description=f"Most tickets a search returns, 1 to {MAX_SEARCH_LIMIT} (search).",
+    )
+    since: AwareDatetime | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="list_comments: only comments created after this instant.",
     )
     repo: str | None = Field(default=None, description="Primary repo for scoping.")
     parent: str | None = Field(default=None, description="Parent ticket ID (OMN-XXXX).")
@@ -342,6 +364,14 @@ class ModelCreateTicketRequest(BaseModel):
             raise ValueError("state is only valid with operation=transition or search")
         if (self.query or self.assignee) and op is not EnumTicketOperation.SEARCH:
             raise ValueError("query and assignee are only valid with operation=search")
+        if op is EnumTicketOperation.LIST_COMMENTS:
+            if self.since is None:
+                raise ValueError("operation=list_comments requires since")
+            if self.ticket_id:
+                raise ValueError("list_comments takes since, not ticket_id")
+            return self
+        if self.since is not None:
+            raise ValueError("since is only valid with operation=list_comments")
         if op is EnumTicketOperation.REPAIR_PROJECT:
             if not _is_utc_day(self.day):
                 raise ValueError(
@@ -451,6 +481,10 @@ class ModelCreateTicketResult(BaseModel):
     ticket_status: str = Field(default="", description="Workflow state name (read).")
     assignee: str = Field(
         default="", description="Assignee name, empty when unassigned (read)."
+    )
+    assignee_id: str = Field(
+        default="",
+        description="read: the assignee's tracker id; empty when unassigned or not read.",
     )
     chain_read: bool = Field(
         default=False,
@@ -562,4 +596,22 @@ class ModelCreateTicketResult(BaseModel):
     matches: list[ModelTicketSearchEntry] = Field(
         default_factory=list,
         description="search: the tickets that matched, best match first, at most the request's limit.",
+    )
+    comments: list[ModelTicketCommentEntry] | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="list_comments: the comments created after since, in every team.",
+    )
+    requirement_report: ModelRequirementReport | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description=(
+            "create: what the ticket closer reads in the filed description. It never "
+            "refuses a create (OMN-28564)."
+        ),
+    )
+    comments_complete: bool | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="list_comments: False when pages were left unread.",
     )

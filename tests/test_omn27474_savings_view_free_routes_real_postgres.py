@@ -15,13 +15,21 @@ both readings agreeing on 0 would pass equality alone.
 Failure modes, each a case below:
   R1  a run on the local route or the cheap_frontier route with no stored cost or a stored 0 counts as unpriced
       in the view or in the refresh (the rule missing from either side, or the refresh not reading the route);
-  R2  a ":free" model id on the customer's tenant_overlay route, or an unlisted model on a paid route, counts as
-      priced (the rule wider than the routes the routing settings declare);
+  R2  a ":free" model id with no stored cost on the customer's tenant_overlay route, a paid model's stored zero
+      there, or an unlisted model on a paid route, counts as priced (the rule wider than the routes the routing
+      settings declare);
+  R6  (AC38, operator ruling 2026-12-24) a ":free" model id with a stored cost of exactly 0 and tokens on the
+      customer's tenant_overlay route counts as unpriced in the view or in the refresh, with or without the
+      recorded tier type metered (the dev run of 2026-12-24);
   R3  a recorded tier type is overridden by today's registry, either way;
   R4  a positive cost on a free route is taken as a price;
   R5  (spec r5 AC15) a customer-key run that records its BYOK backend, on a model the provider catalogue or
       models.dev lists at $0, counts as priced in the refresh while the view, pricing only from the manifest,
-      counts it unpriced -- one run, two readings.
+      counts it unpriced -- one run, two readings. Since AC38 prices a ":free" id's stored zero itself,
+      R5 runs on an id not named ":free" that the catalogue lists at $0.
+  R7  (review 2026-12-25) a positive cost on a ":free" id, recorded with the metered source on the
+      customer's key, is spend in the refresh while the view leaves it unpriced; or a model the pricing
+      manifest prices above zero has its stored zero on the customer's route taken as $0 in either reading.
 """
 
 from __future__ import annotations
@@ -33,6 +41,7 @@ import asyncpg
 import pytest
 
 import tests.test_omn26444_shared_savings_unpriced_matches_refresh_real_postgres as omn26444
+from omnimarket import pricing
 
 WHEN = omn26444.WHEN
 _refresh = omn26444._refresh
@@ -54,6 +63,22 @@ CASES: dict[str, tuple[str, Decimal | None, str, str | None, int, int]] = {
     "frontier_route_free_id_no_cost": (FREE_ID, None, "cheap_frontier", None, 10, 0),
     "free_id_on_tenant_overlay_zero_cost": (
         FREE_ID,
+        Decimal("0"),
+        "tenant_overlay",
+        None,
+        10,
+        0,
+    ),
+    "free_id_on_tenant_overlay_zero_cost_metered_type": (
+        FREE_ID,
+        Decimal("0"),
+        "tenant_overlay",
+        "metered",
+        10,
+        0,
+    ),
+    "unlisted_zero_on_tenant_overlay": (
+        UNLISTED,
         Decimal("0"),
         "tenant_overlay",
         None,
@@ -105,8 +130,65 @@ async def test_the_view_and_the_refresh_price_a_free_route_alike(
     assert (view, refresh) == (expected, expected), (case, view, refresh, expected)
 
 
-#: OMN-27474 spec r5 AC15: a neutral ":free" id on the OpenRouter BYOK backend; the test fixes its catalogue price at $0.
-BYOK_FREE_MODEL = "vendor/neutral-model:free"
+def _manifest_paid_model() -> str:
+    """A model the real pricing manifest prices above zero; the store fills it into savings_priced_models."""
+    table = pricing._load_table()
+    return next(
+        name
+        for name, entry in sorted(table.models.items())
+        if entry.input_cost_per_1k > 0 and entry.output_cost_per_1k > 0
+    )
+
+
+# R7 case: (model, or None for the manifest's paid model, cost, cost_tier_type, cost_measurement_source)
+UNKNOWN_CASES: dict[str, tuple[str | None, Decimal, str | None, str]] = {
+    "free_id_positive_metered_cost": (FREE_ID, Decimal("0.0042"), None, "metered"),
+    "free_id_positive_metered_cost_metered_type": (
+        FREE_ID,
+        Decimal("0.0042"),
+        "metered",
+        "metered",
+    ),
+    "listed_paid_zero": (None, Decimal("0"), None, "no_cost_model"),
+    "listed_paid_zero_metered_type": (None, Decimal("0"), "metered", "metered"),
+}
+
+
+@pytest.mark.parametrize("case", list(UNKNOWN_CASES))
+async def test_a_free_ids_positive_cost_and_a_listed_paid_zero_stay_unpriced_in_both(
+    case: str,
+    store: asyncpg.Connection,
+) -> None:
+    model, cost, tier_type, source = UNKNOWN_CASES[case]
+    model = model or _manifest_paid_model()
+    tenant = uuid.uuid4()
+    run = str(uuid.uuid4())
+    await store.execute(
+        """
+        INSERT INTO delegation_events (
+            correlation_id, session_id, tenant_id, task_type, delegated_to,
+            model_name, quality_gate_passed, cost_usd, cost_savings_usd,
+            tokens_input, tokens_output, timestamp, created_at,
+            cost_measurement_source, data_source, cost_tier_name, cost_tier_type
+        ) VALUES ($1, $1, $2, 'research', $3, $3, TRUE, $4::numeric, 0, 10, 10, $5, $5,
+                  $6, 'real', 'tenant_overlay', $7)
+        """,
+        run,
+        str(tenant),
+        model,
+        cost,
+        WHEN,
+        source,
+        tier_type or "",
+    )
+    view = await _view_count(store, tenant)
+    refresh = await _refresh(tenant, store)
+    assert (view, refresh) == (1, 1), (case, view, refresh)
+
+
+#: OMN-27474 spec r5 AC15: a neutral id not named ":free" on the OpenRouter BYOK backend; the test fixes its
+#: catalogue price at $0. (AC38 prices a ":free" id's stored zero itself, before any catalogue read.)
+BYOK_FREE_MODEL = "vendor/neutral-promo-model"
 BYOK_BACKEND = "byok-openrouter"
 
 

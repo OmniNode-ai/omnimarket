@@ -99,6 +99,10 @@ class SettingBaseRevisionStaleError(OverlaySettingSetRefusedError):
     """The caller named the revision its value was read from and the store holds a newer one: the value may undo it."""
 
 
+class SettingBaseDigestMismatchError(SettingBaseRevisionStaleError):
+    """The caller named the digest of the record it read and the store holds another document at that revision."""
+
+
 class SettingReplyTimeoutError(NodeOverlayError):
     """The write was published and no reply came; the store may or may not hold it, and the message names its id."""
 
@@ -235,7 +239,10 @@ class HandlerOverlaySettingSet:
                     attempts=attempt,
                     removed=request.remove,
                 )
-            if request.expected_revision is not None:
+            if (
+                request.expected_revision is not None
+                or request.expected_digest is not None
+            ):
                 # The caller's value was computed from the revision it named; building it again on a newer one would undo that.
                 raise SettingBaseRevisionStaleError(
                     f"{request.overlay_id}: {request.key} was read at revision {request.expected_revision} and the store "
@@ -263,9 +270,10 @@ class HandlerOverlaySettingSet:
                     f"{request.overlay_id}: the store holds no record of this overlay, so there is no value of "
                     f"{request.key} to remove; nothing was written"
                 )
-            if request.expected_revision:
+            if request.expected_revision or request.expected_digest:
                 raise SettingBaseRevisionStaleError(
-                    f"{request.overlay_id}: {request.key} was read at revision {request.expected_revision} and the read "
+                    f"{request.overlay_id}: {request.key} was read at revision {request.expected_revision}, digest "
+                    f"{request.expected_digest}, and the read "
                     "found no record of the overlay; nothing was written"
                 )
             if spec.first_document is None:
@@ -286,6 +294,14 @@ class HandlerOverlaySettingSet:
                 raise SettingBaseRevisionStaleError(
                     f"{request.overlay_id}: {request.key} was read at revision {request.expected_revision} and the store "
                     f"holds revision {held_revision}; read it again and set it again; nothing was written"
+                )
+            held_digest = str(live["digest"])
+            if request.expected_digest is not None and not held_digest.startswith(
+                request.expected_digest
+            ):
+                raise SettingBaseDigestMismatchError(
+                    f"{request.overlay_id}: {request.key} was read from digest {request.expected_digest} and the store "
+                    f"holds digest {held_digest[:12]} at revision {held_revision}; nothing was written"
                 )
             live_loaded_at = datetime.fromisoformat(str(live["loaded_at"]))
             age = (now - live_loaded_at).total_seconds()
@@ -421,6 +437,7 @@ __all__ = [
     "ProtocolOverlayBus",
     "ProtocolPendingReply",
     "ProtocolWriteReplies",
+    "SettingBaseDigestMismatchError",
     "SettingBaseRevisionStaleError",
     "SettingNotDeclaredError",
     "SettingParentMissingError",

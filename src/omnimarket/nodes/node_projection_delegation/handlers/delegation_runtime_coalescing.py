@@ -8,7 +8,7 @@ never goes through ``run()``, which is where the OMN-22874 coalescer was
 enabled, so every delegation write re-read the four whole-table aggregate views
 before its offset commit: 4 to 33 s per ``delegate-skill-completed`` message on
 the dev lane. This base class enables the coalescer on the first delivery. The
-republish then runs once per contract window, off the commit path, and is drained
+republish then runs once per stored interval, off the commit path, and is drained
 when the runtime closes the writer.
 """
 
@@ -52,17 +52,15 @@ class CoalescingProjectionBase(BaseProjectionRunner):
         return pairs
 
     async def run(self) -> None:
-        if self._coalescer.window_s is not None:
-            self._coalescer.enable()
+        self._coalescer.enable()
         await super().run()
 
     async def project_runtime_event(
         self, topic: str, data: dict[str, Any], meta: MessageMeta
     ) -> bool:
         """Apply one runtime delivery with the aggregate republish off its commit path."""
-        if self._coalescer.window_s is not None and not self._coalescer.enabled:
-            self._coalescer.enable()
-        self._kept_across_deliveries = self._coalescer.enabled
+        self._coalescer.enable()
+        self._kept_across_deliveries = True
         return await super().project_runtime_event(topic, data, meta)
 
     async def close_runtime_resources(self) -> None:

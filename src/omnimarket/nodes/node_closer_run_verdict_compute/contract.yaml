@@ -1,0 +1,128 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_closer_run_verdict_compute
+contract_name: node_closer_run_verdict_compute
+node_name: node_closer_run_verdict_compute
+contract_version: &id001
+  major: 0
+  minor: 1
+  patch: 0
+node_type: compute
+node_version: *id001
+description: Answer from the listed tickets, the errors and the tickets not reached whether a ticket closer run
+  is completed, degraded or failed, with the reason and the counts. No I/O, no clock, no state.
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+  - operation: closer_run_verdict
+    handler:
+      name: CloserRunVerdict
+      module: omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_run_verdict
+    input_model: omnimarket.models.closer_run_verdict.ModelCloserRunVerdictRequest
+    output_model: omnimarket.models.closer_run_verdict.ModelCloserRunVerdictResult
+handler:
+  module: omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_run_verdict
+  class: CloserRunVerdict
+  input_model: omnimarket.models.closer_run_verdict.ModelCloserRunVerdictRequest
+input_model:
+  name: ModelCloserRunVerdictRequest
+  module: omnimarket.models.closer_run_verdict
+output_model:
+  name: ModelCloserRunVerdictResult
+  module: omnimarket.models.closer_run_verdict
+inputs:
+  listed:
+    type: list[str]
+    required: true
+    description: Ids of the tickets the run took up.
+  errors:
+    type: dict[str, str]
+    required: true
+    description: Error text of each ticket that could not be read or decided, by id.
+  not_reached:
+    type: list[str]
+    required: true
+    description: Ids left when the run's time was over.
+outputs:
+  verdict:
+    type: enum
+    required: true
+    enum:
+    - completed
+    - degraded
+    - failed
+    description: State of the run.
+  reason:
+    type: enum
+    required: true
+    enum:
+    - nothing_listed
+    - all_checked
+    - none_checked
+    - some_errored
+    - not_all_reached
+    description: Why the run has that state.
+  checked:
+    type: int
+    required: true
+    description: Listed tickets that were checked.
+  errored:
+    type: int
+    required: true
+    description: Listed tickets that ended in an error.
+  unreached:
+    type: int
+    required: true
+    description: Listed tickets that were not reached.
+  common_error:
+    type: str
+    required: true
+    nullable: true
+    description: The error text every errored ticket shares, when at least two errored.
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  side_effects: []
+  runtime_profiles:
+  - main
+runtime_profiles:
+- main
+event_bus:
+  subscribe_topics:
+  - onex.cmd.omnimarket.closer-run-verdict-requested.v1
+  publish_topics:
+  - onex.evt.omnimarket.closer-run-verdict-completed.v1
+terminal_event: onex.evt.omnimarket.closer-run-verdict-completed.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.closer-run-verdict-requested.v1
+  callers:
+    - path: src/omnimarket/nodes/node_sprint_closer_effect/runtime_sprint_closer.py
+  on_demand:
+    command: uv run onex node node_closer_run_verdict_compute --input <request.json>
+    owner: OmniNode Platform Team
+externally_consumed_topics:
+- onex.evt.omnimarket.closer-run-verdict-completed.v1
+broker_acl_grants:
+- principal: ${ONEX_ACL_RUNTIME_PRINCIPAL}
+  grants:
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.cmd.omnimarket.closer-run-verdict-requested.v1
+    operation: READ
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.cmd.omnimarket.closer-run-verdict-requested.v1
+    operation: DESCRIBE
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.evt.omnimarket.closer-run-verdict-completed.v1
+    operation: WRITE
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.evt.omnimarket.closer-run-verdict-completed.v1
+    operation: DESCRIBE
+metadata:
+  ticket: OMN-28381
+  transport_type: kafka
+lifecycle: experimental

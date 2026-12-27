@@ -12,6 +12,10 @@ from omnimarket.models.lab_alarm_delivery import (
     ModelLabAlarmDeliveryRequest,
     ModelLabAlarmDeliveryResult,
 )
+from omnimarket.models.model_host_down import (
+    ModelHostDownReading,
+    ModelHostDownRequest,
+)
 from omnimarket.models.model_repo_write_io import ModelRepoWriteRunner
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby import (
     ModelDbPrimaryReading,
@@ -265,18 +269,32 @@ class ProtocolCanaryRunSource(Protocol):
         ...
 
 
-class LedgerUnreadableError(Exception):
-    """The ledger file could not be read, or its tail holds no canonical row."""
+class ProtocolLabHostRow(Protocol):
+    """One row of the lab host table, as far as the host-down condition reads it."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def target(self) -> str: ...
+
+    @property
+    def available(self) -> bool: ...
+
+
+class ProtocolLabHostTable(Protocol):
+    @property
+    def hosts(self) -> Sequence[ProtocolLabHostRow]: ...
+
+
+class ProtocolHostDownCompute(Protocol):
+    def handle(self, request: ModelHostDownRequest) -> ModelHostDownReading:
+        """Each observed host's state under the down rule."""
+        ...
 
 
 class ProjectionUnreadableError(Exception):
     """The projection's newest row could not be read."""
-
-
-class ProtocolLedgerNewestReader(Protocol):
-    def newest(self) -> tuple[datetime, str]:
-        """The timestamp and row type of the ledger's newest canonical row; raises LedgerUnreadableError."""
-        ...
 
 
 class ProtocolProjectionNewestReader(Protocol):
@@ -507,7 +525,6 @@ __all__ = [
     "JobsUnreadableError",
     "K3sDatastoreUnreadableError",
     "LaneDispatchError",
-    "LedgerUnreadableError",
     "ListenerRefusedError",
     "ListenerUnresolvableError",
     "ManifestUnreachableError",
@@ -531,13 +548,15 @@ __all__ = [
     "ProtocolHandoffRowReader",
     "ProtocolHeartbeatSource",
     "ProtocolHeldStateStore",
+    "ProtocolHostDownCompute",
     "ProtocolHouseRouteRowReader",
     "ProtocolHygieneLastRunSource",
     "ProtocolJobReader",
     "ProtocolK3sDatastoreReader",
+    "ProtocolLabHostRow",
+    "ProtocolLabHostTable",
     "ProtocolLabPassReceiptSource",
     "ProtocolLaneDispatcher",
-    "ProtocolLedgerNewestReader",
     "ProtocolListenerProbe",
     "ProtocolManifestCache",
     "ProtocolManifestSource",

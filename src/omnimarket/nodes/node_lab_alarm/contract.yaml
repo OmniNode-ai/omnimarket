@@ -70,10 +70,9 @@ description: >
   surface is INDETERMINATE. A breach alarms after the overlay's persist_runs consecutive runs.
 
   The work-ledger-projection-stale condition (HandlerWorkLedgerProjectionStale, verb work-ledger-projection-stale,
-  OMN-24400) compares the newest canonical row of the rolling ledger file with the newest row of the work-ledger
-  projection, asked of the work-ledger query node. A projection behind the file by more than the overlay's bound is a
-  breach, alarming after persist_runs consecutive runs; an unreadable file or projection is INDETERMINATE. It measures
-  file-versus-projection freshness only, never the liveness of the emit path.
+  OMN-24400, OMN-28167) reads the age of the newest stored ledger row from the live source, the work-ledger query node.
+  A newest row older than the overlay's bound, no row in the overlay's window, or a source that cannot be read is a
+  breach, alarming after persist_runs consecutive runs: an unreadable source is itself an alarm. No ledger file is read.
 
   The lane-drift and container-unhealthy conditions (HandlerLaneCensus, verbs lane-drift and container-unhealthy, OMN-24425)
   read one lane census snapshot, from the overlay's file or declared command. A finding of container_unhealthy kind alarms the
@@ -127,6 +126,13 @@ description: >
   each node the API server answers it cannot reach (502 or a dial error), one subject per node, cleared by that node's next
   successful read; OK when every Ready kubelet answered; INDETERMINATE when a read was not made (no permission, the API
   server down, no node list), never healthy.
+
+  The host-down condition (HandlerHostDownAlarm, verb host-down, OMN-28167) connects to every available row of the lab host
+  table from the host that runs it and applies node_host_down_compute's down rule. It is ALARM for each host silent past the
+  overlay's bound, one subject per host, cleared by that host's next answer; ALARM about the observer when the table cannot
+  be read or no host answers it for the bound; OK when every host answered or is still inside the bound; INDETERMINATE when
+  a probe could not run. It reads no metrics server and no other host's state, so the same verb runs on several hosts, each
+  posting its own episode. With no delivery wired a down host is a named failure of the run.
 
   The idle-runner-waiting-job condition (HandlerIdleRunnerWaitingJob, verb idle-runner-waiting-job, OMN-28201) reads the
   organization's runners once (the write node's runner_list) and each overlay repository's queued jobs once (the gateway
@@ -231,6 +237,10 @@ cli_handlers:
     handler:
       name: HandlerNodeUnreachable
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_node_unreachable
+  - operation: host_down
+    handler:
+      name: HandlerHostDownAlarm
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_host_down_alarm
   - operation: delegation_consumer_live
     handler:
       name: HandlerDelegationConsumerLive
@@ -372,6 +382,10 @@ topics:
   node_unreachable_run_started: onex.evt.omnimarket.lab-alarm-node-unreachable-started.v1
   node_unreachable_run_completed: onex.evt.omnimarket.lab-alarm-node-unreachable-completed.v1
   node_unreachable_run_failed: onex.evt.omnimarket.lab-alarm-node-unreachable-failed.v1
+  host_down_requested: onex.cmd.omnimarket.lab-alarm-host-down-requested.v1
+  host_down_run_started: onex.evt.omnimarket.lab-alarm-host-down-started.v1
+  host_down_run_completed: onex.evt.omnimarket.lab-alarm-host-down-completed.v1
+  host_down_run_failed: onex.evt.omnimarket.lab-alarm-host-down-failed.v1
   delegation_consumer_live_requested: onex.cmd.omnimarket.lab-alarm-delegation-consumer-live-requested.v1
   delegation_consumer_live_run_started: onex.evt.omnimarket.lab-alarm-delegation-consumer-live-started.v1
   delegation_consumer_live_run_completed: onex.evt.omnimarket.lab-alarm-delegation-consumer-live-completed.v1
@@ -421,6 +435,9 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-node-unreachable-started.v1
   - onex.evt.omnimarket.lab-alarm-node-unreachable-completed.v1
   - onex.evt.omnimarket.lab-alarm-node-unreachable-failed.v1
+  - onex.evt.omnimarket.lab-alarm-host-down-started.v1
+  - onex.evt.omnimarket.lab-alarm-host-down-completed.v1
+  - onex.evt.omnimarket.lab-alarm-host-down-failed.v1
   - onex.evt.omnimarket.lab-alarm-delegation-consumer-live-started.v1
   - onex.evt.omnimarket.lab-alarm-delegation-consumer-live-completed.v1
   - onex.evt.omnimarket.lab-alarm-delegation-consumer-live-failed.v1
@@ -534,7 +551,7 @@ alarm_sources:
   - {condition: delegation_consumer_live, severity: page, review_name: "none (no live member consumes the delegate-skill topic)", basis: default, posts_via: router, operation: delegation_consumer_live,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_delegation_consumer_live.py:42}
   - {condition: work_ledger_projection_stale, severity: page, review_name: STALE PROJECTION (hook capture feed dead), basis: nearest, posts_via: router, operation: work_ledger_projection_stale,
-     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_work_ledger_projection_stale.py:47}
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_work_ledger_projection_stale.py:45}
   - {condition: lane_drift, severity: drop, review_name: host-drift other, basis: nearest, posts_via: router, operation: lane_drift,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/models/model_lab_alarm_lane_census.py:15}
   - {condition: container_unhealthy, severity: fix-cause, review_name: host-drift unit failed, basis: nearest, posts_via: router, operation: container_unhealthy,
@@ -562,6 +579,8 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_k3s_datastore.py:47}
   - {condition: node_unreachable, severity: page, review_name: "none (a Ready lab node whose kubelet the API server cannot reach)", basis: default, posts_via: router, operation: node_unreachable,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_node_unreachable.py:43}
+  - {condition: host_down, severity: page, review_name: "none (a lab host stopped answering its observers)", basis: default, posts_via: router, operation: host_down,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_host_down_alarm.py:54}
   - {condition: idle_runner_waiting_job, severity: fix-cause, review_name: none (CI runners of one label idle while jobs of another wait past the bound), basis: default, posts_via: router, operation: idle_runner_waiting_job,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_idle_runner_waiting_job.py:45,
      cause: "idle runners of one label cannot take another label's jobs (15 merge queue runners idle, 196 runs queued, 2026-12-23T00:55Z); move capacity or relabel"}

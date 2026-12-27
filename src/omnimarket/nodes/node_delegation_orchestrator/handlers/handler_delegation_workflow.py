@@ -226,6 +226,9 @@ from omnimarket.models.delegation.model_transition_decision import (
 from omnimarket.models.delegation.quality_bar_evidence import (
     format_quality_bar_labels,
 )
+from omnimarket.models.delegation.wire.model_delegate_skill_response import (
+    names_unanswered_settings_store,
+)
 from omnimarket.models.delegation.wire.model_named_test_run_request import (
     EnumNamedTestRunStatus,
     ModelNamedTestFile,
@@ -1740,6 +1743,30 @@ _TEXT_OUTPUT_SHAPES = frozenset(
 )
 
 
+def _load_reask_directives() -> Mapping[str, str]:
+    """The contract's rule text per blocking rule a re-ask states (OMN-18925)."""
+    with _CONTRACT_PATH.open(encoding="utf-8") as handle:
+        return dict(yaml.safe_load(handle)["reask_directives"])
+
+
+_REASK_DIRECTIVES = _load_reask_directives()
+
+
+def _with_reask_directives(workflow: DelegationWorkflowState, prompt: str) -> str:
+    """Append the text of each rule an earlier attempt of this run failed.
+
+    OMN-18925. Read from the attempt history's rule names, never from the
+    refused answer. A first ask has no history and is returned unchanged.
+    """
+    failed = {
+        rule
+        for attempt in workflow.escalation_history
+        for rule in attempt.deterministic_failure_rules
+    }
+    texts = [text for rule, text in _REASK_DIRECTIVES.items() if rule in failed]
+    return "\n\n".join([prompt, *texts])
+
+
 def _outbound_user_prompt(
     workflow: DelegationWorkflowState,
     decision: ModelRoutingDecision,
@@ -1784,7 +1811,7 @@ def _outbound_user_prompt(
         and decision.requested_shape is not EnumRequestedResponseShape.CONVERSATIONAL
         else None
     )
-    return compose_user_prompt_with_output_directives(
+    user_prompt = compose_user_prompt_with_output_directives(
         # OMN-19432: a class that declares ``prompt_shape: facts_first`` states
         # the facts computed from the prompt before it; the prompt follows
         # unchanged, and a class that declares nothing gets it byte-identical.
@@ -1799,6 +1826,7 @@ def _outbound_user_prompt(
         acceptance_directives=acceptance,
         text_shape_instruction=text_shape_instruction,
     )
+    return _with_reask_directives(workflow, user_prompt)
 
 
 def _evaluate_compliance(
@@ -1981,19 +2009,27 @@ _USAGE_COST_TOLERANCE_USD = 1e-9
 
 
 def _usage_source(
-    measurement: ModelActualCostMeasurement, *, served_tokens: int
+    measurement: ModelActualCostMeasurement, *, served_tokens: int, model_id: str
 ) -> EnumUsageSource:
     """MEASURED when the call was priced, UNKNOWN when it was not (the local rule, OMN-21260).
 
-    A zero is measured only on a route declared free or local that served tokens
-    (TI6, the rule ``priced_spend`` applies to the runs row); any other zero is an
-    unpriced call, never a measured $0.
+    A zero is measured on a route declared free or local that served tokens (TI6),
+    and on a model id ending ":free" that served tokens when a cost model priced
+    it (OMN-27474 AC38): the rule ``priced_spend`` applies to the runs row, which
+    stores a ``no_cost_model`` zero as no cost. Any other zero is an unpriced call,
+    never a measured $0.
     """
     if measurement.cash_cost_usd > 0:
         return EnumUsageSource.MEASURED
     if (
         measurement.cost_tier_type == EnumTierCostType.FREE_LOCAL.value
         and served_tokens > 0
+    ):
+        return EnumUsageSource.MEASURED
+    if (
+        served_tokens > 0
+        and measurement.cost_measurement_source != "no_cost_model"
+        and model_id.strip().casefold().endswith(":free")
     ):
         return EnumUsageSource.MEASURED
     return EnumUsageSource.UNKNOWN
@@ -2046,7 +2082,9 @@ def _usage_call_events(
         completion_tokens=served_completion_tokens,
         cost_usd=cost.cash_cost_usd,
         usage_source=_usage_source(
-            cost, served_tokens=served_prompt_tokens + served_completion_tokens
+            cost,
+            served_tokens=served_prompt_tokens + served_completion_tokens,
+            model_id=model_id or "",
         ),
     )
     # The hoist replaced the top level with one history tier and nothing else.
@@ -2476,6 +2514,7 @@ def _v2_quality_bar_evaluation(
 def _inference_failure_cause(
     workflow: DelegationWorkflowState,
     failure_class: EnumDelegationFailureClass | None,
+    error_message: str,
 ) -> EnumDelegationTerminalFailureCause | None:
     """The cause of a run whose LAST rung's inference call failed.
 
@@ -2506,6 +2545,9 @@ def _inference_failure_cause(
         return EnumDelegationTerminalFailureCause.QUALITY_GATE_REFUSED
     if workflow.escalation_history and workflow.escalation_history[-1].truncated:
         return EnumDelegationTerminalFailureCause.QUALITY_GATE_REFUSED
+    # OMN-21370: the effect could not read its settings; no provider failed.
+    if names_unanswered_settings_store(error_message):
+        return EnumDelegationTerminalFailureCause.SETTINGS_STORE_UNAVAILABLE
     if failure_class is EnumDelegationFailureClass.RATE_LIMITED:
         return EnumDelegationTerminalFailureCause.PROVIDER_QUOTA_EXHAUSTED
     if failure_class is EnumDelegationFailureClass.PROVIDER_AUTH_FAILED:
@@ -2518,6 +2560,26 @@ def _inference_failure_cause(
         for marker in _EMPTY_INFERENCE_RESPONSE_MARKERS
     ):
         return EnumDelegationTerminalFailureCause.PROVIDER_ERROR
+    return None
+
+
+# Held by name: the inventory script reads the class's module path in a node's
+# source as that node reading a settings table, which this one does not.
+_SETTINGS_STORE_UNANSWERED_CLASS = "NodeOverlayStoreUnansweredError"
+
+
+def _boundary_failure_cause(
+    terminal: ModelBoundaryFailureTerminal,
+) -> EnumDelegationTerminalFailureCause | None:
+    """The cause a leg's boundary failure states, or ``None`` (OMN-21370).
+
+    The boundary names the raised class; a wrapped raise keeps only the words.
+    """
+    if (
+        terminal.failure_class == _SETTINGS_STORE_UNANSWERED_CLASS
+        or names_unanswered_settings_store(terminal.failure_reason)
+    ):
+        return EnumDelegationTerminalFailureCause.SETTINGS_STORE_UNAVAILABLE
     return None
 
 
@@ -4111,6 +4173,7 @@ class HandlerDelegationWorkflow:
             # a RE-ROUTE still has to carry.
             escalation_history=history_dicts,
             terminal_failure_reason=terminal_failure_reason,
+            terminal_failure_cause=_boundary_failure_cause(terminal),
             routing_tiers_hash=None,
             escalation_config_hash=None,
             attempts_count=workflow.compliance_attempts or 1,
@@ -4658,7 +4721,10 @@ class HandlerDelegationWorkflow:
                 # response to grade. The failure class says why, operationally.
                 quality_score=None,
                 operational_outcome=_operational_outcome_for_inference_failure(
-                    failure_class, _inference_failure_cause(workflow, failure_class)
+                    failure_class,
+                    _inference_failure_cause(
+                        workflow, failure_class, response.error_message
+                    ),
                 ),
                 content_verdict=EnumDelegationContentVerdict.NOT_APPLICABLE,
                 latency_ms=elapsed_ms,
@@ -4679,7 +4745,7 @@ class HandlerDelegationWorkflow:
                 escalation_history=history_dicts,
                 terminal_failure_reason=terminal_failure_reason,
                 terminal_failure_cause=_inference_failure_cause(
-                    workflow, failure_class
+                    workflow, failure_class, response.error_message
                 ),
                 routing_tiers_hash=self._routing_tiers_hash(),
                 escalation_config_hash=None,
@@ -6562,7 +6628,9 @@ class HandlerDelegationWorkflow:
             completion_tokens=completion_tokens,
             cost_usd=measurement.cash_cost_usd,
             usage_source=_usage_source(
-                measurement, served_tokens=prompt_tokens + completion_tokens
+                measurement,
+                served_tokens=prompt_tokens + completion_tokens,
+                model_id=recorded.model_used,
             ),
         )
         return measurement.cash_cost_usd
@@ -6658,6 +6726,21 @@ class HandlerDelegationWorkflow:
             10,
         )
         if cash <= 0:  # no declared price, or no tokens served: the measurement stands
+            # OMN-27474 AC38 (operator ruling 2026-12-24): a model id ending ":free"
+            # that the catalogue declares at $0 and that served tokens is a measured
+            # $0, as the projection books the same call (metered at the declared
+            # price) and priced_spend prices its runs row.
+            if (
+                price_in == 0
+                and price_out == 0
+                and prompt_tokens + completion_tokens > 0
+                and model_id.strip().casefold().endswith(":free")
+            ):
+                return HandlerDelegationWorkflow._metered_measurement(
+                    measurement,
+                    cash=0.0,
+                    premium_counterfactual=premium_counterfactual,
+                )
             return measurement
         return HandlerDelegationWorkflow._metered_measurement(
             measurement, cash=cash, premium_counterfactual=premium_counterfactual

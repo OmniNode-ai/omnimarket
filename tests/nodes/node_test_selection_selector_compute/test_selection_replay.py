@@ -175,7 +175,7 @@ def _request(
         {
             "tree_id": TREE_ID,
             "snapshot": snapshot.model_dump(mode="json"),
-            "full_split_count": 20,
+            "full_split_count": load_policy().full_split_count,
             "infrastructure_categories": CATEGORIES,
             "merges": [
                 {

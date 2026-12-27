@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import builtins
 import re
-import symtable
 from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
@@ -40,6 +39,7 @@ from omnimarket.delegation.identifier_grounding import (
     resolve_identifier_grounding_policy,
 )
 from omnimarket.handlers.counted_items import is_accounted_for
+from omnimarket.handlers.python_names import bound_and_read
 from omnimarket.inference.delegation_config_provenance import resolve_path_config
 from omnimarket.inference.request_instruction import instruction_text, is_negated
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_claim_grounding import (
@@ -452,9 +452,8 @@ def evaluate_claim_grounding(
             carried: list[str] = []
             for text in statement:
                 own = [a for a in _anchors(text, policy) if a in grounding_source]
-                if own:
-                    carried = own
-                yield text, own or carried
+                carried = own or carried
+                yield text, carried
 
     for clause, anchors in _clause_stream():
         if not anchors:
@@ -466,7 +465,8 @@ def evaluate_claim_grounding(
             if used is None:
                 continue
             checked += 1
-            if _asserts(scope, terms) is not None:
+            below = policy.fact_rows(grounding_source, anchors, group)
+            if _asserts(f"{scope}\n{below}", terms) is not None:
                 continue
             after = clause[clause.lower().find(used.lower()) + len(used) :]
             if any(
@@ -507,40 +507,6 @@ def _python_blocks(content: str, policy: ModelNameResolutionPolicy) -> list[str]
     return [body for lang, body in fenced if lang.strip().lower() in tags]
 
 
-def _bound_and_read(code: str) -> tuple[set[str], set[str]] | None:
-    """The module-scope names the code binds, and those it reads. None if unparseable.
-
-    A module-scope symbol that is assigned, imported or defined is bound.
-    Inside a function or class, a symbol the compiler resolved to the global
-    scope is read from the module, as is any symbol read at module scope.
-    """
-    try:
-        top = symtable.symtable(code, "<delegated-answer>", "exec")
-    except SyntaxError:
-        return None
-    bound = {
-        symbol.get_name()
-        for symbol in top.get_symbols()
-        if symbol.is_assigned() or symbol.is_imported() or symbol.is_namespace()
-    }
-    referenced: set[str] = set()
-
-    def _walk(table: symtable.SymbolTable) -> None:
-        for symbol in table.get_symbols():
-            if symbol.is_declared_global() and symbol.is_assigned():
-                # ``global x`` then ``x = ...`` inside a function binds x.
-                bound.add(symbol.get_name())
-            if not symbol.is_referenced():
-                continue
-            if table.get_type() == "module" or symbol.is_global():
-                referenced.add(symbol.get_name())
-        for child in table.get_children():
-            _walk(child)
-
-    _walk(top)
-    return bound, referenced
-
-
 def _free_names(blocks: list[str]) -> set[str]:
     """Names the answer's Python reads that none of its blocks binds.
 
@@ -556,7 +522,7 @@ def _free_names(blocks: list[str]) -> set[str]:
     for block in blocks:
         if _STAR_IMPORT_RE.search(block):
             return set()
-        names = _bound_and_read(block)
+        names = bound_and_read(block)
         if names is None:
             continue
         bound |= names[0]

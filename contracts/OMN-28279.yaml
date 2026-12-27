@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-28279
+title: "Each code job publishes its size and result, and results are counted per model and size"
+summary: "A code job now publishes one content-free event before its first model call and one when it ends, and a job whose last needed model call was cut off by time ends as cut off. Counting the events, proposing a limit and the integrated lab run are not in this change."
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: []
+requirements:
+  - id: req-code-job-events
+    statement: Every code job leaves two countable events, and a job cut off by time says so.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a code job publishes one event before its first model call and one when it ends, each with its correlation id, and the second with the served model, the size of work, the limit used or \"unknown\", the number of parts and the result of the parent tests; neither event carries a prompt, code or file text -- falsifier: uv run pytest tests/nodes/node_delegated_code_edit_orchestrator -k code_job_events -v in omnimarket, failing at the merge base"
+      - id: AC2
+        statement: "AC2: a job whose model call was cut off by time ends as cut off, never as passed and never as wrong code -- falsifier: uv run pytest tests/nodes/node_delegated_code_edit_orchestrator -k code_job_cut_off -v in omnimarket, failing at the merge base"
+evidence_requirements:
+  - kind: tests
+    description: The event and cut-off cases pass at the pushed head.
+    command: uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_job_events.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28279-code-job-events
+    description: "AC1: the real handler with fake ports publishes the planned event before the first model call and the ended event after, on the whole and the split path, with no prompt, code or path in either; a second delivery publishes nothing and a failed publish is on the receipt. The cases fail at the merge base, where the handler takes no publisher."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_job_events.py -k code_job_events -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28279-code-job-cut-off
+    description: "AC2: a job cut off by time ends cut_off on the result and the event, never passed or failed; cut off once and then passing is passed with the count. The cases fail at the merge base, where a reply has no cut-off field."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_job_events.py -k code_job_cut_off -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28279-code-job-cut-text
+    description: "AC2: a run whose receipt says it passed its time limit and whose answer file holds text is a cut-off reply, neither applied nor joined as a part, with its run id, model and token counts kept. The cases fail at the merge base and failed on the branch before this item's fix, where the text was applied and the job ended accepted."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_job_events.py -k code_job_cut_off_text -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28279-integration-proof
+    description: "At the pushed sha on a lab host, the event and cut-off cases pass through the dev lab work runner. The models here are fakes; this does not prove the integrated criterion AC5."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28279 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_job_events.py -q --no-cov --refuse-skips
+        cwd: .

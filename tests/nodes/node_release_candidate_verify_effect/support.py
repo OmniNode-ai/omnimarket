@@ -336,6 +336,22 @@ def pip_template_from_stub_install(
     )
 
 
+def _pipx_env(home: Path, bin_dir: Path) -> dict[str, str]:
+    """The environment of every pipx install here: the pip backend, with no download.
+
+    A newer pipx would pick uv and refuse the older uv CI pins ("pipx needs
+    uv>=0.9.17"). It also upgrades the shared pip of a fresh PIPX_HOME under the
+    offline --pip-args ("pip>=26.1"), which the bundled pip wheel does not meet;
+    the shared pip stays the one the interpreter bundles.
+    """
+    return {
+        "PIPX_HOME": str(home),
+        "PIPX_BIN_DIR": str(bin_dir),
+        "PIPX_DEFAULT_BACKEND": "pip",
+        "PIPX_DISABLE_SHARED_LIBS_AUTO_UPGRADE": "1",
+    }
+
+
 def pipx_templates_from_stub_installs(
     base: Path, wheel_dir: Path
 ) -> tuple[ModelLauncherTemplate, ...]:
@@ -364,7 +380,7 @@ def pipx_templates_from_stub_installs(
                 f"--no-index --no-deps --find-links {wheel_dir} --find-links {pip_wheel_dir(base)}",
                 "omnibase-core==1.0.0",
             ],
-            {"PIPX_HOME": str(home), "PIPX_BIN_DIR": str(home / "bin")},
+            _pipx_env(home, home / "bin"),
         )
         prefix = home / "venvs" / "omnibase-core"
         templates.append(
@@ -426,7 +442,7 @@ def install_pipx(base: Path, wheel_dir: Path) -> tuple[str, str]:
         pip_args = (
             f"--no-index --find-links {wheel_dir} --find-links {pip_wheel_dir(base)}"
         )
-        env = {"PIPX_HOME": str(base / "pipx-home"), "PIPX_BIN_DIR": str(pipx_bin)}
+        env = _pipx_env(base / "pipx-home", pipx_bin)
         _run(
             [
                 "pipx",

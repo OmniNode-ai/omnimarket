@@ -332,6 +332,9 @@ class ProveRunningBatchWorkflow:
                         task_queue=info.task_queue,
                         execution_timeout=DEFAULT_EXECUTION_TIMEOUT,
                         result_type=str,
+                        # The pass budget cancels every open proof. The closing row is written from the reserve, so it
+                        # does not wait for a child to confirm the cancel: the request is sent and the pass goes on.
+                        cancellation_type=workflow.ChildWorkflowCancellationType.TRY_CANCEL,
                     )
                 except WorkflowAlreadyStartedError:
                     already_proven_or_running.append(child_id)

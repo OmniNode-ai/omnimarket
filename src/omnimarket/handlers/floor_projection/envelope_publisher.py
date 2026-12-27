@@ -48,10 +48,13 @@ def _record_size(topic: str, key: bytes, value: bytes, environment: str) -> int:
 
 
 def envelope_key(topic: str, envelope: ModelFloorProjectionEnvelope) -> bytes:
-    """The projection id; on a snapshot topic a part adds its index, so compaction keeps every part.
+    """The projection id; on a snapshot topic a part adds its index and a change its number, so compaction keeps
+    every part and every change since the full copy.
 
     On any other topic every part keeps the projection id: one partition, in order, to the one consumer that joins them.
     """
+    if ".snapshot." in topic and envelope.change_seq is not None:
+        return f"{envelope.projection_id}:change-{envelope.change_seq}".encode()
     if envelope.chunk_index is None or ".snapshot." not in topic:
         return envelope.projection_id.encode("utf-8")
     return f"{envelope.projection_id}:part-{envelope.chunk_index}".encode()

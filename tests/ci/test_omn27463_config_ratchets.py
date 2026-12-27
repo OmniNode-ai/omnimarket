@@ -25,6 +25,7 @@ from omnimarket.nodes.node_overlay_root_read_ratchet_effect.runtime_overlay_root
     main,
 )
 from scripts.ci.ci_summary_gate import STRICT_GATE_JOBS
+from tests.ci.lint_jobs import check_job
 
 pytestmark = [pytest.mark.unit]
 
@@ -44,9 +45,7 @@ def _workflow_job(job_id: str) -> dict[str, Any]:
     workflow = yaml.safe_load(
         (REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     )
-    assert job_id in workflow["jobs"], f"ci.yml has no job {job_id!r}"
-    job: dict[str, Any] = workflow["jobs"][job_id]
-    return job
+    return check_job(workflow, job_id)
 
 
 def _job_text(job_id: str) -> str:

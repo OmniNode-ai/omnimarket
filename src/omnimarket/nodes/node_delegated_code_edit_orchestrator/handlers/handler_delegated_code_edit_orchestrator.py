@@ -83,6 +83,9 @@ from typing import Literal, cast
 from omnimarket.handlers.code_edit_ports_from_overlay import (
     build_code_edit_ports_from_overlay,
 )
+from omnimarket.handlers.code_job_event_publisher import (
+    STORE_CODE_JOB_EVENTS,
+)
 from omnimarket.models.model_code_edit_ports_overlay import (
     CODE_EDIT_PORTS_OVERLAY_ID,
 )
@@ -93,6 +96,10 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.code_job im
     CodePartFailedError,
     plan_code_job,
     run_code_parts,
+)
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.code_job_events import (
+    CodeJobAnnouncer,
+    ended_status,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.turn_protocol import (
     RESPONSE_CONTRACT,
@@ -129,6 +136,7 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_delegat
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.protocols.protocol_delegated_code_edit_ports import (
     DelegatePinViolationError,
+    ProtocolCodeJobEventPublisher,
     ProtocolDelegatedCodeEditPorts,
     ResumeRefusedError,
     WorkspacePathError,
@@ -443,6 +451,10 @@ def _refused_finish(turn: int, checks: tuple[ModelCheckResult, ...]) -> HistoryT
     )
 
 
+#: Endings that are an interruption, not a verdict: such a loop can resume.
+_INTERRUPTIONS = (EnumCodeEditStatus.DELEGATE_FAILED, EnumCodeEditStatus.CUT_OFF)
+
+
 def _job_checks(checks: tuple[ModelCheckResult, ...]) -> list[ModelCodeJobCheck]:
     return [ModelCodeJobCheck(name=c.name, status=c.status) for c in checks]
 
@@ -455,11 +467,13 @@ class HandlerDelegatedCodeEditOrchestrator:
         ports: ProtocolDelegatedCodeEditPorts | None = None,
         *,
         clock: Callable[[], float] = time.monotonic,
+        events: ProtocolCodeJobEventPublisher = STORE_CODE_JOB_EVENTS,
     ) -> None:
         # Optional so the handler constructs at boot from defaults alone; a run
         # without bound ports is refused rather than half-wired.
         self._bound = ports
         self._clock = clock
+        self._events = events
 
     @property
     def _ports(self) -> ProtocolDelegatedCodeEditPorts:
@@ -505,6 +519,7 @@ class HandlerDelegatedCodeEditOrchestrator:
         limit_reached = False
         manifest: tuple[tuple[str, int], ...] = ()
         job: ModelCodeJobRecord | None = None
+        announcer: CodeJobAnnouncer | None = None
         try:
             manifest = self._ports.workspace_files(request)
             context = self._context(request)
@@ -512,6 +527,9 @@ class HandlerDelegatedCodeEditOrchestrator:
             start_turn = state.good_turn + 1
             if prior is None:
                 job, units = self._plan_job(request, state)
+                # Before the first model call, on both paths (OMN-28279).
+                announcer = CodeJobAnnouncer(request, job, len(units), self._events)
+                announcer.planned()
                 if units:
                     finished = self._run_parts(request, manifest, state, job, units)
                     start_turn = len(state.turns) + 1
@@ -551,6 +569,7 @@ class HandlerDelegatedCodeEditOrchestrator:
         rubric_outcome = (
             str(outcome.get("outcome", "")) if isinstance(outcome, dict) else ""
         )
+        status = ended_status(status, state.replies)
         resume_block = self._resume_block(request, status, diff, state)
         result = ModelCodeEditResult(
             loop_run_id=loop_run_id,
@@ -576,6 +595,8 @@ class HandlerDelegatedCodeEditOrchestrator:
         )
         if job is not None and not job.parent_checks:
             job.parent_checks = _job_checks(state.last_checks)
+        if announcer is not None:
+            announcer.ended(status, state.replies, state.last_checks)
         self._ports.write_loop_receipt(
             loop_run_id,
             {
@@ -583,6 +604,9 @@ class HandlerDelegatedCodeEditOrchestrator:
                 "code_job": job.model_dump(mode="json")
                 if job is not None
                 else (prior or {}).get("code_job"),
+                "code_job_events": announcer.record
+                if announcer is not None
+                else (prior or {}).get("code_job_events"),
                 "loop_run_id": loop_run_id,
                 "correlation_id": request.correlation_id,
                 "request": request.model_dump(mode="json"),
@@ -703,25 +727,23 @@ class HandlerDelegatedCodeEditOrchestrator:
         state: _State,
     ) -> dict[str, object]:
         """Resume metadata for every verdict or interruption."""
-        resumable = (
-            status == EnumCodeEditStatus.DELEGATE_FAILED
-            and state.good_turn < request.max_turns
-        )
+        interrupted = status in _INTERRUPTIONS
+        resumable = interrupted and state.good_turn < request.max_turns
         if resumable:
             reason = (
                 f"resumable from turn {state.good_turn + 1} "
                 f"({request.max_turns - state.good_turn} turns left)"
             )
-        elif status == EnumCodeEditStatus.DELEGATE_FAILED:
+        elif interrupted:
             reason = (
-                "delegate_failed with no turn left to resume into "
+                f"{status.value} with no turn left to resume into "
                 f"(last good turn {state.good_turn} of {request.max_turns})"
             )
         else:
             reason = (
                 f"status {status.value} is a verdict, not an interruption; "
                 f"{len(state.turns)} turns used of {request.max_turns}; "
-                "only a delegate_failed loop resumes"
+                "only a delegate_failed or cut_off loop resumes"
             )
         history: list[dict[str, object]] = []
         size = 0
@@ -901,6 +923,9 @@ class HandlerDelegatedCodeEditOrchestrator:
                 tokens_out=reply.tokens_out,
                 model=reply.model,
                 model_revision=reply.model_revision,
+                backend_id=reply.backend_id,
+                cut_off=reply.cut_off,
+                earlier_cut_off=reply.earlier_cut_off,
             )
         state.replies.append(reply)
         record: dict[str, object] = {
@@ -909,6 +934,7 @@ class HandlerDelegatedCodeEditOrchestrator:
             "ok": reply.ok,
             "model": reply.model,
             "model_revision": reply.model_revision,
+            "cut_off": reply.cut_off,
             "tokens_in": reply.tokens_in,
             "tokens_out": reply.tokens_out,
             "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),

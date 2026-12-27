@@ -4,6 +4,8 @@
 
 queue-plan      lease this run's lines (the plan step); its answer is the launch step's stdin
 queue-place     place each leased line with the remote-lane runner and settle it (the launch step)
+                A line whose ticket's newest TERMINAL in the ledger store is blocked is refused, and a read that does
+                not answer holds the line (OMN-28304)
 queue-load      load queue lines from a file, or ``-`` for stdin, each brief carrying a ``Read at: <ISO UTC>`` line, and store
                 the load time; ``--held`` stores them without making them placeable until ``--until`` (a time with a UTC
                 offset), for ``--reason``; it is refused without both. A line the runner's brief check is sure
@@ -54,6 +56,10 @@ from uuid import NAMESPACE_URL, uuid5
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.floor_projection.integration_rows import (
+    read_integration_publications,
+)
+from omnimarket.handlers.overlay_store.bus_opener import workspace_root
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
 )
@@ -79,6 +85,7 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     MERGED,
     MERGED_REASON_PREFIX,
+    drafts_from_config,
     named_prs,
     reader_from_config,
 )
@@ -106,6 +113,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueuePlan,
     ModelLaneQueueSettings,
     ModelLineRefusal,
+    ResendGuard,
     ended_status_row,
     launch_tick,
     place_argv,
@@ -124,9 +132,18 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines
     merged_deliveries,
     owed_criteria_lines,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_reading_lines import (
+    owed_reading_lines,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
+    RESEND_REFUSED,
+    ModelResendRuling,
+    judge_resend,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     ConfigReader,
     HeadDeliversReader,
+    appended_labels,
     base_config_reader,
     base_file_reader,
     continues_change,
@@ -137,7 +154,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     head_delivers_reader,
     is_read_only,
     open_labels,
+    pass_umbrella_tickets,
     repo_checks_block,
+    saved_patch_refusals,
     watcher_open_changes_reader,
     with_head_delivers,
     without_head_delivers,
@@ -171,6 +190,10 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limi
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_criteria import (
     ModelOwedCriteriaRequest,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings import (
+    ModelOwedReadingsRequest,
+    ModelOwedReadingsSettings,
+)
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     CommandLedgerAppender,
 )
@@ -203,6 +226,7 @@ DELIVERS_PREFIX = "@delivers/"
 NEEDS_SPLIT = "needs-split"
 #: Key prefix of a merged change the owed-criteria read has answered.
 OWED_PREFIX = "@owed/"
+OWED_READING_PREFIX = "@owed-reading/"
 #: The holder ``queue-scope`` names for a label no job holds.
 UNHELD = "NONE"
 
@@ -306,13 +330,16 @@ def with_store_limits(
 ) -> dict[str, Any]:
     """``config`` with the operating limits of a pass that places, read from the settings store.
 
-    ``max_parallel`` goes into its bounds; the floor and ceiling on running lanes, held or not, go beside them.
+    ``max_parallel`` goes into its bounds; the floor and ceiling on running lanes and the queue's warning time, held or
+    not, go beside them.
     """
     limits = read_queue_limits(str(config["limits_overlay"]), environ, store=store)
     return {
         **config,
         "bounds": {**config["bounds"], "max_parallel": limits.max_parallel},
-        "lane_bounds": limits.model_dump(include={"min_lanes", "max_lanes"}),
+        "lane_bounds": limits.model_dump(
+            include={"min_lanes", "max_lanes", "queue_low_seconds"}
+        ),
     }
 
 
@@ -400,6 +427,17 @@ def running_tickets(lanes: ModelLaneRows) -> frozenset[str]:
         if claim.lane in lanes.running
         for ticket in (part.strip() for part in claim.ticket.split(","))
         if ticket not in ("", NO_TICKET)
+    )
+
+
+def running_prs(lanes: ModelLaneRows) -> frozenset[str]:
+    """The pull requests the running remote lanes claim, as ``<repo>#<n>``, by the ``pr=`` cells of their CLAIM rows."""
+    return frozenset(
+        pr.rpartition("/")[2]
+        for claim in lanes.open_claims
+        if claim.lane in lanes.running
+        for pr in (part.strip() for part in claim.pr.split(","))
+        if "#" in pr
     )
 
 
@@ -673,6 +711,99 @@ def empty_endings_reader(
     return asked_of
 
 
+def _newest_ticket_terminal(
+    config: Mapping[str, Any],
+    argv: Sequence[str],
+    ticket: str,
+    since: datetime,
+    limit: int,
+) -> dict[str, Any] | None:
+    """The newest TERMINAL row of ``ticket`` since ``since`` in the ledger store, or None when the store holds none.
+
+    It asks with a ``limit``, which the store answers with its newest matching rows; a paged read over the whole
+    lookback is refused for its row count. The store's ticket filter also returns rows that only mention the ticket,
+    so a row counts by its ``ticket=`` cell. A cut answer with none of the ticket's rows is not an answer.
+    """
+    query: dict[str, Any] = {
+        "query": "rows",
+        "kinds": ["TERMINAL"],
+        "ticket": ticket,
+        "since": _stamp(since),
+    }
+    while True:
+        try:
+            answer = _ask(config, argv, {**query, "limit": limit}, cut_ok=True)
+        except _AnswerTooLargeError as exc:
+            if exc.over_rows or limit <= 1:
+                raise
+            limit = max(1, min(exc.offered or limit // 2, limit - 1))
+            continue
+        own = [r for r in answer["rows"] if _cells(r).get("ticket") == ticket]
+        if own:
+            return cast(dict[str, Any], max(own, key=_row_time))
+        if answer["truncated"]:
+            raise LaneQueueInputError(
+                f"lane-rows: the newest {limit} matching rows hold none of {ticket}"
+            )
+        return None
+
+
+def resend_reader(
+    config: Mapping[str, Any],
+    environ: Mapping[str, str],
+    now: Callable[[], datetime],
+) -> ResendGuard:
+    """What queue-place asks first about each line: is its ticket's newest TERMINAL blocked (OMN-28304).
+
+    The rows come from the work-ledger query node alone. A read that gives no whole answer holds the
+    line, uncounted, with the reason it failed."""
+    rows_config = config["lane_rows"]
+    command = shlex.split(environ.get(str(rows_config["command_env"]), ""))
+    argv = [*command, *map(str, rows_config["command_args"])]
+    lookback = timedelta(seconds=int(config["resend_block"]["lookback_seconds"]))
+    row_limit = int(config["resend_block"]["row_limit"])
+    pool_host = str(config["bounds"]["pool_host"])
+    reads = BoundedSemaphore(int(rows_config["max_parallel_reads"]))
+
+    def ruled(line: ModelLaneQueueLine, start_by: datetime) -> ModelResendRuling | None:
+        try:
+            if not command:
+                raise LaneQueueInputError(f"{rows_config['command_env']} is not set")
+            with reads:
+                left = int(
+                    min(
+                        (start_by - now()).total_seconds(),
+                        rows_config["timeout_seconds"],
+                    )
+                )
+                if left < 1:
+                    raise LaneQueueInputError("no time is left to read")
+                newest = _newest_ticket_terminal(
+                    {**rows_config, "timeout_seconds": left},
+                    argv,
+                    line.ticket,
+                    now() - lookback,
+                    row_limit,
+                )
+            if newest is None:
+                return None
+            return judge_resend(
+                line.brief,
+                line.ticket,
+                line.repo,
+                line.host,
+                pool_host,
+                {"lane": str(newest["row_lane"]), **_cells(newest)},
+            )
+        except Exception as exc:
+            # Everything unknown holds the line.
+            reason = f"resend-unread: {type(exc).__name__}: {exc}"
+            sys.stderr.write(f"lane-queue RESEND-UNREAD {line.lane}: {reason}\n")
+            return ModelResendRuling(outcome="held-resend-unread", reason=reason)
+
+    return ruled
+
+
 def load_queue_config(registry_root: str) -> dict[str, Any]:
     document = cast(dict[str, Any], yaml.safe_load(CONTRACT.read_text()))
     values: dict[str, str] = {"registry_root": registry_root, "home": str(Path.home())}
@@ -723,7 +854,7 @@ _SAVED_PATCH = re.compile(
     re.IGNORECASE,
 )
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 10
+_DIGEST_SHAPE = 11
 
 
 class ModelLaneRows(NamedTuple):
@@ -789,9 +920,13 @@ class _AnswerTooLargeError(LaneQueueInputError):
 
 
 def _ask(
-    config: Mapping[str, Any], argv: Sequence[str], query: Mapping[str, Any]
+    config: Mapping[str, Any],
+    argv: Sequence[str],
+    query: Mapping[str, Any],
+    *,
+    cut_ok: bool = False,
 ) -> dict[str, Any]:
-    """One query's answer; an answer that is not whole refuses."""
+    """One query's answer; an answer that is not whole refuses, unless the caller takes one cut to its limit."""
     try:
         done = subprocess.run(
             argv,
@@ -808,7 +943,7 @@ def _ask(
                 raise _AnswerTooLargeError(message, said)
             raise LaneQueueInputError(message)
         answer = json.loads(done.stdout)
-        if answer["status"] != "ok" or answer["truncated"]:
+        if answer["status"] != "ok" or (answer["truncated"] and not cut_ok):
             raise LaneQueueInputError(
                 f"lane-rows: status={answer['status']} truncated={answer['truncated']}"
             )
@@ -927,7 +1062,7 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
                 str(r["row_lane"]),
                 _stamp_of(r),
                 marker in str(r["raw_row"]),
-                [cells.get(key, "") for key in ("host", "run", "ticket")],
+                [cells.get(key, "") for key in ("host", "run", "ticket", "pr")],
             ]
             for r in rows
             if r["row_type"] == "CLAIM"
@@ -1136,8 +1271,8 @@ def lane_rows(
     }
     claimed = frozenset(str(row["row_lane"]) for row in claims)
     newest_claim = {
-        lane: (at, host, run, ticket)
-        for at, lane, host, run, ticket in sorted(
+        lane: (at, host, run, ticket, pr)
+        for at, lane, host, run, ticket, pr in sorted(
             (_row_time({"row_timestamp": stamp}), lane, *place)
             for start in starts
             for lane, stamp, remote, place in digests[start]["claims"]
@@ -1171,13 +1306,13 @@ def lane_rows(
         host_state=host_state,
         runner_refused=runner_refused,
         open_claims=tuple(
-            ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket)
-            for lane, (at, host, run, ticket) in newest_claim.items()
+            ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket, pr=pr)
+            for lane, (at, host, run, ticket, pr) in newest_claim.items()
             if run and not terminal_at.get(lane, at) > at
         ),
         remote_claims=tuple(
-            ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket)
-            for lane, (at, host, run, ticket) in newest_claim.items()
+            ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket, pr=pr)
+            for lane, (at, host, run, ticket, pr) in newest_claim.items()
             if host
         ),
         claimed_tickets=claimed_tickets,
@@ -1617,6 +1752,23 @@ def _refuse_doubled_labels(
     return kept, refused, unread
 
 
+def _refuse_patch_delivers(
+    registry_root: Path, lines: Mapping[str, str]
+) -> tuple[dict[str, str], list[ModelLineRefusal]]:
+    """The lines to keep, and each line refused for a saved patch that delivers other labels than it proves."""
+    kept = dict(lines)
+    refused: list[ModelLineRefusal] = []
+    for lane, raw in lines.items():
+        cells = raw.split("\t")
+        ticket, brief = cells[1], cells[5].replace("\\n", "\n")
+        if reasons := saved_patch_refusals(ticket, brief, registry_root):
+            del kept[lane]
+            refused.append(
+                ModelLineRefusal(lane=lane, ticket=ticket, reason="; ".join(reasons))
+            )
+    return kept, refused
+
+
 def _load_settings(queue: HandlerFloorFillWorkQueue) -> dict[str, Any]:
     """What a load reads from the settings row; nothing when the store holds none, so a load still refuses."""
     try:
@@ -1652,19 +1804,26 @@ def _with_head_delivers(
         brief = without_head_delivers(written)
         if continues_change(pr, brief) and re.fullmatch(r"OMN-\d+", ticket):
             found = read(pr, ticket)
-            labels = found.labels
+            head = found.labels
+            labels = (
+                tuple(dict.fromkeys((*head, *appended_labels(brief)))) if head else ()
+            )
             held = _stored_delivers(queue, lane)
             if (
                 held is not None
                 and held != (labels or delivers_of(brief))
                 and _has_claimed(config, queue, lane, env, now())
             ):
-                labels = held if head_delivers_of(_brief_of(queue, lane)) else ()
-            elif found.unread:
-                unread.append({"lane": lane, "reason": found.unread})
+                head = head_delivers_of(_brief_of(queue, lane))
+                labels = held if head else ()
             if labels:
-                brief = with_head_delivers(brief, labels)
+                brief = with_head_delivers(brief, labels, head)
                 used[lane] = list(labels)
+            else:  # Every continuing line left as typed is printed with why.
+                why = found.unread or (
+                    "the job was claimed before any head was read and keeps that list"
+                )
+                unread.append({"lane": lane, "reason": why})
         if brief != written:
             cells[5] = brief.replace("\n", "\\n")
         out.append("\t".join(cells))
@@ -1696,7 +1855,7 @@ def load_text(
         env,
         now,
         text,
-        head_delivers_reader(env, *at_base),
+        head_delivers_reader(env, *at_base, str(clones["watcher_state"])),
     )
     lines, refused = split_lines(
         text,
@@ -1706,11 +1865,13 @@ def load_text(
         **_load_settings(queue),
         base_file=base_file_reader(*at_base),
         public_repos=config["public_repos"],
+        umbrella_tickets=queue.umbrella_tickets,
     )
     lines, doubled, labels_unread = _refuse_doubled_labels(
         read_ticket or _ticket_reader(config, env), lines
     )
-    refused = (*refused, *doubled)
+    lines, patched = _refuse_patch_delivers(at_base[0], lines)
+    refused = (*refused, *doubled, *patched)
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
     lines = _with_repo_checks(lines, base_config_reader(*at_base))
     added = queue.enqueue_documents(
@@ -1817,6 +1978,80 @@ def queue_owed_criteria(
     return {**answer, "unread": list(result.unread)}
 
 
+def queue_owed_readings(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: Callable[[], datetime],
+    *,
+    read_list: Callable[[], Sequence[bytes]] | None = None,
+    limits_store: ProtocolOverlayStore | None = None,
+) -> dict[str, Any]:
+    """Load one read-only line for each requirement the newest closer run is missing a lab reading of (OMN-28330).
+
+    The stored limit is read first: with no limit or no age the topic is not read and no line is loaded.
+    """
+    declared = config["owed_readings"]
+    answer: dict[str, Any] = {"stored_names": [], "refused_names": [], "unread": []}
+    try:
+        settings = load_store_setting(
+            str(config["owed_readings"]["limits_overlay"]),
+            ModelOwedReadingsSettings,
+            env,
+            store=limits_store,
+        )
+    except Exception as exc:
+        answer["unread"] = [f"limit not read: {type(exc).__name__}: {exc}"]
+        return answer
+    if settings.max_lines_per_pass is None or settings.max_list_age_seconds is None:
+        answer["unread"] = [
+            f"limit not read: {declared['limits_overlay']} holds no max_lines_per_pass or max_list_age_seconds"
+        ]
+        return answer
+
+    def live_list() -> Sequence[bytes]:
+        return read_integration_publications(
+            topic=str(declared["topic"]),
+            bus_lane=str(declared["bus_lane"]),
+            kafka_bootstrap=None,
+            root=workspace_root(env),
+            window_s=float(declared["window_seconds"]),
+        )
+
+    try:
+        publications = tuple((read_list or live_list)())
+    except Exception as exc:
+        answer["unread"] = [f"list unreadable: {type(exc).__name__}: {exc}"]
+        return answer
+    result = owed_reading_lines(
+        ModelOwedReadingsRequest(
+            publications=publications,
+            read_at=now(),
+            max_lines=settings.max_lines_per_pass,
+            max_list_age_seconds=settings.max_list_age_seconds,
+            line_host=str(declared["line_host"]),
+            record_command=str(declared["record_command"]),
+        ),
+        settled=lambda key: queue.document(OWED_READING_PREFIX + key) is not None,
+    )
+    if result.lines:
+        loaded, refused = load_text(
+            config,
+            queue,
+            env,
+            now,
+            "".join(f"{each.raw}\n" for each in result.lines),
+        )
+        answer.update(loaded)
+        for each_refused in refused:
+            sys.stderr.write(f"lane-queue OWED-READING-REFUSED {each_refused.reason}\n")
+    # A refused line has its own ledger row; it is settled too, so a requirement is answered once.
+    for line in result.lines:
+        queue.put_document(OWED_READING_PREFIX + line.key, line.lane)
+    answer["unread"] = list(result.unread)
+    return answer
+
+
 def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
     parser.add_argument("--registry-root", required=True)
     if verb in ("queue-load", "queue-settings"):
@@ -1895,7 +2130,11 @@ def _place(
         empty_endings=empty_endings_reader(config, env, now, queue)
         if plan.take
         else None,
+        resend=resend_reader(config, env, now) if plan.take else None,
     )
+    for each in launched.placements:
+        if each.outcome == RESEND_REFUSED:
+            sys.stderr.write(f"lane-queue {each.lane}: {each.reason}\n")
     if launched.shortfall:
         sys.stderr.write(f"lane-queue SHORTFALL {launched.shortfall}\n")
     for left in launched.p0_unplaced:
@@ -1922,6 +2161,8 @@ def _answer(
             with_store_limits(config, env, limits_store)["bounds"]
         )
         batch = LedgerRowBatch(config, env, now)
+        # Read once, before a line is leased; every line of this pass is judged on it (OMN-28116).
+        queue.umbrella_tickets = pass_umbrella_tickets()
         # Before the lease, so this pass can take the line. A read that fails never stops the plan.
         try:
             queue_owed_criteria(config, queue, env, now)
@@ -1933,6 +2174,22 @@ def _answer(
             ValueError,
         ) as exc:
             sys.stderr.write(f"lane-queue OWED-FAILED {type(exc).__name__}: {exc}\n")
+        try:
+            readings_unread = tuple(
+                queue_owed_readings(config, queue, env, now, limits_store=limits_store)[
+                    "unread"
+                ]
+            )
+        except (
+            LaneQueueError,
+            NodeOverlayError,
+            OSError,
+            RuntimeError,
+            ValueError,
+        ) as exc:
+            readings_unread = (f"pass failed: {type(exc).__name__}: {exc}",)
+        for why in readings_unread:
+            sys.stderr.write(f"lane-queue OWED-READING-UNREAD {why}\n")
         # A minute ahead, so a row stamped by a host whose clock runs fast is inside the last window.
         until = now() + timedelta(minutes=1)
         since = until - timedelta(seconds=bounds.claim_lookback_seconds)
@@ -1949,16 +2206,25 @@ def _answer(
             now=now(),
             bounds=bounds,
             gone_pr=reader_from_config(config["pr_state"]),
+            draft_pr=drafts_from_config(config["pr_state"]),
             on_refused=batch.refused(),
             busy_tickets=running_tickets(lanes),
+            busy_prs=running_prs(lanes),
             no_host=lanes.no_host,
             host_state=lanes.host_state,
             runner_refused=lanes.runner_refused,
         )
         # The launch step appends the plan's rows after its placements, so none of them holds back a start.
-        return plan.model_copy(update={"status_rows": batch.drain()}).model_dump_json()
+        return plan.model_copy(
+            update={
+                "status_rows": batch.drain(),
+                "owed_readings_unread": readings_unread,
+                "umbrella_tickets": queue.umbrella_tickets,
+            }
+        ).model_dump_json()
     if args.verb == "queue-place":
         plan = ModelLaneQueuePlan.model_validate_json(sys.stdin.read())
+        queue.umbrella_tickets = plan.umbrella_tickets
         batch = LedgerRowBatch(config, env, now)
         batch.extend(plan.status_rows)
         try:

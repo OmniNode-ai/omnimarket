@@ -27,7 +27,6 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     HeartbeatUnreadableError,
     HygieneSourceUnreadableError,
     LaneDispatchError,
-    LedgerUnreadableError,
     ListenerRefusedError,
     ListenerUnresolvableError,
     ManifestUnreachableError,
@@ -274,21 +273,6 @@ class InMemoryCanaryRunSource:
         return self.runs
 
 
-class InMemoryLedgerNewest:
-    """The ledger's newest canonical row, or a refusal as a file that cannot be read."""
-
-    def __init__(
-        self, newest: tuple[datetime, str] | None = None, error: str | None = None
-    ) -> None:
-        self.newest_row = newest
-        self.error = error
-
-    def newest(self) -> tuple[datetime, str]:
-        if self.error is not None or self.newest_row is None:
-            raise LedgerUnreadableError(self.error or "no ledger row")
-        return self.newest_row
-
-
 class InMemoryProjectionNewest:
     """The projection's newest row_ts, None for a window that holds none, or a refusal."""
 
@@ -316,7 +300,6 @@ __all__ = [
     "InMemoryHeldState",
     "InMemoryHygieneLastRunSource",
     "InMemoryLag",
-    "InMemoryLedgerNewest",
     "InMemoryListenerProbe",
     "InMemoryManifest",
     "InMemoryManifestCache",

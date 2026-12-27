@@ -1,0 +1,88 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_capture_arrival_compare_effect
+contract_name: node_capture_arrival_compare_effect
+node_name: node_capture_arrival_compare_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+lifecycle: experimental
+# OMN-28246 AC3 adds the hourly lab schedule that publishes the compare command; none is on dev yet (OMN-28118).
+caller_owed:
+  ticket: OMN-28246
+  criterion: AC3
+runtime_profiles: [effects]
+description: >
+  OMN-28246. Compares what each host's transcripts hold with what arrived. The request carries each host's published
+  count of tool calls and prompts by source for one hour (the last full hour when unnamed). The node counts the distinct
+  event ids of claude_hook_events for the same hour and reports sent, arrived and gap per host and source. The allowed gap
+  and the expected hosts are settings store values with no default: an unset one, an expected host with no count or an
+  unreadable table fails the run naming it. A gap over the limit, and every failure, goes to the lab alarm delivery effect.
+handler:
+  module: omnimarket.nodes.node_capture_arrival_compare_effect.handlers.handler_capture_arrival_compare
+  class: HandlerCaptureArrivalCompare
+  input_model: omnimarket.nodes.node_capture_arrival_compare_effect.models.ModelCaptureArrivalCompareRequest
+  output_model: omnimarket.nodes.node_capture_arrival_compare_effect.models.ModelCaptureArrivalCompareResult
+input_model: omnimarket.nodes.node_capture_arrival_compare_effect.models.ModelCaptureArrivalCompareRequest
+handler_routing:
+  routing_strategy: payload_type_match
+  handlers:
+    - handler:
+        name: HandlerCaptureArrivalCompare
+        module: omnimarket.nodes.node_capture_arrival_compare_effect.handlers.handler_capture_arrival_compare
+      event_model:
+        name: ModelCaptureArrivalCompareRequest
+        module: omnimarket.nodes.node_capture_arrival_compare_effect.models
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 120000
+  runtime_profiles: [effects]
+  side_effects: [projection-read, alarm-delivery-request]
+reads_source:
+  binding_ref: omninode_runtime_service
+  dsn_env: OMNINODE_INTERNAL_DB_URL
+db_io:
+  db_tables:
+    - name: claude_hook_events
+      database_ref: application
+      schema: omninode_internal
+      migration: "0000_create_claude_hook_events.sql"
+      access: read
+      role: claude_hook_events
+# Set with node_overlay_setting_set_effect: allowed_gap (events per host and source) and expected_hosts.
+overlay:
+  required: false
+  id: node_capture_arrival_compare_effect
+  document_model: omnimarket.nodes.node_capture_arrival_compare_effect.models.ModelCaptureArrivalSettings
+# The length of the compared window, ending on the last full hour.
+window_hours: 1
+# The lab alarm delivery node's command; the handler publishes alarms there.
+alarm_command_topic: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
+terminal_event: onex.evt.omnimarket.capture-arrival-compared.v1
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.capture-arrival-compare-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.capture-arrival-compared.v1
+    - onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.capture-arrival-compare-requested.v1
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_capture_arrival_compare_effect.runtime_capture_arrival_compare compare --published <count.json> --window-end <UTC stamp>
+    owner: OmniNode Platform Team
+externally_consumed_topics:
+  - onex.evt.omnimarket.capture-arrival-compared.v1
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.capture-arrival-compare-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.capture-arrival-compare-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.capture-arrival-compared.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.capture-arrival-compared.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1, operation: DESCRIBE}
+metadata:
+  ticket: OMN-28246
+  transport_type: kafka

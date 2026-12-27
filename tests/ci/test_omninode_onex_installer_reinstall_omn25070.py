@@ -24,6 +24,10 @@ package index whose latest is the version under test.
 Amended 2026-12-24 (OMN-26620 AC228): uv prepares the new onex in a folder of its own, so the
 stand-in makes a whole environment where it is told to, and launchers are links, as uv's are.
 The real uv is in tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py.
+
+Amended 2026-12-25 (OMN-26620 AC235): in a terminal the install line now asks with a menu, and the new onex
+is named in one line, "onex <version> is installed.", as the approved screens show it. A
+terminal that cannot show a menu (no colour, no UTF-8) gets plain lines without a bar.
 """
 
 from __future__ import annotations
@@ -59,7 +63,7 @@ REQUEST = ModelOnexInstallerRequest.model_validate_json(
 TOOLS = (
     "bash", "curl", "tar", "mktemp", "awk", "sed", "grep", "uname", "basename",
     "cat", "cp", "mv", "mkdir", "rm", "chmod", "dirname", "env", "gzip", "tail",
-    "cut", "tr", "head", "sha256sum", "shasum", "perl", "ldd", "sysctl",
+    "cut", "tr", "head", "stty", "dd", "od", "sha256sum", "shasum", "perl", "ldd", "sysctl",
 )  # fmt: skip
 
 _FAKE_UV = r"""#!/bin/sh
@@ -259,6 +263,8 @@ class Machine:
             os.execve("/bin/bash", ["bash"], self.env)
         output = b""
         answered = False
+        menus = [b"esc cancel", b"esc close"]
+        keys = [b"\r", b"\x1b"]  # Install; then leave the last menu
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             ready, _, _ = select.select([master], [], [], 0.2)
@@ -271,6 +277,10 @@ class Machine:
             if not chunk:
                 break
             output += chunk
+            if menus and menus[0] in output:
+                del menus[0]
+                time.sleep(0.3)
+                os.write(master, keys.pop(0))
             if not answered and b"Enter = Open now" in output:
                 # Amendment 6: there is no question any more; kept so a
                 # question coming back is answered and caught by the test.
@@ -321,7 +331,7 @@ def test_an_older_install_is_updated_and_named(tmp_path: Path) -> None:
     result = machine.run()
     assert result.returncode == 0, result.stderr
     assert "Installed version: onex 0.0.2.post2." in result.stdout
-    assert "Updated to onex 0.0.2.post10. To start:" in result.stdout
+    assert "onex 0.0.2.post10 is installed." in result.stdout
     assert machine.log("installs")[-1].endswith("omninode-onex==0.0.2.post10")
 
 
@@ -337,7 +347,7 @@ def test_an_earlier_pre_release_is_updated(
     result = machine.run()
     assert result.returncode == 0, result.stderr
     assert f"Installed version: onex {installed}." in result.stdout
-    assert f"Updated to onex {offered}. To start:" in result.stdout
+    assert f"onex {offered} is installed." in result.stdout
     assert machine.log("installs")[-1].endswith(f"omninode-onex=={offered}")
 
 
@@ -470,7 +480,7 @@ def test_a_key_after_the_install_never_launches_onex(
     machine = Machine(tmp_path)
     code, screen = machine.run_in_terminal(answer)
     assert code == 0, screen
-    assert "# Sign in and start" in screen
+    assert "To start:" in screen
     assert machine.log("launched") == []
 
 
@@ -493,8 +503,7 @@ def test_a_terminal_without_utf8_or_colour_gets_plain_text(tmp_path: Path) -> No
     assert code == 0, screen
     assert screen.isascii(), screen
     assert "\x1b[" not in screen
-    assert "ONEX" in screen
-    assert "100%" in screen
+    assert f"onex {machine.version} is installed." in screen
 
 
 def test_the_header_logo_is_the_tui_wordmark() -> None:

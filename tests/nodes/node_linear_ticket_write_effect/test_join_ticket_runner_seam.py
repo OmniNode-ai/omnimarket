@@ -103,6 +103,8 @@ REQUEST_KEYS: Final = frozenset(
         "pillar",
         "day",
         "from_project",
+        # OMN-28386: list_comments only; the CLI sends it only for that verb.
+        "since",
         "criterion_label",
         "requesting_principal",
         "criterion_line",

@@ -228,12 +228,6 @@ records:
   - record: node_delegation_backend_results_effect
     read_by: nodes/node_delegation_backend_results_effect/runtime_backend_results.py
     decides: how the delegation results of each backend are read
-  - record: node_delegation_completion_rate_compute
-    read_by: nodes/node_delegation_completion_rate_effect/overlay.py
-    decides: the window and bounds of the delegation completion rate
-  - record: node_delegation_completion_rate_effect
-    read_by: nodes/node_delegation_completion_rate_effect/overlay.py
-    decides: where delegation rows are read and where the rate row is appended
   - record: node_delegation_events_defect_scan_compute
     read_by: nodes/node_delegation_events_defect_scan_effect/overlay.py
     decides: no-row-yet
@@ -979,9 +973,6 @@ unresolved:
     decides: the stored names of a bus forwarder's logins
   - read_by: nodes/node_source_read_cache_effect/handlers/cached_source_reader_factory.py
     argument: overlay_id
-    decides: no-row-yet
-  - read_by: nodes/node_work_ledger_parity_receipt_effect/protocols/protocol_dsn_source.py
-    argument: settings.dsn_overlay_id
     decides: no-row-yet
   - read_by: nodes/node_work_state_projection_effect/runtime_work_state.py
     argument: cfg['overlay_id']

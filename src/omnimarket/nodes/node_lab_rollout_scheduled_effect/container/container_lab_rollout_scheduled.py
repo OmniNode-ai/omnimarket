@@ -50,6 +50,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.protocols.protocol_lab_r
     ProtocolPinAlarmHold,
     ProtocolProvenBuild,
     ProtocolRollHold,
+    ProtocolRollWait,
 )
 
 
@@ -117,6 +118,7 @@ def create_handler(
     alarm_send: Callable[[str], str] | None = None,
     alarm_gate_file: Path | None = None,
     alarm_owner_row: Callable[[str, uuid.UUID], tuple[bool, str]] | None = None,
+    wait: ProtocolRollWait | None = None,
 ) -> HandlerLabRolloutScheduled:
     """The handler with all five ports and its settings read from the store.
 
@@ -187,6 +189,7 @@ def create_handler(
         lag_alarm=lag_alarm,
         runtime_lag_alarm=runtime_lag_alarm,
         alarm=alarm,
+        wait=wait,
     )
     namespace = reader.read(keys["namespace"])
     defaults = dict(config["lab_rollout"])

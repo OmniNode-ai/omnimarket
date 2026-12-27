@@ -897,6 +897,15 @@ class RunCard:
         #: Drawn as one line: the pane it stands in says so.
         self.small = False
 
+    def facts(self) -> tuple[dict[str, str | int | float | None], float | None, str]:
+        """What the card is made of, to draw it again after a restart (AC233)."""
+        record = {
+            name: value
+            for name, value in self._record.items()
+            if value is None or isinstance(value, str | int | float)
+        }
+        return record, self._saved, self._run
+
     def _tokens(self) -> str:
         """The total, or both sides added; one side alone is not a total."""
         total = _finite(self._record.get("total_tokens"))

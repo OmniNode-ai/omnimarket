@@ -164,6 +164,8 @@ class EnumEvidenceUnverifiableCause(StrEnum):
     # never started carry the same cause. Set ONLY from this process's own
     # ``GatePhaseBoundExceeded``; blocks like every member here.
     GATE_PHASE_BOUND_EXCEEDED = "gate_phase_bound_exceeded"
+    #: OMN-28340. The local Done gate's bounds were not read from the settings store, so it ran no check.
+    GATE_BOUNDS_UNREAD = "gate_bounds_unread"
     # OMN-20032 (GC.9). The check passed at the head, and the must-fail control
     # that says whether it would have failed before the change could not run:
     # the PR's diff was unreadable, the earlier commit was not in the clone, the
@@ -208,6 +210,11 @@ class EnumEvidenceUnverifiableCause(StrEnum):
     # still refuses. Remedy: install the distribution into the verifier's
     # environment.
     VERIFIER_ENVIRONMENT = "verifier_environment"
+    # OMN-28460. A declared external tool the check needs is not on the search
+    # path the check would have used, so nothing was learned about the product.
+    # Set only after this process looks the tool up itself, never from the
+    # command's output. Still blocks Done. The message names the tool.
+    TOOL_NOT_AVAILABLE = "tool_not_available"
     # The gateway returned no usable check-run listing for the deciding head.
     # Set from the read result, never from a check's output. Still blocks Done.
     CHECK_RUN_READ_FAILED = "check_run_read_failed"
@@ -533,6 +540,11 @@ class ModelEvidenceCheckResult(BaseModel):
         default=(),
         exclude_if=lambda value: not value,
         description="The commands of the item's passing test and command checks.",
+    )
+    lab_commands: tuple[str, ...] = Field(
+        default=(),
+        exclude_if=lambda value: not value,
+        description="The lab commands this run did not start, for a caller that reads their recorded runs.",
     )
 
     @model_validator(mode="after")
