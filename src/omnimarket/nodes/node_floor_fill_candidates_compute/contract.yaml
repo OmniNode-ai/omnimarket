@@ -37,6 +37,8 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_floor_fill_orchestrator/orchestration/core.py
   external_trigger: Direct Python invocation by the floor-fill orchestrator with the floor record and fill state on the request.
   callers:
   - path: src/omnimarket/nodes/node_floor_fill_orchestrator/container/container_live.py
