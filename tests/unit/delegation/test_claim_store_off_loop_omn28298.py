@@ -17,7 +17,7 @@ import asyncio
 import threading
 import time
 from collections.abc import Coroutine
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -36,6 +36,7 @@ from omnimarket.models.delegation.wire.model_delegate_skill_request import (
 from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate_skill import (
     HandlerDelegateSkill,
     ProtocolDelegationDispatchPort,
+    _request_reap_context,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegation_reaper import (
     HandlerDelegationReaper,
@@ -45,6 +46,9 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegati
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_claim import (
     DelegationClaimPort,
+    ModelDelegationReapOutcome,
+    ModelDelegationTerminalOutcome,
+    ModelStalledDelegationClaim,
     ProtocolDelegationReaperPort,
     ProtocolDelegationRecoveryPort,
 )
@@ -375,3 +379,142 @@ async def test_cancel_during_the_claim_still_answers_with_a_shutdown_terminal(
         EnumDelegationTerminalFailureCause.RUNTIME_SHUTDOWN
     )
     assert slow_port.call_counts["record_terminal"] == 1
+
+
+class _HeldClaimPort(_SlowSweepPort):
+    """A sweep store holding one claim, so the calls that write are reached."""
+
+    def __init__(self, held: _HeldCalls, claim: ModelStalledDelegationClaim) -> None:
+        super().__init__(held)
+        self._claim = claim
+
+    def stalled_claims(self, **_kwargs: Any) -> list[Any]:
+        self._block("stalled_claims")
+        return [self._claim]
+
+    def pending_claims(self, **_kwargs: Any) -> list[Any]:
+        self._block("pending_claims")
+        return [self._claim]
+
+    def reap(self, **kwargs: Any) -> ModelDelegationReapOutcome:
+        self._block("reap")
+        return ModelDelegationReapOutcome(won=True, terminal=kwargs["terminal"])
+
+    def record_terminal(self, **_kwargs: Any) -> ModelDelegationTerminalOutcome:
+        self._block("record_terminal")
+        return ModelDelegationTerminalOutcome(won=True, held=None)
+
+    def keep_late_answer(self, _answer: Any) -> None:
+        self._block("keep_late_answer")
+
+
+def _held_claim(seconds_left: int) -> ModelStalledDelegationClaim:
+    context = _request_reap_context(_request(uuid4()))
+    assert context is not None
+    now = datetime.now(UTC)
+    return ModelStalledDelegationClaim(
+        delivery_id=uuid4(),
+        claimed_at=now,
+        context=context.model_copy(
+            update={
+                "deadline_at": now + timedelta(seconds=seconds_left),
+                "runtime_instance_id": uuid4(),
+            }
+        ),
+    )
+
+
+async def test_claim_store_does_not_block_the_loop_of_the_reap() -> None:
+    held = _HeldCalls()
+    port = _HeldClaimPort(held, _held_claim(-1))
+    now = datetime.now(UTC)
+    tick = ModelRuntimeTick(
+        now=now,
+        tick_id=uuid4(),
+        correlation_id=uuid4(),
+        sequence_number=1,
+        scheduled_at=now,
+        scheduler_id="omn28298-test",
+        tick_interval_ms=1000,
+    )
+    reaper = HandlerDelegationReaper(port=cast(ProtocolDelegationReaperPort, port))
+
+    released = await held.release_while_running(reaper.handle(tick))
+
+    assert held.ran_on_loop == []
+    assert released == port.calls == ["stalled_claims", "reap"]
+
+
+@pytest.mark.parametrize(
+    ("seconds_left", "write"), [(3600, "record_terminal"), (-1, "keep_late_answer")]
+)
+async def test_claim_store_does_not_block_the_loop_of_a_recovery_write(
+    seconds_left: int, write: str
+) -> None:
+    held = _HeldCalls()
+    claim = _held_claim(seconds_left)
+    port = _HeldClaimPort(held, claim)
+    recovery = HandlerDelegationRecovery(
+        port=cast(ProtocolDelegationRecoveryPort, port)
+    )
+    result = ModelDelegationCompleted(
+        correlation_id=claim.context.correlation_id,
+        task_type="test",
+        model_used="test-model",
+        endpoint_url="http://model.invalid/v1",
+        content="late",
+        quality_passed=True,
+        latency_ms=1,
+        fallback_to_claude=False,
+    )
+
+    released = await held.release_while_running(recovery.handle(result))
+
+    assert held.ran_on_loop == []
+    assert released == port.calls == ["pending_claims", write]
+
+
+class _LosingPort(_SlowClaimPort):
+    """Holds the hand-back read too, and answers the claim while it is waited on."""
+
+    def hand_backs(self, **kwargs: Any) -> int:
+        self._hold("hand_backs")
+        return super().hand_backs(**kwargs)
+
+    def claim(self, *args: Any, **kwargs: Any) -> Any:
+        if self.call_counts["claim"] == 2:
+            DelegationClaimPort.record_terminal(
+                self,
+                delivery_id=kwargs["delivery_id"],
+                terminal={"cls": "ModelDelegateSkillFailed", "data": {}},
+            )
+        return super().claim(*args, **kwargs)
+
+
+async def test_claim_store_does_not_block_the_loop_of_a_duplicate_delivery(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    port = _LosingPort(SqliteDatabaseAdapter(tmp_path / "claims.sqlite"))
+    correlation_id = uuid4()
+    envelope_id = uuid4()
+    request = _request(correlation_id)
+    port.claim(
+        delivery_id=envelope_id,
+        correlation_id=correlation_id,
+        reap_context=_request_reap_context(request),
+    )
+    held = _HeldCalls()
+    port._held = held
+    handler = HandlerDelegateSkill(
+        dispatch_port=_as_port(_RecordingPort()), idempotency_port=port
+    )
+    monkeypatch.setattr(handler, "_may_hand_back", lambda *_args: True)
+
+    async def run_handler() -> None:
+        with bind_dispatch_envelope(_delivery(correlation_id, envelope_id)):
+            assert await handler.handle(request) is None
+
+    released = await held.release_while_running(run_handler())
+
+    assert held.ran_on_loop == []
+    assert released == ["conflicting_delivery", "claim", "hand_backs", "claim"]
