@@ -396,6 +396,15 @@ def p0_waiting(queue: HandlerFloorFillWorkQueue) -> tuple[str, ...]:
         return ()
 
 
+def stored_lines(queue: HandlerFloorFillWorkQueue) -> int | None:
+    """The lines waiting in the queue's store; one that cannot be read is named on stderr and warns of nothing."""
+    try:
+        return len(queue.pending())
+    except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
+        sys.stderr.write(f"fill-tick STORED-UNREAD {type(exc).__name__}: {exc}\n")
+        return None
+
+
 def previous_pass(queue: HandlerFloorFillWorkQueue) -> ModelPreviousPass | None:
     """The stored mark; one that cannot be read is named on stderr and the pass fills to the floor alone."""
     try:
@@ -734,6 +743,8 @@ def main(
             runner_fit=lambda: runners_that_fit(memory),
             stored_min_lanes=config["lane_bounds"]["min_lanes"],
             stored_max_lanes=config["lane_bounds"]["max_lanes"],
+            queue_low_seconds=config["lane_bounds"]["queue_low_seconds"],
+            read_stored=lambda: stored_lines(queue),
             not_workers=tuple(
                 cast(
                     "Mapping[str, Sequence[str]]",
