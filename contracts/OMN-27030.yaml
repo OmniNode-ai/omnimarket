@@ -1,0 +1,45 @@
+schema_version: "1.0.0"
+ticket_id: OMN-27030
+title: "The landing controller counts a worker refused by placement for a full disk as a worker that ended with nothing"
+summary: The landing placement wait node reads a worker's log and answers not_placed with its cause (each runner refusal before an engine starts, no clone of the repository among them, or placement refused) for a worker that could not be run, and its gate records hold the pull request while that cause stands. The controller that journals worker endings does not call this node yet.
+delivers: [AC4]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27030-not-placed:
+      - label: AC4
+        criterion_hash: 'sha256:052006a2357d4c53b34a86e55839966bad3b53b2cd35d751578c8139378e0b01'
+        proposed_by: lane=q-workernotplaced27030-0736
+requirements:
+  - id: req-omn27030-not-placed
+    statement: A worker that could not be run is named as not placed with its cause.
+    acceptance:
+      - id: AC4
+        statement: "AC4: a worker that could not be run on its target because the target holds no clone of the repository is recorded as not placed with that cause and is not counted as an empty result -- falsifier: the single test file tests/nodes/node_landing_placement_wait_effect/test_not_placed_no_clone.py fails on the merge base"
+evidence_requirements:
+  - kind: tests
+    description: The node is called directly with a worker directory, a lease and a log; no host or ledger is touched.
+    command: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_landing_placement_wait_effect -q -n 0 --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+  - id: dod-omn27030-not-placed
+    description: A no-clone worker reads not_placed with cause no-clone, a placed worker is left alone, and its gate holds until the repository is cloned. The test file fails at the merge base.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_landing_placement_wait_effect/test_not_placed_no_clone.py -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn27030-integration-proof
+    description: Run the node's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27030 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_landing_placement_wait_effect -q --no-cov -n 0 -p no:randomly
+        cwd: .

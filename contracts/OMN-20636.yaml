@@ -5,12 +5,31 @@ summary: "Adds the PR handoff orchestrator, decision compute and ledger effect n
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: ["AC9"]
+context:
+  ac_binding_provenance:
+    dod-omn20636-landing-scope-setting-tests:
+      - label: AC6
+        criterion_hash: "0cdf459ff1b1476ced7e4c23ac84c49b2dd74050bccbf0038ae865516ab24372"
+        proposed_by: "lane=devhealth-2225"
+        accepted_by: "lane=q-fwread9313-0013"
+        accepted_at: "2026-12-27T00:45:15Z"
+    dod-omn20636-landing-scope-record-from-file-tests:
+      - label: AC9
+        criterion_hash: "475e2dea960fc74b786d601815d1e581331a8a2555b125400fdc96f4c746cf0b"
+        proposed_by: "lane=q-fwscope20636b-0138"
+        accepted_by: "lane=q-rd9313-0913"
+        accepted_at: "2026-12-27T10:42:05Z"
 requirements:
   - id: "req-pr-handoff-over-the-bus"
     statement: "PR handoff runs over the bus, decided by a mechanical orchestrator on the PR watcher's observations. The criterion below is labeled AC1 so the binding item can claim it through binds_ac."
     acceptance:
       - id: "AC1"
         statement: "AC1: the handoff chains, orchestrator, decision compute, ledger effect and work-ledger bus tests pass at the head -- falsifier: uv run pytest tests/chains/pr_handoff tests/unit/nodes/node_pr_handoff_orchestrator tests/unit/nodes/node_pr_handoff_decision_compute tests/unit/nodes/node_pr_handoff_ledger_effect tests/unit/work_ledger_bus -q in omnimarket"
+      - id: "AC6"
+        statement: "AC6: isolated: the landing_scope key is declared settable for the model the handoff orchestrator reads, a first set writes a document that model accepts, and a blank repository name is refused -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect/test_landing_scope_setting_omn20636.py -q fails at the merge base and passes on the change"
+      - id: "AC9"
+        statement: "AC9: isolated: the landing_scope record carries the keys out_of_scope, goal_admitted, goal_admitted_bot_branches and the content hash of the scope file, a program writes it from that file, and a missing, unreadable or malformed record refuses scope-unread -- falsifier: uv run pytest tests/unit/test_landing_scope_record_from_file_omn20636.py -q fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: "tests"
     description: "AC1 hosted probe. The handoff chain, node and work-ledger bus tests pass at the head."
@@ -28,3 +47,36 @@ dod_evidence:
         check_value: "uv run pytest tests/chains/pr_handoff/test_golden_chain_pr_handoff.py tests/unit/nodes/node_pr_handoff_orchestrator tests/unit/nodes/node_pr_handoff_decision_compute tests/unit/nodes/node_pr_handoff_ledger_effect tests/unit/work_ledger_bus -q"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC1"]
+  - id: "dod-omn20636-landing-scope-setting-tests"
+    description: >-
+      The landing_scope key is declared for the model the handoff orchestrator reads, a first set writes a document
+      that model accepts, and a blank repository name is refused. These tests fail at the merge base.
+    source: "manual"
+    execution_scope: hosted_and_local
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_landing_scope_setting_omn20636.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn20636-landing-scope-record-from-file-tests"
+    description: >-
+      The set command writes the landing_scope record from the scope file with its content hash and refuses a typed
+      one, a missing, unreadable or malformed record refuses scope-unread, and only an excluded repository the goal
+      does not admit is refused. These tests fail at the merge base.
+    source: "manual"
+    execution_scope: hosted_and_local
+    binds_ac: ["AC9"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/test_landing_scope_record_from_file_omn20636.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn20636-landing-scope-integration-proof"
+    description: >-
+      Hosted CI is not the lab, so only the local Done gate runs this unbound check: the setting's tests run on a lab
+      host at the pushed sha.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-20636 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/test_landing_scope_record_from_file_omn20636.py tests/nodes/node_overlay_setting_set_effect/test_landing_scope_setting_omn20636.py -q --no-cov -p no:randomly'
+        cwd: "."

@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from omnimarket.nodes.node_onex_setup_effect import cli_tui
+from omnimarket.nodes.node_onex_setup_effect import cli_stack, cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import HintLine
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect import dplus_support as sup
@@ -253,6 +253,13 @@ async def test_every_hinted_key_does_something(
         return await real_docker(self, *args, **kwargs)
 
     monkeypatch.setattr(cli_tui.OnexTui, "docker_state", counted_docker)
+
+    # Docker's footer names s, and pressing it runs the real `onex stack start`:
+    # compose is faked so the run never starts the stack on this machine.
+    async def compose(_cmd: list[str]) -> tuple[int, str, str]:
+        return 0, "", ""
+
+    monkeypatch.setattr(cli_stack, "run_compose", compose)
     idle = []
     for key in await _hint_keys(page):
         app = sup.app()

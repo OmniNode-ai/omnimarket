@@ -73,6 +73,8 @@ description: >
   OMN-24400, OMN-28167) reads the age of the newest stored ledger row from the live source, the work-ledger query node.
   A newest row older than the overlay's bound, no row in the overlay's window, or a source that cannot be read is a
   breach, alarming after persist_runs consecutive runs: an unreadable source is itself an alarm. No ledger file is read.
+  With the overlay's max_store_delay_seconds set, a second subject alarms on rows stored in the same window more than
+  that long after their own stamp (OMN-24400), naming each writer and its count from the query node's late-rows read.
 
   The lane-drift and container-unhealthy conditions (HandlerLaneCensus, verbs lane-drift and container-unhealthy, OMN-24425)
   read one lane census snapshot, from the overlay's file or declared command. A finding of container_unhealthy kind alarms the
