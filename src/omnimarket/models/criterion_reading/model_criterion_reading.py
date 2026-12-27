@@ -8,7 +8,8 @@ in the work record, read there by the storing side: a worker that started after 
 met reading names its run as ``ModelIntegrationReading`` does for a running change.
 
 A met reading also carries the command and the line of a control that failed the same expectation. Without one it is
-kept as ``could_not_read`` with a ``refusal``, so no consumer of this record can count it as met.
+kept as ``could_not_read`` with a ``refusal``, so no consumer of this record can count it as met. A met reading
+carrying only one half of its control is likewise kept as ``could_not_read`` with a ``refusal`` and neither half.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ _RUNNING_CELLS_REQUIRED = (
 #: Why a reading that said met is kept as a refusal.
 REFUSAL_CONTROL_MISSING = "control_missing"
 REFUSAL_CONTROL_DID_NOT_FAIL = "control_did_not_fail"
+REFUSAL_CONTROL_HALF_MISSING = "control_half_missing"
 
 
 def control_cell(value: object) -> object:
@@ -185,7 +187,13 @@ class ModelCriterionReading(_Frozen):
     def _met_needs_a_failed_control(self) -> ModelCriterionReading:
         """A met without a control that failed is kept, as a refusal: never dropped, never met."""
         if (self.control_command is None) != (self.control_line is None):
-            raise ValueError("a control has both halves: its command and its line")
+            if self.verdict is not EnumReadingVerdict.MET:
+                raise ValueError("a control has both halves: its command and its line")
+            object.__setattr__(self, "verdict", EnumReadingVerdict.COULD_NOT_READ)
+            object.__setattr__(self, "refusal", REFUSAL_CONTROL_HALF_MISSING)
+            object.__setattr__(self, "control_command", None)
+            object.__setattr__(self, "control_line", None)
+            return self
         if self.refusal is not None and (
             not self.refusal.strip() or self.verdict is EnumReadingVerdict.MET
         ):
@@ -205,6 +213,7 @@ class ModelCriterionReading(_Frozen):
 
 __all__ = [
     "REFUSAL_CONTROL_DID_NOT_FAIL",
+    "REFUSAL_CONTROL_HALF_MISSING",
     "REFUSAL_CONTROL_MISSING",
     "EnumReadingComparison",
     "EnumReadingVerdict",

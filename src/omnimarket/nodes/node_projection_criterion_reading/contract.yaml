@@ -81,7 +81,6 @@ projection_api:
         - control_line
         - refusal
         - contradicted_by
-        - control_kept
       json_columns:
         - revisions
         - expected

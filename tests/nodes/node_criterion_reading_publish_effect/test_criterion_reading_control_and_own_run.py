@@ -20,6 +20,9 @@ from omnimarket.nodes.node_criterion_reading_publish_effect.handlers.handler_cri
 from omnimarket.nodes.node_criterion_reading_publish_effect.runtime_criterion_reading_publish import (
     record,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_reading import (
+    read_criterion_readings,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -139,6 +142,31 @@ async def test_a_claim_that_is_not_of_the_named_run_is_refused_by_name(
     assert bus.sent == []
 
 
+@pytest.mark.parametrize("kind", ["STATUS", "TERMINAL", "CORRECTION"])
+async def test_a_row_of_another_kind_never_dates_the_start(kind: str) -> None:
+    other = f"2026-12-26T01:00:00Z | {kind} | lane={LANE} | run={RUN} | x"
+    bus = Bus()
+    await send(bus, request(), other, claim(RUN, "11:00:00"))
+    assert bus.reading()["reader_started_at"].startswith("2026-12-26T11:00:00")
+
+
+async def test_rows_that_are_no_claim_are_refused_by_name() -> None:
+    other = f"2026-12-26T01:00:00Z | STATUS | lane={LANE} | run={RUN} | x"
+    bus = Bus()
+    result = await send(bus, request(), other)
+    assert not result.published
+    assert result.reason.startswith("reader_not_in_work_record")
+    assert bus.sent == []
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["oldest-first", "newest-first"])
+async def test_the_first_of_two_claims_of_one_run_dates_the_start(order: int) -> None:
+    rows = (claim(RUN, "09:00:00"), claim(RUN, "11:00:00"))[::order]
+    bus = Bus()
+    await send(bus, request(), *rows)
+    assert bus.reading()["reader_started_at"].startswith("2026-12-26T09:00:00")
+
+
 async def test_a_met_reading_with_a_failed_control_stays_met() -> None:
     req = request(**CONTROL)
     bus = Bus()
@@ -190,13 +218,45 @@ async def test_a_negative_reading_is_stored_without_a_control(verdict: str) -> N
 
 
 @pytest.mark.parametrize("half", ["control_command", "control_line"])
-def test_half_a_control_is_refused(half: str) -> None:
-    body = {**request().model_dump(mode="json"), half: CONTROL[half]}
+def test_half_a_control_beside_a_negative_verdict_is_refused(half: str) -> None:
+    body = {**request(verdict="not_met").model_dump(mode="json"), half: CONTROL[half]}
     body.pop("correlation_id")
     with pytest.raises(ValueError, match="both halves"):
         ModelCriterionReading.model_validate(
             {**body, "reader_started_at": "2026-12-26T10:00:00Z"}
         )
+
+
+@pytest.mark.parametrize(
+    "half",
+    [
+        {"control_command": CONTROL["control_command"]},
+        {"control_line": CONTROL["control_line"]},
+        {**CONTROL, "control_command": "  "},
+        {**CONTROL, "control_line": ""},
+        {**CONTROL, "control_line": "none"},
+    ],
+    ids=["no-line", "no-command", "blank-command", "blank-line", "the-word-none"],
+)
+async def test_a_met_reading_with_half_a_control_is_kept_and_blocks(
+    half: dict[str, str],
+) -> None:
+    bus = Bus()
+    await send(bus, request(**CONTROL), store=Store(ON))
+    result = await send(
+        bus, request(read_at="2026-12-26T13:00:00Z", **half), store=Store(ON)
+    )
+    assert result.published, result.reason
+    kept = bus.reading()
+    assert kept["verdict"] == "could_not_read"
+    assert kept["refusal"] == "control_half_missing"
+    assert kept["control_command"] is None
+    assert kept["control_line"] is None
+    readings = read_criterion_readings(
+        "OMN-1",
+        [json.dumps({"row": json.loads(sent[2])["reading"]}) for sent in bus.sent],
+    )
+    assert max(readings, key=lambda r: r.read_at).verdict.value == "could_not_read"
 
 
 @pytest.mark.parametrize(
@@ -220,7 +280,10 @@ async def test_the_new_fields_go_out_only_while_the_setting_says_so(
 
 
 def test_a_request_without_a_control_keeps_the_key_it_had() -> None:
-    assert str(request().correlation_id) == str(
-        request(control_command=None, control_line=None).correlation_id
+    # The key the code before the control fields gave this request, as a fixed value.
+    before = "4e74e504-7a33-5c1b-aafb-8033040c848f"
+    assert str(request().correlation_id) == before
+    assert str(request(control_command=None, control_line=None).correlation_id) == (
+        before
     )
-    assert request().correlation_id != request(**CONTROL).correlation_id
+    assert str(request(**CONTROL).correlation_id) != before
