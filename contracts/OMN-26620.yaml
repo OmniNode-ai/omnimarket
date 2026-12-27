@@ -8,13 +8,13 @@ summary: "The onex Textual TUI shows a header of at most four lines, task cards,
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC13, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172, AC180, AC181, AC182, AC185, AC186, AC187, AC188, AC189, AC190, AC191, AC192, AC193, AC194, AC195, AC196, AC197, AC198, AC199, AC200, AC201, AC202, AC203, AC205, AC206, AC207, AC208, AC209, AC210, AC211, AC212, AC213, AC214, AC215, AC216, AC217, AC218, AC219, AC220, AC221, AC222, AC223, AC224, AC225, AC226, AC227, AC228, AC229, AC230, AC231, AC232, AC233, AC234, AC235, AC236, AC237, AC238]
+delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14, AC104, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172, AC180, AC181, AC182, AC185, AC186, AC187, AC188, AC189, AC190, AC191, AC192, AC193, AC194, AC195, AC196, AC197, AC198, AC199, AC200, AC201, AC202, AC203, AC205, AC206, AC207, AC208, AC209, AC210, AC211, AC212, AC213, AC214, AC215, AC216, AC217, AC218, AC219, AC220, AC221, AC222, AC223, AC224, AC225, AC226, AC227, AC228, AC229, AC230, AC231, AC232, AC233, AC234, AC235, AC236, AC237, AC238]
 requirements:
 - id: req-omn26620-tui-refresh
   statement: "The onex TUI header, task cards, footer, themes, icons and status seeding are driven by tui_design.yaml with no new literal in code."
   acceptance:
   - id: AC2
-    statement: 'AC2: the first screen shows a big onex logo, four setup cards, three outcomes, a next step, and a prompt. At 80x24 each card is one line, and at 80x24 and 140x40 nothing is cut; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py -k ac2_the_start'
+    statement: 'AC2: the first screen shows a big onex logo, four setup cards, three outcomes, a next step, and a prompt. At 80x24 each card is one line, and at 80x24 and 140x40 nothing is cut; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py -k ac2_the_start and tests/unit/nodes/node_onex_setup_effect/test_reopened_points_omn26620_a36.py -k ac2'
   - id: AC3
     statement: 'AC3: each delegated task shows as a card with a coloured state bar and one facts line; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_task_card.py::test_task_card_renders'
   - id: AC4
@@ -30,13 +30,19 @@ requirements:
   - id: AC13
     statement: 'AC13: any code copied from an open-source project is MIT, Apache-2.0 or BSD licensed, keeps its licence header, and is listed with its source, licence and commit in THIRD_PARTY_NOTICES; Falsifier: a test fails when a copied file has no notice line, no licence header, or a licence other than these three'
   - id: AC11
-    statement: 'AC11: a running task shows a braille spinner whose frames and ASCII fallback come from tui_design.yaml, and the fallback is used when the terminal cannot draw braille; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py -k ac11'
+    statement: 'AC11: a running task shows a circle-half spinner whose frames and plain fallback come from tui_design.yaml, and the fallback is used when the terminal cannot draw those signs; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py -k ac11 and tests/unit/nodes/node_onex_setup_effect/test_reopened_points_omn26620_a36.py -k ac11'
   - id: AC12
-    statement: 'AC12: the Config, Model, Delegation and Dashboard tabs, /doctor, /metering, and palette show their agreed parts whole at 80x24 and 140x40. The words "every command" do not appear; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py -k ac12'
+    statement: 'AC12: the Config, Model, Delegation and Dashboard tabs, /doctor, /metering, and palette show their agreed parts whole at 80x24 and 140x40. The words "every command" do not appear; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py -k ac12 and tests/unit/nodes/node_onex_setup_effect/test_reopened_points_omn26620_a36.py -k ac12'
   - id: AC14
-    statement: 'AC14: the provider list on the Config tab comes from a data file, not code. Providers already set up appear first, then the others A to Z, and search narrows while typing. Adding a provider needs one data entry and no code change; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py -k ac14'
+    statement: 'AC14: the provider list on the Config tab comes from a data file, not code. Providers already set up appear first, then the others A to Z, and search narrows while typing. Adding a provider needs one data entry and no code change; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py -k ac14 and tests/unit/nodes/node_onex_setup_effect/test_one_entry_is_a_provider_omn26620_a36.py'
   - id: AC17
     statement: 'AC17: the model list on Config shows Context, In $/1M, and Out $/1M with muted column names. Esc leaves no lone "/", a bare exit quits, dashboard start shows its state, /doctor rows and columns are right, and the status line is never cut; Falsifier: tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py and tests/unit/nodes/node_onex_setup_effect/test_e2e_findings.py'
+  - id: AC9
+    statement: 'AC9: messages to customers show what is wrong and the next step, never an error number, exception text or the text of another program. A setting name or a path under ~/.onex appears only when the person needs it to act, and raw text appears in the log only; Falsifier: tests/unit/cli/test_no_raw_text_omn26620_a36.py'
+  - id: AC10
+    statement: 'AC10: the onex dark theme uses #000000 for the background and #0a0a0a for panels, and colours come from named colour roles in tui_design.yaml; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_reopened_points_omn26620_a36.py -k ac10'
+  - id: AC104
+    statement: 'AC104: Claude Code prompts while the onex plugin is on go to the model of the person. Prompts starting with @claude, slash commands, empty prompts, prompts in which the secret check finds a key, and any prompt while delegation is paused stay with Claude, and a prompt with a key is never sent to a model; Falsifier: tests/unit/handlers/test_named_keys_stay_with_claude_omn26620_a36.py'
 - id: req-omn26620-docker-stack
   statement: 'onex stack keeps its data, starts, restarts, shows logs, resets and fails in one plain sentence, and every direct Docker engine call lives in node_docker_engine_effect.'
   acceptance:
@@ -209,6 +215,87 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn26620-nine-ac2
+  description: 'AC2: the words of the empty prompt are never cut, at 80x24, 100x30 and 140x40, also with a very long file name, and what is typed last stays on the screen.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_reopened_points_omn26620_a36.py -k ac2_ -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+- id: dod-omn26620-nine-ac9
+  description: 'AC9: a folder, records or a settings file that cannot be read, and an error that nobody expected, are said in plain words through the program a customer starts. The raw error stands in the log only.'
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest "tests/unit/cli/test_no_raw_text_omn26620_a36.py::test_ac9_a_damaged_settings_file_is_said_in_plain_words[not text-doctor]" "tests/unit/cli/test_no_raw_text_omn26620_a36.py::test_ac9_a_damaged_settings_file_is_said_in_plain_words[bad yaml-models list]" "tests/unit/cli/test_no_raw_text_omn26620_a36.py::test_ac9_a_damaged_settings_file_is_said_in_plain_words[a folder-models test]" "tests/unit/cli/test_no_raw_text_omn26620_a36.py::test_ac9_a_damaged_settings_file_is_said_in_plain_words[a list-settings]" tests/unit/cli/test_no_raw_text_omn26620_a36.py::test_ac9_what_nobody_expected_is_said_in_plain_words tests/unit/cli/test_no_raw_text_omn26620_a36.py::test_ac9_the_usage_page_keeps_its_raw_errors_in_the_log -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+- id: dod-omn26620-nine-ac10
+  description: 'AC10: the dark theme is #000000 and #0a0a0a, and no code of onex names a colour; the look for them finds each colour that was planted on purpose.'
+  source: manual
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_reopened_points_omn26620_a36.py -k ac10_ -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+- id: dod-omn26620-nine-ac11
+  description: 'AC11: the signs of the running line and their fallback are those of tui_design.yaml, also when the design gives others, and no page reads them another way.'
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_reopened_points_omn26620_a36.py -k ac11_ -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+- id: dod-omn26620-nine-ac12
+  description: 'AC12: no text of the TUI, of the commands or of the installer promises every command.'
+  source: manual
+  binds_ac:
+  - AC12
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_reopened_points_omn26620_a36.py -k ac12_ -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+- id: dod-omn26620-nine-ac14
+  description: 'AC14: one entry in the data puts a new provider into the list in its place, lets the search find it and is enough to add its key.'
+  source: manual
+  binds_ac:
+  - AC14
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_one_entry_is_a_provider_omn26620_a36.py -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+- id: dod-omn26620-nine-ac104
+  description: 'AC104: a prompt in which a key or password is given to a name, or a key of a known provider stands, stays with Claude, through the whole hook. Text that only names a key does not.'
+  source: manual
+  binds_ac:
+  - AC104
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/handlers/test_named_keys_stay_with_claude_omn26620_a36.py -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+- id: dod-omn26620-nine-ac164
+  description: 'AC164: what Docker says stands in the log field of --json only, for each command of the stack. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when a fault was planted on purpose. It runs in one command with the tests of what is new.'
+  source: manual
+  binds_ac:
+  - AC164
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_reopened_points_omn26620_a36.py -k "ac164_ or ac236_" -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+- id: dod-omn26620-nine-ac236
+  description: 'AC236: the update window names another onex that a terminal starts first, and nothing is loaded quietly in that case.'
+  source: manual
+  binds_ac:
+  - AC236
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_reopened_points_omn26620_a36.py -k ac236_ -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
 - id: dod-omn26620-open-ac2
   description: 'AC2: the start screen shows the logo, four cards, three outcomes, the next step and the whole prompt at 80x24 and 140x40, on the first start and later. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when a fault was planted on purpose. It runs in one command with the tests of what is new.'
   source: manual

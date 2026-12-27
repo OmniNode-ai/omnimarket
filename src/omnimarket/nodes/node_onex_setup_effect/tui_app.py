@@ -40,6 +40,7 @@ from textual.worker import Worker
 
 from omnimarket.enums.enum_dashboard_start_fault import is_dashboard_sentence
 from omnimarket.handlers.adapter_terminal_environment import terminal_environment
+from omnimarket.handlers.cli_failure import log_detail
 from omnimarket.handlers.run_progress import RunProgress
 from omnimarket.handlers.task_context import TaskContext, fitting, server_in
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
@@ -149,6 +150,7 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     signed_in_name,
 )
 from omnimarket.nodes.node_onex_setup_effect.tui_follow_up import Sending, Talk, asked
+from omnimarket.nodes.node_onex_setup_effect.tui_offer import OfferingInput
 from omnimarket.nodes.node_onex_setup_effect.tui_output import (
     DoneTask,
     OutputPane,
@@ -252,7 +254,7 @@ class OnexApp(ToastApp):
     Screen.-updating #updating { display: block; }
     Screen.-updating #promptrow { margin-top: 0; }
     #promptmark { width: 2; color: $primary; text-style: bold; }
-    #prompt { border: none; height: 1; padding: 0; background: $background; }
+    #prompt { width: 1fr; border: none; height: 1; padding: 0; background: $background; }
     #status { height: 1; padding: 0 1; background: $panel; color: $text-muted; }
     #activity { height: 1; padding: 0 2; margin-top: 1; display: none; }
     #drawer { height: auto; max-height: 14; padding: 0 1; border: round $accent; display: none; }
@@ -562,7 +564,7 @@ class OnexApp(ToastApp):
         try:
             self.usage = await self._load_usage()
         except Exception as error:  # the pages keep what was read before
-            _LOG.warning("usage could not be read: %r", error)
+            log_detail("onex usage", repr(error))
         for screen in self.screen_stack:
             read = getattr(screen, "usage_read", None)
             if callable(read):
@@ -640,9 +642,9 @@ class OnexApp(ToastApp):
                 and self._home_plan().guide is not None
             )
         if example := self._offered_example():
-            main.query_one(
-                "#prompt", Input
-            ).placeholder = tui_design().prompt_example.format(example=example)
+            main.query_one("#prompt", OfferingInput).offer(
+                tui_design().prompt_examples, example
+            )
 
     #: A task for the project onex was started in, once its files are known (AC217).
     _example = ""
@@ -1382,9 +1384,9 @@ class OnexApp(ToastApp):
         if self._started:
             return
         self._started = True
-        self._main().query_one(
-            "#prompt", Input
-        ).placeholder = tui_design().prompt_placeholder
+        self._main().query_one("#prompt", OfferingInput).offer(
+            (tui_design().prompt_placeholder,)
+        )
         self._layout()
 
     def _layout(self) -> None:
@@ -2017,9 +2019,9 @@ class OnexApp(ToastApp):
         if sent.talk is self._talk:
             at = server_in(str(address or ""))
             self._talk = sent.answered(answer, cloud=cloud, at=at)
-            self._main().query_one(
-                "#prompt", Input
-            ).placeholder = tui_design().prompt_follow_up
+            self._main().query_one("#prompt", OfferingInput).offer(
+                (tui_design().prompt_follow_up,)
+            )
 
     def session_to_keep(self, kept: ModelKeptSession) -> ModelKeptSession:
         """``kept`` with what goes on after a restart besides the output (AC233)."""
@@ -2071,9 +2073,9 @@ class OnexApp(ToastApp):
         self.kept_task = kept.kept_task
         if kept.started:
             self._finish_welcome()
-        prompt = self._main().query_one("#prompt", Input)
+        prompt = self._main().query_one("#prompt", OfferingInput)
         if self._talk.answers:
-            prompt.placeholder = tui_design().prompt_follow_up
+            prompt.offer((tui_design().prompt_follow_up,))
         if not prompt.value:
             prompt.value = kept.typed
             # Once the prompt has its focus, which puts the cursor at the end.
