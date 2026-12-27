@@ -44,7 +44,8 @@ class IntegrationReadingPublishPass:
 
     A projection over the bus's request limit goes out as parts (OMN-26167); the limit is the bus config's and the
     headroom under it is the contract's. Given what the topic holds, it sends only the changed and removed rows until
-    the contract's full-copy interval has passed; given nothing, a full copy.
+    the contract's full-copy interval has passed; given nothing, a full copy. A pass older than what the topic holds
+    is refused and nothing is published.
     """
 
     def __init__(
@@ -72,6 +73,13 @@ class IntegrationReadingPublishPass:
             producer=self._producer,
             payload=payload,
         )
+        newest = None if self._held is None else self._held.envelope
+        if newest is not None and envelope.as_of < newest.as_of:
+            # A full copy of an older pass would replace the one the held change records follow.
+            raise ValueError(
+                f"the pass as of {envelope.as_of.isoformat()} is older than the publication the topic holds "
+                f"as of {newest.as_of.isoformat()}; nothing is published"
+            )
         max_bytes = max_record_bytes(_runtime_int("envelope_headroom_bytes"))
         change = (
             None

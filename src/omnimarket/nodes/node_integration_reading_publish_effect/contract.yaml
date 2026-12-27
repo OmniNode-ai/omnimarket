@@ -21,7 +21,7 @@ description: >
   Publishes the integration projection of an integration pass with the pass's own time.
   Incremental passes retain previous readings from the integration snapshot before publishing.
   Between full copies, the command line's pass publishes only the rows that changed or were removed since what the
-  snapshot topic holds; a demand on the command topic publishes a full copy.
+  snapshot topic holds, and refuses a pass older than that; a demand on the command topic publishes a full copy.
 
 handler:
   module: omnimarket.nodes.node_integration_reading_publish_effect.handlers.handler_integration_reading_publish_requested
