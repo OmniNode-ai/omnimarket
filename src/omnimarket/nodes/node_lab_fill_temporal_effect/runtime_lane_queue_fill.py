@@ -82,6 +82,9 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     ProtocolFloorStateStore,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.finished_draft_reader_lines import (
+    finished_draft_reader_lines,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     MERGED,
     MERGED_REASON_PREFIX,
@@ -194,6 +197,10 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings i
     ModelOwedReadingsRequest,
     ModelOwedReadingsSettings,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_reader_lines import (
+    ModelFinishedDraft,
+    ModelReaderLinesRequest,
+)
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     CommandLedgerAppender,
 )
@@ -227,6 +234,8 @@ NEEDS_SPLIT = "needs-split"
 #: Key prefix of a merged change the owed-criteria read has answered.
 OWED_PREFIX = "@owed/"
 OWED_READING_PREFIX = "@owed-reading/"
+#: Key prefix of a change's head a second-reader line was loaded for.
+READER_LINE_PREFIX = "@reader-line/"
 #: The holder ``queue-scope`` names for a label no job holds.
 UNHELD = "NONE"
 
@@ -854,7 +863,11 @@ _SAVED_PATCH = re.compile(
     re.IGNORECASE,
 )
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 11
+#: The cells of a finished draft's TERMINAL: its ticket, its pull request and its head.
+_TICKET_CELL = re.compile(r"[A-Z]+-\d+")
+_PR_NUMBER = re.compile(r"[\w.-]+#\d+")
+_COMMIT_ID = re.compile(r"[0-9a-f]{12,40}")
+_DIGEST_SHAPE = 12
 
 
 class ModelLaneRows(NamedTuple):
@@ -882,6 +895,8 @@ class ModelLaneRows(NamedTuple):
     remote_claims: tuple[ModelOpenClaim, ...] = ()
     #: The tickets named by a CLAIM with no TERMINAL of its lane at or after it.
     claimed_tickets: frozenset[str] = frozenset()
+    #: Each TERMINAL of the lookback that ended a change ready for a second reader.
+    finished_drafts: tuple[ModelFinishedDraft, ...] = ()
 
     def crashed_after_claim(
         self, now: datetime, lookback_seconds: int
@@ -1086,6 +1101,13 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
             for r in rows
             if r["row_type"] == "TERMINAL"
         ],
+        "finished_drafts": [
+            [str(r["row_lane"]), _stamp_of(r), *named]
+            for r in rows
+            if r["row_type"] == "TERMINAL"
+            for named in [_finished_draft(_cells(r))]
+            if named
+        ],
         "no_host": [
             [str(r["row_lane"]), _stamp_of(r), reason]
             for r in rows
@@ -1118,6 +1140,22 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
             and cells["exit"] not in ("0", "75")
         ],
     }
+
+
+def _finished_draft(cells: Mapping[str, str]) -> tuple[str, str, str] | None:
+    """The ticket, pull request and head of a TERMINAL that ends ``arm=rsd`` work ``rsd-handover=READY``; None otherwise."""
+    if cells.get("arm") != "rsd" or cells.get("rsd-handover") != "READY":
+        return None
+    ticket = cells.get("ticket", "")
+    pr = cells.get("pr", "").rpartition("/")[2]
+    head = cells.get("head", "")
+    if not (
+        _TICKET_CELL.fullmatch(ticket)
+        and _PR_NUMBER.fullmatch(pr)
+        and _COMMIT_ID.fullmatch(head)
+    ):
+        return None
+    return ticket, pr, head
 
 
 def _refusal_lines(raw: str, cells: Mapping[str, str]) -> str:
@@ -1316,6 +1354,17 @@ def lane_rows(
             if host
         ),
         claimed_tickets=claimed_tickets,
+        finished_drafts=tuple(
+            ModelFinishedDraft(
+                lane=lane,
+                ended_at=_row_time({"row_timestamp": stamp}),
+                ticket=ticket,
+                pr=pr,
+                head=head,
+            )
+            for start in starts
+            for lane, stamp, ticket, pr, head in digests[start]["finished_drafts"]
+        ),
     )
 
 
@@ -2052,6 +2101,39 @@ def queue_owed_readings(
     return answer
 
 
+def queue_reader_lines(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: Callable[[], datetime],
+    drafts: Sequence[ModelFinishedDraft],
+    is_draft: Callable[[str], bool],
+) -> dict[str, Any]:
+    """Load one second-reader line for each new head a worker finished as a draft (OMN-24520)."""
+    answer: dict[str, Any] = {"stored_names": [], "refused_names": []}
+    result = finished_draft_reader_lines(
+        ModelReaderLinesRequest(
+            drafts=tuple(drafts),
+            read_at=now(),
+            line_host=str(config["reader_lines"]["line_host"]),
+        ),
+        is_draft=is_draft,
+        settled=lambda key: queue.document(READER_LINE_PREFIX + key) is not None,
+    )
+    if not result.lines:
+        return answer
+    loaded, refused = load_text(
+        config, queue, env, now, "".join(f"{each.raw}\n" for each in result.lines)
+    )
+    answer.update(loaded)
+    for each_refused in refused:
+        sys.stderr.write(f"lane-queue READER-LINE-REFUSED {each_refused.reason}\n")
+    # A refused line has its own ledger row; it is settled too, so a head is answered once.
+    for line in result.lines:
+        queue.put_document(READER_LINE_PREFIX + line.key, line.lane)
+    return answer
+
+
 def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
     parser.add_argument("--registry-root", required=True)
     if verb in ("queue-load", "queue-settings"):
@@ -2194,6 +2276,20 @@ def _answer(
         until = now() + timedelta(minutes=1)
         since = until - timedelta(seconds=bounds.claim_lookback_seconds)
         lanes = lane_rows(config["lane_rows"], since, until, env, cache=queue)
+        drafts = drafts_from_config(config["pr_state"])
+        # Before the lease, so this pass can take the line. A load that fails never stops the plan.
+        try:
+            queue_reader_lines(config, queue, env, now, lanes.finished_drafts, drafts)
+        except (
+            LaneQueueError,
+            NodeOverlayError,
+            OSError,
+            RuntimeError,
+            ValueError,
+        ) as exc:
+            sys.stderr.write(
+                f"lane-queue READER-LINE-FAILED {type(exc).__name__}: {exc}\n"
+            )
         plan = plan_tick(
             queue,
             placer=placer,
@@ -2206,7 +2302,7 @@ def _answer(
             now=now(),
             bounds=bounds,
             gone_pr=reader_from_config(config["pr_state"]),
-            draft_pr=drafts_from_config(config["pr_state"]),
+            draft_pr=drafts,
             on_refused=batch.refused(),
             busy_tickets=running_tickets(lanes),
             busy_prs=running_prs(lanes),

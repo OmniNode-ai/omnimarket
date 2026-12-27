@@ -9,7 +9,7 @@ summary: >-
   unplaced with its reason. The idle-slot fill node also holds settled, blocked and held tickets and sends in the class
   order of the fill_priority overlay. The running-host criterion AC4 is not delivered: the throughput tick still calls
   its own copy of the fill.
-delivers: ["AC1", "AC2", "AC3", "AC5"]
+delivers: ["AC1", "AC2", "AC3", "AC5", "AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -34,6 +34,11 @@ requirements:
     acceptance:
       - id: "AC5"
         statement: "AC5: the lane queue places a pending line marked P0 before every pending line not so marked, whatever the load order, and a placement pass names a P0 line it left unplaced with its refusal -- falsifier: uv run pytest -q -k lane_queue_p0_line_first fails at the merge base and passes on the change"
+  - id: "req-omn24520-ac6"
+    statement: "A finished draft gets one stored second-reader line per head, placed ahead of writer lines"
+    acceptance:
+      - id: "AC6"
+        statement: 'AC6: a finished draft gets one stored queue line for a second reader from the close-out of the worker that finished it, once per head, and the lane queue places a pending reading line ahead of pending writer lines of the same priority; the stored reader line itself says that before an acceptance the reader, in a clean container like the hosted one, joins the branch with present dev without pushing and runs every lint-group command, tests/ci and tests/contracts, names a red that dev alone also shows without charging it, and refuses on any other red -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_reader_lines.py'
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -107,4 +112,21 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-24520 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_p0_line_first.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn24520-reader-lines"
+    description: "One second-reader line per finished head, and reading before writing of one priority. Red at the merge base."
+    source: "manual"
+    binds_ac: ["AC6"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_reader_lines.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn24520-reader-integration-proof"
+    description: "On a lab host, at the pushed sha, the reader-line test file runs through the lab work unit."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-24520 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_reader_lines.py -q --no-cov -p no:randomly"
         cwd: "."
