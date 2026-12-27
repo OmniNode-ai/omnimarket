@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.nodes.node_host_retention_effect.handlers import host_retention_trim
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
     ModelHostRetention,
 )
@@ -25,6 +26,10 @@ from tests.nodes.node_host_retention_effect.host_retention_fakes import (
     run,
 )
 from tests.nodes.node_host_retention_effect.test_host_retention_trim_omn26044 import (
+    RUN,
+    git,
+    lane_run,
+    pass_over,
     trim_class,
 )
 
@@ -90,3 +95,29 @@ def test_the_handler_refuses_the_removing_class_and_removes_nothing(
     refused = [r for r in result.refusals if "a plain delete is refused" in r]
     assert [r.split(":")[0] for r in refused] == ["receipts-a"]
     assert old.exists()
+
+
+def test_a_trim_class_on_a_consented_root_trims_a_finished_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = consented_root(tmp_path, monkeypatch)
+    # A test cannot set a ctime, so the trim reads the modification time alone here.
+    monkeypatch.setattr(host_retention_trim, "changed_at", lambda info: info.st_mtime)
+    origin = tmp_path / "origin.git"
+    git(tmp_path, "init", "--bare", "-b", "main", str(origin))
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", str(origin), str(clone))
+    (clone / ".gitignore").write_text(".onex_state/\n")
+    git(clone, "add", "-A")
+    git(clone, "commit", "-m", "one")
+    git(clone, "push", "origin", "HEAD:main")
+    git(clone, "fetch", "origin")
+    copy = lane_run(root, clone, RUN)
+
+    result = pass_over(tmp_path, root)
+
+    assert result.status == "ok", (result.errors, result.refusals)
+    assert [p.name for p in copy.iterdir()] == [".onex_state"]
+    context = root / f"{RUN}.ctx"
+    assert not (context / "ledger").exists()
+    assert (context / "run.out").exists()
