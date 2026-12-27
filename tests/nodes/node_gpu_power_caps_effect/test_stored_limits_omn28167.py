@@ -34,6 +34,9 @@ from omnimarket.nodes.node_gpu_power_caps_effect.models.model_gpu_power_caps imp
     ModelGpuPowerCapsRequest,
     ModelGpuPowerCapsResult,
 )
+from omnimarket.nodes.node_hook_cloud_send_effect.adapters import (
+    adapter_settings_source,
+)
 from omnimarket.nodes.node_host_installer_net_units.handlers import handler_net_units
 from tests.unit.nodes.node_gpu_power_caps_effect.fixtures import (
     BIG,
@@ -179,3 +182,34 @@ def test_the_default_reader_reads_the_record_the_installer_reads(
     assert store.asked == [gpu_power_limits.POWER_LIMITS_OVERLAY_ID]
     # One reader and one model for both nodes.
     assert handler_net_units.read_power_limits is gpu_power_limits.read_power_limits
+
+
+def test_with_no_declared_store_the_limit_comes_from_the_live_snapshot_or_nothing_is_written(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[str] = []
+    bus_down = False
+
+    def snapshot(overlay_id: str) -> dict[str, Any]:
+        asked.append(overlay_id)
+        if bus_down:
+            raise ConnectionError("broker unreachable")
+        cards = [{"name": BIG, "watts": 300}, {"name": SMALL, "watts": 300}]
+        return {"hosts": [{"name": SIM_A, "cards": cards}]}
+
+    monkeypatch.setattr(
+        gpu_power_limits, "declared_store_from_inputs", lambda _overlay_id: None
+    )
+    monkeypatch.setattr(adapter_settings_source, "live_store_document", snapshot)
+
+    applied, _ = run(gpu_power_limits.read_power_limits)
+    assert [c.after_watts for c in applied.cards] == [300, 300], applied
+
+    bus_down = True
+    refused, backend = run(gpu_power_limits.read_power_limits)
+    assert (refused.outcome, refused.refusal) == (
+        Outcome.REFUSED,
+        Refusal.LIMITS_UNREAD,
+    )
+    assert backend.set_calls == []
+    assert asked == [gpu_power_limits.POWER_LIMITS_OVERLAY_ID] * 2
