@@ -67,6 +67,24 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/lab_work/test_lab_work_host_bus.py -k capacity_refusal -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn28198-newest-reading
+    description: The newest advertisement of a host decides in both orders of arrival, for a newer refusal and for a newer clear reading.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/lab_work/test_lab_work_placement.py -k capacity_refusal_newest_reading -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28198-advertised-only
+    description: When the advertised refusal is the only one, the CLI exits 75 and sends nothing, unpinned and pinned read-only.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/lab_work/test_lab_work_host_bus.py -k capacity_refusal_alone -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn28198-integration-proof
     description: Run the refusal and recovery tests on a lab host at the exact pushed revision and check its terminal receipt.
     source: manual
