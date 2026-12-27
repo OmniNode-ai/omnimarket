@@ -19,6 +19,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
 
+from omnimarket.handlers.prompt_screening.key_shapes import KEY_SHAPES
+from omnimarket.handlers.prompt_screening.named_secrets import gives_a_named_secret
 from omnimarket.handlers.prompt_screening.stated_secret import states_a_secret
 
 
@@ -103,6 +105,7 @@ _CHECKS: list[tuple[re.Pattern[str], str]] = [
     (_RE_GH_TOKEN, "GitHub personal access token or app token detected"),
     (_RE_SLACK_TOKEN, "Slack API token detected"),
     (_RE_GENERIC_TOKEN, "Generic API key or token in key=value form"),
+    (KEY_SHAPES, "A provider's key or a signed login token detected"),
     (_RE_PRIVATE_KEY, "PEM private key block detected"),
     (_RE_PASSWORD_KV, "Password or secret in key=value form"),
     (_RE_ENV_SENSITIVE, "Sensitive environment variable assignment"),
@@ -124,6 +127,8 @@ class SensitivityGate:
         reasons = [label for pattern, label in _CHECKS if pattern.search(tool_input)]
         if states_a_secret(tool_input):
             reasons.append("Password or secret given in words")
+        if gives_a_named_secret(tool_input):
+            reasons.append("A key or password given to a name")
 
         if reasons:
             return ModelSensitivityResult(
