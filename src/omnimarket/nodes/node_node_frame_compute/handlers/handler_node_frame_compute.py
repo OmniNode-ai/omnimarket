@@ -16,10 +16,10 @@ Records are imported by absolute package path.
 from __future__ import annotations
 
 import ast
-import json
 import keyword
+import math
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Literal
 
 from pydantic import BaseModel
@@ -57,6 +57,20 @@ _RESERVED_NAMES = frozenset(
 _FRAME_IMPORTS = ("__future__", "typing", "enum", "pydantic", "datetime")
 # Names the written modules bind themselves; a protocol may not declare them.
 _CARRIED_NAMES = ("BaseModel", "ConfigDict", "StrEnum", "Protocol", "datetime")
+# Where each name the frame reads by itself comes from; an import from elsewhere rebinds it.
+_ORIGINS = {
+    "int": ("builtins", "int"),
+    "float": ("builtins", "float"),
+    "str": ("builtins", "str"),
+    "bool": ("builtins", "bool"),
+    "list": ("builtins", "list"),
+    "tuple": ("builtins", "tuple"),
+    "frozenset": ("builtins", "frozenset"),
+    "datetime": ("datetime", "datetime"),
+    "BaseModel": ("pydantic", "BaseModel"),
+    "StrEnum": ("enum", "StrEnum"),
+    "Protocol": ("typing", "Protocol"),
+}
 _ONLY = "only imports, records, enums and one protocol"
 _NOT_AN_ENUM = "an enum is a StrEnum of text values"
 _BAD_DOC = "a docstring the frame cannot carry"
@@ -90,18 +104,54 @@ def kind_refusal(kind: EnumCodeNodeKind) -> ModelFrameRefusal | None:
     return None
 
 
-def import_refusal(node: ast.Import | ast.ImportFrom) -> str | None:
+def foreign_names(node: ast.Import | ast.ImportFrom) -> dict[str, str]:
     """
-    Why an import of the protocol source cannot be carried, or None.
-    ImportFrom with level > 0: "a relative import". ImportFrom of a module in _FRAME_IMPORTS: None.
-    Anything else (every `import x`, any other module): "an import the frame does not carry".
+    The names this import statement binds that the frame cannot carry, each with the reason. The bound name of an
+    alias is its asname, or else its name (for ast.Import: the part of the name before the first ".").
+    A relative import (ImportFrom with level > 0): every bound name, reason "a relative import".
+    Otherwise, per alias: a bound name in _ORIGINS is carried only when the statement is an ImportFrom and
+    (node.module, alias.name) equals _ORIGINS[bound]; any other bound name is carried only when the statement is an
+    ImportFrom and node.module is in _FRAME_IMPORTS. Every name not carried has the reason
+    "an import the frame does not carry".
     """
-    if isinstance(node, ast.ImportFrom):
-        if node.level > 0:
-            return "a relative import"
-        if node.module in _FRAME_IMPORTS:
-            return None
-    return "an import the frame does not carry"
+    result: dict[str, str] = {}
+    module = node.module if isinstance(node, ast.ImportFrom) else None
+    is_from = isinstance(node, ast.ImportFrom)
+    if isinstance(node, ast.ImportFrom) and node.level > 0:
+        for alias in node.names:
+            bound = alias.asname or alias.name
+            result[bound] = "a relative import"
+        return result
+    for alias in node.names:
+        if alias.asname:
+            bound = alias.asname
+        elif is_from:
+            bound = alias.name
+        else:
+            bound = alias.name.split(".")[0]
+        if bound in _ORIGINS:
+            carried = is_from and (module, alias.name) == _ORIGINS[bound]
+        else:
+            carried = is_from and module in _FRAME_IMPORTS
+        if not carried:
+            result[bound] = "an import the frame does not carry"
+    return result
+
+
+def foreign_use(node: ast.expr, foreign: Mapping[str, str]) -> str | None:
+    """
+    The reason of the first name (by source position: lineno, col_offset) used anywhere inside the expression `node`
+    (every ast.Name of ast.walk) that is a key of `foreign`, or None when the expression uses none of them.
+    """
+    matches = [
+        child
+        for child in ast.walk(node)
+        if isinstance(child, ast.Name) and child.id in foreign
+    ]
+    if not matches:
+        return None
+    first = min(matches, key=lambda child: (child.lineno, child.col_offset))
+    return foreign[first.id]
 
 
 def type_text(node: ast.expr, known: frozenset[str]) -> str | None:
@@ -152,17 +202,36 @@ def type_text(node: ast.expr, known: frozenset[str]) -> str | None:
     return None
 
 
+def text_literal(value: str) -> str:
+    """
+    A Python string literal in double quotes that evaluates to exactly `value`, for every character. Character by
+    character: a backslash is written as two backslashes, a double quote as backslash and double quote, every other
+    character for which str.isprintable() is true as it is, and every other character as repr(character)[1:-1].
+    """
+    parts = []
+    for character in value:
+        if character == "\\":
+            parts.append("\\\\")
+        elif character == '"':
+            parts.append('\\"')
+        elif character.isprintable():
+            parts.append(character)
+        else:
+            parts.append(repr(character)[1:-1])
+    return '"' + "".join(parts) + '"'
+
+
 def default_text(node: ast.expr) -> str | None:
     """
     The written form of a default that is a constant, or None when the default is not a constant.
     A constant is: an int, float, str, bool or None literal, or a unary minus on an int or float literal (not on bool).
-    A str is written with json.dumps (double quotes); every other constant with repr.
+    A str is written with text_literal (double quotes); every other constant with repr.
     bytes, Ellipsis, names, calls, attributes, lists, tuples, dicts and sets are not constants.
     """
     if isinstance(node, ast.Constant):
         value = node.value
         if isinstance(value, str):
-            return json.dumps(value)
+            return text_literal(value)
         if value is None or type(value) in (int, float, bool):
             return repr(value)
         return None
@@ -172,6 +241,29 @@ def default_text(node: ast.expr) -> str | None:
             number = operand.value
             if isinstance(number, int | float) and not isinstance(number, bool):
                 return repr(-number)
+    return None
+
+
+def default_refusal(node: ast.expr) -> str | None:
+    """
+    Why a default value cannot be written, or None. In this order: default_text(node) (of this module) is None ->
+    "a default that is not a constant"; the constant (or the operand of a unary minus) is a float that is not
+    math.isfinite -> "a default that is not a finite number"; the constant is a str holding a lone surrogate (a
+    character from U+D800 to U+DFFF) -> "a default text with a lone surrogate"; else None.
+    """
+    if default_text(node) is None:
+        return "a default that is not a constant"
+    constant = node
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        constant = node.operand
+    if isinstance(constant, ast.Constant):
+        value = constant.value
+        if isinstance(value, float) and not math.isfinite(value):
+            return "a default that is not a finite number"
+        if isinstance(value, str) and any(
+            "\ud800" <= char <= "\udfff" for char in value
+        ):
+            return "a default text with a lone surrogate"
     return None
 
 
@@ -249,7 +341,7 @@ def method_form_refusal(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | N
 
 
 def parameter_refusal(
-    node: ast.FunctionDef, known: frozenset[str]
+    node: ast.FunctionDef, known: frozenset[str], foreign: Mapping[str, str]
 ) -> ModelFrameRefusal | None:
     """
     The first parameter (or return) of a protocol method the tables cannot express, as
@@ -264,10 +356,12 @@ def parameter_refusal(
        no annotation: "no type";
        a callback: the annotation's base name (Name id, last Attribute part, of a subscript its value; also the left
        side of `X | None`) is "Callable": "a callback";
+       foreign_use(annotation, foreign), if not None, is the reason;
        type_text(annotation, known) is None: "a type the tables do not know";
-       a default whose default_text is None: "a default that is not a constant".
+       a default for which default_refusal is not None: that reason.
        (node.args.defaults align with the END of posonlyargs+args; node.args.kw_defaults aligns with kwonlyargs, None = no default)
-    6. the return annotation, parameter "return": missing -> "no type"; type_text None -> "a type the tables do not know".
+    6. the return annotation, parameter "return": missing -> "no type"; foreign_use, if not None, is the reason;
+       type_text None -> "a type the tables do not know".
     """
     if node.args.posonlyargs:
         return ModelFrameRefusal(
@@ -313,20 +407,19 @@ def parameter_refusal(
             return ModelFrameRefusal(
                 method=node.name, parameter=arg.arg, reason="a callback"
             )
-        if type_text(arg.annotation, known) is None:
-            return ModelFrameRefusal(
-                method=node.name,
-                parameter=arg.arg,
-                reason="a type the tables do not know",
-            )
+        reason = foreign_use(arg.annotation, foreign)
+        if reason is None and type_text(arg.annotation, known) is None:
+            reason = "a type the tables do not know"
+        if reason is not None:
+            return ModelFrameRefusal(method=node.name, parameter=arg.arg, reason=reason)
         combined_index = len(node.args.posonlyargs) + index
         if combined_index >= default_offset:
-            default = node.args.defaults[combined_index - default_offset]
-            if default_text(default) is None:
+            reason = default_refusal(
+                node.args.defaults[combined_index - default_offset]
+            )
+            if reason is not None:
                 return ModelFrameRefusal(
-                    method=node.name,
-                    parameter=arg.arg,
-                    reason="a default that is not a constant",
+                    method=node.name, parameter=arg.arg, reason=reason
                 )
     for arg, kw_default in zip(
         node.args.kwonlyargs, node.args.kw_defaults, strict=True
@@ -354,24 +447,24 @@ def parameter_refusal(
             return ModelFrameRefusal(
                 method=node.name, parameter=arg.arg, reason="a callback"
             )
-        if type_text(arg.annotation, known) is None:
-            return ModelFrameRefusal(
-                method=node.name,
-                parameter=arg.arg,
-                reason="a type the tables do not know",
-            )
-        if kw_default is not None and default_text(kw_default) is None:
-            return ModelFrameRefusal(
-                method=node.name,
-                parameter=arg.arg,
-                reason="a default that is not a constant",
-            )
+        reason = foreign_use(arg.annotation, foreign)
+        if reason is None and type_text(arg.annotation, known) is None:
+            reason = "a type the tables do not know"
+        if reason is not None:
+            return ModelFrameRefusal(method=node.name, parameter=arg.arg, reason=reason)
+        if kw_default is not None:
+            reason = default_refusal(kw_default)
+            if reason is not None:
+                return ModelFrameRefusal(
+                    method=node.name, parameter=arg.arg, reason=reason
+                )
     if node.returns is None:
         return ModelFrameRefusal(method=node.name, parameter="return", reason="no type")
-    if type_text(node.returns, known) is None:
-        return ModelFrameRefusal(
-            method=node.name, parameter="return", reason="a type the tables do not know"
-        )
+    reason = foreign_use(node.returns, foreign)
+    if reason is None and type_text(node.returns, known) is None:
+        reason = "a type the tables do not know"
+    if reason is not None:
+        return ModelFrameRefusal(method=node.name, parameter="return", reason=reason)
     return None
 
 
@@ -425,7 +518,7 @@ def read_method(node: ast.FunctionDef, known: frozenset[str]) -> ModelFrameMetho
 
 
 def read_record(
-    node: ast.ClassDef, known: frozenset[str]
+    node: ast.ClassDef, known: frozenset[str], foreign: Mapping[str, str]
 ) -> tuple[ModelFrameRecord | None, ModelFrameRefusal | None]:
     """
     Read a record class declared beside the protocol. It uses type_text, default_text and name_refusal of this module.
@@ -434,8 +527,9 @@ def read_record(
        parameter "", reason "a record is a plain class or a BaseModel"
     2. body: a docstring expression is skipped. Every other statement must be an annotated assignment to a Name,
        else parameter "", reason "a record holds only typed fields". A body of just `pass` is refused this way too.
-    3. for each field in order: name_refusal(name) is the reason if not None; type_text(annotation, known) is None ->
-       "a type the tables do not know"; a value whose default_text is None -> "a default that is not a constant".
+    3. for each field in order: name_refusal(name) is the reason if not None; then foreign_use(annotation, foreign)
+       if not None; then type_text(annotation, known) is None -> "a type the tables do not know"; a value for which
+       default_refusal is not None -> that reason.
     4. no fields at all -> parameter "", reason "a record holds only typed fields".
     Success: (ModelFrameRecord(name=node.name, fields=...), None); a field with no value has default None.
     """
@@ -480,14 +574,18 @@ def read_record(
         reason = name_refusal(name)
         if reason is not None:
             return refuse(name, reason)
+        foreign_reason = foreign_use(statement.annotation, foreign)
+        if foreign_reason is not None:
+            return refuse(name, foreign_reason)
         type_name = type_text(statement.annotation, known)
         if type_name is None:
             return refuse(name, "a type the tables do not know")
         default = None
         if statement.value is not None:
+            unwritable = default_refusal(statement.value)
+            if unwritable is not None:
+                return refuse(name, unwritable)
             default = default_text(statement.value)
-            if default is None:
-                return refuse(name, "a default that is not a constant")
         fields.append(ModelFrameField(name=name, type=type_name, default=default))
     return ModelFrameRecord(name=node.name, fields=tuple(fields)), None
 
@@ -496,7 +594,7 @@ def read_enum(node: ast.ClassDef) -> ModelFrameEnum | None:
     """
     Read a string enum declared beside the protocol: bases exactly the single Name StrEnum, no decorators or keywords,
     a body of an optional docstring and one or more `NAME = "text"` assignments (one Name target, a str constant).
-    Member names must not start with "_" and must be unique. Return
+    Member names must not start with "_" and must be unique; a text holding a lone surrogate is not a text value. Return
     ModelFrameEnum(name=node.name, members=((NAME, text), ...)) in declaration order, else None.
     """
     if node.decorator_list or node.keywords:
@@ -531,6 +629,8 @@ def read_enum(node: ast.ClassDef) -> ModelFrameEnum | None:
         if not isinstance(stmt.value, ast.Constant) or not isinstance(
             stmt.value.value, str
         ):
+            return None
+        if default_refusal(stmt.value) is not None:
             return None
         seen.add(target.id)
         members.append((target.id, stmt.value.value))
@@ -729,7 +829,7 @@ def enum_text(enum: ModelFrameEnum) -> str:
 
             A = "a"
     The docstring line is four spaces, three double quotes, the sentence "One closed set of the protocol.", three
-    double quotes. Values are written with json.dumps.
+    double quotes. Values are written with text_literal.
     """
     lines = [
         f"class {enum.name}(StrEnum):",
@@ -737,7 +837,7 @@ def enum_text(enum: ModelFrameEnum) -> str:
         "",
     ]
     for member_name, value in enum.members:
-        lines.append(f"    {member_name} = {json.dumps(value)}")
+        lines.append(f"    {member_name} = {text_literal(value)}")
     return "\n".join(lines) + "\n"
 
 
@@ -939,20 +1039,36 @@ class HandlerNodeFrameCompute:
         enums: list[ModelFrameEnum] = []
         known: set[str] = set()
         protocol: ast.ClassDef | None = None
+        foreign: dict[str, str] = {}
         for node in tree.body[1 if ast.get_docstring(tree) else 0 :]:
             if isinstance(node, ast.Import | ast.ImportFrom):
-                reason = import_refusal(node)
-                if reason is not None:
-                    return _refused(ModelFrameRefusal(reason=reason))
+                # An import is refused where its name is used; only a star import hides which names it takes.
+                foreign.update(foreign_names(node))
+                if "*" in foreign:
+                    return _refused(ModelFrameRefusal(reason=foreign["*"]))
                 continue
             if not isinstance(node, ast.ClassDef):
                 return _refused(ModelFrameRefusal(reason=_ONLY))
+            foreign.pop(node.name, None)
             bases = [ast.unparse(base) for base in node.bases]
+            base_reason = next(
+                filter(None, (foreign_use(base, foreign) for base in node.bases)), None
+            )
             if "Protocol" in bases:
                 if node.name != request.protocol_name or protocol is not None:
                     return _refused(
                         ModelFrameRefusal(
                             method=node.name, reason="one protocol per node"
+                        )
+                    )
+                if base_reason is not None:
+                    return _refused(
+                        ModelFrameRefusal(method=node.name, reason=base_reason)
+                    )
+                if len(bases) != 1 or node.keywords:
+                    return _refused(
+                        ModelFrameRefusal(
+                            method=node.name, reason="a protocol has no further base"
                         )
                     )
                 protocol = node
@@ -961,6 +1077,8 @@ class HandlerNodeFrameCompute:
                 return _refused(
                     ModelFrameRefusal(method=node.name, reason="a reserved name")
                 )
+            if base_reason is not None:
+                return _refused(ModelFrameRefusal(method=node.name, reason=base_reason))
             if "StrEnum" in bases:
                 enum = read_enum(node)
                 if enum is None:
@@ -969,7 +1087,7 @@ class HandlerNodeFrameCompute:
                     )
                 enums.append(enum)
             else:
-                record, refusal = read_record(node, frozenset(known))
+                record, refusal = read_record(node, frozenset(known), foreign)
                 if refusal is not None or record is None:
                     return _refused(refusal or ModelFrameRefusal(reason=_ONLY))
                 records.append(record)
@@ -1000,7 +1118,7 @@ class HandlerNodeFrameCompute:
             if reason is not None:
                 return _refused(ModelFrameRefusal(method=item.name, reason=reason))
             assert isinstance(item, ast.FunctionDef)
-            refusal = parameter_refusal(item, frozenset(known))
+            refusal = parameter_refusal(item, frozenset(known), foreign)
             if refusal is not None:
                 return _refused(refusal)
             method = read_method(item, frozenset(known))
