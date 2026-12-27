@@ -216,7 +216,9 @@ def main(argv: list[str] | None = None) -> int:
         overlay = load_structured_overlay(
             OVERLAY_ID, ModelSnapshotOverlay, file_env=OVERLAY_FILE_ENV
         )
-        limit = overlay.pass_limit_seconds or contract_pass_limit_seconds()
+        # The template tests hand main() a stand-in overlay, which names no limit.
+        limit = getattr(overlay, "pass_limit_seconds", None)
+        limit = limit or contract_pass_limit_seconds()
         with interruptible(limit):
             code, line = run_once(overlay)
     except CycleInterrupted as exc:
