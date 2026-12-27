@@ -137,6 +137,15 @@
       "reason": "retained live evidence identifies the omnidash filename ledger, but no authoritative repository DDL or owner declaration was found"
     },
     {
+      "authoritative_sources": [
+        "src/omnimarket/nodes/node_projection_cost_summary/migrations/0001_create_llm_cost_aggregates.sql"
+      ],
+      "current_database": "omnidash_analytics",
+      "kind": "function",
+      "name": "update_llm_cost_aggregates_updated_at",
+      "reason": "schema 'unresolved' does not resolve through deployment topology"
+    },
+    {
       "authoritative_sources": [],
       "current_database": "omnidash_analytics",
       "kind": "table",
@@ -692,9 +701,11 @@
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_cost_summary/migrations/0001_create_llm_cost_aggregates.sql"
       ],
-      "blocked_reasons": [],
+      "blocked_reasons": [
+        "schema 'unresolved' does not resolve through deployment topology"
+      ],
       "classification_evidence": "owning node migration plus referenced table domains",
-      "classification_status": "classified",
+      "classification_status": "blocked",
       "constraints": [],
       "contract_sources": [],
       "current_schema": [
@@ -702,7 +713,7 @@
       ],
       "dependencies": [],
       "dependent_objects": [],
-      "domain": "TENANT",
+      "domain": null,
       "dsn_consumers": [
         "OMNIDASH_ANALYTICS_DB_URL"
       ],
@@ -718,7 +729,7 @@
       "partitioning": [],
       "producer": "node_projection_cost_summary",
       "readers": [],
-      "target_schema": "public",
+      "target_schema": "unresolved",
       "writers": []
     },
     {
@@ -8449,7 +8460,6 @@
     },
     {
       "accessor_nodes": [
-        "node_projection_cost_summary",
         "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
@@ -8466,8 +8476,7 @@
         "valid_estimated_coverage_pct"
       ],
       "contract_sources": [
-        "scripts/application-relation-ownership.yaml",
-        "src/omnimarket/nodes/node_projection_cost_summary/contract.yaml"
+        "scripts/application-relation-ownership.yaml"
       ],
       "current_schema": [
         "public"
@@ -8514,7 +8523,6 @@
       ],
       "target_schema": "public",
       "writers": [
-        "node_projection_cost_summary",
         "service:omnimarket_projection_migration_runner"
       ]
     },
