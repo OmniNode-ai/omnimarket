@@ -9,7 +9,9 @@ contract_version:
   minor: 0
   patch: 0
 node_version: 1.0.0
-description: Classify a killed worker at its lease deadline as placement-wait when
+description: Classify a worker that could not be run on a target (placement refused,
+  or no clone of its repository) as not_placed with that cause, and hold its gate
+  while the cause stands. Classify a killed worker at its lease deadline as placement-wait when
   it never obtained a host or had less than half its lease window left at placement.
   Read lease and placement records; stamp missing-result gates from the failure journal
   and expire them after two hours. Gate settlement returns records to its caller.
