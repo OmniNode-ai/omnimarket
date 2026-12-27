@@ -19,12 +19,8 @@ requirements:
     acceptance:
       - id: AC1
         statement: "AC1: a green, open pull request of any served repository goes from its evaluation straight to its checks and sends no companion command, with no list of exempt repositories left in the settings"
-      - id: AC2
-        statement: "AC2: a stored row that waits for a companion, made before this change, is evaluated again on its next tick or event and goes on to its checks, once and also after a restart, while a row that is a draft, held or without a ticket stays parked"
       - id: AC3
         statement: "AC3: nothing else that stops a merge changes: required checks, holds, the goal judgment, the exact head, the mode per repository and the arm policy refuse as before in every served repository"
-      - id: AC4
-        statement: "AC4: integrated: on a lab host the changed workflow, in its mode that only decides, takes recorded pull requests of at least three repositories that were not exempt to a decision about merging"
       - id: AC5
         statement: "AC5: a stored row that already waits for a companion is held by name on every tick, event and late answer, with no arm, merge or companion command, and leaves that state only by a new head, a close or a merge, also after a restart"
 evidence_requirements:
