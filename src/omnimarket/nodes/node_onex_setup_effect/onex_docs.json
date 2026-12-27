@@ -453,9 +453,9 @@
   "changelog": [
     {
       "version": "0.0.11",
-      "summary": "More kinds of keys in a Claude Code prompt stay with Claude.",
+      "summary": "More kinds of keys in a prompt stay with Claude Code.",
       "changes": [
-        "Claude Code prompts with a key in them now stay with Claude in more cases: a key given to a name, such as OPENAI_API_KEY, a password in a web address, and keys of Groq, xAI, Perplexity, GitLab, npm, Stripe and others.",
+        "Prompts with a key in them now stay with Claude Code in more cases: a key given to a name, such as OPENAI_API_KEY, a password in a web address, and keys of Groq, xAI, Perplexity, GitLab, npm, Stripe and others.",
         "onex 0.0.2 to 0.0.10 could miss these. If you put a real key into a Claude Code prompt while delegation was on and a cloud model was set up, replace that key at its provider.",
         "A model server on your computer with a small window gets your tasks again. onex 0.0.10 passed it over.",
         "onex update names what stops it, such as no internet, a proxy or a certificate, and says that your installed onex still works.",
