@@ -4210,11 +4210,13 @@ units:
     state_directory: .onex_state/pr-watcher-state-sync
   review-gate-context-probe-systemd:
     platform: systemd
-    # The probe runs on the host that writes the PR state. That host's tick record has a last row without read_only
-    # younger than the bar the state's readers use; a host that only copies the state adds no row.
+    # The unit starts while the state file it reads carries a last_tick under the declared age, and only the one host named by watcher_serve_host installs it.
     exec_condition_state_writer:
-      ticks_path: .claude_scratch/pr-watcher/ticks.jsonl
+      state_path: .claude_scratch/pr-watcher/state.json
       max_age_s: 480
+    environment_inputs:
+      ONEX_PR_WATCHER_SERVE_HOST: watcher_serve_host
+    required_environment_inputs: [ONEX_PR_WATCHER_SERVE_HOST]
     kind: registry_module_tick
     label: onex-review-gate-context-probe
     template: templates/onex-registry-module-tick.service.tmpl
@@ -4253,9 +4255,13 @@ units:
   # the limits and the switch are the settings record landing_priority; with no record or act false a pass writes nothing.
   landing-ready-limit-systemd:
     platform: systemd
+    # The unit starts while the state file it reads carries a last_tick under the declared age, and only the one host named by watcher_serve_host installs it.
     exec_condition_state_writer:
-      ticks_path: .claude_scratch/pr-watcher/ticks.jsonl
+      state_path: .claude_scratch/pr-watcher/state.json
       max_age_s: 480
+    environment_inputs:
+      ONEX_PR_WATCHER_SERVE_HOST: watcher_serve_host
+    required_environment_inputs: [ONEX_PR_WATCHER_SERVE_HOST]
     kind: registry_module_tick
     label: onex-landing-ready-limit
     template: templates/onex-registry-module-tick.service.tmpl
