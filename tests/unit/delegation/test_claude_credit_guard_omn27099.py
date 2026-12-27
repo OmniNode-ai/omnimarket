@@ -42,6 +42,9 @@ from omnimarket.nodes.node_claude_review_budget_admission_effect import (
     HandlerClaudeReviewBudgetAdmission,
     SqliteReviewBudgetStore,
 )
+from omnimarket.nodes.node_claude_review_budget_admission_effect.handlers.store_review_budget_postgres import (
+    PostgresReviewBudgetStore,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     handler_llm_delegation_call as effect,
 )
@@ -322,6 +325,68 @@ def test_the_shared_counter_needs_its_address(
     result = bench.call(A1, admission=shared_admission)
     assert "claude_credit_counter_unavailable" in result.error_message
     assert bench.sent == []
+
+
+def test_the_shared_counter_needs_the_name_of_its_database(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An address alone can point at any database, and each one is a total of its own."""
+    monkeypatch.setenv("OMNINODE_INTERNAL_DB_URL", "postgresql://invented.invalid/x")
+    with pytest.raises(ValueError, match="names no database for the counter"):
+        shared_admission(bench.read())
+
+
+class OtherDatabase:
+    """A connection to a healthy counter that is not the one the setting names."""
+
+    def __init__(self) -> None:
+        self.statements: list[str] = []
+        self.ended = ""
+
+    def cursor(self) -> OtherDatabase:
+        return self
+
+    def __enter__(self) -> OtherDatabase:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+    def execute(self, statement: str, _: object = None) -> None:
+        self.statements.append(statement)
+
+    def fetchone(self) -> tuple[str]:
+        return ("2/invented",)
+
+    def commit(self) -> None:
+        self.ended = "commit"
+
+    def rollback(self) -> None:
+        self.ended = "rollback"
+
+    def close(self) -> None:
+        return None
+
+
+def test_a_counter_on_another_database_admits_nothing(bench: Bench) -> None:
+    other = OtherDatabase()
+
+    def admission(credits: ModelClaudeApiCreditsOverlay) -> Admission:
+        store = PostgresReviewBudgetStore(
+            lambda: other, lock_timeout_ms=1000, database="1/invented"
+        )
+        return HandlerClaudeReviewBudgetAdmission(
+            store=store,
+            policy=credits.policy(),
+            pricing=pricing_of(credits),
+            clock=store.clock,
+        ).handle
+
+    result = bench.call(A1, admission=admission)
+    assert "WrongCounterDatabaseError" in result.error_message
+    assert bench.sent == []
+    assert other.ended == "rollback"
+    assert not [s for s in other.statements if "claude_review_budget_authority" in s]
 
 
 def test_an_unreadable_or_unfinished_setting_refuses(bench: Bench) -> None:
