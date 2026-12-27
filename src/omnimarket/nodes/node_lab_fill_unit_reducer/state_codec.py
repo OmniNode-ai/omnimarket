@@ -28,6 +28,7 @@ class ModelLabFillUnitRow(BaseModel):
     lane: str = ""
     ticket: str = ""
     host: str = ""
+    repo: str = ""
     revision: str = ""
     state: UnitState
     #: The digest of the request first assigned to this unit; ``""`` on an older row.

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 UnitClaimState = Literal["claimed", "outcome_unknown", "done"]
 UnitOutcome = Literal["", "success", "failure"]
@@ -60,8 +60,19 @@ class ModelLabWorkClaimRetention(BaseModel):
     command_topic_retention_seconds: int = Field(..., ge=1)
 
 
+class ModelLabWorkResultIdentity(BaseModel):
+    """Settings record ``lab_work_result_identity``: whether a serving host writes the
+    request's identity on the receipts and failures it publishes.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    write_request_digest: StrictBool
+
+
 __all__: list[str] = [
     "ModelLabWorkClaimRetention",
+    "ModelLabWorkResultIdentity",
     "ModelUnitClaim",
     "ModelUnitClaimRequest",
     "ModelUnitClaimVerdict",

@@ -257,6 +257,11 @@ class ModelLabWorkUnitReceipt(BaseModel):
     diff_truncated: bool = False
     #: The loop receipt's ``result`` when the loop wrote one.
     code_edit_result: ModelCodeEditResult | None = None
+    #: The digest of the request this receipt answers (:func:`request_digest`). An older
+    #: consumer refuses the field, so an unset one is left off the wire, never sent null.
+    request_digest: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class ModelLabWorkUnitTaken(BaseModel):

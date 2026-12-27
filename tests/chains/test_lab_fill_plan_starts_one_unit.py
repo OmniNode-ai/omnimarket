@@ -38,6 +38,7 @@ from omnimarket.nodes.node_lab_fill_unit_reducer.handlers.handler_lab_fill_unit_
     next_row,
 )
 from omnimarket.nodes.node_lab_fill_unit_reducer.state_codec import (
+    ModelLabFillUnitRow,
     StateIoCodec,
     stage_row,
 )
@@ -51,6 +52,8 @@ from omnimarket.nodes.node_lab_fill_waiting_effect.handlers.waiting_unit_reader 
     PostgresWaitingUnitReader,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
+    EnumLabWorkUnitStatus,
+    ModelLabWorkUnitReceipt,
     ModelLabWorkUnitTaken,
 )
 
@@ -265,9 +268,7 @@ def test_a_sent_unit_is_not_shown_as_started_and_its_end_is_stored() -> None:
     assert sent.state == "sent"
 
     def ended(row: object, **fields: object) -> str | None:
-        event = ModelLabFillUnitEvent.model_validate(
-            {"work_unit_id": sent.plan_unit_key, "host": sent.host, **fields}
-        )
+        event = ModelLabFillUnitEvent.model_validate({**_identity(sent), **fields})
         new_row = next_row(row, event)
         return None if new_row is None else new_row.state
 
@@ -361,10 +362,23 @@ def _taken(key: str) -> ModelLabWorkUnitTaken:
     return ModelLabWorkUnitTaken(work_unit_id=key, taken_by="h1")
 
 
-def _receipt(key: str) -> ModelLabFillUnitEvent:
-    return ModelLabFillUnitEvent(
-        work_unit_id=key, host="h1", status="completed", exit_code=0
-    )
+def _identity(row: ModelLabFillUnitRow) -> dict[str, object]:
+    """The producer's receipt for the row's own request (OMN-28560)."""
+    return ModelLabWorkUnitReceipt(
+        work_unit_id=row.plan_unit_key,
+        lane=row.lane,
+        repo=row.repo,
+        commit_sha=row.revision,
+        target_host=row.host,
+        host=row.host,
+        request_digest=row.request_digest,
+        status=EnumLabWorkUnitStatus.COMPLETED,
+    ).model_dump(mode="json")
+
+
+def _receipt(table: _Table, key: str) -> ModelLabFillUnitEvent:
+    row = StateIoCodec().decode(table.rows[key][0])
+    return ModelLabFillUnitEvent.model_validate({**_identity(row), "exit_code": 0})
 
 
 def test_a_unit_nobody_takes_is_not_taken_is_named_once(
@@ -424,7 +438,7 @@ def test_a_unit_taken_in_time_is_not_taken_is_named_never(
 
     assert _ticked(table, reader, 1000 + 10 * _LIMIT) == []
     assert _stored(table, key) == "taken"
-    ended = _fold(table, _receipt(key))
+    ended = _fold(table, _receipt(table, key))
     assert ended is not None
     assert ended.state == "finished"
     assert reader.handle(_tick(1000 + 20 * _LIMIT)).events == ()
@@ -453,7 +467,7 @@ def test_a_late_answer_leaves_not_taken_is_named_and_not_started(
     _ticked(table, reader, 1000)
     _ticked(table, reader, 1000 + _LIMIT)
 
-    event = _taken(key) if late == "taken" else _receipt(key)
+    event = _taken(key) if late == "taken" else _receipt(table, key)
     assert _fold(table, event) is None
     assert _stored(table, key) == "not_taken"
 
@@ -484,9 +498,8 @@ def test_a_late_result_is_written_beside_not_taken_is_named(
     table, reader, key = _sent_unit(monkeypatch)
     _ticked(table, reader, 1000)
     _ticked(table, reader, 1000 + _LIMIT)
-    late = ModelLabFillUnitEvent.model_validate(
-        {"work_unit_id": key, "host": "h1", **fields}
-    )
+    stored = StateIoCodec().decode(table.rows[key][0])
+    late = ModelLabFillUnitEvent.model_validate({**_identity(stored), **fields})
 
     assert _fold(table, late) is None
     row, version = StateIoCodec().decode(table.rows[key][0]), table.rows[key][1]
@@ -654,7 +667,9 @@ def test_a_stored_refusal_keeps_its_reason_so_it_is_refused_is_recorded(
 
     event: object = {
         "taken": _taken(key),
-        "receipt": _receipt(key),
+        "receipt": ModelLabFillUnitEvent(
+            work_unit_id=key, host="h1", status="completed", exit_code=0
+        ),
         "tick": ModelLabFillUnitCheckDue(
             work_unit_id=key, tick_now=10_000, limit_seconds=_LIMIT
         ),

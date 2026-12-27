@@ -12,7 +12,10 @@ event starts the wait on its first tick and ends it ``not_taken`` once the limit
 passed; the state ``not_taken`` is never changed, and a late receipt or failure is named
 in the row's detail. Units other callers place on the same work unit topics have
 no row here and change nothing. An answer moves a row only from the row's host and for
-its request; the host's refusal of that request ends a ``sent`` or ``taken`` row.
+its request; the host's refusal of that request ends a ``sent`` or ``taken`` row. A
+success or failure ends a row only when it names the stored unit id, lane, repository,
+commit, target host, executing host and request digest; any other leaves it open and is
+named in its detail. A row that lacks one of these stays open: nothing fills it in.
 """
 
 from __future__ import annotations
@@ -114,11 +117,34 @@ def _answers_the_row(row: ModelLabFillUnitRow, event: ModelLabFillUnitEvent) -> 
     return not event.answer
 
 
-def _result_of_the_row(row: ModelLabFillUnitRow, event: ModelLabFillUnitEvent) -> bool:
-    """A receipt or failure from the row's host, at the row's revision if it names one."""
-    if event.host != row.host:
-        return False
-    return not event.commit_sha or event.commit_sha == row.revision
+def _not_of_the_row(
+    row: ModelLabFillUnitRow, event: ModelLabFillUnitEvent
+) -> list[str]:
+    """The identity fields of a success or failure that are not the stored assignment's.
+
+    A field matches only when both sides name it and the names are equal (OMN-28560).
+    """
+    pairs = (
+        ("lane", event.lane, row.lane),
+        ("repo", event.repo, row.repo),
+        ("commit", event.commit_sha, row.revision),
+        ("target_host", event.target_host, row.host),
+        ("executing_host", event.host, row.host),
+        ("request_digest", event.request_digest, row.request_digest),
+    )
+    return [name for name, said, stored in pairs if not said or said != stored]
+
+
+def _open_note(
+    row: ModelLabFillUnitRow, missing: list[str]
+) -> ModelLabFillUnitRow | None:
+    """A row left open names what a result it did not take failed to match."""
+    note = f"open: a result does not match this row: {', '.join(missing)}"
+    if row.state == "not_taken":
+        note = f"a result arrived after not_taken that does not match: {', '.join(missing)}"
+    if note == row.detail:
+        return None
+    return row.model_copy(update={"detail": note})
 
 
 def next_row(
@@ -133,6 +159,7 @@ def next_row(
             lane=event.command.lane,
             ticket=event.ticket,
             host=event.command.target_host,
+            repo=event.command.repo,
             revision=event.command.commit_sha,
             state="sent",
             request_digest=request_digest(event.command),
@@ -170,8 +197,11 @@ def next_row(
         if state == row.state:
             return None
         return row.model_copy(update={"state": state})
-    if not _result_of_the_row(row, event):
+    if row.state in ("finished", "failed", "refused"):
         return None
+    missing = _not_of_the_row(row, event)
+    if missing:
+        return _open_note(row, missing)
     if row.state == "not_taken":
         note = _late_result_note(event)
         if note == row.detail:

@@ -33,6 +33,7 @@ import logging
 import os
 import tempfile
 import time
+import traceback
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager, suppress
@@ -50,15 +51,16 @@ from omnimarket.handlers.overlay_store.customer_path_settings import (
 
 from ..models.model_lab_work_bus import ModelLabWorkCommandFailure, ModelLabWorkTopics
 from ..models.model_lab_work_unit import (
-    EnumLabWorkUnitStatus,
     ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
     ModelLabWorkUnitTaken,
     UnitAnswer,
     request_digest,
+    split_env_prefix,
 )
 from ..models.model_unit_claim import (
     ModelLabWorkClaimRetention,
+    ModelLabWorkResultIdentity,
     ModelUnitClaim,
     ModelUnitClaimRequest,
     ModelUnitClaimVerdict,
@@ -71,9 +73,24 @@ logger = logging.getLogger(__name__)
 #: The settings record naming how long a finished claim is kept.
 CLAIM_RETENTION_RECORD = "lab_work_claim_retention"
 
-#: These receipts did not run the command, and their ``detail`` can quote the request.
-_QUOTING_STATUSES = (EnumLabWorkUnitStatus.REFUSED, EnumLabWorkUnitStatus.INFRA_ERROR)
+#: The settings record that says whether a receipt or failure names its request.
+RESULT_IDENTITY_RECORD = "lab_work_result_identity"
+
+#: A receipt's ``detail`` is this program's text and can quote the request or an
+#: environment value, so a claim keeps this named reason in its place.
 _DETAIL_NOT_KEPT = "detail not kept on disk: it can quote the request"
+#: An environment value shorter than this is a flag, and replacing it would garble text.
+_SHORTEST_VALUE = 4
+
+
+def _without_env_values(text: str, request: ModelLabWorkUnitRequest) -> str:
+    """``text`` with every environment value the request sets taken out."""
+    values, _ = split_env_prefix(request.argv)
+    for name, value in values.items():
+        text = text.replace(f"{name}={value}", f"{name}=<withheld>")
+        if len(value) >= _SHORTEST_VALUE:
+            text = text.replace(value, "<withheld>")
+    return text
 
 
 class FileUnitClaims:
@@ -367,7 +384,12 @@ class UnitOnce:
             return
         if record.state == "done" and record.result is not None:
             await self._publish_result(
-                unit, record.outcome, record.result, command_id, correlation_id
+                unit,
+                record.outcome,
+                record.result,
+                command_id,
+                correlation_id,
+                digest=record.digest,
             )
             return
         unknown = record.state == "outcome_unknown"
@@ -407,16 +429,23 @@ class UnitOnce:
             )
             receipt = await execute(request)
             result = receipt.model_copy(
-                update={"lane": request.lane, "kind": request.kind}
+                update={
+                    "lane": request.lane,
+                    "kind": request.kind,
+                    "detail": _without_env_values(receipt.detail, request),
+                }
             ).model_dump(mode="json")
-            if receipt.status in _QUOTING_STATUSES:
+            if receipt.detail:
                 stored = {**result, "detail": _DETAIL_NOT_KEPT}
         except Exception as exc:
-            logger.exception("lab-work handler raised")
+            said = _without_env_values(f"{type(exc).__name__}: {exc}", request)
+            # The traceback's last line repeats the exception text: frames only.
+            frames = "".join(traceback.format_tb(exc.__traceback__))
+            logger.error("lab-work handler raised %s\n%s", said, frames)
             outcome = "failure"
             result = self.failure(
                 request.work_unit_id,
-                f"{type(exc).__name__}: {exc}",
+                said,
                 correlation_id,
                 request=request,
                 duration_seconds=time.monotonic() - started,
@@ -440,7 +469,12 @@ class UnitOnce:
             )
             return
         await self._publish_result(
-            request.work_unit_id, outcome, result, command_id, correlation_id
+            request.work_unit_id,
+            outcome,
+            result,
+            command_id,
+            correlation_id,
+            digest=digest,
         )
 
     def failure(
@@ -471,9 +505,18 @@ class UnitOnce:
         result: dict[str, object],
         command_id: uuid.UUID | None,
         correlation_id: uuid.UUID | None,
+        *,
+        digest: str,
     ) -> None:
         topic = self._topics.failure if outcome == "failure" else self._topics.success
-        await self.publish(topic, work_unit_id, result, command_id, correlation_id)
+        identity = ("request_digest", "target_host" if outcome == "failure" else "")
+        payload = {k: v for k, v in result.items() if k not in identity}
+        if await asyncio.to_thread(writes_result_identity):
+            payload["request_digest"] = digest
+            if outcome == "failure":
+                # A claimed command is one addressed to this host.
+                payload["target_host"] = self._host
+        await self.publish(topic, work_unit_id, payload, command_id, correlation_id)
 
     async def _answer(
         self,
@@ -535,6 +578,16 @@ def unit_claim(
     return UnitOnce(FileUnitClaims(root), bus, topics, host)
 
 
+def writes_result_identity() -> bool:
+    """True only when the stored setting says so: unset or unreadable writes nothing."""
+    try:
+        stored = load_store_setting(RESULT_IDENTITY_RECORD, ModelLabWorkResultIdentity)
+    except Exception:
+        logger.debug("%s is not read: identity is not written", RESULT_IDENTITY_RECORD)
+        return False
+    return stored.write_request_digest is True
+
+
 def claim_retention_seconds(max_command_age_seconds: int) -> int | None:
     """The stored retention, or None when the record is not read, which removes no claim.
 
@@ -568,10 +621,12 @@ def ends_wait(payload: object) -> bool:
 
 __all__: list[str] = [
     "CLAIM_RETENTION_RECORD",
+    "RESULT_IDENTITY_RECORD",
     "FileUnitClaims",
     "HandlerUnitClaim",
     "UnitOnce",
     "claim_retention_seconds",
     "ends_wait",
     "unit_claim",
+    "writes_result_identity",
 ]

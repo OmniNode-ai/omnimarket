@@ -7,6 +7,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import json
+import logging
 import os
 import signal
 import subprocess
@@ -23,6 +24,7 @@ import pytest
 import yaml
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
+from pydantic import BaseModel, ConfigDict, ValidationError, create_model
 
 from omnimarket.delegated_test_loop.lab_run_bus import event_type_for
 from omnimarket.lab_work.bus import LabWorkCaller, LabWorkHost, load_lab_work_topics
@@ -31,6 +33,7 @@ from omnimarket.nodes.node_lab_work_unit_effect import (
     HandlerLabWorkUnitEffect,
     ModelLabWorkUnitRequest,
 )
+from omnimarket.nodes.node_lab_work_unit_effect.models import request_digest
 
 from .unit_host_process import HOST, Runner
 
@@ -359,7 +362,128 @@ def test_host_claims_once_through_the_claim_operation(tmp_path: Path) -> None:
     assert handler.handle(request).answer == "same"
 
 
+def test_host_claims_once_and_flushes_each_new_folder_into_its_parent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The calls and their order are asserted; no power loss is staged here."""
+    from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_unit_claim import (
+        FileUnitClaims,
+    )
+
+    events: list[str] = []
+    mkdir, flush = Path.mkdir, os.fsync
+
+    def recording_mkdir(self: Path, *args: object, **kwargs: object) -> None:
+        events.append(f"mkdir {self}")
+        mkdir(self, *args, **kwargs)
+
+    def recording_flush(descriptor: int) -> None:
+        events.append(f"flush {os.readlink(f'/proc/self/fd/{descriptor}')}")
+        flush(descriptor)
+
+    monkeypatch.setattr(Path, "mkdir", recording_mkdir)
+    monkeypatch.setattr(os, "fsync", recording_flush)
+    root = tmp_path / "a" / "b"
+
+    FileUnitClaims(root).claim(_UNIT, "digest", "command")
+
+    assert events[:4] == [
+        f"mkdir {tmp_path / 'a'}",
+        f"flush {tmp_path}",
+        f"mkdir {root}",
+        f"flush {tmp_path / 'a'}",
+    ]
+
+
 # AC2
+
+
+class _ProgramError(Exception):
+    pass
+
+
+@pytest.mark.parametrize(
+    "error", [RuntimeError, ValueError, OSError, KeyError, _ProgramError]
+)
+def test_other_request_is_refused_and_no_exception_text_is_kept(
+    error: type[Exception], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(self: Runner, request: ModelLabWorkUnitRequest, host_name: str) -> object:
+        raise error(f"lost: {request.argv}")
+
+    monkeypatch.setattr(Runner, "run", fail)
+    request = _request(argv=_MARKED_ARGV)
+
+    async def scenario() -> None:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(_command(request))
+
+    asyncio.run(scenario())
+    _assert_nothing_kept(tmp_path, request)
+
+
+@pytest.mark.parametrize("case", ["exception", "detail", "unreadable"])
+def test_other_request_is_refused_and_no_written_text_holds_an_environment_value(
+    case: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    run = Runner.run
+
+    def fail_or_describe(
+        self: Runner, request: ModelLabWorkUnitRequest, host_name: str
+    ) -> object:
+        receipt = run(self, request, host_name)
+        if case == "exception":
+            raise ValueError(f"lost: {request.argv}")
+        return receipt.model_copy(update={"detail": f"lost: {request.argv}"})
+
+    monkeypatch.setattr(Runner, "run", fail_or_describe)
+    command = _command(_request(argv=_MARKED_ARGV))
+    if case == "unreadable":
+        payload = {**command.payload, "argv": [f"PLANTED={_MARKED_VALUE}", ""]}
+        command = command.model_copy(update={"payload": payload})
+
+    async def scenario() -> _Serve:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(command)
+        return serve
+
+    with caplog.at_level(logging.DEBUG):
+        serve = asyncio.run(scenario())
+    assert serve.results(), serve.seen
+    assert _MARKED_VALUE not in json.dumps(serve.seen)
+    assert _MARKED_VALUE not in caplog.text
+
+
+@pytest.mark.parametrize("status", ["infra_error", "refused", "timed_out", "completed"])
+def test_other_request_is_refused_and_no_receipt_detail_is_kept(
+    status: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = Runner.run
+
+    def run_with_detail(
+        self: Runner, request: ModelLabWorkUnitRequest, host_name: str
+    ) -> object:
+        receipt = run(self, request, host_name)
+        return receipt.model_copy(
+            update={"status": status, "detail": f"zq-program-text {request.argv}"}
+        )
+
+    monkeypatch.setattr(Runner, "run", run_with_detail)
+    request = _request(argv=_MARKED_ARGV)
+
+    async def scenario() -> None:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(_command(request))
+
+    asyncio.run(scenario())
+    _assert_nothing_kept(tmp_path, request)
+    (record,) = _claims(tmp_path)
+    stored = record.read_text(encoding="utf-8")
+    assert "zq-program-text" not in stored
+    assert "detail not kept on disk" in stored
 
 
 @pytest.mark.parametrize(
@@ -734,6 +858,50 @@ def test_first_caller_gets_its_result_or_its_wait_goes_on_when_it_is_unknown(
     assert "no terminal for unit" in receipt.detail
 
 
+def test_first_caller_gets_its_result_and_a_stored_failure_stays_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fail_after_start(monkeypatch)
+    command = _command(_request())
+
+    async def scenario() -> list[_Serve]:
+        async with _Serve(tmp_path) as before:
+            await before.send(command, _command(_request()))
+        async with _Serve(tmp_path) as after:
+            await after.send(command)
+        return [before, after]
+
+    before, after = asyncio.run(scenario())
+    assert [name for name, _ in before.results()] == ["failure", "failure"]
+    assert [name for name, _ in after.results()] == ["failure"]
+
+
+def test_first_caller_gets_its_result_or_a_pending_answer_when_it_is_abandoned(
+    tmp_path: Path,
+) -> None:
+    """A unit whose process died answers a new caller by name, within its wait."""
+    from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_unit_claim import (
+        FileUnitClaims,
+    )
+
+    abandoned = FileUnitClaims(tmp_path / "claims" / HOST)
+    abandoned.claim(_UNIT, request_digest(_request()), "another-command")
+    for descriptor in abandoned._locks.values():
+        os.close(descriptor)
+
+    async def scenario() -> object:
+        async with _Serve(tmp_path) as serve:
+            caller = LabWorkCaller(serve.bus, wait_slack_seconds=1)
+            await caller.start()
+            answer = await asyncio.wait_for(caller.dispatch(_request()), 20)
+            await caller.stop()
+        return answer
+
+    answer = asyncio.run(scenario())
+    assert "pool host answer pending" in answer.detail
+    assert _starts(tmp_path) == []
+
+
 # AC4
 
 
@@ -889,8 +1057,9 @@ def test_first_assignment_is_kept_and_its_hosts_refusal_of_it_is_recorded() -> N
 
 
 def test_first_assignment_is_kept_through_the_answers_of_a_real_host(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _identity_written(monkeypatch)
     planned = _place(HOST, repo="OmniNode-ai/omnimarket")
     table = _Table()
     (command,) = table.apply(planned)
@@ -929,6 +1098,8 @@ def test_first_assignment_is_kept_and_an_ended_unit_is_never_sent_again(
     for event in end:
         if "taken_by" in event and "answer" in event:
             event = {**event, "request_digest": table.row(unit)["request_digest"]}
+        elif "host" in event:
+            event = {**_own(table.row(unit)), **event}
         table.apply({"work_unit_id": unit, **event})
     state = table.row(unit)["state"]
     assert state != "sent"
@@ -1042,17 +1213,60 @@ def test_unknown_outcome_is_kept_on_the_placed_row_until_a_result(
     table.apply({**heard, "answer": "pending"})
     assert table.row(unit)["state"] == "outcome_unknown"
     assert table.apply(planned) == []
-    table.apply({"work_unit_id": unit, "host": "host-a", **late})
+    table.apply({**_own(table.row(unit)), "exit_code": None, **late})
     assert table.row(unit)["state"] == state
 
 
-def test_claims_are_removed_only_past_a_stored_retention(tmp_path: Path) -> None:
+def test_unknown_outcome_is_kept_for_every_abandoned_claim_after_a_restart(
+    tmp_path: Path,
+) -> None:
+    from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_unit_claim import (
+        FileUnitClaims,
+    )
+
+    units = [f"lw-unit-abandoned-{n}" for n in range(3)]
+    abandoned = FileUnitClaims(tmp_path / "claims" / HOST)
+    for unit in units:
+        abandoned.claim(unit, "digest", f"command-{unit}")
+    for descriptor in abandoned._locks.values():
+        os.close(descriptor)
+
+    async def scenario() -> _Serve:
+        async with _Serve(tmp_path) as serve:
+            await asyncio.sleep(0.05)
+        return serve
+
+    serve = asyncio.run(scenario())
+    states = [
+        json.loads(path.read_text(encoding="utf-8"))["state"]
+        for path in _claims(tmp_path)
+    ]
+    assert states == ["outcome_unknown"] * 3
+    said = [
+        raw["payload"]["work_unit_id"]
+        for name, raw in serve.seen
+        if name == "taken" and raw["payload"].get("answer") == "outcome_unknown"
+    ]
+    assert said == units
+
+
+def test_host_claims_once_and_a_claim_is_removed_only_past_a_stored_retention(
+    tmp_path: Path,
+) -> None:
     from omnimarket.nodes.node_lab_work_unit_effect.handlers import handler_unit_claim
 
     claims = handler_unit_claim.FileUnitClaims(tmp_path)
     claims.claim(_UNIT, "digest", "command")
     claims.finish(_UNIT, "success", {})
     os.utime(tmp_path / f"{_UNIT}.json", (0, 0))
+
+    # A claim without a result is never removed, however old: its unit must not run again.
+    claims.claim("lw-unit-no-result", "digest", "another")
+    for descriptor in claims._locks.values():
+        os.close(descriptor)
+    claims._locks.clear()
+    claims.mark_abandoned()
+    os.utime(tmp_path / "lw-unit-no-result.json", (0, 0))
 
     assert handler_unit_claim.claim_retention_seconds(900) is None
     assert claims.purge(int(datetime.now(UTC).timestamp()) * 2) == 0
@@ -1111,6 +1325,52 @@ _CALLER = "LabWorkCaller"
 _TOPICS_LOADER = "load_lab_work_topics"
 
 
+_TOPIC_KEY = "command_topic"
+_NODE_NAMES = ("node_lab_work_unit_effect", "LAB_WORK_NODE")
+
+
+def _topic_key_line(tree: ast.AST) -> int:
+    return next(
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and node.value == _TOPIC_KEY
+    )
+
+
+def _reads_the_command_topic(tree: ast.AST) -> bool:
+    """Code that names this node's contract and takes ``command_topic`` from it.
+
+    The node is named by a string or ``LAB_WORK_NODE``; importing the node's package
+    for its models is not a read of its contract.
+    """
+    walked = list(ast.walk(tree))
+    strings = [
+        node.value
+        for node in walked
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    ]
+    if _TOPIC_KEY not in strings:
+        return False
+    names_node = any(
+        node.id in _NODE_NAMES for node in walked if isinstance(node, ast.Name)
+    )
+    imports_node = any(
+        "node_lab_work_unit_effect" in name
+        for node in walked
+        if isinstance(node, ast.Import)
+        for name in (alias.name for alias in node.names)
+    )
+    return (
+        names_node
+        or (imports_node and "contract.yaml" in strings)
+        or any(
+            value == name or value.endswith(f".{name}") or f"{name}/" in value
+            for value in strings
+            for name in _NODE_NAMES
+        )
+    )
+
+
 def _owner(path: Path, root: Path) -> str:
     parts = path.relative_to(root).parts
     if parts[:2] == ("omnimarket", "nodes") and len(parts) > 3:
@@ -1135,9 +1395,17 @@ def _source_senders(root: Path, topic: str) -> dict[str, list[str]]:
         owner = _owner(path, root)
         text = path.read_text("utf-8")
         # Parsing every file takes minutes: only a file that spells one of these can count.
-        if not any(w in text for w in (_CALLER, _TOPICS_LOADER, ".dispatch", topic)):
+        words = (_CALLER, _TOPICS_LOADER, ".dispatch", topic, _TOPIC_KEY)
+        if not any(w in text for w in words):
             continue
-        for node in ast.walk(ast.parse(text)):
+        tree = ast.parse(text)
+        # The other way the contract hands the topic out: read the node's contract
+        # and take its command topic from it.
+        if _reads_the_command_topic(tree):
+            sends.add(owner)
+            line = f"{path.relative_to(root).as_posix()}:{_topic_key_line(tree)}"
+            uses.setdefault(owner, []).append(line)
+        for node in ast.walk(tree):
             names: list[str] = []
             if isinstance(node, ast.ImportFrom):
                 names = [alias.name for alias in node.names]
@@ -1154,6 +1422,32 @@ def _source_senders(root: Path, topic: str) -> dict[str, list[str]]:
                 line = f"{path.relative_to(root).as_posix()}:{node.lineno}"
                 uses.setdefault(owner, []).append(line)
     return {owner: lines for owner, lines in uses.items() if owner in sends}
+
+
+def _unnamed_script_senders(root: Path, topic: str, named: set[str]) -> list[str]:
+    """Scripts that spell the topic, read the node's contract for it or call the sender."""
+    found: list[str] = []
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or "__pycache__" in path.parts:
+            continue
+        text = path.read_text("utf-8", errors="replace")
+        name = path.relative_to(root).as_posix()
+        if name in named:
+            continue
+        lines = [
+            number
+            for number, line in enumerate(text.splitlines(), 1)
+            if topic in line or _CALLER in line or _TOPICS_LOADER in line
+        ]
+        if path.suffix == ".py" and _TOPIC_KEY in text:
+            tree = ast.parse(text)
+            if _reads_the_command_topic(tree):
+                lines.append(_topic_key_line(tree))
+        found.extend(
+            f"{name}:{number} sends the command and is not in command_senders"
+            for number in lines
+        )
+    return found
 
 
 def _unnamed_senders(root: Path, topic: str, named: set[str]) -> list[str]:
@@ -1182,8 +1476,24 @@ def _unnamed_senders(root: Path, topic: str, named: set[str]) -> list[str]:
             3,
         ),
         ("nodes/node_new/handlers/h.py", 'X = 1\nTOPIC = "cmd.example"\n', 2),
+        (
+            "nodes/node_new/handlers/h.py",
+            "from importlib import resources\nimport yaml\n\n"
+            'files = resources.files("omnimarket.nodes.node_lab_work_unit_effect")\n'
+            'text = files.joinpath("contract.yaml").read_text()\n'
+            'topic = yaml.safe_load(text)["runtime_dispatch"]["command_topic"]\n',
+            6,
+        ),
+        (
+            "nodes/node_new/handlers/h.py",
+            "from importlib import resources\nimport yaml\n"
+            "import omnimarket.nodes.node_lab_work_unit_effect as unit\n\n"
+            'text = resources.files(unit).joinpath("contract.yaml").read_text()\n'
+            'topic = yaml.safe_load(text)["runtime_dispatch"]["command_topic"]\n',
+            6,
+        ),
     ],
-    ids=["caller", "topics", "literal"],
+    ids=["caller", "topics", "literal", "contract", "imported-package"],
 )
 def test_senders_are_named_or_the_source_check_gives_file_and_line(
     file: str, source: str, line: int, tmp_path: Path
@@ -1195,6 +1505,21 @@ def test_senders_are_named_or_the_source_check_gives_file_and_line(
     found = _unnamed_senders(tmp_path, "cmd.example", set())
 
     assert f"omnimarket/{file}:{line} " in " ".join(found), found
+
+
+@pytest.mark.parametrize("suffix", ["py", "sh"])
+def test_senders_are_named_also_under_scripts(suffix: str, tmp_path: Path) -> None:
+    script = tmp_path / "scripts" / f"send_one.{suffix}"
+    script.parent.mkdir()
+    script.write_text(
+        'TOPIC = "cmd.example"\n' if suffix == "py" else "rpk produce cmd.example\n",
+        encoding="utf-8",
+    )
+
+    found = _unnamed_script_senders(script.parent, "cmd.example", set())
+
+    assert len(found) == 1, found
+    assert f"send_one.{suffix}:1 " in found[0], found
 
 
 def test_senders_are_named_without_a_capacity_reader(tmp_path: Path) -> None:
@@ -1229,6 +1554,8 @@ def test_senders_are_named_in_the_contract() -> None:
     assert writers
     assert writers <= set(senders)
     assert _unnamed_senders(_NODES.parents[1], command, set(senders)) == []
+    scripts = _HERE.parents[1] / "scripts"
+    assert _unnamed_script_senders(scripts, command, set()) == []
     assert set(senders) == {
         "node_lab_fill_orchestrator",
         "node_code_eval_trial_orchestrator",
@@ -1329,3 +1656,279 @@ def test_senders_are_named_stage2_morning_replay_starts_twice() -> None:
 
     asyncio.run(twice())
     _assert_double_start(caller, "mgs-")
+
+
+# AC9
+
+
+def _identity_written(monkeypatch: pytest.MonkeyPatch, on: object = True) -> None:
+    """The stored setting that lets a serving host write the request's identity."""
+    from omnimarket.nodes.node_lab_work_unit_effect.handlers import handler_unit_claim
+
+    def read(record: str, *_: object) -> object:
+        if record != "lab_work_result_identity" or on is None:
+            raise LookupError(record)
+        return SimpleNamespace(write_request_digest=on)
+
+    monkeypatch.setattr(handler_unit_claim, "load_store_setting", read)
+
+
+def _own(row: Mapping[str, object]) -> dict[str, object]:
+    """What a success of the row's own request names."""
+    return {
+        "work_unit_id": row["plan_unit_key"],
+        "lane": row["lane"],
+        "repo": row["repo"],
+        "commit_sha": row["revision"],
+        "target_host": row["host"],
+        "host": row["host"],
+        "request_digest": row["request_digest"],
+        "status": "completed",
+        "exit_code": 0,
+    }
+
+
+def _placed_table() -> tuple[_Table, str, ModelLabWorkUnitRequest]:
+    planned = _place(HOST, repo="OmniNode-ai/omnimarket")
+    table = _Table()
+    (command,) = table.apply(planned)
+    assert isinstance(command, ModelLabWorkUnitRequest)
+    return table, str(planned["work_unit_id"]), command
+
+
+def _results(serve: _Serve) -> list[dict[str, object]]:
+    return [raw["payload"] for name, raw in serve.seen if name != "taken"]
+
+
+def test_only_its_own_result_ends_the_row_when_another_command_takes_the_id_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _identity_written(monkeypatch)
+    table, unit, command = _placed_table()
+    foreign = command.model_copy(update={"argv": ["uv", "run", "pytest", "-x"]})
+    run = Runner.run
+
+    def run_to_exit_zero(
+        self: Runner, request: ModelLabWorkUnitRequest, host_name: str
+    ) -> object:
+        receipt = run(self, request, host_name)
+        return receipt.model_copy(update={"exit_code": 0})
+
+    monkeypatch.setattr(Runner, "run", run_to_exit_zero)
+
+    async def scenario() -> _Serve:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(_command(foreign))
+        return serve
+
+    serve = asyncio.run(scenario())
+    for _, raw in serve.seen:
+        table.apply(raw["payload"])
+
+    row = table.row(unit)
+    assert row["state"] in ("sent", "taken"), row
+    assert "request_digest" in str(row["detail"]), row
+
+
+@pytest.mark.parametrize("kind", ["success", "failure"])
+def test_only_its_own_result_ends_the_row_of_the_stored_request(
+    kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _identity_written(monkeypatch)
+    if kind == "failure":
+        _fail_after_start(monkeypatch)
+    table, unit, command = _placed_table()
+
+    async def scenario() -> _Serve:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(_command(command))
+        return serve
+
+    serve = asyncio.run(scenario())
+    for _, raw in serve.seen:
+        table.apply(raw["payload"])
+
+    assert table.row(unit)["state"] == "failed"
+    (result,) = _results(serve)
+    assert result["request_digest"] == table.row(unit)["request_digest"]
+    assert result["target_host"] == HOST
+
+
+@pytest.mark.parametrize(
+    "field", ["lane", "repo", "commit_sha", "target_host", "host", "request_digest"]
+)
+@pytest.mark.parametrize("value", [None, "", "not-the-stored-one", "cut-short"])
+@pytest.mark.parametrize("end", ["success", "failure"])
+def test_only_its_own_result_ends_the_row_and_each_identity_field_counts(
+    field: str, value: str | None, end: str
+) -> None:
+    table, unit, _ = _placed_table()
+    result = _own(table.row(unit))
+    if end == "failure":
+        result |= {"status": "failed", "exit_code": None, "error_message": "x"}
+    if value == "cut-short":
+        value = str(result[field])[:-1]
+    if value is None:
+        del result[field]
+    else:
+        result[field] = value
+
+    table.apply(result)
+
+    row = table.row(unit)
+    assert row["state"] == "sent", row
+    named = {"host": "executing_host", "commit_sha": "commit"}.get(field, field)
+    assert named in str(row["detail"]), row
+
+
+def test_only_its_own_result_ends_the_row_not_one_with_arguments_in_another_order() -> (
+    None
+):
+    table, unit, command = _placed_table()
+    swapped = command.model_copy(update={"argv": command.argv[::-1]})
+    other = {**_own(table.row(unit)), "request_digest": request_digest(swapped)}
+
+    table.apply(other)
+
+    assert table.row(unit)["state"] == "sent"
+
+
+def test_only_its_own_result_ends_the_row_not_when_both_sides_name_no_digest() -> None:
+    table, unit, _ = _placed_table()
+    payload, version = table.rows[unit]
+    stored = {**json.loads(payload), "request_digest": "", "repo": ""}
+    table.rows[unit] = (json.dumps(stored), version)
+    result = _own(stored)
+    del result["request_digest"]
+    del result["repo"]
+
+    table.apply(result)
+
+    row = table.row(unit)
+    assert (row["state"], row["request_digest"], row["repo"]) == ("sent", "", "")
+    assert "request_digest" in str(row["detail"]), row
+
+
+@pytest.mark.parametrize("late", ["success", "failure"])
+def test_only_its_own_result_ends_the_row_after_a_late_foreign_one_and_once(
+    late: str,
+) -> None:
+    table, unit, _ = _placed_table()
+    own = _own(table.row(unit))
+    foreign = {**own, "request_digest": "0" * 64}
+    if late == "failure":
+        foreign |= {"status": "failed", "error_message": "x"}
+
+    table.apply(foreign)
+    assert table.row(unit)["state"] == "sent"
+    version = table.rows[unit][1]
+    table.apply(foreign)
+    assert table.rows[unit][1] == version
+    table.apply(own)
+    ended = table.rows[unit]
+    table.apply(own)
+    table.apply(foreign)
+
+    assert json.loads(ended[0])["state"] == "finished"
+    assert table.rows[unit] == ended
+
+
+def test_only_its_own_result_ends_the_row_and_an_open_row_starts_nothing_again() -> (
+    None
+):
+    first = _place(HOST)
+    table = _Table()
+    table.apply(first)
+    unit = str(first["work_unit_id"])
+    table.apply({**_own(table.row(unit)), "request_digest": "0" * 64})
+    for now in (100, 200):
+        table.apply({"work_unit_id": unit, "tick_now": now, "limit_seconds": 1})
+
+    assert table.row(unit)["state"] == "not_taken"
+    assert table.apply(first) == []
+    assert table.apply(_place("host-b")) == []
+
+
+def _old_model(model: type[BaseModel], *absent: str) -> type[BaseModel]:
+    """A reader built before the identity fields: the same fields, extra refused."""
+    fields = {
+        name: (field.annotation, field)
+        for name, field in model.model_fields.items()
+        if name not in absent
+    }
+    return create_model(
+        f"Old{model.__name__}", __config__=ConfigDict(extra="forbid"), **fields
+    )
+
+
+@pytest.mark.parametrize("stored", [None, False, True], ids=["unreadable", "off", "on"])
+@pytest.mark.parametrize("end", ["success", "failure"])
+def test_only_its_own_result_ends_the_row_old_and_new_readers_and_writers(
+    stored: bool | None, end: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnimarket.nodes.node_lab_work_unit_effect.models import (
+        ModelLabWorkCommandFailure,
+        ModelLabWorkUnitReceipt,
+    )
+
+    _identity_written(monkeypatch, stored)
+    if end == "failure":
+        _fail_after_start(monkeypatch)
+    command = _command(_request())
+
+    async def scenario() -> list[_Serve]:
+        async with _Serve(tmp_path) as first:
+            await first.send(command)
+        async with _Serve(tmp_path) as cached:
+            await cached.send(command)
+        # The way back: the setting is taken away and the answer is read again.
+        _identity_written(monkeypatch, None)
+        async with _Serve(tmp_path) as back:
+            await back.send(command)
+        return [first, cached, back]
+
+    first, cached, back = asyncio.run(scenario())
+    new = ModelLabWorkUnitReceipt if end == "success" else ModelLabWorkCommandFailure
+    old = _old_model(
+        new, "request_digest", *(["target_host"] if end == "failure" else [])
+    )
+    (claim,) = _claims(tmp_path)
+    digest = json.loads(claim.read_text(encoding="utf-8"))["digest"]
+    for serve, written in (
+        (first, stored is True),
+        (cached, stored is True),
+        (back, False),
+    ):
+        (payload,) = _results(serve)
+        new.model_validate(payload)  # new reader, either writer
+        if written:
+            assert payload["request_digest"] == digest
+            with pytest.raises(ValidationError):
+                old.model_validate(payload)
+        else:
+            assert "request_digest" not in payload
+            assert end == "success" or "target_host" not in payload
+            old.model_validate(payload)  # old reader, new writer
+    # Old writer, new reader: a message with no such key is read.
+    (payload,) = _results(back)
+    assert new.model_validate(payload).request_digest is None
+
+
+def test_only_its_own_result_ends_the_row_and_no_null_key_is_serialized() -> None:
+    from omnimarket.nodes.node_lab_work_unit_effect.models import (
+        ModelLabWorkCommandFailure,
+        ModelLabWorkUnitReceipt,
+    )
+
+    receipt = ModelLabWorkUnitReceipt(
+        work_unit_id=_UNIT,
+        target_host=HOST,
+        host=HOST,
+        repo="owner/name",
+        commit_sha=_SHA,
+        status="completed",
+    )
+    for model in (receipt, ModelLabWorkCommandFailure()):
+        assert "request_digest" not in model.model_dump(mode="json")
+        assert "request_digest" not in model.model_dump_json()
+    assert "target_host" not in ModelLabWorkCommandFailure().model_dump_json()

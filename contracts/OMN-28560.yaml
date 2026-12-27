@@ -6,9 +6,9 @@ title: "A pool host runs one unit of work once, however often its start command 
 summary: >-
   A serve process writes and flushes one claim per unit id before it says it took the unit and before it runs it. A
   later command for the id runs nothing: it gets the stored result, or a named answer on the taken topic. A claimed unit
-  whose process died is recorded as outcome unknown. The lab-fill unit row keeps the first host and request digest, and
-  the unit key no longer holds the host. The recovery and morning senders still choose the host again on a replay.
-delivers: [AC1, AC2, AC6]
+  whose process died is recorded as outcome unknown. The lab-fill unit row keeps the first host and request digest, is
+  ended only by a result naming that request, and the unit key no longer holds the host. The recovery and morning senders still choose the host again on a replay.
+delivers: [AC1, AC2, AC3, AC5, AC6, AC9]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: []
@@ -58,7 +58,7 @@ requirements:
     statement: The same unit id with another request is refused.
     acceptance:
       - id: AC2
-        statement: "AC2: the same unit id with another request (arguments in another order, other tools, another draft, revision or time limit) is refused by name, also after a restart, and only the digest, never the request or an environment value, is kept on disk"
+        statement: "AC2: the same unit id with another request (arguments in another order, other tools, another draft, revision or time limit) is refused by name, also after a restart, and on disk are kept only the digest and the first run's result with what the command itself printed, never the request, and no environment value in any text the serving program writes"
   - id: req-omn28560-caller-waits
     statement: No duplicate ends a caller's wait.
     acceptance:
@@ -79,6 +79,11 @@ requirements:
     acceptance:
       - id: AC6
         statement: "AC6: the contract names every sender of the command with whether a replay can change its host, and the two replay cases of the uncovered senders are kept as tests that show the double start"
+  - id: req-omn28560-own-result
+    statement: Only the answer to its own request ends a placed unit's row.
+    acceptance:
+      - id: AC9
+        statement: "AC9: a placed unit's row is ended only by the answer to its own request: a success or failure whose request digest, lane, repository, commit or target host is missing or is not the stored one leaves the row open and is named in its detail, and the stored request's own result still ends it"
 evidence_requirements:
   - kind: tests
     description: Run the one-run tests.
@@ -166,6 +171,66 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k "cannot_be_stored or only_its_host_and_request or within_one_process or unreadable_copy or age_plus_topic_retention"
+        cwd: .
+  - id: dod-omn28560-caller-answers
+    description: >-
+      Proposed. A stored failure stays a failure and an abandoned unit answers a new caller as pending.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k first_caller_gets_its_result
+        cwd: .
+    supersedes_ac_binding:
+      - item: "dod-omn28560-first-caller"
+        label: "AC3"
+        reason_kind: superseded_by
+        superseded_by: "dod-omn28560-caller-answers"
+        reason: "An independent worker refused this binding: the bound command passed a wrong version that the new item's tests refuse."
+        retired_by: "q-rsd-unitoncefix4-0430"
+        retired_at: "2026-12-27T05:12:00Z"
+      - item: "dod-omn28560-bound-answers"
+        label: "AC3"
+        reason_kind: superseded_by
+        superseded_by: "dod-omn28560-caller-answers"
+        reason: "An independent worker refused this binding: the bound command passed a wrong version that the new item's tests refuse."
+        retired_by: "q-rsd-unitoncefix4-0430"
+        retired_at: "2026-12-27T05:12:00Z"
+  - id: dod-omn28560-every-abandoned
+    description: >-
+      Proposed. Every abandoned claim is recorded after a restart, not only the first.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k unknown_outcome_is_kept
+        cwd: .
+    supersedes_ac_binding:
+      - item: "dod-omn28560-unknown-outcome"
+        label: "AC5"
+        reason_kind: superseded_by
+        superseded_by: "dod-omn28560-every-abandoned"
+        reason: "An independent worker refused this binding: the bound command passed a wrong version that the new item's tests refuse."
+        retired_by: "q-rsd-unitoncefix4-0430"
+        retired_at: "2026-12-27T05:12:00Z"
+      - item: "dod-omn28560-bound-answers"
+        label: "AC5"
+        reason_kind: superseded_by
+        superseded_by: "dod-omn28560-every-abandoned"
+        reason: "An independent worker refused this binding: the bound command passed a wrong version that the new item's tests refuse."
+        retired_by: "q-rsd-unitoncefix4-0430"
+        retired_at: "2026-12-27T05:12:00Z"
+  - id: dod-omn28560-own-result
+    description: >-
+      Proposed. A success or failure ends a placed row only when every identity field is the stored one.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC9]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k only_its_own_result_ends_the_row
         cwd: .
   - id: dod-omn28560-deploy-head-content
     description: >-

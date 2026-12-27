@@ -126,6 +126,15 @@ unit_claim:
     A claim keeps the request's digest and never the request or an environment value, with one named exception: what the
     command itself prints (output_tail, and a code draft's diff and loop result) is kept as printed, so a value that a
     command prints is stored with its result.
+  result_identity:
+    record: lab_work_result_identity
+    key: write_request_digest
+    type: boolean
+    unit: flag
+    meaning: >
+      Whether a serving host writes the request digest on a receipt, and the digest and target host on a failure. An
+      older consumer refuses the field, so readers are installed first, then hosts, and only then is the field
+      written. Unset, false or unreadable means the field is not written, and a placed unit's row then stays open.
   claim_retention:
     record: lab_work_claim_retention
     key: retention_seconds

@@ -40,6 +40,14 @@ class ModelLabWorkCommandFailure(BaseModel):
     #: The command envelope's own correlation id, echoed so a caller that put
     #: its run's id on the command can match the terminal to the run.
     correlation_id: str = ""
+    #: The host the command was addressed to and the digest of its request. An older
+    #: consumer refuses both, so an unset one is left off the wire, never sent null.
+    target_host: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    request_digest: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 __all__ = ["ModelLabWorkCommandFailure", "ModelLabWorkTopics"]

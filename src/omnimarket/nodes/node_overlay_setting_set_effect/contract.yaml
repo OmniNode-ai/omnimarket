@@ -84,6 +84,14 @@ settable_settings:
     document_model: "omnimarket.nodes.node_lab_work_unit_effect.models.model_unit_claim:ModelLabWorkClaimRetention"
     first_document: {}
     whole_document: true
+  # OMN-28560: whether a pool host names a unit's request on its receipts and failures; unread writes nothing.
+  - overlay_id: lab_work_result_identity
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_lab_work_unit_effect.models.model_unit_claim:ModelLabWorkResultIdentity"
+    first_document: {}
+    whole_document: true
   # OMN-28431: the time a sent lab-fill unit may wait for a worker to take it before it is recorded as not taken.
   - overlay_id: node_lab_fill_orchestrator
     loader_asserted: false

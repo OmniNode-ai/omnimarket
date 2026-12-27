@@ -26,9 +26,11 @@ class ModelLabFillUnitEvent(BaseModel):
     taken_by: str | None = None
     #: A taken record's answer to a later command for the unit (OMN-28560).
     answer: str = ""
-    #: The digest of the request a taken record answers; a result names its commit.
+    #: The digest of the request a taken record or a result answers.
     request_digest: str = ""
+    repo: str = ""
     commit_sha: str = ""
+    target_host: str | None = None
     tick_now: int | None = None
     limit_seconds: int | None = None
 

@@ -362,7 +362,8 @@ class LabWorkHost:
                     self._host,
                 )
                 return
-            refusal = f"not a lab work unit: {exc}"
+            # The input is left out: it can hold an environment value.
+            refusal = f"not a lab work unit: {exc.errors(include_input=False)}"
             await self._once.publish(
                 self._topics.failure,
                 "",
