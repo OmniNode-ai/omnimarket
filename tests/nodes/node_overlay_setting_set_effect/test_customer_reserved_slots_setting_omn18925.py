@@ -12,13 +12,17 @@ Exemplar followed: test_p0_checks_setting_omn28115.py (the handler over the loop
 from __future__ import annotations
 
 import json
+from importlib import resources
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from omnimarket.handlers.overlay_store import customer_path_settings
 from omnimarket.nodes.node_llm_delegation_call_effect.own_machine_settings import (
     NODE_NAME,
     ModelOwnMachineSettings,
+    load_own_machine_settings,
 )
 from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
     SettingValueInvalidError,
@@ -51,6 +55,27 @@ async def test_the_first_set_creates_the_record_a_delegation_reads() -> None:
     document = _stored(bus, result.loaded_topic)["document"]
     assert document == {KEY: 1}
     assert ModelOwnMachineSettings.model_validate(document).customer_reserved_slots == 1
+
+
+async def test_a_delegation_reads_back_the_count_the_first_set_stored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handler, bus, _ = build({})
+    result = await handler.handle(_request(1))
+    record = _stored(bus, result.loaded_topic)
+
+    class _Store:
+        async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
+            return record if overlay_id == record["overlay_id"] else None
+
+    monkeypatch.setattr(
+        customer_path_settings,
+        "declared_store_from_inputs",
+        lambda *_args, **_kwargs: _Store(),
+    )
+    package = "omnimarket.nodes.node_llm_delegation_call_effect"
+    contract = Path(str(resources.files(package).joinpath("contract.yaml")))
+    assert load_own_machine_settings(contract, {}).customer_reserved_slots == 1
 
 
 @pytest.mark.parametrize(
