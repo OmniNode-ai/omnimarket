@@ -67,3 +67,32 @@ def test_an_update_of_a_diagnosed_ticket_is_not_asked_for_a_fix_site() -> None:
     assert "fix_site_missing" in guard.check(create).finding_codes
     update = guard.check({**create, "id": "OMN-22847"})
     assert "fix_site_missing" not in update.finding_codes
+
+
+def test_a_mid_line_fix_site_mention_is_refused() -> None:
+    with pytest.raises(TicketGuardRefusedError) as refused:
+        _dry_create(
+            f"{_DIAGNOSED}\nAdd a Fix-site: omnimarket@dev:a.py line to this ticket.\n"
+        )
+
+    assert refused.value.finding_codes == ["fix_site_missing"]
+
+
+def test_an_empty_fix_site_line_is_refused() -> None:
+    with pytest.raises(TicketGuardRefusedError) as refused:
+        _dry_create(f"{_DIAGNOSED}\nFix-site: \n\nAnother text line.\n")
+
+    assert refused.value.finding_codes == ["fix_site_missing"]
+
+
+def test_a_create_with_no_lane_is_not_asked_for_a_fix_site() -> None:
+    payload: dict[str, object] = {
+        "title": "Name the fix site",
+        "description": _DIAGNOSED,
+    }
+
+    assert "fix_site_missing" not in CoreTicketGuard(None).check(payload).finding_codes
+    assert (
+        "fix_site_missing"
+        in CoreTicketGuard("fix-site-lane").check(payload).finding_codes
+    )
