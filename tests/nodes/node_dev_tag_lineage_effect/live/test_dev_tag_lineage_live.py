@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -37,6 +38,75 @@ def _source(
     if override is not None:
         text += f'\n[tool.uv]\noverride-dependencies = ["omnibase-core{override}"]\n'
     return text
+
+
+# Set from measured runs, both under the file's per-test limit: the hosted run of the cases
+# that passed took 19 to 30 s each with an install of their own, and one install into an
+# empty cache in a clean container took 31 s, then 6 s for the command itself.
+_INSTALL_LIMIT_S = 150
+_COMMAND_LIMIT_S = 60
+
+
+def _outside_env() -> dict[str, str]:
+    """The environment of a consumer that knows nothing about this checkout."""
+    env = scrub_git_location_env()
+    for key in (
+        "PYTHONPATH",
+        "PYTHONHOME",
+        "VIRTUAL_ENV",
+        "UV_PROJECT_ENVIRONMENT",
+        "UV_PYTHON",
+    ):
+        env.pop(key, None)
+    worktree = Path(__file__).resolve().parents[4]
+    env["PATH"] = os.pathsep.join(
+        location
+        for location in env["PATH"].split(os.pathsep)
+        if location
+        and not Path(location).resolve().is_relative_to(worktree)
+        and not {".venv", "venv", "builds-v0"}.intersection(Path(location).parts)
+    )
+    return env
+
+
+@pytest.fixture(scope="module")
+def consumer_python(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Install this checkout once, as a consumer does, for every command line case.
+
+    The dependencies resolve from the package's own declarations, not from this
+    repository's lock. The uv cache is the one the caller already filled, so only what
+    it does not hold is downloaded, and a download that goes silent is retried by uv
+    after 30 s however long the calling job allows.
+    """
+    root = tmp_path_factory.mktemp("consumer")
+    python = root / "venv" / "bin" / "python"
+    worktree = Path(__file__).resolve().parents[4]
+    env = _outside_env()
+    env["UV_HTTP_TIMEOUT"] = "30"
+    for command in (
+        ["uv", "venv", "--python", sys.executable, str(root / "venv")],
+        [
+            "uv",
+            "pip",
+            "install",
+            "--python",
+            str(python),
+            "--refresh-package",
+            "omnimarket",
+            f"omnimarket @ {worktree.as_uri()}",
+        ],
+    ):
+        result = subprocess.run(
+            command,
+            cwd=root,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=_INSTALL_LIMIT_S,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+    return python
 
 
 @pytest.mark.parametrize(("tag", "expected"), [(_REAL, []), (_MISSING, ["tag_absent"])])
@@ -78,6 +148,7 @@ def test_github_tag_identity(tmp_path: Path, tag: str, expected: list[str]) -> N
 )
 def test_cli_from_external_directory(
     tmp_path: Path,
+    consumer_python: Path,
     tag: str,
     spec: str,
     override: str | None,
@@ -92,32 +163,9 @@ def test_cli_from_external_directory(
     elif source_kind == "release":
         text = text[: text.index("[tool.uv.sources]")]
     (tmp_path / "pyproject.toml").write_text(text)
-    env = scrub_git_location_env()
-    for key in (
-        "PYTHONPATH",
-        "PYTHONHOME",
-        "VIRTUAL_ENV",
-        "UV_PROJECT_ENVIRONMENT",
-        "UV_PYTHON",
-    ):
-        env.pop(key, None)
-    worktree = Path(__file__).resolve().parents[4]
-    env["PATH"] = os.pathsep.join(
-        location
-        for location in env["PATH"].split(os.pathsep)
-        if location
-        and not Path(location).resolve().is_relative_to(worktree)
-        and not {".venv", "venv", "builds-v0"}.intersection(Path(location).parts)
-    )
-    env["UV_CACHE_DIR"] = str(tmp_path / "consumer-cache")
     result = subprocess.run(
         [
-            "uv",
-            "run",
-            "--no-project",
-            "--with",
-            f"omnimarket @ {worktree.as_uri()}",
-            "python",
+            str(consumer_python),
             "-m",
             "omnimarket.nodes.node_dev_tag_lineage_effect.runtime_dev_tag_lineage",
             "pyproject.toml",
@@ -126,11 +174,11 @@ def test_cli_from_external_directory(
             *(["--rules", rules] if rules is not None else []),
         ],
         cwd=tmp_path,
-        env=env,
+        env=_outside_env(),
         text=True,
         capture_output=True,
         check=False,
-        timeout=230,
+        timeout=_COMMAND_LIMIT_S,
     )
     assert result.returncode == exit_code, result.stdout + result.stderr
     if rule is not None:
