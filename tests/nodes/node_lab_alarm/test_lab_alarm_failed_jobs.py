@@ -232,6 +232,50 @@ def test_failed_jobs_alarm_is_delivered_once_and_ok_ends_the_episode() -> None:
     assert len(rig.channel.posts) == 2
 
 
+def test_failed_jobs_a_recovered_job_is_cleared_while_another_still_alarms() -> None:
+    lasting = _failed_job("stray-job", "2026-12-21T11:20:00Z", owner=None)
+    broken = _failed_job("example-db-reconcile-1", "2026-12-21T11:10:00Z")
+    rig = _Rig(_job_list(lasting, broken))
+    subject = f"{_NAMESPACE}/example-db-reconcile"
+    rig.handler.handle(_command())
+    assert len(rig.channel.posts) == 2
+    rig.reader.documents[_NAMESPACE] = _job_list(lasting, _running_job())
+    second = rig.handler.handle(_command())
+    assert second.outcome is EnumFailedJobsOutcome.ALARM
+    assert second.cleared_subjects == (subject,)
+    assert f"cleared {CONDITION}:{subject}" in second.delivery
+    assert len(rig.channel.posts) == 2
+    rig.reader.documents[_NAMESPACE] = _job_list(lasting, broken)
+    third = rig.handler.handle(_command())
+    assert any(
+        line.startswith(f"{CONDITION}:{subject} channel=delivered")
+        for line in third.delivery
+    )
+    assert len(rig.channel.posts) == 3
+    assert subject in rig.channel.posts[-1][1]
+
+
+def test_failed_jobs_an_unread_namespace_clears_nothing() -> None:
+    other = "example-lab-other"
+    rig = _Rig(_job_list(_running_job()))
+    rig.handler._settings = ModelFailedJobsSettings.model_validate(
+        {**_settings().model_dump(), "namespaces": [_NAMESPACE, other]}
+    )
+    rig.reader.documents[other] = _job_list(
+        _failed_job("example-db-reconcile-9", "2026-12-21T11:10:00Z")
+    )
+    rig.handler.handle(_command())
+    assert len(rig.channel.posts) == 1
+    rig.reader.unreadable[other] = "cluster unreachable"
+    unread = rig.handler.handle(_command())
+    assert unread.outcome is EnumFailedJobsOutcome.INDETERMINATE
+    assert unread.cleared_subjects == (f"{_NAMESPACE}/example-db-reconcile",)
+    assert not any(line.startswith("cleared ") for line in unread.delivery)
+    del rig.reader.unreadable[other]
+    rig.handler.handle(_command())
+    assert len(rig.channel.posts) == 1, "the episode stayed open"
+
+
 def test_failed_jobs_a_failed_delivery_is_named_and_ends_as_a_failed_run() -> None:
     rig = _Rig()
     rig.ledger.refuse = "ledger host unreachable"
@@ -505,6 +549,17 @@ def test_failed_jobs_required_success_that_cannot_be_read_is_indeterminate() -> 
     rig.reader.cronjobs = {f"{_NAMESPACE}/{_BACKUP}": "not json"}
     result = rig.handler.handle(_command())
     assert result.outcome is EnumFailedJobsOutcome.INDETERMINATE
+
+
+def test_failed_jobs_required_success_is_cleared_only_when_it_was_read() -> None:
+    rig = _required(_cronjob_document(last_success="2026-12-21T11:00:00Z"))
+    subject = f"{_NAMESPACE}/{_BACKUP}"
+    assert rig.handler.handle(_command(write=False)).cleared_subjects == (subject,)
+    rig.reader.documents[_NAMESPACE] = _job_list(
+        _failed_job(f"{_BACKUP}-1", "2026-12-01T00:00:00Z", owner=_BACKUP)
+    )
+    rig.reader.cronjobs[subject] = "not json"
+    assert rig.handler.handle(_command(write=False)).cleared_subjects == ()
 
 
 def test_failed_jobs_real_adapter_reads_one_cronjob(tmp_path: Path) -> None:

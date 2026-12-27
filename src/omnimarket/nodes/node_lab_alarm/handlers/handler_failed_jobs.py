@@ -10,6 +10,9 @@ that fails every five minutes is one episode, not one per Job. A Job that comple
 breach. A namespace that cannot be read, or an answer that is not a Job list, is INDETERMINATE and dominates: a partial
 read that found nothing wrong says nothing about the namespace it could not reach.
 
+A subject of a namespace that was read and does not breach is named as cleared, so its episode ends although other
+Jobs still alarm and its next failure posts again. A namespace that was not read clears nothing.
+
 With a ``backup_coverage`` block (OMN-28167) coverage is judged from the databases too: every running workload of a
 declared namespace whose image is one of the contract's database images, and every declared outside database, needs a
 coverage entry that names a required backup job or an exemption. One that has none is an ALARM, and so is a namespace
@@ -80,8 +83,8 @@ class _Failure:
         self.message = message
 
 
-def _failures(document: str, namespace: str) -> tuple[int, list[_Failure]]:
-    """The Job count of a ``kubectl get jobs -o json`` answer and every Job in it that ended Failed."""
+def _failures(document: str, namespace: str) -> tuple[int, set[str], list[_Failure]]:
+    """The Job count of a ``kubectl get jobs -o json`` answer, every Job owner and every Job that ended Failed."""
     try:
         data = json.loads(document)
     except ValueError:
@@ -89,6 +92,7 @@ def _failures(document: str, namespace: str) -> tuple[int, list[_Failure]]:
     items = data.get("items") if isinstance(data, dict) else None
     if not isinstance(items, list):
         raise JobsUnreadableError(f"{namespace}: the answer is not a Job list")
+    owners: set[str] = set()
     failures: list[_Failure] = []
     for item in items:
         if not isinstance(item, dict):
@@ -97,6 +101,15 @@ def _failures(document: str, namespace: str) -> tuple[int, list[_Failure]]:
         name = str(meta.get("name") or "")
         if not name:
             raise JobsUnreadableError(f"{namespace}: a Job entry names no Job")
+        owner = next(
+            (
+                str(ref.get("name"))
+                for ref in meta.get("ownerReferences") or []
+                if ref.get("kind") == "CronJob" and ref.get("name")
+            ),
+            name,
+        )
+        owners.add(owner)
         for condition in (item.get("status") or {}).get("conditions") or []:
             if condition.get("type") != "Failed" or condition.get("status") != "True":
                 continue
@@ -105,14 +118,6 @@ def _failures(document: str, namespace: str) -> tuple[int, list[_Failure]]:
                 raise JobsUnreadableError(
                     f"{namespace}/{name}: the Failed condition carries no readable time"
                 )
-            owner = next(
-                (
-                    str(ref.get("name"))
-                    for ref in meta.get("ownerReferences") or []
-                    if ref.get("kind") == "CronJob" and ref.get("name")
-                ),
-                name,
-            )
             failures.append(
                 _Failure(
                     owner,
@@ -123,7 +128,7 @@ def _failures(document: str, namespace: str) -> tuple[int, list[_Failure]]:
                 )
             )
             break
-    return len(items), failures
+    return len(items), owners, failures
 
 
 def load_database_images(path: Traversable = CONTRACT) -> frozenset[str]:
@@ -213,15 +218,19 @@ class HandlerFailedJobs:
         unreadable: list[str] = []
         breaches: dict[str, _Failure] = {}
         counts: dict[str, int] = {}
+        read: set[str] = set()
+        seen: set[str] = set()
         for namespace in self._settings.namespaces:
             try:
-                total, failures = _failures(
+                total, owners, failures = _failures(
                     self._reader.read(namespace, self._settings.timeout_seconds),
                     namespace,
                 )
             except JobsUnreadableError as exc:
                 unreadable.append(f"{namespace} ({exc})")
                 continue
+            read.add(namespace)
+            seen.update(f"{namespace}/{owner}" for owner in owners)
             recent = [
                 f
                 for f in failures
@@ -252,10 +261,15 @@ class HandlerFailedJobs:
                 )
             except JobsUnreadableError as exc:
                 unreadable.append(f"{subject} ({exc})")
+                # Its missing success may still hold, whatever its Jobs say.
+                seen.discard(subject)
                 continue
             readings.append(reading)
+            if required.namespace in read:
+                seen.add(subject)
             if why:
                 missing[subject] = why
+        cleared = tuple(sorted(seen - set(breaches) - set(missing)))
         uncovered, covered = self._coverage()
         readings.extend(covered)
         evidence = f"jobs read: {'; '.join(readings) or 'none'}"
@@ -271,6 +285,7 @@ class HandlerFailedJobs:
                 tuple(readings),
                 unread,
                 evidence,
+                cleared,
             )
         if breaches or missing or uncovered:
             # One alarm per CronJob: a failed Job says more than the missing success it causes.
@@ -293,6 +308,7 @@ class HandlerFailedJobs:
                 tuple(readings),
                 (*sorted(lines), *unread),
                 evidence,
+                cleared,
             )
         return self._finish(
             request,
@@ -301,6 +317,7 @@ class HandlerFailedJobs:
             tuple(readings),
             (),
             f"{evidence}; no Job failed inside the {self._settings.window_seconds:g}s window",
+            cleared,
         )
 
     def _coverage(self) -> tuple[dict[str, str], list[str]]:
@@ -373,6 +390,7 @@ class HandlerFailedJobs:
         readings: tuple[str, ...],
         reasons: tuple[str, ...],
         evidence: str,
+        cleared: tuple[str, ...],
     ) -> ModelFailedJobsResult:
         failure = ""
         if outcome is EnumFailedJobsOutcome.ALARM:
@@ -386,6 +404,7 @@ class HandlerFailedJobs:
             readings=readings,
             reasons=reasons,
             evidence=evidence,
+            cleared_subjects=cleared,
             failure=failure,
         )
         return self._deliver(request, result)
@@ -418,13 +437,16 @@ class HandlerFailedJobs:
                     outcome=EnumDeliveryCondition(result.outcome.value),
                     alarms=tuple(typed),
                     evidence=result.evidence,
+                    cleared_subjects=result.cleared_subjects,
                 )
             )
         except (ValueError, OSError) as exc:
             return self._with_delivery_failure(
                 result, (), f"delivery-unavailable:{type(exc).__name__}"
             )
-        entries = tuple(d.line() for d in reply.deliveries)
+        entries = tuple(d.line() for d in reply.deliveries) + tuple(
+            f"cleared {key}" for key in reply.cleared
+        )
         if reply.outcome is EnumDeliveryOutcome.FAILED:
             return self._with_delivery_failure(
                 result, entries, f"delivery-failed:{reply.failure}"
