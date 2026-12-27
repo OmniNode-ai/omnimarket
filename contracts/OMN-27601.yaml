@@ -107,6 +107,8 @@ dod_evidence:
       - label: "AC14"
         criterion_hash: "sha256:5b9bda2b80cc1d363ff2f2fa21b4495e805a4d900510f065bf9a3bbfb600fa58"
         proposed_by: "lane=custstart2-1940"
+        accepted_by: "lane=devnext3-0005"
+        accepted_at: "2026-12-27T01:18:26Z"
   - id: "dod-omn27601-deploy-probe"
     description: >-
       Deploy probe: the node package list of the checked-out commit on the remote no longer holds the command door, which the
