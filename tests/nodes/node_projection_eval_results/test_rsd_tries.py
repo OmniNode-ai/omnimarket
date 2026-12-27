@@ -18,6 +18,9 @@ Expected table contents, written from the ticket before the code:
 | one trace digest, two diffs, no call ids | 1, the first | conflicting_answer | 0 |
 | one instant written with two offsets | 1 | none | 0 |
 | ordinals 1 and 2 | 2 | none | 0 |
+| ordinal, replicate or prompt tokens as true, false, "1", 1.0, 1.5 | 0 | invalid_event | 0 |
+| one such row between two good ones | 2 | invalid_event | 0 |
+| the same values on a weekly row | as before | as before | as before |
 
 The storage cases run over the in-memory store and through the real SQL (INTEGRATION_POSTGRES_*
 settings; the real-database cases skip without a reachable database).
@@ -346,6 +349,59 @@ def test_a_row_of_another_run_is_refused_by_name_stored_once() -> None:
     (refused,) = outcome["refused"]
     assert "run-a" in refused["detail"]
     assert "run-b" in refused["detail"]
+
+
+#: The whole-number fields of a stored item; the first two are also part of its identity.
+WHOLE_NUMBER_FIELDS = ("try_ordinal", "replicate", "prompt_tokens")
+NOT_WHOLE_NUMBERS: tuple[object, ...] = (True, False, "1", 1.0, 1.5)
+
+
+def _sent_as(row: dict[str, Any], field: str, value: object) -> dict[str, Any]:
+    """The producer's event with one value put on the wire as it is, past the row model."""
+    event = _event(row)
+    event["rows"][0][field] = value
+    return event
+
+
+@pytest.mark.parametrize("field", WHOLE_NUMBER_FIELDS)
+@pytest.mark.parametrize("value", NOT_WHOLE_NUMBERS, ids=repr)
+def test_whole_numbers_only_in_an_rsd_try(field: str, value: object) -> None:
+    store, (outcome,), published = _feed(_sent_as(_rsd_row(), field, value))
+
+    assert not store.items
+    (refused,) = outcome["refused"]
+    assert refused["reason"] == "invalid_event"
+    assert refused["detail"].startswith(f"{field}: ")
+    assert len(_dead_letters(published)) == 1
+
+
+@pytest.mark.parametrize("field", WHOLE_NUMBER_FIELDS)
+def test_whole_numbers_are_stored_as_sent(field: str) -> None:
+    store, (outcome,), _ = _feed(_sent_as(_rsd_row(), field, 3))
+
+    (item,) = store.items.values()
+    assert getattr(item, field) == 3
+    assert outcome["refused"] == []
+
+
+def test_whole_numbers_refusal_leaves_the_neighbours() -> None:
+    event = _event(_rsd_row("a"), _rsd_row("b"), _rsd_row("c"))
+    event["rows"][1]["try_ordinal"] = True
+    store, (outcome,), published = _feed(event)
+
+    assert sorted(i.task_id for i in store.items.values()) == ["a", "c"]
+    assert [r["reason"] for r in outcome["refused"]] == ["invalid_event"]
+    assert len(_dead_letters(published)) == 1
+
+
+@pytest.mark.parametrize("field", WHOLE_NUMBER_FIELDS)
+@pytest.mark.parametrize("value", [True, "1", 1.0], ids=repr)
+def test_whole_numbers_rule_is_not_the_weekly_one(field: str, value: object) -> None:
+    store, (outcome,), _ = _feed(_sent_as(_weekly_row(), field, value))
+
+    (item,) = store.items.values()
+    assert getattr(item, field) == 1
+    assert outcome["refused"] == []
 
 
 @pytest.mark.integration

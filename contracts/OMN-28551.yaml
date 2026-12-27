@@ -114,6 +114,16 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_projection_eval_results/test_rsd_tries.py -q -n 0 --no-cov -k run_identity
         cwd: .
+  - id: dod-omn28551-whole-numbers
+    description: >-
+      The whole numbers cases of the rsd tries test: an ordinal, replicate or prompt token count that is not a whole number is refused and stores nothing, its neighbours in the event are stored, and a weekly row is read as before.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1, AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_projection_eval_results/test_rsd_tries.py -q -n 0 --no-cov -k whole_numbers
+        cwd: .
   - id: dod-omn28551-integration-proof
     description: >-
       The eval-results and context-ROI projection tests pass on a lab worker at the pushed revision. It binds no criterion.

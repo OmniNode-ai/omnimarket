@@ -7,7 +7,8 @@ a judged event (``ModelDelegationAcceptanceJudgedEvent``) maps to scorer ``revie
 code row carries no time of its own, so the envelope's event time is its ``scored_at``.
 
 An rsd try says its own run, time and trace. It is refused when its run is not the envelope's or
-it has no trace digest, and its time is stored in UTC, so one instant gives one scoring id.
+it has no trace digest, and its time is stored in UTC, so one instant gives one scoring id. Its
+whole numbers are read strictly, before the row model can turn ``true`` or ``"1"`` into 1.
 """
 
 from __future__ import annotations
@@ -117,6 +118,16 @@ def _lane_stamps(request: ModelEvalProjectionRequest) -> dict[str, Any]:
     }
 
 
+class _RsdWholeNumbers(BaseModel):
+    """The whole numbers of an rsd try that its stored item keeps, read without conversion."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    try_ordinal: int = 0
+    replicate: int = 0
+    prompt_tokens: int = 0
+
+
 def code_try_items(
     request: ModelEvalProjectionRequest,
 ) -> tuple[tuple[ModelEvalItemRow, ...], tuple[ModelEvalRefusedPart, ...]]:
@@ -143,13 +154,17 @@ def code_try_items(
     refused: list[ModelEvalRefusedPart] = []
     for raw in rows:
         try:
+            if isinstance(raw, dict) and raw.get("task_set_id") == RSD_TASK_SET_ID:
+                _RsdWholeNumbers.model_validate(raw)
             row = ModelAttemptReductionRow.model_validate(raw)
         except ValidationError as exc:
             refused.append(
                 ModelEvalRefusedPart(
                     reason=EnumEvalRefusal.INVALID_EVENT,
                     subject=f"{run_id}:row",
-                    detail=str(exc.errors()[0]["msg"]),
+                    detail=_validation_failure_detail(exc)
+                    if exc.title == _RsdWholeNumbers.__name__
+                    else str(exc.errors()[0]["msg"]),
                 )
             )
             continue
