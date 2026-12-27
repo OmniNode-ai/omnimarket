@@ -12,6 +12,8 @@ context:
       - label: AC6
         criterion_hash: "d177ef94269452f6f80f641f706cbd87556c155ea30d0684473808df8c5ff2a7"
         proposed_by: "lane=q-floortests18831-1945"
+        accepted_by: "lane=q-fwread9276-0905"
+        accepted_at: "2026-12-27T09:26:38Z"
 delivers: ["AC6"]
 requirements:
   - id: "req-omn18831-prose-falsifier-pair"
