@@ -54,6 +54,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
 from typing import Final
 from uuid import uuid4
@@ -82,6 +83,7 @@ from omnimarket.models.model_github_gateway_io import (
     ModelRepoFileResult,
 )
 from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import (
+    _REGISTRY_OWNER,
     DodEvidenceLocalSource,
     canonical_clone,
 )
@@ -112,6 +114,7 @@ from omnimarket.nodes.node_dod_verify.models.model_durable_evidence_gate import 
     ModelTicketMergedPr,
 )
 from omnimarket.nodes.node_dod_verify.services import merged_pr_facts
+from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import parse_change
 from omnimarket.nodes.node_dod_verify.services.dispatch_budget import clamp_to_budget
 from omnimarket.nodes.node_dod_verify.services.durable_evidence_gate import (
     REPO_EVIDENCE_CHECK_NAME,
@@ -2092,6 +2095,28 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
 
 _GATE_GIT_TIMEOUT_S: Final[int] = 60
 
+_COMMIT_SHA = re.compile(r"[0-9a-fA-F]{40}")
+
+
+def merge_verdict(
+    repo: str, number: int, answer: ModelMergedPrResult | str
+) -> bool | None:
+    """Whether ``repo#number`` is merged, from one gateway answer (OMN-26934).
+
+    ``None`` means unreadable: a text instead of an answer, an answer for another
+    pull request, or a state that contradicts its own merge facts.
+    """
+    if isinstance(answer, str):
+        return None
+    if answer.repo.casefold() != repo.casefold() or answer.pr_number != number:
+        return None
+    if answer.state == "MERGED":
+        sha = answer.merge_commit_sha or ""
+        return True if answer.merged and _COMMIT_SHA.fullmatch(sha) else None
+    if answer.state in ("OPEN", "CLOSED") and not answer.merged:
+        return False
+    return None
+
 
 def _gate_git(repo_path: str, *args: str) -> tuple[int, str]:
     """One read-only git command in ``repo_path``; ``(rc, stdout)``. Never raises."""
@@ -2128,6 +2153,7 @@ class HandlerDurableEvidenceGateEffect:
             index_release_files=pypi_release_files,
             read_repo_contract=self.read_repo_contract,
             read_repo_check_runs=self.read_repo_check_runs,
+            read_change_merged=self.read_change_merged,
         )
         result = gate.evaluate(
             ticket_id=command.ticket_id,
@@ -2209,6 +2235,27 @@ class HandlerDurableEvidenceGateEffect:
             )
         )
         return event.check_runs if event.resolved else None
+
+    def read_change_merged(self, change: str) -> bool | None:
+        """Whether a ``delivered_by`` change is merged; ``None`` when unreadable.
+
+        A bare repository is one of the registry owner's; another owner's change
+        is not read.
+        """
+        reference = parse_change(change)
+        if reference is None:
+            return None
+        repo, _, number = reference.partition("#")
+        if "/" not in repo:
+            repo = f"{_REGISTRY_OWNER}/{repo}"
+        if repo.split("/")[0].casefold() != _REGISTRY_OWNER.casefold():
+            return None
+        try:
+            answer = self._github.gateway_merged_pr(repo, int(number))
+        except Exception:
+            logger.warning("merge state of %s is unreadable", reference, exc_info=True)
+            return None
+        return merge_verdict(repo, int(number), answer)
 
 
 __all__ = [

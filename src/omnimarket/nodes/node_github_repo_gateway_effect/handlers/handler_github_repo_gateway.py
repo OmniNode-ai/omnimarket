@@ -91,6 +91,12 @@ from omnimarket.nodes.node_github_repo_gateway_effect.transport import (
 
 _HANDLER_ID = "node_github_repo_gateway_effect"
 _LOCK_POLL_SECONDS = 0.05
+# (state, merged) as GitHub's REST answer may pair them, and the state reported.
+_PR_STATES: dict[tuple[str, bool], str] = {
+    ("closed", True): "MERGED",
+    ("closed", False): "CLOSED",
+    ("open", False): "OPEN",
+}
 _JOB_LOG_OPERATIONS = frozenset(
     {EnumGithubGatewayOperation.JOB_LOG_TAIL, EnumGithubGatewayOperation.JOB_LOG_FILL}
 )
@@ -515,6 +521,41 @@ class HandlerGithubRepoGatewayEffect:
 
     handler_type: Literal["node_handler"] = "node_handler"
     handler_category: Literal["effect"] = "effect"
+
+    @staticmethod
+    def judge_merged_pr(
+        pr: dict[str, object], repo: str, pr_number: int
+    ) -> tuple[str, bool]:
+        """The state and merged flag of one REST pull request (OMN-26934).
+
+        The answer must name the requested number and base repository, ``merged``
+        must be a boolean and must agree with ``state``. Anything else is a read
+        error, never a result built from the request.
+        """
+        asked = f"{repo}#{pr_number}"
+        number = pr.get("number")
+        # ``True == 1`` in Python, so the number's type is read before its value.
+        if type(number) is not int or number != pr_number:
+            raise GitHubTransportError(
+                f"GitHub answered pull request {number!r} for {asked}"
+            )
+        base = pr.get("base")
+        base_repo = base.get("repo") if isinstance(base, dict) else None
+        name = base_repo.get("full_name") if isinstance(base_repo, dict) else None
+        if not isinstance(name, str) or name.casefold() != repo.casefold():
+            raise GitHubTransportError(
+                f"GitHub answered base repository {name!r} for {asked}"
+            )
+        state, merged = pr.get("state"), pr.get("merged")
+        if (
+            not isinstance(state, str)
+            or not isinstance(merged, bool)
+            or (state, merged) not in _PR_STATES
+        ):
+            raise GitHubTransportError(
+                f"GitHub answered {asked} with state {state!r} and merged {merged!r}"
+            )
+        return _PR_STATES[(state, merged)], merged
 
     async def handle(
         self, request: ModelGithubGatewayRequest
