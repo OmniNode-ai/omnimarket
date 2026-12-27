@@ -22,6 +22,7 @@ class EnumWatcherFactsFailureReason(StrEnum):
     STATE_STALE = "state_stale"
     FACTS_UNWRITABLE = "facts_unwritable"
     GOAL_UNREADABLE = "goal_unreadable"
+    GOAL_UNPUBLISHED = "goal_unpublished"
 
 
 class ModelWatcherFactsRequest(BaseModel):

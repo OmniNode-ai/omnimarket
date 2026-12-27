@@ -28,16 +28,19 @@ import os
 import re
 import shlex
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import tomllib
+import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
+from email.message import Message
 from importlib.metadata import distributions
 from pathlib import Path
 from typing import IO, Any, NamedTuple
@@ -75,6 +78,7 @@ from omnimarket.handlers.exact_parts import (
     load,
     loaded,
     read_list,
+    reason,
     this_system,
 )
 from omnimarket.handlers.tool_environment_swap import (
@@ -113,6 +117,10 @@ LOG_NAME = "install.log"
 _CARRIED_KEYS = frozenset({"name", "specifier", "extras"})
 #: The folder a new version is prepared in, with the number of the process that made it.
 _ASIDE = "onex-update-"
+#: The reasons that lie between this computer and the package index.
+_ON_THE_WAY = frozenset(
+    {"offline", "server", "proxy", "certificate", "certificate_file", "refused"}
+)
 #: What deletes the old onex, and goes on when the update has ended.
 _DELETE = '/bin/rm -rf -- "$1" &'
 _BOUNDS = packaged_contract_value(
@@ -360,6 +368,21 @@ class _Report:
         return note + "\n" + say("update_keeps_working", now=self._installed)
 
 
+def _why(error: Exception, url: str) -> str:
+    """The word for why the address did not answer, as for the files of onex."""
+    if isinstance(error, httpx.HTTPStatusError):
+        code = error.response.status_code
+        return reason(urllib.error.HTTPError(url, code, "", Message(), None), url)
+    if not isinstance(
+        error, httpx.TransportError
+    ):  # the address, or the proxy's, is none
+        return reason(ValueError(), url)
+    seen: BaseException | None = error
+    while seen and not isinstance(seen, ssl.SSLCertVerificationError):
+        seen = seen.__cause__ or seen.__context__
+    return reason(urllib.error.URLError(seen or error), url)
+
+
 def _another_way(tool: str, command: str) -> OnexUpdateRefusedError:
     return OnexUpdateRefusedError(
         say("update_another_way", tool=tool, line=command), command=command
@@ -420,7 +443,8 @@ class HandlerOnexUpdate:
             old, new = Version(installed), Version(target)
         except InvalidVersion as error:
             raise OnexUpdateRefusedError(
-                say("update_not_a_release"), detail=f"{target!r}: {error}"
+                say("update_not_a_release", now=installed),
+                detail=f"{target!r}: {error}",
             ) from error
         target = str(new)  # v1.0.1 and 1.0.1 are one release, installed as one
         if new == old:
@@ -1068,13 +1092,18 @@ class HandlerOnexUpdate:
         return self._installed_versions().get(PACKAGE)
 
     def _get(self, url: str) -> bytes:
+        """What the address answers, or a ``PartsError`` with the reason why it does not."""
         try:
             response = httpx.get(url, timeout=20, follow_redirects=True)
+            response.raise_for_status()
         except ImportError as error:  # httpx lacks what this proxy needs
             raise OnexUpdateRefusedError(
                 say("update_socks_proxy", now=self._now(), line=INSTALL_LINE)
             ) from error
-        response.raise_for_status()
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as error:
+            raise PartsError(_why(error, url), f"{url}: {error!r}") from error
+        except OSError as error:  # the file with the certificates cannot be read
+            raise PartsError("certificate_file", repr(error)) from error
         return response.content
 
     def _page(self, url: str) -> dict[str, Any]:
@@ -1087,24 +1116,27 @@ class HandlerOnexUpdate:
     def _latest(self, base: str) -> str:
         try:
             return str(self._page(f"{base}/json")["info"]["version"])
-        except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
-            raise OnexUpdateRefusedError(
-                say("update_latest_unread", now=self._now()),
-                detail=f"{base}/json: {error!r}",
-            ) from error
+        except (PartsError, ValueError, KeyError, TypeError) as error:
+            raise self._unread(error, "update_latest_unread") from error
 
-    def _unread(self, target: str, detail: str) -> OnexUpdateRefusedError:
-        return OnexUpdateRefusedError(
-            say("update_target_unread", target=target, now=self._now()), detail=detail
-        )
+    def _unread(
+        self, error: Exception, otherwise: str, **names: object
+    ) -> OnexUpdateRefusedError:
+        """Why the package index could not be read, when the way to it was the trouble, and
+        ``otherwise`` when it was what the index said."""
+        now, detail = self._now(), repr(error)
+        if isinstance(error, PartsError) and error.kind in _ON_THE_WAY:
+            return OnexUpdateRefusedError(
+                say(f"update_page_{error.kind}", now=now), detail=detail
+            )
+        return OnexUpdateRefusedError(say(otherwise, now=now, **names), detail=detail)
 
     def _release(self, base: str, target: str) -> dict[str, Any]:
         """What the package index says about the target."""
-        url = f"{base}/{target}/json"
         try:
-            return self._page(url)
-        except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
-            raise self._unread(target, f"{url}: {error!r}") from error
+            return self._page(f"{base}/{target}/json")
+        except (PartsError, ValueError, KeyError, TypeError) as error:
+            raise self._unread(error, "update_target_unread", target=target) from error
 
     def _exact(
         self,
@@ -1142,14 +1174,13 @@ class HandlerOnexUpdate:
             found = listed(told, this_system()) if told else None
             itself = Part(PACKAGE, target, own["url"], len(content), digest)
         except (
-            httpx.HTTPError,
             zipfile.BadZipFile,
             PartsError,
             ValueError,
             KeyError,
             TypeError,
         ) as error:
-            raise self._unread(target, repr(error)) from error
+            raise self._unread(error, "update_target_unread", target=target) from error
         if found is None or found.python != PYTHON:
             return None
         parts = (itself, *found.parts)
@@ -1174,7 +1205,7 @@ class HandlerOnexUpdate:
                 raise ValueError("requires_dist is not a list")
             requirements = [Requirement(str(item)) for item in declared]
         except (ValueError, InvalidRequirement) as error:
-            raise self._unread(target, repr(error)) from error
+            raise self._unread(error, "update_target_unread", target=target) from error
         return {
             canonicalize_name(requirement.name): specifier.version
             for requirement in requirements

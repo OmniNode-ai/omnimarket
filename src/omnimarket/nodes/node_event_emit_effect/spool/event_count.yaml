@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# The count of the events in the event folder (OMN-26620 AC215), read by spool_count.py.
+# How long another program may hold the count before this one counts for itself, and how
+# often it looks.
+patience_seconds: 2.0
+look_seconds: 0.005
+# A count of all events that may be dropped is less than a tenth of this.
+most_bytes: 1048576

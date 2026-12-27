@@ -8,13 +8,13 @@ summary: "The onex Textual TUI shows a header of at most four lines, task cards,
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC13, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172, AC180, AC181, AC182, AC185, AC186, AC187, AC188, AC189, AC190, AC191, AC192, AC193, AC194, AC195, AC196, AC197, AC198, AC199, AC200, AC201, AC202, AC203, AC205, AC206, AC207, AC208, AC209, AC210, AC211, AC212, AC213, AC214, AC215, AC216, AC217, AC218, AC219, AC220, AC221, AC222, AC223, AC224, AC225, AC226, AC227, AC228, AC229, AC230, AC231, AC232, AC233, AC234, AC235, AC236, AC237, AC238]
+delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14, AC104, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172, AC180, AC181, AC182, AC185, AC186, AC187, AC188, AC189, AC190, AC191, AC192, AC193, AC194, AC195, AC196, AC197, AC198, AC199, AC200, AC201, AC202, AC203, AC205, AC206, AC207, AC208, AC209, AC210, AC211, AC212, AC213, AC214, AC215, AC216, AC217, AC218, AC219, AC220, AC221, AC222, AC223, AC224, AC225, AC226, AC227, AC228, AC229, AC230, AC231, AC232, AC233, AC234, AC235, AC236, AC237, AC238]
 requirements:
 - id: req-omn26620-tui-refresh
   statement: "The onex TUI header, task cards, footer, themes, icons and status seeding are driven by tui_design.yaml with no new literal in code."
   acceptance:
   - id: AC2
-    statement: 'AC2: the start screen header is at most four lines and the full tips show only on the first launch; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_header.py::test_header_no_taller_than_four_lines'
+    statement: 'AC2: the first screen shows a big onex logo, four setup cards, three outcomes, a next step, and a prompt. At 80x24 each card is one line, and at 80x24 and 140x40 nothing is cut; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py -k ac2_the_start and tests/unit/nodes/node_onex_setup_effect/test_reopened_points_omn26620_a36.py -k ac2'
   - id: AC3
     statement: 'AC3: each delegated task shows as a card with a coloured state bar and one facts line; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_task_card.py::test_task_card_renders'
   - id: AC4
@@ -29,6 +29,20 @@ requirements:
     statement: 'AC8: no new colour, word or glyph is written in code, with a planted-word positive control; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_literal_scan.py::test_literal_scan_positive_control'
   - id: AC13
     statement: 'AC13: any code copied from an open-source project is MIT, Apache-2.0 or BSD licensed, keeps its licence header, and is listed with its source, licence and commit in THIRD_PARTY_NOTICES; Falsifier: a test fails when a copied file has no notice line, no licence header, or a licence other than these three'
+  - id: AC11
+    statement: 'AC11: a running task shows a circle-half spinner whose frames and plain fallback come from tui_design.yaml, and the fallback is used when the terminal cannot draw those signs; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py -k ac11 and tests/unit/nodes/node_onex_setup_effect/test_reopened_points_omn26620_a36.py -k ac11'
+  - id: AC12
+    statement: 'AC12: the Config, Model, Delegation and Dashboard tabs, /doctor, /metering, and palette show their agreed parts whole at 80x24 and 140x40. The words "every command" do not appear; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py -k ac12 and tests/unit/nodes/node_onex_setup_effect/test_reopened_points_omn26620_a36.py -k ac12'
+  - id: AC14
+    statement: 'AC14: the provider list on the Config tab comes from a data file, not code. Providers already set up appear first, then the others A to Z, and search narrows while typing. Adding a provider needs one data entry and no code change; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py -k ac14 and tests/unit/nodes/node_onex_setup_effect/test_one_entry_is_a_provider_omn26620_a36.py'
+  - id: AC17
+    statement: 'AC17: the model list on Config shows Context, In $/1M, and Out $/1M with muted column names. Esc leaves no lone "/", a bare exit quits, dashboard start shows its state, /doctor rows and columns are right, and the status line is never cut; Falsifier: tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py and tests/unit/nodes/node_onex_setup_effect/test_e2e_findings.py'
+  - id: AC9
+    statement: 'AC9: messages to customers show what is wrong and the next step, never an error number, exception text or the text of another program. A setting name or a path under ~/.onex appears only when the person needs it to act, and raw text appears in the log only; Falsifier: tests/unit/cli/test_no_raw_text_omn26620_a36.py'
+  - id: AC10
+    statement: 'AC10: the onex dark theme uses #000000 for the background and #0a0a0a for panels, and colours come from named colour roles in tui_design.yaml; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_reopened_points_omn26620_a36.py -k ac10'
+  - id: AC104
+    statement: 'AC104: Claude Code prompts while the onex plugin is on go to the model of the person. Prompts starting with @claude, slash commands, empty prompts, prompts in which the secret check finds a key, and any prompt while delegation is paused stay with Claude, and a prompt with a key is never sent to a model; Falsifier: tests/unit/handlers/test_named_keys_stay_with_claude_omn26620_a36.py'
 - id: req-omn26620-docker-stack
   statement: 'onex stack keeps its data, starts, restarts, shows logs, resets and fails in one plain sentence, and every direct Docker engine call lives in node_docker_engine_effect.'
   acceptance:
@@ -200,7 +214,204 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+context:
+  ac_binding_provenance:
+    dod-omn26620-ac104-growth-ratio:
+    - label: AC104
+      criterion_hash: 84a8bfedff6ff486ebf8e4042b8772e705fec45ef1d0a79a26552c2acb89e99d
+      proposed_by: lane=landing-L71280
+      accepted_by: lane=accept10-0322
+      accepted_at: '2026-12-27T03:49:04Z'
 dod_evidence:
+- id: dod-omn26620-nine-ac2
+  description: 'AC2: the words of the empty prompt are never cut, at 80x24, 100x30 and 140x40, also with a very long file name, and what is typed last stays on the screen.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_reopened_points_omn26620_a36.py -k ac2_ -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+- id: dod-omn26620-nine-ac9
+  description: 'AC9: a folder, records or a settings file that cannot be read, and an error that nobody expected, are said in plain words through the program a customer starts. The raw error stands in the log only.'
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest "tests/unit/cli/test_no_raw_text_omn26620_a36.py::test_ac9_a_damaged_settings_file_is_said_in_plain_words[not text-doctor]" "tests/unit/cli/test_no_raw_text_omn26620_a36.py::test_ac9_a_damaged_settings_file_is_said_in_plain_words[bad yaml-models list]" "tests/unit/cli/test_no_raw_text_omn26620_a36.py::test_ac9_a_damaged_settings_file_is_said_in_plain_words[a folder-models test]" "tests/unit/cli/test_no_raw_text_omn26620_a36.py::test_ac9_a_damaged_settings_file_is_said_in_plain_words[a list-settings]" tests/unit/cli/test_no_raw_text_omn26620_a36.py::test_ac9_what_nobody_expected_is_said_in_plain_words tests/unit/cli/test_no_raw_text_omn26620_a36.py::test_ac9_the_usage_page_keeps_its_raw_errors_in_the_log -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+- id: dod-omn26620-nine-ac10
+  description: 'AC10: the dark theme is #000000 and #0a0a0a, and no code of onex names a colour; the look for them finds each colour that was planted on purpose.'
+  source: manual
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_reopened_points_omn26620_a36.py -k ac10_ -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+- id: dod-omn26620-nine-ac11
+  description: 'AC11: the signs of the running line and their fallback are those of tui_design.yaml, also when the design gives others, and no page reads them another way.'
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_reopened_points_omn26620_a36.py -k ac11_ -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+- id: dod-omn26620-nine-ac12
+  description: 'AC12: no text of the TUI, of the commands or of the installer promises every command.'
+  source: manual
+  binds_ac:
+  - AC12
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_reopened_points_omn26620_a36.py -k ac12_ -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+- id: dod-omn26620-nine-ac14
+  description: 'AC14: one entry in the data puts a new provider into the list in its place, lets the search find it and is enough to add its key.'
+  source: manual
+  binds_ac:
+  - AC14
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_one_entry_is_a_provider_omn26620_a36.py -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+- id: dod-omn26620-nine-ac104
+  description: 'AC104: a prompt in which a key or password is given to a name, or a key of a known provider stands, stays with Claude, through the whole hook. Text that only names a key does not.'
+  source: manual
+  binds_ac:
+  - AC104
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/handlers/test_named_keys_stay_with_claude_omn26620_a36.py -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+- id: dod-omn26620-nine-ac164
+  description: 'AC164: what Docker says stands in the log field of --json only, for each command of the stack. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when a fault was planted on purpose. It runs in one command with the tests of what is new.'
+  source: manual
+  binds_ac:
+  - AC164
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_reopened_points_omn26620_a36.py -k "ac164_ or ac236_" -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+- id: dod-omn26620-nine-ac236
+  description: 'AC236: the update window names another onex that a terminal starts first, and nothing is loaded quietly in that case.'
+  source: manual
+  binds_ac:
+  - AC236
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_reopened_points_omn26620_a36.py -k ac236_ -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+- id: dod-omn26620-open-ac2
+  description: 'AC2: the start screen shows the logo, four cards, three outcomes, the next step and the whole prompt at 80x24 and 140x40, on the first start and later. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when a fault was planted on purpose. It runs in one command with the tests of what is new.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac11
+  description: 'AC11: the letters of the terminal decide which signs the running line uses. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when a fault was planted on purpose. It runs in one command with the tests of what is new.'
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac12
+  description: 'AC12: each page shows its agreed parts whole at 80x24 and 140x40. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when a fault was planted on purpose. It runs in one command with the tests of what is new.'
+  source: manual
+  binds_ac:
+  - AC12
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac14
+  description: 'AC14: one entry in the data adds a provider to the list, in its place, and the search finds it. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when a fault was planted on purpose. It runs in one command with the tests of what is new.'
+  source: manual
+  binds_ac:
+  - AC14
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac17
+  description: 'AC17: one pass through the TUI in a real terminal repeats each finding of the first pass. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when a column title was changed on purpose. It runs in one command with the tests of what is new.'
+  source: manual
+  binds_ac:
+  - AC17
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac164
+  description: 'AC164: each sentence about Docker says what to do. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when a fault was planted on purpose. It runs in one command with the tests of what is new.'
+  source: manual
+  binds_ac:
+  - AC164
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac207
+  description: 'AC207: a task for the cloud takes the whole pasted text along. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when a fault was planted on purpose. It runs in one command with the tests of what is new.'
+  source: manual
+  binds_ac:
+  - AC207
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac215
+  description: 'AC215: the events in the folder are counted in one small file, so storing one more does not list the folder, and what an older onex adds or takes is still counted.'
+  source: manual
+  binds_ac:
+  - AC215
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_the_folder_is_not_listed_again tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_what_an_older_onex_adds_and_takes_is_counted tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_an_event_that_was_sent_makes_room tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_a_damaged_count_is_made_again tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_an_event_is_stored_where_no_count_can_be_kept tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_programs_that_store_at_the_same_time_all_count tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_what_others_can_read_is_still_closed tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_an_event_is_stored_though_its_count_cannot_be_written tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_an_event_waits_while_another_program_counts tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_what_is_added_while_the_folder_is_counted_is_not_forgotten tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_a_full_disk_is_no_error_when_the_count_is_closed tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_an_event_that_was_sent_does_not_bring_the_listing_back tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_what_is_added_while_an_event_is_written_is_not_forgotten tests/unit/nodes/node_event_emit_effect/test_counted_events_omn26620_a35.py::test_ac215_an_event_is_not_moved_while_another_program_counts -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac231
+  description: 'AC231: the speed and the time left are those of the server that sends the bytes. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when the speed was doubled on purpose. It runs in one command with the tests of what is new.'
+  source: manual
+  binds_ac:
+  - AC231
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac232
+  description: 'AC232: every refusal of an update says that the installed onex still works.'
+  source: manual
+  binds_ac:
+  - AC232
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac236
+  description: 'AC236: no internet, a proxy, an unknown certificate and an index that answers with an error are each named before anything is loaded.'
+  source: manual
+  binds_ac:
+  - AC236
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-open-ac238
+  description: 'AC238: the step that publishes a release has no way round the checks before it. onex 0.0.10 does this already, so this test alone passes at the merge base too; it failed when a fault was planted on purpose. It runs in one command with the tests of what is new.'
+  source: manual
+  binds_ac:
+  - AC238
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_clock_omn26620_a34.py::test_ac11_the_letters_of_the_terminal_decide_the_signs tests/unit/nodes/node_onex_setup_effect/test_pasted_text_for_the_cloud_omn26620_a35.py::test_ac207_a_task_for_the_cloud_takes_the_whole_text_along tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac164_a_sentence_about_docker_says_what_to_do tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac2_the_start_screen_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac12_a_page_has_all_its_parts tests/unit/nodes/node_onex_setup_effect/test_agreed_parts_omn26620_a35.py::test_ac14_a_provider_in_the_data_is_offered_in_its_place tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_that_nobody_knows_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_certificate_file_that_cannot_be_read_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_proxy_is_named tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_no_internet_is_said tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_what_the_index_answers_decides tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_a_version_that_is_not_there_is_no_trouble_of_the_network tests/nodes/node_onex_update_effect/test_no_way_to_the_index_omn26620_a35.py::test_ac236_the_package_of_a_release_that_cannot_be_had_is_told_the_same_way tests/ci/test_onex_release_step_omn26620_a35.py::test_ac238_people_get_a_release_only_after_every_check tests/e2e/test_one_pass_in_a_terminal_omn26620_a35.py::test_ac17_one_pass_in_a_terminal tests/e2e/test_onex_update_speed_omn26620_a35_e2e.py::test_ac231_the_speed_and_the_time_left_are_those_of_the_server -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn26620-deploy-onex-003-on-pypi
   description: 'Deploy: onex 0.0.3, built from this change, is published on PyPI as omninode-onex 0.0.3; before the release the probe is red.'
   source: manual
@@ -1119,4 +1330,14 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/e2e/test_onex_update_numbers_omn26620_a34_e2e.py tests/ci/test_onex_parts_list_omn26620_a34.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'an_update_reads_no_page_but or a_damaged_part_is_never or a_file_that_stays_wrong or a_file_that_was_damaged_on_the_disk or the_list_names_the_right_files or a_load_goes_on_in_the_middle or a_connection_that_ends_or_falls or a_stopped_update_goes_on or the_numbers_come_from_the_bytes or a_terminal_shows_how_much and not [50] and not [100] or a_quiet_load_keeps_to_its_speed or loading_ahead_is_slow or too_little_room_is_said or a_folder_that_cannot_be_written_is_said or another_installation_is_said_before or sudo_is_said_before or another_onex_that_comes_first or no_internet_is_said or a_proxy_that_does_not_answer or a_certificate_that_nobody_knows or without_the_list_onex_updates or another_way_to_install_is_named or where_the_list_cannot_be_used or a_good_release_is_installed or a_release_that_does_not_work and not longer or the_release_workflow_writes_checks or a_wrong_list_is_refused or the_built_package_must_hold' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac104-growth-ratio
+  description: 'AC104: the check that keeps a prompt with a key with Claude takes time in step with the length of its text, compared at two sizes in one run, so a busy machine does not fail it. A planted quadratic pattern does.'
+  source: manual
+  binds_ac:
+  - AC104
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/handlers/test_named_keys_stay_with_claude_omn26620_a36.py -k "grows_in_step or slow_pattern" -q -n 0 --no-cov -p no:cacheprovider'
     cwd: .

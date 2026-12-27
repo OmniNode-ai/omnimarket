@@ -5,16 +5,20 @@
 Replays the recorded prompt and answer of run
 ``f774a692-d85b-42e6-bc26-671ecfb61dcd``: the real contract gate and answer
 gate decide it, the real delegate-skill terminal builder states it, and the
-real projection writes the row that is read back. The answer changes behaviour
+real projection writes the row that is read back. Both writers are replayed: the
+local store's, and the ``DelegationProjectionRunner`` the runtime composes, over
+a recording database. The answer changes behaviour
 (``dups([1, 1, 1])`` gives ``[1, 1]``) and no test was named, so the stored row
 must not read passed with a score of 1.000. The answer stays accepted.
 """
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
@@ -44,10 +48,18 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_qual
 from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
     resolve_task_class_dod_checks,
 )
+from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation import (
+    DelegationProjectionRunner,
+)
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
     HandlerProjectionDelegation,
 )
+from omnimarket.projection.runner import MessageMeta
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
+from tests.helpers.tenant_registry import (
+    PROJECTION_TENANT_SLUG,
+    mock_tenant_registry,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -112,9 +124,11 @@ def _gate_terminal(
     }
 
 
-def _project(db_path: Path, correlation_id: UUID, result: dict[str, Any]) -> None:
-    """Build the delegate-skill terminal from ``result`` and write its row."""
-    response = _response_from_result(
+def _terminal_payload(
+    correlation_id: UUID, result: dict[str, Any], tenant_id: str
+) -> dict[str, Any]:
+    """The delegate-skill terminal the real builder states for ``result``."""
+    return _response_from_result(
         ModelDelegateSkillRequest(
             prompt=_PROMPT,
             task_type="refactor",
@@ -122,17 +136,48 @@ def _project(db_path: Path, correlation_id: UUID, result: dict[str, Any]) -> Non
             correlation_id=correlation_id,
         ),
         result,
-        tenant_id="omninode",
+        tenant_id=tenant_id,
         queue_wait_ms=None,
         execution_duration_ms=10,
         budget_evidence=None,
-    )
+    ).model_dump(mode="json")
+
+
+def _project(db_path: Path, correlation_id: UUID, result: dict[str, Any]) -> None:
+    """Build the delegate-skill terminal from ``result`` and write its row."""
     HandlerProjectionDelegation().project_delegate_skill_terminal(
         ModelDelegateSkillTerminalProjection.from_payload(
-            response.model_dump(mode="json")
+            _terminal_payload(correlation_id, result, "omninode")
         ),
         SqliteDatabaseAdapter(db_path),
     )
+
+
+def _runner_insert(payload: dict[str, Any]) -> dict[str, object]:
+    """The columns the runtime's writer binds when it inserts ``payload``'s row."""
+    runner = DelegationProjectionRunner()
+    db = AsyncMock()
+    db.execute = AsyncMock(return_value=[])
+    mock_tenant_registry(db)
+    runner._db = db
+    meta = MessageMeta(partition=0, offset=0, fallback_id=str(_RUN))
+    assert asyncio.run(
+        runner.project_event(runner._topic_delegate_skill_completed, payload, meta)
+    )
+    (insert,) = [
+        call.args
+        for call in db.execute.await_args_list
+        if str(call.args[0]).strip().startswith("INSERT INTO delegation_events")
+    ]
+    sql = str(insert[0])
+    columns = sql.split("(", 1)[1].split(")", 1)[0].split(",")
+    slots = sql.split("VALUES (", 1)[1].split(")", 1)[0].split(",")
+    bound = [
+        column.strip()
+        for column, slot in zip(columns, slots, strict=True)
+        if slot.strip().startswith("$")
+    ]
+    return dict(zip(bound, insert[1:], strict=True))
 
 
 def _row(db_path: Path, correlation_id: UUID) -> dict[str, Any]:
@@ -163,6 +208,20 @@ def test_recorded_run_without_a_named_test_is_stored_undetermined(
     # The answer stays accepted: this changes the stored verdict, not a refusal.
     assert row["terminal_ok"] == 1
     assert "def dups(a):" in row["response_text"]
+
+
+def test_the_runtime_writer_stores_the_recorded_run_undetermined() -> None:
+    payload = _terminal_payload(
+        _RUN,
+        _gate_terminal(_RUN, "refactor", _ANSWER, None),
+        PROJECTION_TENANT_SLUG,
+    )
+
+    columns = _runner_insert(payload)
+
+    assert columns["content_verdict"] == "undetermined"
+    assert columns.get("quality_gate_passed") is None
+    assert columns.get("actual_score") is None
 
 
 def test_a_later_terminal_without_rules_keeps_the_row_undetermined(

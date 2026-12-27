@@ -29,6 +29,12 @@ from omnimarket.nodes.node_work_ledger_delegation_mirror.models.model_delegation
 )
 
 _LEADING_CODE = re.compile(r"([a-z][a-z0-9]*(?:_[a-z0-9]+)+):")
+# The inference effect's own words for a call stopped at its limit.
+_PROVIDER_LIMIT = re.compile(
+    r"provider call timed out after [0-9.]+s against a resolved timeout of ([0-9]+(?:\.[0-9]+)?)s"
+)
+# The delegation orchestrator's words for a run its request time limit ended.
+_REQUEST_LIMIT = re.compile(r"the request time limit of ([0-9]+)s passed")
 
 
 class HandlerWorkLedgerDelegationMirror:
@@ -86,11 +92,12 @@ class HandlerWorkLedgerDelegationMirror:
             cells.append("refusal_code=" + quote(code, safe="-_."))
         if names := self._failed_checks(request):
             cells.append("failed_checks=" + quote(",".join(names), safe="-_.:,"))
-        if request.status == "timeout" and request.budget_evidence is not None:
-            cells.append(
-                "time_limit_seconds="
-                f"{request.budget_evidence.execution_timeout_seconds}"
-            )
+        ceiling = _REQUEST_LIMIT.search(request.error_message)
+        if reason.reason == EnumDelegationTerminalFailureCause.TIMEOUT.value:
+            cells.extend(self._time_limit(request))
+        # A run handed back to its caller was cut all the same (OMN-18925).
+        if ceiling and not any(c.startswith("time_limit_seconds=") for c in cells):
+            cells.append(f"time_limit_seconds={ceiling.group(1)}")
         cells.append("Delegation terminal observed")
         return ModelWorkLedgerAppendRequest(
             request_id=request_id,
@@ -119,6 +126,23 @@ class HandlerWorkLedgerDelegationMirror:
         return leading.group(1) if leading else "unreported"
 
     @staticmethod
+    def _time_limit(request: ModelDelegateSkillTerminalProjection) -> list[str]:
+        """The limit that ended a timed-out run: the provider call's, else the request's.
+
+        A provider timeout ends the run as ``failed``, and only the message of the
+        last attempt (or of the run) holds the call's own limit. Its number is read, no other word.
+        """
+        last = request.attempts[-1] if request.attempts else request
+        if limit := _PROVIDER_LIMIT.search(last.error_message):
+            return [f"provider_time_limit_seconds={float(limit.group(1)):g}"]
+        if request.budget_evidence is not None:
+            return [
+                "time_limit_seconds="
+                f"{request.budget_evidence.execution_timeout_seconds}"
+            ]
+        return []
+
+    @staticmethod
     def _failed_checks(
         request: ModelDelegateSkillTerminalProjection,
     ) -> tuple[str, ...]:
@@ -137,7 +161,11 @@ class HandlerWorkLedgerDelegationMirror:
                     check_names=record.checks_failed,
                     failure_reasons=record.failure_reasons,
                 )
-        return failed_check_names(failure_reasons=request.quality_gates_failed)
+        # A check that is not a rule is named only by the gate's own reasons, which the terminal carries as its failed
+        # acceptance criteria.
+        return failed_check_names(
+            failure_reasons=request.quality_gates_failed
+        ) or failed_check_names(failure_reasons=request.failed_acceptance_criteria)
 
     @staticmethod
     def _reason(

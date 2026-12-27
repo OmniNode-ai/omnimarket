@@ -44,6 +44,14 @@ requirements:
   acceptance:
   - id: AC7
     statement: 'AC7: a local model server whose stated window does not hold the backend''s whole output limit is offered every prompt that leaves a useful answer, is asked for no more output than its window leaves, and a prompt that does not fit is refused with the window, the prompt size and what to do -- falsifier: uv run pytest tests/nodes/node_delegation_routing_reducer/test_small_window_server_omn23885.py -q fails at the merge base'
+context:
+  ac_binding_provenance:
+    dod-omn23885-ac7-small-window:
+    - label: AC7
+      criterion_hash: 'sha256:98156c9e2a91fe141a1f1a79477bf439f6a4fc5cf4dd9eb0871cbee42afa23ad'
+      proposed_by: lane=devroll-1022
+      accepted_by: lane=q-accept9208window-1345
+      accepted_at: '2026-12-26T14:04:47Z'
 evidence_requirements:
 - kind: tests
   description: The local input limit tests build the routing ladder from the packaged contract and an in-memory overlay root; no endpoint is called.
@@ -146,7 +154,7 @@ dod_evidence:
     check_value: uv run pytest tests/unit/routing/test_inprocess_ceiling_store_omn23631.py -q --no-cov --tb=line -k summarization
     cwd: .
 - id: dod-omn23885-ac7-small-window
-  description: AC7 at the measured windows (40960 with 65536, 9216 and 9300 with 8192) the local server is chosen for a short prompt at every place that chooses one, the decision asks for no more than the window leaves, a prompt that does not fit is refused in plain words, and an attempt under the output floor is not sent.
+  description: AC7 at the measured windows (40960 with 65536, 9216 and 9300 with 8192) the local server is chosen for a short prompt at every place that chooses one, the decision asks for no more than the window leaves, a window that holds max_tokens keeps the whole of it for the answer, so no prompt gets a cut one there, a prompt that does not fit is refused in plain words, and an attempt under the output floor is not sent.
   source: manual
   binds_ac:
   - AC7

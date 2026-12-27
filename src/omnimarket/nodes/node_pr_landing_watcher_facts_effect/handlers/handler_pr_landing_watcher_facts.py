@@ -24,6 +24,7 @@ from uuid import UUID
 import yaml
 
 from omnimarket.enums.enum_pr_landing_goal_verdict import EnumPrLandingGoalVerdict
+from omnimarket.handlers.declared_write_logins import login_key
 from omnimarket.models.goal_scope_admission import ModelGoalCandidate
 from omnimarket.models.landing_decision import (
     SHA_PATTERN,
@@ -35,6 +36,7 @@ from omnimarket.models.landing_decision import (
     ModelLandingLabLineFact,
     ModelLandingPrFacts,
 )
+from omnimarket.models.model_lab_line_rule import load_lab_line_rule
 from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_errors import (
     WatcherFactsSourceError,
@@ -106,19 +108,24 @@ def _passed_checks(ci: Mapping[str, object]) -> tuple[str, ...]:
     return tuple(sorted(names))
 
 
-_LAB_LINE = re.compile(r"^\s*Lab:(?P<rest>.*)$", re.MULTILINE)
+_LAB_LINE = re.compile(r"^\s*Lab:(?P<rest>.*)$")
 _LAB_HEAD = re.compile(r"\bhead=(?P<sha>[0-9a-f]{40})\b")
 
 
-def _newest_lab_head(texts: Sequence[str]) -> tuple[bool, str | None]:
-    """(a Lab line exists, the head the newest one names) over texts ordered oldest first."""
-    found, named = False, None
+def _newest_lab_head(texts: Sequence[str]) -> tuple[str | None, bool]:
+    """(the head the newest Lab line names, whether it records a pass) over texts ordered oldest first."""
+    rule = load_lab_line_rule()
+    named, passed = None, False
     for text in texts:
-        for line in _LAB_LINE.finditer(text):
-            found = True
-            m = _LAB_HEAD.search(line.group("rest"))
+        lines = text.splitlines()
+        for at, line in enumerate(lines):
+            lab = _LAB_LINE.match(line)
+            if lab is None:
+                continue
+            m = _LAB_HEAD.search(lab.group("rest"))
             named = m.group("sha") if m else None
-    return found, named
+            passed = rule.passes(rule.records(lines, at))
+    return named, passed
 
 
 def _lab_line_fact(
@@ -126,26 +133,23 @@ def _lab_line_fact(
 ) -> ModelLandingLabLineFact | None:
     """The newest Lab line as a fact (OMN-26736).
 
-    The watcher state holds the PR body but no comments. With ``comments`` unread (None) the fact is
+    A line that records no pass, or a failure or unfinished word, names no head (``ModelLabLineRule``), so the head
+    it names is held. The watcher state holds the PR body but no comments. With ``comments`` unread (None) the fact is
     given only when the body's Lab line names the head; any other body reading stays unread, because
     a newer comment may name the head. With ``comments`` read, the newest Lab line over body then
     comments is the fact, and no Lab line at all is a fact naming no head.
     """
     texts = [body] if isinstance(body, str) else []
     if comments is None:
-        _, named = _newest_lab_head(texts)
-        return None if named != head else ModelLandingLabLineFact(named_head=named)
-    _, named = _newest_lab_head([*texts, *comments])
-    return ModelLandingLabLineFact(named_head=named)
+        named, passed = _newest_lab_head(texts)
+        if named != head:
+            return None
+        return ModelLandingLabLineFact(named_head=named if passed else None)
+    named, passed = _newest_lab_head([*texts, *comments])
+    return ModelLandingLabLineFact(named_head=named if passed else None)
 
 
 _FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
-
-
-def _login_key(login: object) -> str:
-    """A login as compared: an App's ``app/`` prefix and ``[bot]`` suffix dropped."""
-    text = str(login or "").strip().lower().removeprefix("app/")
-    return text.removesuffix("[bot]")
 
 
 def _base_tip(branches: Mapping[str, object], repo: object, base: str) -> str | None:
@@ -188,7 +192,7 @@ def goal_verdicts(
     or scope installed the rule is off and nothing is kept out.
     """
     _, table = _table(state)
-    writers = {_login_key(x) for x in source.declared_write_logins()} - {""}
+    writers = {login_key(x) for x in source.declared_write_logins()} - {""}
     candidates: dict[str, ModelGoalCandidate] = {}
     undeclared: dict[str, str] = {}
     for entry in table.values():
@@ -202,7 +206,7 @@ def goal_verdicts(
             continue
         author = facts.get("author")
         key = _pr_key(facts, overlay)
-        if facts.get("author_is_bot") and _login_key(author) not in writers:
+        if facts.get("author_is_bot") and login_key(author) not in writers:
             undeclared[key] = f"bot login {author} is not a declared write login"
             continue
         candidates[key] = ModelGoalCandidate(
@@ -436,6 +440,20 @@ class HandlerPrLandingWatcherFacts:
                 request, EnumWatcherFactsFailureReason.GOAL_UNREADABLE, str(exc)
             )
         held = {key: why for key, why in verdicts.items() if why is not None}
+        # OMN-20866: the judgments go first. One that is not acknowledged ends the
+        # pass in the failed event, with no facts file and no written event.
+        if self._overlay.goal_judged_topic is not None:
+            try:
+                for judged in _goal_judgments(
+                    state, self._overlay, verdicts, request.correlation_id, at
+                ):
+                    self._publisher.publish(self._overlay.goal_judged_topic, judged)
+            except Exception as exc:  # whatever the bus raises, it did not acknowledge
+                return self._fail(
+                    request,
+                    EnumWatcherFactsFailureReason.GOAL_UNPUBLISHED,
+                    f"{type(exc).__name__}: {exc}",
+                )
         try:
             facts = map_watcher_state(state, self._overlay, self._required, held=held)
             where = self._sink.write(facts)
@@ -454,11 +472,6 @@ class HandlerPrLandingWatcherFacts:
             goal_held=held,
         )
         self._publisher.publish(self._overlay.written_topic, written)
-        if self._overlay.goal_judged_topic is not None:
-            for judged in _goal_judgments(
-                state, self._overlay, verdicts, request.correlation_id, at
-            ):
-                self._publisher.publish(self._overlay.goal_judged_topic, judged)
         return ModelWatcherFactsResult(
             status=EnumWatcherFactsStatus.WRITTEN,
             correlation_id=request.correlation_id,

@@ -116,7 +116,7 @@ def test_backfill_line_names_criteria_and_skips_a_line_with_none() -> None:
 
 def test_backfill_line_names_criteria_in_every_line_it_writes() -> None:
     result = _derive(
-        sprint_tickets=[_fact(fix_site="")],
+        sprint_tickets=[_fact()],
         readiness_reds=[
             {
                 "criterion": "c",
