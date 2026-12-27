@@ -8,12 +8,21 @@ The seam is store entry -> the node's overlay -> the preparer's environment -> t
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
 from pydantic import SecretStr, ValidationError
 
+from omnimarket.handlers.handler_host_shell import HandlerHostShell
+from omnimarket.models.model_host_profile import (
+    ModelHostDriftCheckRequest,
+    ModelHostProfile,
+)
+from omnimarket.nodes.node_host_drift_check_effect.handlers.handler_host_drift_check import (
+    HandlerHostDriftCheck,
+)
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.runtime_adapters import (
     LaneBriefPreparer,
 )
@@ -268,3 +277,88 @@ def test_the_runtime_backend_of_an_overlay_naming_no_claude_dir_variable_builds_
         build_handler(
             changed, root=tmp_path, environ=environ, store=FakeStore({ENV: PLANTED})
         )
+
+
+# The watcher's environment (OMN-24239): a half installed package there stopped a watcher and nothing named it.
+
+
+def _local_shell(profile: ModelHostProfile, script: str) -> str:
+    """The measurement script on this machine, against the fake registry root; the real host is never read."""
+    return subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, check=True
+    ).stdout
+
+
+def _watcher_host(root: Path, **declared: str) -> ModelHostProfile:
+    return ModelHostProfile.model_validate(
+        {
+            "host": "h-example",
+            "registry_root": str(root),
+            "python": "python3",
+            "git_remote_template": "https://example.invalid/{repo}.git",
+            "clones": [],
+            **declared,
+        }
+    )
+
+
+def _venv(root: Path, *records: tuple[str, ...]) -> Path:
+    """A fake environment: an interpreter, and one install record per tuple (its name, then the files it has)."""
+    venv = root / "market/.venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin/python").touch(mode=0o755)
+    site = venv / "lib/python3.12/site-packages"
+    site.mkdir(parents=True)
+    for name, *files in records:
+        (site / name).mkdir()
+        for file in files:
+            (site / name / file).touch()
+    return venv
+
+
+def _findings(profile: ModelHostProfile) -> list[tuple[str, str]]:
+    result = HandlerHostDriftCheck(HandlerHostShell(_local_shell)).handle(
+        ModelHostDriftCheckRequest(profile=profile)
+    )
+    return [
+        (f.kind.value, f.subject)
+        for f in result.findings
+        if f.kind.value in {"damaged_package", "missing_venv"}
+    ]
+
+
+def test_a_half_installed_package_in_the_watchers_environment_is_drift(
+    tmp_path: Path,
+) -> None:
+    venv = _venv(
+        tmp_path,
+        ("whole-1.0.dist-info", "METADATA", "RECORD"),
+        ("half-2.0.dist-info", "METADATA"),
+        ("bare-3.0.dist-info",),
+    )
+    found = _findings(_watcher_host(tmp_path, watcher_venv="$OMNI_HOME/market/.venv"))
+    assert found == [
+        ("damaged_package", f"{venv}: bare-3.0.dist-info lacks METADATA"),
+        ("damaged_package", f"{venv}: bare-3.0.dist-info lacks RECORD"),
+        ("damaged_package", f"{venv}: half-2.0.dist-info lacks RECORD"),
+    ]
+
+
+def test_a_whole_watcher_environment_is_not_drift(tmp_path: Path) -> None:
+    _venv(tmp_path, ("whole-1.0.dist-info", "METADATA", "RECORD"))
+    declared = _watcher_host(tmp_path, watcher_venv="$OMNI_HOME/market/.venv")
+    assert _findings(declared) == []
+
+
+def test_a_declared_watcher_environment_with_no_interpreter_is_missing(
+    tmp_path: Path,
+) -> None:
+    declared = _watcher_host(tmp_path, watcher_venv="$OMNI_HOME/market/.venv")
+    assert _findings(declared) == [("missing_venv", f"{tmp_path}/market/.venv")]
+
+
+def test_a_host_that_names_no_watcher_environment_is_not_checked_for_one(
+    tmp_path: Path,
+) -> None:
+    _venv(tmp_path, ("half-2.0.dist-info", "METADATA"))
+    assert _findings(_watcher_host(tmp_path)) == []
