@@ -1,11 +1,14 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The organization Actions secret requests of node_github_repo_write_effect.
+"""The Actions secret requests of node_github_repo_write_effect.
 
 ``org_secret_set`` reads one value from the secret store by the reference the overlay
 declares, seals it with a libsodium sealed box to the organization's public key and
 sends it with one PUT to ``/orgs/{org}/actions/secrets/{name}``. Only the
 ``/orgs/{org}/actions/secrets`` endpoints and the repository-id read are called.
+
+``repo_secret_set`` reads, seals and drops the value the same way for a
+``repo_secret_sets`` entry, through ``/repos/{owner}/{repo}/actions/secrets``, and reads the secret back.
 
 The value has no field on any request, result or event. It is held in one local
 variable in the handler, sealed here, and dropped. The sealed form goes only into the
@@ -35,6 +38,7 @@ from omnimarket.inference.secret_store_resolver import resolve_api_key_async
 from omnimarket.nodes.node_github_repo_write_effect.models import EnumRepoWriteRefusal
 from omnimarket.nodes.node_github_repo_write_effect.overlay import (
     ModelOrgSecretSetEntry,
+    ModelRepoSecretSetEntry,
     ModelRepoWriteOverlay,
 )
 
@@ -58,7 +62,7 @@ class ModelOrgSecretPlan(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    entry: ModelOrgSecretSetEntry
+    entry: ModelOrgSecretSetEntry | ModelRepoSecretSetEntry
 
 
 def organization_of(repository: str) -> str:
@@ -83,6 +87,25 @@ def org_secret_plan(
     return None
 
 
+def repo_secret_plan(
+    overlay: ModelRepoWriteOverlay | None, repository: str, name: str
+) -> ModelOrgSecretPlan | None:
+    """The ``repo_secret_sets`` entry for (``repository``, ``name``), else None.
+
+    ``org_secret_sets`` is never read here. The caller refuses before any store read
+    or GitHub call.
+    """
+    if overlay is None or overlay.repo_secret_sets is None:
+        return None
+    for entry in overlay.repo_secret_sets.entries:
+        if entry.repository.lower() == repository.lower() and entry.name == name:
+            # The request's own spelling names the repository every call acts on.
+            return ModelOrgSecretPlan(
+                entry=entry.model_copy(update={"repository": repository})
+            )
+    return None
+
+
 def _secrets_path(organization: str) -> str:
     return f"/orgs/{urllib.parse.quote(organization, safe='')}/actions/secrets"
 
@@ -91,6 +114,52 @@ def org_public_key_request(organization: str) -> ModelGithubHttpRequest:
     """GET the organization's Actions secret public key and its key id."""
     return ModelGithubHttpRequest(
         method="GET", path=f"{_secrets_path(organization)}/public-key"
+    )
+
+
+def _repo_secret_path(repository: str, leaf: str) -> str:
+    owner, name = split_repository(repository)
+    return f"/repos/{owner}/{name}/actions/secrets/{urllib.parse.quote(leaf, safe='')}"
+
+
+def repo_public_key_request(repository: str) -> ModelGithubHttpRequest:
+    """GET the repository's Actions secret public key and its key id."""
+    return ModelGithubHttpRequest(
+        method="GET", path=_repo_secret_path(repository, "public-key")
+    )
+
+
+def repo_secret_request(repository: str, name: str) -> ModelGithubHttpRequest:
+    """GET one repository secret's name and times; GitHub returns no value."""
+    return ModelGithubHttpRequest(
+        method="GET", path=_repo_secret_path(repository, name)
+    )
+
+
+def repo_put_secret_request(
+    repository: str, name: str, encrypted_value: str, key_id: str
+) -> ModelGithubHttpRequest:
+    """PUT the sealed value to one repository; the one request that carries it."""
+    return ModelGithubHttpRequest(
+        method="PUT",
+        path=_repo_secret_path(repository, name),
+        body={"encrypted_value": encrypted_value, "key_id": key_id},
+    )
+
+
+def planned_repo_secret_requests(
+    entry: ModelRepoSecretSetEntry,
+) -> tuple[ModelGithubHttpRequest, ...]:
+    """The calls a dry_run plans for repo_secret_set: key read, PUT and read-back."""
+    return (
+        repo_public_key_request(entry.repository),
+        repo_put_secret_request(
+            entry.repository,
+            entry.name,
+            SEALED_PLACEHOLDER,
+            "<key id read from GitHub>",
+        ),
+        repo_secret_request(entry.repository, entry.name),
     )
 
 
@@ -205,6 +274,7 @@ class OrgSecretSend(Protocol):
         request: ModelGithubHttpRequest,
         *,
         recorded: ModelGithubHttpRequest | None = None,
+        allow_not_found: bool = False,
     ) -> ModelGithubHttpResponse: ...
 
 
@@ -219,14 +289,20 @@ async def apply_org_secret(
     send: OrgSecretSend,
     refuse: Callable[[EnumRepoWriteRefusal, str], Exception],
     read_value: OrgSecretReader,
-) -> str:
-    """Set the planned org secret and return the key id the value was sealed to.
+) -> tuple[str, str | None]:
+    """Set the planned secret; return the key id and, for one repository, ``updated_at``.
+
+    A repository entry's secret is read back after the PUT; for an organization entry
+    the second item is None.
 
     The value is read from the store first, so an unreadable store refuses before any
     GitHub call, held in one local variable, sealed and dropped before the PUT. Every
     refusal text here is fixed: none carries the value, its sealed form or a store message.
     """
     entry = plan.entry
+    repository = (
+        entry.repository if isinstance(entry, ModelRepoSecretSetEntry) else None
+    )
     try:
         stored = await read_value(entry.secret_ref)
     except OrgSecretSourceError:
@@ -239,22 +315,32 @@ async def apply_org_secret(
             EnumRepoWriteRefusal.ORG_SECRET_SOURCE_UNREADABLE,
             f"the secret store holds no value for org secret {entry.name}; no call made",
         )
-    key_body = (await send(org_public_key_request(entry.organization))).body
+    if isinstance(entry, ModelRepoSecretSetEntry):
+        target, key_request = (
+            entry.repository,
+            repo_public_key_request(repository or ""),
+        )
+        listed_repositories: tuple[str, ...] = ()
+    else:
+        target, key_request = (
+            entry.organization,
+            org_public_key_request(entry.organization),
+        )
+        listed_repositories = entry.repositories
+    key_body = (await send(key_request)).body
     public_key, key_id = _text_at(key_body, "key"), _text_at(key_body, "key_id")
     if public_key is None or key_id is None:
         raise refuse(
             EnumRepoWriteRefusal.GITHUB_REFUSED,
-            f"the public key of {entry.organization} came back without key and key_id",
+            f"the public key of {target} came back without key and key_id",
         )
     repository_ids: list[int] = []
-    for repository in entry.repositories:
-        repository_id = ((await send(repository_request(repository))).body or {}).get(
-            "id"
-        )
+    for listed in listed_repositories:
+        repository_id = ((await send(repository_request(listed))).body or {}).get("id")
         if not isinstance(repository_id, int) or isinstance(repository_id, bool):
             raise refuse(
                 EnumRepoWriteRefusal.GITHUB_REFUSED,
-                f"repository {repository} came back without a numeric id",
+                f"repository {listed} came back without a numeric id",
             )
         repository_ids.append(repository_id)
     try:
@@ -262,10 +348,30 @@ async def apply_org_secret(
     except OrgSecretSealError:
         raise refuse(
             EnumRepoWriteRefusal.GITHUB_REFUSED,
-            f"the public key of {entry.organization} could not seal the value; no write sent",
+            f"the public key of {target} could not seal the value; no write sent",
         ) from None
     finally:
         del stored
-    put = put_secret_request(entry, sealed, key_id, tuple(repository_ids))
+    put = (
+        repo_put_secret_request(entry.repository, entry.name, sealed, key_id)
+        if isinstance(entry, ModelRepoSecretSetEntry)
+        else put_secret_request(entry, sealed, key_id, tuple(repository_ids))
+    )
     await send(put, recorded=recorded_put_request(put))
-    return key_id
+    if repository is None:
+        return key_id, None
+    read_back = await send(
+        repo_secret_request(repository, entry.name), allow_not_found=True
+    )
+    updated_at = _text_at(read_back.body, "updated_at")
+    if (
+        read_back.status == 404
+        or _text_at(read_back.body, "name") != entry.name
+        or updated_at is None
+    ):
+        raise refuse(
+            EnumRepoWriteRefusal.GITHUB_REFUSED,
+            f"the PUT of secret {entry.name} to {repository} was sent, but the "
+            "read-back does not show it",
+        )
+    return key_id, updated_at

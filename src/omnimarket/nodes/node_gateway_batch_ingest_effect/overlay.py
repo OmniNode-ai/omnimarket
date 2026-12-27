@@ -141,9 +141,9 @@ class ModelKafkaOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     lane: str = Field(min_length=1)
-    # The directory holding config/lab/ci_bus_lanes.yaml in the runtime that serves the door. A runtime that
-    # mounts it but exports no ONEX_WORKSPACE_CONFIG_ROOT cannot resolve the lane, and the door's lifespan then
-    # fails. The overlay declares the mount; a root the environment already names wins.
+    # The directory holding config/lab/ci_bus_lanes.yaml in the runtime that serves the door. It wins over the
+    # ONEX_WORKSPACE_CONFIG_ROOT the runtime exports, which may hold another lane file for its other nodes. Absent,
+    # the exported root is read; with neither the door's lifespan fails.
     workspace_config_root: ConfigRoot | None = None
     producer_max_request_bytes: int = Field(gt=0)
     message_timeout_ms: int = Field(gt=0)

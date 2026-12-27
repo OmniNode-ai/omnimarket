@@ -32,6 +32,9 @@ from omnimarket.nodes.node_projection_agent_message.models import (
 from omnimarket.nodes.node_projection_agent_message.projector_agent_message import (
     AgentMessageProjector,
 )
+from tests.unit.nodes.node_agent_message_effect.agent_directory_fakes import (
+    FakeAgentDirectory,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -106,7 +109,10 @@ class _Store:
 
 def _replay(store: _Store) -> ModelAgentMessageIngestResult:
     handler = HandlerAgentMessageIngest(
-        reader=_Reader(_stream()), store=store, projection=AgentMessageProjector()
+        reader=_Reader(_stream()),
+        store=store,
+        projection=AgentMessageProjector(),
+        registry=FakeAgentDirectory(),
     )
     return asyncio.run(handler.handle(ModelAgentMessageIngestRequest()))
 

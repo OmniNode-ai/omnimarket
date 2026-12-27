@@ -16,7 +16,8 @@ runtime_profiles: []
 
 description: >
   Makes one Docker engine call per request: reads whether Docker answers, whether docker compose is installed and
-  whether Docker Desktop has its own command, and starts or quits Docker Desktop. It returns the exit code and the
+  whether Docker Desktop has its own command, and starts or quits Docker Desktop. It also builds and pushes an
+  image, and runs one removed-after-exit container for the install canary. It returns the exit code and the
   program's own text, which onex writes to its log and never shows.
 
 handler:
