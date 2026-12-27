@@ -39,6 +39,13 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader i
     ModelSecondReaderRequest,
     ModelSecondReaderRow,
 )
+from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
+    SettingValueInvalidError,
+)
+from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
+    ModelOverlaySettingSetRequest,
+)
+from tests.unit.nodes.node_overlay_setting_set.support import ACTOR, build
 
 pytestmark = pytest.mark.unit
 
@@ -396,23 +403,44 @@ def test_no_stored_record_loads_nothing_and_names_it(
     assert "second_reader_limits" in said
 
 
-def test_the_set_verb_declares_every_stored_key() -> None:
-    path = (
-        Path(fill.__file__).parents[1]
-        / "node_overlay_setting_set_effect"
-        / "contract.yaml"
+def _set_record(value: dict[str, int]) -> ModelOverlaySettingSetRequest:
+    return ModelOverlaySettingSetRequest.model_validate(
+        {
+            "overlay_id": "second_reader_limits",
+            "key": "document",
+            "value": value,
+            "actor": ACTOR,
+        }
     )
 
-    def entries(node: Any) -> list[dict[str, Any]]:
-        if isinstance(node, dict):
-            own = [node] if node.get("overlay_id") == "second_reader_limits" else []
-            return own + [e for value in node.values() for e in entries(value)]
-        if isinstance(node, list):
-            return [e for value in node for e in entries(value)]
-        return []
 
-    declared = entries(yaml.safe_load(path.read_text()))
-    assert [e["key"] for e in declared] == list(ModelSecondReaderLimits.model_fields)
+async def test_the_set_verb_creates_the_record_from_both_keys() -> None:
+    handler, bus, _ = build({})
+    value = {"lookback_seconds": 172800, "max_lines_per_pass": 4}
+    await handler.handle(_set_record(value))
+    stored = [json.loads(v) for _topic, _key, v in bus.published]
+    assert [
+        row["document"]
+        for row in stored
+        if row.get("overlay_id") == "second_reader_limits" and "document" in row
+    ] == [value]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"lookback_seconds": 172800},
+        {"lookback_seconds": 0, "max_lines_per_pass": 4},
+        {"lookback_seconds": 172800, "max_lines_per_pass": -1},
+    ],
+)
+async def test_the_set_verb_refuses_a_record_the_read_cannot_use(
+    value: dict[str, int],
+) -> None:
+    handler, bus, _ = build({})
+    with pytest.raises(SettingValueInvalidError):
+        await handler.handle(_set_record(value))
+    assert not bus.published
 
 
 def test_a_head_whose_line_ended_is_not_answered_again(tmp_path: Path) -> None:

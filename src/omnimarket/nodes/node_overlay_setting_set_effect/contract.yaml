@@ -312,20 +312,15 @@ settable_settings:
     path: queue_low_seconds
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
     first_document: {}
-  # OMN-27838: how far back the lab fill reads for a second-reader request and how many lines one pass loads. The store
-  # holds the only values; with no record the fill loads no reading line.
+  # OMN-27838: how far back the lab fill reads for a second-reader request and how many lines one pass loads. The set
+  # value replaces the record whole and the model needs both keys. With no record the fill loads no reading line.
   - overlay_id: second_reader_limits
     loader_asserted: false
-    key: lookback_seconds
-    path: lookback_seconds
+    key: document
+    path: document
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader:ModelSecondReaderLimits"
     first_document: {}
-  - overlay_id: second_reader_limits
-    loader_asserted: false
-    key: max_lines_per_pass
-    path: max_lines_per_pass
-    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader:ModelSecondReaderLimits"
-    first_document: {}
+    whole_document: true
   # OMN-27100: the landing order and each repository's ready limit. The store holds the only values; with no record the
   # ready limit writes nothing. The first ``document`` set creates the record; after that one value is set on its own.
   - overlay_id: landing_priority

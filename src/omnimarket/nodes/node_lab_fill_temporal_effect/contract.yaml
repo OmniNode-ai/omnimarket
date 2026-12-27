@@ -222,7 +222,8 @@ lane_queue:
   # TERMINAL rows of the lookback that carry the words, over the lane_rows command, and loads the line through the same load.
   # How far back the read looks and how many lines a pass may load are operating limits, held only by the settings store's
   # second_reader_limits record (lookback_seconds, max_lines_per_pass). With no record the pass loads no reading line and
-  # says so. Set them with: onex settings set second_reader_limits <key> <n>.
+  # says so. Set both at once: onex settings set second_reader_limits document
+  # '{"lookback_seconds": <n>, "max_lines_per_pass": <n>}'.
   second_reader_lines:
     term: second reader
     phrase: wants a second reader
