@@ -27,8 +27,11 @@ from omnimarket.nodes.node_dod_evidence_binds_check_compute.models.model_binds_c
 from omnimarket.nodes.node_dod_evidence_binds_check_compute.runtime_dod_evidence_binds_check import (
     main as binds_command,
 )
+from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_first_look_record import (
+    HandlerRsdFirstLookRecord,
+)
 
-_CALL = "omnimarket.nodes.node_rsd_handover_check_effect.runtime_rsd_first_look"
+_CALL = HandlerRsdFirstLookRecord.__module__
 
 
 def _sha256(text: str) -> str:

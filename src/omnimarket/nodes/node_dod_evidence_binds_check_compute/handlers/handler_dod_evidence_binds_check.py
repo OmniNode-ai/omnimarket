@@ -16,10 +16,16 @@ criterion labels (OMN-19998).
 
 The result also names every judged entry with one answer taken from the branch that decided it
 (OMN-28620); the violations are unchanged by it.
+
+The node's command passes through ``run_command``: ``--judge`` reads one request as JSON on
+standard input and writes the result, the judged entries and their answers included, as JSON; it
+reads no file. Any other arguments go to the file check.
 """
 
 from __future__ import annotations
 
+import sys
+from collections.abc import Callable
 from typing import Any
 
 import yaml
@@ -164,3 +170,17 @@ class HandlerDodEvidenceBindsCheck:
             for item_id, answer, probe in zip(judged, answers, probes, strict=True)
         )
         return ModelBindsCheckResult(violations=tuple(found), judged=entries)
+
+
+def _judge(text: str, handler: HandlerDodEvidenceBindsCheck) -> int:
+    """``--judge``: one request as JSON on standard input, the typed result as JSON out."""
+    result = handler.handle(ModelBindsCheckRequest.model_validate_json(text))
+    sys.stdout.write(result.model_dump_json() + "\n")
+    return 0
+
+
+def run_command(given: list[str], check_files: Callable[[list[str]], int]) -> int:
+    """The node's command: ``--judge`` for the two texts given, else the file check."""
+    if given == ["--judge"]:
+        return _judge(sys.stdin.read(), HandlerDodEvidenceBindsCheck())
+    return check_files(given)

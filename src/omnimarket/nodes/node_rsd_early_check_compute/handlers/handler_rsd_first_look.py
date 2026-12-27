@@ -6,11 +6,16 @@ Pure: the stored lines and the rule's answer are given. The first complete contr
 assignment revision is the one first look. A later call with the same bytes from another run is
 a second answer, while no correction stands; other bytes are a correction, linked and not judged.
 Anything that could not be judged is ``not_judged``, never clean.
+
+``python -m <this module> first-look`` and ``first-look-count`` take one JSON request on standard
+input and write one JSON result on standard output. Nothing is read, run or stored here: the
+hand-over check's node does that and asks these.
 """
 
 from __future__ import annotations
 
 import hashlib
+import sys
 
 import yaml
 
@@ -28,6 +33,7 @@ from omnimarket.models.model_rsd_first_look import (
     ModelFirstLookDecision,
     ModelFirstLookJudgement,
     ModelFirstLookRecord,
+    ModelFirstLookRecords,
 )
 
 _CAUGHT = frozenset(
@@ -264,3 +270,22 @@ def count_catches(
         without_second_answer=without_second_answer,
         catches=catches,
     )
+
+
+def run(operation: str, text: str, handler: HandlerRsdFirstLook) -> int:
+    if operation == "first-look":
+        result = handler.handle(
+            ModelFirstLookJudgement.model_validate_json(text)
+        ).model_dump_json()
+    else:
+        result = count_catches(
+            ModelFirstLookRecords.model_validate_json(text).records
+        ).model_dump_json()
+    sys.stdout.write(result + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] in (["first-look"], ["first-look-count"]):
+        handler = HandlerRsdFirstLook()
+        raise SystemExit(run(sys.argv[1], sys.stdin.read(), handler))
