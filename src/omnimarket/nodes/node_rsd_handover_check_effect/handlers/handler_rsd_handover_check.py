@@ -58,9 +58,6 @@ from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
     clamp_to_budget,
     dispatch_budget,
 )
-from omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_early_check import (
-    EnumEarlyVerdict,
-)
 from omnimarket.nodes.node_rsd_early_check_compute.services.early_rules import (
     judge_sets,
 )
@@ -309,7 +306,7 @@ class HandlerRsdHandoverCheck:
             return
         # No appended label and no stated reason excuses a difference at the hand-over.
         if all(
-            found.verdict is not EnumEarlyVerdict.CONTRADICTION
+            found.verdict.value != "contradiction"
             for found in judge_sets(given, delivered, (), None)
         ):
             return
