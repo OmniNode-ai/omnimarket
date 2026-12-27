@@ -53,6 +53,7 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_r
     PostgresWorkLedgerQueryReader,
     ProtocolWorkLedgerAppendedRowReader,
     ProtocolWorkLedgerFilteredRowReader,
+    ProtocolWorkLedgerLateRowReader,
     ProtocolWorkLedgerLatestReader,
     ProtocolWorkLedgerNarrowedNewestRowReader,
     ProtocolWorkLedgerNewestRowReader,
@@ -317,6 +318,8 @@ class HandlerWorkLedgerQuery:
                 )
         if request.query is EnumWorkLedgerQueryKind.LATEST_STATE:
             return self._latest_query(request, base)
+        if request.query is EnumWorkLedgerQueryKind.LATE_ROWS:
+            return self._late_rows(request, base, until)
         if request.query in WINDOW_POINT_KINDS:
             if cursor_error is not None:
                 return self._fail(base, str(cursor_error), page_size=request.page_size)
@@ -999,6 +1002,33 @@ class HandlerWorkLedgerQuery:
                 if page.has_more and page.entries
                 else None,
             }
+        )
+
+    def _late_rows(
+        self,
+        request: ModelWorkLedgerQueryRequest,
+        base: ModelWorkLedgerQueryResult,
+        until: datetime,
+    ) -> ModelWorkLedgerQueryResult:
+        """late-rows (OMN-24400): the store counts per writer the rows stored since ``since`` whose stored
+        time is over the named delay past their own stamp. A reader that cannot answers an error, never none."""
+        reader = self._reader
+        if not isinstance(reader, ProtocolWorkLedgerLateRowReader):
+            return self._fail(
+                base, "late-rows needs a reader that holds database ingest time"
+            )
+        assert request.since is not None
+        assert request.stored_delay_over_seconds is not None
+        try:
+            writers = reader.read_late_writers(
+                since=request.since,
+                until=until,
+                over_seconds=request.stored_delay_over_seconds,
+            )
+        except Exception as exc:  # the reader already redacts connection details
+            return self._fail(base, self._message(exc))
+        return base.model_copy(
+            update={"late_writers": writers, "matched": sum(w.rows for w in writers)}
         )
 
     def _ruling_lookup(
