@@ -1333,9 +1333,6 @@ entries:
   - path: src/omnimarket/nodes/node_dod_verify/services/gate_phase_trace.py
     rule: clock
     text: time.monotonic(...)
-  - path: src/omnimarket/nodes/node_dod_verify/services/gate_phase_trace.py
-    rule: env_read
-    text: os.environ.get(...)
   - path: src/omnimarket/nodes/node_dod_verify/services/local_gh_reads.py
     rule: env_read
     text: os.environ.get(...)
@@ -1838,14 +1835,6 @@ entries:
   - path: src/omnimarket/nodes/node_linear_triage/services/local_github_pr_reads.py
     rule: subprocess_execution
     text: import of subprocess
-  - path: 
-      src/omnimarket/nodes/node_llm_delegation_projection/handlers/handler_llm_delegation_projection.py
-    rule: clock
-    text: datetime.now(...)
-  - path: 
-      src/omnimarket/nodes/node_llm_delegation_projection/handlers/handler_llm_delegation_projection.py
-    rule: clock
-    text: datetime.now(...)
   - path: 
       src/omnimarket/nodes/node_llm_delegation_routing_compute/handlers/handler_delegation_routing.py
     rule: clock
@@ -2510,14 +2499,6 @@ entries:
     rule: clock
     text: datetime.now(...)
   - path: src/omnimarket/nodes/node_projection_cost_by_repo/handlers/row_cost_by_repo.py
-    rule: clock
-    text: datetime.now(...)
-  - path: 
-      src/omnimarket/nodes/node_projection_cost_summary/handlers/handler_projection_cost_summary.py
-    rule: clock
-    text: datetime.now(...)
-  - path: 
-      src/omnimarket/nodes/node_projection_cost_summary/handlers/handler_projection_cost_summary.py
     rule: clock
     text: datetime.now(...)
   - path: 

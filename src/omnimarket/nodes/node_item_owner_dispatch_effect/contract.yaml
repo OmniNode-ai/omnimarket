@@ -29,6 +29,13 @@ description: >
   had no owner for longer than the bound, UNREAD when the rows or the plan owner check could not be read, and OK
   otherwise. No item is ever refused or admitted: every skip names a timing or placement fact.
 
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The item-owner worker of the Temporal supervisor starts the node's runtime module on a host; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host"
+    host_classes: [lab]
+
 handler:
   module: omnimarket.nodes.node_item_owner_dispatch_effect.handlers.handler_item_owner_dispatch
   class: HandlerItemOwnerDispatch

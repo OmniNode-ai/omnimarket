@@ -10,10 +10,18 @@ summary: 'The unit reader of node_worktree_reconcile_effect raised UnitSnapshotE
   the declared installer when needed, durable wait and read running up to a declared limit and deadline, then a ledger STATUS row or an alarm row through the ledger CLI; a starter starts one workflow per
   NOT RUNNING line of an integration pass batch.'
 delivers:
-- AC11
+- AC12
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24901-ac12-slow-closing-process:
+    - label: AC12
+      criterion_hash: "f650e6dca7bbdbba0aaf715ca115bef84bd5eeee77d9299e6326bfdebefa167b"
+      proposed_by: "lane=q-budgetclock24901-1840"
+      accepted_by: "lane=accept4-2005"
+      accepted_at: "2026-12-26T21:41:16Z"
 requirements:
 - id: req-omn24901-skip-gone-env
   statement: A transient failed unit with a gone environment file is a typed skip the tick's report carries, and every other missing required environment file still fails the snapshot.
@@ -50,6 +58,8 @@ requirements:
     statement: 'AC9: one hourly pass over 2000 NOT RUNNING lines completes: no step result passes the server payload limit, and the pass starts no more child workflows than the contract declares, oldest first, each other line ending in its row without a start -- falsifier: uv run pytest tests/nodes/node_prove_running_workflow/test_prove_running_pass_size.py -q, failing at the merge base'
   - id: AC11
     statement: 'AC11: a pass writes its own row only for a line whose proof failed or was proven, and one summary row per pass carrying the count of each other case (start cap, unresolved, budget spent, still running), so a pass of 2000 lines writes at most the declared start cap plus one rows; this replaces the clause of AC9 that ends every unstarted line in its own row -- falsifier: uv run pytest tests/nodes/node_prove_running_workflow/test_prove_running_pass_size.py -q -k summary_row'
+  - id: AC12
+    statement: 'AC12: isolated: the two pass-budget cases whose closing write is a real process timed against the test server clock (the read step that never returns and the changes still open when the budget is spent) pass whatever time that process takes to start -- falsifier: uv run pytest tests/nodes/node_prove_running_workflow/test_prove_running_pass_budget.py -q -k slow_closing_process fails at the merge base and passes on the change'
 - id: req-omn24901-step-interpreter
   statement: A stored plan keeps the {python} placeholder and the serving worker substitutes its own interpreter when it runs a step.
   acceptance:
@@ -273,4 +283,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_prove_running_workflow/test_prove_running_pass_size.py -q --no-cov -p no:randomly -k summary_row
+    cwd: .
+- id: dod-omn24901-ac12-slow-closing-process
+  description: The hung-read case and the open-changes case end COMPLETED with their one row when the closing write's process starts one second later than the reserve on the test server clock.
+  source: manual
+  binds_ac:
+  - AC12
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_prove_running_workflow/test_prove_running_pass_budget.py -q --no-cov -n 0 -p no:randomly -k slow_closing_process
     cwd: .

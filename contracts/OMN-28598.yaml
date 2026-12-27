@@ -1,0 +1,112 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28598
+title: "The hourly tick and the item owner reading obey their dry-run flag"
+summary: >-
+  The hourly tick refuses a dry-run flag beside a request that is not dry and starts no model when dry. The item owner
+  reading appends no row when dry. AC4 held in a second reader's lab run; no check is bound to it.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28598-tick-refusal:
+      - label: AC1
+        criterion_hash: "de409a1b43a180d605f8011db2f7991cee7649cfad7406bae358a47bf9499c87"
+        proposed_by: "lane=q-rsd-drytick-0740"
+        accepted_by: "lane=q-rsd-drytickreader-0920"
+        accepted_at: "2026-12-27T10:21:41Z"
+    dod-omn28598-dry-then:
+      - label: AC3
+        criterion_hash: "7bbf880f764813f03d1ee56998874bfba252ee89cce512c89e40dc87c4769abc"
+        proposed_by: "lane=q-rsd-drytick-0740"
+        accepted_by: "lane=q-rsd-drytickreader-0920"
+        accepted_at: "2026-12-27T10:21:41Z"
+    dod-omn28598-dry-read:
+      - label: AC2
+        criterion_hash: "03493ab1404521460b97f6cd6e193d8f0e07109e71952d4db7d34b1e6fb634d3"
+        proposed_by: "lane=q-rsd-drytick-0740"
+        accepted_by: "lane=q-rsd-drytickreader2-1220"
+        accepted_at: "2026-12-27T13:09:12Z"
+    dod-omn28598-dry-read-unreadable:
+      - label: AC2
+        criterion_hash: "03493ab1404521460b97f6cd6e193d8f0e07109e71952d4db7d34b1e6fb634d3"
+        proposed_by: "lane=q-rsd-drytickfix-1110"
+        accepted_by: "lane=q-rsd-drytickreader2-1220"
+        accepted_at: "2026-12-27T13:09:12Z"
+requirements:
+  - id: req-omn28598-dry-run
+    statement: Both commands keep their dry-run flag.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the hourly tick refuses a dry-run flag beside a request that says not dry, by JSON and by file, for prepare and record, under both spellings of the field and for a request that leaves the field out, names both values and dispatches nothing"
+      - id: AC2
+        statement: "AC2: the item owner dispatcher's read command appends nothing to the work record when dry, says that nothing was appended and returns the same verdict and exit code, while a read that is not dry still appends one row"
+      - id: AC3
+        statement: "AC3: a dry hourly tick with a command to start behind it starts no model and keeps no prepared result"
+evidence_requirements:
+  - kind: tests
+    description: Run the dry-run tests of both commands.
+    command: uv run --frozen pytest tests/ci/test_hourly_tick_dry_run_contradiction.py tests/unit/nodes/node_item_owner_dispatch_effect/test_dry_read_omn28598.py tests/nodes/node_hourly_tick_effect/test_hourly_tick_dry_then_omn28598.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28598-tick-refusal
+    description: The flag beside a request that is not dry is refused before any attempt.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci -k dry_run_contradiction_is_refused -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28598-dry-read
+    description: A dry read appends no row and answers as the live read does.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_item_owner_dispatch_effect -k dry_read_appends_nothing -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28598-dry-read-unreadable
+    description: >-
+      A read of a work record that cannot be read appends one unread row when it is not dry and none when dry, with the
+      same verdict and exit code.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_item_owner_dispatch_effect -k dry_read_appends_nothing_when_the_rows_cannot_be_read -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28598-dry-then
+    description: A dry tick with a command behind it starts nothing and keeps no result.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_hourly_tick_effect -k dry_tick_starts_nothing -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28598-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      refusal.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_hourly_tick_effect/runtime_hourly_tick_cli.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def dry_run_contradiction(' > /dev/null"
+        cwd: .
+  - id: dod-omn28598-integration-proof
+    description: Run the dry-run tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28598 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_hourly_tick_dry_run_contradiction.py tests/unit/nodes/node_item_owner_dispatch_effect/test_dry_read_omn28598.py tests/nodes/node_hourly_tick_effect/test_hourly_tick_dry_then_omn28598.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
