@@ -59,6 +59,9 @@ class FakeLinear:
     def open_issue_ids(self, project_id: str) -> list[str]:
         return list(IDS)
 
+    def comment(self, ticket_id: str, body: str) -> None:
+        """A live run comments on a ticket with a missing answer."""
+
     def read_issue(self, ticket_id: str) -> LinearIssue:
         return LinearIssue(
             identifier=ticket_id,
@@ -188,7 +191,8 @@ async def test_no_ticket_starts_after_the_budget_and_the_rest_are_read_first_nex
         ).result(timeout=30)
 
     dod = FakeDod(on_read=outlast_budget)
-    plan = _plan()
+    # A live run: only a live run moves the reading order for the next one.
+    plan = _plan(dry_run=False)
     first = await _run(env, _sources(dod, tmp_path, 2, budget=600), plan)
     assert [o.ticket_id for o in first.outcomes] == IDS[0:2]
     assert first.not_reached == tuple(IDS[2:])
