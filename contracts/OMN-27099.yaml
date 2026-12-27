@@ -6,6 +6,14 @@ delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27099-no-record-no-call:
+      - label: "AC2"
+        criterion_hash: "26830d222554d077e81570a577e99696b1f3c3e03deb500cbd49dc369db74b61"
+        proposed_by: "lane=apilimit-1845"
+        accepted_by: "lane=q-rd9273-1018"
+        accepted_at: "2026-12-27T10:39:00Z"
 requirements:
   - id: req-omn27099-ordered-key-failover
     statement: The delegation call effect fails over across the ordered credential names of one backend inside one request and records the slots tried.
