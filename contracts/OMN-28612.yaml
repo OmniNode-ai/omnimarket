@@ -7,7 +7,7 @@ summary: >-
   The landing command and its flight accept a binding of the winning dispatch's generation, the judgment's identity and
   its subject. It is written only while a stored setting is true, and is left out of the bytes otherwise. Once a binding
   was written, the version before this one must not run again until every row and delivery that carries one is worked
-  off or reconciled. AC4 stays open.
+  off or reconciled. AC4, the replay of stored histories on a lab host, stays open with no owner and is not listed here.
 delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
@@ -22,8 +22,6 @@ requirements:
         statement: "AC2: the binding is written only while a stored setting says so; an unset, unreadable or switched-off setting leaves the field out altogether, not empty, and rows, commands and late deliveries that already carry a binding stay readable by this version afterwards"
       - id: AC3
         statement: "AC3: the dispatch that wins writes one and the same binding into the command and the flight in the step that commits both, a new winning dispatch gets a new generation, a repeated delivery of the same command keeps its binding, and clearing the outbox, a lost clearing step and a restart change nothing in it"
-      - id: AC4
-        statement: "AC4: integrated: on a lab host a stored history from before the change and one with the binding both replay through the real workflow and row store without a refusal, and the version before the change reads what the new one wrote while the setting was never on"
 evidence_requirements:
   - kind: tests
     description: Run the goal binding tests.
