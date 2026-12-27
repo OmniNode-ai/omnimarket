@@ -93,6 +93,12 @@ dod_evidence:
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC4]
+    ac_bindings:
+      - label: AC4
+        criterion_hash: "sha256:d7ab124576ecb20dec712e413e14420972dabed1d008f49aa3655839e94ddd2e"
+        proposed_by: "lane=q-testonlysurface28118-0250"
+        accepted_by: "lane=q-rd9350-0913"
+        accepted_at: "2026-12-27T11:55:32Z"
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_lab_proof_judge_compute/test_contract_surface_wiring.py::test_a_test_side_path_alone_does_not_touch_its_node -q --no-cov -n 0 -p no:randomly
