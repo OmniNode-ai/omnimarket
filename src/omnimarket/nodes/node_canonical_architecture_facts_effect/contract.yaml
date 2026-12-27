@@ -1,0 +1,98 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract: node_canonical_architecture_facts_effect (OMN-28642)
+---
+name: node_canonical_architecture_facts_effect
+lifecycle: experimental
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+node_version: {major: 1, minor: 0, patch: 0}
+
+description: >
+  Reads the facts of the architecture check from the git history of one checkout and writes them as the input file of
+  node_canonical_architecture_check_compute. For a change it reads each changed python file at the merge base and at
+  the head, with the contract of the node the file belongs to; without a head it reads the staged files. For a repair
+  share it reads the repair commits since a date. A revision that cannot be read ends the run as failed; it is never
+  read as an empty change.
+
+inputs:
+  root: {type: string, required: false, default: "."}
+  base: {type: string, required: false, default: origin/dev}
+  head: {type: string, required: false, default: ""}
+  since: {type: string, required: false, default: ""}
+  output: {type: string, required: false, default: .onex_state/canonical_architecture/facts.json}
+
+outputs:
+  status: {type: enum, enum: [completed, failed], required: true}
+  output: {type: string, required: true}
+  merge_base: {type: string, required: true}
+  changes_read: {type: integer, required: true}
+  commits_read: {type: integer, required: true}
+  error_message: {type: string, required: true}
+
+config:
+  architecture_facts:
+    git_timeout_seconds: 300
+    repair_subject_pattern: '^(fix|hotfix|bug)(\([^)]*\))?!?:'
+    # Where logic may live. The facts file carries these to the check node, which reads nothing itself.
+    policy:
+      # A file with one of these names in a node package only wires the node; it holds no logic.
+      shell_files: [node.py, __init__.py, __main__.py, plugin.py]
+      # A file below one of these folders, or with one of these name prefixes, declares typed data and holds no logic.
+      data_dirs: [models, enums, protocols]
+      data_prefixes: [model_, enum_, protocol_]
+      # Proof and examples are not product code.
+      ignored_dirs: [tests, docs, examples, fixtures]
+      ignored_prefixes: [test_, conftest]
+      # A method with one of these decorators states a limit of a typed field, which is part of the declaration.
+      field_rule_decorators: [field_validator, model_validator, field_serializer, model_serializer]
+
+lab_proof_surface:
+  runs_by: command
+  reason: "The CI step and the pre-commit hook run it against a checkout; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's tests over a planted git repository at the change's exact head on a lab host"
+    host_classes: [lab]
+
+handler:
+  module: omnimarket.nodes.node_canonical_architecture_facts_effect.handlers.handler_canonical_architecture_facts_effect
+  class: HandlerCanonicalArchitectureFactsEffect
+  input_model: omnimarket.nodes.node_canonical_architecture_facts_effect.models.model_canonical_architecture_facts.ModelCanonicalArchitectureFactsRequest
+  output_model: omnimarket.nodes.node_canonical_architecture_facts_effect.models.model_canonical_architecture_facts.ModelCanonicalArchitectureFactsResult
+
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_canonical_architecture_facts_effect.handlers.handler_canonical_architecture_facts_effect:HandlerCanonicalArchitectureFactsEffect
+  handlers:
+    - operation: read_facts
+      handler:
+        name: HandlerCanonicalArchitectureFactsEffect
+        module: omnimarket.nodes.node_canonical_architecture_facts_effect.handlers.handler_canonical_architecture_facts_effect
+      input_model: omnimarket.nodes.node_canonical_architecture_facts_effect.models.model_canonical_architecture_facts.ModelCanonicalArchitectureFactsRequest
+      output_model: omnimarket.nodes.node_canonical_architecture_facts_effect.models.model_canonical_architecture_facts.ModelCanonicalArchitectureFactsResult
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 600000
+  runtime_profiles: []
+
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: The CI step and the pre-commit hook run it against a checkout and no bus topic reaches it.
+  external_trigger: The CI step and the pre-commit hook run it before the check node.
+  on_demand:
+    command: uv run onex node node_canonical_architecture_facts_effect --input <request.json>
+    owner: OmniNode Platform Team
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+runtime_profiles: []
+
+metadata:
+  ticket: OMN-28642
+  transport_type: local
