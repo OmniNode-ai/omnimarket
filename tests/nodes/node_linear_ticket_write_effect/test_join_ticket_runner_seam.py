@@ -84,6 +84,8 @@ REQUEST_KEYS: Final = frozenset(
         "description",
         "ticket_id",
         "ticket_ids",
+        # OMN-28623: read_batch only; off the wire unless a caller sets it.
+        "complete",
         "read_timeout_s",
         # OMN-27938: defaults to 0 and the CLI sends it only when a caller passes it.
         "max_age_s",
