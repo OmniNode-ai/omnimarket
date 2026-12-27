@@ -9,7 +9,8 @@ summary: >-
   contract function. Three local checks of one recorded contract file and a frozen-manifest count stand beside
   them, in observation only. AC4, the replay over recorded jobs, stays open. The hand-over check stops a job
   whose contract delivers less than the job was given (AC5), the list being read from the stored
-  work record.
+  work record; a given label the contract names in a delivered_by entry for another change does
+  not stop, and the READY line names that change.
 delivers: [AC5]
 is_seam_ticket: false
 interface_change: false
@@ -105,8 +106,8 @@ dod_evidence:
         cwd: .
   - id: dod-omn28584-handover-delivers
     description: >-
-      The hand-over check names a delivered list that differs from the given one, and an unread list stops
-      nothing.
+      The hand-over check names a delivered list that differs from the given one, lets a label named in
+      delivered_by for another change pass with that change named, and an unread list stops nothing.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC5]

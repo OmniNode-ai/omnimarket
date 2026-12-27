@@ -20,6 +20,12 @@ description: >
   CLAIM on the ticket among the rows read once from the work ledger query node; the list and the
   parent lane come from that stored row, and the parent's later approval replaces the list whole.
   No file is read. An unread list is noted and changes no verdict.
+  A given label that delivers lacks does not stop when this contract names it in a well-formed
+  delivered_by entry for another change; the READY line then names that change and nothing about
+  its state, which the closing gate reads. An entry naming this change's own pull request (the --pr
+  option, else the pr= cell of the CLAIM) does not count; with that number or the origin unread the
+  label is not judged. Labels compare in the closing gate's spelling, and a delivers list that
+  is malformed or names a label twice is not judged.
   A missing contract, a refused command and the time limit are CANNOT-CHECK, never READY.
 input_model:
   name: ModelRsdHandoverCheckRequest

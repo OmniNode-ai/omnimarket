@@ -8,6 +8,7 @@ its in-memory reader, which leaves both order fields out, as the lab's ticket re
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -31,6 +32,7 @@ from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_c
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.runtime_rsd_handover_check import (
     build_request,
+    main,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query import (
     HandlerWorkLedgerQuery,
@@ -43,6 +45,7 @@ from .test_handover_check import (
     FIXTURE,
     PYTEST,
     _contract,
+    _git,
     _policy,
     _repo,
     _Store,
@@ -89,6 +92,7 @@ def _claim(
     parent: str | None = PARENT,
     stored: bool = False,
     ticket: str = "OMN-1",
+    pr: str | None = None,
 ) -> str:
     cells = [f"lane={lane}", f"ticket={ticket}", f"host={HOST}", f"run={run}"]
     if stored:
@@ -97,6 +101,8 @@ def _claim(
         cells.append(f"parent={parent}")
     if delivers is not None:
         cells.append(f"delivers={delivers}")
+    if pr is not None:
+        cells.append(f"pr={pr}")
     cells.append(f"req={req}")
     if stored:
         cells.append("via=bus:elsewhere")
@@ -170,6 +176,8 @@ def _run(
     ticket: _Ticket | None = None,
     base_files: dict[str, str] | None = None,
     lane: str | None = LANE,
+    origin: str = "",
+    own: str = "",
 ) -> ModelRsdHandoverCheckResult:
     """One hand-over check of a job its launcher named ``lane``."""
     root = _repo(
@@ -182,7 +190,11 @@ def _run(
     else:
         monkeypatch.setenv("ONEX_LANE", lane)
     monkeypatch.setenv("ONEX_LEDGER_HOST_NAME", HOST)
+    if origin:
+        _git(root, "remote", "set-url", "origin", origin)
     request = build_request("OMN-1", str(root), "origin/dev", _policy(), _Store())
+    if own:
+        request = request.model_copy(update={"own_pull_request": own})
     reader = ticket or _Ticket()
     monkeypatch.setattr(handler_module, "BusTicketReader", lambda **_: reader)
     monkeypatch.setattr(handler_module, "read_job_rows", stored, raising=False)
@@ -690,3 +702,384 @@ def test_delivers_differs_ignores_an_approval_before_the_claim_in_ledger_order(
     result = _run(tmp_path, monkeypatch, stored)
 
     _ready(result)
+
+
+# --- a given label the contract names in delivered_by -----------------------------
+
+ORIGIN = "https://github.com/OmniNode-ai/omnimarket.git"
+OTHER = "OmniNode-ai/omnimarket#7"
+OWN = "omnimarket#9"
+THREE = (*TWO, "AC3: the third behaviour")
+
+
+def _entries(*pairs: tuple[str, str], extra: str = "") -> str:
+    """A ``delivered_by`` block of one item, the labels and changes as written."""
+    return "    delivered_by:\n" + "".join(
+        f'      - label: "{label}"\n        change: "{change}"\n{extra}'
+        for label, change in pairs
+    )
+
+
+def _claimed_elsewhere(
+    block: str, *, delivers: str = '["AC1"]', third: bool = False, tail: str = ""
+) -> str:
+    """The fixture with both criteria, delivering ``delivers``, its item carrying ``block``."""
+    text = FIXTURE.read_text(encoding="utf-8").replace("@PYTEST@", PYTEST)
+    text = text.replace('["AC1", "AC2"]', delivers)
+    if third:
+        text = text.replace(
+            'behaviour"\n',
+            'behaviour"\n      - id: "AC3"\n'
+            '        statement: "AC3: the third behaviour"\n',
+            1,
+        )
+    return text.replace('binds_ac: ["AC1"]\n', 'binds_ac: ["AC1"]\n' + block) + tail
+
+
+def _job(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    contract: str,
+    *,
+    given: str = "AC1,AC2",
+    pr: str | None = OWN,
+    own: str = "",
+    origin: str = ORIGIN,
+) -> ModelRsdHandoverCheckResult:
+    return _run(
+        tmp_path,
+        monkeypatch,
+        _Stored([_claim(given, stored=True, pr=pr)]),
+        contract=contract,
+        ticket=_Ticket(*THREE) if "AC3:" in contract else _Ticket(*TWO),
+        origin=origin,
+        own=own,
+    )
+
+
+def _passes_naming(result: ModelRsdHandoverCheckResult, *clauses: str) -> None:
+    assert result.line == "; ".join(("RSD-HANDOVER READY", *clauses)), result
+    assert re.search(r"\bdelivered\b|merged", result.line) is None
+
+
+def _says(label: str, *changes: str) -> str:
+    return f"{label} absent from delivers; delivered_by {', '.join(changes)}"
+
+
+@pytest.mark.parametrize(
+    ("label", "change", "shown"),
+    [
+        ("AC2", OTHER, OTHER),
+        ("AC-02", "omnimarket#7", OTHER),
+        ("AC2", "OmniNode-ai/omnibase_infra#9", "OmniNode-ai/omnibase_infra#9"),
+        ("AC2", "other-owner/omnimarket#9", "other-owner/omnimarket#9"),
+    ],
+    ids=[
+        "other-pr",
+        "other-spelling-bare-repo",
+        "other-repo-same-number",
+        "other-owner",
+    ],
+)
+def test_delivers_differs_delivered_by_passes_and_the_line_names_the_change(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    label: str,
+    change: str,
+    shown: str,
+) -> None:
+    result = _job(tmp_path, monkeypatch, _claimed_elsewhere(_entries((label, change))))
+
+    _passes_naming(result, _says("AC2", shown))
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["OmniNode-ai/omnimarket#9", "omninode-AI/OmniMarket#9", "omnimarket#9"],
+    ids=["own", "own-other-capitals", "own-bare-repo"],
+)
+def test_delivers_differs_delivered_by_naming_this_pull_request_does_not_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    result = _job(tmp_path, monkeypatch, _claimed_elsewhere(_entries(("AC2", change))))
+
+    _stops(result, "AC2")
+    assert "this change's own pull request" in result.tail
+
+
+def test_delivers_differs_delivered_by_two_changes_are_both_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    block = _entries(("AC2", OTHER), ("AC2", "OmniNode-ai/omnimarket#8"))
+    result = _job(tmp_path, monkeypatch, _claimed_elsewhere(block))
+
+    _passes_naming(result, _says("AC2", OTHER, "OmniNode-ai/omnimarket#8"))
+
+
+def test_delivers_differs_delivered_by_a_true_entry_beside_a_self_reference_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    block = _entries(("AC2", OWN), ("AC2", OTHER))
+    result = _job(tmp_path, monkeypatch, _claimed_elsewhere(block))
+
+    _passes_naming(result, _says("AC2", OTHER))
+
+
+@pytest.mark.parametrize(
+    ("block", "said"),
+    [
+        (_entries(("AC2", "nonsense")), "nonsense"),
+        (_entries(("", OTHER)), "label"),
+        (_entries(("AC3", OTHER)), ""),
+        (_entries(("AC2", OTHER), extra="        note: x\n"), "note"),
+    ],
+    ids=["malformed-change", "empty-label", "other-label", "unexpected-field"],
+)
+def test_delivers_differs_delivered_by_an_entry_that_does_not_count_stops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, block: str, said: str
+) -> None:
+    result = _job(tmp_path, monkeypatch, _claimed_elsewhere(block))
+
+    _stops(result, "AC2")
+    assert said in result.tail
+
+
+def test_delivers_differs_delivered_by_the_stop_gives_the_lines_to_add(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _job(tmp_path, monkeypatch, _claimed_elsewhere(""))
+
+    _stops(result, "AC2")
+    assert (
+        "    delivered_by:\n      - label: AC2\n        change: <owner>/<repo>#<n>"
+        in result.tail
+    )
+
+
+def test_delivers_differs_delivered_by_only_the_valid_change_beside_a_malformed_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    block = _entries(("AC2", "nonsense"), ("AC2", OTHER))
+    result = _job(tmp_path, monkeypatch, _claimed_elsewhere(block))
+
+    _passes_naming(result, _says("AC2", OTHER))
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "why"),
+    [
+        ({"pr": None}, "own pull request not named"),
+        ({"pr": "omnimarket#9,omnimarket#10"}, "own pull request not named"),
+        ({"pr": "omnibase_infra#9"}, "own pull request not named"),
+        ({"origin": ""}, "origin repository not read"),
+    ],
+    ids=["no-pr-cell", "two-numbers", "other-repo-only", "origin-a-path"],
+)
+def test_delivers_differs_delivered_by_not_judged_is_said_and_never_stops(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kwargs: dict[str, Any],
+    why: str,
+) -> None:
+    result = _job(
+        tmp_path, monkeypatch, _claimed_elsewhere(_entries(("AC2", OTHER))), **kwargs
+    )
+
+    assert result.line.startswith(
+        f"RSD-HANDOVER READY; AC2 absent from delivers; not judged: {why}"
+    ), result
+    if why.startswith("own"):
+        assert "pr= cell" in result.line
+        assert "--pr" in result.line
+
+
+def test_delivers_differs_delivered_by_another_repo_counts_with_no_own_number(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    block = _entries(("AC2", "OmniNode-ai/omnibase_infra#9"))
+    result = _job(tmp_path, monkeypatch, _claimed_elsewhere(block), pr=None)
+
+    _passes_naming(result, _says("AC2", "OmniNode-ai/omnibase_infra#9"))
+
+
+def test_delivers_differs_delivered_by_reads_this_repos_number_from_many(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _job(
+        tmp_path,
+        monkeypatch,
+        _claimed_elsewhere(_entries(("AC2", OWN))),
+        pr="omnibase_infra#5,omnimarket#9",
+    )
+
+    _stops(result, "AC2")
+
+
+@pytest.mark.parametrize(
+    ("change", "stops"),
+    [("OmniNode-ai/omnimarket#7", False), (OWN, True)],
+    ids=["claim-number-counts", "explicit-number-stops"],
+)
+def test_delivers_differs_delivered_by_the_callers_pr_wins_over_the_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str, stops: bool
+) -> None:
+    result = _job(
+        tmp_path,
+        monkeypatch,
+        _claimed_elsewhere(_entries(("AC2", change))),
+        pr="omnimarket#7",
+        own=OWN,
+    )
+
+    if stops:
+        _stops(result, "AC2")
+    else:
+        _passes_naming(result, _says("AC2", OTHER))
+
+
+@pytest.mark.parametrize(
+    "argv", [[], ["--pr", "omnimarket#9"]], ids=["claim-pr-cell", "pr-option"]
+)
+def test_delivers_differs_delivered_by_a_self_reference_through_the_program(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    argv: list[str],
+) -> None:
+    root = _repo(tmp_path, contract=_claimed_elsewhere(_entries(("AC2", OWN))))
+    _git(root, "remote", "set-url", "origin", ORIGIN)
+    monkeypatch.setenv("ONEX_LANE", LANE)
+    monkeypatch.setenv("ONEX_LEDGER_HOST_NAME", HOST)
+    cell = None if argv else OWN
+    stored = _Stored([_claim("AC1,AC2", stored=True, pr=cell)])
+    monkeypatch.setattr(handler_module, "read_job_rows", stored, raising=False)
+    monkeypatch.setattr(handler_module, "BusTicketReader", lambda **_: _Ticket(*TWO))
+
+    code = main(
+        ["--ticket", "OMN-1", "--worktree", str(root), "--base", "origin/dev", *argv]
+    )
+
+    assert code == 1
+    assert capsys.readouterr().out.rstrip().endswith(f"{ITEM}missing=AC2")
+
+
+def test_delivers_differs_delivered_by_not_judged_beside_a_missing_label_still_stops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    contract = _claimed_elsewhere(_entries(("AC2", OTHER)), third=True)
+    result = _job(tmp_path, monkeypatch, contract, given="AC1,AC2,AC3", pr=None)
+
+    _stops(result, "AC3")
+    assert any("AC2 absent from delivers; not judged" in n for n in result.notes)
+
+
+RETIRE = """  - id: "dod-fixture-retire"
+    description: "withdraws a claim"
+    source: "manual"
+    supersedes_ac_binding:
+      - item: "dod-fixture-value"
+        label: "@LABEL@"
+        reason_kind: "no_longer_applicable"
+        reason: "the claim moved to another change"
+        retired_by: "lane=job-beta"
+        retired_at: "2026-12-20T10:00:00Z"
+    checks:
+      - check_type: "test_passes"
+        check_value: "@PYTEST@ tests/test_value.py -q"
+        cwd: "."
+""".replace("@PYTEST@", PYTEST)
+
+
+def test_delivers_differs_delivered_by_under_a_retired_pair_does_not_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One retired and one live label on one item: only the retired one stops."""
+    contract = _claimed_elsewhere(
+        _entries(("AC2", OTHER), ("AC3", OTHER)),
+        third=True,
+        tail=RETIRE.replace("@LABEL@", "AC2"),
+    ).replace('binds_ac: ["AC1"]', 'binds_ac: ["AC1", "AC2"]')
+    result = _job(tmp_path, monkeypatch, contract, given="AC1,AC2,AC3")
+
+    _stops(result, "AC2")
+
+
+def test_delivers_differs_delivered_by_only_claim_cannot_be_retired(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The retirement of a delivered_by-only claim is refused; a truly retired pair counts no more."""
+    second = RETIRE.split("supersedes_ac_binding:\n", 1)[1].split("    checks:", 1)[0]
+    tail = RETIRE.replace("@LABEL@", "AC2").replace(
+        "    checks:", second.replace("@LABEL@", "AC3") + "    checks:"
+    )
+    contract = _claimed_elsewhere(
+        _entries(("AC2", OTHER), ("AC3", OTHER)), third=True, tail=tail
+    ).replace('binds_ac: ["AC1"]', 'binds_ac: ["AC1", "AC3"]')
+    result = _job(tmp_path, monkeypatch, contract, given="AC1,AC2,AC3")
+
+    _stops(result, "AC3")
+    assert _says("AC2", OTHER) in result.notes
+
+
+def test_delivers_differs_delivered_by_beside_delivers_is_noted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    block = _entries(("AC2", OTHER))
+    result = _job(
+        tmp_path,
+        monkeypatch,
+        _claimed_elsewhere(block, delivers='["AC1", "AC2"]'),
+    )
+
+    assert any(
+        n == f"AC2 is in delivers and has delivered_by {OTHER}; delivers counts"
+        for n in result.notes
+    ), result.notes
+    assert "absent from delivers" not in result.line
+
+
+@pytest.mark.parametrize(
+    ("delivers", "given", "missing"),
+    [('["AC-03a"]', "AC3a", ""), ('["AC3A"]', "AC3a", "AC3a")],
+    ids=["same-spelling", "not-the-same"],
+)
+def test_delivers_differs_compares_in_the_closing_gates_spelling(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    delivers: str,
+    given: str,
+    missing: str,
+) -> None:
+    result = _run(
+        tmp_path,
+        monkeypatch,
+        _Stored([_claim(given, stored=True)]),
+        contract=_contract(delivers=delivers),
+    )
+
+    if missing:
+        _stops(result, missing)
+    else:
+        assert "delivers-differs" not in result.line, result
+        assert _also(result) == [], result.notes
+
+
+@pytest.mark.parametrize(
+    "delivers",
+    ["[AC1, null]", '[""]', '["AC1", "AC1"]', "[AC-03a, AC3a]", "null", '"AC1"'],
+    ids=["mixed", "empty-label", "double", "canonical-double", "null", "text"],
+)
+def test_delivers_differs_a_malformed_list_is_not_judged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, delivers: str
+) -> None:
+    result = _run(
+        tmp_path,
+        monkeypatch,
+        _Stored([_claim("AC2", stored=True)]),
+        contract=_contract(delivers=delivers),
+    )
+
+    assert "delivers-differs" not in result.line, result
+    assert any(n.startswith("delivers not judged: ") for n in result.notes), (
+        result.notes
+    )

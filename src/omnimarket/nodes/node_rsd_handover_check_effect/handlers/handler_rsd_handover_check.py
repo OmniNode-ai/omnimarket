@@ -26,6 +26,11 @@ from pathlib import Path
 from uuid import uuid4
 
 import yaml
+from omnibase_core.models.ticket.model_contract_delivered_by import (
+    AC_LABEL_RE,
+    ModelContractDeliveredBy,
+)
+from pydantic import ValidationError
 
 from omnimarket.handlers.ledger_row_parser import (
     LedgerRowRefusalError,
@@ -43,7 +48,14 @@ from omnimarket.models.work_ledger_query.model_work_ledger_query import (
 from omnimarket.nodes.node_dod_evidence_binds_check_compute.adapters.readers import (
     git_show,
 )
-from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import contract_delivers
+from omnimarket.nodes.node_dod_verify.services.ac_binding_retirements import (
+    resolve_retirements,
+)
+from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import (
+    DeliveredBy,
+    delivered_by_entries,
+    parse_change,
+)
 from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
     contract_prerequisite,
 )
@@ -58,11 +70,19 @@ from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
     clamp_to_budget,
     dispatch_budget,
 )
+from omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_local_check import (
+    EnumLocalCode,
+)
 from omnimarket.nodes.node_rsd_early_check_compute.services.early_rules import (
     judge_sets,
 )
+from omnimarket.nodes.node_rsd_early_check_compute.services.local_parse import (
+    UnreadableError,
+    read_header,
+)
 from omnimarket.nodes.node_rsd_early_check_compute.services.local_rules import (
-    normalise,
+    readable,
+    scope_codes,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     EnumHandoverVerdict,
@@ -84,6 +104,7 @@ from omnimarket.nodes.node_rsd_handover_check_effect.services.criteria_at_head i
 from omnimarket.nodes.node_rsd_handover_check_effect.services.repository_tests import (
     plan_tests,
 )
+from omnimarket.occ_contract_pin import canonical_ac_label
 
 Part = tuple[str, Callable[[], list[Red]]]
 
@@ -101,9 +122,10 @@ class HandlerRsdHandoverCheck:
         started = time.monotonic()
         notes: list[str] = []
         verdict, item, why, tail = EnumHandoverVerdict.READY, "", "", ""
+        unlisted: list[str] = []
         try:
             with dispatch_budget(request.time_limit_s) as budget:
-                self._check(request, budget, notes)
+                self._check(request, budget, notes, unlisted)
         except NotReadyError as exc:
             verdict, item, tail = EnumHandoverVerdict.NOT_READY, exc.item, exc.tail
         except CannotCheckError as exc:
@@ -119,6 +141,7 @@ class HandlerRsdHandoverCheck:
             tail=tail,
             notes=tuple(notes),
             seconds=round(time.monotonic() - started),
+            unlisted=tuple(unlisted),
         )
 
     def _check(
@@ -126,6 +149,7 @@ class HandlerRsdHandoverCheck:
         request: ModelRsdHandoverCheckRequest,
         budget: DispatchBudget,
         notes: list[str],
+        unlisted: list[str],
     ) -> None:
         root = Path(request.worktree).resolve()
         if not root.is_dir():
@@ -148,7 +172,7 @@ class HandlerRsdHandoverCheck:
         # The static checks run first and alone: they take seconds and name a contract fault
         # whatever the time limit leaves for the rest. The delivers comparison is the first of
         # them, so a contract the change left alone is compared too.
-        self._delivers_as_given(request, root / contract, contract, notes)
+        self._delivers_as_given(request, root / contract, contract, notes, unlisted)
         self._static_contract_checks(request.ticket, runner, contract, base)
         # An unread ticket is answered last: it hides no red of the other parts. The ticket
         # text is live, so this is read on every run and never taken over from an earlier one.
@@ -290,16 +314,19 @@ class HandlerRsdHandoverCheck:
         path: Path,
         rel: str,
         notes: list[str],
+        unlisted: list[str],
     ) -> None:
-        """NOT-READY when the contract delivers less than the job was given.
+        """NOT-READY when a given label is neither delivered nor named in ``delivered_by``.
 
-        A label delivered beyond the given list is named in a note and never stops: the
-        contract lists what every job of the change delivers. Whatever cannot be read is a
-        note and no judgment.
+        A ``delivered_by`` entry is the contract's claim and nothing here reads the change it
+        names: the closing gate holds the Done write on it. A label delivered beyond the given
+        list is named in a note and never stops. Whatever cannot be read is a note and no
+        judgment.
         """
         try:
-            given, rows = _given_list(request, notes)
-            delivered = _delivered_labels(request, path)
+            given, rows, claim_pr = _given_list(request, notes)
+            document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            delivered = _delivered_labels(request, document)
             lane = request.job_record.lane if request.job_record else ""
             extra = tuple(label for label in delivered if label not in given)
             if extra:
@@ -308,6 +335,36 @@ class HandlerRsdHandoverCheck:
                     f"also delivers {', '.join(extra)}, not given to this job"
                     + (f"; {', '.join(peers)}" if peers else "")
                 )
+            entries, refused = _delivered_by_claims(document)
+            present = _present_repository(request.origin_url)
+            own = _own_number(request.own_pull_request or claim_pr, present)
+            changes: dict[str, tuple[str, ...]] = {}
+            for entry in entries:
+                repo, number = _full_change(entry.change)
+                label = _spell(entry.label)
+                changes[label] = (*changes.get(label, ()), f"{repo}#{number}")
+            for label in (label for label in delivered if label in changes):
+                named = ", ".join(dict.fromkeys(changes[label]))
+                notes.append(
+                    f"{label} is in delivers and has delivered_by {named}; delivers counts"
+                )
+            settled = [label for label in delivered if label in given]
+            selves: list[str] = []
+            for label in (label for label in given if label not in delivered):
+                counting, reason = _judge_elsewhere(
+                    changes.get(label, ()), present, own
+                )
+                if counting:
+                    reason = f"delivered_by {', '.join(counting)}"
+                if reason:
+                    unlisted.append(f"{label} absent from delivers; {reason}")
+                    settled.append(label)
+                else:
+                    selves += [
+                        f"{label}: delivered_by {change} names this change's own pull "
+                        "request and does not count"
+                        for change in changes.get(label, ())
+                    ]
         except _UnreadListError as exc:
             notes.append(str(exc))
             return
@@ -318,18 +375,25 @@ class HandlerRsdHandoverCheck:
             return
         # The delivered side is cut to the given labels, so no extra one reaches the rule; and
         # no appended label or stated reason excuses a missing one.
-        kept = tuple(label for label in delivered if label in given)
         if all(
             found.verdict.value != "contradiction"
-            for found in judge_sets(given, kept, (), None)
+            for found in judge_sets(given, tuple(settled), (), None)
         ):
             return
-        missing = ",".join(label for label in given if label not in delivered)
-        raise NotReadyError(
-            f"{rel}:delivers-differs:missing={missing}",
+        missing = tuple(label for label in given if label not in settled)
+        notes += unlisted
+        lines = [
             f"The job was given {','.join(given)} and {rel} delivers "
             f"{','.join(delivered)}. Deliver every given label, or ask the parent lane "
             "to approve another list.",
+            f"To name the change that delivers a label, add to a dod_evidence item of {rel}:",
+            "    delivered_by:",
+        ]
+        for label in missing:
+            lines += [f"      - label: {label}", "        change: <owner>/<repo>#<n>"]
+        raise NotReadyError(
+            f"{rel}:delivers-differs:missing={','.join(missing)}",
+            "\n".join((*lines, *refused, *selves)),
         )
 
     def _static_contract_checks(
@@ -441,10 +505,18 @@ def _own_claim(
     return last[0]
 
 
+def _spell(label: str) -> str:
+    """A bare label as the closing gate spells it (AC-03a is AC3a); another word as written."""
+    word = label.strip()
+    if AC_LABEL_RE.match(word) and readable(word):
+        return canonical_ac_label(word)
+    return word
+
+
 def _labels_of(cell: str) -> tuple[str, ...]:
-    """The labels of a comma list in one spelling, by the existing label rule."""
+    """The labels of a comma list in the closing gate's spelling."""
     words = (word.strip() for word in cell.split(","))
-    return tuple(dict.fromkeys(normalise(w).upper() for w in words if w))
+    return tuple(dict.fromkeys(_spell(w) for w in words if w))
 
 
 def _peer_holders(
@@ -477,9 +549,9 @@ def _peer_holders(
 
 def _given_list(
     request: ModelRsdHandoverCheckRequest, notes: list[str]
-) -> tuple[tuple[str, ...], tuple[ModelWorkLedgerRowRecord, ...]]:
+) -> tuple[tuple[str, ...], tuple[ModelWorkLedgerRowRecord, ...], str]:
     """The list the job was given (the stored CLAIM's, or the parent's last approval of it),
-    with the rows of the one answer it was read from.
+    with the rows of the one answer it was read from and the CLAIM's ``pr=`` cell.
 
     A cut-off answer that holds the job's CLAIM still gives the list.
     """
@@ -515,7 +587,7 @@ def _given_list(
         )
     approval = _last_approval(claim, result.rows, lane, ticket)
     if approval is None:
-        return _labels_of(cell), result.rows
+        return _labels_of(cell), result.rows, _cell(claim.raw_row, "pr") or ""
     writer = _cell(approval.raw_row, "principal")
     on_claim_host = not record.host or record.host == _cell(claim.raw_row, "host")
     if not writer or not login or writer == login or not on_claim_host:
@@ -524,7 +596,11 @@ def _given_list(
             "told apart from the job's host"
         )
     notes.append("delivers list taken from the parent lane's last approval")
-    return _labels_of(_cell(approval.raw_row, "delivers") or ""), result.rows
+    return (
+        _labels_of(_cell(approval.raw_row, "delivers") or ""),
+        result.rows,
+        _cell(claim.raw_row, "pr") or "",
+    )
 
 
 def _is_approval(row: str, parent: str, lane: str, ticket: str) -> bool:
@@ -574,25 +650,176 @@ def _last_approval(
     return after[-1] if after else None
 
 
+def _strict_delivers(document: dict[str, object]) -> tuple[str, ...]:
+    """The contract's explicit list, or ``()`` where it is absent or empty.
+
+    A list that is malformed or names a label twice, in any spelling, is not judged.
+    """
+    try:
+        listed = read_header(document).delivers
+    except UnreadableError as exc:
+        raise _UnreadListError(f"delivers not judged: {exc}") from exc
+    if not listed:
+        return ()
+    codes = scope_codes(listed)
+    labels = tuple(_spell(value) for value in listed)
+    if EnumLocalCode.DISTINCT_SCOPE not in codes or len(set(labels)) != len(labels):
+        why = ", ".join(
+            sorted(code.value for code in codes - {EnumLocalCode.DISTINCT_SCOPE})
+        )
+        raise _UnreadListError(f"delivers not judged: {why or 'a label named twice'}")
+    return labels
+
+
 def _delivered_labels(
-    request: ModelRsdHandoverCheckRequest, path: Path
+    request: ModelRsdHandoverCheckRequest, document: dict[str, object]
 ) -> tuple[str, ...]:
     """What the contract at HEAD delivers: its list, else every criterion of the live ticket."""
-    document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    listed = contract_delivers(document)
+    listed = _strict_delivers(document)
     if listed:
-        return _labels_of(",".join(listed))
+        return listed
     read = BusTicketReader(
         bus_lane=request.ticket_bus_lane,
         timeout_seconds=request.ticket_read_timeout_s,
     ).read(request.ticket)
-    labels = tuple(requirements_by_label(read.description or ""))
+    labels = tuple(map(_spell, requirements_by_label(read.description or "")))
     if not labels:
         raise _UnreadListError(
             "ticket labels not read: "
             f"{read.unavailable_reason or 'the ticket lists no labelled criterion'}"
         )
     return labels
+
+
+def _delivered_by_claims(
+    document: dict[str, object],
+) -> tuple[tuple[DeliveredBy, ...], tuple[str, ...]]:
+    """The contract's live ``delivered_by`` entries, and why any raw one does not count.
+
+    Each raw entry is read by Core's model first; a retired (item, label) pair counts no more.
+    """
+    raw = document.get("dod_evidence")
+    items = raw if isinstance(raw, list) else []
+    kept: list[dict[str, object]] = []
+    refused: list[str] = []
+    for index, item in enumerate(items):
+        if not isinstance(item, dict) or not isinstance(item.get("delivered_by"), list):
+            continue
+        item_id = str(item.get("id") or f"dod_evidence[{index}]")
+        valid: list[object] = []
+        for record in item["delivered_by"]:
+            try:
+                ModelContractDeliveredBy.model_validate(record)
+            except ValidationError as exc:
+                error = exc.errors()[0]
+                where = ".".join(map(str, error["loc"]))
+                refused.append(
+                    f"{item_id}: a delivered_by entry does not count, {where}: {error['msg']}"
+                )
+            else:
+                valid.append(record)
+        kept.append({"id": item_id, "delivered_by": valid})
+    retired = {(r.item, _spell(r.label)) for r in resolve_retirements(items).applied}
+    live = tuple(
+        entry
+        for entry in delivered_by_entries(kept)
+        if (entry.item_id, _spell(entry.label)) not in retired
+    )
+    return live, tuple(refused)
+
+
+def _present_repository(origin_url: str) -> str:
+    """``owner/name`` of a git origin URL with a host, else ``""``.
+
+    Accepts scheme://[user@]host[:port]/owner/name and user@host:owner/name, with an optional
+    trailing ``.git`` and ``/``. A local path, a file:/// URL or another number of path
+    segments names none.
+    """
+    match = re.fullmatch(
+        r"(?:(?!file:)[A-Za-z][A-Za-z0-9+.-]*://[^/]+/|[^/@:\s]+@[^/:\s]+:)"
+        r"([^/\s]+)/([^/\s]+?)(?:\.git)?/?",
+        origin_url.strip(),
+    )
+    return f"{match[1]}/{match[2]}" if match else ""
+
+
+def _full_change(change: str) -> tuple[str, int]:
+    """``("owner/repo", n)`` of ``[owner/]repo#n``; a bare repo gets the owner OmniNode-ai."""
+    parsed = parse_change(change.strip())
+    if parsed is None:
+        raise ValueError(f"malformed change reference: {change!r}")
+    match = re.fullmatch(r"(?:([^/\s#]+)/)?([^/\s#]+)#(\d+)", parsed)
+    if not match:
+        raise ValueError(f"malformed change reference: {change!r}")
+    owner, repo, number = match.groups()
+    return (f"{owner}/{repo}" if owner else f"OmniNode-ai/{repo}", int(number))
+
+
+def _own_number(source: str, present: str) -> int | None:
+    """This repository's one pull request number named in ``source``, else None.
+
+    ``source`` holds references separated by commas or spaces, each read by parse_change.
+    Other repositories are ignored, repositories compare without regard to capitals, a
+    repeated number counts once, a malformed token holding ``#`` or an empty ``present``
+    gives None.
+    """
+    if not present:
+        return None
+    numbers: set[int] = set()
+    for token in re.split(r"[\s,]+", source.strip()):
+        if not token:
+            continue
+        try:
+            repo, number = _full_change(token)
+        except Exception:
+            if "#" in token:
+                return None
+            continue
+        if repo.casefold() == present.casefold():
+            numbers.add(number)
+    if len(numbers) == 1:
+        return next(iter(numbers))
+    return None
+
+
+def _judge_elsewhere(
+    changes: tuple[str, ...], present: str, own: int | None
+) -> tuple[tuple[str, ...], str]:
+    """The references of one label that count, and why it is not judged when none does.
+
+    Counting references are written owner/repo#n, once each, in order. Another repository than
+    ``present`` counts always; this one counts when ``own`` is known and differs, never when
+    equal. An empty ``present`` judges nothing: "not judged: origin repository not read". An
+    unknown ``own`` for this repository: "not judged: own pull request not named, no pr= cell
+    of <present> on the CLAIM and no --pr". The reason is "" when anything counts.
+    """
+    if not changes:
+        return ((), "")
+    if not present:
+        return ((), "not judged: origin repository not read")
+    counted: list[str] = []
+    seen: set[str] = set()
+    for change in changes:
+        try:
+            repo, number = _full_change(change)
+        except Exception:
+            continue
+        if repo.casefold() == present.casefold() and (own is None or number == own):
+            continue
+        key = f"{repo}#{number}"
+        if key.casefold() in seen:
+            continue
+        seen.add(key.casefold())
+        counted.append(key)
+    if counted:
+        return (tuple(counted), "")
+    if own is None:
+        return (
+            (),
+            f"not judged: own pull request not named, no pr= cell of {present} "
+            "on the CLAIM and no --pr",
+        )
+    return ((), "")
 
 
 def _timed(part: Part) -> tuple[list[Red], float]:

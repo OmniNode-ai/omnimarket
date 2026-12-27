@@ -79,15 +79,21 @@ def resolve_policy(
     return policy.model_copy(update={**update, "repositories": repositories})
 
 
-def repository_of(worktree: Path) -> str:
-    """The repository's name from its origin, so a worktree folder may have any name."""
+def origin_url_of(worktree: Path) -> str:
+    """The URL of the worktree's origin, or "" when it has none."""
     done = subprocess.run(
         ["git", "-C", str(worktree), "remote", "get-url", "origin"],
         capture_output=True,
         text=True,
         check=False,
     )
-    return done.stdout.strip().rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+    return done.stdout.strip()
+
+
+def repository_of(worktree: Path) -> str:
+    """The repository's name from its origin, so a worktree folder may have any name."""
+    url = origin_url_of(worktree)
+    return url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
 
 
 def build_request(
@@ -119,6 +125,7 @@ def build_request(
             lane=declared_setting(names.lane_env),
             host=declared_setting(names.host_env),
         ),
+        origin_url=origin_url_of(root),
     )
 
 
@@ -164,9 +171,15 @@ def main(argv: list[str] | None = None) -> int:
         help="Replaces the time limit. The version 2 steps, a setting, carry it to a lab host, "
         "whose jobs declare no settings store.",
     )
+    parser.add_argument(
+        "--pr",
+        default="",
+        help="This change's own pull request, [owner/]repo#n; it wins over the CLAIM's pr= cell.",
+    )
     args = parser.parse_args(argv)
     try:
         request = build_request(args.ticket, args.worktree, args.base)
+        request = request.model_copy(update={"own_pull_request": args.pr})
         if args.time_limit_s is not None:
             request = ModelRsdHandoverCheckRequest.model_validate(
                 {**request.model_dump(), "time_limit_s": args.time_limit_s}

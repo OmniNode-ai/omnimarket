@@ -74,6 +74,14 @@ class ModelRsdHandoverCheckRequest(BaseModel):
     ticket_read_timeout_s: float = Field(gt=0)
     checks: ModelRsdRepositoryChecks = ModelRsdRepositoryChecks()
     job_record: ModelRsdJobRecord | None = None
+    origin_url: str = Field(
+        default="",
+        description="The worktree's origin URL, which names this repository.",
+    )
+    own_pull_request: str = Field(
+        default="",
+        description="This change's own pull request as [owner/]repo#n, when the caller names it.",
+    )
 
 
 class ModelRsdHandoverCheckResult(BaseModel):
@@ -88,6 +96,10 @@ class ModelRsdHandoverCheckResult(BaseModel):
     tail: str = ""
     notes: tuple[str, ...] = ()
     seconds: int = 0
+    unlisted: tuple[str, ...] = Field(
+        default=(),
+        description="One clause per given label that delivers lacks and delivered_by names.",
+    )
 
     @property
     def line(self) -> str:
@@ -96,7 +108,7 @@ class ModelRsdHandoverCheckResult(BaseModel):
             return f"RSD-HANDOVER NOT-READY item={self.item}"
         if self.verdict is EnumHandoverVerdict.CANNOT_CHECK:
             return f"RSD-HANDOVER CANNOT-CHECK why={self.why}"
-        return "RSD-HANDOVER READY"
+        return "; ".join(("RSD-HANDOVER READY", *self.unlisted))
 
 
 class ModelRsdHandoverCheckPolicy(BaseModel):
