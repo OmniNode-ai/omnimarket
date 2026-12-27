@@ -17,7 +17,7 @@ publish topics.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import yaml
@@ -114,7 +114,13 @@ class TestGoldenChainCapsuleEffectivenessFeedback:
         HANDLER.project(row, db)
         rows = db.query("capsule_store")
         assert len(rows) == 1
-        assert int(rows[0]["hit_count"]) == 2
+        assert int(rows[0]["hit_count"]) == 1
+
+        later = row.model_copy(
+            update={"event_timestamp": row.event_timestamp + timedelta(minutes=1)}
+        )
+        HANDLER.project(later, db)
+        assert int(db.query("capsule_store")[0]["hit_count"]) == 2
 
     def test_row_validates_factor_enum(self) -> None:
         row = ModelScoredRuntimeRow.model_validate(_ROW_PAYLOAD)

@@ -31,9 +31,11 @@ from omnimarket.nodes.node_dev_deploy_reading_effect.adapters.adapter_lab_facts 
     Fetch,
     GitLineageSource,
     OnexDevDeploySource,
+    RegistryFactory,
     Runner,
-    RuntimeProbeSource,
     http_get,
+    http_registry,
+    read_tag,
     run_process,
 )
 from omnimarket.nodes.node_dev_deploy_reading_effect.overlay import (
@@ -74,12 +76,14 @@ class HandlerDevDeployMergeProbe:
         *,
         run: Runner = run_process,
         fetch: Fetch = http_get,
+        registry: RegistryFactory = http_registry,
     ) -> None:
         self._overlay = overlay
         self._environ = environ
         self._clock = clock
         self._run = run
         self._fetch = fetch
+        self._registry = registry
 
     def _git(self, clone: str, *args: str) -> str:
         done = self._run(
@@ -134,7 +138,11 @@ class HandlerDevDeployMergeProbe:
             )
         now = self._clock().astimezone(UTC)
         agent = OnexDevDeploySource(
-            overlay.deploy_agent, overlay.merges, self._environ, self._run
+            overlay.deploy_agent,
+            overlay.merges,
+            self._environ,
+            self._run,
+            self._registry,
         )
         deploy = agent.source(
             repo.provenance_section, repo.source_repo, repo.clone_path_env
@@ -153,9 +161,9 @@ class HandlerDevDeployMergeProbe:
                     sha, deploy.facts.running_sha
                 ),
             )
-            probes, probes_error = RuntimeProbeSource(
-                overlay.probe, self._environ, self._fetch, self._run
-            ).read_serving(now, deploy.facts.running_sha)
+            probes, probes_error = agent.read_serving(
+                now, deploy.facts.running_sha, read_tag(deploy.facts)
+            )
         thresholds = overlay.thresholds
         try:
             reading = HandlerDevDeployReading().handle(

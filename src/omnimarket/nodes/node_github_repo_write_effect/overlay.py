@@ -31,6 +31,9 @@ secret.
 
 The document also carries ``event_bus`` and ``comment_author_logins`` for their own readers; they are optional here
 because the node never reads them, and each reader refuses on its own when its key is absent.
+
+``repo_secret_sets`` names each repository Actions secret a repo_secret_set write may set: one repository, one secret
+name and the store reference. It is apart from ``org_secret_sets``, so neither list allows the other write.
 """
 
 from __future__ import annotations
@@ -386,6 +389,43 @@ class ModelOrgSecretSetsOverlay(BaseModel):
         return self
 
 
+class ModelRepoSecretSetEntry(BaseModel):
+    """One repository Actions secret the node may set, none in code.
+
+    ``secret_ref`` is the name of the store entry the value is read under, never the value.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    repository: str = Field(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    name: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,99}$")
+    secret_ref: str = Field(pattern=r"^[A-Za-z0-9_./:-]{1,200}$")
+
+
+class ModelRepoSecretSetsOverlay(BaseModel):
+    """The repository secrets a repo_secret_set write may set.
+
+    Its own overlay key: an entry here allows no organization write, and an
+    ``org_secret_sets`` entry allows no repository write.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    entries: tuple[ModelRepoSecretSetEntry, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _shape(self) -> ModelRepoSecretSetsOverlay:
+        seen: set[tuple[str, str]] = set()
+        for entry in self.entries:
+            key = (entry.repository.lower(), entry.name)
+            if key in seen:
+                raise ValueError(
+                    f"a repository secret is named twice: {entry.repository} {entry.name}"
+                )
+            seen.add(key)
+        return self
+
+
 class ModelLabParityOverlay(BaseModel):
     """Where a repository keeps its lab parity manifest; the path is not named in code.
 
@@ -408,6 +448,7 @@ class ModelRepoWriteOverlay(BaseModel):
     runner_group_reads: ModelRunnerGroupReadOverlay | None = None
     runner_group_moves: ModelRunnerGroupMoveOverlay | None = None
     org_secret_sets: ModelOrgSecretSetsOverlay | None = None
+    repo_secret_sets: ModelRepoSecretSetsOverlay | None = None
     lab_parity: ModelLabParityOverlay | None = None
     event_bus: ModelNodeEventBus | None = None
     comment_author_logins: tuple[str, ...] | None = None

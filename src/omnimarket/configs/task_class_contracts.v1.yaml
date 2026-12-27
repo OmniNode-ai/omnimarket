@@ -703,6 +703,46 @@ quality_rules:
       - '\breasons?\b'
       - '\bwent wrong\b'
       - '\bwhat (?:led to|happened)\b'
+    # OMN-19432: asking why is not enough. The rule judges a cause against
+    # evidence the request hands over; a one-line question hands over none, and
+    # telling the model to say "unknown" left it unanswered. Material is, in a
+    # request of two or more lines, a line that is neither a question nor a
+    # request about how to answer (a log, a diff, a report), or a fenced block,
+    # or files and text attached beside the prompt. Evidence typed on the same
+    # line as the question is not read as material. A verb followed by ":" or
+    # "=" is a label in pasted text, not a request.
+    waived_unless_material_matches:
+      - |-
+        (?x)
+        (?: \n | \A (?= [^\n]* \n \s* \S ) )
+        (?! [^\n]* \? [ \t]* $ )
+        (?! [ \t]*
+          (?: (?: please | kindly | also | and | then | now | so | just ) \b [ \t,]* )*
+          (?: (?: why | how[ \t]+come ) \b
+            | (?: explain | answer | describe | tell | keep | be | give | use | write
+                | reply | respond | make | list | show | include | summari[sz]e | state
+                | say | avoid | skip | assume | focus | start | limit | find | name )
+              \b (?! [ \t]* [:=] )
+            | (?: do[ \t]+not | don'?t ) \b
+            | (?: can | could | would | will ) [ \t]+ you \b
+            | (?: in | with ) [ \t]+
+              (?: one | two | three | a | plain | simple | \d+ ) \b [^\n]*
+              \b (?: words? | sentences? | paragraphs? | lines? | english | terms | bullets? ) \b
+            | no [ \t]+ (?: jargon | preamble | markdown | bullets? | more[ \t]+than ) \b
+            | (?: one | two | three ) [ \t]+ (?: short[ \t]+ )?
+              (?: sentences? | paragraphs? | lines? | words? ) \b
+            | (?: short | brief | briefly | simple | simply ) \b (?! [ \t]* [:=] )
+            | (?: audience | format | tone | length | style ) [ \t]* :
+            | like [ \t]+ i (?: 'm | [ \t]+ am ) \b
+            | (?: thanks | thank[ \t]+you ) \b
+            | (?: i (?: 'm | [ \t]+ am ) [ \t]+ )? (?: just [ \t]+ )? (?: curious | wondering ) \b
+            | i (?: 'm | [ \t]+ am ) [ \t]+ (?: just [ \t]+ )? asking \b
+            | i (?: 've | [ \t]+ have ) [ \t]+ (?: (?: always | often ) [ \t]+ )? wondered \b
+            | i [ \t]+ (?: was[ \t]+wondering | want | need | would[ \t]+like ) \b
+          )
+        )
+        [ \t]* \S
+      - '```'
     rationale: >-
       Reject-only grounding. A cause the input does not hold is a fabricated
       explanation that no score can make usable; it can fail a response and

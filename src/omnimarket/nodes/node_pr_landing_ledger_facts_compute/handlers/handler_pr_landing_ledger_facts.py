@@ -35,6 +35,7 @@ from pydantic import ValidationError
 from omnimarket.handlers.work_ledger_fixer_holds import (
     fixer_hold_reasons,
     fixer_hold_released_prs,
+    fixer_holds_unapplied,
 )
 from omnimarket.models.landing_decision import (
     ModelLandingCauseOwner,
@@ -49,6 +50,7 @@ from omnimarket.models.model_landing_review import (
 from omnimarket.nodes.node_pr_landing_ledger_facts_compute.models.model_landing_ledger_facts import (
     ModelLandingCauseFix,
     ModelLandingCauseOwnerSkipped,
+    ModelLandingFixerHoldUnapplied,
     ModelLandingLedgerFacts,
     ModelLandingLedgerRow,
     ModelLandingLedgerRows,
@@ -482,6 +484,10 @@ def derive_ledger_facts(request: ModelLandingLedgerRows) -> ModelLandingLedgerFa
         rows_read=len(rows),
         fixer_hold=tuple(fixer_holds(rows, now)),
         fixer_hold_released_prs=tuple(fixer_hold_released_prs(rows, now, OWNER)),
+        fixer_hold_unapplied=tuple(
+            ModelLandingFixerHoldUnapplied(ts=ts, reason=reason)
+            for ts, reason in fixer_holds_unapplied(rows, now)
+        ),
         cause_owners=tuple(owners),
         cause_owners_skipped=tuple(owners_skipped),
         cause_releases=tuple(cause_releases(rows)),

@@ -38,6 +38,7 @@ from omnimarket.nodes.node_dev_deploy_reading_effect.handlers.handler_dev_deploy
     HandlerDevDeployReadingRun,
     events_of,
     load_topics,
+    unread_settings_result,
 )
 from omnimarket.nodes.node_dev_deploy_reading_effect.handlers.schedule import (
     DevDeployReadingScheduler,
@@ -48,7 +49,9 @@ from omnimarket.nodes.node_dev_deploy_reading_effect.models.model_dev_deploy_rea
 )
 from omnimarket.nodes.node_dev_deploy_reading_effect.overlay import (
     NODE_NAME,
+    KeptCopyUnreadError,
     load_overlay,
+    load_reading_overlay,
 )
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     LedgerRouteError,
@@ -56,8 +59,20 @@ from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import
 )
 
 
+def _settings_unread(correlation_id: str, error: KeptCopyUnreadError) -> int:
+    """Say UNKNOWN and name the copy; with no settings there is no append route, so no row is written."""
+    result = unread_settings_result(correlation_id, str(error))
+    for topic, body in events_of(result, load_topics()):
+        sys.stdout.write(
+            json.dumps({"topic": topic, "body": body}, sort_keys=True) + "\n"
+        )
+    sys.stdout.flush()
+    sys.stderr.write(f"INDETERMINATE {type(error).__name__}: {error}\n")
+    return 3
+
+
 def _run(arguments: argparse.Namespace, write: bool, drill: bool) -> int:
-    overlay = load_overlay()
+    overlay = load_reading_overlay()
     host = os.environ.get(overlay.ledger_append.host_env, "").strip()
     if not host:
         raise ValueError(
@@ -103,7 +118,7 @@ def _probe_merge(arguments: Sequence[str]) -> int:
         help="a commit of the repository's dev ref",
     )
     args = parser.parse_args(list(arguments))
-    overlay = load_overlay()
+    overlay = load_reading_overlay()
     handler = HandlerDevDeployMergeProbe(overlay, os.environ, lambda: datetime.now(UTC))
     code = 0
     for sha in args.sha:
@@ -177,7 +192,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.add_argument("verb", choices=("read", "probe", "drill"))
         parser.add_argument("--correlation-id")
         args = parser.parse_args(arguments)
-        return _run(args, write=args.verb != "probe", drill=args.verb == "drill")
+        try:
+            return _run(args, write=args.verb != "probe", drill=args.verb == "drill")
+        except KeptCopyUnreadError as exc:
+            return _settings_unread(args.correlation_id or str(uuid.uuid4()), exc)
     except (NodeOverlayError, LedgerRouteError, ValidationError, ValueError) as exc:
         sys.stderr.write(f"INDETERMINATE {type(exc).__name__}: {exc}\n")
         return 3
