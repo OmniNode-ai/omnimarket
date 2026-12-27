@@ -7,6 +7,14 @@ delivers:
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28101-pass-limit:
+    - label: "AC5"
+      criterion_hash: "sha256:3a917c6f47f288abbdfc826dd293b7c34238b2c3e9020e4b8639679c3be9d3a5"
+      proposed_by: "lane=q-snapclock28101-0722"
+      accepted_by: "lane=reader-0835"
+      accepted_at: "2026-12-27T10:17:03Z"
 requirements:
 - id: req-omn28101-wait
   statement: An open controller tick is read again until it finishes, up to the overlay's bound, and the pass then records.
