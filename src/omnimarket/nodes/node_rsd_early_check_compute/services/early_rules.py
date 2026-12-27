@@ -11,6 +11,7 @@ the hand-over check calls; no copy of its rule is kept here.
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 import yaml
 
@@ -31,8 +32,15 @@ from omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_early_check 
     ModelEarlyFinding,
     ModelStartPapers,
 )
+from omnimarket.occ_contract_pin import (
+    acceptance_criteria_items,
+    canonical_ac_label,
+    item_text,
+    normalise_criterion,
+)
 
-# The two job-text lines, in the forms the queue door reads (a test holds them equal).
+# The two job-text lines, in the forms the queue door reads (a test runs both over one table of forms).
+# The door's own readers sit in another node's handler, which a node does not import.
 _PROVES_LINE = re.compile(
     r"^[ \t]*[-*]?[ \t]*proves:[ \t]*(AC\d+(?:[ \t,]+AC\d+)*)[ \t]*$",
     re.MULTILINE | re.IGNORECASE,
@@ -40,8 +48,17 @@ _PROVES_LINE = re.compile(
 _APPENDS_LINE = re.compile(
     r"^[ \t]*appends-criterion:[ \t]*(AC\d+(?:[ \t]*,[ \t]*AC\d+)*)\b", re.MULTILINE
 )
-_FENCED = re.compile(r"(?ms)^[ \t]*```.*?(?:^[ \t]*```[ \t]*$|\Z)")
+_FENCE = ("```", "~~~")
 _LABEL = re.compile(r"\bAC\d+\b")
+# What the YAML loader raises on a paper it cannot read: a bad date, tag value or nesting.
+_UNREADABLE = (
+    yaml.YAMLError,
+    ValueError,
+    TypeError,
+    KeyError,
+    AttributeError,
+    RecursionError,
+)
 
 
 def _labels(pattern: re.Pattern[str], text: str) -> tuple[str, ...]:
@@ -54,6 +71,19 @@ def _labels(pattern: re.Pattern[str], text: str) -> tuple[str, ...]:
     )
 
 
+def _own_lines(job_text: str) -> str:
+    """The job's own words: no fenced example and no quoted line."""
+    kept: list[str] = []
+    fence: str | None = None
+    for line in job_text.splitlines():
+        marker = line.strip()[:3]
+        if marker in _FENCE:
+            fence = None if fence == marker else marker if fence is None else fence
+        elif fence is None and not line.lstrip().startswith(">"):
+            kept.append(line)
+    return "\n".join(kept)
+
+
 def claimed_labels(job_text: str | None) -> tuple[str, ...]:
     """The labels the job's ``proves:`` lines name."""
     return _labels(_PROVES_LINE, job_text or "")
@@ -61,12 +91,12 @@ def claimed_labels(job_text: str | None) -> tuple[str, ...]:
 
 def appended_labels(job_text: str | None) -> tuple[str, ...]:
     """The labels the job's own ``appends-criterion:`` lines name: not fenced, not quoted."""
-    return _labels(_APPENDS_LINE, _FENCED.sub("", job_text or ""))
+    return _labels(_APPENDS_LINE, _own_lines(job_text or ""))
 
 
 def ticket_labels(papers: ModelStartPapers) -> frozenset[str] | None:
     """The labels of the ticket as dispatched; None without its text and its revision."""
-    if papers.ticket_text is None or papers.ticket_revision is None:
+    if papers.ticket_text is None or not (papers.ticket_revision or "").strip():
         return None
     return frozenset(requirements_by_label(papers.ticket_text))
 
@@ -107,29 +137,55 @@ def judge_sets(
     appended: tuple[str, ...],
     stated_reason: str | None,
 ) -> list[ModelEarlyFinding]:
-    """The claimed set of continued work against the delivered set at the pinned head."""
+    """The claimed set of continued work against the delivered set at the pinned head.
+
+    More, fewer and other labels follow one rule: an appended extra is pending, and any other
+    difference is settled by a stated reason. A blank reason is no reason.
+    """
     question = EnumEarlyQuestion.CONTINUED_SET
     extras = tuple(label for label in claimed if label not in delivered)
     missing = tuple(label for label in delivered if label not in claimed)
     if not extras and not missing:
         return [_finding(question, EnumEarlyVerdict.AGREES)]
-    if not missing:  # more labels: a reason does not widen the claim
-        return _split_appended(question, extras, appended)
-    if stated_reason and stated_reason.strip():
-        return [_finding(question, EnumEarlyVerdict.AGREES, reason="stated reason")]
     pending = tuple(label for label in extras if label in appended)
-    rest = tuple(label for label in extras if label not in appended)
-    found = [_finding(question, EnumEarlyVerdict.CONTRADICTION, missing + rest)]
+    differing = missing + tuple(label for label in extras if label not in appended)
+    found = []
+    if differing and stated_reason and stated_reason.strip():
+        found.append(
+            _finding(question, EnumEarlyVerdict.AGREES, reason="stated reason")
+        )
+    elif differing:
+        found.append(_finding(question, EnumEarlyVerdict.CONTRADICTION, differing))
     if pending:
         found.append(_finding(question, EnumEarlyVerdict.PENDING, pending))
     return found
+
+
+def repeated_labels(ticket_text: str) -> tuple[str, ...]:
+    """The labels the ticket lists more than once with the same words.
+
+    ``doubled_labels`` names a label with two texts; it reads one text once.
+    """
+    items = acceptance_criteria_items(ticket_text)
+    listed = {canonical_ac_label(item) for item in items}
+    items += [
+        text
+        for text in map(item_text, ticket_text.splitlines())
+        if text and canonical_ac_label(text) not in listed
+    ]
+    seen = Counter(
+        (canonical_ac_label(item), normalise_criterion(item)) for item in items
+    )
+    return tuple(label for (label, _), count in seen.items() if label and count > 1)
 
 
 def duplicate_label(papers: ModelStartPapers) -> list[ModelEarlyFinding]:
     question = EnumEarlyQuestion.DUPLICATE_LABEL
     if ticket_labels(papers) is None:
         return [_finding(question, EnumEarlyVerdict.NOT_SCORABLE)]
-    doubled = doubled_labels(papers.ticket_text or "")
+    text = papers.ticket_text or ""
+    faulty = {*doubled_labels(text), *repeated_labels(text)}
+    doubled = tuple(label for label in requirements_by_label(text) if label in faulty)
     if doubled:
         return [_finding(question, EnumEarlyVerdict.CONTRADICTION, doubled)]
     return [_finding(question, EnumEarlyVerdict.AGREES)]
@@ -156,18 +212,13 @@ def continued_set(papers: ModelStartPapers) -> list[ModelEarlyFinding]:
     if not papers.continued:
         return [_finding(question, EnumEarlyVerdict.NOT_APPLICABLE)]
     text = stage_a_contract(papers)
+    reason = "no pinned head or no readable contract"
     try:
         contract = None if text is None else yaml.safe_load(text)
-    except yaml.YAMLError:
-        contract = None
+    except _UNREADABLE as exc:
+        contract, reason = None, f"unreadable continued contract: {exc}"
     if not isinstance(contract, dict):
-        return [
-            _finding(
-                question,
-                EnumEarlyVerdict.NOT_JUDGED,
-                reason="no pinned head or no readable contract",
-            )
-        ]
+        return [_finding(question, EnumEarlyVerdict.NOT_JUDGED, reason=reason)]
     # An absent delivers list means every criterion of the ticket (contract_delivers).
     delivered = tuple(label.upper() for label in contract_delivers(contract))
     return judge_sets(
@@ -227,9 +278,19 @@ def rendered_contract(papers: ModelStartPapers) -> list[ModelEarlyFinding]:
         ]
     refusal = None
     if papers.ticket_id is not None:
-        refusal = contract_prerequisite(
-            papers.ticket_id, papers.rendered_contract, refuse_carried=False
-        )
+        try:
+            refusal = contract_prerequisite(
+                papers.ticket_id, papers.rendered_contract, refuse_carried=False
+            )
+        except _UNREADABLE as exc:
+            return [
+                _finding(
+                    question,
+                    EnumEarlyVerdict.NOT_JUDGED,
+                    reason=f"unreadable rendered contract: {exc}",
+                )
+                for question in (unbound, mapping)
+            ]
     if papers.ticket_id is None or (
         refusal is not None and "INVALID_CHECK_VALUE_NOT_A_COMMAND" in refusal
     ):

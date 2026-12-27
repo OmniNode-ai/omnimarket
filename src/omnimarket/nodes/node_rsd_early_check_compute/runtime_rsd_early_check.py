@@ -16,6 +16,9 @@ from pydantic import ValidationError
 from omnimarket.nodes.node_rsd_early_check_compute.handlers.handler_rsd_early_summary import (
     HandlerRsdEarlySummary,
 )
+from omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_early_check import (
+    EnumEarlyVerdict,
+)
 from omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_early_summary import (
     ModelEarlyRow,
     ModelEarlySummaryRequest,
@@ -39,10 +42,11 @@ def main(lines: Iterable[str], handler: HandlerRsdEarlySummary) -> int:
     out += unread
     for job_class, result in summary.results:
         for f in result.findings:
-            out.append(
-                f"job {result.job_id} [{job_class}] {f.question.value}: "
-                f"{f.verdict.value} {','.join(f.labels)}".rstrip()
-            )
+            line = f"job {result.job_id} [{job_class}] {f.question.value}: "
+            line += f"{f.verdict.value} {','.join(f.labels)}".rstrip()
+            if f.verdict is EnumEarlyVerdict.NOT_JUDGED and f.reason:
+                line += f" - {' '.join(f.reason.split())}"
+            out.append(line)
     out += [
         f"sum [{c.job_class}] {c.question} {c.verdict}: {c.jobs} of {c.of}"
         for c in summary.counts

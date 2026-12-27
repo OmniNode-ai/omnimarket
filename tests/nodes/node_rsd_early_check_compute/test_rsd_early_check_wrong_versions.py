@@ -90,6 +90,32 @@ def test_early_check_rendered_contract_names_an_unbound_criterion() -> None:
     assert _said(papers, Q.INVALID_MAPPING) == {V.NOT_JUDGED: ()}
 
 
+def test_early_check_rendered_contract_names_every_unbound_criterion() -> None:
+    declared = _rendered("AC1").replace(
+        "dod_evidence:",
+        '      - id: AC3\n        statement: "AC3: it works"\ndod_evidence:',
+    )
+    papers = _papers(rendered_contract=declared)
+    assert _said(papers, Q.UNBOUND_CRITERIA) == {V.CONTRADICTION: ("AC2", "AC3")}
+
+
+def test_early_check_rendered_contract_refused_command_is_not_judged() -> None:
+    prose = _rendered("AC1", "AC2").replace(
+        "uv run pytest tests/test_kettle.py -q", "'Recorded: the tests passed'"
+    )
+    papers = _papers(rendered_contract=prose)
+    assert _said(papers, Q.UNBOUND_CRITERIA) == {V.NOT_JUDGED: ()}
+    assert _said(papers, Q.INVALID_MAPPING) == {V.NOT_JUDGED: ()}
+
+
+@pytest.mark.parametrize("value", ["!!timestamp not-a-date", "!!bool maybe"])
+def test_early_check_rendered_contract_unreadable_value_is_not_judged(
+    value: str,
+) -> None:
+    papers = _papers(rendered_contract=f"ticket_id: OMN-1\nwhen: {value}\n")
+    assert _said(papers, Q.INVALID_MAPPING) == {V.NOT_JUDGED: ()}
+
+
 def test_early_check_rendered_contract_whole_agrees() -> None:
     papers = _papers(rendered_contract=_rendered("AC1", "AC2"))
     assert _said(papers, Q.UNBOUND_CRITERIA) == {V.AGREES: ()}
@@ -145,9 +171,31 @@ def test_early_check_rendered_contract_follows_the_existing_rule(
         "- proves: ac1 AC2\nappends-criterion: AC2, AC3 and more\n",
         "```\nappends-criterion: AC4\n```\n> proves: AC5\n",
         "This job appends a criterion.\n",
+        "+ proves: AC1\n",
+        "proves: AC1.\n",
+        "appends-criterion: AC2 and AC3\n",
+        "appends-criterion: AC2, AC3\n",
+        "~~~\nappends-criterion: AC4\n~~~\nappends-criterion: AC5\n",
+        "~~~\n```\nappends-criterion: AC4\n~~~\n",
+        "```\nappends-criterion: AC4\n``` end\nappends-criterion: AC5\n",
+    ],
+    ids=[
+        "plain",
+        "bullet-and-tail",
+        "backtick-block",
+        "sentence",
+        "plus-bullet",
+        "full-stop",
+        "and-list",
+        "comma-list",
+        "tilde-block",
+        "other-mark-inside",
+        "text-after-closing-mark",
     ],
 )
-def test_early_check_job_lines_read_as_the_queue_door_reads_them(job: str) -> None:
+def test_early_check_pending_append_lines_read_as_the_queue_door_reads_them(
+    job: str,
+) -> None:
     assert check.claimed_labels(job) == queue_intake.delivers_of(job)
     assert check.appended_labels(job) == queue_intake.appended_labels(job)
 
@@ -339,3 +387,20 @@ def test_early_check_summary_shows_each_denominator(
     assert "sum [failed] unknown_label agrees: 1 of 2" in out
     assert main([*lines, "{"], summary.HandlerRsdEarlySummary()) == 2
     assert "rows given 3, read 2, unread 1" in capsys.readouterr().out
+
+
+def test_early_check_summary_prints_every_row_beside_an_unreadable_paper(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rows = (
+        _continued("proves: AC1\n", "when: 2026-13-45\n", job_id="j1"),
+        _continued("proves: AC1\n", "delivers: [AC1]\n", job_id="j2"),
+    )
+    lines = [
+        json.dumps({"class": "failed", "papers": row.model_dump(mode="json")})
+        for row in rows
+    ]
+    assert main(lines, summary.HandlerRsdEarlySummary()) == 0
+    out = capsys.readouterr().out
+    assert "job j1 [failed] continued_set: not_judged - unreadable" in out
+    assert "job j2 [failed] continued_set: agrees" in out
