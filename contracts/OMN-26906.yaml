@@ -182,3 +182,13 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26906-image --kind test --timeout 3000 -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k running_image_settings_from_store
     cwd: .
+- id: dod-omn26906-running-image-env-reads
+  description: Through the three entries of the closer every read of the environment is recorded, with the stored value present and absent; while the settings of the running image are read only the store connection's names are asked for, and any other new read fails by its name and line.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_sprint_closer_effect -q -k running_image_settings_from_store_env_reads
+    cwd: .
