@@ -10,6 +10,13 @@ delivers: [AC6]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27903-ac6-relay:
+      - label: AC6
+        criterion_hash: 'sha256:cd99452c1a977efbdf3c32d6e666f41274dd3bc2beccfef916f09a963e27e741'
+        accepted_by: 'lane=q-rd9261b-0944'
+        accepted_at: '2026-12-27T10:34:04Z'
 requirements:
   - id: req-omn27903-alarm-receiver-name
     statement: A landing message reaches the lane that is named, however many hyphens its name has.
