@@ -12,6 +12,14 @@ delivers: ["AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28596-deployment-not-ready:
+      - label: AC3
+        criterion_hash: 87abfb9e2cce78475dc71a388b0dc291511bbe73daf2ee94b65c22f6663a2263
+        proposed_by: lane=q-labcustalarm28596-0718
+        accepted_by: lane=q-rd9366b-1109
+        accepted_at: '2026-12-27T11:29:59Z'
 requirements:
   - id: "req-omn28596-deployment-not-ready"
     statement: "A lab deployment short of ready copies past the bound is an alarm that names it."
