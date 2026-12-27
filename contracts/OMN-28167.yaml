@@ -17,6 +17,11 @@ context:
         criterion_hash: 'sha256:889b23ac797a1c49842c138052fd94b4cd4d26b98f30e117ef5c3a9f61226fdb'
         accepted_by: 'lane=reader-0518'
         accepted_at: '2026-12-27T06:53:08Z'
+    dod-omn28167-in-process-house-slot:
+      - label: AC63
+        criterion_hash: 'sha256:c2d26173196106bd175b4a79d51cb65c43cc0187d6e0c98a29541f32a48f48cd'
+        accepted_by: 'lane=q-rd9254-1332'
+        accepted_at: '2026-12-27T14:20:41Z'
 requirements:
   - id: "req-omn28167-local-servers-from-the-store"
     statement: "A runtime that declares a settings store knows the model servers the store names."
