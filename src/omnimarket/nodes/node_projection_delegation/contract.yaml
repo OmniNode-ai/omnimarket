@@ -599,11 +599,12 @@ projection_api:
       # until OMN-18159 phase 2 drops its routing entry; adding a producer is
       # not removing one.
       bus_backed: true
-      # One row per delegation, keyed the same way the table is: the upsert's
-      # own conflict key. A snapshot key that disagreed with the table's
+      # One row per tenant's delegation, keyed the same way the table is: the
+      # upsert's own conflict key (OMN-28615). A snapshot key that disagreed with the table's
       # uniqueness would collapse distinct rows onto one cache entry or leave
       # superseded rows unreclaimable by compaction.
       key_columns:
+        - tenant_id
         - correlation_id
       # OMN-18140. THIS IS WHAT MAKES THE EXPOSURE TENANT-SCOPED.
       # `ProjectionTableConfig.tenant_scoped` is derived (`tenant_column is not
@@ -677,6 +678,7 @@ projection_api:
       # delegation_events), keyed on the table's own conflict key.
       bus_backed: true
       key_columns:
+        - tenant_id
         - correlation_id
       tenant_column: tenant_id
     - topic: onex.snapshot.projection.delegation.summary.v1 # onex-topic-allow: projection snapshot topics use onex.snapshot.* prefix by convention

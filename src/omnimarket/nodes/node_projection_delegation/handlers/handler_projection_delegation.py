@@ -36,7 +36,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID
 
 import yaml
@@ -181,6 +181,27 @@ from omnimarket.projection.tenant_registry_resolution import (
 
 TABLE = "delegation_events"
 CONFLICT_KEY = "correlation_id"
+#: OMN-28615: a delegation_events row is one run of one tenant.
+DELEGATION_KEY_COLUMNS = ("tenant_id", "correlation_id")
+
+
+async def stored_tenant_run(
+    db: Any, table: str, correlation_id: str, tenant: str
+) -> list[dict[str, Any]]:
+    """The stored row of one tenant's run, read under that tenant.
+
+    Filtered in the statement as well as by the row rule, so a login no rule
+    binds cannot fold another tenant's run into this one.
+    """
+    rows: list[dict[str, Any]] = await db.execute(
+        f"SELECT * FROM {table} WHERE correlation_id = $1 AND tenant_id = $2",
+        correlation_id,
+        tenant,
+        tenant=tenant,
+    )
+    return rows
+
+
 # The delegated_to a delegate-skill terminal states when it names no model or
 # provider (ModelDelegationEventProjectionRow.from_terminal_event).
 _DELEGATE_SKILL_PLACEHOLDER = "delegate-skill"
@@ -566,7 +587,7 @@ class HandlerProjectionDelegation:
             for exposure in exposures
             if exposure.bus_backed
             and exposure.table == TABLE
-            and tuple(exposure.key_columns) == (CONFLICT_KEY,)
+            and tuple(exposure.key_columns) == DELEGATION_KEY_COLUMNS
         ]
         # Every per-row exposure is republished from the one returned row, so
         # none is left a confident empty page.
@@ -599,7 +620,7 @@ class HandlerProjectionDelegation:
                 f"contract declares bus_backed exposures {unservable!r} that "
                 "this handler has no publish site for; it serves exactly two "
                 f"shapes -- the per-row {TABLE} exposure keyed on "
-                f"{CONFLICT_KEY!r}, and singleton aggregates keyed on "
+                f"{list(DELEGATION_KEY_COLUMNS)!r}, and singleton aggregates keyed on "
                 f"{list(AGGREGATE_KEY)!r}. Add the publish call in the same "
                 "change as the flag, or the exposure serves a confident empty "
                 "page"
@@ -669,7 +690,7 @@ class HandlerProjectionDelegation:
             )
         written = db.upsert_returning(
             TABLE,
-            CONFLICT_KEY,
+            ",".join(DELEGATION_KEY_COLUMNS),
             _stored_row(row),
             insert_only_columns=insert_only_columns,
             sql_expression_columns=WRITE_ATTESTATION_COLUMNS,
@@ -1613,10 +1634,9 @@ def _resolve_judge_verdict_tenant_id(
     DLQ, so it stays durably recoverable on the bus instead of being either
     invented or dropped.
 
-    The multiple-match arm is DEFENSIVE -- delegation_events.correlation_id is
-    NOT NULL UNIQUE (migration 0007, lines 11 and 138), so it cannot fire on
-    any real store. It exists because ``matches[0]`` silently picking a winner
-    would be the wrong answer if that constraint ever went away.
+    OMN-28615: the row key is (tenant_id, correlation_id), so one run number can
+    match rows of two tenants. The multiple-match arm then refuses rather than
+    letting ``matches[0]`` pick a winner.
     """
     matches = db.query(TABLE, filters={"correlation_id": str(event.correlation_id)})
     if not matches:
