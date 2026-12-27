@@ -131,6 +131,8 @@ config:
   # script) come from the lab rollout's apply command; settings_store names that key and the checks-deploy login.
   lab_checks_rollout:
     namespace: lab-checks
+    # What all commands of one run share, below the unit's run_timeout_s so the record is written before that ends the run.
+    run_seconds: 480
     settings_store:
       deploy_kubeconfig: LAB_CHECKS_K3S_DEPLOY_KUBECONFIG_B64
       apply_command: LAB_ROLLOUT_APPLY_COMMAND

@@ -14,11 +14,13 @@ import argparse
 import json
 import shlex
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from importlib import resources
+from math import ceil
 from pathlib import Path
 from subprocess import TimeoutExpired
+from time import monotonic
 from typing import Any
 
 import yaml
@@ -30,6 +32,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rol
     LabRolloutCommandError,
     LabRolloutConfigError,
     LabRolloutContext,
+    ModelCommandResult,
     ProtocolCommandRunner,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_checks_rollout import (
@@ -45,6 +48,40 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_lab_rollout_tick
     StoreSettingsReader,
     SubprocessCommandPort,
 )
+
+
+class _WithinRun:
+    """Each command gets what is left of the run at most; with nothing left it is not started, and its object is named.
+
+    So the record is written before the unit's own bound ends the process, however many commands hang.
+    """
+
+    def __init__(
+        self,
+        runner_for: Callable[[int], ProtocolCommandRunner],
+        *,
+        run_seconds: int,
+        command_seconds: int,
+    ) -> None:
+        self._runner_for = runner_for
+        self._run_seconds = run_seconds
+        self._command_seconds = command_seconds
+        self._ends = monotonic() + run_seconds
+
+    def run(
+        self,
+        argv: tuple[str, ...],
+        *,
+        env: Mapping[str, str],
+        stdin: str | None = None,
+    ) -> ModelCommandResult:
+        left = ceil(self._ends - monotonic())
+        if left <= 0:
+            raise LabRolloutCommandError(
+                f"{argv[0]} not started: the run's {self._run_seconds} s are spent"
+            )
+        runner = self._runner_for(min(left, self._command_seconds))
+        return runner.run(argv, env=env, stdin=stdin)
 
 
 def _container(ctx: LabRolloutContext) -> ModelONEXContainer:
@@ -100,11 +137,13 @@ def main(
     if args.state_dir is None:
         sys.stderr.write("--state-dir is required for a run\n")
         return EXIT_UNREADABLE
-    runner = runner or SubprocessCommandPort(
-        args.command_timeout_seconds,
-        {k: v for k, v in environ.items() if k not in set(keys.values())},
+    base_env = {k: v for k, v in environ.items() if k not in set(keys.values())}
+    within_run = _WithinRun(
+        lambda seconds: runner or SubprocessCommandPort(seconds, base_env),
+        run_seconds=declared["run_seconds"],
+        command_seconds=args.command_timeout_seconds,
     )
-    ctx = LabRolloutContext(StoreSettingsReader(environ), keys, runner)
+    ctx = LabRolloutContext(StoreSettingsReader(environ), keys, within_run)
     reading: dict[str, object] = {"ran_at": datetime.now(UTC).isoformat()}
     try:
         command = ctx.value("apply_command")
