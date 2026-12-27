@@ -11,6 +11,31 @@ delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28582-named-claim-only:
+    - label: AC1
+      criterion_hash: 41a043e24fd1c127c1a8fba617a847a5d681af88e7de15689c98fc7873c27693
+      proposed_by: lane=q-rsd-armjoins-0825
+      accepted_by: lane=q-rsd-armreader2-1305
+      accepted_at: '2026-12-27T13:58:24Z'
+    dod-omn28582-exact-or-unstamped:
+    - label: AC2
+      criterion_hash: c29f1e141fc9646c0b3008dc4a1b9321877c008b58aa424619207185b8caa554
+      proposed_by: lane=q-rsd-armjoins-0825
+      accepted_by: lane=q-rsd-armreader2-1305
+      accepted_at: '2026-12-27T13:58:24Z'
+    dod-omn28582-bare-closes-cell:
+    - label: AC1
+      criterion_hash: 41a043e24fd1c127c1a8fba617a847a5d681af88e7de15689c98fc7873c27693
+      proposed_by: lane=q-rsd-armfix-1130
+      accepted_by: lane=q-rsd-armreader2-1305
+      accepted_at: '2026-12-27T13:58:24Z'
+    - label: AC2
+      criterion_hash: c29f1e141fc9646c0b3008dc4a1b9321877c008b58aa424619207185b8caa554
+      proposed_by: lane=q-rsd-armfix-1130
+      accepted_by: lane=q-rsd-armreader2-1305
+      accepted_at: '2026-12-27T13:58:24Z'
 requirements:
   - id: req-omn28582-claim-binding
     statement: A closing row is credited to the start it belongs to, once.
