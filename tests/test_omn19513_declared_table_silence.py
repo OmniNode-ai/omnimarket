@@ -17,6 +17,9 @@ from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlaySto
 from omnimarket.nodes.node_projection_freshness_alert_effect.handlers import (
     handler_projection_freshness_alert as handler_module,
 )
+from omnimarket.nodes.node_projection_freshness_alert_effect.handlers.classify_table_silence import (
+    has_consumer,
+)
 from omnimarket.nodes.node_projection_freshness_alert_effect.handlers.load_declared_tables import (
     load_declared_tables,
 )
@@ -34,6 +37,12 @@ pytestmark = pytest.mark.unit
 NODES = Path(__file__).resolve().parents[1] / "src/omnimarket/nodes"
 NOW = datetime(2026, 1, 1, 12, tzinfo=UTC)
 BOUND = 3600
+
+
+def _writer_group_name() -> str:
+    path = NODES / "node_projection_freshness_alert_effect" / "contract.yaml"
+    document = yaml.safe_load(path.read_text())
+    return str(document["declared_table_check"]["writer_group_name"])
 
 
 def _contract(
@@ -274,13 +283,69 @@ def test_catalogue_holds_every_declared_write_of_the_shipped_contracts() -> None
             for t in io.get("db_tables") or []
             if t.get("access", "write") != "read"
         }
-    catalogue = load_declared_tables(NODES)
+    catalogue = load_declared_tables(NODES, writer_group_name=_writer_group_name())
     assert declared
     assert {
         (t.database_ref, t.schema_name, t.table_name) for t in catalogue
     } == declared
     assert [t.declaration_error for t in catalogue if t.declaration_error] == []
     assert all(w.owing_topics for t in catalogue for w in t.writers)
+
+
+def test_deployed_standalone_writer_group_counts_as_consuming(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _contract(tmp_path, "projection_alpha_log", "alpha_rows", topics=("evt.a",))
+    _contract(
+        tmp_path,
+        "projection_beta",
+        "beta_rows",
+        topics=("evt.b",),
+        extra={
+            "consumer_group_handover": {
+                "from_service": "omnimarket-projections",
+                "from_node": "gamma-writer",
+            }
+        },
+    )
+    last = NOW - timedelta(seconds=BOUND + 1)
+    result, published = _run(
+        monkeypatch,
+        tmp_path,
+        _Reader({"alpha_rows": last, "beta_rows": last}),
+        _Broker(
+            groups=(
+                "dev.omnimarket-projections.alpha-log-writer.consume.v1",
+                "dev.omnimarket-projections.gamma-writer.consume.v1",
+            )
+        ),
+    )
+    assert [v.state for v in result.table_verdicts] == [EnumFreshnessState.IDLE] * 2
+    assert published == []
+
+
+def test_every_deployed_standalone_writer_group_matches_its_table() -> None:
+    catalogue = load_declared_tables(NODES, writer_group_name=_writer_group_name())
+    for writer in (
+        "delegation",
+        "hook-ledger",
+        "live-events",
+        "receipt-gate",
+        "registration",
+        "run-trace",
+        "savings",
+        "tenant-credentials",
+        "tenant-registry",
+    ):
+        group = f"dev.omnimarket-projections.{writer}-writer.consume.v1"
+        matched = {
+            w.node
+            for t in catalogue
+            for w in t.writers
+            if has_consumer(w.consumer_names, (group,))
+        }
+        assert len(matched) == 1, (writer, matched)
+        assert matched.pop().endswith(writer.replace("-", "_"))
 
 
 def test_unreadable_catalogue_is_unknown_and_keeps_the_other_checks(

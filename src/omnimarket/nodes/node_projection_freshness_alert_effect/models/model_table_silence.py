@@ -19,6 +19,7 @@ class ModelTableSilenceCheckConfig(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     settings_overlay_id: str = Field(..., pattern=_IDENTIFIER)
     database_ref: str = Field(..., pattern=_IDENTIFIER)
+    writer_group_name: str = Field(..., pattern=r"^[a-z0-9.-]*\{writer\}[a-z0-9.-]*$")
 
 
 class ModelTableSilenceSettings(BaseModel):

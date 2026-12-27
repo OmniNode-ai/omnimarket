@@ -21,7 +21,9 @@ _LOADER: type[yaml.SafeLoader] | type[yaml.CSafeLoader] = getattr(
 )
 
 
-def load_declared_tables(nodes_dir: Path) -> tuple[ModelDeclaredTable, ...]:
+def load_declared_tables(
+    nodes_dir: Path, *, writer_group_name: str
+) -> tuple[ModelDeclaredTable, ...]:
     """Every relation some contract under ``nodes_dir`` declares other than read-only.
 
     An unreadable contract raises: a catalogue with a hole in it is never complete.
@@ -44,6 +46,20 @@ def load_declared_tables(nodes_dir: Path) -> tuple[ModelDeclaredTable, ...]:
         for group in (document.get("consumer_group"), event_bus.get("consumer_group")):
             if isinstance(group, str):
                 names.append(group)
+        names.append(
+            writer_group_name.format(
+                writer=node.removeprefix("node_")
+                .removeprefix("projection_")
+                .replace("_", "-")
+            )
+        )
+        handover = document.get("consumer_group_handover")
+        if (
+            isinstance(handover, dict)
+            and handover.get("from_service")
+            and handover.get("from_node")
+        ):
+            names.append(f"{handover['from_service']}.{handover['from_node']}")
         refinements = document.get("table_silence") or {}
         for table in written:
             key = (table["database_ref"], table["schema"], table["name"])

@@ -7,15 +7,26 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import psycopg2
 import pytest
 
+from omnimarket.nodes.node_projection_freshness_alert_effect.handlers.classify_table_silence import (
+    classify_table_silence,
+)
 from omnimarket.nodes.node_projection_freshness_alert_effect.handlers.freshness_reader import (
     PostgresFreshnessReader,
 )
+from omnimarket.nodes.node_projection_freshness_alert_effect.handlers.load_declared_tables import (
+    load_declared_tables,
+)
 from omnimarket.nodes.node_projection_freshness_alert_effect.models import (
+    EnumFreshnessState,
     FreshnessPolicyError,
+)
+from omnimarket.nodes.node_projection_freshness_alert_effect.models.model_table_silence import (
+    ModelBrokerDemand,
 )
 
 _SCHEMA = "omn19513_table_silence_test"
@@ -101,3 +112,32 @@ def test_a_table_with_no_write_time_is_unreadable(
 ) -> None:
     with pytest.raises(FreshnessPolicyError):
         _read(reader, "undated")
+
+
+@pytest.mark.integration
+def test_idle_standalone_writer_with_an_old_row_is_not_alerted(
+    reader: PostgresFreshnessReader, tmp_path: Path
+) -> None:
+    (tmp_path / "node_projection_stamped_log").mkdir()
+    (tmp_path / "node_projection_stamped_log" / "contract.yaml").write_text(
+        "name: projection_stamped_log\n"
+        "event_bus: {subscribe_topics: [evt.a]}\n"
+        "db_io:\n"
+        "  db_tables:\n"
+        f"    - {{name: stamped, schema: {_SCHEMA}, database_ref: application}}\n"
+    )
+    (table,) = load_declared_tables(
+        tmp_path, writer_group_name="omnimarket-projections.{writer}-writer"
+    )
+    verdict = classify_table_silence(
+        table=table,
+        now=datetime.now(UTC),
+        max_silence_seconds=60,
+        last_write_at=_read(reader, table.table_name),
+        demand=ModelBrokerDemand(
+            records_by_topic={"evt.a": 0},
+            live_groups=("dev.omnimarket-projections.stamped-log-writer.consume.v1",),
+        ),
+    )
+    assert verdict.state is EnumFreshnessState.IDLE
+    assert verdict.writer_consuming is True

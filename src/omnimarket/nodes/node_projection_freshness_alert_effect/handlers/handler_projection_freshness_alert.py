@@ -257,7 +257,9 @@ class HandlerProjectionFreshnessAlert:
             config = load_table_silence_config(self._contract_path)
             if config is None:
                 return ModelTableGrading(verdicts=(), settings=None)
-            tables = load_declared_tables(self._nodes_dir)
+            tables = load_declared_tables(
+                self._nodes_dir, writer_group_name=config.writer_group_name
+            )
             store = self._store_resolver()
             if store is None:
                 raise FreshnessPolicyError("the process declares no settings store")

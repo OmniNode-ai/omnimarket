@@ -75,9 +75,12 @@ coverage_checks:
 # Every table a node contract declares a write for is graded from those
 # declarations. The bound and the read timeout live in the settings store record
 # named here; with no record every table is UNKNOWN and nothing else is read.
+# writer_group_name is the group segment a standalone projection writer joins
+# under, {writer} being the node name without node_ and projection_ with hyphens.
 declared_table_check:
   settings_overlay_id: projection_declared_table_silence
   database_ref: application
+  writer_group_name: "omnimarket-projections.{writer}-writer"
 
 db_io:
   db_tables:
