@@ -18,6 +18,8 @@ from typing import Any
 
 import pytest
 
+from omnimarket.github_api import GitHubApiError
+from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
 from omnimarket.models.model_github_gateway_io import (
     EnumGithubGatewayOperation,
     ModelGithubGatewayRequest,
@@ -53,11 +55,16 @@ def _rollup(count: int, *, failing: int | None = None) -> list[dict[str, Any]]:
 
 @dataclass
 class _PagedGraphql:
-    """Serve ``rows`` 100 at a time, claiming ``total`` of them."""
+    """Serve ``rows`` 100 at a time, claiming ``total`` of them.
+
+    A later page asked for on any commit but the head gets another commit's
+    all-passing contexts, as a head that moved between pages would give.
+    """
 
     rows: list[dict[str, Any] | None]
     total: int | None
     serve_later_pages: bool = True
+    later_page_error: Exception | None = None
     cursors: list[str | None] = field(default_factory=list)
 
     def __call__(
@@ -66,7 +73,13 @@ class _PagedGraphql:
         after = variables.get("after")
         start = int(str(after)) if after is not None else 0
         self.cursors.append(None if after is None else str(after))
-        nodes = self.rows[start : start + _PAGE]
+        rows = self.rows
+        if after is not None:
+            if self.later_page_error is not None:
+                raise self.later_page_error
+            if variables.get("oid") != _HEAD:
+                rows = list(_rollup(len(self.rows)))
+        nodes = rows[start : start + _PAGE]
         end = start + len(nodes)
         contexts: dict[str, Any] = {
             "nodes": nodes,
@@ -173,6 +186,10 @@ def test_partial_rollup_every_page_is_counted(
             _PagedGraphql(rows=[*_rollup(40), None], total=41), id="unreadable-row"
         ),
         pytest.param(_PagedGraphql(rows=[], total=12), id="no-rows-at-all"),
+        pytest.param(
+            _PagedGraphql(rows=list(_rollup(150)), total=100, serve_later_pages=False),
+            id="total-reached-further-page-unread",
+        ),
     ],
 )
 def test_partial_rollup_with_fewer_rows_than_total_is_unread(
@@ -190,6 +207,21 @@ def test_partial_rollup_with_fewer_rows_than_total_is_unread(
         assert result.total > 0
         assert result.pending > 0
         assert result.total == result.passed + result.failed + result.pending
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("operation", _OPERATIONS)
+def test_partial_rollup_later_page_error_is_an_error_not_an_answer(
+    monkeypatch: pytest.MonkeyPatch, operation: EnumGithubGatewayOperation
+) -> None:
+    fake = _PagedGraphql(
+        rows=list(_rollup(150, failing=_FAILING_INDEX)),
+        total=150,
+        later_page_error=GitHubApiError("boom"),
+    )
+
+    with pytest.raises(GitHubTransportError, match="boom"):
+        _read(monkeypatch, fake, operation)
 
 
 @pytest.mark.unit
