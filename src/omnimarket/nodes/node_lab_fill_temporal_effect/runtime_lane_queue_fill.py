@@ -201,6 +201,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings i
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
     ModelSecondReaderDraft,
+    ModelSecondReaderLimits,
     ModelSecondReaderRequest,
     ModelSecondReaderRow,
 )
@@ -341,13 +342,16 @@ def with_store_limits(
 ) -> dict[str, Any]:
     """``config`` with the operating limits of a pass that places, read from the settings store.
 
-    ``max_parallel`` goes into its bounds; the floor and ceiling on running lanes, held or not, go beside them.
+    ``max_parallel`` goes into its bounds; the floor and ceiling on running lanes and the queue's warning time, held or
+    not, go beside them.
     """
     limits = read_queue_limits(str(config["limits_overlay"]), environ, store=store)
     return {
         **config,
         "bounds": {**config["bounds"], "max_parallel": limits.max_parallel},
-        "lane_bounds": limits.model_dump(include={"min_lanes", "max_lanes"}),
+        "lane_bounds": limits.model_dump(
+            include={"min_lanes", "max_lanes", "queue_low_seconds"}
+        ),
     }
 
 
@@ -435,6 +439,17 @@ def running_tickets(lanes: ModelLaneRows) -> frozenset[str]:
         if claim.lane in lanes.running
         for ticket in (part.strip() for part in claim.ticket.split(","))
         if ticket not in ("", NO_TICKET)
+    )
+
+
+def running_prs(lanes: ModelLaneRows) -> frozenset[str]:
+    """The pull requests the running remote lanes claim, as ``<repo>#<n>``, by the ``pr=`` cells of their CLAIM rows."""
+    return frozenset(
+        pr.rpartition("/")[2]
+        for claim in lanes.open_claims
+        if claim.lane in lanes.running
+        for pr in (part.strip() for part in claim.pr.split(","))
+        if "#" in pr
     )
 
 
@@ -851,7 +866,7 @@ _SAVED_PATCH = re.compile(
     re.IGNORECASE,
 )
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 10
+_DIGEST_SHAPE = 11
 
 
 class ModelLaneRows(NamedTuple):
@@ -1068,7 +1083,7 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
                 str(r["row_lane"]),
                 _stamp_of(r),
                 marker in str(r["raw_row"]),
-                [cells.get(key, "") for key in ("host", "run", "ticket")],
+                [cells.get(key, "") for key in ("host", "run", "ticket", "pr")],
             ]
             for r in rows
             if r["row_type"] == "CLAIM"
@@ -1277,8 +1292,8 @@ def lane_rows(
     }
     claimed = frozenset(str(row["row_lane"]) for row in claims)
     newest_claim = {
-        lane: (at, host, run, ticket)
-        for at, lane, host, run, ticket in sorted(
+        lane: (at, host, run, ticket, pr)
+        for at, lane, host, run, ticket, pr in sorted(
             (_row_time({"row_timestamp": stamp}), lane, *place)
             for start in starts
             for lane, stamp, remote, place in digests[start]["claims"]
@@ -1312,13 +1327,13 @@ def lane_rows(
         host_state=host_state,
         runner_refused=runner_refused,
         open_claims=tuple(
-            ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket)
-            for lane, (at, host, run, ticket) in newest_claim.items()
+            ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket, pr=pr)
+            for lane, (at, host, run, ticket, pr) in newest_claim.items()
             if run and not terminal_at.get(lane, at) > at
         ),
         remote_claims=tuple(
-            ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket)
-            for lane, (at, host, run, ticket) in newest_claim.items()
+            ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket, pr=pr)
+            for lane, (at, host, run, ticket, pr) in newest_claim.items()
             if host
         ),
         claimed_tickets=claimed_tickets,
@@ -2058,6 +2073,15 @@ def queue_owed_readings(
     return answer
 
 
+def read_second_reader_limits(
+    overlay_id: str,
+    environ: Mapping[str, str],
+    store: ProtocolOverlayStore | None = None,
+) -> ModelSecondReaderLimits:
+    """The settings store's limits of the second-reader read, with no default."""
+    return load_store_setting(overlay_id, ModelSecondReaderLimits, environ, store=store)
+
+
 def queue_second_reader_lines(
     config: Mapping[str, Any],
     queue: HandlerFloorFillWorkQueue,
@@ -2065,6 +2089,8 @@ def queue_second_reader_lines(
     now: Callable[[], datetime],
     lanes: ModelLaneRows,
     lanes_window: tuple[datetime, datetime],
+    *,
+    limits_store: ProtocolOverlayStore | None = None,
 ) -> tuple[str, ...]:
     """Load one line for each draft whose lane asked for a second reader, once per head (OMN-27838).
 
@@ -2080,7 +2106,6 @@ def queue_second_reader_lines(
         *map(str, rows_config["command_args"]),
     ]
     lanes_since, until = lanes_window
-    since = until - timedelta(seconds=int(declared["lookback_seconds"]))
     phrase = str(declared["phrase"])
     watcher = env.get(WATCHER_STATE_ENV, "").strip() or str(state["watcher_state"])
     prs = json.loads(Path(watcher).read_text(encoding="utf-8"))["prs"]
@@ -2091,6 +2116,10 @@ def queue_second_reader_lines(
     # No open draft, no one can be waiting: the ledger is not read.
     if not any(d.draft and d.state.upper() == "OPEN" for d in drafts.values()):
         return ()
+    limits = read_second_reader_limits(
+        str(declared["limits_overlay"]), env, store=limits_store
+    )
+    since = until - timedelta(seconds=limits.lookback_seconds)
     asking = _status_rows(
         rows_config, argv, since, until, ("MSG", "TERMINAL"), str(declared["term"])
     )
@@ -2128,7 +2157,7 @@ def queue_second_reader_lines(
             rows=tuple(ModelSecondReaderRow.model_validate(row) for row in asking),
             drafts=drafts,
             read_at=now(),
-            max_lines=int(declared["max_lines_per_pass"]),
+            max_lines=limits.max_lines_per_pass,
             phrase=phrase,
             line_host=str(declared["line_host"]),
         ),
@@ -2300,7 +2329,13 @@ def _answer(
         # Before the lease, so this pass can take the line. A read that fails never stops the plan.
         try:
             second_unread = queue_second_reader_lines(
-                config, queue, env, now, lanes, (since, until)
+                config,
+                queue,
+                env,
+                now,
+                lanes,
+                (since, until),
+                limits_store=limits_store,
             )
         except (
             LaneQueueError,
@@ -2329,6 +2364,7 @@ def _answer(
             draft_pr=drafts_from_config(config["pr_state"]),
             on_refused=batch.refused(),
             busy_tickets=running_tickets(lanes),
+            busy_prs=running_prs(lanes),
             no_host=lanes.no_host,
             host_state=lanes.host_state,
             runner_refused=lanes.runner_refused,

@@ -858,6 +858,18 @@ def _ac1_source_only_release(links: Path, name: str, sentinel: Path) -> None:
         archive.add(source, arcname=source.name)
 
 
+def _with_build_number(filename: str) -> str:
+    """The same wheel filename with build number 1.
+
+    When PyPI holds the candidate's version too, pip takes PyPI's copy over an equal one
+    in --find-links. A build number ranks the candidate above it, so the candidate is
+    what gets installed and judged.
+    """
+    name, version, *tags = filename.split("-")
+    assert len(tags) == 3, f"not a wheel filename without a build number: {filename}"
+    return "-".join([name, version, "1", *tags])
+
+
 def _files_differing_from_wheel(prefix: Path, wheel: Path) -> list[str]:
     """Files of `wheel` that are missing or differ in the environment at `prefix`.
 
@@ -1571,7 +1583,7 @@ def test_one_package_uv_and_pipx(tmp_path: Path) -> None:
     links = tmp_path / "links"
     links.mkdir()
     for built in wheel.parent.glob("*.whl"):
-        shutil.copy2(built, links / built.name)
+        shutil.copy2(built, links / _with_build_number(built.name))
     pinned, capped = _ac3_split_requirements(requires)
     assert pinned, requires
     for name, pin in pinned:

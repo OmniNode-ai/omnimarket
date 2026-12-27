@@ -43,6 +43,7 @@ from omnimarket.handlers.floor_projection.snapshot_source import (
     OpenBus,
     ProtocolTopicEndReader,
 )
+from omnimarket.handlers.operating_limits import read_limits
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
 from omnimarket.handlers.process_environment import process_environment
 from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
@@ -57,6 +58,7 @@ from omnimarket.models.model_dod_verify_state import (
     EnumEvidenceCheckStatus,
     EnumEvidenceUnverifiableCause,
 )
+from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
 from omnimarket.models.model_ticket_io import ModelCreateTicketResult
 from omnimarket.models.readings_owed import ModelReadingsOwedList
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
@@ -113,6 +115,8 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_requireme
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
     RunningImageLabels,
+    read_registry_address,
+    read_running_image_settings,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_proof import (
     with_declared_sources,
@@ -246,6 +250,14 @@ class DodReading(tuple[str | None, str | None, tuple[ModelCheckResult, ...]]):
 def _state_unread_reason(state: Mapping[str, object]) -> str | None:
     """Why dod_verify says it could not read the ticket: a check's cause, else the run's."""
     raw = state.get("checks")
+    # OMN-28340: a gate that read no bounds ran no check, so the ticket was not judged.
+    for item in raw if isinstance(raw, list) else []:
+        if (
+            isinstance(item, Mapping)
+            and item.get("unverifiable_cause")
+            == EnumEvidenceUnverifiableCause.GATE_BOUNDS_UNREAD
+        ):
+            return str(item.get("message") or "the gate's bounds were not read")[:300]
     for item in raw if isinstance(raw, list) else []:
         if (
             isinstance(item, Mapping)
@@ -352,12 +364,19 @@ def _error_name(exc: BaseException) -> str:
     return name if root is exc else f"{name}: {type(root).__name__}"
 
 
+LIMITS_RECORD = "sprint_closer_limits"
+
+
+def read_closer_limits() -> ModelSprintCloserRunLimits:
+    """The closer's limits, read now; :class:`LimitsUnreadError` names what was not read."""
+    return read_limits(LIMITS_RECORD, ModelSprintCloserRunLimits)
+
+
 class ProtocolSprintCloserSources(Protocol):
-    batch_width: int
-    run_budget_seconds: int
     publish_max_attempts: int
 
     def ticket_read_limits(self) -> ModelSprintCloserLimits: ...
+    def start_run(self) -> ModelSprintCloserRunLimits: ...
 
     def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]: ...
 
@@ -374,6 +393,7 @@ CLOSED_STATES = frozenset({"Done", "Canceled", "Cancelled", "Duplicate"})
 STATE_FILE = "closer-comments.json"
 # One key, so a reader of the topic's newest record per key holds the newest run's list.
 READINGS_OWED_KEY = b"sprint-closer-readings-owed"
+READINGS_OWED_HELD_BY_DRY_RUN = "a dry run sends no list of owed readings"
 READ_ORDER_FILE = "closer-read-order.json"
 UNREAD_FILE = "closer-read-unread.json"
 
@@ -503,7 +523,8 @@ class BusTicketCall:
 
     bus_lane: str = "dev"
     lane: str = "sprint-closer-workflow"
-    timeout_seconds: float = 90.0
+    # The stored ticket call time; None until a run has read it.
+    timeout_seconds: float | None = None
     call: ProtocolTicketWriteCall | None = None
     # Reads the stored approval; asked anew for every write.
     approval: Callable[[], ModelLiveApprovalReading] = read_live_write_approval
@@ -525,6 +546,8 @@ class BusTicketCall:
     def _call(self) -> ProtocolTicketWriteCall:
         if self.call is not None:
             return self.call
+        if self.timeout_seconds is None:
+            raise RuntimeError(f"the ticket call time of {LIMITS_RECORD} was not read")
         return bus_ticket_call(bus_lane=self.bus_lane, timeout_s=self.timeout_seconds)
 
     def __call__(self, payload: dict[str, object]) -> dict[str, object]:
@@ -657,7 +680,8 @@ class DodVerifyCall:
     home_root: Path
     python: str = sys.executable
     extra_pythonpath: str | None = None
-    timeout_seconds: int = 900
+    # The stored verification time; None until a run has read it.
+    timeout_seconds: int | None = None
     # Contract-declared settings handed to the dod_verify process over this process's environment.
     child_env: Mapping[str, str] | None = None
     # A lab check is answered from its recorded run, so the verifier is told to start none.
@@ -674,6 +698,8 @@ class DodVerifyCall:
     def _run(
         self, ticket_id: str, cwd: Path
     ) -> tuple[int, dict[str, object] | None, str]:
+        if self.timeout_seconds is None:
+            raise RuntimeError(f"the verification time of {LIMITS_RECORD} was not read")
         env = dict(os.environ)
         # The hosted verifier refuses without the overlay's DOD_VERIFY_START_BUDGET_S
         # (no default); this copy of the runtime's environment carries it to the child.
@@ -769,34 +795,33 @@ class LiveSprintCloserSources:
             str(_declared_closer_setting("readings_owed_publish_max_attempts"))
         )
     )
-    # Tickets read at once, and the seconds after which a run starts no new ticket.
-    batch_width: int = field(
-        default_factory=lambda: int(_contract_default("ONEX_SPRINT_CLOSER_BATCH_WIDTH"))
-    )
-    run_budget_seconds: int = field(
-        default_factory=lambda: int(
-            _contract_default("ONEX_SPRINT_CLOSER_RUN_BUDGET_S")
-        )
-    )
     # The stored time limits of a ticket read, read when asked; a value not stored refuses.
     ticket_read_limits: Callable[[], ModelSprintCloserLimits] = read_ticket_read_limits
-    # A ticket left only by checks that can run later is read again: the wait before each new read, the reads in
-    # all, and the seconds of the activity limit no read may use, kept for the ticket's writes.
-    unrun_retry_wait_seconds: int = field(
-        default_factory=lambda: int(
-            _contract_default("ONEX_SPRINT_CLOSER_UNRUN_RETRY_WAIT_S")
-        )
+    # Reads the stored limits; called at the start of every run, never at construction.
+    limits_reader: Callable[[], ModelSprintCloserRunLimits] = field(
+        default=lambda: read_closer_limits()
     )
-    unrun_max_tries: int = field(
-        default_factory=lambda: int(
-            _contract_default("ONEX_SPRINT_CLOSER_UNRUN_MAX_TRIES")
-        )
-    )
-    unrun_write_reserve_seconds: int = field(
-        default_factory=lambda: int(
-            _contract_default("ONEX_SPRINT_CLOSER_UNRUN_WRITE_RESERVE_S")
-        )
-    )
+    # The limits of the latest run; None until one has read them.
+    limits: ModelSprintCloserRunLimits | None = None
+
+    def use_limits(self, limits: ModelSprintCloserRunLimits) -> None:
+        """Hand a run's limits to the readers that enforce them."""
+        self.limits = limits
+        if isinstance(self.dod, DodVerifyCall):
+            self.dod.timeout_seconds = limits.verify_timeout_s
+            self.dod.child_env = {
+                **(self.dod.child_env or {}),
+                "DOD_VERIFY_CHECK_TIMEOUT_S": str(limits.check_timeout_s),
+            }
+        run = getattr(self.linear, "run", None)
+        if isinstance(run, BusTicketCall):
+            run.timeout_seconds = limits.ticket_call_timeout_s
+
+    def start_run(self) -> ModelSprintCloserRunLimits:
+        """Read the limits from the store and use them; raises before anything is read of a ticket."""
+        limits = self.limits_reader()
+        self.use_limits(limits)
+        return limits
 
     def _pr_facts(
         self, ticket_id: str, state: Mapping[str, object] | None
@@ -912,6 +937,10 @@ class LiveSprintCloserSources:
         self.readings_owed_publisher(owed)
 
     def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
+        if plan.limits is None:
+            self.start_run()
+        else:
+            self.use_limits(plan.limits)
         if plan.ticket_ids:
             return list(plan.ticket_ids)
         ids = self.linear.open_issue_ids(plan.project_id)
@@ -926,26 +955,28 @@ class LiveSprintCloserSources:
         and its processes are cut at that limit. A new read that returns no check keeps the earlier reading, so the
         ticket is left naming why its checks did not run.
         """
+        limits = self.limits
+        assert limits is not None  # run_ticket reads them first
         deadline = (
-            started + plan.activity_timeout_seconds - self.unrun_write_reserve_seconds
+            started + plan.activity_timeout_seconds - limits.unrun_write_reserve_s
         )
         before = time.monotonic()
         reading = self.dod.run(ticket_id)
         longest = time.monotonic() - before
         waited = False
-        for attempt in range(2, self.unrun_max_tries + 1):
+        for attempt in range(2, limits.unrun_max_tries + 1):
             if not only_retryable_unrun(reading[2]):
                 break
-            if time.monotonic() + self.unrun_retry_wait_seconds + longest > deadline:
+            if time.monotonic() + limits.unrun_retry_wait_s + longest > deadline:
                 break
             logger.info(
                 "%s: checks unrun for a passing cause; read %d of %d after %ds",
                 ticket_id,
                 attempt,
-                self.unrun_max_tries,
-                self.unrun_retry_wait_seconds,
+                limits.unrun_max_tries,
+                limits.unrun_retry_wait_s,
             )
-            time.sleep(self.unrun_retry_wait_seconds)
+            time.sleep(limits.unrun_retry_wait_s)
             waited = True
             before = time.monotonic()
             again = self.dod.run(ticket_id, deadline=deadline)
@@ -1017,6 +1048,10 @@ class LiveSprintCloserSources:
             f"set Done did not read back as Done: the ticket reads {read_back or 'no state'}",
         )
 
+    def _marked_order(self, plan: ModelSprintCloserPlan) -> TicketReadOrder | None:
+        """The order this run marks: none when its plan is dry, so a preview leaves the next live run's order as it was."""
+        return None if plan.dry_run else self.read_order
+
     def _unread(
         self,
         plan: ModelSprintCloserPlan,
@@ -1024,10 +1059,10 @@ class LiveSprintCloserSources:
         reason: str,
         assignee: str | None = None,
     ) -> ModelTicketOutcome:
-        """The ticket was not read: it is not judged, nothing is written, and the next run takes it first."""
+        """The ticket was not read: it is not judged, nothing is written, and after a live run the next takes it first."""
         logger.warning("%s: ticket not read: %s", ticket_id, reason)
-        if self.read_order:
-            self.read_order.mark_unread(ticket_id)
+        if order := self._marked_order(plan):
+            order.mark_unread(ticket_id)
         return ModelTicketOutcome(
             ticket_id=ticket_id,
             assignee=assignee,
@@ -1040,16 +1075,21 @@ class LiveSprintCloserSources:
     def run_ticket(
         self, plan: ModelSprintCloserPlan, ticket_id: str
     ) -> ModelTicketOutcome:
+        if plan.limits is None:
+            self.start_run()
+        else:
+            self.use_limits(plan.limits)
         started = time.monotonic()
         # Numbered before the read, so a ticket whose activity fails does not stay first.
-        if self.read_order:
-            self.read_order.mark(ticket_id)
+        order = self._marked_order(plan)
+        if order:
+            order.mark(ticket_id)
         try:
             issue = self.linear.read_issue(ticket_id)
         except RuntimeError as exc:
             return self._unread(plan, ticket_id, str(exc))
-        if self.read_order:
-            self.read_order.mark_read(ticket_id)
+        if order:
+            order.mark_read(ticket_id)
         reading: tuple[str | None, str | None, tuple[ModelCheckResult, ...]] | None = (
             None
         )
@@ -1173,6 +1213,15 @@ class LiveSprintCloserSources:
         )
 
 
+def readings_owed_held_reason(dry_run: bool) -> str | None:
+    """Why a run with this plan sends no list of owed readings, or None when it sends one.
+
+    The run by hand and the workflow both ask here. The reader of the topic loads work from the newest list, so a dry
+    run puts none there.
+    """
+    return READINGS_OWED_HELD_BY_DRY_RUN if dry_run else None
+
+
 def readings_owed_publication_error(
     sources: ProtocolSprintCloserSources, owed: ModelReadingsOwedList
 ) -> str | None:
@@ -1226,8 +1275,18 @@ def _declared_running_receipts() -> dict[str, dict[str, str]]:
     return declared
 
 
+def _registry_address_name() -> str:
+    """The settings-store name the lab rollout's contract declares for its registry address: one stored value."""
+    text = (
+        resources.files("omnimarket.nodes.node_lab_rollout_scheduled_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    return str(yaml.safe_load(text)["settings_store"]["registry_url"])
+
+
 def _running_image_declared() -> dict[str, Any]:
-    """The pod the node's contract says runs the runtime, for ``RunningImageLabels``."""
+    """The pod the node's contract says runs the runtime, and the folder the rollout's setting is held in."""
     text = (
         resources.files("omnimarket.nodes.node_sprint_closer_effect")
         .joinpath("contract.yaml")
@@ -1237,6 +1296,7 @@ def _running_image_declared() -> dict[str, Any]:
     return {
         "deployment": str(declared["deployment"]),
         "timeout_seconds": int(declared["timeout_seconds"]),
+        "registry_setting_folder": str(declared["registry_setting_folder"]),
     }
 
 
@@ -1270,10 +1330,16 @@ def live_sources_from_env(
     def setting(name: str) -> str:
         return os.environ.get(name, "").strip() or _contract_default(name)
 
+    def window() -> float:
+        if sources.limits is None:
+            raise RuntimeError(
+                f"the projection read time of {LIMITS_RECORD} was not read"
+            )
+        return sources.limits.projection_read_timeout_s
+
     topic = setting("ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_TOPIC")
     bus_lane = setting("ONEX_SPRINT_CLOSER_BUS_LANE")
     bootstrap = os.environ.get("ONEX_SPRINT_CLOSER_KAFKA_BOOTSTRAP", "").strip() or None
-    window_s = float(setting("ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_WINDOW_S"))
     state_dir = Path(
         os.environ.get(
             "ONEX_SPRINT_CLOSER_STATE_DIR",
@@ -1287,7 +1353,7 @@ def live_sources_from_env(
             bus_lane=bus_lane,
             kafka_bootstrap=bootstrap,
             root=workspace_root(os.environ),
-            window_s=window_s,
+            window_s=window(),
         )
 
     def read_readings() -> Sequence[bytes]:
@@ -1299,7 +1365,7 @@ def live_sources_from_env(
                 root=workspace_root(process_environment()),
             ),
             (setting("ONEX_SPRINT_CLOSER_CRITERION_READINGS_TOPIC"),),
-            window_s,
+            window(),
         )
         return rows
 
@@ -1312,6 +1378,9 @@ def live_sources_from_env(
 
     closeout = None
     if closeout_node is not None and verifier_receipt is not None:
+        running_image = _running_image_declared()
+        registry_folder = running_image.pop("registry_setting_folder")
+        registry_name = _registry_address_name()
         closeout = CloseoutDecision(
             node=closeout_node,
             verifier_receipt=verifier_receipt,
@@ -1320,10 +1389,11 @@ def live_sources_from_env(
             verdicts=DoneVerdictStore(state_dir),
             receipts=build_runtime_receipts(process_environment()),
             image_labels=RunningImageLabels(
-                kubectl=setting("ONEX_SPRINT_CLOSER_KUBECTL"),
-                registry_url=setting("ONEX_SPRINT_CLOSER_REGISTRY_URL"),
-                namespace=setting("ONEX_SPRINT_CLOSER_RUNTIME_NAMESPACE"),
-                **_running_image_declared(),
+                settings=read_running_image_settings,
+                registry_address=lambda: read_registry_address(
+                    registry_name, registry_folder
+                ),
+                **running_image,
             ),
             plugin_record=Path(
                 setting("ONEX_SPRINT_CLOSER_PLUGIN_RECORD")
@@ -1357,11 +1427,11 @@ def live_sources_from_env(
                 root=workspace_root(process_environment()),
             ),
             record_topics(),
-            window_s,
+            window(),
         )
         return receipts, requests
 
-    return LiveSprintCloserSources(
+    sources = LiveSprintCloserSources(
         recorded_runs=read_runs,
         readings_owed_publisher=publish_owed,
         linear=LinearTicketNode(BusTicketCall(), state_dir),
@@ -1369,7 +1439,6 @@ def live_sources_from_env(
             home_root=home_root,
             python=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHON", sys.executable),
             extra_pythonpath=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHONPATH"),
-            child_env={name: setting(name) for name in ("DOD_VERIFY_CHECK_TIMEOUT_S",)},
             lab_checks_by_record=True,
         ),
         integration_rows=read_rows,
@@ -1378,11 +1447,5 @@ def live_sources_from_env(
         overlay=overlay,
         read_order=TicketReadOrder(state_dir),
         closeout=closeout,
-        batch_width=int(setting("ONEX_SPRINT_CLOSER_BATCH_WIDTH")),
-        run_budget_seconds=int(setting("ONEX_SPRINT_CLOSER_RUN_BUDGET_S")),
-        unrun_retry_wait_seconds=int(setting("ONEX_SPRINT_CLOSER_UNRUN_RETRY_WAIT_S")),
-        unrun_max_tries=int(setting("ONEX_SPRINT_CLOSER_UNRUN_MAX_TRIES")),
-        unrun_write_reserve_seconds=int(
-            setting("ONEX_SPRINT_CLOSER_UNRUN_WRITE_RESERVE_S")
-        ),
     )
+    return sources

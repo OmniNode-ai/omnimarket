@@ -35,6 +35,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
     ModelSecondReaderDraft,
+    ModelSecondReaderLimits,
     ModelSecondReaderRequest,
     ModelSecondReaderRow,
 )
@@ -60,6 +61,21 @@ kept = [
 ]
 print(json.dumps({"status": "ok", "truncated": False, "rows": kept}))
 """
+
+
+_REAL_LIMITS = fill.read_second_reader_limits
+
+
+@pytest.fixture(autouse=True)
+def _stored_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The settings store holds the read's limits; a test of the store itself puts the real read back."""
+    monkeypatch.setattr(
+        fill,
+        "read_second_reader_limits",
+        lambda *_args, **_kwargs: ModelSecondReaderLimits(
+            lookback_seconds=172800, max_lines_per_pass=4
+        ),
+    )
 
 
 def _git(clone: Path, *args: str) -> str:
@@ -327,18 +343,76 @@ def test_a_head_with_no_delivers_list_is_named_and_loads_nothing(
     assert "SECOND-READER-UNREAD" in capsys.readouterr().err
 
 
-def test_a_pass_loads_no_more_than_the_contract_allows(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("lookback_seconds", "max_lines_per_pass", "loaded"),
+    [(172800, 4, 1), (172800, 0, 0), (60, 4, 0)],
+)
+def test_the_stored_limits_bound_the_read(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lookback_seconds: int,
+    max_lines_per_pass: int,
+    loaded: int,
 ) -> None:
-    real = fill.load_queue_config
+    limits = ModelSecondReaderLimits(
+        lookback_seconds=lookback_seconds, max_lines_per_pass=max_lines_per_pass
+    )
+    monkeypatch.setattr(fill, "read_second_reader_limits", lambda *_a, **_k: limits)
+    since: list[datetime] = []
+    real = fill._status_rows
 
-    def none_allowed(root: str) -> dict[str, Any]:
-        config = real(root)
-        config["second_reader_lines"]["max_lines_per_pass"] = 0
-        return config
+    def rows(
+        config: Any, argv: Any, start: datetime, until: datetime, *rest: Any
+    ) -> list[dict[str, Any]]:
+        if rest and rest[-1] == "second reader":
+            since.append(start)
+            # The stand-in ledger ignores the window, so it is applied here.
+            return [
+                row
+                for row in real(config, argv, start, until, *rest)
+                if row["raw_row"].partition(" | ")[0] >= f"{start:%Y-%m-%dT%H:%M:%SZ}"
+            ]
+        return real(config, argv, start, until, *rest)
 
-    monkeypatch.setattr(fill, "load_queue_config", none_allowed)
+    monkeypatch.setattr(fill, "_status_rows", rows)
+    assert len(_Draft(tmp_path).plan()) == loaded
+    assert len(since) == 1
+    age = datetime.now(UTC) - since[0]
+    assert abs(age.total_seconds() - lookback_seconds) < 120
+
+
+def test_no_stored_record_loads_nothing_and_names_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def unheld(overlay_id: str, environ: Any, store: Any = None) -> Any:
+        return _REAL_LIMITS(overlay_id, {}, store=store)
+
+    monkeypatch.setattr(fill, "read_second_reader_limits", unheld)
     assert _Draft(tmp_path).plan() == []
+    said = capsys.readouterr().err
+    assert "SECOND-READER-UNREAD pass failed" in said
+    assert "second_reader_limits" in said
+
+
+def test_the_set_verb_declares_every_stored_key() -> None:
+    path = (
+        Path(fill.__file__).parents[1]
+        / "node_overlay_setting_set_effect"
+        / "contract.yaml"
+    )
+
+    def entries(node: Any) -> list[dict[str, Any]]:
+        if isinstance(node, dict):
+            own = [node] if node.get("overlay_id") == "second_reader_limits" else []
+            return own + [e for value in node.values() for e in entries(value)]
+        if isinstance(node, list):
+            return [e for value in node for e in entries(value)]
+        return []
+
+    declared = entries(yaml.safe_load(path.read_text()))
+    assert [e["key"] for e in declared] == list(ModelSecondReaderLimits.model_fields)
 
 
 def test_a_head_whose_line_ended_is_not_answered_again(tmp_path: Path) -> None:

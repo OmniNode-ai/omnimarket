@@ -14,6 +14,7 @@ import pytest
 from pydantic import JsonValue
 
 from omnimarket.handlers.ticket.ticket_cli import load_ticket_topics
+from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
 from omnimarket.models.scm import ModelScmBusReceipt, ModelScmTerminal
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
 from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
@@ -32,6 +33,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_call import (
     TicketBusCallError,
 )
+from tests.helpers.operating_limits import limits
 from tests.nodes.node_sprint_closer_effect.closer_seam import approval_of
 
 pytestmark = pytest.mark.unit
@@ -190,7 +192,9 @@ def test_the_default_call_binds_the_dev_lane_and_the_timeout(
         )
 
     monkeypatch.setattr(sources, "bus_ticket_call", fake_bus_ticket_call)
-    BusTicketCall()({"operation": "read", "ticket_id": "OMN-7", "idempotency_key": "k"})
+    BusTicketCall(timeout_seconds=90.0)(
+        {"operation": "read", "ticket_id": "OMN-7", "idempotency_key": "k"}
+    )
     assert seen == {"bus_lane": "dev", "timeout_s": 90.0}
 
 
@@ -211,6 +215,9 @@ def test_the_closer_carries_no_direct_linear_access() -> None:
 
 class FailingFirstTicketSources:
     """The first ticket's close attempt raises (a refused Done write, a failed terminal); the second closes."""
+
+    def start_run(self) -> ModelSprintCloserRunLimits:
+        return limits()
 
     def list_ticket_ids(self, plan: object) -> list[str]:
         return ["OMN-1", "OMN-2"]

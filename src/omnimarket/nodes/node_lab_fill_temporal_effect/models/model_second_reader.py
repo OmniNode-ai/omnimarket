@@ -9,6 +9,19 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class ModelSecondReaderLimits(BaseModel):
+    """The ``second_reader_limits`` record of the settings store, which holds the only values."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lookback_seconds: int = Field(
+        ge=1, description="Seconds of ledger rows read for a request."
+    )
+    max_lines_per_pass: int = Field(
+        ge=0, description="Reading lines one plan pass may load."
+    )
+
+
 class ModelSecondReaderRow(BaseModel):
     """One ledger row whose text may ask for a second reader."""
 
@@ -62,6 +75,7 @@ class ModelSecondReaderResult(BaseModel):
 
 __all__ = [
     "ModelSecondReaderDraft",
+    "ModelSecondReaderLimits",
     "ModelSecondReaderLine",
     "ModelSecondReaderRequest",
     "ModelSecondReaderResult",
