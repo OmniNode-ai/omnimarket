@@ -38,7 +38,12 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: Direct Python invocation by the landing controller.
+  external_trigger: Direct Python invocation of the handler.
+  on_demand:
+    command: >-
+      uv run python -c 'import sys; from omnimarket.nodes.node_landing_placement_wait_effect import NodeLandingPlacementWaitEffect as N, models as m;
+      print(N().handle(m.ModelLandingPlacementWaitRequest.model_validate_json(sys.argv[1])).model_dump_json())' '<request json>'
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful
