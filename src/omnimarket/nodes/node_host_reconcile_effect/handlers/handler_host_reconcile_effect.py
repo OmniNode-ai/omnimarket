@@ -1607,8 +1607,9 @@ class _ReconcilePass:
             self.guards()
             self.pinned_tree_pass()
             self.required_input_pass()
-            code: Literal[0, 2, 3, 4, 5, 6] = self.finish(governed, sp)
+            # Before finish, so the verdict lines stay the last diagnostics.
             self.unit_sweep_pass()
+            code: Literal[0, 2, 3, 4, 5, 6] = self.finish(governed, sp)
             if self.missing_inputs and code == 0:
                 code = 2
         except (OSError, ValueError, SyntaxError, yaml.YAMLError) as exc:
