@@ -14,11 +14,12 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import suppress
 from pathlib import Path
+
+from omnimarket.handlers.lock_environment import remove_tree
 
 Runner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
 
@@ -136,7 +137,7 @@ def prune_branch_installs(
     lines = ""
     for folder in newest_first[extra_revisions:]:
         try:
-            shutil.rmtree(folder)
+            remove_tree(folder)
         except OSError as exc:
             lines += f"could not remove superseded revision folder {folder}: {exc}\n"
         else:
