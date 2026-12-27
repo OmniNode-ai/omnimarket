@@ -30,6 +30,9 @@ handler_routing:
       handler:
         name: NodeDatabaseSweep
         module: omnimarket.nodes.node_database_sweep.handlers.handler_database_sweep
+      # The handler also takes the runtime tick, so the command's model is named
+      # here: the wired runtime validates the command into it.
+      event_model: omnimarket.nodes.node_database_sweep.handlers.handler_database_sweep.DatabaseSweepRequest
     # The table sizes schedule. Same handler class as the sweep operation: the
     # elapsed-time stamp is per-instance state.
     - operation: database_sweep.table_sizes_scheduled_run

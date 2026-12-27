@@ -34,6 +34,9 @@ handler_routing:
       handler:
         name: NodeRetentionCleanup
         module: omnimarket.nodes.node_retention_cleanup.handlers.handler_retention_cleanup
+      # The handler also takes the runtime tick, so the command's model is named
+      # here: the wired runtime validates the command into it.
+      event_model: omnimarket.nodes.node_retention_cleanup.handlers.handler_retention_cleanup.RetentionCleanupRequest
     - operation: retention_cleanup.references
       handler:
         name: HandlerRetentionReferences

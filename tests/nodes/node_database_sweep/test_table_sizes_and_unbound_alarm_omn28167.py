@@ -6,12 +6,19 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import json
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 import pytest
 import yaml
+from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
+from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
+from omnibase_infra.runtime.auto_wiring.discovery import discover_contracts_from_paths
+from omnibase_infra.runtime.auto_wiring.handler_wiring import wire_from_manifest
+from omnibase_infra.runtime.auto_wiring.models import ModelAutoWiringManifest
+from omnibase_infra.runtime.message_dispatch_engine import MessageDispatchEngine
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.nodes.node_consumer_flow_prune_effect.handlers.handler_consumer_flow_prune import (
@@ -236,3 +243,91 @@ def test_scheduled_prune_with_no_binding_raises_the_named_alarm(
     assert result is not None
     assert result.alarm == alarm
     assert f"ALARM {alarm}" in caplog.text
+
+
+async def _over_bus(
+    payload: dict[str, object],
+    *,
+    topic: str | None = None,
+    path: Path = _CONTRACT,
+) -> dict[str, Any]:
+    """Publish to the node wired as the kernel wires it (in-memory bus); read the answer."""
+    contract = yaml.safe_load(path.read_text())
+    command_topic = contract["event_bus"]["subscribe_topics"][0]
+    completed_topic = contract["terminal_event"]
+    manifest = discover_contracts_from_paths([path])
+    assert not manifest.errors, manifest.errors
+    bus = EventBusInmemory(environment="db-sweep", group="db-sweep")
+    await bus.start()
+    completed: asyncio.Queue[bytes] = asyncio.Queue()
+
+    async def collect(message: object) -> None:
+        completed.put_nowait(bytes(getattr(message, "value", b"")))
+
+    await bus.subscribe(completed_topic, on_message=collect, group_id="probe")
+    engine = MessageDispatchEngine()
+    report = await wire_from_manifest(
+        ModelAutoWiringManifest(contracts=tuple(manifest.contracts)),
+        engine,
+        event_bus=bus,
+        environment="local",
+    )
+    assert report.total_failed == 0
+    engine.freeze()
+    envelope: ModelEventEnvelope[object] = ModelEventEnvelope(
+        payload=payload, correlation_id=uuid4(), envelope_timestamp=_NOW
+    )
+    await bus.publish(
+        topic or command_topic, None, envelope.model_dump_json().encode("utf-8"), None
+    )
+    try:
+        raw = await asyncio.wait_for(completed.get(), timeout=10)
+    finally:
+        await bus.close()
+    answer: dict[str, Any] = json.loads(raw)["payload"]
+    return answer
+
+
+def test_table_sizes_command_over_the_bus_answers_each_declared_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in _ENV:
+        monkeypatch.delenv(name, raising=False)
+    answer = asyncio.run(_over_bus({"table_sizes": True}))
+
+    declared = [entry["name"] for entry in _declared()["databases"]]
+    assert [d["database"] for d in answer["table_size_results"]] == declared
+
+
+def test_claim_count_command_over_the_bus_reaches_the_claim_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in _ENV:
+        monkeypatch.delenv(name, raising=False)
+    answer = asyncio.run(_over_bus({"claim_delivery_id": str(uuid4())}))
+
+    assert answer["claim_read_error"]
+    assert answer["claim_row_count"] is None
+
+
+def test_runtime_tick_over_the_bus_answers_the_declared_databases(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in _ENV:
+        monkeypatch.delenv(name, raising=False)
+    tick = _tick(_NOW).model_dump(mode="json")
+    answer = asyncio.run(_over_bus(tick, topic="onex.intent.platform.runtime-tick.v1"))
+
+    declared = [entry["name"] for entry in _declared()["databases"]]
+    assert [d["database"] for d in answer["table_size_results"]] == declared
+
+
+def test_cleanup_command_over_the_bus_with_no_database_raises_the_named_alarm() -> None:
+    answer = asyncio.run(
+        _over_bus(
+            {"db_url": ""}, path=_NODES / "node_retention_cleanup" / "contract.yaml"
+        )
+    )
+
+    assert answer["status"] == "error"
+    assert answer["alarm"] == _ALARM
