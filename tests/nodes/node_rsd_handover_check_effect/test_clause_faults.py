@@ -37,6 +37,7 @@ from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_c
     ModelRsdRepositoryChecks,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.runtime_rsd_handover_check import (
+    build_request,
     load_policy,
     resolve_policy,
 )
@@ -384,6 +385,7 @@ def test_clause_fault_caught_for_the_right_reason_time_limit(
         (_set_fault("file", "scripts/ci/run.py"), "fault-touches-protected-file"),
         (_set_fault("file", "contracts/OMN-1.yaml"), "fault-touches-protected-file"),
         (_set_fault("file", CLAUSE_FILE), "fault-touches-protected-file"),
+        (_set_fault("file", "docs/evidence/run.json"), "fault-touches-protected-file"),
         (_set_fault("file", "../outside.py"), "fault-touches-protected-file"),
         (lambda d: _first(d).update(item="dod-other"), "item-not-bound"),
         (lambda d: d["criteria"].append(d["criteria"][0]), "duplicate-criterion"),
@@ -411,6 +413,26 @@ def test_clause_file_is_pinned_to_the_code_head(tmp_path: Path) -> None:
     assert _line(_report(root), "refused").startswith(
         "clause-faults: refused another-head"
     )
+
+
+def test_clause_file_is_pinned_to_a_clean_head(tmp_path: Path) -> None:
+    """An uncommitted file is not the head the clause file pins."""
+    root = _repo(tmp_path)
+    _write(root, "src/shapes/extra.py", "X = 1\n")
+
+    report = _report(root)
+
+    assert "the worktree is not clean" in _line(report, "not judged")
+    assert (report.caught, report.not_caught, report.unproven) == (0, 0, 0)
+
+
+def test_every_delivered_criterion_is_counted_once_when_named_twice(
+    tmp_path: Path,
+) -> None:
+    report = _report(_repo(tmp_path, delivers=("AC1", "AC2", "AC2")))
+
+    assert sum(x.startswith("clause-faults: AC2 ") for x in report.lines) == 1
+    assert "total criteria=2 " in _line(report, "total")
 
 
 def test_every_delivered_criterion_is_counted_with_unchanged_evidence(
@@ -509,6 +531,24 @@ def test_clause_limits_come_from_the_store_and_cap_the_faults(tmp_path: Path) ->
 
     assert "over the limit of 1" in _line(report, "AC1 [2]")
     assert (report.caught, report.not_caught, report.unproven) == (1, 0, 3)
+
+
+def test_clause_limits_come_from_the_store_into_the_request(tmp_path: Path) -> None:
+    """The command's request carries what the store holds, not only the read policy."""
+
+    class _Store:
+        async def read_current(self, overlay_id: str) -> dict[str, Any]:
+            return {
+                "document": {
+                    "clause_fault_time_limit_s": 7,
+                    "clause_faults_per_criterion_max": 3,
+                }
+            }
+
+    request = build_request("OMN-1", str(tmp_path), "HEAD~1", store=_Store())
+
+    assert request.clause_fault_time_limit_s == 7
+    assert request.clause_faults_per_criterion_max == 3
 
 
 def test_clause_limits_come_from_the_store_by_the_declared_names() -> None:
