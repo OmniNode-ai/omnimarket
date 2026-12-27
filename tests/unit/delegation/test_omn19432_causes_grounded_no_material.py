@@ -123,6 +123,8 @@ def test_bare_question_is_not_told_the_rule(prompt: str) -> None:
         "How come the sky is blue?",
         "Why did OMN-123 fail on run_id?",
         "Why is the sky blue?\n",
+        # No question mark and no opening "why": only the one-line rule keeps it from counting as material.
+        "Anyone know why the sky is blue",
     ],
 )
 def test_one_line_why_nothing_given_is_not_told_to_say_unknown(prompt: str) -> None:
