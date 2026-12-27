@@ -160,3 +160,33 @@ async def test_schema_step_replays_and_has_a_way_back(
         assert await _identity_columns(conn) == _IDENTITY
         await conn.execute(_sql("migrations"))
         assert await _identity_columns(conn) == [*_IDENTITY, "tenant_id"]
+
+
+@pytest.mark.integration
+async def test_database_built_with_flat_migration_074_keeps_one_row_per_tenant(
+    integration_postgres_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The flat migration 074 declares the identity as a named constraint.
+
+    After the schema step, both customers' rows for one run number are stored.
+    """
+    async with _provisioned_runner(integration_postgres_dsn) as (runner, conn):
+        await conn.execute(
+            "ALTER TABLE savings_estimates ADD CONSTRAINT "
+            "unique_savings_estimate_event UNIQUE (session_id, event_timestamp, "
+            "model_local, model_cloud_baseline)"
+        )
+        await conn.execute(_sql("migrations"))
+
+        async def _own_tenant(data: dict[str, object]) -> str:
+            return str(data["tenant_id"])
+
+        monkeypatch.setattr(runner, "_resolve_row_tenant", _own_tenant)
+        await _project_both_tenants(
+            runner, DELEGATE_SKILL_TOPIC, _delegate_skill_payload(FIRST)
+        )
+        rows = await conn.fetch(
+            "SELECT tenant_id FROM savings_estimates WHERE session_id = $1", RUN
+        )
+
+    assert sorted(row["tenant_id"] for row in rows) == sorted(_TENANTS)
