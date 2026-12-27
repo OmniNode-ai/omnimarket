@@ -9,6 +9,10 @@ node_type: effect
 contract_version: {major: 1, minor: 0, patch: 0}
 node_version: {major: 1, minor: 0, patch: 0}
 runtime_profiles: [effects]
+# Nothing starts the command yet; the first live run of this effect adds its caller (OMN-28118).
+caller_owed:
+  ticket: OMN-23734
+  criterion: AC3
 description: >-
   Reads what the retired throughput_tick.py read before its decision step: the landing controller's
   launchd state and its PID's elapsed time, the controller's newest tick lines, heartbeat and

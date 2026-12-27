@@ -30,6 +30,9 @@ from omnimarket.nodes.node_throughput_tick_decision_compute.models.model_through
     ModelThroughputTickRequest,
     ModelThroughputTickResult,
 )
+from tests.nodes.node_throughput_tick_decision_compute.parity_declarations import (
+    declaring_every_bot,
+)
 from tests.runtime_local_compat import RuntimeLocal
 
 pytestmark = pytest.mark.unit
@@ -112,7 +115,9 @@ def test_contract_declares_topics_models_handler_and_entry_point() -> None:
 
 @pytest.mark.parametrize("case", PARITY["cases"], ids=lambda c: str(c["name"]))
 def test_old_behavior_parity(case: dict[str, Any]) -> None:
-    result = HANDLER.handle(ModelThroughputTickRequest.model_validate(case["request"]))
+    result = HANDLER.handle(
+        ModelThroughputTickRequest.model_validate(declaring_every_bot(case["request"]))
+    )
     assert result.model_dump() == case["expected"]
 
 
@@ -179,6 +184,69 @@ def test_floors_refuse_to_guess_when_an_input_is_unreadable(
     assert "floors" in result.unknown
 
 
+def test_floor_leaves_out_outside_bot() -> None:
+    watcher = {
+        **HEALTHY_WATCHER,
+        "prs": {
+            **{k: v for k, v in HEALTHY_WATCHER["prs"].items() if k != "o1"},
+            "v1": {
+                "cls": "ready",
+                "facts": {
+                    "repo": "r/a",
+                    "state": "OPEN",
+                    "author": "vendor-bot[bot]",
+                    "author_is_bot": True,
+                },
+            },
+        },
+    }
+    result = HANDLER.handle(
+        ModelThroughputTickRequest.model_validate(
+            request(
+                watcher_state=watcher,
+                floors_per_repo={"r/a": 10},
+                land_like_operator=["vendor-bot[bot]"],
+            )
+        )
+    )
+    assert not [line for line in result.lines if line.startswith("MISSING floor:")]
+    assert (
+        "NOTE floors do not count bot PRs whose login the landing policy does not "
+        "declare ours: r/a 1 (vendor-bot[bot])"
+    ) in result.lines
+
+
+def test_floor_counts_a_declared_bot_as_waiting() -> None:
+    watcher = {
+        **HEALTHY_WATCHER,
+        "prs": {
+            **{k: v for k, v in HEALTHY_WATCHER["prs"].items() if k != "o1"},
+            "v1": {
+                "cls": "ready",
+                "facts": {
+                    "repo": "r/a",
+                    "state": "OPEN",
+                    "author": "app/Our-Bot",
+                    "author_is_bot": True,
+                },
+            },
+        },
+    }
+    result = HANDLER.handle(
+        ModelThroughputTickRequest.model_validate(
+            request(
+                watcher_state=watcher,
+                floors_per_repo={"r/a": 10},
+                our_bot_logins=["our-bot[bot]"],
+            )
+        )
+    )
+    assert any(
+        line.startswith("MISSING floor:r/a") and "with 1 PRs waiting" in line
+        for line in result.lines
+    )
+
+
 def test_land_like_operator_logins_compare_case_insensitively() -> None:
     watcher = {
         **HEALTHY_WATCHER,
@@ -242,7 +310,7 @@ async def test_golden_chain_over_the_bus_matches_a_captured_case(
         for c in PARITY["cases"]
         if c["expected"]["status_line"].startswith("THROUGHPUT OK")
     )
-    runtime = await _run(tmp_path, case["request"])
+    runtime = await _run(tmp_path, declaring_every_bot(case["request"]))
     result = runtime.handler_result
     assert isinstance(result, ModelThroughputTickResult)
     assert result.model_dump() == case["expected"]
