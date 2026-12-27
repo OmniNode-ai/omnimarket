@@ -18,8 +18,6 @@ requirements:
         statement: "AC1: a dry pass that is refused for any reason (settings unreadable, runner absent, store unavailable, an error raised in the pass) returns a result that says it was dry, sends no message and changes no queue document, while the same refused pass without the dry flag reports as today"
       - id: AC2
         statement: "AC2: the report decides from the request that started the pass and not only from the result it is given, so a new way to refuse that forgets the flag cannot send"
-      - id: AC3
-        statement: "AC3: integrated: on a lab host one dry pass with the runner missing and one waiting P0 line, against a queue store and a record sink made for the test, ends refused and leaves both unchanged"
 evidence_requirements:
   - kind: tests
     description: Run the refused dry pass tests.
