@@ -214,6 +214,14 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+context:
+  ac_binding_provenance:
+    dod-omn26620-ac104-growth-ratio:
+    - label: AC104
+      criterion_hash: 84a8bfedff6ff486ebf8e4042b8772e705fec45ef1d0a79a26552c2acb89e99d
+      proposed_by: lane=landing-L71280
+      accepted_by: lane=accept10-0322
+      accepted_at: '2026-12-27T03:49:04Z'
 dod_evidence:
 - id: dod-omn26620-nine-ac2
   description: 'AC2: the words of the empty prompt are never cut, at 80x24, 100x30 and 140x40, also with a very long file name, and what is typed last stays on the screen.'
