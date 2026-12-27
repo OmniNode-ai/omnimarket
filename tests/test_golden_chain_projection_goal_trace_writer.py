@@ -23,8 +23,23 @@ from uuid import UUID, uuid4
 import pytest
 import yaml
 from omnibase_infra.handlers.projection_failure_classification import is_content_failure
+from omnibase_infra.runtime.auto_wiring.handler_wiring import (
+    EVENTS_NOT_APPLICABLE_KEY,
+    _extract_count,
+    _extract_rows_refused,
+    _extract_rows_upserted,
+    _record_projection_apply,
+)
 from omnibase_infra.runtime.boundary_failure_terminal import (
     ModelBoundaryFailureTerminal,
+)
+from omnibase_infra.runtime.health.projection_apply_flow import (
+    APPLY_DIVERGENCE_MIN_CONSUMED,
+    evaluate_projection_apply_flow,
+)
+from omnibase_infra.runtime.observability import (
+    get_projection_apply_counters,
+    reset_projection_apply_counters_for_test,
 )
 
 from omnimarket.enums.enum_dod_verify_status import EnumDodVerifyStatus
@@ -376,6 +391,7 @@ def test_a_verification_that_is_not_goal_scoped_writes_nothing_and_says_so() -> 
     assert result["rows_upserted"] == 0
     assert result["skipped"] == "not goal-scoped"
     assert result["projection_noop_reason"] == "skipped"
+    assert result["events_not_applicable"] == 1
     assert not db.events
 
 
@@ -385,6 +401,7 @@ def test_a_rehearsal_is_not_an_attempt() -> None:
     message["dry_run"] = True
     (result,) = _replay(db, [message])
     assert result["rows_upserted"] == 0
+    assert result["events_not_applicable"] == 1
     assert not db.events
 
 
@@ -669,6 +686,7 @@ def test_a_runtime_failure_notice_is_declined_not_redelivered() -> None:
     assert result["rows_upserted"] == 0
     assert result["skipped"] == "runtime failure notice"
     assert result["projection_noop_reason"] == "skipped"
+    assert result["events_not_applicable"] == 1
     assert not db.events
     assert not db.statements
 
@@ -684,3 +702,137 @@ def test_a_payload_of_no_known_source_is_dead_lettered_not_redelivered() -> None
         _replay(db, [{"unrelated": "payload"}])
     assert is_content_failure(raised.value)
     assert not is_content_failure(ValueError("positive control"))
+
+
+# --------------------------------------------- OMN-18975 (AC9): health accounting
+
+
+def _named_by_health(results: list[dict[str, Any]]) -> tuple[str, ...]:
+    """The projections the runtime's apply-divergence rule names for these returns.
+
+    Each result goes through the runtime's own accounting, so the keys the writer
+    sends are the keys the runtime reads.
+    """
+    writer = _writer()
+    reset_projection_apply_counters_for_test()
+    try:
+        for result in results:
+            _record_projection_apply(
+                handler_instance=writer,
+                topic=writer.subscribe_topics[0],
+                rows_upserted=_extract_rows_upserted(result),
+                rows_refused=_extract_rows_refused(result),
+                not_applicable=_extract_count(result, EVENTS_NOT_APPLICABLE_KEY),
+                result=result,
+            )
+        window = get_projection_apply_counters().close_window()
+    finally:
+        reset_projection_apply_counters_for_test()
+    verdict = evaluate_projection_apply_flow(
+        windows=[window], registered_projections=[type(writer).__name__]
+    )
+    return verdict.diverging_projections
+
+
+def _designed_skips(each: int) -> list[dict[str, Any]]:
+    """``each`` failure notices, runs with no goal and dry runs, through the writer."""
+    messages: list[dict[str, Any]] = []
+    for minute in range(each):
+        unscoped = _verdict(GOAL, uuid4(), minute + 1)
+        unscoped.pop("goal_id")
+        rehearsal = _verdict(GOAL, uuid4(), minute + 1)
+        rehearsal["dry_run"] = True
+        messages += [_failure_notice(), unscoped, rehearsal]
+    return _replay(_FakeDb(), messages)
+
+
+def _redelivered_hooks(count: int) -> list[dict[str, Any]]:
+    """The returns for the second delivery of ``count`` stored hook events."""
+    db = _FakeDb()
+    hooks = [_hook("lane", i, session="redelivered") for i in range(count)]
+    _replay(db, hooks)
+    return _replay(db, hooks)
+
+
+def test_designed_skips_beside_redelivered_hooks_do_not_name_the_writer() -> None:
+    skips = _designed_skips(APPLY_DIVERGENCE_MIN_CONSUMED)
+    assert _named_by_health(skips + _redelivered_hooks(10)) == ()
+
+
+class _KeepsNoRowDb(_FakeDb):
+    """A write path that answers the event insert and keeps no row."""
+
+    async def execute(self, query: str, *params: Any) -> list[dict[str, Any]]:
+        if query is writer_module._INSERT_EVENT:
+            return [{"event_id": params[0], "event_inserted": False}]
+        if query is _GOAL_FREE_SQL:
+            return [{"goal_free": True}]
+        if query is _MARK_UNASSIGNED_SQL:
+            return []
+        return await super().execute(query, *params)
+
+
+def test_a_lost_write_beside_designed_skips_still_names_the_writer() -> None:
+    lost = _replay(
+        _KeepsNoRowDb(),
+        [_hook("lane", i) for i in range(APPLY_DIVERGENCE_MIN_CONSUMED)],
+    )
+    skips = _designed_skips(APPLY_DIVERGENCE_MIN_CONSUMED)
+    assert _named_by_health(skips + lost) == ("GoalTraceProjectionWriter",)
+
+
+class _SameThreadPool:
+    """The writer's pool host, running each message's work on ``db``."""
+
+    def __init__(self, db: _FakeDb) -> None:
+        self._db = db
+
+    def run(self, work: Any) -> Any:
+        return asyncio.run(work(self._db))
+
+
+def test_the_runtime_entrypoint_keeps_the_key_and_a_lost_attempt_is_still_named(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``handle`` is what the runtime calls; a goal-scoped write lost there is owed."""
+    writer = _writer()
+
+    def deliver(db: _FakeDb, message: dict[str, Any]) -> dict[str, Any]:
+        monkeypatch.setattr(writer, "_pool_host", _SameThreadPool(db))
+        result: dict[str, Any] = writer.handle(message)
+        return result
+
+    unscoped = _verdict(GOAL, uuid4(), 1)
+    unscoped.pop("goal_id")
+    rehearsal = {**_verdict(GOAL, uuid4(), 1), "dry_run": True}
+    skips = [deliver(_FakeDb(), m) for m in (_failure_notice(), unscoped, rehearsal)]
+    assert [r.get(EVENTS_NOT_APPLICABLE_KEY) for r in skips] == [1, 1, 1]
+
+    lost = [
+        deliver(_KeepsNoRowDb(), _verdict(GOAL, uuid4(), minute + 1))
+        for minute in range(APPLY_DIVERGENCE_MIN_CONSUMED)
+    ]
+    assert _named_by_health(skips + lost) == ("GoalTraceProjectionWriter",)
+
+
+class _PoolDb(_FakeDb):
+    """A fake the real pool host can open and close."""
+
+    async def connect(self) -> None:
+        return None
+
+    async def close(self) -> None:
+        return None
+
+
+def test_the_key_survives_the_writers_own_pool_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``handle`` through the real pool host, not a stand-in for it."""
+    monkeypatch.setattr(writer_module, "build_pool_adapter", lambda *_: _PoolDb())
+    writer = _writer()
+    try:
+        result = writer.handle(_failure_notice())
+    finally:
+        writer.close_pool()
+    assert result[EVENTS_NOT_APPLICABLE_KEY] == 1
