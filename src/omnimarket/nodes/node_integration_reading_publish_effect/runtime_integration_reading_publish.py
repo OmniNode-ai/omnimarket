@@ -5,7 +5,8 @@
 The hourly integration pass pipes one ``ModelIntegrationReadingBatch`` (JSON) on stdin. This module composes: it
 validates the batch, has ``node_integration_projection_compute`` build the projection, and hands the effect handler
 one typed publish command. Exit 0 when the projection was published; 1 when the bus refused; 65 when the batch or the
-overlay cannot be read (nothing is published, and the chain ends in a typed failure).
+overlay cannot be read (nothing is published, and the chain ends in a typed failure). The interval between full copies
+is the settings store's record the contract names; while it is unread the pass publishes a full copy and says so.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
 )
+from omnimarket.handlers.operating_limits import LimitsUnreadError, read_limits
 from omnimarket.models.floor_projection import (
     ModelFloorProjectionPublishOverlay,
     ModelFloorProjectionPublishResult,
@@ -49,6 +51,7 @@ from omnimarket.models.integration_reading import (
     ModelIntegrationPublishCommand,
     ModelIntegrationReadingBatch,
 )
+from omnimarket.models.model_operating_limits import ModelIntegrationPublishLimits
 from omnimarket.nodes.node_floor_owner_map_publish_effect.handlers import (
     ProtocolEnvelopePublisher,
 )
@@ -119,6 +122,7 @@ async def run(
     clock: Callable[[], datetime] | None = None,
     event_publisher: ProtocolEnvelopePublisher | None = None,
     held: FoldedPublication | None = None,
+    limits: ModelIntegrationPublishLimits | None = None,
 ) -> ModelFloorProjectionPublishResult:
     """One pass with its chain: a start, then a success with the rows published, or a typed failure."""
     chain = _chain(sink, clock)
@@ -129,6 +133,7 @@ async def run(
         producer=producer,
         event_publisher=event_publisher,
         held=held,
+        limits=limits,
     )
     try:
         result = await handler.handle(
@@ -198,6 +203,17 @@ def _held_source(
     return build_source(read_overlay, env, config["group_prefix"])
 
 
+def _publish_limits() -> ModelIntegrationPublishLimits | None:
+    """The stored limits; None, said on stderr, when they are not read: the pass then publishes a full copy."""
+    try:
+        return read_limits(
+            _contract()["runtime"]["limits_record"], ModelIntegrationPublishLimits
+        )
+    except LimitsUnreadError as exc:
+        sys.stderr.write(f"{NODE}: a full copy goes out: {exc}\n")
+        return None
+
+
 def _publish_over_held(
     *,
     home: Path,
@@ -213,6 +229,7 @@ def _publish_over_held(
     """Read what the topic holds, then publish over it: the changes, or a full copy when one is due.
 
     An incremental pass needs that read and fails without it. A whole pass that cannot make it sends a full copy.
+    A pass without the stored limits sends a full copy too, of every row it retains.
     """
     runtime = _contract()["runtime"]
     source: ProtocolSnapshotSource | None = None
@@ -222,6 +239,9 @@ def _publish_over_held(
         if incremental:
             raise
         sys.stderr.write(f"{NODE}: a full copy goes out: {type(exc).__name__}: {exc}\n")
+
+    # Read outside the event loop: the store read runs its own.
+    limits = None if source is None else _publish_limits()
 
     async def publish() -> ModelFloorProjectionPublishResult:
         merged = batch
@@ -257,6 +277,7 @@ def _publish_over_held(
             producer=producer,
             event_publisher=event_publisher,
             held=held,
+            limits=limits,
         )
 
     # Every publisher on this worker shares one read-and-publish lock, so two passes cannot both follow one state.

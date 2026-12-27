@@ -34,6 +34,8 @@ _LEADING_CODE = re.compile(r"([a-z][a-z0-9]*(?:_[a-z0-9]+)+):")
 _PROVIDER_LIMIT = re.compile(
     r"provider call timed out after [0-9.]+s against a resolved timeout of ([0-9]+(?:\.[0-9]+)?)s"
 )
+# The delegation orchestrator's words for a run its request time limit ended.
+_REQUEST_LIMIT = re.compile(r"the request time limit of ([0-9]+)s passed")
 
 
 class HandlerWorkLedgerDelegationMirror:
@@ -92,8 +94,12 @@ class HandlerWorkLedgerDelegationMirror:
             cells.append("refusal_code=" + quote(code, safe="-_."))
         if names := self._failed_checks(request):
             cells.append("failed_checks=" + quote(",".join(names), safe="-_.:,"))
+        ceiling = _REQUEST_LIMIT.search(request.error_message)
         if reason.reason == EnumDelegationTerminalFailureCause.TIMEOUT.value:
             cells.extend(self._time_limit(request))
+        # A run handed back to its caller was cut all the same (OMN-18925).
+        if ceiling and not any(c.startswith("time_limit_seconds=") for c in cells):
+            cells.append(f"time_limit_seconds={ceiling.group(1)}")
         cells.append("Delegation terminal observed")
         return ModelWorkLedgerAppendRequest(
             request_id=request_id,

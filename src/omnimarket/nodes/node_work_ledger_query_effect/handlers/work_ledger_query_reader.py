@@ -22,6 +22,7 @@ from omnimarket.models.work_ledger_query import (
     ModelWorkLedgerLatestEntry,
     ModelWorkLedgerLatestPage,
     ModelWorkLedgerLatestQuery,
+    ModelWorkLedgerLateWriter,
     ModelWorkLedgerRowRecord,
     ModelWorkLedgerStateEntity,
     ModelWorkLedgerStatePage,
@@ -255,6 +256,33 @@ class ProtocolWorkLedgerLatestReader(Protocol):
     def read_latest_page(
         self, *, query: ModelWorkLedgerLatestQuery
     ) -> ModelWorkLedgerLatestPage: ...
+
+
+@runtime_checkable
+class ProtocolWorkLedgerLateRowReader(Protocol):
+    """Count, per writer, the rows stored in a window that were stored too long after their own stamp (OMN-24400)."""
+
+    def read_late_writers(
+        self, *, since: datetime, until: datetime, over_seconds: float
+    ) -> tuple[ModelWorkLedgerLateWriter, ...]: ...
+
+
+# Bounded by ingested_at, the database's clock at first insert: a replay leaves it unchanged, and a row
+# from before the column existed has none and is not counted.
+_LATE_WRITERS_SQL = r"""
+SELECT COALESCE(
+           substring(raw_row from '\|\s*principal=([^ |]+)'),
+           substring(raw_row from '\|\s*host=([^ |]+)'),
+           'unnamed'
+       ) AS writer,
+       count(*) AS late_rows,
+       max(extract(epoch FROM ingested_at - row_ts)) AS max_delay
+FROM {relation}
+WHERE ingested_at >= %s AND ingested_at <= %s
+  AND extract(epoch FROM ingested_at - row_ts) > %s
+GROUP BY 1
+ORDER BY 2 DESC, 1
+"""
 
 
 #: The ruling horizon of the ``open-rulings`` verb: a ruling older than this is
@@ -812,6 +840,17 @@ class PostgresWorkLedgerQueryReader:
                 ingested_at,
                 provisional,
             ) in rows
+        )
+
+    def read_late_writers(
+        self, *, since: datetime, until: datetime, over_seconds: float
+    ) -> tuple[ModelWorkLedgerLateWriter, ...]:
+        rows = self._query(_LATE_WRITERS_SQL, (since, until, over_seconds))
+        return tuple(
+            ModelWorkLedgerLateWriter(
+                writer=writer, rows=count, max_delay_seconds=float(delay)
+            )
+            for writer, count, delay in rows
         )
 
     def read_parity_receipts(
