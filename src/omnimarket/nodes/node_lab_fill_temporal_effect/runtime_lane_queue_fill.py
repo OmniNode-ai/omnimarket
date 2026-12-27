@@ -136,7 +136,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict i
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_hold_list import (
     apply_hold_list,
-    read_hold_list,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     ConfigReader,
@@ -310,7 +309,12 @@ def ended_appender(
 def read_queue_holds(environ: Mapping[str, str]) -> ModelQueueHoldList:
     """The queue hold list, from the record the contract's ``lane_queue.hold_list_overlay`` names (OMN-27720)."""
     contract = yaml.safe_load(CONTRACT.read_text())
-    return read_hold_list(str(contract["lane_queue"]["hold_list_overlay"]), environ)
+    return load_store_setting(
+        contract["lane_queue"]["hold_list_overlay"],
+        ModelQueueHoldList,
+        environ,
+        default=ModelQueueHoldList(),
+    )
 
 
 def read_queue_limits(
