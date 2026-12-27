@@ -381,3 +381,84 @@ def test_the_character_around_the_asked_command_changes_nothing(blank: str) -> N
     (falsifier,) = closer.parse_falsifiers(line)
     assert falsifier.kind is EnumFalsifierKind.TEST_RUN
     assert [t.path for t in falsifier.targets] == ["tests/a.py"]
+
+
+@pytest.mark.parametrize(
+    "ran",
+    [
+        pytest.param(
+            r"uv run pytest tests/a.py -p $'x\'' || true #'",
+            id="dollar-single-quote",
+        ),
+        pytest.param(
+            r'uv run pytest tests/a.py -p $"x"',
+            id="dollar-double-quote",
+        ),
+    ],
+)
+def test_a_run_with_an_ununderstood_quote_form_is_not_counted(ran: str) -> None:
+    """A ticket must not be closed by a run whose quoting the checker cannot understand."""
+    assert _closes(_TEST, ran) is None
+    assert closer.command_targets(ran) == ()
+    assert closer.judge_wrapping(_TEST, ran, _IGNORED) == ("ran_not_understood",)
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        pytest.param(member, id=member.name)
+        for member in EnumCheckStatus
+        if member is not EnumCheckStatus.PASS
+    ],
+)
+def test_a_non_passing_check_does_not_answer_the_criterion(
+    status: EnumCheckStatus,
+) -> None:
+    """A ticket must not be closed by a check that did not pass."""
+    check = ModelCheckResult(
+        evidence_id="c1",
+        status=status,
+        binds=("AC1",),
+        proof_class="behavior",
+        test_commands=(_TEST,),
+    )
+    assert closer.answering_checks(_criterion(_TEST), (check,)) is None
+
+
+def test_a_passing_check_bound_to_another_criterion_does_not_answer() -> None:
+    """A ticket must not be closed by evidence bound to a different criterion."""
+    check = ModelCheckResult(
+        evidence_id="c1",
+        status=EnumCheckStatus.PASS,
+        binds=("AC2",),
+        proof_class="behavior",
+        test_commands=(_TEST,),
+    )
+    assert closer.answering_checks(_criterion(_TEST), (check,)) is None
+
+
+def test_a_passing_check_bound_to_the_criterion_answers() -> None:
+    """A ticket is closed by a passing check bound to its own criterion."""
+    check = ModelCheckResult(
+        evidence_id="c1",
+        status=EnumCheckStatus.PASS,
+        binds=("AC1",),
+        proof_class="behavior",
+        test_commands=(_TEST,),
+    )
+    assert closer.answering_checks(_criterion(_TEST), (check,)) == ("c1",)
+
+
+def test_a_setting_unset_then_set_in_one_env_is_not_understood() -> None:
+    """A ticket must not be closed when the asked settings cannot be understood."""
+    asked = f"env -u U U=1 {_TEST}"
+    assert _closes(asked, asked) is None
+    assert _criterion(asked).reason == _UNREAD
+
+
+def test_a_run_with_an_ununderstood_operator_sequence_is_not_counted() -> None:
+    """A ticket must not be closed by a run whose operators the checker cannot understand."""
+    ran = r"uv run pytest tests/a.py -n x&&\&&echo \$"
+    assert _closes(_TEST, ran) is None
+    assert closer.command_targets(ran) == ()
+    assert closer.judge_wrapping(_TEST, ran, _IGNORED) == ("ran_not_understood",)
