@@ -121,6 +121,11 @@ unit_taken_topic: "onex.evt.omnimarket.lab-work-unit-taken.v1"
 # or outcome_unknown), or gets the stored result when the unit has finished.
 unit_claim:
   port: omnimarket.nodes.node_lab_work_unit_effect.protocols.protocol_unit_claims.ProtocolUnitClaims
+  # A second caller is answered from the stored result, and callers read their result lines in its output_tail.
+  stored_result: >-
+    A claim keeps the request's digest and never the request or an environment value, with one named exception: what the
+    command itself prints (output_tail, and a code draft's diff and loop result) is kept as printed, so a value that a
+    command prints is stored with its result.
   claim_retention:
     record: lab_work_claim_retention
     key: retention_seconds

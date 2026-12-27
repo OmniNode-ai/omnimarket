@@ -8,7 +8,7 @@ summary: >-
   later command for the id runs nothing: it gets the stored result, or a named answer on the taken topic. A claimed unit
   whose process died is recorded as outcome unknown. The lab-fill unit row keeps the first host and request digest, and
   the unit key no longer holds the host. The recovery and morning senders still choose the host again on a replay.
-delivers: [AC1, AC2, AC3, AC4, AC5, AC6]
+delivers: [AC1, AC2, AC6]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: []
@@ -89,7 +89,9 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: dod-omn28560-host-claim
-    description: One unit id runs once on a host, the claim flushed first.
+    description: >-
+      Proposed. One unit id runs once on a host, the claim flushed first, also when a second process looks between the
+      first one's look and its write.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC1]
@@ -98,7 +100,8 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k host_claims_once
         cwd: .
   - id: dod-omn28560-other-request
-    description: Another request for a claimed id is refused by name.
+    description: >-
+      Proposed. Another request for a claimed id is refused by name, and no file under the work root holds the request.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC2]
@@ -134,13 +137,24 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k unknown_outcome_is_kept
         cwd: .
   - id: dod-omn28560-senders-named
-    description: The contract names each sender; two replays show the double start.
+    description: >-
+      Proposed. The contract names each sender the source tree and the contracts show; two replays show the double start.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC6]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k senders_are_named
+        cwd: .
+  - id: dod-omn28560-refused-wrong-versions
+    description: >-
+      Proposed. The forced two-process order, the read of every stored file and the source read of senders.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1, AC2, AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k "looks_before or no_file_keeps or keeps_no_request or source_check"
         cwd: .
   - id: dod-omn28560-bound-answers
     description: >-

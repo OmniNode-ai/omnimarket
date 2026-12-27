@@ -50,6 +50,7 @@ from omnimarket.handlers.overlay_store.customer_path_settings import (
 
 from ..models.model_lab_work_bus import ModelLabWorkCommandFailure, ModelLabWorkTopics
 from ..models.model_lab_work_unit import (
+    EnumLabWorkUnitStatus,
     ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
     ModelLabWorkUnitTaken,
@@ -69,6 +70,10 @@ logger = logging.getLogger(__name__)
 
 #: The settings record naming how long a finished claim is kept.
 CLAIM_RETENTION_RECORD = "lab_work_claim_retention"
+
+#: These receipts did not run the command, and their ``detail`` can quote the request.
+_QUOTING_STATUSES = (EnumLabWorkUnitStatus.REFUSED, EnumLabWorkUnitStatus.INFRA_ERROR)
+_DETAIL_NOT_KEPT = "detail not kept on disk: it can quote the request"
 
 
 class FileUnitClaims:
@@ -404,6 +409,8 @@ class UnitOnce:
             result = receipt.model_copy(
                 update={"lane": request.lane, "kind": request.kind}
             ).model_dump(mode="json")
+            if receipt.status in _QUOTING_STATUSES:
+                stored = {**result, "detail": _DETAIL_NOT_KEPT}
         except Exception as exc:
             logger.exception("lab-work handler raised")
             outcome = "failure"

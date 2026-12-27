@@ -4,12 +4,14 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from collections.abc import Mapping
@@ -194,6 +196,49 @@ def test_host_claims_once_across_two_processes(tmp_path: Path) -> None:
         assert [p.wait(timeout=60) for p in processes] == [0, 0]
         assert _starts(root) == [_UNIT]
         assert len(_claims(root)) == 1
+
+
+def test_host_claims_once_when_the_second_process_looks_before_the_first_writes(
+    tmp_path: Path,
+) -> None:
+    """The order is forced by two FIFOs: nothing here waits for a time."""
+    root, go, hold = tmp_path / "claims", tmp_path / "go", tmp_path / "hold"
+    os.mkfifo(go)
+    os.mkfifo(hold)
+
+    def spawn(command_id: str, *fifos: str) -> subprocess.Popen[str]:
+        module = "tests.lab_work.claim_barrier_process"
+        argv = [sys.executable, "-m", module, str(root), command_id, *fifos]
+        return subprocess.Popen(
+            argv, cwd=_HERE.parents[1], stdout=subprocess.PIPE, text=True
+        )
+
+    def line(process: subprocess.Popen[str]) -> str:
+        assert process.stdout is not None
+        return process.stdout.readline().strip()
+
+    processes = [spawn("first", str(go), str(hold))]
+    # Only a hang ends here: the order never depends on this limit.
+    watchdog = threading.Timer(120, lambda: [p.kill() for p in processes])
+    watchdog.start()
+    try:
+        assert line(processes[0]) == "looked"
+        processes.append(spawn("second", "-", "-"))
+        second = line(processes[1])
+        if second != "blocked":
+            # It did not wait: it ends, and drops its claim, before the first writes.
+            processes[1].wait()
+        go.write_bytes(b"go")
+        first = line(processes[0])
+        if second == "blocked":
+            second = line(processes[1])
+        hold.write_bytes(b"end")
+        assert [p.wait() for p in processes] == [0, 0]
+    finally:
+        watchdog.cancel()
+        for process in processes:
+            process.kill()
+    assert [first, second] == ["answer new", "answer same"]
 
 
 def test_host_claims_once_across_two_workers_and_a_restart(tmp_path: Path) -> None:
@@ -402,6 +447,103 @@ def test_other_request_is_refused_and_a_failed_run_keeps_no_request(
     assert json.loads(stored)["outcome"] == "failure"
     assert "value-kept-off-disk" not in stored
     assert "pytest" not in stored
+
+
+_MARKED_VALUE = "zq-marked-env-value"
+_MARKED_ARGV = ["env", f"PLANTED={_MARKED_VALUE}", "uv", "run", "zq-one", "--zq=two"]
+#: A tool the host's handler refuses, so the refusal has a word of the request to quote.
+_REFUSED_ARGV = ["env", f"PLANTED={_MARKED_VALUE}", "zq-tool", "zq-one"]
+
+
+def _assert_nothing_kept(root: Path, *requests: ModelLabWorkUnitRequest) -> None:
+    """No file under ``root``, hidden and temporary ones too, holds any of a request."""
+    needles = {"PLANTED", _MARKED_VALUE}
+    for request in requests:
+        needles.update(word for word in request.argv if "zq" in word)
+        needles.update({json.dumps(request.argv), request.model_dump_json()})
+    files = [path for path in root.rglob("*") if path.is_file()]
+    assert [path for path in files if path.suffix == ".json"], files
+    for path in files:
+        stored = path.read_bytes()
+        assert [n for n in needles if n.encode() in stored] == [], path
+
+
+@pytest.mark.parametrize("case", ["success", "failure", "refusal"])
+def test_other_request_is_refused_and_no_file_keeps_the_request(
+    case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if case == "failure":
+        _fail_after_start(monkeypatch)
+    argv = _REFUSED_ARGV if case == "refusal" else _MARKED_ARGV
+    first = _request(argv=argv)
+    other = _request(argv=[*argv, "zq-added"])
+
+    async def scenario() -> None:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(_command(first), _command(other))
+            _assert_nothing_kept(tmp_path, first, other)
+        async with _Serve(tmp_path) as serve:
+            await serve.send(_command(first), _command(other))
+
+    asyncio.run(scenario())
+    _assert_nothing_kept(tmp_path, first, other)
+    assert _starts(tmp_path) == ([] if case == "refusal" else [_UNIT])
+
+
+def test_other_request_is_refused_and_a_killed_run_keeps_no_request(
+    tmp_path: Path,
+) -> None:
+    request = _request(argv=_MARKED_ARGV)
+    command = _command(request)
+    (tmp_path / "command").write_bytes(_wire(command))
+    root, go = tmp_path / "root", tmp_path / "go"
+    process = _spawn(root, tmp_path / "command", go, 60)
+    go.touch()
+    deadline = time.monotonic() + 30
+    while _starts(root) != [_UNIT]:
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+    process.send_signal(signal.SIGKILL)
+    process.wait(timeout=30)
+    _assert_nothing_kept(root, request)
+
+    async def scenario() -> None:
+        async with _Serve(root) as serve:
+            await serve.send(command)
+
+    asyncio.run(scenario())
+    _assert_nothing_kept(root, request)
+
+
+def test_other_request_is_refused_and_only_a_printed_value_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The named exception: what the program prints is stored for the second caller."""
+    run = Runner.run
+
+    def run_and_print(
+        self: Runner, request: ModelLabWorkUnitRequest, host_name: str
+    ) -> object:
+        receipt = run(self, request, host_name)
+        return receipt.model_copy(update={"output_tail": f"said {_MARKED_VALUE}"})
+
+    monkeypatch.setattr(Runner, "run", run_and_print)
+    request = _request(argv=_MARKED_ARGV)
+
+    async def scenario() -> _Serve:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(_command(request))
+        async with _Serve(tmp_path) as later:
+            await later.send(_command(request))
+        return later
+
+    later = asyncio.run(scenario())
+    ((_, replayed),) = [(n, raw) for n, raw in later.seen if n == "success"]
+    assert replayed["payload"]["output_tail"] == f"said {_MARKED_VALUE}"
+    (record,) = _claims(tmp_path)
+    stored = json.loads(record.read_text(encoding="utf-8"))
+    assert stored["result"].pop("output_tail") == f"said {_MARKED_VALUE}"
+    assert _MARKED_VALUE not in json.dumps(stored)
 
 
 def test_other_request_is_refused_by_the_placer_within_one_process() -> None:
@@ -965,6 +1107,114 @@ def test_senders_are_named_without_the_readers_of_the_command() -> None:
     )
 
 
+_CALLER = "LabWorkCaller"
+_TOPICS_LOADER = "load_lab_work_topics"
+
+
+def _owner(path: Path, root: Path) -> str:
+    parts = path.relative_to(root).parts
+    if parts[:2] == ("omnimarket", "nodes") and len(parts) > 3:
+        return parts[2]
+    if parts == ("omnimarket", "lab_work", "cli.py"):
+        return "onex lab-work run"
+    return "/".join(parts)
+
+
+def _source_senders(root: Path, topic: str) -> dict[str, list[str]]:
+    """Owners whose Python code can send the command, each with its ``file:line``.
+
+    Read from the syntax tree, so a docstring or comment names nothing. An owner that
+    only reads capacity through the caller, and nowhere calls ``dispatch``, sends nothing.
+    ``lab_work/bus.py`` defines the caller and the topics, and is not an owner.
+    """
+    uses: dict[str, list[str]] = {}
+    sends: set[str] = set()
+    for path in sorted(root.rglob("*.py")):
+        if path.relative_to(root).parts == ("omnimarket", "lab_work", "bus.py"):
+            continue
+        owner = _owner(path, root)
+        text = path.read_text("utf-8")
+        # Parsing every file takes minutes: only a file that spells one of these can count.
+        if not any(w in text for w in (_CALLER, _TOPICS_LOADER, ".dispatch", topic)):
+            continue
+        for node in ast.walk(ast.parse(text)):
+            names: list[str] = []
+            if isinstance(node, ast.ImportFrom):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.Name):
+                names = [node.id]
+            elif isinstance(node, ast.Attribute):
+                names = [node.attr]
+                if node.attr == "dispatch":
+                    sends.add(owner)
+            is_topic = isinstance(node, ast.Constant) and node.value == topic
+            if is_topic or _TOPICS_LOADER in names:
+                sends.add(owner)
+            if is_topic or _CALLER in names or _TOPICS_LOADER in names:
+                line = f"{path.relative_to(root).as_posix()}:{node.lineno}"
+                uses.setdefault(owner, []).append(line)
+    return {owner: lines for owner, lines in uses.items() if owner in sends}
+
+
+def _unnamed_senders(root: Path, topic: str, named: set[str]) -> list[str]:
+    return [
+        f"{line} sends the command and is not in command_senders"
+        for owner, lines in _source_senders(root, topic).items()
+        if owner not in named
+        for line in lines
+    ]
+
+
+@pytest.mark.parametrize(
+    ("file", "source", "line"),
+    [
+        (
+            "handlers/extra.py",
+            "from omnimarket.lab_work.bus import LabWorkCaller\n\n\n"
+            "async def send(bus, unit):\n"
+            "    return await LabWorkCaller(bus).dispatch(unit)\n",
+            1,
+        ),
+        (
+            "nodes/node_new/handlers/h.py",
+            "from omnimarket.lab_work import bus\n\n"
+            "topic = bus.load_lab_work_topics().command\n",
+            3,
+        ),
+        ("nodes/node_new/handlers/h.py", 'X = 1\nTOPIC = "cmd.example"\n', 2),
+    ],
+    ids=["caller", "topics", "literal"],
+)
+def test_senders_are_named_or_the_source_check_gives_file_and_line(
+    file: str, source: str, line: int, tmp_path: Path
+) -> None:
+    path = tmp_path / "omnimarket" / file
+    path.parent.mkdir(parents=True)
+    path.write_text(source, encoding="utf-8")
+
+    found = _unnamed_senders(tmp_path, "cmd.example", set())
+
+    assert f"omnimarket/{file}:{line} " in " ".join(found), found
+
+
+def test_senders_are_named_without_a_capacity_reader(tmp_path: Path) -> None:
+    path = tmp_path / "omnimarket" / "nodes" / "node_reader" / "read.py"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        '"""Uses no dispatch of LabWorkCaller."""\n'
+        "from omnimarket.lab_work.bus import LabWorkCaller\n\n\n"
+        "async def read(bus):\n"
+        "    return await LabWorkCaller(bus).collect(1)\n",
+        encoding="utf-8",
+    )
+    assert _unnamed_senders(tmp_path, "cmd.example", set()) == []
+    (path.parent / "send.py").write_text(
+        "async def send(caller, unit):\n    await caller.dispatch(unit)\n",
+        encoding="utf-8",
+    )
+    assert _unnamed_senders(tmp_path, "cmd.example", set()) != []
+
+
 def test_senders_are_named_in_the_contract() -> None:
     contract = yaml.safe_load(
         (_NODES / "node_lab_work_unit_effect" / "contract.yaml").read_text("utf-8")
@@ -978,6 +1228,7 @@ def test_senders_are_named_in_the_contract() -> None:
     }
     assert writers
     assert writers <= set(senders)
+    assert _unnamed_senders(_NODES.parents[1], command, set(senders)) == []
     assert set(senders) == {
         "node_lab_fill_orchestrator",
         "node_code_eval_trial_orchestrator",
