@@ -68,6 +68,87 @@ def _unset(value: object) -> bool:
     return value is None
 
 
+class ModelTicketChild(BaseModel):
+    """One child of a ticket and the type of its state (OMN-28270)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_id: str = Field(min_length=1)
+    state_type: str = Field(description="Linear's state type, as on a transition.")
+
+
+class ModelTicketStateRead(BaseModel):
+    """One ticket of a complete read: every part to a proven end, or undecided with one reason.
+
+    An undecided ticket carries no value and no list, so an unread list is never an empty one.
+    ``updated_at``, the id and the state are compared between the first and the last page. Equal
+    values before and after do not prove that nothing changed in between.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_id: str = Field(description="The number asked for.")
+    decided: bool
+    undecided_reason: str = ""
+    issue_id: str | None = None
+    team_id: str | None = None
+    team_key: str | None = None
+    updated_at: str | None = Field(default=None, description="Revision time.")
+    state_id: str | None = None
+    state_name: str | None = None
+    state_type: str | None = None
+    children: list[ModelTicketChild] | None = Field(
+        default=None, description="Archived children included."
+    )
+    attachment_urls: list[str] | None = None
+    read_at: AwareDatetime
+
+    @model_validator(mode="after")
+    def _all_or_nothing(self) -> ModelTicketStateRead:
+        values = (
+            self.issue_id,
+            self.team_id,
+            self.team_key,
+            self.updated_at,
+            self.state_id,
+            self.state_name,
+            self.state_type,
+            self.children,
+            self.attachment_urls,
+        )
+        if self.decided:
+            if self.undecided_reason or any(v is None for v in values):
+                raise ValueError("a decided ticket has every value and no reason")
+        elif not self.undecided_reason or any(v is not None for v in values):
+            raise ValueError("an undecided ticket has a reason and no value")
+        return self
+
+
+class ModelTeamState(BaseModel):
+    """One workflow state of a team. Two states of one name stay two entries."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    state_id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    type: str = Field(min_length=1)
+
+
+class ModelTeamStatesExport(BaseModel):
+    """A team's states read to a proven end, or undecided with one reason."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    team_id: str
+    team_key: str
+    read_at: AwareDatetime
+    states: list[ModelTeamState] | None = None
+    digest: str | None = Field(
+        default=None, description="SHA-256 over the team id and the states by id."
+    )
+    undecided_reason: str = ""
+
+
 class ModelTicketBatchEntry(BaseModel):
     """One ticket's answer inside a read_batch result (OMN-27938).
 
@@ -119,6 +200,11 @@ class ModelTicketBatchEntry(BaseModel):
         exclude_if=_unset,
         description="rate_limited: the UTC time Linear's allowance returns, when Linear named it.",
     )
+    state_read: ModelTicketStateRead | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="read_batch with complete: the ticket's complete form.",
+    )
 
 
 class ModelTicketStateTransition(BaseModel):
@@ -137,15 +223,6 @@ class ModelTicketStateTransition(BaseModel):
         default="",
         description="Who made the move; empty when an integration did (OMN-28270).",
     )
-
-
-class ModelTicketChild(BaseModel):
-    """One child of a ticket and the type of its state (OMN-28270)."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    ticket_id: str = Field(min_length=1)
-    state_type: str = Field(description="Linear's state type, as on a transition.")
 
 
 class ModelTicketSearchEntry(BaseModel):
@@ -227,6 +304,15 @@ class ModelCreateTicketRequest(BaseModel):
         description=(
             "read_batch: seconds one ticket's read may take; past it that ticket is "
             "marked unread and the others are unaffected."
+        ),
+    )
+    complete: bool = Field(
+        default=False,
+        exclude_if=lambda value: not value,
+        description=(
+            "read_batch: each ticket's state by id, name and type with its team, revision "
+            "time and every child and attachment, read to a proven end, or undecided. The "
+            "read is its own generation: it uses no kept copy and joins no read in flight."
         ),
     )
     max_age_s: float = Field(
@@ -386,6 +472,8 @@ class ModelCreateTicketRequest(BaseModel):
             )
         if self.ticket_ids and op is not EnumTicketOperation.READ_BATCH:
             raise ValueError("ticket_ids is only valid with operation=read_batch")
+        if self.complete:
+            self._check_complete_read()
         if op is EnumTicketOperation.READ_BATCH:
             if not self.ticket_ids or len(self.ticket_ids) > MAX_READ_BATCH:
                 raise ValueError(
@@ -441,6 +529,19 @@ class ModelCreateTicketRequest(BaseModel):
                 "criterion line, e.g. '- [ ] AC3: text'"
             )
         return self
+
+    def _check_complete_read(self) -> None:
+        if self.operation is not EnumTicketOperation.READ_BATCH:
+            raise ValueError("complete is only valid with operation=read_batch")
+        if self.max_age_s > 0:
+            raise ValueError("a complete read takes no kept copy: max_age_s must be 0")
+        numbers = [
+            (key, int(number))
+            for key, _, number in (t.rpartition("-") for t in self.ticket_ids)
+            if number.isdigit()
+        ]
+        if len(set(numbers)) != len(numbers):
+            raise ValueError("a complete read takes each ticket number once")
 
     def _check_criterion(self) -> None:
         label = self.criterion_label
@@ -588,6 +689,11 @@ class ModelCreateTicketResult(BaseModel):
     batch: list[ModelTicketBatchEntry] = Field(
         default_factory=list,
         description="read_batch: one entry per requested ticket, in request order.",
+    )
+    team_states: list[ModelTeamStatesExport] | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="read_batch with complete: the states of each team an answer named.",
     )
     skipped: list[str] = Field(
         default_factory=list,

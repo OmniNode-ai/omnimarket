@@ -64,6 +64,48 @@ query GetIssueStateHistory($identifier: String!, $after: String) {{
 }}
 """
 
+# The complete read (OMN-28623). Each connection is asked with its page facts and node ids, and
+# every page of a ticket repeats the header so a move between pages is seen.
+_TICKET_HEADER = "id identifier updatedAt team { id key } state { id name type }"
+_CHILDREN_PAGE = """
+children(first: 100, includeArchived: true, after: $after) {
+  pageInfo { hasNextPage endCursor }
+  nodes { id identifier state { type } }
+}
+"""
+_ATTACHMENTS_PAGE = """
+attachments(first: 50, includeArchived: true, after: $after) {
+  pageInfo { hasNextPage endCursor }
+  nodes { id url }
+}
+"""
+COMPLETE_TICKET_QUERY = f"""
+query GetTicketComplete($id: String!, $after: String) {{
+  issue(id: $id) {{ {_TICKET_HEADER} {_CHILDREN_PAGE} {_ATTACHMENTS_PAGE} }}
+}}
+"""
+CHILDREN_PAGE_QUERY = f"""
+query GetTicketChildrenPage($id: String!, $after: String) {{
+  issue(id: $id) {{ {_TICKET_HEADER} {_CHILDREN_PAGE} }}
+}}
+"""
+ATTACHMENTS_PAGE_QUERY = f"""
+query GetTicketAttachmentsPage($id: String!, $after: String) {{
+  issue(id: $id) {{ {_TICKET_HEADER} {_ATTACHMENTS_PAGE} }}
+}}
+"""
+TEAM_STATES_QUERY = """
+query GetTeamStates($id: String!, $after: String) {
+  team(id: $id) {
+    id key
+    states(first: 100, includeArchived: true, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes { id name type }
+    }
+  }
+}
+"""
+
 _SERVICE = "linear"
 _OPERATION = "read_ticket"
 

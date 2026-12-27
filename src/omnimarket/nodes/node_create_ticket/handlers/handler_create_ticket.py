@@ -117,6 +117,10 @@ from omnimarket.models.secret_store.model_secret_resolution_error import (
 )
 from omnimarket.models.ticket_rate_limit import TicketRateLimitedError
 from omnimarket.nodes.contract_topics import contract_secret_ref
+from omnimarket.nodes.node_create_ticket.handlers.core_ticket_complete_read import (
+    complete_read,
+    complete_read_limits,
+)
 from omnimarket.nodes.node_create_ticket.handlers.core_ticket_criteria import (
     edit_criterion,
     insert_criterion,
@@ -1963,6 +1967,8 @@ class HandlerCreateTicket:
         is marked unread with ``rate_limited``, a chain not yet read likewise. At most
         ``read_batch_concurrency`` tickets are read at once, so only those are already in flight then.
         """
+        if request.complete:
+            return self._read_batch_complete(request)
         bound = read_batch_concurrency(_CONTRACT_PATH)
         max_age_s = self._allowed_age(request)
         tracker = self._get_tracker()
@@ -2046,6 +2052,36 @@ class HandlerCreateTicket:
             team=request.team,
             batch=_run_coroutine(_all),
         )
+
+    def _read_batch_complete(
+        self, request: ModelCreateTicketRequest
+    ) -> ModelCreateTicketResult:
+        """The complete form (OMN-28623); with a limit unset it sends nothing and refuses."""
+        limits = complete_read_limits()
+        if isinstance(limits, str):
+            return ModelCreateTicketResult(
+                status="refused",
+                operation=EnumTicketOperation.READ_BATCH,
+                team=request.team,
+                ok=False,
+                refusal=limits,
+            )
+        bound = read_batch_concurrency(_CONTRACT_PATH)
+        tracker = self._get_tracker()
+
+        async def _read() -> ModelCreateTicketResult:
+            try:
+                return await complete_read(
+                    request,
+                    tracker,
+                    copies=self._copies,
+                    limits=limits,
+                    concurrency=bound,
+                )
+            finally:
+                await tracker.close()
+
+        return _run_coroutine(_read)
 
     def _list_open(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
         """The identifiers of a project's tickets that are not completed or canceled, sorted."""

@@ -69,6 +69,11 @@ inputs:
     required: false
     default: "create"
     allowed_values: ["create", "read", "read_batch", "comment", "transition", "clear_project", "repair_project", "list_open", "append_criteria", "replace_criterion", "remove_criterion", "search", "list_comments"]
+  complete:
+    type: bool
+    description: "read_batch: state by id, name and type with team, revision time, every child and attachment, or undecided"
+    required: false
+    default: false
   title:
     type: str
     description: "Ticket title (create)"
@@ -267,6 +272,20 @@ integrations:
 # also the most calls already in flight when that answer arrives.
 read_batch:
   max_concurrent_reads: 8
+
+# OMN-28623: limits of a read_batch with complete. The values live in the settings store only;
+# with either unset the complete read is refused and nothing is sent.
+settings:
+  store_overlay: node_create_ticket
+  keys:
+    complete_read_max_pages:
+      type: int
+      unit: pages of one connection
+      meaning: a connection with more pages leaves that ticket or team undecided
+    complete_read_timeout_s:
+      type: int
+      unit: seconds
+      meaning: the most one ticket, or one team's states, may take
 
 # OMN-28386: pages of 100 comments read for one list_comments before it is marked incomplete.
 list_comments:
