@@ -22,6 +22,7 @@ from typing import Any, cast
 
 import pytest
 
+from omnimarket.handlers import operating_limits
 from omnimarket.handlers.floor_projection import (
     FoldedPublication,
     InMemorySnapshotSource,
@@ -67,18 +68,11 @@ from tests.nodes.node_integration_reading_publish_effect.large_batch import (
 
 pytestmark = pytest.mark.unit
 
-RECORD = "integration_publish_limits"
-INTERVAL_S = 10800
-
-
-@pytest.fixture(autouse=True)
-def _stored_interval(operating_limits_store: LimitsStore) -> None:
-    """The test store holds the full-copy interval these tests run under."""
-    operating_limits_store.records[RECORD] = {"full_copy_interval_s": INTERVAL_S}
-
-
 SNAPSHOT = "onex.snapshot.projection.floor-integration.v1"
 COUNT = 200
+RECORD = "integration_publish_limits"
+# The test's own interval, never a fallback for live code.
+INTERVAL_S = 10800
 
 
 def _example(node: str) -> str:
@@ -124,6 +118,9 @@ class _Topic:
             monkeypatch.setenv(env, str(path))
         monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "no-roots"))
         monkeypatch.setattr(runtime, "load_open_claim_lanes", lambda *_a: frozenset())
+        self.store = LimitsStore()
+        self.store.records[RECORD] = {"full_copy_interval_s": INTERVAL_S}
+        monkeypatch.setattr(operating_limits, "_process_store", lambda: self.store)
         monkeypatch.setattr(
             runtime,
             "build_source",
@@ -307,23 +304,6 @@ def test_a_full_copy_in_parts_goes_out_on_the_declared_interval(
     folded = fold_publications(records(topic.sent), "integration")
     assert folded.envelope is not None
     assert folded.envelope.payload == _expected(due)
-
-
-@pytest.mark.parametrize(
-    "stored", [None, {}, {"full_copy_interval_s": 0}, ConnectionError("store down")]
-)
-def test_an_unread_interval_makes_every_pass_a_full_copy(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    operating_limits_store: LimitsStore,
-    stored: object,
-) -> None:
-    operating_limits_store.records[RECORD] = stored
-    topic = _Topic(monkeypatch, tmp_path)
-    topic.run(_pass(1))
-    (second,) = topic.run(_pass(2, changed=(1,)))
-    assert len(_rows(second)) == COUNT
-    assert second.follows is None
 
 
 def test_a_lost_change_is_reported_and_the_next_pass_sends_a_full_copy(
@@ -983,3 +963,64 @@ def test_the_topic_is_read_once_under_the_lock_and_on_the_nodes_own_settings(
             ("read", SNAPSHOT),
         ]
     assert (home / ".onex_state/floor-projection/integration-publish.lock").is_file()
+
+
+def test_full_copy_limit_is_the_one_the_stored_record_holds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    topic = _Topic(monkeypatch, tmp_path)
+    topic.store.records[RECORD] = {"full_copy_interval_s": 7200}
+    topic.run(_pass(0))
+
+    (change,) = topic.run(_pass(1, changed=(7,)))
+    assert change.follows is not None
+
+    due = _pass(2, changed=(7, 9))
+    (full,) = topic.run(due)
+    assert full.follows is None
+    assert full.payload == _expected(due)
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [None, {"full_copy_interval_s": 0}, OSError("the store did not answer")],
+    ids=["unset", "invalid", "unanswered"],
+)
+def test_full_copy_limit_unread_sends_every_row_and_names_the_record(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    stored: object,
+) -> None:
+    topic = _Topic(monkeypatch, tmp_path)
+    topic.run(_pass(0))
+    topic.store.records[RECORD] = stored
+    later = _pass(1, changed=(3,))
+    only = later.model_copy(
+        update={"readings": tuple(r for r in later.readings if r.number == 3)}
+    )
+
+    (full,) = topic.run(only, "--incremental")
+
+    assert full.follows is None
+    assert set(_rows(full)) == set(_expected(_pass(0))["rows"])
+    assert f"a full copy goes out: LIMITS_UNREAD: record={RECORD}" in (
+        capsys.readouterr().err
+    )
+    _assert_every_reader_holds(topic.sent, later)
+
+
+def test_full_copy_limit_unread_still_refuses_an_older_pass(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    topic = _Topic(monkeypatch, tmp_path)
+    topic.run(_pass(2))
+    topic.store.records[RECORD] = None
+    snapshot = InMemoryEnvelopePublisher()
+    monkeypatch.setattr(runtime, "build_publisher", lambda *_a: snapshot)
+    monkeypatch.setattr("sys.stdin", io.StringIO(_pass(1).model_dump_json()))
+
+    code = runtime.main(["--home", str(tmp_path / "home")])
+
+    assert code == runtime.EXIT_NOT_PUBLISHED
+    assert snapshot.published == []

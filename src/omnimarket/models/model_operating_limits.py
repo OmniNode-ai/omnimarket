@@ -1,8 +1,10 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The operating limits nodes read from the settings store (OMN-28340).
+"""The operating limits the ticket closer, the local Done gate and the integration publisher read from the settings
+store (OMN-28340).
 
-No field has a default: a limit comes from its stored record. Each reader says what it does while its record is unread.
+No field has a default: a limit comes from its stored record or from nowhere. The closer and the gate do not start
+without theirs; the integration publisher sends a full copy on every pass without its own.
 """
 
 from __future__ import annotations
@@ -63,7 +65,7 @@ class ModelIntegrationPublishLimits(BaseModel):
 
     full_copy_interval_s: int = Field(
         ge=1,
-        description="Seconds between full copies of the integration projection.",
+        description="Seconds after a full copy of the integration projection from which a pass sends the next one.",
     )
 
 
