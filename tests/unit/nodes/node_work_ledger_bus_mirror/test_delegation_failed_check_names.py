@@ -14,6 +14,16 @@ from omnibase_core.models.delegation.wire import (
 from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
     ModelDelegateSkillTerminalProjection,
 )
+from omnimarket.models.delegation.wire.model_quality_gate import (
+    ModelQualityGateResult,
+    ModelQualityRuleEvaluation,
+)
+from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
+    HandlerDelegationWorkflow,
+)
+from omnimarket.nodes.node_delegation_orchestrator.quality_bar_authority import (
+    RequiredBarAuthority,
+)
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate_intent import (
     HandlerQualityGateIntent,
 )
@@ -242,4 +252,68 @@ def test_mirror_names_failed_checks_reads_rule_names_from_that_reason_only() -> 
         quality_gates_failed=[f"MALFORMED: {ANSWER} failed_rules=SECRET-ANSWER-TEXT"],
     )
     assert "failed_checks=MALFORMED" in cells
+    assert "SECRET" not in " | ".join(cells)
+
+
+@pytest.mark.parametrize(
+    ("label", "fail_category", "score", "pre_filter_rejected"),
+    [
+        ("rubric_failed", "rubric_failed", 0.4, False),
+        ("pre_filter_rejected", "fail_deterministic", 0.4, True),
+        ("score_below_required_bar", "fail_heuristic", 0.4, False),
+        ("acceptance_criteria_failed", "fail_heuristic", 0.9, False),
+    ],
+)
+def test_mirror_names_failed_checks_of_every_orchestrator_give_back_reason(
+    label: str, fail_category: str, score: float, pre_filter_rejected: bool
+) -> None:
+    """The orchestrator's own wording, whichever label it opens with."""
+    reason = HandlerDelegationWorkflow._score_vs_bar_reason(
+        ModelQualityGateResult(
+            correlation_id=RUN,
+            passed=False,
+            quality_score=score,
+            fail_category=fail_category,
+            failure_reasons=(
+                f"MALFORMED: {ANSWER}; deciding_rules=SECRET-ANSWER-TEXT",
+            ),
+            rule_evaluations=tuple(
+                ModelQualityRuleEvaluation(**_evaluation(rule, passed=False))
+                for rule in ("accurate", "no_refusal")
+            ),
+        ),
+        RequiredBarAuthority(
+            required_bar=0.85,
+            authority_source="task_class:document",
+            score_source="quality_gate_graded_score",
+        ),
+        pre_filter_rejected=pre_filter_rejected,
+    )
+    assert reason.startswith(f"{label}: ")
+
+    cells = _cells(status="failed", quality_gates_failed=[reason])
+
+    assert "failed_checks=accurate,no_refusal" in cells
+    assert "SECRET" not in " | ".join(cells)
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        # no deciding rules of its own: nothing past the failures part counts
+        "acceptance_criteria_failed: actual_score=0.900; "
+        "failures=deciding_rules=SECRET-ANSWER-TEXT",
+        "acceptance_criteria_failed: actual_score=0.900; "
+        "failures=x deciding_rules=SECRET-ANSWER-TEXT; failures=y",
+        # not one of the orchestrator's labels
+        "provider said: actual_score=0.900 deciding_rules=SECRET-ANSWER-TEXT",
+        "free text pre_filter_rejected: deciding_rules=SECRET-ANSWER-TEXT",
+    ],
+)
+def test_mirror_names_failed_checks_never_reads_rules_from_answer_text(
+    reason: str,
+) -> None:
+    cells = _cells(status="failed", quality_gates_failed=[reason])
+
+    assert not any(cell.startswith("failed_checks=") for cell in cells)
     assert "SECRET" not in " | ".join(cells)

@@ -231,6 +231,13 @@ def test_mirror_names_failed_checks_of_the_floor_the_service_gives_back(
     )
     failed = next(event for event in second if isinstance(event, ModelDelegationFailed))
 
+    row = _row_of_give_back(cid, failed)
+
+    assert "failed_checks=compiles_without_errors,response_non_empty" in row
+
+
+def _row_of_give_back(cid: UUID, failed: ModelDelegationFailed) -> list[str]:
+    """The record row written from the service's terminal, read by the delegate skill."""
     response = _response_from_result(
         ModelDelegateSkillRequest(
             prompt=_OPENING,
@@ -245,16 +252,105 @@ def test_mirror_names_failed_checks_of_the_floor_the_service_gives_back(
         budget_evidence=None,
     )
     terminal = ModelDelegateSkillTerminalProjection.from_payload(
-        {
-            "correlation_id": cid,
-            "task_type": "code_generation",
-            "status": "failed",
-            "quality_gates_failed": response.quality_gates_failed,
-        }
+        response.model_dump(mode="json")
     )
-    row = HandlerWorkLedgerDelegationMirror().handle(terminal).rows.split(" | ")
+    return HandlerWorkLedgerDelegationMirror().handle(terminal).rows.split(" | ")
 
-    assert "failed_checks=compiles_without_errors,response_non_empty" in row
+
+@pytest.mark.parametrize(
+    ("answer", "cell"),
+    [
+        (
+            {"also_failed": "response_non_empty"},
+            "failed_checks=compiles_without_errors,response_non_empty",
+        ),
+        (
+            {"failed_rule": "step_by_step_explanation"},
+            "failed_checks=step_by_step_explanation",
+        ),
+        ({"real_gate": True}, "failed_checks=compiles_without_errors"),
+    ],
+)
+def test_mirror_names_failed_checks_of_a_give_back_that_is_not_a_repeated_floor(
+    ladder: tuple[hw.HandlerDelegationWorkflow, UUID],
+    monkeypatch: pytest.MonkeyPatch,
+    answer: dict[str, Any],
+    cell: str,
+) -> None:
+    """One refused answer with no further model still names its checks (OMN-18925)."""
+    handler, cid = ladder
+    monkeypatch.setattr(hw, "tier_max_retries", lambda _tier: 0)
+    monkeypatch.setattr(hw, "next_eligible_tier", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(hw, "sibling_backend_available_in_tier", lambda *_a: None)
+    events = _answer(handler, cid, **answer)
+    failed = next(event for event in events if isinstance(event, ModelDelegationFailed))
+    assert failed.terminal_failure_reason != "repeated_deterministic_floor"
+    assert failed.failure_reason.startswith("pre_filter_rejected: ")
+
+    row = _row_of_give_back(cid, failed)
+
+    assert cell in row
+
+
+def test_mirror_names_failed_checks_of_a_give_back_by_the_reply_checks(
+    ladder: tuple[hw.HandlerDelegationWorkflow, UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The real gate refuses a reply by checks that are not rules (OMN-18925)."""
+    handler, _ = ladder
+    monkeypatch.setattr(hw, "tier_max_retries", lambda _tier: 0)
+    monkeypatch.setattr(hw, "next_eligible_tier", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(hw, "sibling_backend_available_in_tier", lambda *_a: None)
+    cid = uuid4()
+    handler.handle_delegation_request(
+        ModelDelegationRequest(
+            prompt="Why is the sky blue?",
+            task_type="research",
+            correlation_id=cid,
+            emitted_at=datetime.now(UTC),
+        )
+    )
+    handler.handle_routing_decision(
+        ModelRoutingDecision(
+            correlation_id=cid,
+            task_type="research",
+            selected_model="fixture-model",
+            selected_backend_id=uuid4(),
+            selected_backend_ref="backend-fixture-model",
+            endpoint_url="http://provider.invalid:8000",
+            cost_tier="low",
+            max_context_tokens=65536,
+            max_tokens=2048,
+            system_prompt="Answer the question.",
+            rationale="Controlled route.",
+            tier_name="local",
+        )
+    )
+    contract = handler.workflows[cid].effective_deliverable_contract
+    assert contract is not None
+    handler.handle_inference_response(
+        ModelInferenceResponseData(
+            correlation_id=cid,
+            content=f"{contract.render_start_marker}\nI cannot help with that request.",
+            model_used="fixture-model",
+            latency_ms=10,
+        )
+    )
+    result = delta(
+        ModelQualityGateInput(
+            correlation_id=cid,
+            task_type="research",
+            llm_response_content=handler.workflows[cid].inference_content or "",
+        )
+    )
+    assert not [e for e in result.rule_evaluations if not e.passed]
+    events = handler.handle_gate_result(result)
+    failed = next(event for event in events if isinstance(event, ModelDelegationFailed))
+
+    row = _row_of_give_back(cid, failed)
+
+    assert "failed_checks=WEAK_OUTPUT,REFUSAL" in row
+    assert "cannot" not in " | ".join(row)
 
 
 @pytest.mark.parametrize(

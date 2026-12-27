@@ -20,6 +20,25 @@ _REASON_CATEGORY_RE = re.compile(r"([A-Z]+(?:_[A-Z]+)*):")
 _REPEATED_FLOOR_RULES_RE = re.compile(
     r"repeated_deterministic_floor: .*; failed_rules=([A-Za-z0-9_.,-]+)"
 )
+# Its reason for a refused answer opens with one of these labels and may list the blocking rules. The text after the
+# failures marker can quote the answer, so nothing past it is read.
+_GIVE_BACK_LABEL_RE = re.compile(
+    r"(?:rubric_failed|pre_filter_rejected|score_below_required_bar|acceptance_criteria_failed): "
+)
+_FAILURES_MARKER = "; failures="
+_DECIDING_RULES_MARKER = " deciding_rules="
+
+
+def _listed_rules(reason: str) -> list[str]:
+    """Return the rule names the orchestrator's own reason lists, if it is one."""
+    if floor := _REPEATED_FLOOR_RULES_RE.fullmatch(reason):
+        return floor.group(1).split(",")
+    if _GIVE_BACK_LABEL_RE.match(reason):
+        own_part = reason.split(_FAILURES_MARKER, 1)[0]
+        _, marker, rules = own_part.partition(_DECIDING_RULES_MARKER)
+        if marker:
+            return rules.split(",")
+    return []
 
 
 def failed_check_names(
@@ -31,7 +50,7 @@ def failed_check_names(
     """Return the failed check names in order, without repeats.
 
     Failed rule evaluations and recorded check names come first. A gate
-    decision that names neither is named by its reason categories, or by the rules a repeated floor reason lists.
+    decision that names neither is named by its reason categories, or by the rules the orchestrator's reason lists.
     """
     named = [
         *(evaluation.rule for evaluation in rule_evaluations if not evaluation.passed),
@@ -40,8 +59,7 @@ def failed_check_names(
     names = [name for name in named if _CHECK_NAME_RE.fullmatch(name)]
     if not named:
         for reason in failure_reasons:
-            if floor := _REPEATED_FLOOR_RULES_RE.fullmatch(reason):
-                rules = floor.group(1).split(",")
+            if rules := _listed_rules(reason):
                 names.extend(rule for rule in rules if _CHECK_NAME_RE.fullmatch(rule))
             elif match := _REASON_CATEGORY_RE.match(reason):
                 names.append(match.group(1))
