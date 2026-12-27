@@ -10,6 +10,14 @@ summary: >-
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn21370-ac4-settings-store-cause:
+      - label: AC4
+        criterion_hash: "0c1ef327071f01743ddb4e32d82457ea2a29e9556ccf8ec8f3a12d7c504b1812"
+        proposed_by: lane=q-fw1221370-1608
+        accepted_by: lane=accept9-0238
+        accepted_at: '2026-12-27T02:56:26Z'
 requirements:
   - id: "req-empty-content-attempt"
     statement: "An empty provider response is a typed attempt failure with its original error."
