@@ -2268,7 +2268,7 @@ relation_evidence:
       - src/omnimarket/nodes/node_projection_savings/migrations/082_savings_estimates_task_type_and_tokens.sql
     tenant_identity_column: tenant_id
     canonical_policy_name: tenant_isolation
-    deduplication_key_columns: [session_id, event_timestamp, model_local, model_cloud_baseline]
+    deduplication_key_columns: [session_id, event_timestamp, model_local, model_cloud_baseline, tenant_id]
     authorization_dependency_columns: [tenant_id]
     write_eligibility_dependency_columns: [tenant_id]
     classification_evidence: >-

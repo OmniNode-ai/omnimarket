@@ -45,7 +45,7 @@ from omnimarket.projection.tenant_registry_resolution import (
 )
 
 TABLE = "savings_estimates"
-CONFLICT_KEY = "session_id,event_timestamp,model_local,model_cloud_baseline"
+CONFLICT_KEY = "session_id,event_timestamp,model_local,model_cloud_baseline,tenant_id"
 
 # Fields ModelSavingsEstimatedEvent (extra="forbid") declares — used to strip
 # _normalize_savings_estimate_payload's additive output (old + new keys) back
@@ -406,7 +406,9 @@ class HandlerProjectionSavings:
                             "model_cloud_baseline": stored["model_cloud_baseline"],
                         }
                     )
-                    for stored in db.query(TABLE, {"session_id": row["session_id"]})
+                    for stored in db.query(
+                        TABLE, {key: row[key] for key in ("session_id", "tenant_id")}
+                    )
                 ),
             )
         )
@@ -422,10 +424,7 @@ class HandlerProjectionSavings:
         db: DatabaseAdapter,
     ) -> ModelProjectionResult:
         """UPSERT a batch of savings events."""
-        count = 0
-        for event in events:
-            result = self.project(event, db)
-            count += result.rows_upserted
+        count = sum(self.project(event, db).rows_upserted for event in events)
         return ModelProjectionResult(rows_upserted=count)
 
 

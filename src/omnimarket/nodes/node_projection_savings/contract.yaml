@@ -230,7 +230,7 @@ projection_api:
       bus_backed: false
       # CodeRabbit (OMN-15800): savings_estimates permits multiple rows per
       # session_id (writers upsert on the composite
-      # (session_id, event_timestamp, model_local, model_cloud_baseline);
+      # (session_id, event_timestamp, model_local, model_cloud_baseline, tenant_id);
       # `id` is the actual primary key). key_columns: [session_id] would
       # collapse distinct rows for the same session onto one cache entry.
       key_columns:
