@@ -657,7 +657,7 @@ def broken_rule(
 def refusal_text(
     path: str, line: int, rule: str, name: str, size: int, allowed: int
 ) -> str:
-    """Return one sentence telling the author how to fix a refusal."""
+    """Return one sentence telling the author what to do."""
     unit = "words and signs" if rule == "shell-script" else "syntax nodes"
     start = f"{path}:{line}: [{rule}] {name} "
     if allowed > 0:
@@ -669,7 +669,7 @@ def refusal_text(
     if rule == "handler-not-in-contract":
         end = "; name the module and the handler class in the node's contract.yaml"
     else:
-        end = f"; write it in a handler class with a handle method that the contract names, in {canonical_place(path)}"
+        end = f"; write it in a handler class with a handle method that the contract names, in {canonical_place(path)}; another handler that needs it depends on its protocol and gets it from the container, it does not import it"
     return start + middle + end
 
 

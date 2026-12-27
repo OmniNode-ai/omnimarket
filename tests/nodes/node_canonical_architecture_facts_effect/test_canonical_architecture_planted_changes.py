@@ -11,9 +11,18 @@ import os
 import subprocess
 import textwrap
 from collections.abc import Callable
+from importlib import resources
 from pathlib import Path
 
 import pytest
+import yaml
+from omnibase_core.models.contracts.subcontracts.model_validator_rule import (
+    ModelValidatorRule,
+)
+from omnibase_core.models.validation.model_handler_di_module_fact import (
+    ModelHandlerDiModuleFact,
+)
+from omnibase_core.validation.checker_handler_di import check_module
 from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
@@ -329,6 +338,64 @@ ALLOWED: dict[str, Callable[[Checkout], None]] = {
     "guarded-import": _new(SERVICE, "try:\n    import json\nexcept ImportError:\n    json = None\n"),
     "workflow-without-python": _new(".github/workflows/x.yml", "name: x\nrun: python -m pkg\n"),
 }  # fmt: skip
+
+
+VERDICT = "class HandlerVerdict:\n    def handle(self, rows):\n        return [r for r in rows if r]\n"
+PROTOCOL = "from typing import Protocol\n\n\nclass ProtocolVerdict(Protocol):\n    def handle(self, rows): ...\n"
+TAKES_IT = """\
+from omnibase_core.models.container.model_onex_container import ModelONEXContainer
+
+from pkg.nodes.node_a_compute.protocols.protocol_verdict import ProtocolVerdict
+
+
+class HandlerB:
+    def __init__(self, container: ModelONEXContainer) -> None:
+        self._container = container
+
+    def handle(self, rows):
+        verdict: ProtocolVerdict = self._container.get_service(ProtocolVerdict)
+        return verdict.handle(rows)
+"""
+IMPORTS_IT = TAKES_IT.replace(
+    "protocols.protocol_verdict", "handlers.handler_verdict"
+).replace("ProtocolVerdict", "HandlerVerdict")
+
+
+def _dependency_gate(path: str, source: str) -> list[str | None]:
+    """The findings of omnibase_core's handler-di-gate, under its own rules, on one module."""
+    rows = yaml.safe_load(
+        (
+            resources.files("omnibase_core.validation")
+            / "contracts"
+            / "handler_di.validation.yaml"
+        ).read_text("utf-8")
+    )["validation"]["rules"]
+    rules = {row["rule_id"]: ModelValidatorRule.model_validate(row) for row in rows}
+    fact = ModelHandlerDiModuleFact(posix_path=path, source=source)
+    return [issue.rule_name for issue in check_module(fact, rules)]
+
+
+@pytest.mark.parametrize(
+    ("caller", "refused_by_the_dependency_gate"),
+    [(TAKES_IT, []), (IMPORTS_IT, ["sibling_handler_import"])],
+    ids=["takes-it-by-protocol", "imports-it"],
+)
+def test_logic_two_handlers_share_has_a_form_both_gates_accept(
+    checkout: Checkout, caller: str, refused_by_the_dependency_gate: list[str]
+) -> None:
+    _second_handler(checkout, caller, SECOND + "  third: {class: HandlerVerdict}\n")
+    files = {
+        f"{NODE}/handlers/handler_verdict.py": VERDICT,
+        f"{NODE}/protocols/protocol_verdict.py": PROTOCOL,
+    }
+    for path, text in files.items():
+        checkout.write(path, text)
+        assert _dependency_gate(path, text) == []
+    assert checkout.judge().findings == []
+    assert (
+        _dependency_gate(f"{NODE}/handlers/handler_b.py", caller)
+        == refused_by_the_dependency_gate
+    )
 
 
 def test_a_handler_that_inherits_an_empty_handle_is_refused(checkout: Checkout) -> None:
