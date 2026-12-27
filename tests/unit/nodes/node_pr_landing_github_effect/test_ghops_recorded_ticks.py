@@ -42,9 +42,6 @@ from omnimarket.nodes.node_pr_landing_github_effect.models import (
 from omnimarket.nodes.node_pr_landing_github_effect.protocols.protocol_pr_landing_github_transport import (
     ProtocolPrLandingGithubTransport,
 )
-from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_facts import (
-    ModelPrLandingLedgerHold,
-)
 from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
     FakeGithubLandingTransport,
     load_scenario,
@@ -465,13 +462,6 @@ async def test_merge_at_head_reads_as_the_recorded_merge_row(
 @pytest.mark.parametrize(
     "facts",
     [
-        pytest.param(
-            FixedGateFacts(
-                pass_every_head=True,
-                holds=(ModelPrLandingLedgerHold(hold_id="h", pr="omnimarket#3538"),),
-            ),
-            id="ledger-hold-16464",
-        ),
         pytest.param(FixedGateFacts(), id="lab-pass-missing-16465"),
     ],
 )

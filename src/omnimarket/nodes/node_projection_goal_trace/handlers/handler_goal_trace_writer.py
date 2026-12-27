@@ -77,6 +77,11 @@ TABLE_SPANS = "omninode_internal.claude_agent_spans"
 #: The result key the runtime reads for a designed zero-row return (OMN-18992).
 ROWS_REFUSED_KEY = "rows_refused_by_ordering_guard"
 
+#: The result key the runtime reads for an event that owes no row (OMN-26520).
+#: Such a return is not counted as consumed by the apply-divergence health rule;
+#: the attested no-op reason alone is still counted as owed a row (OMN-18975).
+EVENTS_NOT_APPLICABLE_KEY = "events_not_applicable"
+
 # The most rounds the scope read can take. Each round adds at least one goal or
 # stops, and a session reaches a handful of goals; the bound is a guard against
 # a loop, not a limit anything is expected to meet.
@@ -399,6 +404,7 @@ class GoalTraceProjectionWriter(BaseProjectionRunner):
                 "event_inserted": False,
                 "skipped": "runtime failure notice",
                 "topic": topic,
+                EVENTS_NOT_APPLICABLE_KEY: 1,
                 NOOP_REASON_KEY: EnumProjectionNoopReason.SKIPPED.value,
             }
         # A payload that is none of the three sources raises a validation error
@@ -412,6 +418,7 @@ class GoalTraceProjectionWriter(BaseProjectionRunner):
                 "event_inserted": False,
                 "skipped": "not goal-scoped",
                 "topic": topic,
+                EVENTS_NOT_APPLICABLE_KEY: 1,
                 NOOP_REASON_KEY: EnumProjectionNoopReason.SKIPPED.value,
             }
 
