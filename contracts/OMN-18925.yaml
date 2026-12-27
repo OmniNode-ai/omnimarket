@@ -60,10 +60,14 @@ context:
       - label: AC30
         criterion_hash: "5712ae922f7cbe20a3c8de462400f4bad51dfcc3e215567c6b6dba3ebc782781"
         proposed_by: "lane=q-endcausefix18925-1028"
+        accepted_by: "lane=q-rd9387-1206"
+        accepted_at: "2026-12-27T12:53:40Z"
     dod-omn18925-bad-ending-cause-deploy:
       - label: AC30
         criterion_hash: "5712ae922f7cbe20a3c8de462400f4bad51dfcc3e215567c6b6dba3ebc782781"
         proposed_by: "lane=q-endcausefix18925-1028"
+        accepted_by: "lane=q-rd9387-1206"
+        accepted_at: "2026-12-27T12:53:40Z"
 requirements:
   - id: "req-blank-output-unscored"
     statement: |-
