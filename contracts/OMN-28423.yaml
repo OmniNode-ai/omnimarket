@@ -147,6 +147,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k repair_order
         cwd: .
+  - id: dod-omn28423-repair-faults
+    description: >-
+      A question holds only its own error, the deepest helper is asked first in contract order, a rejected whole
+      attempt goes on or is named stuck, and the loop's own check is proven by a wrong body.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC14]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k 'marker_of_another_check or deepest_failing_helper or rejected_whole or boundary_check or shown_test'
+        cwd: .
   - id: dod-omn28423-one-task
     description: One command per function; a second or late answer changes nothing.
     source: manual

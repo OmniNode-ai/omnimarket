@@ -270,7 +270,8 @@ class ModelGateState(BaseModel):
     failed_answers: tuple[ModelFailedAnswer, ...] = ()
     errors: dict[str, str] = Field(default_factory=dict)
     history: tuple[str, ...] = Field(
-        default=(), description="The checks asked and failed, one entry per verdict."
+        default=(),
+        description="The checks asked and failed; equal verdicts that follow each other count once.",
     )
     blames: dict[str, str] = Field(
         default_factory=dict, description="What each failed level check recorded."

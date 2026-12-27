@@ -139,6 +139,18 @@ class _Run:
             | ModelGenerationEnded
         ] = []
 
+    def refuse_silent_wait(self, gate: str) -> None:
+        """After every event: a run is closed, or some call of it is waited for."""
+        if self.outcome is not None or self.pending:
+            return
+        level, item = gate.split(":", 1)
+        self.close(
+            EnumRunOutcome.STUCK,
+            level=EnumGenerationLevel(level),
+            item=item,
+            error="no work was waiting for this open run",
+        )
+
     def state(self) -> ModelGenerationState:
         return self.base.model_copy(
             update={
@@ -410,31 +422,35 @@ class _Run:
     # -- proof and dependants --------------------------------------------------
 
     def gate_checks(self, gate: ModelGateState) -> tuple[ModelDoneCheck, ...]:
-        """The checks proven at this gate; a check sent down is proven where it came from."""
+        """The checks proven at this gate; a value check sent down is proven where it came from."""
         if gate.level is EnumGenerationLevel.FUNCTION:
-            return self.specs[gate.item].done
+            boundary = (
+                c for c in self.added.get(gate.item, ()) if c.returns_type is not None
+            )
+            return (*self.specs[gate.item].done, *boundary)
         return self.level_checks(gate)
 
     def unproven(self, gate: ModelGateState) -> tuple[ModelDoneCheck, ...]:
-        # A boundary check the loop wrote asks for no value, so no wrong body can prove it.
-        return tuple(
-            c
-            for c in self.gate_checks(gate)
-            if c.id not in self.proven and c.returns_type is None
-        )
+        return tuple(c for c in self.gate_checks(gate) if c.id not in self.proven)
 
     def prove(self, gate: ModelGateState) -> None:
-        """Run the wrong body beside the passing one, against the checks not yet proven."""
-        checks = self.unproven(gate)
+        """Run a wrong body beside the passing one, against the checks not yet proven."""
+        unproven = self.unproven(gate)
+        # A boundary check asks only for a type: its wrong body returns none, in a run of its own.
+        valued = tuple(c for c in unproven if c.returns_type is None)
+        checks = valued or unproven
+        wrong = {
+            c.function: self.specs[c.function].wrong_body
+            if valued
+            else "return object()"
+            for c in checks
+        }
         key = _gate_key(gate.level, gate.item)
         if gate.level is EnumGenerationLevel.FUNCTION:
             function = gate.item
-            module = render.lone_module_source(
-                self.contract, function, self.specs[function].wrong_body
-            )
+            module = render.lone_module_source(self.contract, function, wrong[function])
         else:
             function = ""
-            wrong = {c.function: self.specs[c.function].wrong_body for c in checks}
             module = render.module_source(
                 self.contract, {**self.bodies, **wrong}, list(self.specs)
             )
@@ -452,7 +468,8 @@ class _Run:
         self.proven |= proven_by(
             gate.passing, {r.check_id: r.failure for r in results.results}
         )
-        if left := self.unproven(gate):
+        sent = {r.check_id for r in results.results}
+        if left := [c for c in self.unproven(gate) if c.id in sent]:
             check = left[0]
             said = next(r for r in results.results if r.check_id == check.id)
             self.close(
@@ -532,6 +549,27 @@ class _Run:
             error=gate.errors.get(test, ""),
         )
 
+    def blamed(
+        self, gate: ModelGateState
+    ) -> tuple[str, dict[str, tuple[str, str, int, str, dict[str, str]]]]:
+        """The failing check to act on (or none) and what the trace recorded for each."""
+        checks = {c.id: c for c in self.level_checks(gate)}
+        found: dict[str, tuple[str, str, int, str, dict[str, str]]] = {}
+        for check_id in (c for c in checks if c not in gate.passing):
+            record = gate.blames.get(check_id)
+            kind, name, depth, why, args = (
+                json.loads(record)
+                if record
+                else ("unassigned", checks[check_id].function, 0, "", {})
+            )
+            found[check_id] = (kind, name, depth, why, args)
+        order = list(self.specs)
+        ranked = {
+            c: (f[0], f[2], order.index(f[1]) if f[1] in order else len(order))
+            for c, f in found.items()
+        }
+        return choose_blame(ranked, gate.asked), found
+
     def repair_from_above(self, gate: ModelGateState) -> None:
         """A part or workflow fault: send the function at fault a new test and see it fail there first.
 
@@ -540,19 +578,9 @@ class _Run:
         neither shows is unassigned: it ends the run with no model call.
         """
         checks = {c.id: c for c in self.level_checks(gate)}
-        failing = [c for c in checks if c not in gate.passing]
-        found: dict[str, tuple[str, str, int, str, dict[str, str]]] = {}
-        for check_id in failing:
-            record = gate.blames.get(check_id)
-            kind, name, depth, why, args = (
-                json.loads(record)
-                if record
-                else ("unassigned", checks[check_id].function, 0, "", {})
-            )
-            found[check_id] = (kind, name, depth, why, args)
-        test = choose_blame({c: (f[0], f[2]) for c, f in found.items()}, gate.asked)
+        test, found = self.blamed(gate)
         if not test:
-            test = sorted(failing)[0]
+            test = sorted(found)[0]
             _, name, _, why, _ = found[test]
             self.close(
                 EnumRunOutcome.UNASSIGNED,
@@ -566,7 +594,18 @@ class _Run:
         kind, function, _, why, args = found[test]
         check = checks[test]
         if kind == "helper":
-            check = self.boundary_check(check, function, args)
+            try:
+                check = self.boundary_check(check, function, args)
+            except (ValueError, KeyError) as exc:
+                self.close(
+                    EnumRunOutcome.UNASSIGNED,
+                    level=gate.level,
+                    item=gate.item,
+                    function=function,
+                    test=test,
+                    error=f"the recorded call is no typed input: {exc}",
+                )
+                return
         if gate.tries >= self.base.limits.max_tries_without_progress:
             self.stuck(gate, function, test)
             return
@@ -639,11 +678,7 @@ class _Run:
 
     def start_whole(self, gate: ModelGateState, function: str) -> None:
         """Ask once for every function of the part; the stored row keeps that it was asked."""
-        if gate.level is EnumGenerationLevel.PART:
-            part = gate.item
-        else:
-            part = self.part_of(function)
-        names = self.part_functions(part)
+        names = self.part_functions(self.part_at_fault(gate, function))
         self.whole_attempt = EnumWholeAttempt.PENDING
         self.whole_gate = _gate_key(gate.level, gate.item)
         self.whole_failed = False
@@ -664,16 +699,18 @@ class _Run:
             ModelPendingCall(gate=self.whole_gate, whole=True),
         )
 
-    def whole_names(self) -> list[str]:
-        level, item = self.whole_gate.split(":", 1)
-        if level == EnumGenerationLevel.PART.value:
-            return self.part_functions(item)
-        if level == EnumGenerationLevel.FUNCTION.value:
-            return self.part_functions(self.part_of(item))
-        gate = self.gates[self.whole_gate]
+    def part_at_fault(self, gate: ModelGateState, function: str = "") -> str:
+        """The part of a gate; a workflow's is the part of its first failing check."""
+        if gate.level is EnumGenerationLevel.PART:
+            return gate.item
+        if gate.level is EnumGenerationLevel.FUNCTION:
+            return self.part_of(function or gate.item)
         failed = gate.history[-1].split("#", 1)[1].split(",")[0]
         check = next(c for c in self.level_checks(gate) if c.id == failed)
-        return self.part_functions(self.part_of(check.function))
+        return self.part_of(check.function)
+
+    def whole_names(self) -> list[str]:
+        return self.part_functions(self.part_at_fault(self.gates[self.whole_gate]))
 
     def on_whole_answer(self, content: str) -> None:
         """Every check of the part runs on the whole answer; a refused answer runs none."""
@@ -748,7 +785,7 @@ class _Run:
                 lone.model_copy(
                     update={
                         "status": EnumGateStatus.PASSED,
-                        "passing": frozenset(c.id for c in self.specs[name].done),
+                        "passing": self.all_checks(name),
                     }
                 )
             )
@@ -774,11 +811,26 @@ class _Run:
                         gate=_gate_key(EnumGenerationLevel.FUNCTION, name),
                     ),
                 )
-        if gate.tries >= self.base.limits.max_tries_without_progress:
-            test = failing[0]
-            self.stuck(gate, gate.item, test)
-        elif gate.level is EnumGenerationLevel.FUNCTION:
-            self.ask_next(gate, gate.item, set(failing))
+        self.after_rejected(gate, failing)
+
+    def after_rejected(self, gate: ModelGateState, failing: list[str]) -> None:
+        """A rejected whole attempt, at any level: the next allowed step, or stuck and named."""
+        function_level = gate.level is EnumGenerationLevel.FUNCTION
+        if gate.tries < self.base.limits.max_tries_without_progress:
+            if function_level:
+                self.ask_next(gate, gate.item, set(failing))
+                return
+            if self.blamed(gate)[0]:
+                self.repair_from_above(gate)
+                return
+        self.close(
+            EnumRunOutcome.STUCK,
+            level=gate.level,
+            item=self.part_at_fault(gate),
+            function=gate.item if function_level else "",
+            test=failing[0],
+            error=gate.errors.get(failing[0], ""),
+        )
 
     def ask_next(self, gate: ModelGateState, function: str, failing: set[str]) -> None:
         test = choose_failing_test(sorted(failing), gate.asked)
@@ -860,7 +912,10 @@ class _Run:
         update: dict[str, object] = {
             "seen": gate.seen | {after},
             "tries": tries,
-            "history": (*gate.history, entry)[-3:],
+            # Equal verdicts that follow each other are one step of the history.
+            "history": gate.history
+            if gate.history[-1:] == (entry,)
+            else (*gate.history, entry)[-3:],
             "blames": {r.check_id: r.detail for r in results.results if not r.passed},
         }
         if kept or first_of_level:
@@ -958,6 +1013,11 @@ class _Run:
         else:
             self.close(EnumRunOutcome.TESTS_PASSED)
 
+    def all_checks(self, function: str) -> frozenset[str]:
+        """Every check a ready function passed: its own and those sent down to it."""
+        checks = (*self.specs[function].done, *self.added.get(function, ()))
+        return frozenset(c.id for c in checks)
+
     def join_when_ready(self) -> None:
         """Test a joined level only when every function of it passed alone and every level below holds."""
         parts = self.contract.parts[: self.part_index + 1]
@@ -973,7 +1033,7 @@ class _Run:
                     lone.model_copy(
                         update={
                             "status": EnumGateStatus.PASSED,
-                            "passing": frozenset(c.id for c in self.specs[name].done),
+                            "passing": self.all_checks(name),
                         }
                     )
                 )
@@ -1191,6 +1251,8 @@ class HandlerFunctionGenerationReducer:
                 return ModelGenerationReduceOutput(state=state, dropped="another run")
             waiting = _Run(state)
             waiting.on_tick(message.now)
+            gates = [c.gate for c in state.pending.values()]
+            waiting.refuse_silent_wait(gates[0] if gates else "workflow:workflow")
             return ModelGenerationReduceOutput(
                 state=waiting.state(), emissions=tuple(waiting.emissions)
             )
@@ -1215,6 +1277,7 @@ class HandlerFunctionGenerationReducer:
             run.on_answer(call, message)
         else:
             run.on_tests(call, message)
+        run.refuse_silent_wait(call.gate)
         return ModelGenerationReduceOutput(
             state=run.state(), emissions=tuple(run.emissions)
         )

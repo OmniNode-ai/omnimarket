@@ -5,13 +5,15 @@
 from __future__ import annotations
 
 import copy
+import re
+import textwrap
 from datetime import timedelta
 from typing import Any
 from uuid import uuid4
 
 import pytest
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from omnimarket.models.delegation.wire.model_delegation_request import (
     ModelDelegationRequest,
@@ -43,10 +45,15 @@ from omnimarket.nodes.node_function_generation_orchestrator.overlay import (
 )
 from omnimarket.nodes.node_function_generation_reducer.handlers import (
     HandlerFunctionGenerationReducer,
+    render,
+)
+from omnimarket.nodes.node_function_generation_reducer.handlers import (
+    handler_function_generation_reducer as reducer_module,
 )
 from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import (
     proven_by,
     reaching,
+    sent_code,
 )
 from omnimarket.nodes.node_function_generation_test_effect.handlers import (
     HandlerFunctionGenerationTest,
@@ -1540,3 +1547,421 @@ def test_repair_order_a_level_at_the_limit_is_stuck_and_asks_no_whole_part() -> 
     (end,) = run.ended()
     assert end.outcome is EnumRunOutcome.STUCK
     assert end.whole_attempt == "not_used"
+
+
+# A to G of the repair order: a question holds only its own error, the deepest helper in contract order
+# is asked first, a rejected whole attempt goes on or is named stuck, and the loop's own check is proven.
+
+_MARKS = {
+    c: f"MARK-{c} first\nMARK-{c} second"
+    for c in ("line_one", "line_one_b", "line_two")
+}
+
+
+def _echoes(body: str) -> str:
+    """A body that writes every error text into a comment, a docstring and a string."""
+    lines = [line for text in _MARKS.values() for line in text.splitlines()]
+    said = "".join(f"# {line}\n" for line in lines)
+    text = "\\n".join(lines)
+    return f'{said}"""{text}"""\n_note = "{text}"\n{body}'
+
+
+def _errored(test_run: ModelTestRunRequest, failing: tuple[str, ...]) -> Any:
+    result = verdict(test_run, failing)
+    return result.model_copy(
+        update={
+            "results": tuple(
+                r.model_copy(update={"error": "" if r.passed else _MARKS[r.check_id]})
+                for r in result.results
+            )
+        }
+    )
+
+
+def _marks_outside_their_check(prompt: str) -> list[str]:
+    shown = set(re.findall(r"def test_(\w+)", prompt))
+    return [m for m in re.findall(r"MARK-(\w+)", prompt) if m not in shown]
+
+
+def test_repair_order_no_question_holds_the_marker_of_another_check() -> None:
+    run, tasks = start(max_tries=8)
+    task = tasks["line_total"]
+    sets = (("line_one", "line_one_b"), ("line_two", "line_one"))
+    for turn in range(3):
+        (test_run,) = run.tests(run.answer(task, _echoes(f"return {turn}")))
+        assert run.state is not None
+        run.state = ModelGenerationState.model_validate_json(
+            run.state.model_dump_json()
+        )
+        out = run.feed(_errored(test_run, sets[turn % 2]))
+        found = [e for e in out.emissions if isinstance(e, ModelDelegationRequest)]
+        task = found[0]
+    (whole,) = _wholes(run)
+    assert not re.findall(r"MARK-", whole.prompt)
+    hostile = (
+        "```python\n"
+        + "".join(
+            f"def {name}{sig}:\n"
+            + textwrap.indent(_echoes("return 0"), "    ")
+            + "\n\n"
+            for name, sig in (
+                ("line_total", "(price, quantity)"),
+                ("discounted", "(amount, percent)"),
+                ("cart_total", "(prices, percent)"),
+            )
+        )
+        + "```"
+    )
+    queue = run.tests(run.feed(answer(whole.correlation_id, hostile)))
+    while queue:
+        queue.extend(run.tests(out := run.feed(run_tests(queue.pop(0)))))
+    asked = [e for e in run.sent if isinstance(e, ModelDelegationRequest)]
+    assert len(asked) > 4
+    assert [_marks_outside_their_check(e.prompt) for e in asked] == [[]] * len(asked)
+
+
+def _trace_blame(calls: list[Any]) -> Any:
+    space: dict[str, Any] = {
+        "_TypeAdapter": TypeAdapter,
+        "_SPECS": {"shallow": 0, "outer": 0, "deep": 0},
+    }
+    exec(render._TRACE, space)
+    return space["_blame"](calls)
+
+
+def _seen(ok: bool | None, value: int = 0) -> tuple[Any, ...]:
+    """A recorded call: ``ok`` None has no held value and a right type."""
+    held = [] if ok is None else [((("v", value),), lambda _r, _e, ok=ok: ok)]
+    typed = _typed_stub(ok is None)
+    return ((("v", value),), 0, None, held, typed)
+
+
+def _typed_stub(result_fits: bool) -> Any:
+    def check(_value: object) -> bool:
+        return result_fits
+
+    check.types = {"v": int}
+    return check
+
+
+def test_repair_order_the_deepest_failing_helper_of_all_branches_is_asked() -> None:
+    deep = ("outer", _seen(None), [("deep", _seen(False), [])])
+    found = _trace_blame([("shallow", _seen(False), []), deep])
+    assert found[:3] == ("helper", "deep", 2)
+
+
+def test_repair_order_two_helpers_of_one_depth_go_in_contract_order() -> None:
+    # The caller calls discounted before line_total and again after it; the contract lists line_total first.
+    caller = (
+        "if prices == [200]:\n    discounted(200, percent)\n    line_total(200, 1)\n"
+        "    return discounted(200, percent)\n" + RIGHT["cart_total"]
+    )
+    wrong = "if amount == 200:\n    return None\n" + RIGHT["discounted"]
+    run, out = _to_the_part(
+        {"line_total": _HELPER_NO_INT, "discounted": wrong, "cart_total": caller}
+    )
+    assert _repaired(run, out) == "line_total"
+
+
+def _rejected_whole_of_a_part(
+    content: str,
+    max_tries: int,
+    detail: str = '["helper","line_total",1,"",{"price":"200","quantity":"1"}]',
+) -> tuple[Run, ModelGenerationReduceOutput | None]:
+    run, out = _to_the_part({"cart_total": _CALLER_WRONG})
+    asked = run.feed(run_tests(run.tests(out)[0]))
+    out = judged(run, run.tasks(asked)["cart_total"], RIGHT["cart_total"])
+    (part,) = run.tests(out)
+    assert run.state is not None
+    ids = "part_ten,part_two"
+    gate = run.state.gates["part:pricing"].model_copy(
+        update={
+            "tries": 0,
+            "passing": frozenset({"part_two"}),
+            "history": (f"{ids}#part_ten", f"{ids}#part_two"),
+        }
+    )
+    run.state = run.state.model_copy(
+        update={
+            "gates": {**run.state.gates, "part:pricing": gate},
+            "limits": run.state.limits.model_copy(
+                update={"max_tries_without_progress": max_tries}
+            ),
+        }
+    )
+    result = verdict(part, ("part_ten",))
+    result = result.model_copy(
+        update={
+            "results": tuple(
+                r.model_copy(update={"detail": detail}) for r in result.results
+            )
+        }
+    )
+    run.feed(result)
+    (whole,) = _wholes(run)
+    queue = run.tests(run.feed(answer(whole.correlation_id, content)))
+    out = run.feed(run_tests(queue.pop(0))) if queue else None
+    while queue:
+        out = run.feed(run_tests(queue.pop(0)))
+    assert run.state is not None
+    assert run.state.whole_attempt == "rejected"
+    return run, out
+
+
+@pytest.mark.parametrize(
+    "content", [_WHOLE.replace(RIGHT["line_total"], "return 0"), "no code at all"]
+)
+def test_repair_order_a_rejected_whole_part_goes_on_with_the_next_step(
+    content: str,
+) -> None:
+    run, _out = _rejected_whole_of_a_part(content, max_tries=6)
+    assert not run.ended()
+    assert run.state is not None
+    assert run.state.pending
+
+
+@pytest.mark.parametrize(
+    ("max_tries", "detail"),
+    [(1, '["caller","cart_total",0,"",{}]'), (6, '["unassigned","x",0,"",{}]')],
+)
+def test_repair_order_a_rejected_whole_part_without_a_next_step_is_named_stuck(
+    max_tries: int, detail: str
+) -> None:
+    run, _out = _rejected_whole_of_a_part(
+        "no code at all", max_tries=max_tries, detail=detail
+    )
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.STUCK
+    assert (end.level, end.item, end.test) == (
+        EnumGenerationLevel.PART,
+        "pricing",
+        "part_ten",
+    )
+
+
+def _to_workflow(max_tries: int) -> tuple[Run, ModelTestRunRequest]:
+    run, tasks = start(max_tries)
+    queue = list(tasks.items())
+    while queue:
+        name, task = queue.pop(0)
+        pending = run.tests(run.answer(task, RIGHT[name]))
+        while pending:
+            test_run = pending.pop(0)
+            if test_run.level is EnumGenerationLevel.WORKFLOW:
+                return run, test_run
+            out = run.feed(run_tests(test_run))
+            pending.extend(run.tests(out))
+            queue.extend(run.tasks(out).items())
+    raise AssertionError("the workflow was not tested")
+
+
+@pytest.mark.parametrize("max_tries", [1, 6])
+def test_repair_order_a_rejected_whole_workflow_goes_on_or_is_named_stuck(
+    max_tries: int,
+) -> None:
+    run, test_run = _to_workflow(max_tries)
+    assert run.state is not None
+    gate = ModelGateState(
+        level=EnumGenerationLevel.WORKFLOW,
+        item="workflow",
+        history=("flow_one#flow_one", "flow_one#"),
+    )
+    run.state = run.state.model_copy(
+        update={"gates": {**run.state.gates, "workflow:workflow": gate}}
+    )
+    result = verdict(test_run, ("flow_one",))
+    result = result.model_copy(
+        update={
+            "results": tuple(
+                r.model_copy(update={"detail": '["caller","receipt",0,"",{}]'})
+                for r in result.results
+            )
+        }
+    )
+    run.feed(result)
+    (whole,) = _wholes(run)
+    assert "together: receipt." in whole.prompt
+    run.feed(answer(whole.correlation_id, "no code at all"))
+    if max_tries == 1:
+        (end,) = run.ended()
+        assert end.outcome is EnumRunOutcome.STUCK
+        assert (end.level, end.item, end.test) == (
+            EnumGenerationLevel.WORKFLOW,
+            "printing",
+            "flow_one",
+        )
+    else:
+        assert not run.ended()
+        assert run.state.pending
+
+
+def test_repair_order_no_run_stands_open_without_waiting_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(reducer_module._Run, "after_rejected", lambda *_a: None)
+    run, _out = _rejected_whole_of_a_part("no code at all", max_tries=6)
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.STUCK
+    assert end.level is EnumGenerationLevel.PART
+    assert "no work was waiting" in end.error
+
+
+@pytest.mark.parametrize("wrong_value", ["None", "str(sum(prices))"])
+def test_repair_order_a_value_of_the_wrong_type_from_the_caller_is_not_the_helpers(
+    wrong_value: str,
+) -> None:
+    caller = (
+        f"if prices == [1, 2]:\n    return discounted({wrong_value}, percent)\n"
+        + RIGHT["cart_total"]
+    )
+    run, out = _to_the_part({"cart_total": caller})
+    assert run.state is not None
+    assert "discounted" not in run.state.added_checks
+    assert _repaired(run, out) == "cart_total"
+
+
+def test_repair_order_a_recorded_argument_of_the_wrong_type_never_crashes() -> None:
+    run, tasks = start(data=_in_place(_cart_data()))
+    for name in ("line_total", "discounted", "cart_total"):
+        out = judged(run, tasks[name], RIGHT[name])
+    (part,) = run.tests(out)
+    result = verdict(part, ("part_ten",))
+    detail = '["helper","discounted",1,"why",{"amount":"null","percent":"0"}]'
+    result = result.model_copy(
+        update={
+            "results": tuple(
+                r.model_copy(update={"detail": detail}) for r in result.results
+            )
+        }
+    )
+    run.feed(result)
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.UNASSIGNED
+
+
+def _refusing_data() -> Any:
+    data = _in_place(_cart_data())
+    discounted = data["parts"][0]["functions"][1]
+    discounted["errors"] = ["ValueError"]
+    discounted["done"].append(
+        {
+            "id": "disc_negative",
+            "function": "discounted",
+            "requirements": [1],
+            "arguments": [
+                {"name": "amount", "value": {"type": "int", "value": -5}},
+                {"name": "percent", "value": {"type": "int", "value": 10}},
+            ],
+            "expected_error": "ValueError",
+            "source": "rule",
+        }
+    )
+    return data
+
+
+def test_repair_order_a_declared_error_for_a_refused_input_is_the_callers_fault() -> (
+    None
+):
+    right = "if amount < 0:\n    raise ValueError(amount)\n" + RIGHT["discounted"]
+    caller = (
+        "if prices == [1, 2]:\n    return discounted(-1, percent)\n"
+        + RIGHT["cart_total"]
+    )
+    run, tasks = start(data=_refusing_data())
+    judged(run, tasks["line_total"], RIGHT["line_total"])
+    judged(run, tasks["discounted"], right)
+    out = judged(run, tasks["cart_total"], caller)
+    (part,) = run.tests(out)
+    out = run.feed(run_tests(part))
+    assert run.state is not None
+    assert "discounted" not in run.state.added_checks
+    assert _repaired(run, out) == "cart_total"
+
+
+def _to_the_boundary_proof() -> tuple[Run, ModelTestRunRequest]:
+    run, out = _to_the_part({"line_total": _HELPER_NO_INT})
+    asked = run.feed(run_tests(run.tests(out)[0]))
+    out = run.answer(run.tasks(asked)["line_total"], RIGHT["line_total"])
+    queue = run.tests(run.feed(run_tests(run.tests(out)[0])))
+    while queue:
+        test_run = queue.pop(0)
+        if "at_line_total_part_ten" in test_run.check_ids:
+            return run, test_run
+        queue.extend(run.tests(run.feed(run_tests(test_run))))
+    raise AssertionError("the boundary check was never put to a wrong body")
+
+
+def test_repair_order_the_boundary_check_is_proven_by_a_wrong_body() -> None:
+    run, proof = _to_the_boundary_proof()
+    result = run_tests(proof)
+    assert [r.failure.value for r in result.results] == ["assertion"]
+    run.feed(result)
+    assert run.state is not None
+    assert "at_line_total_part_ten" in run.state.proven
+
+
+def test_repair_order_a_boundary_check_a_wrong_body_passes_does_not_count() -> None:
+    run, proof = _to_the_boundary_proof()
+    run.feed(verdict(proof))
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.REFUSED
+    assert end.test == "at_line_total_part_ten"
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_repair_order_a_b_b_b_a_asks_once_for_the_whole_part(restart: bool) -> None:
+    run, tasks = start(max_tries=8)
+    for name in ("discounted", "cart_total"):
+        judged(run, tasks[name], RIGHT[name])
+    out = None
+    task = tasks["line_total"]
+    for body in (_A, _B, _B, _B, _A):
+        if restart:
+            assert run.state is not None
+            run.state = ModelGenerationState.model_validate_json(
+                run.state.model_dump_json()
+            )
+        out = judged(run, task, body)
+        found = [e for e in out.emissions if isinstance(e, ModelDelegationRequest)]
+        task = found[0]
+    assert len(_wholes(run)) == 1
+
+
+def test_repair_order_a_b_b_b_a_on_the_last_try_asks_no_whole_part() -> None:
+    run, _out = _oscillating(_A, _B, _B, _B, _A, max_tries=4)
+    assert not _wholes(run)
+
+
+def test_repair_order_the_shown_test_is_the_run_test() -> None:
+    run, tasks = start()
+    inlined = "return 135 if percent else 150"
+    (test_run,) = run.tests(run.answer(tasks["cart_total"], inlined))
+    result = run_tests(test_run)
+    out = run.feed(result)
+    task = run.tasks(out)["cart_total"]
+    shown = re.search(r"Its source:\n(def test_.*?)\nIts error:", task.prompt, re.S)
+    assert shown is not None
+    assert shown[1].strip() in test_run.test_source
+
+
+def test_repair_order_the_shown_test_names_every_allowed_way_of_calling() -> None:
+    data = _in_place(_cart_data())
+    check = data["parts"][0]["functions"][2]["done"][0]
+    spec = ModelGenerationContract.model_validate(data).functions()
+    text = render.one_test(spec["cart_total"].done[0], "module", spec)
+    assert check["alternatives"]
+    assert "stated one of {ways}" in text
+
+
+def test_repair_order_the_code_sent_along_holds_nothing_a_check_wrote() -> None:
+    body = (
+        '# comment MARK\n"""doc MARK"""\nif x:\n    """inner MARK"""\n'
+        "    raise ValueError(f'MARK {x}')\nreturn 'total ' + str(x) + 'MARK'"
+    )
+    sent = sent_code(body, '["total 135"]')
+    assert "MARK" not in sent
+    assert "'total '" in sent
+    assert sent.startswith("if x:")
+    assert sent_code("def broken(:", "") == ""
+    assert sent_code('"""MARK"""', "") == ""
+    assert sent_code("if x:\n    'MARK'\nreturn x", "") == "if x:\n    pass\nreturn x"

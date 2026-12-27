@@ -16,6 +16,9 @@ from omnimarket.models.function_generation import (
     check_mark,
     record_name,
 )
+from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import (
+    sent_code,
+)
 
 _HEADER = "from __future__ import annotations\n\n"
 _ADAPTER = "from pydantic import TypeAdapter as _TypeAdapter"
@@ -78,24 +81,57 @@ _TRACE = """def _judged(name, seen):
     return "unknown" if typed(result) else "fails"
 
 
-def _blame(calls, depth=1):
-    unknown = None
+def _gather(calls, depth, parent):
+    helpers = []
+    callers = []
+    unknowns = []
     for name, seen, inner in calls:
         verdict = _judged(name, seen)
         if verdict == "ok":
             continue
-        deeper = _blame(inner, depth + 1)
-        if deeper and deeper[0] == "helper":
-            return deeper
+        args, result, error, held, typed = seen
+        misused = False
+        for k, v in args:
+            if k in typed.types:
+                try:
+                    _TypeAdapter(typed.types[k]).validate_python(v, strict=True)
+                except ValueError:
+                    misused = True
+                    break
+        if not misused and error is not None and type(error) in typed.refusals:
+            if not any(values == args for values, _matches in held):
+                misused = True
+        if misused:
+            callers.append((depth - 1, parent or "", ("caller", parent or "", depth - 1, "", ())))
+            continue
+        child_helpers, child_callers, child_unknowns = _gather(inner, depth + 1, name)
+        helpers.extend(child_helpers)
+        callers.extend(child_callers)
+        unknowns.extend(child_unknowns)
+        if child_helpers:
+            continue
         if verdict == "fails":
-            args, result, error, _, _ = seen
             got = f"raised {error!r}" if error is not None else f"returned {result!r}"
             shown = ", ".join(f"{k}={v!r}" for k, v in args)
-            return ("helper", name, depth, f"{name}({shown}) {got}", args)
-        unknown = unknown or deeper or (
-            "unassigned", name, depth, f"no value in the checks of {name} judges this call: " + ", ".join(f"{k}={v!r}" for k, v in seen[0]), ()
-        )
-    return unknown
+            order = list(_SPECS).index(name) if name in _SPECS else 0
+            helpers.append((depth, order, ("helper", name, depth, f"{name}({shown}) {got}", args)))
+        elif verdict == "unknown":
+            shown = ", ".join(f"{k}={v!r}" for k, v in args)
+            unknowns.append(("unassigned", name, depth, f"no value in the checks of {name} judges this call: " + shown, ()))
+    return helpers, callers, unknowns
+
+
+def _blame(calls, depth=1, parent=None):
+    helpers, callers, unknowns = _gather(calls, depth, parent)
+    if helpers:
+        helpers.sort(key=lambda item: (-item[0], item[1]))
+        return helpers[0][2]
+    if callers:
+        callers.sort(key=lambda item: -item[0])
+        return callers[0][2]
+    if unknowns:
+        return unknowns[0]
+    return None
 
 
 def _traced(module, root, specs, record_property, call):
@@ -143,6 +179,7 @@ def _traced(module, root, specs, record_property, call):
         if found is None:
             found = ("caller", root, 0, "", ())
         kind, name, depth, why, args = found
+        name = name or root
         sent = {}
         for key, value in args:
             sent[key] = _TypeAdapter(specs[name][1].types[key]).dump_json(value).decode()
@@ -165,13 +202,17 @@ def _traced_specs(contract: ModelGenerationContract) -> str:
                 )
             held.append(f"(({args}), {matches})")
         types = ", ".join(f"{p.name!r}: {p.type}" for p in spec.parameters)
+        refused = "".join(
+            f"{c.expected_error}, " for c in spec.done if c.expected_error
+        )
         rows.append(
-            f"    {spec.name!r}: ([{', '.join(held)}], _typed({spec.result}, {{{types}}})),"
+            f"    {spec.name!r}: ([{', '.join(held)}], "
+            f"_typed({spec.result}, {{{types}}}, ({refused}))),"
         )
     return "_SPECS = {\n" + "\n".join(rows) + "\n}"
 
 
-_TYPED = """def _typed(result_type, types):
+_TYPED = """def _typed(result_type, types, refusals):
     def check(value):
         try:
             _TypeAdapter(result_type).validate_python(value, strict=True)
@@ -180,6 +221,7 @@ _TYPED = """def _typed(result_type, types):
         return True
 
     check.types = types
+    check.refusals = refusals
     return check"""
 
 
@@ -373,7 +415,7 @@ def one_test(
             f"ways = [{', '.join(ways)}]",
             f"assert sorted({module}._MADE) in [sorted(way) for way in ways], (",
             f"    f'{mark} the calls differ from the stated ones: made {{{module}._MADE}}, '",
-            "    f'stated {ways[0]}'",
+            "    f'stated one of {ways}'",
             ")",
         ]
     if traced:
@@ -427,6 +469,29 @@ def extract_bodies(answer: str, names: Sequence[str]) -> dict[str, str]:
     }
 
 
+def _contract_text(contract: ModelGenerationContract) -> str:
+    """Every text the contract holds: what a string literal of shown code may repeat."""
+    found: list[str] = []
+    queue: list[object] = [contract.model_dump()]
+    while queue:
+        item = queue.pop()
+        if isinstance(item, str):
+            found.append(item)
+        elif isinstance(item, dict):
+            queue.extend(item.values())
+        elif isinstance(item, list | tuple):
+            queue.extend(item)
+    return "\n".join(found)
+
+
+def _present_code(contract: ModelGenerationContract, bodies: Mapping[str, str]) -> str:
+    """The present code, without anything a check's error could have written into it."""
+    known = _contract_text(contract)
+    shown = {name: sent_code(body, known) for name, body in bodies.items()}
+    names = list(contract.functions())
+    return module_source(contract, {n: b for n, b in shown.items() if b}, names)
+
+
 def whole_prompt(
     contract: ModelGenerationContract,
     names: Sequence[str],
@@ -443,7 +508,7 @@ def whole_prompt(
         "All functions of the module (signature, then numbered requirements):",
         *(f"{s.signature()}\n{s.rule()}" for s in specs.values()),
         "Present code of the module:",
-        module_source(contract, bodies, list(specs)),
+        _present_code(contract, bodies),
         f"Repairs of single functions went back and forth. The failing checks: {failing}",
         f"Write every function of this list again, together: {', '.join(names)}. "
         "Reply with one python code block holding these functions and nothing else.",
@@ -469,16 +534,19 @@ def task_prompt(
         "All functions of the module (signature, then numbered requirements):",
         *(f"{s.signature()}\n{s.rule()}" for s in specs.values()),
         "Present code of the module:",
-        module_source(contract, bodies, list(specs)),
+        _present_code(contract, bodies),
     ]
     if failing is not None:
+        # The test as it is run: the function's own against stand-ins, a sent-down one joined.
+        own = failing in specs[function].done
         lines += [
             "This test fails. Its source:",
-            one_test(failing, "module"),
+            one_test(failing, "module", specs) if own else one_test(failing, "joined"),
             f"Its error: {error}",
         ]
     for body, led_to in failed_answers:
-        lines.append(f"An answer that did not help:\n{body}\nIt led to: {led_to}")
+        if shown := sent_code(body, _contract_text(contract)):
+            lines.append(f"An answer that did not help:\n{shown}\nIt led to: {led_to}")
     lines.append(
         f"Write the whole function `{specs[function].signature()}`, its def line at the left margin. Reply with one python code block and nothing else."
     )

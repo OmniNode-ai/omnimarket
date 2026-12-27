@@ -70,16 +70,22 @@ def overdue_calls(
 
 
 def choose_blame(
-    blames: Mapping[str, tuple[str, int]], asked: Mapping[str, int]
+    blames: Mapping[str, tuple[str, int, int]], asked: Mapping[str, int]
 ) -> str:
-    """The failing check to act on: a helper before a caller, the deepest helper first."""
+    """The failing check to act on: helper before caller, deepest first, then the contract's order."""
     rank = {"helper": 0, "caller": 1}
-    assignable = [check for check, (kind, _) in blames.items() if kind in rank]
+    assignable = [check for check, blame in blames.items() if blame[0] in rank]
     if not assignable:
         return ""
     return min(
         assignable,
-        key=lambda c: (rank[blames[c][0]], -blames[c][1], asked.get(c, 0), c),
+        key=lambda c: (
+            rank[blames[c][0]],
+            -blames[c][1],
+            asked.get(c, 0),
+            blames[c][2],
+            c,
+        ),
     )
 
 
@@ -115,6 +121,53 @@ def forbidden_construct(
     return ""
 
 
+def sent_code(body: str, known: str) -> str:
+    """A function body as it may be shown in a question: nothing a check wrote into it."""
+    try:
+        tree = ast.parse("def probe():\n" + textwrap.indent(body, "    "))
+    except SyntaxError:
+        return ""
+    func = tree.body[0]
+    assert isinstance(func, ast.FunctionDef)
+
+    def visit(node: ast.AST) -> None:
+        for field, value in ast.iter_fields(node):
+            if isinstance(value, list):
+                if value and all(isinstance(item, ast.stmt) for item in value):
+                    setattr(node, field, process(value) or [ast.Pass()])
+                else:
+                    for item in value:
+                        if isinstance(item, ast.AST):
+                            visit(item)
+            elif isinstance(value, ast.AST):
+                visit(value)
+
+    def process(stmts: list[ast.stmt]) -> list[ast.stmt]:
+        kept = [
+            stmt
+            for stmt in stmts
+            if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant))
+        ]
+        for stmt in kept:
+            visit(stmt)
+        return kept
+
+    func.body = process(func.body)
+    if not func.body:
+        return ""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, bytes):
+                node.value = b""
+            elif (
+                isinstance(node.value, str)
+                and len(node.value) > 2  # too short to carry an error
+                and node.value not in known
+            ):
+                node.value = ""
+    return "\n".join(ast.unparse(stmt) for stmt in func.body)
+
+
 __all__ = [
     "choose_blame",
     "choose_failing_test",
@@ -124,4 +177,5 @@ __all__ = [
     "overdue_calls",
     "proven_by",
     "reaching",
+    "sent_code",
 ]
