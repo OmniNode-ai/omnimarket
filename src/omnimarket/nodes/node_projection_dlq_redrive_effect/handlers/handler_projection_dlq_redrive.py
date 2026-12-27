@@ -31,7 +31,7 @@ from omnimarket.nodes.node_projection_dlq_redrive_effect.handlers._kafka_readers
     LazyKafkaDeadLetterReader,
 )
 from omnimarket.nodes.node_projection_dlq_redrive_effect.handlers._quarantine_boundary import (
-    ContractProjection,
+    load_projection,
 )
 from omnimarket.nodes.node_projection_dlq_redrive_effect.handlers._quarantine_replay import (
     QuarantineReplay,
@@ -88,7 +88,7 @@ class HandlerProjectionDlqRedrive:
         ] = LazyKafkaDeadLetterReader,
         projection_loader: Callable[
             [Mapping[str, Any]], ProtocolQuarantineProjection
-        ] = ContractProjection,
+        ] = load_projection,
     ) -> None:
         self._quarantine_reader = quarantine_reader
         self._projection_loader = projection_loader

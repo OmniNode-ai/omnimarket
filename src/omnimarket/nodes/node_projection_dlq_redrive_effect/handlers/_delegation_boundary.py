@@ -47,6 +47,10 @@ class DelegationRedriveBoundary:
             self._runner = runner
         return self._runner
 
+    async def writer(self) -> DelegationProjectionRunner:
+        """The delegation writer, its database open."""
+        return await self._connected()
+
     async def tenant_is_registered(self, tenant_identity: str | None) -> bool:
         runner = await self._connected()
         try:

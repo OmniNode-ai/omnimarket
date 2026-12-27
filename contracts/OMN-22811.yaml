@@ -8,7 +8,7 @@ is_seam_ticket: true
 interface_change: false
 interfaces_touched: []
 delivers:
-- AC2
+- AC4
 context:
   ac_binding_provenance:
     dod-omn22811-ac1-accepted-20261126t2145z:
@@ -34,6 +34,8 @@ requirements:
   - id: AC3
     statement: 'AC3: after one redrive run on dev, the dead-letter count for the three install identities reads zero -- falsifier: onex dead-letter count query on the dev broker for onex.dlq.omnimarket.projection-delegation-malformed.v1
       filtered by the three tenants'
+  - id: AC4
+    statement: 'AC4: a quarantine replay writes a quarantined delegation-failed record through the delegation projection writer only when write is set, and a second run changes nothing -- falsifier: uv run pytest tests -q -k redrive_quarantine_delegation fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The envelope and redrive tests pass at the pushed head.
@@ -76,7 +78,7 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-22811 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn22811_dlq_envelope_source_coordinates.py tests/test_golden_chain_projection_dlq_redrive_effect.py -q --no-cov
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-22811 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn22811_dlq_envelope_source_coordinates.py tests/test_golden_chain_projection_dlq_redrive_effect.py tests/test_redrive_quarantine_delegation_omn22811.py -q --no-cov
 - id: dod-omn22811-ac1-accepted-20261126t2145z
   description: 'AC1: the malformed-event, missing-field and runner poison refusal paths each publish an envelope carrying source_topic, source_partition and source_offset; the three fail with the product change of omnimarket#6124 reverted.'
   source: manual
@@ -103,4 +105,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/test_omn22811_dlq_reader_metadata.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn22811-ac4
+  description: 'AC4: a quarantined delegation-failed and delegation-completed record is counted without write, written through the delegation projection writer with write, and left unchanged by a second run; the merge base has no writer for either topic.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_redrive_quarantine_delegation_omn22811.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .

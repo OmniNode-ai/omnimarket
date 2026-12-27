@@ -101,7 +101,9 @@ async def _migrate(dsn: str, node: str, *, skip: str = "", only: str = "") -> No
 async def _replay(
     monkeypatch: pytest.MonkeyPatch, dsn: str
 ) -> ModelQuarantineReplayReport:
-    def load(spec: Mapping[str, Any]) -> ContractProjection:
+    def load(spec: Mapping[str, Any]) -> Any:
+        if spec.get("boundary"):  # no record here reaches this writer
+            return object()
         projection = ContractProjection(spec)
         writer = projection._writer
         monkeypatch.setattr(writer, "_db", AsyncpgAdapter(dsn))

@@ -65,6 +65,7 @@ USAGE_TOPIC = "onex.evt.omniintelligence.llm-call-completed.v1"
 OTHER_TOPIC = "onex.evt.omnimarket.some-other-event.v1"
 DOD = "node_projection_dod_verdict"
 USAGE = "node_projection_usage_by_model_day"
+DELEGATION = "node_projection_delegation"
 RUNS = "dod_verify_runs"
 CRITERIA = "dod_verify_criterion_verdicts"
 CALLS = "usage_by_model_day_calls"
@@ -281,7 +282,9 @@ def _handler(
 ) -> HandlerProjectionDlqRedrive:
     stores = {USAGE: usage or UsageStore(), DOD: dod or DodStore()}
 
-    def load(spec: Mapping[str, Any]) -> ContractProjection:
+    def load(spec: Mapping[str, Any]) -> Any:
+        if spec["node"] not in stores:  # no record here reaches this writer
+            return object()
         projection = ContractProjection(spec)
         writer = projection._writer
         monkeypatch.setattr(writer, "_db", stores[spec["node"]])
@@ -443,6 +446,8 @@ def test_each_declared_writer_subscribes_to_its_topic() -> None:
     assert {t: w["node"] for t, w in writers.items()} == {
         DOD_TOPIC: DOD,
         USAGE_TOPIC: USAGE,
+        "onex.evt.omnibase-infra.delegation-completed.v1": DELEGATION,
+        "onex.evt.omnibase-infra.delegation-failed.v1": DELEGATION,
     }
     for topic, spec in writers.items():
         writer = yaml.safe_load((NODES / spec["node"] / "contract.yaml").read_text())
