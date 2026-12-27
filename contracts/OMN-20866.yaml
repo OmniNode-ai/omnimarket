@@ -8,6 +8,14 @@ summary: "node_pr_landing_orchestrator builds PrLandingOrchestratorConfig from t
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn20866-ac6-goal-judged-sent-over-the-bus:
+      - label: AC6
+        criterion_hash: 81f9bd91b55ec7824576a11beb9cd7384ab9fa23d72a7c99bbb5762fc774942e
+        proposed_by: lane=q-rsd-landerfact-0415
+        accepted_by: lane=q-rsd-landerreader-0555
+        accepted_at: '2026-12-27T06:42:59Z'
 delivers: ["AC6"]
 requirements:
   - id: "req-ac1"
