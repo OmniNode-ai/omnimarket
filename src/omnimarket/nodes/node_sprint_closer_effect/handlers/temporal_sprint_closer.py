@@ -36,6 +36,7 @@ from temporalio.exceptions import ActivityError, ApplicationError, TimeoutType
 from temporalio.exceptions import TimeoutError as ActivityTimeoutError
 
 with workflow.unsafe.imports_passed_through():
+    from omnimarket.handlers.operating_limits import LimitsUnreadError
     from omnimarket.models.closer_run_verdict import (
         ModelCloserRunVerdictRequest,
         ModelCloserRunVerdictResult,
@@ -74,6 +75,7 @@ TICKET_SLOTS_PATCH = "sprint-closer-ticket-slots"
 # The server's name for a start-to-close time-out in a retry policy: a heartbeat time-out stays retried.
 READ_PAST_ITS_LIMIT = "TemporalTimeout:StartToClose"
 RUN_FAILED_TYPE = "SprintCloserRunFailed"
+LIMITS_UNREAD_TYPE = "SprintCloserLimitsUnread"
 SEEN_RUNNING_SIGNAL = "seen_running"
 TASK_QUEUE_DEFAULT = "onex-sprint-closer"
 
@@ -136,18 +138,25 @@ class SprintCloserActivities:
 
     @activity.defn(name=LIST_ACTIVITY)
     def list_tickets(self, plan_json: str) -> str:
+        try:
+            limits = self._sources.start_run()
+        except LimitsUnreadError as exc:
+            # Nothing of any ticket has been read: the run ends here, naming the unread keys.
+            raise ApplicationError(
+                str(exc), type=LIMITS_UNREAD_TYPE, non_retryable=True
+            ) from None
         # Read before the list, so a value that is not stored refuses before any ticket is read.
-        limits = self._sources.ticket_read_limits()
-        ids = self._sources.list_ticket_ids(
-            ModelSprintCloserPlan.model_validate_json(plan_json)
-        )
+        ticket_limits = self._sources.ticket_read_limits()
+        plan = ModelSprintCloserPlan.model_validate_json(plan_json)
+        ids = self._sources.list_ticket_ids(plan.model_copy(update={"limits": limits}))
         return ModelSprintCloserTicketList(
             ticket_ids=tuple(ids),
-            batch_width=self._sources.batch_width,
-            run_budget_seconds=self._sources.run_budget_seconds,
+            batch_width=limits.batch_width,
+            run_budget_seconds=limits.run_budget_s,
             publish_max_attempts=self._sources.publish_max_attempts,
-            heartbeat_timeout_seconds=limits.activity_heartbeat_timeout_seconds,
-            heartbeat_interval_seconds=limits.activity_heartbeat_interval_seconds,
+            heartbeat_timeout_seconds=ticket_limits.activity_heartbeat_timeout_seconds,
+            heartbeat_interval_seconds=ticket_limits.activity_heartbeat_interval_seconds,
+            limits=limits,
         ).model_dump_json()
 
     # A cancelled or timed-out read is not interrupted part way through its writes: its own limits end it.
@@ -193,6 +202,10 @@ class SprintCloserWorkflow:
         )
         listed = ModelSprintCloserTicketList.model_validate_json(listed_raw)
         ids = list(listed.ticket_ids)
+        if listed.limits is not None:
+            plan_json = plan.model_copy(
+                update={"limits": listed.limits}
+            ).model_dump_json()
         in_places = workflow.patched(TICKET_SLOTS_PATCH)
         heartbeat: timedelta | None = None
         beat_args: list[float] = []

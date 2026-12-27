@@ -20,6 +20,7 @@ from omnimarket.models.criterion_reading.model_recorded_check_run import (
     UNBOUND_LABEL,
     ModelRecordedRunAnswer,
 )
+from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
 from omnimarket.models.readings_owed import ModelReadingOwed
 
 
@@ -454,6 +455,10 @@ class ModelSprintCloserPlan(BaseModel):
     activity_timeout_seconds: int = 1200
     activity_max_attempts: int = 3
     retry_initial_seconds: int = 10
+    limits: ModelSprintCloserRunLimits | None = Field(
+        default=None,
+        description="The stored limits this run read; None before the list activity has read them.",
+    )
 
 
 class ModelSprintCloserTicketList(BaseModel):
@@ -480,6 +485,9 @@ class ModelSprintCloserTicketList(BaseModel):
         default=None,
         gt=0,
         description="How often each ticket read of this run beats; read together with the silence above.",
+    )
+    limits: ModelSprintCloserRunLimits | None = Field(
+        default=None, description="The stored limits the run's tickets are read under."
     )
 
 

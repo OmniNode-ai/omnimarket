@@ -45,7 +45,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import Awaitable, Callable, Coroutine, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -552,6 +552,18 @@ class PostgresLedgerStore:
                 )
             seqs.append(seq)
         return seqs
+
+    def lane_rows(self, lanes: Sequence[str]) -> str:
+        """The CLAIM and TERMINAL rows of ``lanes``, oldest first, rows the projection wrote included."""
+        records = self._read(
+            "history",
+            f"SELECT raw_row FROM {self._rows} WHERE ledger_id = $1 "
+            "AND row_type IN ('CLAIM', 'TERMINAL') AND row_lane = ANY($2::text[]) "
+            "ORDER BY row_ts, ledger_seq NULLS FIRST",
+            self._ledger_id,
+            list(lanes),
+        )
+        return "".join(r["raw_row"] + "\n" for r in records)
 
     def holds_cell(self, cell: str) -> bool:
         """True when one of the last ``REQUEST_LOOKUP_ROWS`` rows carries ``cell`` as a whole pipe cell."""

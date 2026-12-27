@@ -69,6 +69,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserPlan,
     ModelSprintCloserRunResult,
 )
+from tests.helpers.operating_limits import limits
 from tests.nodes.node_sprint_closer_effect.closer_seam import stored_limits
 from tests.nodes.node_sprint_closer_effect.test_exclusions_from_host_copy_omn28320 import (
     _host_root,
@@ -150,8 +151,7 @@ def _sources(
         linear=cast(Any, FakeLinear(ids)),
         dod=cast(Any, dod),
         read_order=TicketReadOrder(state_dir),
-        batch_width=width,
-        run_budget_seconds=budget,
+        limits_reader=lambda: limits(batch_width=width, run_budget_s=budget),
     )
     _beats(sources, timeout=600, interval=0.2)
     return sources
