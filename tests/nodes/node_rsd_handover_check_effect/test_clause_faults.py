@@ -400,6 +400,58 @@ def test_clause_file_is_pinned_refuses_by_name(
     assert (report.caught, report.not_caught) == (0, 0)
 
 
+# Every file pytest reads its settings or its plugins from, spelled here on its own.
+PYTEST_FILES = (
+    "pytest.toml",
+    ".pytest.toml",
+    "pytest.ini",
+    ".pytest.ini",
+    "pyproject.toml",
+    "tox.ini",
+    "setup.cfg",
+    "conftest.py",
+)
+
+
+@pytest.mark.parametrize("folder", ["", "src/shapes/", "src/shapes/deep/er/"])
+@pytest.mark.parametrize("name", PYTEST_FILES)
+def test_clause_file_is_pinned_refuses_a_fault_on_a_pytest_file(
+    tmp_path: Path, name: str, folder: str
+) -> None:
+    report = _report(_repo(tmp_path, edit=_set_fault("file", folder + name)))
+
+    assert _line(report, "refused").startswith(
+        "clause-faults: refused fault-touches-protected-file"
+    )
+    assert (report.caught, report.not_caught) == (0, 0)
+
+
+@pytest.mark.parametrize("blank", [" ", "   ", "\n\t "])
+def test_clause_file_is_pinned_refuses_a_blank_clause(
+    tmp_path: Path, blank: str
+) -> None:
+    report = _report(_repo(tmp_path, edit=lambda d: _first(d).update(text=blank)))
+
+    assert _line(report, "refused").startswith(
+        "clause-faults: refused clause-not-criterion-text"
+    )
+    assert (report.caught, report.not_caught) == (0, 0)
+
+
+def test_clause_file_is_pinned_takes_a_clause_with_outer_blanks(
+    tmp_path: Path,
+) -> None:
+    """The right case beside the blank one: blanks around the words are trimmed."""
+    report = _report(
+        _repo(
+            tmp_path,
+            edit=lambda d: _first(d).update(text="  charges 5 per item \n"),
+        )
+    )
+
+    assert " caught" in _line(report, "AC1 [1]")
+
+
 def test_clause_file_is_pinned_to_its_digest(tmp_path: Path) -> None:
     report = _report(_repo(tmp_path, digest="0" * 64))
 
@@ -549,6 +601,85 @@ def test_clause_limits_come_from_the_store_into_the_request(tmp_path: Path) -> N
 
     assert request.clause_fault_time_limit_s == 7
     assert request.clause_faults_per_criterion_max == 3
+
+
+class _Holding:
+    """A settings store that holds one document."""
+
+    def __init__(self, document: dict[str, Any]) -> None:
+        self.document = document
+
+    async def read_current(self, overlay_id: str) -> dict[str, Any]:
+        return {"document": self.document}
+
+
+TIME_KEY = "clause_fault_time_limit_s"
+COUNT_KEY = "clause_faults_per_criterion_max"
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        (TIME_KEY, "sixty"),
+        (TIME_KEY, "60"),
+        (TIME_KEY, True),
+        (TIME_KEY, 0),
+        (TIME_KEY, -1.5),
+        (TIME_KEY, float("inf")),
+        (TIME_KEY, float("nan")),
+        (TIME_KEY, [60]),
+        (COUNT_KEY, "five"),
+        (COUNT_KEY, "5"),
+        (COUNT_KEY, True),
+        (COUNT_KEY, 0),
+        (COUNT_KEY, -2),
+        (COUNT_KEY, 2.5),
+        (COUNT_KEY, {}),
+    ],
+)
+def test_clause_limits_come_from_the_store_bad_value_is_not_judged_by_name(
+    tmp_path: Path, key: str, value: object
+) -> None:
+    """Only the clause report is not judged; the rest of the request is as stored."""
+    other = COUNT_KEY if key == TIME_KEY else TIME_KEY
+    store = _Holding({"workers": 7, TIME_KEY: 60, COUNT_KEY: 5, key: value})
+
+    request = build_request("OMN-1", str(tmp_path), "HEAD~1", store=store)
+
+    assert request.workers == 7
+    assert getattr(request, key) is None
+    assert getattr(request, other) is not None
+    report = _report(
+        _repo(tmp_path),
+        time_limit_s=request.clause_fault_time_limit_s,
+        max_faults=request.clause_faults_per_criterion_max,
+    )
+    line = _line(report, "not judged")
+    assert key in line
+    assert other not in line
+    assert len(report.lines) == 1
+    assert (report.caught, report.not_caught, report.unproven) == (0, 0, 0)
+
+
+def test_clause_limits_come_from_the_store_bad_value_changes_no_verdict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repo(tmp_path)
+    monkeypatch.setattr(handover_module, "BusTicketReader", lambda **_: _Reader())
+
+    def run(store: _Holding) -> Any:
+        request = build_request("OMN-1", str(root), "HEAD~1", store=store, arm="none")
+        return HandlerRsdHandoverCheck().handle(request)
+
+    plain = run(_Holding({}))
+    bad = run(_Holding({TIME_KEY: "sixty", COUNT_KEY: 0}))
+
+    for field in ("verdict", "item", "why", "tail"):
+        assert getattr(bad, field) == getattr(plain, field), field
+    assert len(bad.clause_report) == 1
+    assert "not judged" in bad.clause_report[0]
+    assert TIME_KEY in bad.clause_report[0]
+    assert COUNT_KEY in bad.clause_report[0]
 
 
 def test_clause_limits_come_from_the_store_by_the_declared_names() -> None:

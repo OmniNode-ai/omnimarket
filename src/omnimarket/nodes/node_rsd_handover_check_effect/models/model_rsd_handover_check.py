@@ -4,10 +4,11 @@
 
 from __future__ import annotations
 
+import math
 from enum import StrEnum
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class EnumHandoverVerdict(StrEnum):
@@ -120,3 +121,19 @@ class ModelRsdHandoverCheckOverlay(BaseModel):
     repositories: dict[str, ModelRsdRepositoryChecks] = Field(default_factory=dict)
     clause_fault_time_limit_s: float | None = Field(default=None, gt=0)
     clause_faults_per_criterion_max: int | None = Field(default=None, gt=0)
+
+    # A clause limit of the wrong type or not above zero reads as unread: it ends only the
+    # clause report, and the check's other settings are taken as stored.
+    @field_validator("clause_fault_time_limit_s", mode="before")
+    @classmethod
+    def _readable_seconds(cls, value: object) -> object:
+        if not isinstance(value, int | float) or isinstance(value, bool):
+            return None
+        return value if 0 < value < math.inf else None
+
+    @field_validator("clause_faults_per_criterion_max", mode="before")
+    @classmethod
+    def _readable_count(cls, value: object) -> object:
+        if type(value) is not int or value <= 0:
+            return None
+        return value

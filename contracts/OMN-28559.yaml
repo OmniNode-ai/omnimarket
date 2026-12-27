@@ -102,6 +102,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_clause_faults.py -q --no-cov -n 0 -p no:randomly -k "pinned_to_a_clean_head or counted_once_when_named_twice or from_the_store_into_the_request"
         cwd: .
+  - id: dod-omn28559-pytest-files-and-bad-limits
+    description: >-
+      A fault on any file pytest reads its settings or plugins from, at any depth, and a blank clause are refused; a
+      wrong-typed or non-positive limit ends only the clause report, as not judged under the key's name.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1, AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_clause_faults.py -q --no-cov -n 0 -p no:randomly -k "pytest_file or blank or outer_blanks or bad_value"
+        cwd: .
   - id: dod-omn28559-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the

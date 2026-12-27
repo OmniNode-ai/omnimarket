@@ -64,16 +64,21 @@ from omnimarket.occ_contract_pin import (
 _PREFIX = "clause-faults:"
 # The arm cell of a job that is in no arm of the registered comparison.
 _OUTSIDE_ARMS = "none"
-# What a fault never touches: tests, what configures and runs them, and what records evidence.
-_PROTECTED_NAMES = (
-    "conftest.py",
+# Every file pytest reads its settings or plugins from, at any depth. Source: pytest's
+# "Configuration" reference (pytest.toml, .pytest.toml, pytest.ini, .pytest.ini, pyproject.toml,
+# tox.ini, setup.cfg) and its "conftest.py: local per-directory plugins".
+_PYTEST_FILES = (
+    "pytest.toml",
+    ".pytest.toml",
     "pytest.ini",
+    ".pytest.ini",
+    "pyproject.toml",
     "tox.ini",
     "setup.cfg",
-    "pyproject.toml",
-    "uv.lock",
-    ".pre-commit-config.yaml",
+    "conftest.py",
 )
+# What a fault never touches: tests, what configures and runs them, and what records evidence.
+_PROTECTED_NAMES = (*_PYTEST_FILES, "uv.lock", ".pre-commit-config.yaml")
 _PROTECTED_FOLDERS = (
     "scripts/ci/",
     "scripts/hooks/",
@@ -193,13 +198,19 @@ class ClauseFaultReading:
                 if request.arm
                 else "the job's arm was not given; only a job of arm none is judged"
             )
-        if (
-            request.fault_time_limit_s is None
-            or request.faults_per_criterion_max is None
-        ):
+        limit_s = request.fault_time_limit_s
+        most = request.faults_per_criterion_max
+        if limit_s is None or most is None:
+            unread = [
+                key
+                for key, value in (
+                    ("clause_fault_time_limit_s", limit_s),
+                    ("clause_faults_per_criterion_max", most),
+                )
+                if value is None
+            ]
             raise _NotJudgedError(
-                "the settings store holds no readable clause_fault_time_limit_s and "
-                "clause_faults_per_criterion_max"
+                f"the settings store holds no readable {' and '.join(unread)}"
             )
         budget = DispatchBudget(request.budget_s)
         runner = BoundedCommands(root, budget, _TAIL_LINES)
@@ -230,19 +241,16 @@ class ClauseFaultReading:
                         say(where, "unproven", ", no fault", clause.text)
                         continue
                     planted += 1
-                    if planted > request.faults_per_criterion_max:
+                    if planted > most:
                         say(
                             where,
                             "unproven",
-                            f", over the limit of {request.faults_per_criterion_max} "
-                            "faults per criterion",
+                            f", over the limit of {most} faults per criterion",
                             clause.text,
                         )
                         continue
                     started = time.monotonic()
-                    word, reason = copy.try_fault(
-                        items[clause.item], clause, request.fault_time_limit_s
-                    )
+                    word, reason = copy.try_fault(items[clause.item], clause, limit_s)
                     spent = f" ({time.monotonic() - started:.0f}s)"
                     detail = f"{spent}, {reason}" if reason else spent
                     say(where, word, detail, clause.text)
@@ -320,9 +328,8 @@ class ClauseFaultReading:
             if criterion.revision != criterion_hash(live[label]):
                 raise _RefusedError("criterion-revision-moved", label)
             for clause in criterion.clauses:
-                if normalise_criterion(clause.text) not in normalise_criterion(
-                    live[label]
-                ):
+                words = normalise_criterion(clause.text)
+                if not words or words not in normalise_criterion(live[label]):
                     raise _RefusedError(
                         "clause-not-criterion-text", f"{label} {clause.text!r}"
                     )
