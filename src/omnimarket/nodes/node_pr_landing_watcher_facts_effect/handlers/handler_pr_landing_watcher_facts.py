@@ -14,12 +14,18 @@ overlay's bound ends in the typed failed event, and nothing is written.
 
 A pass that finds no goal rule writes its facts, which hold every pull request, before it
 publishes a judgment, so a bus that fails cannot leave an older file that lets one land (OMN-28625).
+
+The two facts sinks stand here: in memory, and AtomicLandingFactsFile, the landing facts file the
+snapshot step's LandingFactsFileSource reads, replaced whole (a temporary file in the same directory,
+then a rename), so a reader never sees a half-written file.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import re
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -47,9 +53,15 @@ from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_fact
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_ports import (
     GoalRuleOff,
-    InMemoryLandingFactsSink,
     InMemoryWatcherFactsPublisher,
     InMemoryWatcherStateSource,
+)
+from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_sources import (
+    EVENT_JOURNAL_NAME,
+    JsonlEventJournalPublisher,
+    WatcherStateFile,
+    build_publisher,
+    resolve_path,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts import (
     EnumWatcherFactsFailureReason,
@@ -61,6 +73,7 @@ from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_
     ModelWatcherFactsWritten,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts_overlay import (
+    EnumWatcherFactsBackend,
     ModelWatcherFactsOverlay,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.protocols.protocol_watcher_facts import (
@@ -437,6 +450,70 @@ def default_overlay() -> ModelWatcherFactsOverlay:
     )
 
 
+class InMemoryLandingFactsSink:
+    """Keeps every facts it is given."""
+
+    def __init__(self) -> None:
+        self.written: list[ModelLandingFacts] = []
+
+    def write(self, facts: ModelLandingFacts) -> str:
+        self.written.append(facts)
+        return "memory"
+
+    def standing(self) -> tuple[str, datetime] | None:
+        return ("memory", self.written[-1].observed_at) if self.written else None
+
+
+class AtomicLandingFactsFile:
+    """The landing facts file, replaced whole on every write."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def write(self, facts: ModelLandingFacts) -> str:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(
+            dir=self._path.parent, prefix=f".{self._path.name}.", suffix=".tmp"
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(facts.model_dump_json())
+            os.replace(tmp, self._path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+        return str(self._path)
+
+    def standing(self) -> tuple[str, datetime] | None:
+        try:
+            modified = self._path.stat().st_mtime
+        except OSError:
+            return None
+        return str(self._path), datetime.fromtimestamp(modified, tz=UTC)
+
+
+def build_watcher_facts_ports(
+    overlay: ModelWatcherFactsOverlay,
+) -> tuple[WatcherStateFile, AtomicLandingFactsFile, ProtocolWatcherFactsPublisher]:
+    """The file backend's ports, every path from the overlay."""
+    if overlay.backend is not EnumWatcherFactsBackend.FILE:
+        raise ValueError("the in-memory backend's ports are injected, not built")
+    if not (
+        overlay.watcher_state_path and overlay.facts_path and overlay.emission_journal
+    ):
+        raise ValueError("the file backend needs its overlay fields")
+    return (
+        WatcherStateFile(resolve_path(overlay.watcher_state_path)),
+        AtomicLandingFactsFile(resolve_path(overlay.facts_path)),
+        build_publisher(
+            overlay,
+            JsonlEventJournalPublisher(
+                resolve_path(overlay.emission_journal).with_name(EVENT_JOURNAL_NAME)
+            ),
+        ),
+    )
+
+
 _RULE_OFF = GoalRuleOff()
 
 
@@ -583,7 +660,10 @@ class HandlerPrLandingWatcherFacts:
 
 
 __all__: list[str] = [
+    "AtomicLandingFactsFile",
     "HandlerPrLandingWatcherFacts",
+    "InMemoryLandingFactsSink",
+    "build_watcher_facts_ports",
     "default_overlay",
     "map_watcher_state",
 ]

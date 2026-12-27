@@ -4,8 +4,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from pydantic import BaseModel
 
 from omnimarket.models.goal_scope_admission import (
@@ -13,7 +11,6 @@ from omnimarket.models.goal_scope_admission import (
     ModelGoalScopeAdmissionRequest,
     ModelGoalScopeAdmissionResult,
 )
-from omnimarket.models.landing_decision import ModelLandingFacts
 
 
 class InMemoryWatcherStateSource:
@@ -24,20 +21,6 @@ class InMemoryWatcherStateSource:
 
     def read_state(self) -> object:
         return self._state
-
-
-class InMemoryLandingFactsSink:
-    """Keeps every facts it is given."""
-
-    def __init__(self) -> None:
-        self.written: list[ModelLandingFacts] = []
-
-    def write(self, facts: ModelLandingFacts) -> str:
-        self.written.append(facts)
-        return "memory"
-
-    def standing(self) -> tuple[str, datetime] | None:
-        return ("memory", self.written[-1].observed_at) if self.written else None
 
 
 class InMemoryWatcherFactsPublisher:
@@ -72,7 +55,6 @@ class GoalRuleOff:
 
 __all__: list[str] = [
     "GoalRuleOff",
-    "InMemoryLandingFactsSink",
     "InMemoryWatcherFactsPublisher",
     "InMemoryWatcherStateSource",
 ]

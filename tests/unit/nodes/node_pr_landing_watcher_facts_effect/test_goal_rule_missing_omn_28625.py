@@ -36,9 +36,6 @@ from omnimarket.nodes.node_pr_landing_watcher_facts_effect import (
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.goal_admission_source import (
     LiveGoalAdmissionSource,
 )
-from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_sources import (
-    AtomicLandingFactsFile,
-)
 
 pytestmark = pytest.mark.unit
 
@@ -401,6 +398,12 @@ def test_goal_rule_missing_holds_names_the_older_file_when_unwritable(
         unit.run({"a": _entry(1)}, rule=RULE, topic=True)
         then = datetime.now(UTC).timestamp() - 3600
         os.utime(unit.facts_path, (then, then))
+
+    # Imported here: the class moved with this change, and the other tests must
+    # still run, and fail for their own reason, against the merge base.
+    from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.handler_pr_landing_watcher_facts import (
+        AtomicLandingFactsFile,
+    )
 
     def _raise(*_args: object) -> str:
         raise OSError("disk full")

@@ -30,9 +30,9 @@ from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.goal_admissi
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.handler_pr_landing_watcher_facts import (
     HandlerPrLandingWatcherFacts,
+    InMemoryLandingFactsSink,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_ports import (
-    InMemoryLandingFactsSink,
     InMemoryWatcherStateSource,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts import (
