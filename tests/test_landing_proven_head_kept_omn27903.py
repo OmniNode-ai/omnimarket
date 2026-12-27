@@ -31,24 +31,55 @@ from omnimarket.nodes.node_lane_work_reducer.models.model_lane_work_fold_input i
 from omnimarket.nodes.node_lane_work_reducer.models.model_lane_work_reducer_config import (
     ModelLaneWorkReducerConfig,
 )
+from omnimarket.nodes.node_pr_landing_class_plan_compute.handlers.handler_pr_landing_class_plan import (
+    stale_memory_next,
+)
+from omnimarket.nodes.node_pr_landing_decision_compute.handlers.handler_pr_landing_decision import (
+    decide_landing,
+)
 from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing import (
+    EnumLandingActionKind,
     EnumLandingBriefClass,
+    EnumLandingDegradedReason,
 )
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_decision import (
     BRIEF_INSTRUCTIONS,
+    CAUSE_PUSH_RULE,
+    PUSH_RULE,
+    ModelLandingDecision,
+)
+from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_lab_line import (
+    ModelLandingLabLineFact,
 )
 from omnimarket.nodes.node_pr_landing_escalation_plan_compute.handlers.handler_landing_blocked_head import (
     ESCALATION_CONFLICT,
     ESCALATION_DECIDE,
+    ESCALATION_DECIDE_COLLABORATOR,
+    ESCALATION_PUSH_RULE,
     ESCALATION_TRIAGE,
+)
+from omnimarket.nodes.node_pr_lifecycle_triage_compute.handlers.handler_next_stale_step import (
+    HandlerNextStaleStep,
+)
+from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.model_stale_step_facts import (
+    ModelStaleStepFacts,
+)
+from tests.unit.nodes.node_pr_landing_decision_compute.landing_world import (
+    LandingWorld,
 )
 
 pytestmark = pytest.mark.unit
 
 # A clause that tells a worker to take the base into the head.
 _MERGES_BASE = re.compile(
-    r"\bmerg(?:e|ing) (?:origin/\S+|the (?:base|landing)\b)|\bupdate-branch\b",
+    r"\bmerg(?:e|ing) (?:origin/\S+|the (?:base|landing)\b)|\bupdate-branch\b"
+    r"|\bbring (?:the branch|the head|it) up to date\b"
+    r"|(?<!never )\brebas(?:e|ing)\b[^.;]*\bonto\b",
     re.IGNORECASE,
+)
+# A branch that requires the head up to date is outside AC5.
+_STRICT_BRANCH = re.compile(
+    r"landing branch requires the head up to date", re.IGNORECASE
 )
 # What allows it: a conflict, or a success at the base tip that came after the head's failure.
 _CONFLICT = re.compile(r"\bconflict", re.IGNORECASE)
@@ -76,10 +107,19 @@ def unconditional_base_merges(text: str) -> list[str]:
         and not _FORBIDS.search(clause)
         and not _CONFLICT.search(clause)
         and not _BASE_REPAIR.search(clause)
+        and not _STRICT_BRANCH.search(clause)
     ]
 
 
-@pytest.mark.parametrize("planted", [OLD_INSTRUCTION, OLD_DECIDE_CLAUSE])
+@pytest.mark.parametrize(
+    "planted",
+    [
+        OLD_INSTRUCTION,
+        OLD_DECIDE_CLAUSE,
+        "Bring the branch up to date with its base and push.",
+        "take a fresh head: rebase onto the base",
+    ],
+)
 def test_the_old_instruction_is_refused(planted: str) -> None:
     """The control: the text a head with no conflict and no base repair was given is caught."""
     assert unconditional_base_merges(planted) == [planted]
@@ -95,6 +135,21 @@ def test_the_old_instruction_is_refused(planted: str) -> None:
         BRIEF_INSTRUCTIONS[EnumLandingBriefClass.CONFLICT_SUBSTANTIVE],
         BRIEF_INSTRUCTIONS[EnumLandingBriefClass.REAL_RED],
         BRIEF_INSTRUCTIONS[EnumLandingBriefClass.CASCADE_RED],
+        *(
+            text
+            for brief, text in BRIEF_INSTRUCTIONS.items()
+            if brief
+            not in (
+                EnumLandingBriefClass.CONFLICT_MECHANICAL,
+                EnumLandingBriefClass.CONFLICT_SUBSTANTIVE,
+                EnumLandingBriefClass.REAL_RED,
+                EnumLandingBriefClass.CASCADE_RED,
+            )
+        ),
+        ESCALATION_DECIDE_COLLABORATOR,
+        ESCALATION_PUSH_RULE,
+        PUSH_RULE,
+        CAUSE_PUSH_RULE,
     ],
     ids=[
         "triage",
@@ -104,6 +159,21 @@ def test_the_old_instruction_is_refused(planted: str) -> None:
         "conflict-substantive",
         "real-red",
         "cascade-red",
+        *(
+            brief.value
+            for brief in BRIEF_INSTRUCTIONS
+            if brief
+            not in (
+                EnumLandingBriefClass.CONFLICT_MECHANICAL,
+                EnumLandingBriefClass.CONFLICT_SUBSTANTIVE,
+                EnumLandingBriefClass.REAL_RED,
+                EnumLandingBriefClass.CASCADE_RED,
+            )
+        ),
+        "decide-collaborator",
+        "escalation-push-rule",
+        "push-rule",
+        "cause-push-rule",
     ],
 )
 def test_a_worker_brief_merges_the_base_only_for_a_conflict_or_a_repair(
@@ -118,6 +188,13 @@ def test_a_worker_brief_merges_the_base_only_for_a_conflict_or_a_repair(
 def test_an_escalation_brief_keeps_the_head_otherwise(text: str) -> None:
     assert "Otherwise never merge the base" in text
     assert "voids the head's Lab line" in text
+    assert "rerun the failed jobs and keep the head" in text
+
+
+def test_the_behind_brief_keeps_the_head_where_the_branch_is_not_strict() -> None:
+    text = BRIEF_INSTRUCTIONS[EnumLandingBriefClass.BEHIND]
+    assert "Otherwise never merge the base unless" in text
+    assert "rerun the failed jobs and keep the head" in text
 
 
 def test_the_base_inherited_action_waits_for_the_base_repair() -> None:
@@ -132,9 +209,11 @@ def test_the_base_inherited_action_waits_for_the_base_repair() -> None:
     )
     (intent,) = result.intents
     assert intent.name == "merge_base_and_commit"
-    instruction = str(intent.inputs["do"])
-    assert _MERGES_BASE.search(instruction), instruction
-    assert unconditional_base_merges(instruction) == []
+    assert intent.inputs["do"] == (
+        "merge the base branch, commit, only for a conflict or when a failed check reads success at the base tip "
+        "after this head's failure; otherwise rerun the failed jobs and keep the head"
+    )
+    assert unconditional_base_merges(str(intent.inputs["do"])) == []
 
 
 def test_a_stuck_check_suite_does_not_order_a_base_update() -> None:
@@ -185,3 +264,139 @@ def test_a_stuck_check_suite_does_not_order_a_base_update() -> None:
     result = HandlerCiStateVerdict().handle(ModelCiStateVerdictRequest(**payload))
     (line,) = [x for x in result.stdout_lines if "STUCK-CHECK-SUITE" in x]
     assert unconditional_base_merges(line) == [], line
+    assert line.endswith("take a fresh head with an empty commit, never a base merge")
+
+
+PR = "acme/plugins#1"
+
+
+def _tick(prs: list[dict[str, Any]], lab: str | None, **extra: Any) -> Any:
+    """One decision tick over ``prs``; ``lab`` sets each Lab line: "head", "older" or None (no fact)."""
+    world = LandingWorld({"id": "omn27903", "world": {"prs": prs}})
+    world.tick = 1
+    facts = world.facts()
+    rows = []
+    for row in facts.prs:
+        update: dict[str, Any] = dict(extra)
+        if lab is not None:
+            named = row.head_sha if lab == "head" else "f" * 40
+            update["lab_line"] = ModelLandingLabLineFact(named_head=named)
+        rows.append(row.model_copy(update=update))
+    return decide_landing(facts.model_copy(update={"prs": tuple(rows)}))
+
+
+def _stale_copy() -> list[dict[str, Any]]:
+    return [
+        {
+            "pr": PR,
+            "ci": "green",
+            "cancelled_checks": ["unit"],
+            "merge_state": "blocked",
+        }
+    ]
+
+
+def _kinds(decision: ModelLandingDecision) -> list[EnumLandingActionKind]:
+    return [a.kind for a in decision.actions]
+
+
+def test_the_stale_refresh_keeps_a_head_that_carries_a_lab_line() -> None:
+    decision = _tick(_stale_copy(), "head")
+    assert EnumLandingActionKind.UPDATE_BRANCH not in _kinds(decision)
+    assert [(d.reason, d.subject) for d in decision.degraded] == [
+        (EnumLandingDegradedReason.STALE_REFRESH_EXHAUSTED, PR)
+    ]
+
+
+@pytest.mark.parametrize("lab", [None, "older"], ids=["no-fact", "older-head"])
+def test_the_stale_refresh_still_updates_a_head_with_no_lab_line(
+    lab: str | None,
+) -> None:
+    """The control: only a Lab line naming this head keeps it; the refresh is counted."""
+    decision = _tick(_stale_copy(), lab)
+    assert _kinds(decision) == [EnumLandingActionKind.UPDATE_BRANCH]
+    (record,) = [r for r in decision.next_state.records if r.pr == PR]
+    assert record.stale_refreshes == 1
+
+
+def test_the_class_plan_counts_each_stale_refresh() -> None:
+    first = stale_memory_next(None, "a" * 40, "update_branch", now="t1")
+    second = stale_memory_next(first, "b" * 40, "update_branch", now="t2")
+    rerun = stale_memory_next(second, "b" * 40, "rerun", now="t3")
+    assert (first.refreshes, second.refreshes, rerun.refreshes) == (1, 2, 2)
+
+
+def _step(kind: str, done: list[str], **lab: Any) -> str | None:
+    head = "a" * 40
+    mem = {"heads": {head: done}, "refreshes": 0}
+    request = ModelStaleStepFacts.model_validate(
+        {"kind": kind, "mem": mem, "head": head, **lab}
+    )
+    step = HandlerNextStaleStep().handle(request).step
+    return None if step is None else step.value
+
+
+@pytest.mark.parametrize("kind", ["rerun", "refresh", "refresh_first"])
+def test_the_next_stale_step_reruns_and_keeps_a_lab_line_head(kind: str) -> None:
+    assert _step(kind, [], lab_line_head="a" * 40) == "rerun"
+    assert _step(kind, ["rerun"], lab_line_head="a" * 40) is None
+
+
+@pytest.mark.parametrize(
+    "lab",
+    [
+        {},
+        {"lab_line_head": "f" * 40},
+        {"lab_line_head": "a" * 40, "base_repaired": True},
+    ],
+    ids=["no-lab-line", "older-head", "base-repaired"],
+)
+def test_the_next_stale_step_still_updates_otherwise(lab: dict[str, Any]) -> None:
+    assert _step("rerun", ["rerun"], **lab) == "update_branch"
+
+
+@pytest.mark.parametrize(
+    ("fields", "brief"),
+    [
+        ({"ci": "red", "red_class": "product"}, EnumLandingBriefClass.REAL_RED),
+        ({"ci": "red", "red_class": "cascade"}, EnumLandingBriefClass.CASCADE_RED),
+        (
+            {"ci": "green", "merge_state": "conflicting"},
+            EnumLandingBriefClass.CONFLICT_MECHANICAL,
+        ),
+    ],
+    ids=["real-red", "cascade-red", "conflict"],
+)
+def test_the_decision_node_sends_the_brief_unchanged(
+    fields: dict[str, Any], brief: EnumLandingBriefClass
+) -> None:
+    decision = _tick(
+        [{"pr": PR, "red_checks": ["unit"], **fields}],
+        None,
+        red_class=None if fields["ci"] == "green" else fields["red_class"],
+    )
+    sent = [a.brief for a in decision.actions if a.brief is not None]
+    if not sent:  # a cascade is rerun before a worker is sent
+        assert brief is EnumLandingBriefClass.CASCADE_RED
+        return
+    (worker,) = sent
+    assert worker.instructions == BRIEF_INSTRUCTIONS[worker.brief_class]
+    assert worker.push_rule == PUSH_RULE
+    assert unconditional_base_merges(worker.instructions) == []
+
+
+def test_the_decision_node_sends_the_shared_cause_brief_unchanged() -> None:
+    prs = [
+        {
+            "pr": f"acme/plugins#{n}",
+            "ci": "red",
+            "red_class": "product",
+            "red_checks": ["unit"],
+        }
+        for n in (1, 2, 3)
+    ]
+    decision = _tick(prs, None, red_annotations={"unit": "AssertionError: same"})
+    (cause,) = [a.cause_brief for a in decision.actions if a.cause_brief is not None]
+    assert cause.instructions == BRIEF_INSTRUCTIONS[cause.brief_class]
+    assert cause.push_rule == CAUSE_PUSH_RULE
+    assert unconditional_base_merges(cause.instructions) == []

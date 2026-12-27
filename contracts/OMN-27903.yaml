@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: MIT
 schema_version: "1.0.0"
 ticket_id: OMN-27903
-title: "A worker is told to merge the base only for a real conflict or for a red the base has repaired"
+title: "A base merge into a head is left for a real conflict or for a red the base has repaired"
 summary: >-
-  The escalation triage and decide briefs, the lane work loop's base-inherited action and the CI verdict's stuck check
-  suite line no longer order a base merge for a head with no conflict and no base repair. This is the worker instruction
-  part of AC5 in this repository. The controller's stale refresh and worker publish paths live in another repository and
-  are not changed or proven here, and the update-branch paths of the landing decision node are not changed.
+  The escalation triage and decide briefs, the BEHIND brief, the lane work loop's base-inherited action and the CI
+  verdict's stuck check suite line no longer order a base merge for a head with no conflict and no base repair. The
+  landing decision's stale cancelled-copy refresh sends no update-branch to a head its newest Lab line names, and the
+  next stale step reruns such a head instead when the caller passes the Lab line head. The controller that builds that
+  request lives in another repository and is not changed or proven here.
 delivers: [AC5]
 is_seam_ticket: false
 interface_change: false

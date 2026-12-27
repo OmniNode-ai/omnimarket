@@ -925,7 +925,7 @@ ESCALATION_BASE_MERGE_RULE = (  # OMN-27903: a base merge makes a new head, whic
     "Merge the base only for a real conflict or for a red the base has repaired. When a failed check of this head "
     "reads success at the base tip and that success completed after this head's run of it failed, merge "
     "origin/{base} into the branch and push (fix_submitted). Otherwise never merge the base: it makes a new head, "
-    "which voids the head's Lab line.\n"
+    "which voids the head's Lab line; rerun the failed jobs and keep the head.\n"
 )
 ESCALATION_TRIAGE = (
     "Escalation, triage (OMN-19998). The landing controller sent this head the workers its budget allows and none "
