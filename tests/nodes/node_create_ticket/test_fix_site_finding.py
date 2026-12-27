@@ -78,6 +78,15 @@ def test_a_mid_line_fix_site_mention_is_refused() -> None:
     assert refused.value.finding_codes == ["fix_site_missing"]
 
 
+@pytest.mark.parametrize(
+    "line",
+    [_FIX_SITE.lower(), _FIX_SITE.upper(), f"  {_FIX_SITE}", f"\t{_FIX_SITE}"],
+    ids=["lower_case", "upper_case", "indented_spaces", "indented_tab"],
+)
+def test_a_fix_site_line_is_read_in_any_case_and_indent(line: str) -> None:
+    assert _dry_create(f"{_DIAGNOSED}\n{line}") == "dry_run"
+
+
 def test_an_empty_fix_site_line_is_refused() -> None:
     with pytest.raises(TicketGuardRefusedError) as refused:
         _dry_create(f"{_DIAGNOSED}\nFix-site: \n\nAnother text line.\n")

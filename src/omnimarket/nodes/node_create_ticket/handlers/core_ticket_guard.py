@@ -11,7 +11,8 @@ per finding, in order, so ``guard_finding_codes`` reads the codes back from the 
 
 The guard adds one finding of its own (OMN-27922): a lane create that carries a
 ``Diagnosis:`` line also carries a ``Fix-site:`` line, or the queue line written for the
-ticket later names no file and is dropped.
+ticket later names no file and is dropped. A draft create is not asked: its description
+carries only the lane stamp, so no such line can be added to it.
 """
 
 from __future__ import annotations
@@ -87,10 +88,15 @@ class CoreTicketGuard:
     """Judges a ``save_issue`` payload with the omnibase_core ticket-creation checker."""
 
     def __init__(
-        self, lane: str | None = None, ledger_path: Path | None = None
+        self,
+        lane: str | None = None,
+        ledger_path: Path | None = None,
+        *,
+        draft: bool = False,
     ) -> None:
         self.lane = lane
         self.ledger_path = ledger_path
+        self.draft = draft
 
     def check(self, tool_input: dict[str, object]) -> ModelTicketGuardDecision:
         contract = _core_contract()
@@ -101,7 +107,11 @@ class CoreTicketGuard:
             ledger_line_exists=ledger_line_lookup(self.ledger_path),
         )
         findings = [(f.code, f.field, f.reason, f.fix) for f in result.findings]
-        if self.lane is not None and _lacks_fix_site(tool_input, contract):
+        if (
+            self.lane is not None
+            and not self.draft
+            and _lacks_fix_site(tool_input, contract)
+        ):
             findings.append(
                 (
                     "fix_site_missing",

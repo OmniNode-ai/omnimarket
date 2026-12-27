@@ -4,7 +4,8 @@ schema_version: 1.0.0
 ticket_id: OMN-27922
 title: A lane's fix ticket names its fix site at creation, so the queue line the door reads has one
 summary: A lane create with a Diagnosis line and no Fix-site line is refused with fix_site_missing. The baseline cluster filer
-  writes the line so it keeps filing. AC1 is delivered; AC2, AC3 and AC4 stay open.
+  writes the line so it keeps filing. A typed draft create is not asked, since its description takes no such line. AC1 is delivered;
+  AC2, AC3 and AC4 stay open.
 delivers:
 - AC1
 is_seam_ticket: false
