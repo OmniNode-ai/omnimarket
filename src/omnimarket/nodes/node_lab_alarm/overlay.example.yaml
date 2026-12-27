@@ -176,6 +176,9 @@ work_ledger_projection_stale:
   projection_name: example.work_ledger_rows
   max_lag_seconds: 1800
   projection_window_seconds: 86400
+  # A row stored this long after its own time is late, even while the newest row is fresh. Set it from the
+  # delay measured on the lane it watches; without it the late-row check does not run.
+  max_store_delay_seconds: 600
   timeout_seconds: 30
   persistence:
     persist_runs: 3

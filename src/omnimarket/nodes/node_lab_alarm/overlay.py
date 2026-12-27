@@ -666,6 +666,9 @@ class ModelWorkLedgerProjectionStaleSettings(BaseModel):
     max_lag_seconds: float = Field(gt=0)
     #: How far back from now the source is asked for its newest row.
     projection_window_seconds: float = Field(gt=0)
+    #: A row stored in that window more than this long after its own stamp is late, even while the newest
+    #: row is fresh. A document without it runs the newest-row check alone, and the run says so.
+    max_store_delay_seconds: float | None = Field(default=None, gt=0)
     timeout_seconds: float = Field(gt=0)
     persistence: ModelConditionPersistence
 
