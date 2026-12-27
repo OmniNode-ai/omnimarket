@@ -45,6 +45,8 @@ def run_once(
         "errors": errors,
         "line": result.line(),
     }
+    if result.registry_plan is not None:
+        line["registry_plan"] = result.registry_plan
     return (0 if not errors else 1), line
 
 

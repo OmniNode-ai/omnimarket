@@ -67,6 +67,8 @@ def in_use_names(references: Iterable[str]) -> set[str]:
         if slash and ("." in first or ":" in first):
             named = rest
         names.update((reference, named))
+        if not digest and ":" not in named.rsplit("/", 1)[-1]:
+            names.add(f"{named}:latest")
     return names
 
 
