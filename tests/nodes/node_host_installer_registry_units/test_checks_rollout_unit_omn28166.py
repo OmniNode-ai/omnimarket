@@ -10,14 +10,13 @@ the unit declares, through its command line, against a fake cluster.
 from __future__ import annotations
 
 import base64
-import importlib
 import json
 import runpy
 import subprocess
 import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
-from importlib import resources
+from importlib import import_module, resources
 from pathlib import Path
 from typing import Any
 
@@ -143,7 +142,7 @@ def _run(
         ),
         **extra,
     }
-    module = importlib.import_module(unit["module"])
+    module = import_module(unit["module"])
     code = module.main(
         ["--omni-home", str(tmp_path), "--state-dir", str(tmp_path / "state")],
         environ=environ,
@@ -171,7 +170,7 @@ def test_the_unit_is_declared_and_reads_the_checks_deploy_login_from_the_store()
 
 def test_the_unit_is_started_with_every_setting_its_module_declares() -> None:
     unit = load_units()[UNIT]
-    module = importlib.import_module(unit["module"])
+    module = import_module(unit["module"])
     names = unit["store_environment"]["names"]
     for key in module._declared()["settings_store"].values():
         assert names.get(key) == key, key
@@ -301,7 +300,8 @@ def _pod(doc: Mapping[str, Any]) -> dict[str, Any]:
 def test_the_unit_is_declared_with_every_value_the_installer_renders() -> None:
     unit = dict(load_units()[UNIT])
     override = dict(unit.pop("project_path_override"))
-    assert override.pop("requires")
+    requires = override.pop("requires")
+    assert requires
     assert override == {"request_field": "project_path"}
     assert unit == {
         "platform": "systemd",
@@ -350,7 +350,8 @@ def test_the_unit_is_declared_with_every_value_the_installer_renders() -> None:
 def test_the_node_declares_the_operation_and_its_settings() -> None:
     contract = _contract()
     entry = dict(contract["in_process_handlers"]["lab_checks_rollout"])
-    assert entry.pop("description")
+    description = entry.pop("description")
+    assert description
     models = f"{ROLLOUT}.models.model_lab_checks_rollout"
     assert entry == {
         "operation": "lab_rollout.apply_checks",
@@ -361,7 +362,7 @@ def test_the_node_declares_the_operation_and_its_settings() -> None:
         "input_model": f"{models}.ModelLabChecksRolloutRequest",
         "output_model": f"{models}.ModelLabChecksRolloutReceipt",
     }
-    handler = importlib.import_module(entry["handler"]["module"])
+    handler = import_module(entry["handler"]["module"])
     assert isinstance(getattr(handler, entry["handler"]["class"]), type)
     assert contract["config"]["lab_checks_rollout"] == {
         "namespace": "lab-checks",
@@ -614,7 +615,7 @@ def _hanging(
     monkeypatch: pytest.MonkeyPatch, cluster: FakeCluster, takes: float
 ) -> list[tuple[int, dict[str, str]]]:
     """The module's own command port, each apply of it taking ``takes`` seconds or its bound."""
-    module = importlib.import_module(f"{ROLLOUT}.runtime_lab_checks_rollout")
+    module = import_module(f"{ROLLOUT}.runtime_lab_checks_rollout")
     clock = _Clock()
     bounds: list[tuple[int, dict[str, str]]] = []
 
@@ -642,7 +643,7 @@ def _hanging(
 
 
 def _main(tmp_path: Path, *more: str, **extra: str) -> tuple[int, dict[str, Any]]:
-    module = importlib.import_module(f"{ROLLOUT}.runtime_lab_checks_rollout")
+    module = import_module(f"{ROLLOUT}.runtime_lab_checks_rollout")
     environ = {
         "KEPT": "yes",
         KUBECONFIG_KEY: base64.b64encode(b"checks-deploy-login").decode(),
@@ -701,7 +702,7 @@ def test_the_last_part_of_a_second_still_starts_a_command(
 def test_the_probe_names_the_unset_keys_and_runs_nothing(
     capsys: pytest.CaptureFixture[str], environ: dict[str, str], unset: str
 ) -> None:
-    module = importlib.import_module(f"{ROLLOUT}.runtime_lab_checks_rollout")
+    module = import_module(f"{ROLLOUT}.runtime_lab_checks_rollout")
     cluster = FakeCluster(live=LIVE)
     argv = ["--probe", "--omni-home", "/registry"]
     assert module.main(argv, environ=environ, runner=cluster) == 0
@@ -712,7 +713,7 @@ def test_the_probe_names_the_unset_keys_and_runs_nothing(
 def test_a_run_without_a_state_folder_is_refused(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    module = importlib.import_module(f"{ROLLOUT}.runtime_lab_checks_rollout")
+    module = import_module(f"{ROLLOUT}.runtime_lab_checks_rollout")
     cluster = FakeCluster(live=LIVE)
     assert module.main([], environ={}, runner=cluster) == 3
     assert capsys.readouterr().err == "--state-dir is required for a run\n"
