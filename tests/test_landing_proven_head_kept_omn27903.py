@@ -35,6 +35,7 @@ from omnimarket.nodes.node_pr_landing_class_plan_compute.handlers.handler_pr_lan
     stale_memory_next,
 )
 from omnimarket.nodes.node_pr_landing_decision_compute.handlers.handler_pr_landing_decision import (
+    HandlerPrLandingDecision,
     decide_landing,
 )
 from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing import (
@@ -47,6 +48,10 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_deci
     CAUSE_PUSH_RULE,
     PUSH_RULE,
     ModelLandingDecision,
+)
+from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_facts import (
+    ModelLandingRepoChecks,
+    ModelLandingRepoHead,
 )
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_lab_line import (
     ModelLandingLabLineFact,
@@ -400,3 +405,73 @@ def test_the_decision_node_sends_the_shared_cause_brief_unchanged() -> None:
     assert cause.instructions == BRIEF_INSTRUCTIONS[cause.brief_class]
     assert cause.push_rule == CAUSE_PUSH_RULE
     assert unconditional_base_merges(cause.instructions) == []
+
+
+def _red_from_older_base_tick(
+    lab: str | None, *, merge_state: str = "blocked", repaired: bool | None = None
+) -> ModelLandingDecision:
+    """A red head lacking the base head, whose one red check reads green at the base tip."""
+    world = LandingWorld(
+        {
+            "id": "omn27903",
+            "world": {
+                "prs": [
+                    {
+                        "pr": PR,
+                        "ci": "red",
+                        "red_class": "product",
+                        "red_checks": ["unit"],
+                        "merge_state": merge_state,
+                    }
+                ]
+            },
+        }
+    )
+    world.tick = 1
+    facts = world.facts()
+    (row,) = facts.prs
+    update: dict[str, Any] = {"lacks_base_head": True}
+    if lab is not None:
+        named = row.head_sha if lab == "head" else "f" * 40
+        update["lab_line"] = ModelLandingLabLineFact(named_head=named)
+    if repaired is not None:
+        update["base_repaired"] = repaired
+    repo = PR.split("#")[0]
+    return HandlerPrLandingDecision().handle(
+        facts.model_copy(
+            update={
+                "prs": (row.model_copy(update=update),),
+                "base_heads": (ModelLandingRepoHead(repo=repo, head_sha="b" * 40),),
+                "base_green_checks": (
+                    ModelLandingRepoChecks(repo=repo, checks=("unit",)),
+                ),
+            }
+        )
+    )
+
+
+def test_a_red_lab_line_head_is_not_updated_from_an_older_base() -> None:
+    """A green copy at the base tip with no later-than-the-failure evidence repairs nothing."""
+    decision = _red_from_older_base_tick("head")
+    assert EnumLandingActionKind.UPDATE_BRANCH not in _kinds(decision)
+    (record,) = [r for r in decision.next_state.records if r.pr == PR]
+    assert record.update_heads == ()
+    assert record.unworked_red_since is None
+
+
+@pytest.mark.parametrize(
+    ("lab", "repaired"),
+    [(None, None), ("older", None), ("head", True)],
+    ids=["no-fact", "older-head", "base-repaired"],
+)
+def test_a_red_head_is_still_updated_from_an_older_base(
+    lab: str | None, repaired: bool | None
+) -> None:
+    decision = _red_from_older_base_tick(lab, repaired=repaired)
+    assert _kinds(decision) == [EnumLandingActionKind.UPDATE_BRANCH]
+
+
+def test_a_behind_head_on_a_strict_branch_is_updated_with_a_lab_line() -> None:
+    """GitHub reads BEHIND only where the branch must be up to date, which AC5 leaves alone."""
+    decision = _red_from_older_base_tick("head", merge_state="behind")
+    assert _kinds(decision) == [EnumLandingActionKind.UPDATE_BRANCH]

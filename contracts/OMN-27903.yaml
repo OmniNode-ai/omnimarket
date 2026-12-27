@@ -7,8 +7,10 @@ summary: >-
   The escalation triage and decide briefs, the BEHIND brief, the lane work loop's base-inherited action and the CI
   verdict's stuck check suite line no longer order a base merge for a head with no conflict and no base repair. The
   landing decision's stale cancelled-copy refresh sends no update-branch to a head its newest Lab line names, and the
-  next stale step reruns such a head instead when the caller passes the Lab line head. The controller that builds that
-  request lives in another repository and is not changed or proven here.
+  next stale step reruns such a head instead when the caller passes the Lab line head. The landing decision also leaves a
+  red head its newest Lab line names out of the update from an older base unless the caller reports the base repaired
+  it after the head's failure; no reader reports that yet, so such a head is kept. The controller that builds the
+  next stale step request lives in another repository and is not changed or proven here.
 delivers: [AC5]
 is_seam_ticket: false
 interface_change: false

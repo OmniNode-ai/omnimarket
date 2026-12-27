@@ -2042,12 +2042,16 @@ def _red_from_older_base(t: _Tick, p: ModelLandingPrFacts) -> bool:
     red that is neither green nor red on the base is unread, the PR's own. A repo
     whose base head or green checks are unread, a conflicting head and a head
     with a red of its own keep the worker path.
+
+    A head its newest Lab line names is red from its base only with ``base_repaired``
+    (OMN-27903): the update makes a new head, which voids the Lab line.
     """
     if (
         p.ci is not EnumLandingCi.RED
         or not p.lacks_base_head
         or p.merge_state is EnumLandingMergeState.CONFLICTING
         or p.red_class is not EnumLandingRedClass.PRODUCT
+        or (_carries_lab_line(p) and not p.base_repaired)
     ):
         return False
     repo = repo_of(p.pr)
