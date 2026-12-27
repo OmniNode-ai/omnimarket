@@ -7,6 +7,13 @@ summary: node_lab_alarm gains the container_restarts condition ported from the o
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23934-ac4:
+      - label: AC4
+        criterion_hash: "sha256:897b175bc9c762066f744be1a140b986a1c57bb81ecb59f377a22182f71bda25"
+        accepted_by: lane=q-rd9384-1329
+        accepted_at: "2026-12-27T14:01:29Z"
 requirements:
 - id: req-omn23934-container-restarts
   statement: Container restart counts are watched by node_lab_alarm with the old script's reading, the lane, the manifest, the docker command and the read bound come from the overlay, and an unreadable source never reads as healthy.
