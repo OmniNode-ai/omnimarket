@@ -152,3 +152,49 @@ def test_gate_bounds_unread_answers_unresolved_with_its_own_cause(
     assert state.status is EnumDodVerifyStatus.UNRESOLVED
     assert state.unresolved_cause is EnumDodVerifyUnresolvedCause.GATE_BOUNDS_UNREAD
     assert all(key in str(state.error_message) for key in GATE_LIMITS)
+
+
+class _CollectorInACheckDirectory(EvidenceCollector):
+    """A declared check ``cwd``, so the run reaches the clone freshness phase."""
+
+    directory = ""
+
+    def _resolve_check_cwd(self, *_a: Any) -> tuple[str | None, str | None, bool]:
+        return self.directory, None, True
+
+
+class _TicketReader:
+    def read(self, ticket_id: str) -> None:
+        return None
+
+
+def test_gate_bounds_from_store_start_every_phase_kind_with_its_own_key(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    operating_limits_store: LimitsStore,
+) -> None:
+    operating_limits_store.records[RECORD] = {
+        "ticket_read_bound_s": 41,
+        "clone_freshness_bound_s": 43,
+        "item_bound_s": 47,
+    }
+    path = Path(_contract(tmp_path, tmp_path / "ran"))
+    contract = yaml.safe_load(path.read_text(encoding="utf-8"))
+    contract["requirements"] = [
+        {
+            "id": "r",
+            "statement": "s",
+            "acceptance": [{"id": "AC1", "statement": "AC1: s"}],
+        }
+    ]
+    path.write_text(yaml.safe_dump(contract), encoding="utf-8")
+    _CollectorInACheckDirectory.directory = str(tmp_path)
+
+    _CollectorInACheckDirectory(ticket_reader=_TicketReader()).collect(
+        TICKET, str(path), execution_audience=GATE
+    )
+
+    err = capsys.readouterr().err
+    assert f"phase=ticket_read:{TICKET} start bound=41s" in err
+    assert f"phase=clone_freshness:{tmp_path} start bound=43s" in err
+    assert "phase=item:one start bound=47s" in err
