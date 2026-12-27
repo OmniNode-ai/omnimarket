@@ -76,6 +76,10 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from omnimarket.nodes.node_rls_read_tenant_seam_check_effect.handlers.handler_rls_read_tenant_seam_check import (
+    rls_relations,
+)
+
 # PostgreSQL drivers only. sqlite3/aiosqlite are deliberately absent: SQLite
 # has no row-level security, so a module reading a same-named table through
 # omnimarket.projection.sqlite_database is not exposed to this defect class.
@@ -112,12 +116,6 @@ TENANT_RESOLVERS: frozenset[str] = frozenset(
     }
 )
 
-_ENABLE_RLS = re.compile(
-    r"ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?([A-Za-z0-9_.\"]+)\s+"
-    r"ENABLE\s+ROW\s+LEVEL\s+SECURITY",
-    re.IGNORECASE,
-)
-
 
 @dataclass(frozen=True)
 class Finding:
@@ -146,15 +144,6 @@ class Finding:
             "src/omnimarket/projection/postgres_read_database.py for the "
             "reference shape."
         )
-
-
-def rls_relations(root: Path) -> frozenset[str]:
-    """Every relation this repo's own migrations put under RLS."""
-    found: set[str] = set()
-    for sql_path in root.rglob("migrations/*.sql"):
-        for match in _ENABLE_RLS.finditer(sql_path.read_text(errors="ignore")):
-            found.add(match.group(1).strip('"').split(".")[-1])
-    return frozenset(found)
 
 
 @dataclass

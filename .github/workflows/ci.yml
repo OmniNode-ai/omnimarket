@@ -1372,6 +1372,7 @@ jobs:
         run: |
           uv run python scripts/ci/check_rls_read_tenant_seam.py --selftest
           uv run python scripts/ci/check_rls_read_tenant_seam.py
+          uv run python -m omnimarket.nodes.node_rls_read_tenant_seam_check_effect.runtime_rls_read_tenant_seam_check
       # OMN-21536: omnibase_core replaced its scripts/ci/canonical_handler_shape.py ratchet with
       # the handler_shape validator (omnibase_core.validation.validator_handler_shape) and deleted the
       # script, so the sibling checkout at the pinned core tag no longer holds it and the step that

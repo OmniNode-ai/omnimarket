@@ -1,0 +1,80 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_rls_read_tenant_seam_check_effect
+node_type: effect
+runtime_profiles:
+- effects
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: 1.0.0
+description: Refuse a statement on a table with a customer column and no row security that names no
+  customer, unless policy.yaml registers it as an open defect with its owner. The register only shrinks.
+input_model:
+  name: ModelRlsReadTenantSeamCheckRequest
+  module: omnimarket.nodes.node_rls_read_tenant_seam_check_effect.models.model_rls_read_tenant_seam_check
+output_model:
+  name: ModelRlsReadTenantSeamCheckResult
+  module: omnimarket.nodes.node_rls_read_tenant_seam_check_effect.models.model_rls_read_tenant_seam_check
+handler:
+  module: omnimarket.nodes.node_rls_read_tenant_seam_check_effect.handlers.handler_rls_read_tenant_seam_check
+  class: HandlerRlsReadTenantSeamCheck
+  input_model: omnimarket.nodes.node_rls_read_tenant_seam_check_effect.models.model_rls_read_tenant_seam_check.ModelRlsReadTenantSeamCheckRequest
+  output_model: omnimarket.nodes.node_rls_read_tenant_seam_check_effect.models.model_rls_read_tenant_seam_check.ModelRlsReadTenantSeamCheckResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_rls_read_tenant_seam_check_effect.handlers.handler_rls_read_tenant_seam_check:HandlerRlsReadTenantSeamCheck
+  handlers:
+  - operation: check_customer_statements
+    handler:
+      name: HandlerRlsReadTenantSeamCheck
+      module: omnimarket.nodes.node_rls_read_tenant_seam_check_effect.handlers.handler_rls_read_tenant_seam_check
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  timeout_ms: 600000
+  runtime_profiles:
+  - effects
+inputs:
+  repo_root:
+    type: str
+    required: true
+    description: Checkout of this repository.
+  repositories:
+    type: dict
+    required: false
+    description: Name to checkout path of another repository to read.
+outputs:
+  exit_code:
+    type: int
+  open_lines:
+    type: list
+  new:
+    type: list
+  stale:
+    type: list
+  not_read:
+    type: list
+metadata:
+  transport_type: inmemory
+terminal_event: onex.evt.omnimarket.rls-read-tenant-seam-check-completed.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.rls-read-tenant-seam-check-requested.v1
+  callers:
+  - path: .github/workflows/ci.yml
+event_bus:
+  subscribe_topics:
+  - onex.cmd.omnimarket.rls-read-tenant-seam-check-requested.v1
+  publish_topics:
+  - onex.evt.omnimarket.rls-read-tenant-seam-check-completed.v1
+externally_consumed_topics:
+- onex.evt.omnimarket.rls-read-tenant-seam-check-completed.v1
+broker_acl_grants:
+- principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+  grants:
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.rls-read-tenant-seam-check-requested.v1, operation: READ}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.rls-read-tenant-seam-check-requested.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.rls-read-tenant-seam-check-completed.v1, operation: WRITE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.rls-read-tenant-seam-check-completed.v1, operation: DESCRIBE}

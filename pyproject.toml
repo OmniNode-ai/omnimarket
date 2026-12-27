@@ -1587,6 +1587,7 @@ node_review_response_parser_compute = "omnimarket.nodes.node_review_response_par
 node_review_thread_reconciler = "omnimarket.nodes.node_review_thread_reconciler"
 node_reviewer_eval_effect = "omnimarket.nodes.node_reviewer_eval_effect"
 node_rewind_compute = "omnimarket.nodes.node_rewind_compute"
+node_rls_read_tenant_seam_check_effect = "omnimarket.nodes.node_rls_read_tenant_seam_check_effect"
 node_route_line_parse_compute = "omnimarket.nodes.node_route_line_parse_compute"
 node_routing_complexity_compute = "omnimarket.nodes.node_routing_complexity_compute"
 node_routing_policy_engine = "omnimarket.nodes.node_routing_policy_engine"
