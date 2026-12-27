@@ -7,12 +7,20 @@ summary: >-
   The overnight handler chooses once, at the start of a run, whether the run acts. A dry command publishes nothing,
   dispatches no phase, sends no next start and neither writes nor removes the overseer flag or tick log. The command
   line and the consumer build no publisher for a dry command, and the consumer sends no end or failure event for one. AC4 of the ticket stays open.
+  Not covered: where the shared runtime hosts the node, a dry command still yields one session-completed event,
+  as before this change; a follow-up.
 delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn28594-dry-run-acts-on-nothing:
+    - label: AC1
+      criterion_hash: sha256:0e3f7580f79140275ca6c11062943965f01f9280c7cfabdd2d2231947d6c3024
+      proposed_by: lane=q-rsd-overnightdry-0650
+      accepted_by: lane=q-rsd-overnightreader2-1215
+      accepted_at: '2026-12-27T12:40:05Z'
     dod-omn28594-no-publisher:
     - label: AC2
       criterion_hash: sha256:cec42f1a649d7b582eacaed5fea2260bd63adb47c4145f772a89f642d28f52f1
