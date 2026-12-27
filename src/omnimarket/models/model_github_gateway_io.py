@@ -1053,6 +1053,25 @@ class ModelNotFoundResult(BaseModel):
     detail: str = Field(default="", description="The failure text, for a reader.")
 
 
+class ModelNotCachedResult(BaseModel):
+    """A cache-only job-log read found no cached log (OMN-23962).
+
+    An expected answer, terminalized on read-completed: no GitHub call was made, so it says
+    nothing about whether the job or its log exists. It is not a ``not_found``.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    operation: Literal["not_cached"] = "not_cached"
+    outcome: Literal["not_cached"] = "not_cached"
+    requested_operation: str = Field(
+        ..., description="The gateway operation whose read missed the cache."
+    )
+    repo: str
+    job_id: int
+    detail: str = Field(default="", description="The miss text, for a reader.")
+
+
 class ModelRateLimitedResult(BaseModel):
     """GitHub refused the read for quota: HTTP 429, or 403 with no calls left (OMN-26674).
 
@@ -1102,6 +1121,7 @@ GithubGatewayResult = Annotated[
     | ModelPrReviewThreadsResult
     | ModelOpenPrFactsResult
     | ModelNotFoundResult
+    | ModelNotCachedResult
     | ModelRateLimitedResult,
     Field(discriminator="operation"),
 ]
@@ -1160,6 +1180,7 @@ __all__: list[str] = [
     "ModelJobStep",
     "ModelMergeCommitShaResult",
     "ModelMergedPrResult",
+    "ModelNotCachedResult",
     "ModelNotFoundResult",
     "ModelOpenPrFact",
     "ModelOpenPrFactsResult",

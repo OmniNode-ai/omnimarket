@@ -329,7 +329,14 @@ def _call_bus(
                     operation=spec.operation,
                     repo=repo,
                     source="bus",
-                    outcome="failed" if failed else "completed",
+                    # A cache miss is a completed read at the gateway and no log for the caller.
+                    outcome="failed"
+                    if failed
+                    or (
+                        isinstance(result, dict)
+                        and result.get("operation") == "not_cached"
+                    )
+                    else "completed",
                     bus=terminal.receipt,
                     result=result if isinstance(result, dict) else terminal.payload,
                 ),
@@ -650,7 +657,7 @@ def _job_log_not_cached(
     if spec.verb != "job-log" or not isinstance(job_id, int):
         return None
     missed = isinstance(result, dict) and (
-        result.get("operation") == "not_found"
+        result.get("operation") in ("not_found", "not_cached")
         or (failed and JOB_LOG_CACHE_MISS in json.dumps(result))
     )
     if not missed:

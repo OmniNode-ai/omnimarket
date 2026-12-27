@@ -30,6 +30,7 @@ from omnimarket.models.model_github_gateway_io import (
     ModelGithubGatewayResponse,
     ModelJobLogFillResult,
     ModelJobLogTailResult,
+    ModelNotCachedResult,
     ModelNotFoundResult,
 )
 from omnimarket.nodes.node_github_repo_gateway_effect.handlers import (
@@ -86,6 +87,14 @@ def _wire_gateway(monkeypatch, transport: RecordedGatewayTransport) -> list[str]
     return credentials
 
 
+def _miss(request: ModelGithubGatewayRequest) -> ModelNotCachedResult:
+    output = asyncio.run(gateway.HandlerGithubRepoGatewayEffect().handle(request))
+    result = cast(ModelGithubGatewayResponse, output.events[0]).result
+    assert isinstance(result, ModelNotCachedResult)
+    assert result.detail.startswith("JOB-LOG-CACHE-MISS")
+    return result
+
+
 def _handle(
     request: ModelGithubGatewayRequest,
 ) -> ModelJobLogTailResult | ModelJobLogFillResult:
@@ -126,15 +135,15 @@ def test_job_log_fill_on_miss_serves_the_filled_log_to_the_cache_only_read(
     _wire_gateway(monkeypatch, transport)
 
     # Control: before the fill, the cache-only read refuses the same job.
-    with pytest.raises(GitHubTransportError, match="JOB-LOG-CACHE-MISS"):
-        _handle(
-            ModelGithubGatewayRequest(
-                operation=EnumGithubGatewayOperation.JOB_LOG_TAIL,
-                repo=REPO,
-                job_id=JOB,
-                cache_only=True,
-            )
+    miss = _miss(
+        ModelGithubGatewayRequest(
+            operation=EnumGithubGatewayOperation.JOB_LOG_TAIL,
+            repo=REPO,
+            job_id=JOB,
+            cache_only=True,
         )
+    )
+    assert miss.operation == "not_cached"
     assert transport.sent == []
 
     _handle(_fill_request())

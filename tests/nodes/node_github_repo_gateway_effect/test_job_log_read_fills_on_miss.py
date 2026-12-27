@@ -35,6 +35,7 @@ from omnimarket.models.model_github_gateway_io import (
     ModelGithubGatewayRequest,
     ModelGithubGatewayResponse,
     ModelJobLogTailResult,
+    ModelNotCachedResult,
 )
 from omnimarket.nodes.node_github_repo_gateway_effect.handlers import (
     handler_github_repo_gateway as gateway,
@@ -145,6 +146,14 @@ def _invoke(job_id: int, verb: str = "job-log", *options: str):
     )
 
 
+def _miss(request: ModelGithubGatewayRequest) -> ModelNotCachedResult:
+    output = asyncio.run(gateway.HandlerGithubRepoGatewayEffect().handle(request))
+    result = cast(ModelGithubGatewayResponse, output.events[0]).result
+    assert isinstance(result, ModelNotCachedResult)
+    assert result.detail.startswith("JOB-LOG-CACHE-MISS")
+    return result
+
+
 def _handle(request: ModelGithubGatewayRequest) -> ModelJobLogTailResult:
     output = asyncio.run(gateway.HandlerGithubRepoGatewayEffect().handle(request))
     result = cast(ModelGithubGatewayResponse, output.events[0]).result
@@ -224,8 +233,8 @@ def test_without_a_declared_fill_budget_a_fill_on_miss_read_refuses_the_miss(
     transport = _recorded(JOB)
     _wire_gateway(monkeypatch, transport)
 
-    with pytest.raises(GitHubTransportError, match="JOB-LOG-CACHE-MISS"):
-        _handle(_lane_request())
+    miss = _miss(_lane_request())
+    assert miss.operation == "not_cached"
     assert transport.sent == []
 
 
@@ -236,15 +245,15 @@ def test_control_without_fill_on_miss_the_lane_read_still_refuses(
     transport = _recorded(JOB)
     _wire_gateway(monkeypatch, transport)
 
-    with pytest.raises(GitHubTransportError, match="JOB-LOG-CACHE-MISS"):
-        _handle(
-            ModelGithubGatewayRequest(
-                operation=EnumGithubGatewayOperation.JOB_LOG_TAIL,
-                repo=REPO,
-                job_id=JOB,
-                cache_only=True,
-            )
+    miss = _miss(
+        ModelGithubGatewayRequest(
+            operation=EnumGithubGatewayOperation.JOB_LOG_TAIL,
+            repo=REPO,
+            job_id=JOB,
+            cache_only=True,
         )
+    )
+    assert miss.operation == "not_cached"
     assert transport.sent == []
 
 

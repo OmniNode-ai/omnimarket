@@ -22,7 +22,6 @@ from omnimarket.handlers.scm.handler_gateway_read_client import (
     read_in_process,
     read_over_bus,
 )
-from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
 from omnimarket.models.model_gateway_node_skew import (
     GatewayNotFoundError,
     GatewayReadError,
@@ -31,6 +30,7 @@ from omnimarket.models.model_github_gateway_io import (
     EnumGithubGatewayOperation,
     ModelGithubGatewayRequest,
     ModelJobLogTailResult,
+    ModelNotCachedResult,
     ModelNotFoundResult,
 )
 from omnimarket.models.model_job_log_cache_miss import JOB_LOG_CACHE_MISS
@@ -111,21 +111,18 @@ class InMemoryJobLogReader:
     ) -> ModelJobLogTailResult:
         transport = None if cache_only else self._factory()
         cache = JobLogCacheTransport(self._root, transport, ttl_seconds=self._ttl)
-        try:
-            result = cache.handle(
-                _request(
-                    repo,
-                    job_id,
-                    cache_only=cache_only,
-                    tail_bytes=tail_bytes or self._tail,
-                    offset_bytes=offset_bytes,
-                    length_bytes=length_bytes,
-                )
+        result = cache.handle(
+            _request(
+                repo,
+                job_id,
+                cache_only=cache_only,
+                tail_bytes=tail_bytes or self._tail,
+                offset_bytes=offset_bytes,
+                length_bytes=length_bytes,
             )
-        except GitHubTransportError as exc:
-            if str(exc).startswith(JOB_LOG_CACHE_MISS):
-                raise JobLogCacheMissError(str(exc)) from exc
-            raise
+        )
+        if isinstance(result, ModelNotCachedResult):
+            raise JobLogCacheMissError(result.detail)
         if isinstance(result, ModelNotFoundResult):
             raise JobLogNotFoundError(result.detail, http_status=result.http_status)
         if not isinstance(result, ModelJobLogTailResult):
@@ -181,9 +178,12 @@ class BusJobLogReader:
         except GatewayNotFoundError as exc:
             raise JobLogNotFoundError(str(exc), http_status=exc.http_status) from exc
         except GatewayReadError as exc:
+            # A gateway that predates the typed not_cached answer refuses the miss instead.
             if JOB_LOG_CACHE_MISS in str(exc):
                 raise JobLogCacheMissError(str(exc)) from exc
             raise
+        if isinstance(result, ModelNotCachedResult):
+            raise JobLogCacheMissError(result.detail)
         if not isinstance(result, ModelJobLogTailResult):
             raise GatewayReadError(f"gateway answered {type(result).__name__}")
         return result

@@ -2027,6 +2027,7 @@
   "tests/nodes/node_github_repo_gateway_effect/test_github_repo_gateway_protocols.py": 0.21,
   "tests/nodes/node_github_repo_gateway_effect/test_github_repo_gateway_review_threads.py": 0.04,
   "tests/nodes/node_github_repo_gateway_effect/test_github_repo_gateway_scm_reads.py": 0.65,
+  "tests/nodes/node_github_repo_gateway_effect/test_job_log_cache_miss_typed.py": 8.0,
   "tests/nodes/node_github_repo_gateway_effect/test_job_log_fill_on_miss.py": 0.17,
   "tests/nodes/node_github_repo_gateway_effect/test_job_log_read_fills_on_miss.py": 0.37,
   "tests/nodes/node_github_repo_gateway_effect/test_job_log_run_id_404.py": 0.03,
