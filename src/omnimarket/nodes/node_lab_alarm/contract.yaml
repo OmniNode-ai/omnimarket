@@ -129,6 +129,11 @@ description: >
   successful read; OK when every Ready kubelet answered; INDETERMINATE when a read was not made (no permission, the API
   server down, no node list), never healthy.
 
+  The rollout-no-room condition (HandlerRolloutNoRoom, verb rollout-no-room, OMN-28116) lists the pods of every namespace
+  (kubectl through the overlay's argv prefix). It is ALARM for each Deployment with a pod the scheduler has reported
+  Unschedulable for longer than the overlay's bound, subject <namespace>/<deployment>, naming the resource reported short;
+  the episode ends when a later read finds the pod placed. A pod list that cannot be read is INDETERMINATE, never OK.
+
   The host-down condition (HandlerHostDownAlarm, verb host-down, OMN-28167) connects to every available row of the lab host
   table from the host that runs it and applies node_host_down_compute's down rule. It is ALARM for each host silent past the
   overlay's bound, one subject per host, cleared by that host's next answer; ALARM about the observer when the table cannot
@@ -239,6 +244,10 @@ cli_handlers:
     handler:
       name: HandlerNodeUnreachable
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_node_unreachable
+  - operation: rollout_no_room
+    handler:
+      name: HandlerRolloutNoRoom
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_rollout_no_room
   - operation: host_down
     handler:
       name: HandlerHostDownAlarm
@@ -384,6 +393,10 @@ topics:
   node_unreachable_run_started: onex.evt.omnimarket.lab-alarm-node-unreachable-started.v1
   node_unreachable_run_completed: onex.evt.omnimarket.lab-alarm-node-unreachable-completed.v1
   node_unreachable_run_failed: onex.evt.omnimarket.lab-alarm-node-unreachable-failed.v1
+  rollout_no_room_requested: onex.cmd.omnimarket.lab-alarm-rollout-no-room-requested.v1
+  rollout_no_room_run_started: onex.evt.omnimarket.lab-alarm-rollout-no-room-started.v1
+  rollout_no_room_run_completed: onex.evt.omnimarket.lab-alarm-rollout-no-room-completed.v1
+  rollout_no_room_run_failed: onex.evt.omnimarket.lab-alarm-rollout-no-room-failed.v1
   host_down_requested: onex.cmd.omnimarket.lab-alarm-host-down-requested.v1
   host_down_run_started: onex.evt.omnimarket.lab-alarm-host-down-started.v1
   host_down_run_completed: onex.evt.omnimarket.lab-alarm-host-down-completed.v1
@@ -437,6 +450,9 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-node-unreachable-started.v1
   - onex.evt.omnimarket.lab-alarm-node-unreachable-completed.v1
   - onex.evt.omnimarket.lab-alarm-node-unreachable-failed.v1
+  - onex.evt.omnimarket.lab-alarm-rollout-no-room-started.v1
+  - onex.evt.omnimarket.lab-alarm-rollout-no-room-completed.v1
+  - onex.evt.omnimarket.lab-alarm-rollout-no-room-failed.v1
   - onex.evt.omnimarket.lab-alarm-host-down-started.v1
   - onex.evt.omnimarket.lab-alarm-host-down-completed.v1
   - onex.evt.omnimarket.lab-alarm-host-down-failed.v1
@@ -581,6 +597,8 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_k3s_datastore.py:47}
   - {condition: node_unreachable, severity: page, review_name: "none (a Ready lab node whose kubelet the API server cannot reach)", basis: default, posts_via: router, operation: node_unreachable,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_node_unreachable.py:43}
+  - {condition: rollout_no_room, severity: page, review_name: "none (a rollout that finds no room on any node)", basis: default, posts_via: router, operation: rollout_no_room,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_rollout_no_room.py:1}
   - {condition: host_down, severity: page, review_name: "none (a lab host stopped answering its observers)", basis: default, posts_via: router, operation: host_down,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_host_down_alarm.py:54}
   - {condition: idle_runner_waiting_job, severity: fix-cause, review_name: none (CI runners of one label idle while jobs of another wait past the bound), basis: default, posts_via: router, operation: idle_runner_waiting_job,
@@ -685,6 +703,10 @@ delegation_consumer_live:
 
 # How many characters of the API server's answer one node-unreachable alarm keeps (OMN-27589).
 node_unreachable_bounds:
+  detail_limit: 300
+
+# How many characters of the scheduler's message one rollout-no-room alarm keeps (OMN-28116).
+rollout_no_room_bounds:
   detail_limit: 300
 
 # How many characters of one detail the house route drift alarm keeps: of a failed command's stderr, and of each

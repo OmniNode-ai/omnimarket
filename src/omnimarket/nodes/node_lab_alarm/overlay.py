@@ -196,6 +196,7 @@ SCHEDULABLE_VERBS = (
     "db-standby",
     "k3s-datastore",
     "node-unreachable",
+    "rollout-no-room",
     "host-down",
     "handoff-refusal-unanswered",
     "house-route-drift",
@@ -304,6 +305,22 @@ class ModelNodeUnreachableSettings(BaseModel):
 
     #: The argv prefix that reaches kubectl where the lab cluster is. Its identity needs ``get`` on ``nodes/proxy``.
     kubectl_command: tuple[str, ...] = Field(min_length=1)
+    #: The bound on one command.
+    timeout_seconds: float = Field(gt=0)
+
+
+class ModelRolloutNoRoomSettings(BaseModel):
+    """The rollout-no-room condition (OMN-28116): how the cluster is read and how long a pod may wait for room.
+
+    No value has a default, so an overlay that omits one is refused.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The argv prefix that reaches kubectl where the lab cluster is. Its identity needs ``list`` on ``pods``.
+    kubectl_command: tuple[str, ...] = Field(min_length=1)
+    #: A rollout's pod unschedulable for longer than this alarms.
+    unschedulable_bound_seconds: float = Field(gt=0)
     #: The bound on one command.
     timeout_seconds: float = Field(gt=0)
 
@@ -762,6 +779,8 @@ class ModelLabAlarmOverlay(BaseModel):
     k3s_datastore: ModelK3sDatastoreSettings | None = None
     #: Read by the node-unreachable verbs alone; absent, the other verbs run and these refuse it themselves.
     node_unreachable: ModelNodeUnreachableSettings | None = None
+    #: Read by the rollout-no-room verbs alone; absent, the other verbs run and these refuse it themselves.
+    rollout_no_room: ModelRolloutNoRoomSettings | None = None
     #: Read by the host-down verbs alone; absent, the other verbs run and these refuse it themselves.
     host_down: ModelHostDownAlarmSettings | None = None
     #: Read by the house-route-drift verbs alone; absent, the other verbs run and these refuse it themselves.
@@ -866,6 +885,7 @@ __all__ = [
     "ModelNodeUnreachableSettings",
     "ModelOnexDevImageStaleSettings",
     "ModelRequiredSuccess",
+    "ModelRolloutNoRoomSettings",
     "ModelStaleIndeterminateSettings",
     "ModelVerdictRecordSettings",
     "ModelWatchedCondition",
