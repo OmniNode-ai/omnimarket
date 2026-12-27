@@ -533,3 +533,24 @@ async def test_every_merge_hold_before_the_write_reads_deferred(
     assert isinstance(withheld, ModelPrLandingGithubFailed)
     row = merge_row(withheld.model_copy(update={"reason": reason}))
     assert row == ModelGhopsRow(kind="merge", outcome="deferred")
+
+
+@pytest.mark.parametrize(
+    "reason",
+    sorted(
+        set(EnumPrLandingGithubFailureReason)
+        - {
+            EnumPrLandingGithubFailureReason.GATE_WITHHELD,
+            EnumPrLandingGithubFailureReason.HELD,
+            EnumPrLandingGithubFailureReason.DRAFT,
+            EnumPrLandingGithubFailureReason.QUOTA_FLOOR,
+        }
+    ),
+)
+async def test_every_other_merge_refusal_reads_failed(
+    reason: EnumPrLandingGithubFailureReason,
+) -> None:
+    withheld = await _merge_write(_CLEAN, FixedGateFacts())
+    assert isinstance(withheld, ModelPrLandingGithubFailed)
+    row = merge_row(withheld.model_copy(update={"reason": reason}))
+    assert row == ModelGhopsRow(kind="merge", outcome="failed")
