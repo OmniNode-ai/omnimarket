@@ -7,6 +7,26 @@ delivers: ["AC11", "AC12", "AC30"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26424-ac11-setter-keys:
+      - label: AC11
+        criterion_hash: "sha256:ff6aefbd5038b31501b026e75ee9c4b801853bdc65b728e6a2fd82fd4c2d61f7"
+        proposed_by: lane=q-fix9148-1602
+        accepted_by: lane=q-rd9148-1955
+        accepted_at: '2026-12-27T22:55:59Z'
+    dod-omn26424-ac12-setter-declares:
+      - label: AC12
+        criterion_hash: "sha256:8b964ddafffd6d97a2fbdd4cae133ff4f48823e37fa1f92a5a9f859252907459"
+        proposed_by: lane=q-fix9148-1602
+        accepted_by: lane=q-rd9148-1955
+        accepted_at: '2026-12-27T22:55:59Z'
+    dod-omn26424-ac30-scope-family:
+      - label: AC30
+        criterion_hash: "sha256:59ec85674a2f7eede9232160364bdd9d92ba2f92e8642510778797d09eb81497"
+        proposed_by: lane=q-fix9148-1602
+        accepted_by: lane=q-rd9148-1955
+        accepted_at: '2026-12-27T22:55:59Z'
 requirements:
 - id: req-omn26424-declared-settings
   statement: Every setting a lane, host, CI job or image build reads is declared in an overlay, and a change that adds an undeclared read is refused.
