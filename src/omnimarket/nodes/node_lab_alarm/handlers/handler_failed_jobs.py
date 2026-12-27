@@ -11,7 +11,9 @@ breach. A namespace that cannot be read, or an answer that is not a Job list, is
 read that found nothing wrong says nothing about the namespace it could not reach.
 
 A subject of a namespace that was read and does not breach is named as cleared, so its episode ends although other
-Jobs still alarm and its next failure posts again. A namespace that was not read clears nothing.
+Jobs still alarm and its next failure posts again. That includes a subject whose Jobs are all gone: the delivery,
+which holds the open episodes, ends each one of a namespace that was read and does not alarm, except a required
+success whose CronJob could not be read. A namespace that was not read clears nothing.
 
 With a ``backup_coverage`` block (OMN-28167) coverage is judged from the databases too: every running workload of a
 declared namespace whose image is one of the contract's database images, and every declared outside database, needs a
@@ -220,6 +222,7 @@ class HandlerFailedJobs:
         counts: dict[str, int] = {}
         read: set[str] = set()
         seen: set[str] = set()
+        held: set[str] = set()
         for namespace in self._settings.namespaces:
             try:
                 total, owners, failures = _failures(
@@ -263,6 +266,7 @@ class HandlerFailedJobs:
                 unreadable.append(f"{subject} ({exc})")
                 # Its missing success may still hold, whatever its Jobs say.
                 seen.discard(subject)
+                held.add(subject)
                 continue
             readings.append(reading)
             if required.namespace in read:
@@ -270,6 +274,8 @@ class HandlerFailedJobs:
             if why:
                 missing[subject] = why
         cleared = tuple(sorted(seen - set(breaches) - set(missing)))
+        scopes = tuple(f"{namespace}/" for namespace in sorted(read))
+        judged = (scopes, tuple(sorted(held)))
         uncovered, covered = self._coverage()
         readings.extend(covered)
         evidence = f"jobs read: {'; '.join(readings) or 'none'}"
@@ -286,6 +292,7 @@ class HandlerFailedJobs:
                 unread,
                 evidence,
                 cleared,
+                judged,
             )
         if breaches or missing or uncovered:
             # One alarm per CronJob: a failed Job says more than the missing success it causes.
@@ -309,6 +316,7 @@ class HandlerFailedJobs:
                 (*sorted(lines), *unread),
                 evidence,
                 cleared,
+                judged,
             )
         return self._finish(
             request,
@@ -318,6 +326,7 @@ class HandlerFailedJobs:
             (),
             f"{evidence}; no Job failed inside the {self._settings.window_seconds:g}s window",
             cleared,
+            judged,
         )
 
     def _coverage(self) -> tuple[dict[str, str], list[str]]:
@@ -391,6 +400,7 @@ class HandlerFailedJobs:
         reasons: tuple[str, ...],
         evidence: str,
         cleared: tuple[str, ...],
+        judged: tuple[tuple[str, ...], tuple[str, ...]],
     ) -> ModelFailedJobsResult:
         failure = ""
         if outcome is EnumFailedJobsOutcome.ALARM:
@@ -407,10 +417,13 @@ class HandlerFailedJobs:
             cleared_subjects=cleared,
             failure=failure,
         )
-        return self._deliver(request, result)
+        return self._deliver(request, result, judged)
 
     def _deliver(
-        self, request: ModelFailedJobsCommand, result: ModelFailedJobsResult
+        self,
+        request: ModelFailedJobsCommand,
+        result: ModelFailedJobsResult,
+        judged: tuple[tuple[str, ...], tuple[str, ...]],
     ) -> ModelFailedJobsResult:
         """Hand the verdict to the alarm delivery; a probe never delivers.
 
@@ -438,6 +451,8 @@ class HandlerFailedJobs:
                     alarms=tuple(typed),
                     evidence=result.evidence,
                     cleared_subjects=result.cleared_subjects,
+                    cleared_scopes=judged[0],
+                    held_subjects=judged[1],
                 )
             )
         except (ValueError, OSError) as exc:
@@ -451,7 +466,14 @@ class HandlerFailedJobs:
             return self._with_delivery_failure(
                 result, entries, f"delivery-failed:{reply.failure}"
             )
-        return result.model_copy(update={"delivery": entries})
+        # A subject whose Jobs are all gone is known only to the delivery: name it in the result too.
+        ended = {key.removeprefix(f"{CONDITION}:") for key in reply.cleared}
+        return result.model_copy(
+            update={
+                "delivery": entries,
+                "cleared_subjects": tuple(sorted({*result.cleared_subjects, *ended})),
+            }
+        )
 
     @staticmethod
     def _with_delivery_failure(

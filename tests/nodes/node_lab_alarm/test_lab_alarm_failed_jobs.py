@@ -276,6 +276,48 @@ def test_failed_jobs_an_unread_namespace_clears_nothing() -> None:
     assert len(rig.channel.posts) == 1, "the episode stayed open"
 
 
+def test_failed_jobs_a_job_that_is_gone_is_cleared_while_another_still_alarms() -> None:
+    lasting = _failed_job("stray-job", "2026-12-21T11:20:00Z", owner=None)
+    one_off = _failed_job("one-off-job", "2026-12-21T11:10:00Z", owner=None)
+    rig = _Rig(_job_list(lasting, one_off))
+    subject = f"{_NAMESPACE}/one-off-job"
+    rig.handler.handle(_command())
+    assert len(rig.channel.posts) == 2
+    rig.reader.documents[_NAMESPACE] = _job_list(lasting)
+    second = rig.handler.handle(_command())
+    assert second.outcome is EnumFailedJobsOutcome.ALARM
+    assert second.cleared_subjects == (subject,)
+    assert second.delivery == (
+        f"{CONDITION}:{_NAMESPACE}/stray-job channel=suppressed ledger=not-due",
+        f"cleared {CONDITION}:{subject}",
+    )
+    rig.reader.documents[_NAMESPACE] = _job_list(lasting, one_off)
+    rig.handler.handle(_command())
+    assert len(rig.channel.posts) == 3
+    assert subject in rig.channel.posts[-1][1]
+
+
+@pytest.mark.parametrize("unread", ["jobs", "cronjob"])
+def test_failed_jobs_required_success_episode_stays_open_while_a_read_fails(
+    unread: str,
+) -> None:
+    rig = _required(_cronjob_document(last_success=None))
+    subject = f"{_NAMESPACE}/{_BACKUP}"
+    rig.handler.handle(_command())
+    assert len(rig.channel.posts) == 1
+    if unread == "jobs":
+        rig.reader.documents[_NAMESPACE] = "not json"
+        rig.reader.cronjobs[subject] = _cronjob_document(
+            last_success="2026-12-21T11:00:00Z"
+        )
+    else:
+        rig.reader.cronjobs[subject] = "not json"
+    result = rig.handler.handle(_command())
+    assert result.outcome is EnumFailedJobsOutcome.INDETERMINATE
+    assert result.cleared_subjects == ()
+    assert result.delivery == ()
+
+
 def test_failed_jobs_a_failed_delivery_is_named_and_ends_as_a_failed_run() -> None:
     rig = _Rig()
     rig.ledger.refuse = "ledger host unreachable"
