@@ -8,6 +8,7 @@ in its result and names why the list was not sent; a run recorded before that st
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import uuid
 from collections.abc import AsyncIterator
@@ -28,6 +29,7 @@ from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_ru
 from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
 from omnimarket.nodes.node_sprint_closer_effect.handlers import sprint_closer_sources
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
+    LinearTicketNode,
     LiveSprintCloserSources,
     readings_owed_publication,
 )
@@ -47,6 +49,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     EnumCloserVerdict,
     ModelSprintCloserPlan,
 )
+from tests.nodes.node_sprint_closer_effect import closer_seam
 from tests.nodes.node_sprint_closer_effect.closer_seam import stored_limits
 
 pytestmark = pytest.mark.unit
@@ -98,12 +101,13 @@ async def _run(
     sources: LiveSprintCloserSources,
     *,
     dry_run: bool,
+    trigger: str = "test",
 ) -> ModelSprintCloserRunResult:
     plan = ModelSprintCloserPlan(
         project_id="p",
         owner_assignees=(),
         actor="test (none)",
-        trigger="test",
+        trigger=trigger,
         dry_run=dry_run,
     )
     acts = SprintCloserActivities(sources, CloserRunVerdict())
@@ -295,3 +299,77 @@ async def test_dry_run_sends_nothing_and_a_run_recorded_before_this_replays() ->
     )
 
     await Replayer(workflows=[SprintCloserWorkflow]).replay_workflow(history)
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("by_hand", [False, True], ids=["schedule", "by_hand"])
+async def test_dry_run_sends_nothing_about_the_tickets_either(
+    env: WorkflowEnvironment,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    by_hand: bool,
+    dry_run: bool,
+) -> None:
+    """The real ticket run, two tickets owing a reading and a third whose read breaks."""
+
+    class _ThreeTickets(LiveSprintCloserSources):
+        def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
+            return ["OMN-1", "OMN-2", "OMN-3"]
+
+        def run_ticket(
+            self, plan: ModelSprintCloserPlan, ticket_id: str
+        ) -> ModelTicketOutcome:
+            if ticket_id == "OMN-3":
+                raise RuntimeError("this ticket's read breaks")
+            return super().run_ticket(plan, ticket_id)
+
+    monkeypatch.setattr(
+        sprint_closer_sources,
+        "readings_owed",
+        lambda ev, _: (OWED.model_copy(update={"ticket_id": ev.ticket_id}),),
+    )
+    writes: list[object] = []
+
+    def ticket_node(payload: dict[str, object]) -> dict[str, object]:
+        if payload["operation"] != "read":
+            writes.append(payload["operation"])
+            return {}
+        return {
+            "ticket_id": payload["ticket_id"],
+            "description_body": closer_seam.one_criterion(),
+            "ticket_status": "In Review",
+        }
+
+    bus = _Bus()
+    published = _sources_over_the_real_publisher(bus, tmp_path, monkeypatch)
+    sources = _ThreeTickets(
+        linear=LinearTicketNode(ticket_node, tmp_path),
+        dod=cast(Any, closer_seam.Dod(closer_seam.passing())),
+        readings_owed_publisher=published.readings_owed_publisher,
+        ticket_read_limits=stored_limits(),
+    )
+
+    if by_hand:
+        monkeypatch.setattr(runtime_sprint_closer, "live_sources", lambda _: sources)
+        flags = [] if dry_run else ["--live"]
+        # The run by hand calls asyncio itself, so it runs on a thread of its own.
+        await asyncio.to_thread(
+            runtime_sprint_closer.main,
+            ["run-once", "--omni-home", str(tmp_path), *flags],
+        )
+        raw = capsys.readouterr().err.strip().splitlines()[-1]
+        result = ModelSprintCloserRunResult.model_validate_json(raw)
+    else:
+        result = await _run(env, sources, dry_run=dry_run, trigger="schedule")
+
+    owing = ["OMN-1", "OMN-2"]
+    assert [each.ticket_id for each in result.readings_owed] == owing
+    if dry_run:
+        assert writes == []
+        assert bus.sent == []
+    else:
+        assert writes != []
+        assert [[r.ticket_id for r in sent.readings_owed] for sent in bus.sent] == [
+            owing
+        ]
