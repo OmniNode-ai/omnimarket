@@ -60,10 +60,15 @@ _SELECT = (
     "WHERE correlation_id = $1 ORDER BY response_text"
 )
 _ROW_KEY_STEP = "0074_delegation_events_row_key_tenant_correlation.sql"
-# Stands in for the later schema step, which takes the present unique key away.
-_LATER_STEP = (
-    "ALTER TABLE delegation_events DROP CONSTRAINT delegation_events_correlation_id_key"
-)
+_OLD_KEY_STEP = "0075_delegation_events_row_key_drop_run_only.sql"
+_INDEXES = """
+    SELECT i.indisunique, array_agg(a.attname::text ORDER BY k.ord) AS columns
+    FROM pg_index i
+    CROSS JOIN unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
+    JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+    WHERE i.indrelid = 'delegation_events'::regclass
+    GROUP BY i.indexrelid, i.indisunique
+"""
 
 
 def _terminal(tenant: str, correlation_id: str, response: str) -> dict[str, Any]:
@@ -117,7 +122,6 @@ async def test_two_tenants_with_one_run_number_keep_two_rows(
     source_ids: set[str] = set()
 
     async with _runner(dsn) as (runner, admin, schema):
-        await admin.execute(_LATER_STEP)
         real_publish = runner.publish_snapshot_delta
 
         async def record(exposure: Any, **kwargs: Any) -> bool:
@@ -217,7 +221,6 @@ async def test_a_rung_verdict_is_judged_against_its_own_tenants_row(
     }
 
     async with _runner(dsn) as (runner, admin, schema):
-        await admin.execute(_LATER_STEP)
         login = _bound_login(runner, admin, schema, dsn) if bound else _no_change()
         async with login:
             assert await runner.project_event(
@@ -276,7 +279,6 @@ async def test_a_judge_verdict_is_filed_under_its_sender_only(
     )
 
     async with _runner(dsn) as (runner, admin, schema):
-        await admin.execute(_LATER_STEP)
 
         async def record(data: Any, reason: str, meta: Any = None) -> bool:
             refused.append(reason)
@@ -308,9 +310,11 @@ async def test_a_judge_verdict_is_filed_under_its_sender_only(
     assert len(refused) == (0 if sender_has_a_run else 1), refused
 
 
-def _schema_step(schema: str, folder: str = "migrations") -> str:
+def _schema_step(
+    schema: str, folder: str = "migrations", step: str = _ROW_KEY_STEP
+) -> str:
     """This change's schema step (or its way back), pointed at the test's schema."""
-    raw = (_MIGRATIONS_DIR.parent / folder / _ROW_KEY_STEP).read_text(encoding="utf-8")
+    raw = (_MIGRATIONS_DIR.parent / folder / step).read_text(encoding="utf-8")
     return _test_schema_safe_sql(raw).replace("public.%I", f"{schema}.%I")
 
 
@@ -339,7 +343,6 @@ async def test_a_sparse_terminal_is_folded_with_its_own_tenants_run_only(
 
     shared, first, second = (str(uuid4()) for _ in range(3))
     async with _runner(dsn) as (runner, admin, schema):
-        await admin.execute(_LATER_STEP)
         login = _bound_login(runner, admin, schema, dsn) if bound else _no_change()
         async with login:
             topic = runner._topic_delegation_completed
@@ -396,9 +399,9 @@ async def test_the_writers_and_the_schema_steps_go_together(
     the present key away, only the pair writer's statement still runs.
     """
     cid = str(uuid4())
-    async with _runner(dsn) as (runner, admin, _):
-        if schema_state == "both steps":
-            await admin.execute(_LATER_STEP)
+    async with _runner(dsn) as (runner, admin, schema):
+        if schema_state == "first step":
+            await admin.execute(_schema_step(schema, "rollback", _OLD_KEY_STEP))
 
         if writer_kind == "present-key writer":
             if schema_state == "both steps":
@@ -447,3 +450,50 @@ async def test_the_rollback_of_the_first_step_drops_only_the_added_index(
             _meta(0, cid),
         )
         assert len(await admin.fetch(_SELECT, cid)) == 1
+
+
+async def _row_key_indexes(admin: asyncpg.Connection) -> set[tuple[bool, str]]:
+    """Each index that starts at the run number or the pair, as (unique, columns)."""
+    named = {
+        (r["indisunique"], ",".join(r["columns"])) for r in await admin.fetch(_INDEXES)
+    }
+    return {i for i in named if i[1] in {"correlation_id", "tenant_id,correlation_id"}}
+
+
+@pytest.mark.integration
+async def test_the_schema_step_replaces_any_unique_index_on_the_number(
+    dsn: str | None,
+) -> None:
+    """A legacy unique index of any name goes, and a plain lookup index stays."""
+    async with _runner(dsn) as (_, admin, schema):
+        await admin.execute(
+            "DROP INDEX idx_delegation_events_correlation_id;"
+            "CREATE UNIQUE INDEX legacy_run_number ON delegation_events (correlation_id)"
+        )
+        assert await _row_key_indexes(admin) == {
+            (True, "correlation_id"),
+            (True, "tenant_id,correlation_id"),
+        }
+        await admin.execute(_schema_step(schema, step=_OLD_KEY_STEP))
+        assert await _row_key_indexes(admin) == {
+            (True, "tenant_id,correlation_id"),
+            (False, "correlation_id"),
+        }
+
+
+@pytest.mark.integration
+async def test_the_way_back_of_the_second_step_needs_one_row_per_number(
+    dsn: str | None,
+) -> None:
+    """With one number on two rows the way back changes nothing."""
+    cid = str(uuid4())
+    async with _runner(dsn) as (runner, admin, schema):
+        topic = runner._topic_delegate_skill_completed
+        for offset, tenant in enumerate([_SLUG_A, _SLUG_B]):
+            terminal = _terminal(tenant, cid, "answer")
+            assert await runner.project_event(topic, terminal, _meta(offset, cid))
+        with pytest.raises(asyncpg.UniqueViolationError):
+            await admin.execute(_schema_step(schema, "rollback", _OLD_KEY_STEP))
+        await admin.execute("ROLLBACK")
+        assert len(await admin.fetch(_SELECT, cid)) == 2
+        assert (True, "tenant_id,correlation_id") in await _row_key_indexes(admin)
