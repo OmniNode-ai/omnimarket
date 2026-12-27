@@ -19,6 +19,7 @@ contract.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from importlib import resources
 
 import yaml
@@ -33,13 +34,17 @@ ERROR_NAME = "LEDGER-FIXTURE-ROW-REFUSED"
 SANDBOX_MARKER = ("delegation", "na:sandbox-fixture")
 _TICKET_KEYS = ("ticket", "existing")
 _TICKET_NUMBER = re.compile(r"\bOMN-(\d+)", re.IGNORECASE)
+# A later word of a ticket cell that still belongs to its list of tickets.
+_TICKET_LIST_WORD = re.compile(r"(?:OMN-\d+|,)+", re.IGNORECASE)
 
 
 def load_fixture_row_policy() -> ModelLedgerFixtureRowPolicy:
     """The writer contract's ``fixture_rows`` section; an absent section fails to load."""
+    # Anchored on the root package: anchoring on the node package imports the writer handler,
+    # which imports this module, and the first import of this module would fail.
     contract = yaml.safe_load(
-        resources.files("omnimarket.nodes.node_work_ledger_append_effect")
-        .joinpath("contract.yaml")
+        resources.files("omnimarket")
+        .joinpath("nodes/node_work_ledger_append_effect/contract.yaml")
         .read_text(encoding="utf-8")
     )
     return ModelLedgerFixtureRowPolicy.model_validate(contract.get("fixture_rows"))
@@ -47,6 +52,17 @@ def load_fixture_row_policy() -> ModelLedgerFixtureRowPolicy:
 
 # Read once from the packaged contract: a writer built without a policy still refuses.
 DECLARED_FIXTURE_ROW_POLICY = load_fixture_row_policy()
+
+
+def _listed_numbers(value: str) -> Iterator[int]:
+    """The ticket numbers a cell lists: its first word, then each word that only lists more.
+
+    The first other word starts the prose, and nothing from there on is read.
+    """
+    for position, word in enumerate(value.split()):
+        if position and not _TICKET_LIST_WORD.fullmatch(word):
+            return
+        yield from (int(number) for number in _TICKET_NUMBER.findall(word))
 
 
 def _row_reason(
@@ -57,9 +73,8 @@ def _row_reason(
         return None
     for key in _TICKET_KEYS:
         for value in row.fields.get(key, []):
-            # The first word of the cell is its value; words after it are prose.
-            for number in _TICKET_NUMBER.findall(value.partition(" ")[0]):
-                if policy.ticket_number_min <= int(number) <= policy.ticket_number_max:
+            for number in _listed_numbers(value):
+                if policy.ticket_number_min <= number <= policy.ticket_number_max:
                     return (
                         f"{key}=OMN-{number} is in the fixture range "
                         f"OMN-{policy.ticket_number_min} to "
