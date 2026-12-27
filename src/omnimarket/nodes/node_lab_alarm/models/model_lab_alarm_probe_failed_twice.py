@@ -25,7 +25,11 @@ class ModelProbeFailedTwiceRules(BaseModel):
 
     check_ids: tuple[str, ...] = Field(min_length=1)
     consecutive_failures: int = Field(ge=2)
+    #: Bounds one request of the walk.
     timeout_seconds: float = Field(gt=0)
+    #: A walk still unfinished after this many pages is INDETERMINATE.
+    max_pages: int = Field(ge=1)
+    stale_after_seconds: int = Field(gt=0)
 
 
 class ModelProbeVerdictRow(BaseModel):
@@ -44,8 +48,6 @@ class ModelProbeVerdictPage(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     rows: tuple[ModelProbeVerdictRow, ...]
-    #: Older rows exist than the page holds.
-    truncated: bool
 
 
 class ModelProbeFailedTwiceCommand(BaseModel):

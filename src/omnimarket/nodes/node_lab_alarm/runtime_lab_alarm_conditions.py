@@ -2274,6 +2274,7 @@ def run_probe_failed_twice(
                 url_reader=_projection_api_url,
                 exposure=load_verdict_exposure(),
                 timeout_seconds=rules.timeout_seconds,
+                max_pages=rules.max_pages,
             ),
             delivery=_delivery_for(overlay),
         )

@@ -7,13 +7,18 @@ its reset are read from that history and no state of this node's own is kept: th
 ``consecutive_failures`` judged rows of one check and tenant must all be FAIL, and one PASS among them raises none.
 An INDETERMINATE row is neither and is passed over. The delivery posts once per episode; a PASS ends it.
 
-A page that cannot answer (unreadable, no verdict of a watched check, or cut off before enough rows of one) is
+The exposure pages oldest first by cursor, so the source walks it to its end before anything is judged. A tenant
+whose newest verdict is ``stale_after_seconds`` or more behind the newest of its check is no longer probed and is
+not judged.
+
+A history that cannot answer (unreadable, longer than ``max_pages``, or no verdict of a watched check) is
 INDETERMINATE, never OK: an OK would end an episode nothing showed had ended.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from datetime import timedelta
 from importlib import resources
 from importlib.resources.abc import Traversable
 
@@ -74,7 +79,7 @@ def events_for(
 
 
 class HttpProbeVerdictSource:
-    """``GET /projection/{exposure}``: the exposure's newest rows, at its own declared row limit."""
+    """``GET /projection/{exposure}``, following ``next_cursor`` until the last page."""
 
     def __init__(
         self,
@@ -82,11 +87,13 @@ class HttpProbeVerdictSource:
         url_reader: Callable[[], str],
         exposure: str,
         timeout_seconds: float,
+        max_pages: int,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self._url_reader = url_reader
         self._exposure = exposure
         self._timeout_seconds = timeout_seconds
+        self._max_pages = max_pages
         self._transport = transport
 
     def read(self) -> ModelProbeVerdictPage:
@@ -102,18 +109,7 @@ class HttpProbeVerdictSource:
                 timeout=self._timeout_seconds,
                 transport=self._transport,
             ) as client:
-                response = client.get(f"/projection/{self._exposure}")
-                if response.status_code != 200:
-                    raise ProbeVerdictsUnreadableError(
-                        f"projection-read-http-{response.status_code}"
-                    )
-                body = response.json()
-            return ModelProbeVerdictPage(
-                rows=tuple(
-                    ModelProbeVerdictRow.model_validate(row) for row in body["rows"]
-                ),
-                truncated=bool(body["truncated"]),
-            )
+                return ModelProbeVerdictPage(rows=self._walk(client))
         except (
             httpx.HTTPError,
             KeyError,
@@ -124,6 +120,32 @@ class HttpProbeVerdictSource:
             raise ProbeVerdictsUnreadableError(
                 f"projection-read-failed:{type(exc).__name__}"
             ) from None
+
+    def _walk(self, client: httpx.Client) -> tuple[ModelProbeVerdictRow, ...]:
+        # A row written again during the walk is served twice; the dict keeps one.
+        rows: dict[ModelProbeVerdictRow, None] = {}
+        cursor: str | None = None
+        for _ in range(self._max_pages):
+            response = client.get(
+                f"/projection/{self._exposure}",
+                params={} if cursor is None else {"since": cursor},
+            )
+            if response.status_code != 200:
+                raise ProbeVerdictsUnreadableError(
+                    f"projection-read-http-{response.status_code}"
+                )
+            body = response.json()
+            rows.update(
+                dict.fromkeys(
+                    ModelProbeVerdictRow.model_validate(row) for row in body["rows"]
+                )
+            )
+            if not body["truncated"]:
+                return tuple(rows)
+            if body["next_cursor"] is None or body["next_cursor"] == cursor:
+                raise ProbeVerdictsUnreadableError("projection-walk-stalled")
+            cursor = str(body["next_cursor"])
+        raise ProbeVerdictsUnreadableError("projection-walk-page-cap")
 
 
 def _evidence(row: ModelProbeVerdictRow, name: str) -> str:
@@ -191,7 +213,13 @@ class HandlerProbeFailedTwice:
                     by_tenant.setdefault(tenant, []).append(row)
             if not by_tenant:
                 undecided.append(f"no-verdicts:{check_id}")
+                continue
+            stale_before = max(
+                rows[0].finished_at for rows in by_tenant.values()
+            ) - timedelta(seconds=self._rules.stale_after_seconds)
             for tenant, rows in by_tenant.items():
+                if rows[0].finished_at <= stale_before:
+                    continue
                 subject = f"{check_id}:{tenant}"
                 newest = rows[:bound]
                 if any(row.outcome == "PASS" for row in newest):
@@ -199,8 +227,6 @@ class HandlerProbeFailedTwice:
                         recovered.append(subject)
                     continue
                 if len(newest) < bound:
-                    if page.truncated:
-                        undecided.append(f"page-cut-off:{subject}")
                     continue
                 latest = newest[0]
                 reason = ",".join(latest.reasons)

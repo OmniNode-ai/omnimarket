@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import cast
 from uuid import uuid4
@@ -31,6 +32,7 @@ from omnimarket.nodes.node_delegation_bus_probe_judge_effect.models import (
 from omnimarket.nodes.node_lab_alarm import (
     runtime_lab_alarm_conditions as conditions,
 )
+from omnimarket.nodes.node_lab_alarm.adapters import routed_delivery_adapters
 from omnimarket.nodes.node_lab_alarm.handlers.handler_probe_failed_twice import (
     HandlerProbeFailedTwice,
     HttpProbeVerdictSource,
@@ -96,13 +98,12 @@ def _verdict(minute: int, *, passed: bool) -> ModelProbeVerdictRow:
 class _Source:
     def __init__(self) -> None:
         self.rows: list[ModelProbeVerdictRow] = []
-        self.truncated = False
         self.unreadable = ""
 
     def read(self) -> ModelProbeVerdictPage:
         if self.unreadable:
             raise ProbeVerdictsUnreadableError(self.unreadable)
-        return ModelProbeVerdictPage(rows=tuple(self.rows), truncated=self.truncated)
+        return ModelProbeVerdictPage(rows=tuple(self.rows))
 
 
 class _Rig:
@@ -193,14 +194,11 @@ def test_a_probe_tick_delivers_nothing() -> None:
     assert rig.channel.posts == []
 
 
-@pytest.mark.parametrize("case", ["unreadable", "no-verdicts", "cut-off"])
+@pytest.mark.parametrize("case", ["unreadable", "no-verdicts"])
 def test_a_page_that_cannot_answer_is_indeterminate(case: str) -> None:
     rig = _Rig()
     if case == "unreadable":
         rig.source.unreadable = "projection-read-http-503"
-    if case == "cut-off":
-        rig.source.truncated = True
-        rig.source.rows.append(_verdict(0, passed=False))
     result = rig.tick()
     assert result.outcome is EnumProbeFailedTwiceOutcome.INDETERMINATE
     assert result.reasons
@@ -231,10 +229,134 @@ def test_the_http_source_reads_the_board_probe_results_exposure() -> None:
         url_reader=lambda: "http://example-host",
         exposure="onex.snapshot.projection.board-probe-results.v1",  # onex-topic-allow: projection snapshot exposure read over the projection API
         timeout_seconds=1,
+        max_pages=1,
         transport=httpx.MockTransport(_answer),
     ).read()
     assert seen == ["/projection/onex.snapshot.projection.board-probe-results.v1"]
     assert page.rows[0].check_id == _CHECK
+
+
+def _cursor_walk(
+    *pages: tuple[ModelProbeVerdictRow, ...],
+) -> httpx.MockTransport:
+    """The projection's ascending walk: oldest page first, a cursor while rows remain."""
+
+    def _answer(request: httpx.Request) -> httpx.Response:
+        index = int(request.url.params.get("since", "0"))
+        more = index + 1 < len(pages)
+        return httpx.Response(
+            200,
+            json={
+                "rows": [row.model_dump(mode="json") for row in pages[index]],
+                "truncated": more,
+                "next_cursor": str(index + 1) if more else None,
+            },
+        )
+
+    return httpx.MockTransport(_answer)
+
+
+def _http_source(
+    transport: httpx.BaseTransport, *, max_pages: int = 10
+) -> HttpProbeVerdictSource:
+    return HttpProbeVerdictSource(
+        url_reader=lambda: "http://example-host",
+        exposure="onex.snapshot.projection.board-probe-results.v1",  # onex-topic-allow: projection snapshot exposure read over the projection API
+        timeout_seconds=1,
+        max_pages=max_pages,
+        transport=transport,
+    )
+
+
+def _judged(source: HttpProbeVerdictSource):
+    return HandlerProbeFailedTwice(
+        rules=load_rules(), source=source, delivery=None
+    ).handle(ModelProbeFailedTwiceCommand(correlation_id=str(uuid4())))
+
+
+def test_failures_past_the_oldest_page_are_read() -> None:
+    old = (_verdict(0, passed=True), _verdict(15, passed=True))
+    new = (_verdict(30, passed=False), _verdict(45, passed=False))
+    result = _judged(_http_source(_cursor_walk(old, new)))
+    assert result.outcome is EnumProbeFailedTwiceOutcome.ALARM
+    assert len(result.alarms) == 1
+
+
+def test_a_row_served_twice_is_one_failure() -> None:
+    failed = _verdict(0, passed=False)
+    result = _judged(_http_source(_cursor_walk((failed,), (failed,))))
+    assert result.outcome is EnumProbeFailedTwiceOutcome.OK
+
+
+def test_a_walk_that_does_not_end_is_indeterminate() -> None:
+    pages = tuple((_verdict(minute, passed=False),) for minute in (0, 15, 30))
+    result = _judged(_http_source(_cursor_walk(*pages), max_pages=2))
+    assert result.outcome is EnumProbeFailedTwiceOutcome.INDETERMINATE
+    assert result.reasons == ("projection-walk-page-cap",)
+    assert result.alarms == ()
+
+
+def test_a_tenant_no_longer_probed_does_not_alarm() -> None:
+    rig = _Rig()
+    retired = tuple(
+        row.model_copy(
+            update={
+                "evidence_items": tuple(
+                    item.replace(_TENANT, "retired-tenant")
+                    for item in row.evidence_items
+                )
+            }
+        )
+        for row in (_verdict(0, passed=False), _verdict(15, passed=False))
+    )
+    result = rig.tick(*retired, _verdict(24 * 60, passed=True))
+    assert result.outcome is EnumProbeFailedTwiceOutcome.OK
+    assert rig.channel.posts == []
+
+
+def test_the_runner_builds_its_own_reader_and_delivery(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    node = _SRC / "node_lab_alarm"
+    raw = yaml.safe_load((node / "overlay.example.yaml").read_text(encoding="utf-8"))
+    raw["bus"]["backend"] = "runtime"
+    raw["alarm_delivery"] = {"enabled": True}
+    delivery_raw = yaml.safe_load(
+        (_SRC / "node_lab_alarm_deliver_effect/overlay.example.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    parts = routed_delivery_adapters._Parts(
+        InMemoryAlarmChannel(),
+        InMemoryAlarmLedger(),
+        InMemoryDeliveryState(),
+        InMemoryDeliveryState(),
+    )
+    transport = _cursor_walk(
+        (_verdict(0, passed=False),), (_verdict(15, passed=False),)
+    )
+    monkeypatch.setattr(routed_delivery_adapters, "_parts", lambda *_: parts)
+    monkeypatch.setattr(
+        conditions,
+        "load_delivery_overlay",
+        lambda: ModelDeliveryOverlay.model_validate(delivery_raw),
+    )
+    monkeypatch.setattr(
+        conditions, "_projection_api_url", lambda: "http://example-host"
+    )
+    monkeypatch.setattr(
+        conditions,
+        "HttpProbeVerdictSource",
+        partial(HttpProbeVerdictSource, transport=transport),
+    )
+
+    code = run_probe_failed_twice(
+        "probe-failed-twice", overlay=ModelLabAlarmOverlay.model_validate(raw)
+    )
+
+    assert code == 2
+    assert "DELIVERY " in capsys.readouterr().out
+    assert len(cast(InMemoryAlarmChannel, parts.channel).posts) == 1
 
 
 def test_the_verb_is_schedulable_and_reaches_the_handler(

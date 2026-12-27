@@ -152,7 +152,7 @@ class ProbeVerdictsUnreadableError(Exception):
 
 class ProtocolProbeVerdictSource(Protocol):
     def read(self) -> ModelProbeVerdictPage:
-        """The newest board probe result rows, or raise."""
+        """Every board probe result row the projection holds, or raise."""
 
 
 class EffectsGroupReadError(Exception):

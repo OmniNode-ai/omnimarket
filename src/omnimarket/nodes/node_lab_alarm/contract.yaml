@@ -160,9 +160,9 @@ description: >
   group named for the topic is rebalancing. The delegation-chain-canary verb runs it in the same tick.
 
   The probe-failed-twice condition (HandlerProbeFailedTwice, verb probe-failed-twice, OMN-28605) reads the board probe
-  verdicts of the watched checks from their projection exposure. It alarms when the newest two judged verdicts of one check
-  and tenant are both FAIL, naming the check, the tenant and the reason; a PASS between them raises none. A page that cannot
-  answer is INDETERMINATE.
+  verdicts of the watched checks from their projection exposure, walking its cursor to the last page. It alarms when the newest two judged verdicts of one check
+  and tenant are both FAIL, naming the check, the tenant and the reason; a PASS between them raises none. A tenant no
+  longer probed is not judged. A history that cannot answer is INDETERMINATE.
 
 handler:
   module: omnimarket.nodes.node_lab_alarm.handlers.handler_broker_lag
@@ -546,6 +546,8 @@ probe_failed_twice:
   check_ids: [delegation-bus-probe]
   consecutive_failures: 2
   timeout_seconds: 10
+  max_pages: 2000
+  stale_after_seconds: 3600
 probe_verdict_reading:
   exposure: onex.snapshot.projection.board-probe-results.v1 # onex-topic-allow: projection snapshot exposure read over the projection API
 
