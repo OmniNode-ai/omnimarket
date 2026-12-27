@@ -491,7 +491,9 @@ class _LosingPort(_SlowClaimPort):
         return super().claim(*args, **kwargs)
 
 
-async def test_claim_store_does_not_block_the_loop_of_a_duplicate_delivery(
+# The two tests below pin calls that moved off the loop after the first OMN-28298
+# fix. Their names stay outside the AC1 selection, which must pass at that fix.
+async def test_hand_back_read_runs_off_the_loop_on_a_duplicate_delivery(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     port = _LosingPort(SqliteDatabaseAdapter(tmp_path / "claims.sqlite"))
@@ -520,7 +522,7 @@ async def test_claim_store_does_not_block_the_loop_of_a_duplicate_delivery(
     assert released == ["conflicting_delivery", "claim", "hand_backs", "claim"]
 
 
-async def test_claim_store_does_not_block_the_loop_of_the_reap_context(
+async def test_reap_context_is_built_off_the_loop(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The claim's reap context reads contract files, so it is built off the loop."""
