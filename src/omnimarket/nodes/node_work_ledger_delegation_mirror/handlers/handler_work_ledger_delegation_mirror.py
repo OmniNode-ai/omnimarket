@@ -27,6 +27,7 @@ from omnimarket.models.work_ledger_append import ModelWorkLedgerAppendRequest
 from omnimarket.nodes.node_work_ledger_delegation_mirror.models.model_delegation_ledger_reason import (
     ModelDelegationLedgerReason,
 )
+from omnimarket.projection.tenant_registry_resolution import parse_tenant_uuid
 
 _LEADING_CODE = re.compile(r"([a-z][a-z0-9]*(?:_[a-z0-9]+)+):")
 # The inference effect's own words for a call stopped at its limit.
@@ -74,6 +75,7 @@ class HandlerWorkLedgerDelegationMirror:
             f"req={request_id}",
             "via=bus:delegation",
         ]
+        cells.extend(self._run_dimensions(request))
         if request.ticket_id and ticket_id_refusal(request.ticket_id) is None:
             cells.append(f"ticket={request.ticket_id}")
         # A returned-to-caller disposition deliberately preserves the caller's
@@ -100,6 +102,20 @@ class HandlerWorkLedgerDelegationMirror:
             requesting_host="delegation-bus",
             requested_at=request.emitted_at,
         )
+
+    @staticmethod
+    def _run_dimensions(request: ModelDelegateSkillTerminalProjection) -> list[str]:
+        """What the run is counted by; a value the terminal lacks is left out.
+
+        A tenant is written only as a UUID, because any other identity may be
+        the customer's name. Absent provenance is unknown traffic, not a class.
+        """
+        cells = [f"task_type={quote(request.task_type, safe='-_.:/')}"]
+        if request.provenance is not None:
+            cells.append(f"traffic_class={request.provenance.traffic_class.value}")
+        if tenant := parse_tenant_uuid(request.tenant_id):
+            cells.append(f"tenant_id={tenant}")
+        return cells
 
     @staticmethod
     def _refusal_code(
