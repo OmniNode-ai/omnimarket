@@ -779,3 +779,37 @@ def test_a_lost_write_beside_designed_skips_still_names_the_writer() -> None:
     )
     skips = _designed_skips(APPLY_DIVERGENCE_MIN_CONSUMED)
     assert _named_by_health(skips + lost) == ("GoalTraceProjectionWriter",)
+
+
+class _SameThreadPool:
+    """The writer's pool host, running each message's work on ``db``."""
+
+    def __init__(self, db: _FakeDb) -> None:
+        self._db = db
+
+    def run(self, work: Any) -> Any:
+        return asyncio.run(work(self._db))
+
+
+def test_the_runtime_entrypoint_keeps_the_key_and_a_lost_attempt_is_still_named(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``handle`` is what the runtime calls; a goal-scoped write lost there is owed."""
+    writer = _writer()
+
+    def deliver(db: _FakeDb, message: dict[str, Any]) -> dict[str, Any]:
+        monkeypatch.setattr(writer, "_pool_host", _SameThreadPool(db))
+        result: dict[str, Any] = writer.handle(message)
+        return result
+
+    unscoped = _verdict(GOAL, uuid4(), 1)
+    unscoped.pop("goal_id")
+    rehearsal = {**_verdict(GOAL, uuid4(), 1), "dry_run": True}
+    skips = [deliver(_FakeDb(), m) for m in (_failure_notice(), unscoped, rehearsal)]
+    assert [r.get(EVENTS_NOT_APPLICABLE_KEY) for r in skips] == [1, 1, 1]
+
+    lost = [
+        deliver(_KeepsNoRowDb(), _verdict(GOAL, uuid4(), minute + 1))
+        for minute in range(APPLY_DIVERGENCE_MIN_CONSUMED)
+    ]
+    assert _named_by_health(skips + lost) == ("GoalTraceProjectionWriter",)
