@@ -422,3 +422,89 @@ def test_a_pass_older_than_what_the_topic_holds_publishes_nothing(
     )
     topic.run(only, "--incremental")
     _assert_every_reader_holds(topic.sent, third)
+
+
+def test_every_reader_applies_a_change_after_a_full_copy_in_parts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("KAFKA_MAX_REQUEST_SIZE", "100000")
+    topic = _Topic(monkeypatch, tmp_path)
+    assert len(topic.run(_pass(0))) > 1
+
+    second = _pass(1, changed=(7,))
+    (change,) = topic.run(second)
+
+    assert change.follows is not None
+    _assert_every_reader_holds(topic.sent, second)
+
+
+@pytest.mark.parametrize("failing", ["build", "read"])
+def test_a_whole_pass_that_cannot_read_the_topic_still_sends_a_full_copy(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    failing: str,
+) -> None:
+    topic = _Topic(monkeypatch, tmp_path)
+    topic.run(_pass(0))
+
+    class Unreadable:
+        async def publications(self, name: str) -> tuple[bytes, ...]:
+            raise OSError("the topic cannot be read")
+
+    def build(*_a: object) -> Any:
+        if failing == "build":
+            raise OSError("the source cannot be built")
+        return Unreadable()
+
+    monkeypatch.setattr(runtime, "build_source", build)
+    later = _pass(1, changed=(7,))
+
+    (full,) = topic.run(later)
+
+    assert full.follows is None
+    assert full.payload == _expected(later)
+    assert "a full copy goes out" in capsys.readouterr().err
+
+
+def test_a_lost_change_with_the_time_of_the_next_one_is_reported(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    topic = _Topic(monkeypatch, tmp_path)
+    topic.run(_pass(0))
+    topic.run(_pass(1, changed=(7,)))
+    (lost,) = topic.run(_pass(1, changed=(7, 9)))
+    topic.run(_pass(1, changed=(7, 9, 11)))
+    topic.sent.remove(lost)
+
+    folded = fold_publications(records(topic.sent), "integration")
+
+    assert folded.envelope is None
+    assert "incomplete" in folded.incomplete
+
+
+def test_a_change_delivered_twice_or_older_than_the_full_copy_is_not_a_loss(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    topic = _Topic(monkeypatch, tmp_path)
+    topic.run(_pass(0))
+    newest = _pass(1, changed=(7,))
+    (change,) = topic.run(newest)
+    twice = [*topic.sent, change]
+
+    folded = fold_publications(records(twice), "integration")
+
+    assert folded.incomplete == ""
+    assert folded.envelope is not None
+    assert folded.envelope.payload == _expected(newest)
+
+    # A full copy at the same time replaces what the earlier change led to; the earlier change is not missed.
+    monkeypatch.setattr(runtime, "build_source", lambda *_a: InMemorySnapshotSource({}))
+    again = _pass(1, changed=(9,))
+    topic.run(again)
+
+    folded = fold_publications(records(topic.sent), "integration")
+
+    assert folded.incomplete == ""
+    assert folded.envelope is not None
+    assert folded.envelope.payload == _expected(again)

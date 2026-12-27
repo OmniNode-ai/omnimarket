@@ -222,14 +222,15 @@ def change_publication(
 
 def _with_changes(
     full: ModelFloorProjectionEnvelope,
-    changes: list[ModelFloorProjectionEnvelope],
+    full_position: int,
+    changes: list[tuple[int, ModelFloorProjectionEnvelope]],
 ) -> tuple[ModelFloorProjectionEnvelope | None, str, int]:
     """``full`` with every change that chains from it, or None and why the newest publication cannot be read."""
     head = full
     applied = 0
-    pending = sorted(changes, key=lambda change: change.as_of)
+    pending = sorted(changes, key=lambda item: item[1].as_of)
     while True:
-        for index, change in enumerate(pending):
+        for index, (_, change) in enumerate(pending):
             whole = _apply(head, change) if change.as_of >= head.as_of else None
             if whole is not None:
                 head = whole
@@ -238,7 +239,17 @@ def _with_changes(
                 break
         else:
             break
-    if any(change.as_of > head.as_of for change in pending):
+    # A later change is unapplied, or one at the head's own time that arrived after the full copy and is further
+    # along the chain than what was applied: both say an earlier record is missing.
+    if any(
+        change.as_of > head.as_of
+        or (
+            change.as_of == head.as_of
+            and position > full_position
+            and (change.change_seq or 0) > applied
+        )
+        for position, change in pending
+    ):
         return (
             None,
             f"changes after {head.as_of.isoformat()} are incomplete: an earlier one is missing",
@@ -256,7 +267,7 @@ def fold_publications(
     singles: list[tuple[int, ModelFloorProjectionEnvelope]] = []
     batches: dict[str, dict[int, ModelFloorProjectionEnvelope]] = {}
     arrived: dict[str, int] = {}
-    changes: list[ModelFloorProjectionEnvelope] = []
+    changes: list[tuple[int, ModelFloorProjectionEnvelope]] = []
     for position, raw in enumerate(publications):
         try:
             envelope = ModelFloorProjectionEnvelope.model_validate_json(raw)
@@ -266,7 +277,7 @@ def fold_publications(
         if envelope.projection_id != projection_id:
             foreign += 1
         elif envelope.follows is not None:
-            changes.append(envelope)
+            changes.append((position, envelope))
         elif envelope.batch_id is None or envelope.chunk_index is None:
             singles.append((position, envelope))
         else:
@@ -282,11 +293,13 @@ def fold_publications(
     if not candidates:
         missing = "the changes are incomplete: no full copy is held" if changes else ""
         return FoldedPublication(None, missing, unparsable, foreign)
-    _, _, batch, single = max(candidates, key=lambda item: (item[0], item[1]))
+    _, full_position, batch, single = max(
+        candidates, key=lambda item: (item[0], item[1])
+    )
     full, reason = (single, "") if single is not None else _assemble(batches[batch])
     if full is None:
         return FoldedPublication(None, reason, unparsable, foreign)
-    whole, reason, applied = _with_changes(full, changes)
+    whole, reason, applied = _with_changes(full, full_position, changes)
     return FoldedPublication(whole, reason, unparsable, foreign, full.as_of, applied)
 
 
