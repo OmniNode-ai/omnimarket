@@ -17,6 +17,8 @@ context:
       - label: AC6
         criterion_hash: 8d9cab489c512ca4619d56b180ee57e7e3d363244a3abd323bf8b47b74652ea4
         proposed_by: lane=q-fw5928166-1620
+        accepted_by: "lane=reader-0518"
+        accepted_at: "2026-12-27T08:35:40Z"
 requirements:
   - id: req-omn28166-checks-unit
     statement: A new lab check job reaches the cluster without a hand apply.
