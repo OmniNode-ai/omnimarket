@@ -14,7 +14,13 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
+from omnimarket.handlers.binding_verdict_reading import refused_bindings
+from omnimarket.models.model_landing_binding_verdict import (
+    EnumBindingVerdict,
+    ModelLandingBindingVerdictRow,
+)
 from omnimarket.nodes.node_pr_landing_decision_compute.handlers.handler_pr_landing_decision import (
     decide_landing,
 )
@@ -223,3 +229,191 @@ def test_refused_binding_holds_merge_not_on_rows_that_are_no_verdict(
     line: str,
 ) -> None:
     assert _decide(line) == ([HEAD], [])
+
+
+def test_refused_binding_holds_merge_however_the_cells_are_cased() -> None:
+    for verdict in ("Refused", "REFUSED"):
+        for binding in ("ac7", "Ac7"):
+            assert _decide(_typed(verdict, binding=binding)) == HELD
+    # The accepting cell lifts it in any case too, for the same binding.
+    lifted = _typed("Accepted", binding="ac7")
+    assert _decide(REFUSAL_ROW, lifted) == ([HEAD], [])
+
+
+def test_refused_binding_holds_merge_from_the_second_the_row_is_stamped() -> None:
+    """A stamp after the tick's clock is no verdict yet: it could outlast every later one."""
+    assert _decide(_typed("refused", ts="2026-12-26T12:21:00Z")) == HELD
+    assert _decide(_typed("refused", ts="2026-12-26T12:21:01Z")) == ([HEAD], [])
+    early = _typed("accepted", ts="2026-12-26T12:21:01Z")
+    assert _decide(REFUSAL_ROW, early) == HELD
+
+
+def test_refused_binding_holds_merge_beside_rows_that_cannot_be_read() -> None:
+    """The bad rows come first: the reading goes on past each of them."""
+    bad = [
+        _typed("refused", rtype="TERMINAL"),
+        _typed("blocked"),
+        _typed("refused", ts="2026-12-26T12:59:00Z"),
+    ]
+    assert _decide(*bad) == ([HEAD], [])
+    assert _decide(*bad, REFUSAL_ROW) == HELD
+
+
+@pytest.mark.parametrize(
+    "cells",
+    [
+        {"head": HEAD[:39]},
+        {"head": HEAD + "0"},
+        {"head": HEAD.upper()},
+        {"head": ""},
+        {"pr": "omnimarket"},
+        {"pr": f"Someone/{SHORT}"},
+        {"pr": f"{SHORT} and more"},
+        {"binding": "AC"},
+        {"binding": "AC7b"},
+        {"binding": "7"},
+        {"binding": "AC7, AC8"},
+    ],
+)
+def test_refused_binding_holds_merge_not_on_a_cell_that_names_nothing(
+    cells: dict[str, str],
+) -> None:
+    line = _typed("refused", **cells)
+    row = ModelLandingLedgerRow(ts=line[:20], rtype="MSG", text=line)
+    facts = HandlerPrLandingLedgerFacts().handle(
+        ModelLandingLedgerRows(now=NOW, rows=(row,))
+    )
+    assert facts.binding_verdicts == {}
+
+
+SAID = f"AC7 NOT accepted. omnimarket#9191 head={HEAD}"
+LEAD = "2026-12-26T12:20:00Z | MSG | from=a | to=b"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"{LEAD} | {SAID}",
+        f"2026-12-26T12:20:00Z | MSG | {SAID}",
+        f"{LEAD} | {SAID} | and one more cell",
+        f"{LEAD} | {SAID}. Then a sentence.",
+        # The repository may be named with its owner.
+        f"{LEAD} | {SAID.replace('omnimarket#', 'OmniNode-ai/omnimarket#')}",
+        # An empty cell is no text, and a name may hold an underscore, a digit or a dash.
+        f"{LEAD} |  | _x=1 | a-2=b | {SAID}",
+        # A verdict cell of another word does not hide the sentence.
+        f"{LEAD} | verdict=blocked | {SAID}",
+        f"{LEAD} | {SAID}\nand a second line",
+    ],
+)
+def test_refused_binding_holds_merge_on_the_sentence(line: str) -> None:
+    assert _decide(line) == HELD
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        # Its place in the row counts: the text opens with it, on the row's first line.
+        f"{LEAD} | read it | {SAID}",
+        f"{LEAD}\n | {SAID}",
+        f"{LEAD}\n{SAID}",
+        # Another owner's repository, a longer head, another wording.
+        f"{LEAD} | {SAID.replace('omnimarket#', 'Someone/omnimarket#')}",
+        f"{LEAD} | {SAID}a",
+        f"{LEAD} | {SAID.replace('NOT', 'not')}",
+        f"{LEAD} | {SAID.replace('NOT ', '')}",
+        f"{LEAD} | {SAID.replace('AC7', 'AC')}",
+    ],
+)
+def test_refused_binding_holds_merge_not_on_another_sentence(line: str) -> None:
+    assert _decide(line) == ([HEAD], [])
+
+
+def _row(binding: str, verdict: str, at: str, head: str = HEAD) -> Any:
+    return ModelLandingBindingVerdictRow.model_validate(
+        {
+            "head_sha": head,
+            "binding": binding,
+            "verdict": verdict,
+            "at": f"2026-12-26T{at}:00Z",
+        }
+    )
+
+
+def test_refused_binding_holds_merge_facts_name_every_verdict_in_ledger_order() -> None:
+    def ledger(line: str) -> ModelLandingLedgerRow:
+        return ModelLandingLedgerRow(ts=line[:20], rtype="MSG", text=line)
+
+    first = _typed("refused", pr="omnimarket#9192", ts="2026-12-26T12:01:00Z")
+    rows = (
+        _typed("accepted", ts="2026-12-26T12:18:00Z", binding="AC12"),
+        _typed("refused", ts="2026-12-26T12:03:00Z", head=NEW_HEAD),
+        _typed("refused", pr="omnibase_core#7", ts="2026-12-26T12:04:00Z"),
+    )
+    facts = HandlerPrLandingLedgerFacts().handle(
+        ModelLandingLedgerRows(
+            now=NOW,
+            history_rows=(ledger(first), ledger(REFUSAL_ROW)),
+            rows=tuple(ledger(line) for line in rows),
+        )
+    )
+    said = _row("AC7", "refused", "12:11").model_copy(
+        update={"at": datetime(2026, 12, 26, 12, 11, 58, tzinfo=UTC)}
+    )
+    assert list(facts.binding_verdicts.items()) == [
+        ("omnibase_core#7", (_row("AC7", "refused", "12:04"),)),
+        (
+            SHORT,
+            (
+                said,
+                _row("AC12", "accepted", "12:18"),
+                _row("AC7", "refused", "12:03", NEW_HEAD),
+            ),
+        ),
+        ("omnimarket#9192", (_row("AC7", "refused", "12:01"),)),
+    ]
+
+
+def test_refused_binding_holds_merge_names_each_refused_binding_once_and_sorted() -> (
+    None
+):
+    rows = [
+        _row("AC9", "refused", "12:01"),
+        _row("AC2", "refused", "12:02"),
+        _row("AC2", "refused", "12:03"),
+        _row("AC3", "refused", "12:01"),
+        _row("AC3", "accepted", "12:02"),
+        _row("AC4", "refused", "12:01", NEW_HEAD),
+    ]
+    assert refused_bindings(iter(rows), HEAD) == ("AC2", "AC9")
+    assert refused_bindings(rows, NEW_HEAD) == ("AC4",)
+    assert refused_bindings((), HEAD) == ()
+
+
+def test_refused_binding_holds_merge_verdict_row_takes_these_values_only() -> None:
+    good = _row("AC7", "refused", "12:01").model_dump()
+    assert good == {
+        "head_sha": HEAD,
+        "binding": "AC7",
+        "verdict": EnumBindingVerdict.REFUSED,
+        "at": datetime(2026, 12, 26, 12, 1, tzinfo=UTC),
+    }
+    assert [v.value for v in EnumBindingVerdict] == ["accepted", "refused"]
+    wrong: list[dict[str, Any]] = [
+        {"head_sha": HEAD[:39]},
+        {"binding": "AC"},
+        {"binding": "xAC7"},
+        {"binding": "AC7x"},
+        {"verdict": "blocked"},
+        {"note": "more"},
+    ]
+    for change in wrong:
+        with pytest.raises(ValidationError):
+            ModelLandingBindingVerdictRow.model_validate({**good, **change})
+    for name in good:
+        with pytest.raises(ValidationError):
+            ModelLandingBindingVerdictRow.model_validate(
+                {k: v for k, v in good.items() if k != name}
+            )
+    with pytest.raises(ValidationError):
+        _row("AC7", "refused", "12:01").binding = "AC8"
