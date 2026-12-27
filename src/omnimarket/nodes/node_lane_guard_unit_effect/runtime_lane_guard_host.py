@@ -1332,7 +1332,7 @@ def run_guarded(
         ) and term_at is None:
             if notice_at is None and notice_s > 0:
                 notice_at, stop_phase, deadline_fired = now, "notice", not stop_signal
-                _send_notice(proc.pid, mode)
+                _send_notice(proc.pid, mode, unit_tmp is not None)
             if notice_at is None or now - notice_at >= notice_s:
                 deadline_fired = deadline_fired or not stop_signal
                 if stop_signal:
@@ -1430,24 +1430,30 @@ def run_guarded(
 # OMN-23900: GNU ``timeout`` leads the command's group in ``timeout-prlimit`` mode and forwards a SIGINT it receives to its
 # child and to the group, so a notice sent to the whole group reached the command a second time. A command that was already
 # exiting on the first one (its report written, its handlers gone) was killed by the second: rc -2 on 15 of 60 runs.
-def _send_notice(pid: int, mode: str) -> None:
-    """One SIGINT to every process of the command's group, and none to the ``timeout`` that leads it."""
-    members = _group_members(pid) if mode == MODE_TIMEOUT else []
-    if not members:  # no ``timeout`` in the way, or it has not started the command yet
+# OMN-28167: the ``sudo`` that gave the unit its own ``/tmp`` stays above the command and forwards a SIGINT too, so it is told nothing.
+def _send_notice(pid: int, mode: str, entered: bool = False) -> None:
+    """One SIGINT to every process of the command's group, and none to the ``timeout`` or ``sudo`` that leads it."""
+    members = _group_members(pid, entered) if mode == MODE_TIMEOUT or entered else []
+    if not members:  # no relay in the way, or it has not started the command yet
         _signal_group(pid, signal.SIGINT)
     for member in members:
         with contextlib.suppress(OSError):
             os.kill(member, signal.SIGINT)
 
 
-def _group_members(leader: int) -> list[int]:
-    """The pids in ``leader``'s process group, without ``leader`` (Linux)."""
+def _group_members(leader: int, entered: bool = False) -> list[int]:
+    """The pids in ``leader``'s process group, without ``leader`` (Linux) and, when ``entered``, without the ``sudo`` it runs."""
     members = []
     for name in os.listdir("/proc"):
         if name.isdigit() and int(name) != leader:
             with contextlib.suppress(OSError):
-                if os.getpgid(int(name)) == leader:
-                    members.append(int(name))
+                if os.getpgid(int(name)) != leader:
+                    continue
+                stat = Path("/proc", name, "stat").read_text(encoding="utf-8")
+                parent = int(stat.rsplit(")", 1)[1].split()[1])
+                if entered and parent == leader and "(sudo)" in stat:
+                    continue
+                members.append(int(name))
     return members
 
 

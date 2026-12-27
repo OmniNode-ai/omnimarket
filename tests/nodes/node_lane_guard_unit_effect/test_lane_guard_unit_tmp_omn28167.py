@@ -370,6 +370,52 @@ def test_a_stopped_engine_is_told_first_and_its_folder_goes(data: Path) -> None:
     assert list((data / "root").iterdir()) == []
 
 
+COUNT = (
+    "import signal,time,pathlib\n"
+    "got=[]\n"
+    "signal.signal(signal.SIGINT, lambda *a: got.append(1))\n"
+    "pathlib.Path({up!r}).touch()\n"
+    "while not got: time.sleep(0.01)\n"
+    "time.sleep(1)\n"
+    "print(len(got))\n"
+)
+TOLD_TWICE = (
+    "_send_notice(proc.pid, mode, unit_tmp is not None)",
+    "_signal_group(proc.pid, signal.SIGINT)",
+)
+AS_TIMEOUT = ('        and facts.get("memory_controller")\n', "        and False\n")
+
+
+@live
+@pytest.mark.parametrize("fault", [False, True])
+@pytest.mark.parametrize("mode", [gh.MODE_SCOPE, gh.MODE_TIMEOUT])
+def test_the_stop_notice_reaches_the_command_once_past_sudo(
+    data: Path, mode: str, fault: bool
+) -> None:
+    source = _without(*AS_TIMEOUT) if mode == gh.MODE_TIMEOUT else SOURCE
+    if fault:
+        assert source.count(TOLD_TWICE[0]) == 1
+        source = source.replace(*TOLD_TWICE)
+    counts = []
+    for turn in range(4):
+        up = data / f"up{turn}"
+        script = data / f"count{turn}.py"
+        script.write_text(COUNT.format(up=str(up)), encoding="utf-8")
+        process = _popen(
+            data,
+            f"told{turn}",
+            f"exec {sys.executable} {script}",
+            source=source,
+            kind="lane",
+        )
+        _wait_for(up)
+        process.send_signal(signal.SIGTERM)
+        _, out, end = _end(process)
+        assert end["mode"] == mode
+        counts.append(int(out))
+    assert (max(counts) > 1) is fault, counts
+
+
 @live
 def test_a_killed_guards_folder_is_swept_by_the_next_unit(data: Path) -> None:
     process = _popen(data, "killed", f"touch {data}/up; sleep 300")
