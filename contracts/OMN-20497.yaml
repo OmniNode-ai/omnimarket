@@ -7,6 +7,13 @@ delivers: ["AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn20497-ac7-refused-binding-holds:
+      - label: "AC7"
+        criterion_hash: "sha256:8b0570c83e694432bf9722571a10686e067f3fd87fb00a5b2a5e864ce37f395a"
+        accepted_by: "lane=reader-0518"
+        accepted_at: "2026-12-27T08:49:57Z"
 requirements:
   - id: "req-queue-commit-carries-the-context"
     statement: "A merge-queue commit reports repo-evidence / dod-verify from the verdict on the queued pull request head."
