@@ -1,0 +1,10 @@
+Design-review verdict: PlacerStart
+==================================
+
+Verdict: NOT REVIEWED. No second reader has read this model. The checker results in
+results/SUMMARY.txt are the author's own runs.
+
+For the reader
+  Broken versions: mut_no_generation, mut_observer_settles, mut_mark_by_name,
+  mut_second_send, mut_exit_code_settles, mut_fresh_attempt, mut_absence_not_started.
+  Start with "Not shown" in README.txt and with the assumption A-CAS.
