@@ -8,6 +8,9 @@ The contract once bound AC1, AC2, AC4, AC5, AC6 and AC7,
 so the criteria-drift check read AC6 and AC7 as deleted from the ticket and AC3 as added.
 The contract now declares AC1 to AC5, AC8 and AC9 (AC9 appended to the ticket for the golden tenant change), binds AC3 by its own item, and withdraws the claims
 of the two criteria the ticket never carried (their items still run their own tests).
+AC15 (appended to the ticket for the run-folder trim of the host retention node) is bound by its trim test, as is AC16 (a running run is left and no link out of the run folder is followed).
+AC17 (a folder on the path to a run swapped for a link removes nothing) is bound by the swapped-parent tests.
+AC18 (the same swap under the path above a run) is bound by the same selection, its put-back-over-an-edit cases included.
 """
 
 from __future__ import annotations
@@ -25,7 +28,19 @@ from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
 pytestmark = pytest.mark.unit
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-26044.yaml"
-TICKET_LABELS = ("AC1", "AC2", "AC3", "AC4", "AC5", "AC8", "AC9")
+TICKET_LABELS = (
+    "AC1",
+    "AC2",
+    "AC3",
+    "AC4",
+    "AC5",
+    "AC8",
+    "AC9",
+    "AC15",
+    "AC16",
+    "AC17",
+    "AC18",
+)
 TICKET_BODY = "## Acceptance criteria\n\n" + "".join(
     f"- [ ] {label}: criterion text -- falsifier: recorded\n" for label in TICKET_LABELS
 )

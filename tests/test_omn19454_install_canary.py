@@ -19,6 +19,10 @@ from urllib.request import Request, urlopen
 import pytest
 import yaml
 
+from omnimarket.nodes.node_docker_engine_effect.handlers import handler_docker_engine
+from omnimarket.nodes.node_onex_install_canary_effect import (
+    cli_container_run,
+)
 from omnimarket.nodes.node_onex_install_canary_effect import (
     runtime_canary_stub_model as stub,
 )
@@ -532,3 +536,205 @@ def test_canary_imports_only_the_standard_library() -> None:
     )
     assert done.returncode == 0, done.stdout + done.stderr
     assert done.stdout.strip() == "[]", done.stdout
+
+
+MODEL_URL = "http://model.example.test:9000/v1"
+# Made-up text with the shape of the non-answer the canary once accepted: a
+# marker line and two sentences, about 330 characters, holding no answer.
+NON_ANSWER = (
+    "[unverified]\n"
+    "The material supplied with this request does not contain anything that "
+    "would let a reader settle the matter that was raised, so the reason for "
+    "it has to be treated as unknown at this point. Anything further that "
+    "could be offered here would amount to nothing more than a guess and "
+    "should be read and weighed with that in mind.\n"
+)
+ANSWER = "Mercury is the planet closest to the Sun.\n"
+
+
+def run_install_canary_setup(
+    tmp_path: Path,
+    marketplace: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+    broken: str | None = None,
+) -> tuple[dict[str, object], list[list[str]]]:
+    """The real-model run with a faked install and CLI; ``broken`` names the fault."""
+    market = tmp_path / "marketplace.json"
+    market.write_text(json.dumps(marketplace))
+    commands: list[list[str]] = []
+
+    def fake_command(
+        command: list[str], env: dict[str, str], cwd: Path, timeout: int
+    ) -> str:
+        commands.append(command)
+        if command[0] == "bash":
+            home = Path(env["HOME"])
+            for path in (home / ".local/bin/onex", canary.tool_python(home)):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+        elif command[1] == "setup":
+            if broken == "setup":
+                raise canary.CanaryError(f"command exited 1: {MODEL_URL} refused")
+        elif command[1] == "delegate":
+            run = Path(command[command.index("--state-root") + 1]) / "runs/one"
+            run.mkdir(parents=True)
+            if broken == "non_answer":
+                (run / "result.txt").write_text(NON_ANSWER)
+            elif broken != "answer":
+                (run / "result.txt").write_text(ANSWER)
+            if broken != "receipt":
+                (run / "receipt.json").write_text(
+                    json.dumps(
+                        {
+                            "status": "success",
+                            "model": "served-model",
+                            "endpoint": "http://elsewhere.example.test/v1"
+                            if broken == "endpoint"
+                            else MODEL_URL + "/chat/completions",
+                        }
+                    )
+                )
+        return "ok\n"
+
+    monkeypatch.setattr(canary, "run_command", fake_command)
+    summary = canary.run_canary(
+        market,
+        tmp_path / "work",
+        model_url=MODEL_URL,
+        model=None if broken == "no_model" else "served-model",
+    )
+    return summary, commands
+
+
+def test_install_canary_setup_runs_setup_and_asks_the_model(
+    tmp_path: Path,
+    marketplace: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    summary, commands = run_install_canary_setup(tmp_path, marketplace, monkeypatch)
+    assert summary["failed_stage"] is None
+    assert [entry["stage"] for entry in summary["stages"]] == [
+        "install",
+        "version",
+        "sign_in",
+        "setup",
+        "answer",
+        "receipt",
+    ]
+    setup = next(c for c in commands if c[1] == "setup")
+    assert setup == [
+        "onex",
+        "setup",
+        "--no-interactive",
+        "--yes",
+        "--workspace",
+        str(tmp_path / "work" / "workspace"),
+        "--provider",
+        "local",
+        "--url",
+        MODEL_URL,
+        "--model",
+        "served-model",
+    ]
+    assert "model.example.test" not in json.dumps(summary)
+
+
+@pytest.mark.parametrize(
+    ("broken", "stage"),
+    [
+        ("setup", "setup"),
+        ("no_model", "setup"),
+        ("answer", "answer"),
+        ("non_answer", "answer"),
+        ("receipt", "receipt"),
+        ("endpoint", "receipt"),
+    ],
+)
+def test_install_canary_setup_names_the_failed_stage_and_exits_nonzero(
+    tmp_path: Path,
+    marketplace: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+    broken: str,
+    stage: str,
+) -> None:
+    summary, _ = run_install_canary_setup(tmp_path, marketplace, monkeypatch, broken)
+    assert summary["failed_stage"] == stage
+    assert "model.example.test" not in json.dumps(summary)
+    monkeypatch.setattr(canary, "run_canary", lambda *_a, **_k: summary)
+    argv = ["--marketplace-json", "m.json", "--summary-json", str(tmp_path / "s.json")]
+    assert runtime.main(argv) == 1
+
+
+def test_install_canary_setup_names_why_a_non_answer_failed(
+    tmp_path: Path,
+    marketplace: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    summary, commands = run_install_canary_setup(
+        tmp_path, marketplace, monkeypatch, "non_answer"
+    )
+    assert summary["failed_stage"] == "answer"
+    failed = summary["stages"][-1]
+    assert failed["status"] == "failed"
+    assert "does not hold the expected answer 'Mercury'" in failed["detail"]
+    assert f"{len(NON_ANSWER.strip())} characters" in failed["detail"]
+    assert "unknown" not in failed["detail"]
+    question = next(c for c in commands if c[1] == "delegate")[-1]
+    assert question == canary.REAL_QUESTION
+    # The known question itself: Mercury answers this one and not another.
+    assert question == (
+        "Name the planet that is closest to the Sun, and answer in one full sentence."
+    )
+    # The word "why" makes the product ask for a cause it was not given.
+    assert "why" not in question.lower()
+
+
+@pytest.mark.parametrize("writes_summary", [True, False])
+def test_install_canary_setup_runs_inside_a_clean_container(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writes_summary: bool
+) -> None:
+    market = tmp_path / "marketplace.json"
+    market.write_text("{}")
+    seen: list[list[str]] = []
+
+    def fake_run(
+        command: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        seen.append(command)
+        if not writes_summary:
+            return subprocess.CompletedProcess(
+                command, 125, "", f"no image {MODEL_URL}"
+            )
+        mount = next(part for part in command if part.endswith(":/canary/out"))
+        out = Path(mount.removesuffix(":/canary/out"))
+        (out / "summary.json").write_text(
+            json.dumps({"failed_stage": "setup", "stages": []})
+        )
+        return subprocess.CompletedProcess(command, 1, "", "")
+
+    # The one docker call is node_docker_engine_effect's; fake the process it starts.
+    monkeypatch.setattr(handler_docker_engine.subprocess, "run", fake_run)
+    summary = canary.run_canary(
+        market,
+        tmp_path / "work",
+        model_url=MODEL_URL,
+        container_image="an-image",
+        run_container=cli_container_run.run_container_on_engine,
+    )
+    command = seen[0]
+    assert command[:3] == ["docker", "run", "--rm"]
+    inner = command[command.index("an-image") + 1 :]
+    assert inner[inner.index("--model-url") + 1] == MODEL_URL
+    assert "--container-image" not in inner
+    assert summary["failed_stage"] == ("setup" if writes_summary else "container")
+    assert "model.example.test" not in json.dumps(summary)
+
+
+def test_container_run_without_a_runner_fails_at_the_container_stage(
+    tmp_path: Path,
+) -> None:
+    market = tmp_path / "marketplace.json"
+    market.write_text("{}")
+    summary = canary.run_canary(market, tmp_path / "work", container_image="an-image")
+    assert summary["failed_stage"] == "container"
+    assert "no container runner" in summary["stages"][-1]["detail"]

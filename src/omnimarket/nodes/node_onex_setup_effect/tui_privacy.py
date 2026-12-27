@@ -21,7 +21,10 @@ from textual.worker import Worker
 from omnimarket.config.service_endpoints import service_endpoint_url
 from omnimarket.handlers.update_record import chosen
 from omnimarket.nodes.node_onex_setup_effect.cli_dashboard import onex_root
-from omnimarket.nodes.node_onex_setup_effect.cli_shell import SettingRow
+from omnimarket.nodes.node_onex_setup_effect.cli_shell import (
+    SettingRow,
+    set_button_words,
+)
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command import (
     on_daemon_thread,
 )
@@ -195,11 +198,10 @@ class PrivacyScreen(ModalScreen[None]):
         if only_own and read and not any(server.own for server in self._servers or ()):
             state = "privacy_only_none"
         self.query_one("#pstate", Static).update(Text(_say(state)))
-        button = self.query_one("#privacy-only", Button)
-        button.label = _say("privacy_turn_off" if only_own else "privacy_turn_on")
-        # A new label repaints only: without a layout the button can keep the width of
-        # the old words and cut the longer ones.
-        button.refresh(layout=True)
+        set_button_words(
+            self.query_one("#privacy-only", Button),
+            _say("privacy_turn_off" if only_own else "privacy_turn_on"),
+        )
 
     @on(Button.Pressed, "#privacy-only")
     def _pressed(self, event: Button.Pressed) -> None:

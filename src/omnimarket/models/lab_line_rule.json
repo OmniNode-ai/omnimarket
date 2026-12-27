@@ -1,0 +1,11 @@
+{
+  "lab_start": "^\\W*Lab\\b",
+  "lab_pass": "(?i)\\bexit(?:ed)?(?:[ _]code)?\\s*[=:]?\\s*0\\b|\\brc\\s*[=:]\\s*0\\b|(?<!\\b0 )(?<!\\bnot )\\bpassed\\b|(?-i:\\bPASS\\b)",
+  "lab_failed": "(?i)\\bexit(?:\\s+code)?\\s*[=:]?\\s*[1-9]\\d*\\b|\\brc\\s*[=:]\\s*[1-9]\\d*\\b|publish refused|\\brefused\\b|(?<!\\b0 )\\bfailed\\b|(?<!\\b0 )\\bfailures?\\b|\\bnot proven\\b|\\bpublished\\s*=\\s*false\\b|(?<!\\b0 )\\bfail(?:s|ing)?\\b|\\b[1-9]\\d* errors?\\b|\\berrored\\b",
+  "lab_unfinished": "(?i)\\bpending\\b|\\bunfinished\\b|\\bunverified\\b|\\bnot (?:yet|green|run|finished|completed?)\\b|\\bstill running\\b|\\bin progress\\b|\\btimed[ -]out\\b",
+  "lab_command": "(?i)\\bcommand[= ]\\s*(?:`[^`]*`|\"[^\"]*\"|'[^']*')",
+  "lab_clause_split": ";|,|\\(|\\)|\\.(?:\\s|$)|\\n",
+  "lab_known_bad": "(?i)\\bknown[- ]bad\\b",
+  "lab_known_good": "(?i)\\bknown[- ]good\\b",
+  "lab_baseline": "(?i)\\b(?:merge base|base|before|baseline|red first)\\b"
+}

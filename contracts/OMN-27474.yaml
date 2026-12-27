@@ -126,6 +126,27 @@ requirements:
       to it, so onex dashboard serves omnidash#580 and omnidash#582 to omnidash#589 -- falsifier:
       tests/projection/test_dashboard_bundle_pin_omn23212.py, whose pin test fails at the merge base, which pins
       v1.1.20.'
+- id: req-omn27474-ac38-free-model-stored-zero
+  statement: A run on a model id ending ":free" with a stored cost of exactly 0 and tokens recorded is measured
+    spend $0 on any route, in every reading.
+  acceptance:
+  - id: AC38
+    statement: 'AC38 (amends AC2 and AC7, operator ruling 2026-12-24): a run whose served model id ends in ":free",
+      with a stored cost of exactly 0 and tokens recorded, is measured spend $0 with its saving on any route, in
+      priced_spend, the Runs savings columns, the metering fold, the savings view (SQLite and the shared Postgres
+      migration 104) and model-routing, and the cloud usage call for it is measured; a missing cost, a positive
+      cost on a ":free" model, a zero on an id not ending ":free" off a free_local route and a run with no tokens
+      stay unknown, as before (cloud dev 2026-12-24: run 4e6d5f76 on nvidia/nemotron-3.5-super-vl:free stored
+      cost 0.0 on the tenant overlay and read Not measured) -- falsifier:
+      tests/unit/nodes/node_projection_delegation/test_free_and_local_runs_measured_zero_omn27474.py,
+      tests/projection/test_omn27474_run_savings_own_key.py,
+      tests/unit/projection/test_catalogue_free_price_not_a_free_route_omn27474.py,
+      tests/unit/projection/test_free_runs_three_counts_agree_omn27474.py,
+      tests/unit/projection/test_free_tiers_match_registry_omn27474.py and
+      tests/unit/delegation/test_omn27474_cloud_usage_by_model.py, 13 red at the merge base, and
+      tests/test_omn27474_savings_view_free_routes_real_postgres.py, 2 red at the merge base; each over-broad change
+      (any cost, any model, no tokens, a missing cost or any model in the views, any cost source or any model in the
+      usage call) turns at least one of them red.'
 evidence_requirements:
 - kind: tests
   description: The AC2, AC4 and AC7 pytests pass at the pushed head.
@@ -322,4 +343,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/projection/test_dashboard_bundle_pin_omn23212.py -q -p no:randomly
+    cwd: .
+- id: dod-omn27474-ac38-free-model-stored-zero
+  description: 'AC38: a ":free" run with a stored 0 and tokens is measured $0 with its saving on any route in every
+    reading, and its cloud usage call is measured; a missing cost, a positive cost, a zero on another id and a
+    no-token run stay unknown. 13 unit tests and 2 real Postgres cases are red at the merge base.'
+  source: manual
+  binds_ac:
+  - AC38
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q -p no:randomly tests/unit/nodes/node_projection_delegation/test_free_and_local_runs_measured_zero_omn27474.py tests/projection/test_omn27474_run_savings_own_key.py tests/unit/projection/test_catalogue_free_price_not_a_free_route_omn27474.py tests/unit/projection/test_free_runs_three_counts_agree_omn27474.py tests/unit/projection/test_free_tiers_match_registry_omn27474.py tests/unit/delegation/test_omn27474_cloud_usage_by_model.py
     cwd: .

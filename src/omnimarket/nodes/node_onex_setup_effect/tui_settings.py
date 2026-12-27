@@ -43,6 +43,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_shell import (
     FULL_WIDTH,
     Panel,
     SettingRow,
+    set_button_words,
     setting_column,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_state_names import STATE_OFF, STATE_ON
@@ -352,8 +353,9 @@ class SettingsScreen(ModalScreen[None]):
         self.query_one("#snotify", SettingRow).update(
             _say("settings_notifications", state=state)
         )
-        self.query_one("#settings-notify", Button).label = _say(
-            f"settings_notifications_turn_{STATE_OFF if on else STATE_ON}"
+        set_button_words(
+            self.query_one("#settings-notify", Button),
+            _say(f"settings_notifications_turn_{STATE_OFF if on else STATE_ON}"),
         )
 
     def shown_text(self) -> str:
@@ -411,8 +413,9 @@ class SettingsScreen(ModalScreen[None]):
         self.query_one("#settings-cloud", Button).display = not ready
         # Signed out, the button signs in; signed in, it signs out.
         self._signed_out = not view.get("account")
-        self.query_one("#settings-signout", Button).label = _say(
-            "settings_sign_in" if self._signed_out else "settings_sign_out"
+        set_button_words(
+            self.query_one("#settings-signout", Button),
+            _say("settings_sign_in" if self._signed_out else "settings_sign_out"),
         )
         self.query_one("#stheme", SettingRow).update(
             _say("settings_theme", theme=theme_label(self.app.theme))

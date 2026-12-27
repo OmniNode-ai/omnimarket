@@ -147,6 +147,9 @@ worker:
   # its restart policy starts every queue on the new code (handler_temporal_worker_revision).
   revision_poll_s: 30
   revision_git_timeout_s: 60
+  # Before the children start, the checkout is brought to the environment of its present lock; a build that takes
+  # longer is given up and the former environment serves.
+  environment_build_timeout_s: 900
   also_serves:
     - name: merged-change-runner-read
       task_queue: onex-merged-change-runner-read

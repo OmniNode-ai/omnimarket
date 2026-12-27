@@ -43,6 +43,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_shell import (
     HintLine,
     PageHead,
     TabBar,
+    set_button_words,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import style as _style
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
@@ -77,6 +78,7 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     signed_in_account,
     stay_signed_in_offered,
 )
+from omnimarket.nodes.node_onex_setup_effect.tui_offer import OfferingInput
 from omnimarket.nodes.node_onex_setup_effect.tui_output import welcome_renderable
 from omnimarket.nodes.node_onex_setup_effect.tui_paste import PastedTexts
 from omnimarket.nodes.node_onex_sign_in_effect.cli import choose_local_only
@@ -1440,8 +1442,9 @@ class KeyScreen(ModalScreen[str | None]):
                 colour = "success" if word in ("key_valid", "url_valid") else "warning"
                 mark.update(Text(_say(word), style=_style(colour)))
             if not self._change:
-                self.query_one("#ks-save", Button).label = _say(
-                    "add_choose_models" if self._passed else "add_test_button"
+                set_button_words(
+                    self.query_one("#ks-save", Button),
+                    _say("add_choose_models" if self._passed else "add_test_button"),
                 )
             problem = word in ("add_refused", "add_not_tested")
             for examples in self.query("#ks-examples"):
@@ -1545,7 +1548,7 @@ class Choice(RadioSet):
             self._value = event.pressed.name
 
 
-class PromptInput(Input):
+class PromptInput(OfferingInput):
     """The task prompt: ? on an empty prompt is the help key, in a task it is
     text. A digit is always text, so a task may start with a number (amendment 13).
     A pasted text of several lines stands in it as one mark (OMN-26620 AC207)."""

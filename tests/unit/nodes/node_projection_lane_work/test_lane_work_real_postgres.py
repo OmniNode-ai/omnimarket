@@ -203,3 +203,33 @@ async def test_the_orchestrators_published_records_write_one_terminal_row() -> N
             (rig.workflow_id, "handed_off")
         ]
         assert rows[0]["transitions_taken"] == 8
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_bare_receipt_beside_runtime_keys_writes_its_row() -> None:
+    """OMN-28344: the keys the runtime injects do not refuse a bare receipt."""
+    receipt = live_workflow("a-1-1")[0]
+    async with _migrated_writer() as (writer, connection, schema):
+        delivery = receipt.model_dump(mode="json") | {
+            "_db": writer.db,
+            "_event_type": "omnimarket.lane-work-transition",
+            "_topic": TOPIC_LANE_WORK_TRANSITION,
+            "_partition": 0,
+            "_offset": 0,
+            "_envelope_id": str(uuid4()),
+            "_envelope_timestamp": "2026-12-26T00:00:00Z",
+            "_tenant_id": str(uuid4()),
+        }
+        # The sync entry drives its own loop; this connection is bound to the
+        # test's, so take the write it builds and await it here.
+        writes: list[Any] = []
+        cast(Any, writer)._run = lambda coro: writes.append(coro) or []
+        writer.handle(delivery)
+        assert await writes[0] == ["a-1-1"]
+        assert (
+            await connection.fetchval(
+                f"SELECT count(*) FROM {schema}.lane_work_workflow"
+            )
+            == 1
+        )
