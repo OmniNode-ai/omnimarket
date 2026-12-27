@@ -8,8 +8,11 @@ declares itself with ``second-lane-pr=<repo>#<n>`` on a line of its own; every o
 
 from __future__ import annotations
 
-from collections.abc import Collection
-from datetime import UTC, datetime
+import contextlib
+import io
+from collections.abc import Callable, Collection
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -23,6 +26,18 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import runtime_lane_queue_fi
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import (
     lane_queue,
     queue_intake,
+)
+from tests.nodes.node_lab_fill_temporal_effect.test_lane_queue_fill import (
+    _ledger_row,
+    _reader,
+    _run,
+)
+from tests.nodes.node_lane_fill_tick_effect.test_fill_tick_rows_limit_fence_omn19998 import (
+    T0 as TICK_T0,
+)
+from tests.nodes.node_lane_fill_tick_effect.test_fill_tick_rows_limit_fence_omn19998 import (
+    _limits,
+    _Pass,
 )
 
 pytestmark = pytest.mark.unit
@@ -158,3 +173,147 @@ def test_a_running_lane_claim_carries_its_pull_request() -> None:
         "omnimarket#7",
         "omnimarket#9",
     }
+
+
+# The cases below go through the two callers of the plan, the queue-plan verb and the fill pass, from ledger rows: a
+# caller that drops busy_prs, or a row read that drops pr=, turns them red.
+
+_SentBy = Callable[
+    [Path, str, list[dict[str, str]], Collection[str], datetime], set[str]
+]
+
+
+def _claim_rows(at: datetime, pr: str) -> list[dict[str, str]]:
+    cells = f"ticket=OMN-1 | host=h1 | run=r1 | actor=script:onex-remote-lane | pr={pr}"
+    return [_ledger_row("CLAIM", "q-author", at, cells)]
+
+
+def _sent_before(
+    store: InMemoryFloorStateStore, lanes: Collection[str], at: datetime
+) -> None:
+    """Another run placed ``lanes`` at ``at`` and no lane of theirs has claimed yet: the lines are in flight."""
+    queue = HandlerFloorFillWorkQueue(
+        store=store, now=lambda: at, lease_ttl_seconds=600
+    )
+    for lane in lanes:
+        assert queue.lease(lane, "old-run")
+        assert queue.complete(lane, "old-run")
+
+
+def _by_queue_plan(
+    tmp_path: Path,
+    queue_text: str,
+    rows: list[dict[str, str]],
+    in_flight: Collection[str],
+    now: datetime,
+) -> set[str]:
+    store = InMemoryFloorStateStore()
+    queue = HandlerFloorFillWorkQueue(
+        store=store, now=lambda: now, lease_ttl_seconds=600
+    )
+    queue.enqueue_documents(lane_queue.read_lines(queue_text))
+    queue.put_document(
+        runtime_lane_queue_fill.SETTINGS_KEY,
+        lane_queue.ModelLaneQueueSettings(
+            max_running_lanes=6,
+            runner="/runner.py",
+            place_flags=("--parent", "p"),
+            secret_folder="/folder",
+            secret_names=(),
+        ).model_dump_json(),
+    )
+    _sent_before(store, in_flight, now - timedelta(minutes=5))
+    config = runtime_lane_queue_fill.load_queue_config(str(tmp_path))
+    environ = {
+        config["lane_rows"]["command_env"]: _reader(tmp_path, rows, truncated=False),
+        runtime_lane_queue_fill.ENV_STEP_KEY: "run-1/plan",
+    }
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        assert (
+            _run(["queue-plan", "--registry-root", str(tmp_path)], store, environ) == 0
+        )
+    return set(
+        lane_queue.ModelLaneQueuePlan.model_validate_json(output.getvalue()).take
+    )
+
+
+class _RowsPass(_Pass):
+    """The fill pass harness, reading its lanes from ledger rows instead of its ready-made lane list."""
+
+    def __init__(self, tmp_path: Path, queue_text: str) -> None:
+        super().__init__(tmp_path, queue_text)
+        config = runtime_lane_queue_fill.load_queue_config(str(self.state))
+        self.rows_config = config["lane_rows"]
+
+    def _read_lanes(
+        self, since: datetime, until: datetime, /
+    ) -> runtime_lane_queue_fill.ModelLaneRows:
+        return runtime_lane_queue_fill.lane_rows(
+            self.rows_config, since, until, self.environ
+        )
+
+
+def _by_fill_pass(
+    tmp_path: Path,
+    queue_text: str,
+    rows: list[dict[str, str]],
+    in_flight: Collection[str],
+    now: datetime,
+) -> set[str]:
+    lab = _RowsPass(tmp_path, queue_text)
+    _sent_before(lab.store, in_flight, now - timedelta(minutes=5))
+    lab.environ[lab.rows_config["command_env"]] = _reader(
+        tmp_path, rows, truncated=False
+    )
+    assert lab.run(_limits({"max_parallel": 4})) == 0
+    return set(lab.sent)
+
+
+_CALLERS = pytest.mark.parametrize(
+    ("sent_by", "now"),
+    [
+        pytest.param(_by_queue_plan, None, id="queue-plan"),
+        pytest.param(_by_fill_pass, TICK_T0, id="fill-pass"),
+    ],
+)
+#: Two second lanes of the ticket the author's lane holds: one for its pull request, one for another.
+_TWO_SECONDS = _second("q-same", "omnimarket#7") + _second("q-other", "omnimarket#8")
+
+
+@_CALLERS
+def test_a_running_claim_row_holds_the_second_lane_of_its_pull_request_only(
+    tmp_path: Path, sent_by: _SentBy, now: datetime | None
+) -> None:
+    at = now or datetime.now(UTC)
+    rows = _claim_rows(at - timedelta(minutes=30), "OmniNode-ai/omnimarket#7")
+    assert sent_by(tmp_path, _TWO_SECONDS, rows, (), at) == {"q-other"}
+
+
+@_CALLERS
+@pytest.mark.parametrize("ended_by", ["terminal", "age"])
+def test_an_ended_lane_no_longer_holds_its_pull_request(
+    tmp_path: Path, sent_by: _SentBy, now: datetime | None, ended_by: str
+) -> None:
+    """A lane ends by its TERMINAL, or by a CLAIM older than a lane's life that no TERMINAL followed."""
+    at = now or datetime.now(UTC)
+    age = timedelta(minutes=30) if ended_by == "terminal" else timedelta(minutes=150)
+    rows = _claim_rows(at - age, "OmniNode-ai/omnimarket#7")
+    if ended_by == "terminal":
+        ended_at = at - timedelta(minutes=10)
+        rows.append(_ledger_row("TERMINAL", "q-author", ended_at, "outcome=done"))
+    assert sent_by(tmp_path, _TWO_SECONDS, rows, (), at) == {"q-same", "q-other"}
+
+
+@_CALLERS
+def test_a_line_in_flight_holds_the_second_lane_of_its_pull_request(
+    tmp_path: Path, sent_by: _SentBy, now: datetime | None
+) -> None:
+    at = now or datetime.now(UTC)
+    author = _line(
+        "q-author",
+        _BRIEF.format(n="a") + "\\ncontinues-pr=omnimarket#7",
+        "omnimarket#7",
+    )
+    queue_text = author + _TWO_SECONDS
+    assert sent_by(tmp_path, queue_text, [], ("q-author",), at) == {"q-other"}
