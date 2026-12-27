@@ -20,6 +20,7 @@ import yaml
 
 from omnimarket.nodes.node_gateway_workflow_terminal_effect.handlers.handler_gateway_workflow_terminal import (
     HandlerGatewayWorkflowTerminal,
+    HandlerGatewayWorkflowTerminalRefusal,
 )
 from omnimarket.nodes.node_gateway_workflow_terminal_effect.models.model_delegation_terminal_envelope import (
     ModelDelegationTerminalEnvelope,
@@ -86,6 +87,23 @@ async def test_a_run_refused_before_dispatch_closes_the_row_failed() -> None:
     assert row.columns["failure_reason"] == _MESSAGE
     assert row.columns["failure_class"] == "DelegationRefusedError"
     assert row.columns["failure_code"] == "ONEX_DELEGATION_REFUSED_BEFORE_DISPATCH"
+
+
+async def test_the_route_bound_handler_closes_only_that_tenants_row() -> None:
+    """The runtime hands the route's handler the flat wire dict, which names no topic."""
+    other_tenant = FakeRow(uuid4(), _CORR)
+    own = FakeRow(_TENANT, _CORR)
+    handler = HandlerGatewayWorkflowTerminalRefusal(
+        FakeTerminalStore([other_tenant, own]), FakeDeadLetter()
+    )
+
+    result = await handler.handle(
+        ModelDelegationTerminalEnvelope.model_validate(_answer())
+    )
+
+    assert result.outcome is Outcome.APPLIED
+    assert own.status == "failed"
+    assert other_tenant.status == "published"
 
 
 @pytest.mark.parametrize(
