@@ -445,6 +445,20 @@ class HandlerPrLandingWatcherFacts:
                 request, EnumWatcherFactsFailureReason.GOAL_UNREADABLE, str(exc)
             )
         held = {key: why for key, why in verdicts.items() if why is not None}
+        # OMN-20866: the judgments go first. One that is not acknowledged ends the
+        # pass in the failed event, with no facts file and no written event.
+        if self._overlay.goal_judged_topic is not None:
+            try:
+                for judged in _goal_judgments(
+                    state, self._overlay, verdicts, request.correlation_id, at
+                ):
+                    self._publisher.publish(self._overlay.goal_judged_topic, judged)
+            except Exception as exc:  # whatever the bus raises, it did not acknowledge
+                return self._fail(
+                    request,
+                    EnumWatcherFactsFailureReason.GOAL_UNPUBLISHED,
+                    f"{type(exc).__name__}: {exc}",
+                )
         try:
             facts = map_watcher_state(state, self._overlay, self._required, held=held)
             where = self._sink.write(facts)
@@ -463,11 +477,6 @@ class HandlerPrLandingWatcherFacts:
             goal_held=held,
         )
         self._publisher.publish(self._overlay.written_topic, written)
-        if self._overlay.goal_judged_topic is not None:
-            for judged in _goal_judgments(
-                state, self._overlay, verdicts, request.correlation_id, at
-            ):
-                self._publisher.publish(self._overlay.goal_judged_topic, judged)
         return ModelWatcherFactsResult(
             status=EnumWatcherFactsStatus.WRITTEN,
             correlation_id=request.correlation_id,
