@@ -53,6 +53,8 @@ context:
     - label: AC7
       criterion_hash: fc430be791bfd2ba1313a665639159735ecab6aa84c561bf1f7c5aa7795375e7
       proposed_by: lane=q-secretrow24623-1221
+      accepted_by: lane=q-rd9394-1428
+      accepted_at: '2026-12-27T15:08:39Z'
 dod_evidence:
 - id: dod-omn24623-ac1-seal-and-put
   description: 'The org secret handler test: an allowlisted name reads the store by its declared reference, seals the value to the organization key (decrypting the captured encrypted_value with the test key pair returns the sentinel) and sends one PUT with the key id, the selected visibility and the repository ids; private visibility sends no ids; a retry with the same key is replayed.'
