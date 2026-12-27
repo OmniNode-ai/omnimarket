@@ -7,13 +7,14 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from omnimarket.models.criterion_reading.model_criterion_reading import (
     EnumReadingVerdict,
     ModelCriterionReading,
     ModelReadingExpectation,
     ModelReadingRevision,
+    control_cell,
 )
 
 
@@ -35,13 +36,27 @@ class ModelCriterionReadingRequest(BaseModel):
     reader_lane: str = Field(min_length=1)
     reader_run: str = Field(min_length=1)
     bound_check: str = ""
+    # A control that failed the same expectation; a met reading without one is kept as a refusal.
+    control_command: str | None = None
+    control_line: str | None = None
     # Names the delivery. Left out, it is derived from the content, so the same reading sent twice keeps one key.
     correlation_id: UUID | None = None
+
+    @field_validator("control_command", "control_line", mode="before")
+    @classmethod
+    def _no_control(cls, value: object) -> object:
+        return control_cell(value)
 
     @model_validator(mode="after")
     def _named(self) -> ModelCriterionReadingRequest:
         if self.correlation_id is None:
-            content = self.model_dump_json(exclude={"correlation_id"})
+            # A field left empty is left out, so a request without a control keeps the key it always had.
+            absent = {
+                n
+                for n in ("control_command", "control_line")
+                if getattr(self, n) is None
+            }
+            content = self.model_dump_json(exclude={"correlation_id"} | absent)
             object.__setattr__(self, "correlation_id", uuid5(NAMESPACE_URL, content))
         return self
 
@@ -74,6 +89,8 @@ class ModelCriterionReadingPublishResult(BaseModel):
     label: str
     correlation_id: UUID
     reason: str = ""
+    # "sent", or "not_sent: <why>" when the stored setting does not say to send the control fields.
+    control_fields: str = ""
 
 
 __all__ = [

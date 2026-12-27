@@ -22,10 +22,9 @@ from omnimarket.projection.runner import MessageMeta
 pytestmark = pytest.mark.integration
 
 _SCHEMA = "omn28328_criterion_reading_write_path_test"
-_MIGRATION = (
+_MIGRATIONS = (
     Path(__file__).resolve().parents[3]
     / "src/omnimarket/nodes/node_projection_criterion_reading/migrations"
-    / "0000_create_criterion_readings.sql"
 )
 _EVENT: dict[str, Any] = {
     "correlation_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
@@ -71,9 +70,14 @@ async def dsn() -> AsyncIterator[str]:
     try:
         await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         await conn.execute(f"CREATE SCHEMA {_SCHEMA}")
-        body = _MIGRATION.read_text().replace("omninode_internal", _SCHEMA)
-        # The grants name the runtime role, which a throwaway database does not have.
-        await conn.execute(body.split("-- The writer inserts and reads back")[0])
+        for name in (
+            "0000_create_criterion_readings.sql",
+            "0001_add_control_and_contradiction.sql",
+        ):
+            body = (_MIGRATIONS / name).read_text()
+            # The grants name the runtime role, which a throwaway database does not have.
+            body = body.split("-- The writer inserts and reads back")[0]
+            await conn.execute(body.replace("omninode_internal", _SCHEMA))
         yield url
     finally:
         await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
@@ -114,3 +118,55 @@ async def test_a_redelivery_keeps_one_row_and_publishes_it_again(
         await adapter.close()
     assert len(sent) == 2
     assert sent[0] == sent[1]
+
+
+@pytest.mark.integration
+async def test_contradiction_stays_visible_on_typed_values(
+    dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = handler_criterion_reading_writer
+    for name in ("_INSERT", "_SELECT"):
+        monkeypatch.setattr(
+            module, name, getattr(module, name).replace("omninode_internal", _SCHEMA)
+        )
+    sent: list[dict[str, Any]] = []
+    adapter = AsyncpgAdapter(dsn=dsn)
+
+    class _Writer(module.CriterionReadingProjectionWriter):
+        @property
+        def db(self) -> Any:
+            return adapter
+
+        async def publish_snapshot_delta(self, exposure: Any, **kw: Any) -> bool:
+            sent.append(kw["row"])
+            return True
+
+    writer = _Writer()
+    meta = MessageMeta(partition=0, offset=0, fallback_id="0", topic="t")
+
+    async def deliver(**over: Any) -> dict[str, Any]:
+        event = {**_EVENT, "reading": {**_EVENT["reading"], **over}}
+        result = await writer._project(event, meta)
+        return {**result, **sent[-1]}
+
+    first = await deliver()
+    assert first["rows_upserted"] == 1
+    # The same instant written another way, and the same object keys in another order, are the same values.
+    again = await deliver(
+        read_at="2026-12-26T13:00:00+01:00",
+        expected={"value": "ok", "comparison": "contains"},
+    )
+    assert again["rows_upserted"] == 0
+    assert again["contradicted_by"] is None
+    other = await deliver(verdict="could_not_read")
+    assert other["rows_upserted"] == 1
+    assert other["verdict"] == "not_met"
+    assert other["projected_at"] == first["projected_at"]
+    assert "could_not_read" in other["contradicted_by"]
+    old_again = await deliver()
+    assert old_again["contradicted_by"] == other["contradicted_by"]
+    third = await deliver(verdict="not_met", reader_run="run-9")
+    assert third["rows_upserted"] == 0
+    assert third["contradicted_by"] == other["contradicted_by"]
+    assert old_again["control_command"] is None
+    assert old_again["control_kept"] is False

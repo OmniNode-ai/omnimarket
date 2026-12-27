@@ -43,7 +43,7 @@ NODE_DIR = (
 )
 HASH = "a" * 64
 LANE = "q-second-worker"
-CLAIM = f"2026-12-26T10:00:00Z | CLAIM | lane={LANE} | ticket=OMN-1 | x"
+CLAIM = f"2026-12-26T10:00:00Z | CLAIM | lane={LANE} | ticket=OMN-1 | run=run-1 | x"
 
 
 class _Db:
@@ -57,6 +57,10 @@ class _Db:
             f"CREATE TABLE omninode_internal.criterion_readings ({', '.join(COLUMNS)}, "
             f"PRIMARY KEY ({', '.join(KEY_COLUMNS)}))"
         )
+
+    def execute_sync(self, sql: str, args: tuple[Any, ...] = ()) -> list[Any]:
+        table = "omninode_internal.criterion_readings"
+        return self.conn.execute(sql.format(t=table), args).fetchall()
 
     async def connect(self) -> None:
         return None
@@ -181,6 +185,7 @@ async def test_every_stored_reading_is_published_and_the_newest_is_read(
     await _record(
         bus,
         _request(read_at="2026-12-26T13:00:00Z", verdict="not_met", reader_run="run-2"),
+        CLAIM.replace("run=run-1", "run=run-2"),
     )
     for offset, index in enumerate(arrival):
         await _project(writer, bus.sent[index][2], offset)
@@ -220,4 +225,11 @@ def test_the_table_is_the_file_omnibase_infra_applies() -> None:
     body = (NODE_DIR / "migrations/0000_create_criterion_readings.sql").read_bytes()
     assert hashlib.sha256(body).hexdigest() == (
         "85a21fd05b68c023ab4910d11069ecc15edc5c2262c99b7bbd4fe4e2e84cd732"
+    )
+
+
+def test_the_control_columns_are_the_file_omnibase_infra_applies() -> None:
+    body = (NODE_DIR / "migrations/0001_add_control_and_contradiction.sql").read_bytes()
+    assert hashlib.sha256(body).hexdigest() == (
+        "2ca886daa4357f67041627b5470f61e6f1753d694085732f366f8b91fb74133f"
     )

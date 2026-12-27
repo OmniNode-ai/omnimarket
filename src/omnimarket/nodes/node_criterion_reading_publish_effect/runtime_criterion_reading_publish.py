@@ -11,10 +11,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+from collections.abc import Mapping
 from importlib import resources
 from typing import Any
 
 import yaml
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import ValidationError
 
 from omnimarket.handlers.adapter_work_ledger_rows_reader import (
@@ -30,6 +32,9 @@ from omnimarket.models.criterion_reading import (
 from omnimarket.nodes.node_criterion_reading_publish_effect.handlers.handler_criterion_reading_publish import (
     CriterionReadingRefusedError,
     HandlerCriterionReadingPublish,
+)
+from omnimarket.nodes.node_criterion_reading_publish_effect.overlay import (
+    control_fields_withheld,
 )
 from omnimarket.protocols.protocol_ledger_rows_reader import (
     LedgerReadError,
@@ -53,9 +58,13 @@ async def record(
     ledger: ProtocolLedgerRowsReader,
     bus: Any,
     handler: HandlerCriterionReadingPublish,
+    *,
+    store: ProtocolOverlayStore | None = None,
+    environ: Mapping[str, str] | None = None,
 ) -> ModelCriterionReadingPublishResult:
     """Read the reader lane's rows, have the handler decide, publish the event."""
     runtime = _contract_runtime()
+    fields = ""
 
     def answer(published: bool, reason: str = "") -> ModelCriterionReadingPublishResult:
         assert request.correlation_id is not None  # the request model always names one
@@ -65,6 +74,7 @@ async def record(
             label=request.label,
             correlation_id=request.correlation_id,
             reason=reason[:500],
+            control_fields=fields,
         )
 
     try:
@@ -83,8 +93,19 @@ async def record(
     except CriterionReadingRefusedError as exc:
         return answer(False, str(exc))
     key = f"{request.ticket_id}:{request.label}".encode()
+    withheld = await asyncio.to_thread(
+        control_fields_withheld,
+        process_environment() if environ is None else environ,
+        store=store,
+    )
+    fields = f"not_sent: {withheld}" if withheld else "sent"
+    # The store's own column, never a sender's; the other three wait for the setting.
+    left_out = {"contradicted_by"}
+    if withheld:
+        left_out |= {"control_command", "control_line", "refusal"}
+    payload = event.model_dump_json(exclude={"reading": left_out})
     try:
-        await bus.publish(runtime["event_topic"], key, event.model_dump_json().encode())
+        await bus.publish(runtime["event_topic"], key, payload.encode())
     except Exception as exc:
         return answer(False, f"publish_failed: {type(exc).__name__}")
     return answer(True)

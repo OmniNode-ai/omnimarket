@@ -64,6 +64,8 @@ def reading(world: World, **changed: Any) -> dict[str, Any]:
         "reader_lane": "reader-lane",
         "reader_run": "run-reader",
         "reader_started_at": at(1),
+        "control_command": "onex run node_sprint_closer_effect --input broken",
+        "control_line": "run 2 ended status=failed rows=0",
         **changed,
     }
 
@@ -279,6 +281,8 @@ def test_lab_reading_held_merge_time_unread() -> None:
         "reader_started_at": at(1),
         "reader_lane": "reader-lane",
         "reader_run": "run-reader",
+        "control_command": "onex run node_sprint_closer_effect --input broken",
+        "control_line": "status=failed",
     }
     evidence = ModelTicketEvidence.model_validate(
         {

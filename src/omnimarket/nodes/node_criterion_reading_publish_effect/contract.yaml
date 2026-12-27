@@ -11,8 +11,10 @@ lifecycle: experimental
 runtime_profiles: [effects]
 
 description: >
-  Takes one lab reading of one ticket requirement, refuses an incomplete one, dates the reader's job from the first
-  row its lane has in the work record and publishes the reading for node_projection_criterion_reading.
+  Takes one lab reading of one ticket requirement, refuses an incomplete one, dates the reader's job from the CLAIM
+  of the run the reading names and publishes the reading for node_projection_criterion_reading. The control fields
+  are sent only while the stored setting says so; readers and writer are installed first, and the setting is turned
+  on after them.
 
 handler:
   module: omnimarket.nodes.node_criterion_reading_publish_effect.handlers.handler_criterion_reading_publish
@@ -28,6 +30,7 @@ descriptor:
   runtime_profiles: []
   side_effects:
     - reads the reader lane's rows of the work record
+    - reads one setting from the settings store
     - publishes one reading on the recorded-reading topic
 
 input_model:
@@ -68,6 +71,15 @@ runtime:
   # The reader name the ledger reader overlay lists in moved_readers, and how far back a reader lane's start is read.
   ledger_reader: criterion-reading-lane-start
   ledger_window_hours: 72
+
+# Read in overlay.py from the injected settings store, never from this file or an environment variable. Absent, false
+# or unreadable means the control fields are not sent, and the answer names which.
+settings:
+  - record: node_criterion_reading_publish_effect
+    key: send_control_fields
+    type: boolean
+    unit: none
+    meaning: whether the publisher sends control_command, control_line and refusal
 
 metadata:
   transport_type: kafka

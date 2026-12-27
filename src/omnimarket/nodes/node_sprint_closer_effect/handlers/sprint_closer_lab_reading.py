@@ -248,11 +248,12 @@ def read_criterion_readings(
     for raw in publications:
         row = json.loads(raw)["row"]
         if row["ticket_id"] == ticket_id:
-            # The stored row (OMN-28328) names the label criterion_label and carries two columns of the store.
+            # The stored row (OMN-28328) names the label criterion_label and carries columns of the store.
             if "criterion_label" in row:
                 row["label"] = row.pop("criterion_label")
                 row.pop("correlation_id", None)
                 row.pop("projected_at", None)
+                row.pop("control_kept", None)
             found.append(ModelCriterionReading.model_validate(row))
     return tuple(found)
 

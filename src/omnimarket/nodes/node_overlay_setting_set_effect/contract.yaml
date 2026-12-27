@@ -76,6 +76,14 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-28328: whether the lab reading publisher sends the control fields; turned on after writer and readers are
+  # installed.
+  - overlay_id: node_criterion_reading_publish_effect
+    loader_asserted: false
+    key: send_control_fields
+    path: send_control_fields
+    document_model: "omnimarket.nodes.node_criterion_reading_publish_effect.overlay:ModelCriterionReadingPublishOverlay"
+    first_document: {}
   # OMN-28167: the power limit of each GPU of a lab host, by host and card name. The net unit installer writes it into the
   # boot unit that applies the limits; no file of record holds it.
   - overlay_id: gpu_power_limits
