@@ -29,9 +29,6 @@ from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setti
     ModelOverlaySettingSetRequest,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers import sprint_closer_sources
-from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer_running_image import (
-    ModelSprintCloserRunningImage,
-)
 from tests.unit.nodes.node_overlay_setting_set.support import ACTOR, build
 
 pytestmark = pytest.mark.unit
@@ -355,6 +352,10 @@ def _set(overlay_id: str, key: str, value: Any) -> ModelOverlaySettingSetRequest
 
 
 async def test_running_image_settings_from_store_set_by_the_settings_command() -> None:
+    from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer_running_image import (
+        ModelSprintCloserRunningImage,
+    )
+
     handler, _bus, loop = build({})
     await handler.handle(
         _set("sprint_closer_recorded_run", "document", {"recorded_run_max_age_s": 77})
