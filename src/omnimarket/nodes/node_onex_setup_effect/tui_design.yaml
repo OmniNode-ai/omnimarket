@@ -2631,6 +2631,21 @@ messages:
 # and code, and the test checks onex has them. Older entries name commands onex no
 # longer has in plain words, never as markers.
 changelog:
+  - version: "0.0.11"
+    summary: More kinds of keys in a prompt stay with Claude Code.
+    news:
+      - "More kinds of keys stay with Claude Code"
+      - "Models with a small window get your tasks again"
+      - "An update says in plain words what stops it"
+    changes:
+      - "Prompts with a key in them now stay with Claude Code in more cases: a key given to a name, such as OPENAI_API_KEY, a password in a web address, and keys of Groq, xAI, Perplexity, GitLab, npm, Stripe and others."
+      - "onex 0.0.2 to 0.0.10 could miss these. If you put a real key into a Claude Code prompt while delegation was on and a cloud model was set up, replace that key at its provider."
+      - "A model server on your computer with a small window gets your tasks again. onex 0.0.10 passed it over."
+      - "onex update names what stops it, such as no internet, a proxy or a certificate, and says that your installed onex still works."
+      - "Saving a result stays fast when many results wait in the event folder."
+      - "The example task in an empty prompt is shortened to fit a small terminal."
+      - "A damaged settings file is named in one plain sentence, with the next step."
+      - "onex now installs omnimarket 0.4.366, with OmniDash 1.1.21 as the local dashboard."
   - version: "0.0.10"
     summary: Updates that load only what changed and never take your working onex away.
     news:
