@@ -38,6 +38,24 @@ class ModelRsdRepositoryChecks(BaseModel):
     pytest_args: tuple[str, ...] = ()
 
 
+class ModelRsdJobRecord(BaseModel):
+    """What the launcher told the job about its own CLAIM: its lane, and the host it runs on."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lane: str = ""
+    host: str = ""
+
+
+class ModelRsdJobRecordNames(BaseModel):
+    """The environment names under which a launcher tells a job who it is."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lane_env: str = Field(min_length=1)
+    host_env: str = Field(min_length=1)
+
+
 class ModelRsdHandoverCheckRequest(BaseModel):
     """The ticket, the job's worktree, the base ref, and the settings the caller resolved."""
 
@@ -55,6 +73,7 @@ class ModelRsdHandoverCheckRequest(BaseModel):
     ticket_bus_lane: str = Field(min_length=1)
     ticket_read_timeout_s: float = Field(gt=0)
     checks: ModelRsdRepositoryChecks = ModelRsdRepositoryChecks()
+    job_record: ModelRsdJobRecord | None = None
 
 
 class ModelRsdHandoverCheckResult(BaseModel):
@@ -94,6 +113,7 @@ class ModelRsdHandoverCheckPolicy(BaseModel):
     ticket_bus_lane: str = Field(min_length=1)
     ticket_read_timeout_s: float = Field(gt=0)
     repositories: dict[str, ModelRsdRepositoryChecks] = Field(default_factory=dict)
+    job_record: ModelRsdJobRecordNames
 
 
 class ModelRsdHandoverCheckOverlay(BaseModel):

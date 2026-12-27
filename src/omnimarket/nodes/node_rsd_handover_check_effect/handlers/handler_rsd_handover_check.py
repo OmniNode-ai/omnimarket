@@ -23,21 +23,46 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
+from uuid import uuid4
 
 import yaml
 
+from omnimarket.handlers.ledger_row_parser import (
+    LedgerRowRefusalError,
+    parse_ledger_row,
+)
+from omnimarket.handlers.work_ledger_query_topics import work_ledger_query_topics
+from omnimarket.handlers.work_ledger_text import ledger_order_key
+from omnimarket.models.scm import ModelScmTopics
+from omnimarket.models.work_ledger_query.model_work_ledger_query import (
+    EnumWorkLedgerQueryKind,
+    ModelWorkLedgerQueryRequest,
+    ModelWorkLedgerQueryResult,
+    ModelWorkLedgerRowRecord,
+)
 from omnimarket.nodes.node_dod_evidence_binds_check_compute.adapters.readers import (
     git_show,
 )
+from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import contract_delivers
 from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
     contract_prerequisite,
+)
+from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
+    requirements_by_label,
 )
 from omnimarket.nodes.node_dod_verify.services.criteria_ticket_read import (
     BusTicketReader,
 )
 from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
     DispatchBudget,
+    clamp_to_budget,
     dispatch_budget,
+)
+from omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_early_check import (
+    EnumEarlyVerdict,
+)
+from omnimarket.nodes.node_rsd_early_check_compute.services.early_rules import (
+    judge_sets,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     EnumHandoverVerdict,
@@ -59,8 +84,13 @@ from omnimarket.nodes.node_rsd_handover_check_effect.services.criteria_at_head i
 from omnimarket.nodes.node_rsd_handover_check_effect.services.repository_tests import (
     plan_tests,
 )
+from omnimarket.occ_contract_pin import canonical_ac_label
 
 Part = tuple[str, Callable[[], list[Red]]]
+
+
+class _UnreadListError(Exception):
+    """The list the job was given could not be read, so nothing is judged."""
 
 
 class HandlerRsdHandoverCheck:
@@ -117,7 +147,9 @@ class HandlerRsdHandoverCheck:
         if not (root / contract).is_file():
             raise CannotCheckError(f"missing contract {contract}")
         # The static checks run first and alone: they take seconds and name a contract fault
-        # whatever the time limit leaves for the rest.
+        # whatever the time limit leaves for the rest. The delivers comparison is the first of
+        # them, so a contract the change left alone is compared too.
+        self._delivers_as_given(request, root / contract, contract, notes)
         self._static_contract_checks(request.ticket, runner, contract, base)
         # An unread ticket is answered last: it hides no red of the other parts. The ticket
         # text is live, so this is read on every run and never taken over from an earlier one.
@@ -253,6 +285,42 @@ class HandlerRsdHandoverCheck:
         except yaml.YAMLError as exc:
             raise CannotCheckError(f"{rel} is not valid YAML: {exc}") from exc
 
+    def _delivers_as_given(
+        self,
+        request: ModelRsdHandoverCheckRequest,
+        path: Path,
+        rel: str,
+        notes: list[str],
+    ) -> None:
+        """NOT-READY when the contract delivers other labels than the job was given.
+
+        Whatever cannot be read is a note and no judgment: it stops no hand-over.
+        """
+        try:
+            given = _given_list(request, notes)
+            delivered = _delivered_labels(request, path)
+        except _UnreadListError as exc:
+            notes.append(str(exc))
+            return
+        except Exception as exc:  # a reader that raised read nothing
+            notes.append(
+                f"authorised list not read: the comparison raised {type(exc).__name__}"
+            )
+            return
+        # No appended label and no stated reason excuses a difference at the hand-over.
+        if all(
+            found.verdict is not EnumEarlyVerdict.CONTRADICTION
+            for found in judge_sets(given, delivered, (), None)
+        ):
+            return
+        missing = ",".join(label for label in given if label not in delivered)
+        added = ",".join(label for label in delivered if label not in given)
+        raise NotReadyError(
+            f"{rel}:delivers-differs:missing={missing}:added={added}",
+            f"The job was given {','.join(given)} and {rel} delivers {','.join(delivered)}. "
+            "Deliver the given list, or ask the parent lane to approve another one.",
+        )
+
     def _static_contract_checks(
         self, ticket: str, runner: BoundedCommands, rel: str, base: str
     ) -> None:
@@ -288,6 +356,199 @@ class HandlerRsdHandoverCheck:
         raise CannotCheckError(
             f"the evidence-binds check exited {code}: {runner.tail(output)}"
         )
+
+
+def read_job_rows(
+    request: ModelWorkLedgerQueryRequest, *, bus_lane: str, timeout_s: float
+) -> tuple[ModelWorkLedgerQueryResult, str]:
+    """One work ledger query over the bus, and the broker login this host asked with."""
+    # Imported here: a test with this function replaced must not need a bus client.
+    from omnimarket.delegated_test_loop.lane_bus import (
+        LabRunBusError,
+        bound_lane_principal,
+    )
+    from omnimarket.nodes.node_lab_alarm.adapters.bus_adapters import BusQueryCaller
+
+    logins: list[str] = []
+
+    def topics() -> ModelScmTopics:
+        # The caller asks for the topics inside its open bus, where the login is bound.
+        with contextlib.suppress(LabRunBusError):
+            logins.append(bound_lane_principal())
+        return work_ledger_query_topics()
+
+    terminal = BusQueryCaller(bus_lane, timeout_s, topics=topics).ask(
+        request, request.correlation_id
+    )
+    body = terminal.payload
+    inner = body.get("result")
+    if "query" not in body and isinstance(inner, dict):
+        body = inner
+    if terminal.failed:
+        raise LabRunBusError("the query node refused the read")
+    return ModelWorkLedgerQueryResult.model_validate(body), next(iter(logins), "")
+
+
+def _cell(row: str, key: str) -> str | None:
+    """The value of one cell of a row, by the shared row parser."""
+    return next(
+        (c.value for c in parse_ledger_row(row).cells if c.key == key),
+        None,
+    )
+
+
+def _is_claim_of(row: str, lane: str, ticket: str) -> bool:
+    if f"lane={lane}" not in row or " | CLAIM | " not in row:
+        return False
+    try:
+        parsed = parse_ledger_row(row)
+    except (LedgerRowRefusalError, ValueError):
+        return False
+    return parsed.row_lane == lane and ticket in parsed.tickets
+
+
+def _order_key(row: ModelWorkLedgerRowRecord) -> tuple[int, int]:
+    return ledger_order_key(row.ledger_seq, row.legacy_ordinal)
+
+
+def _own_claim(
+    claims: list[ModelWorkLedgerRowRecord],
+) -> ModelWorkLedgerRowRecord:
+    """The newest stored CLAIM of the job's lane on the ticket: this run's own."""
+    if not claims:
+        raise _UnreadListError(
+            "authorised list not read: no stored CLAIM of this lane on the ticket"
+        )
+    if all(c.ledger_seq is not None or c.legacy_ordinal is not None for c in claims):
+        return max(claims, key=_order_key)
+    newest = max(c.row_ts for c in claims)
+    last = [c for c in claims if c.row_ts == newest]
+    if len(last) != 1:
+        raise _UnreadListError(
+            "authorised list not read: the stored CLAIM is ambiguous"
+        )
+    return last[0]
+
+
+def _labels_of(cell: str) -> tuple[str, ...]:
+    words = (word.strip() for word in cell.split(","))
+    return tuple(dict.fromkeys(canonical_ac_label(w) or w.upper() for w in words if w))
+
+
+def _given_list(
+    request: ModelRsdHandoverCheckRequest, notes: list[str]
+) -> tuple[str, ...]:
+    """The list the job was given: the stored CLAIM's, or the parent's last approval of it."""
+    record = request.job_record
+    if record is None or not record.lane:
+        raise _UnreadListError("authorised list not read: no lane name")
+    lane, ticket = record.lane, request.ticket
+    query = ModelWorkLedgerQueryRequest(
+        correlation_id=uuid4(),
+        query=EnumWorkLedgerQueryKind.ROWS,
+        ticket=ticket,
+        kinds=("CLAIM", "MSG"),
+    )
+    try:
+        result, login = read_job_rows(
+            query,
+            bus_lane=request.ticket_bus_lane,
+            timeout_s=clamp_to_budget(request.ticket_read_timeout_s),
+        )
+        if result.error or result.status != "ok" or result.truncated:
+            raise ValueError("the answer was refused or cut off")
+    except Exception as exc:
+        raise _UnreadListError(
+            f"authorised list not read: approvals not read ({type(exc).__name__})"
+        ) from exc
+    claim = _own_claim(
+        [row for row in result.rows if _is_claim_of(row.raw_row, lane, ticket)]
+    )
+    cell = _cell(claim.raw_row, "delivers")
+    if cell is None or not _labels_of(cell):
+        raise _UnreadListError(
+            "authorised list not read: the stored CLAIM has no delivers cell"
+        )
+    approval = _last_approval(claim, result.rows, lane, ticket)
+    if approval is None:
+        return _labels_of(cell)
+    writer = _cell(approval.raw_row, "principal")
+    on_claim_host = not record.host or record.host == _cell(claim.raw_row, "host")
+    if not writer or not login or writer == login or not on_claim_host:
+        raise _UnreadListError(
+            "authorised list not read: approval not verifiable, its writer cannot be "
+            "told apart from the job's host"
+        )
+    notes.append("delivers list taken from the parent lane's last approval")
+    return _labels_of(_cell(approval.raw_row, "delivers") or "")
+
+
+def _is_approval(row: str, parent: str, lane: str, ticket: str) -> bool:
+    if " | MSG | " not in row or "delivers=" not in row:
+        return False
+    try:
+        parsed = parse_ledger_row(row)
+    except (LedgerRowRefusalError, ValueError):
+        return False
+    to = (_cell(row, "to") or "").split(",")
+    return (
+        bool(_labels_of(_cell(row, "delivers") or ""))
+        and _cell(row, "from") == parent
+        and lane in (name.strip() for name in to)
+        and ticket in parsed.tickets
+    )
+
+
+def _last_approval(
+    claim: ModelWorkLedgerRowRecord,
+    rows: tuple[ModelWorkLedgerRowRecord, ...],
+    lane: str,
+    ticket: str,
+) -> ModelWorkLedgerRowRecord | None:
+    """The parent's last approval after the CLAIM, in ledger order where the answer carries it."""
+    parent = _cell(claim.raw_row, "parent")
+    if not parent:
+        return None
+    found = [r for r in rows if _is_approval(r.raw_row, parent, lane, ticket)]
+    if all(
+        r.ledger_seq is not None or r.legacy_ordinal is not None
+        for r in (claim, *found)
+    ):
+        after = sorted(
+            (r for r in found if _order_key(r) > _order_key(claim)), key=_order_key
+        )
+    else:
+        after = sorted(
+            (r for r in found if r.row_ts >= claim.row_ts), key=lambda r: r.row_ts
+        )
+        seconds = [r.row_ts for r in (claim, *after)]
+        if len(set(seconds)) != len(seconds):
+            raise _UnreadListError(
+                "authorised list not read: approvals not read, order indeterminate "
+                "within one second"
+            )
+    return after[-1] if after else None
+
+
+def _delivered_labels(
+    request: ModelRsdHandoverCheckRequest, path: Path
+) -> tuple[str, ...]:
+    """What the contract at HEAD delivers: its list, else every criterion of the live ticket."""
+    document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    listed = contract_delivers(document)
+    if listed:
+        return _labels_of(",".join(listed))
+    read = BusTicketReader(
+        bus_lane=request.ticket_bus_lane,
+        timeout_seconds=request.ticket_read_timeout_s,
+    ).read(request.ticket)
+    labels = tuple(requirements_by_label(read.description or ""))
+    if not labels:
+        raise _UnreadListError(
+            "ticket labels not read: "
+            f"{read.unavailable_reason or 'the ticket lists no labelled criterion'}"
+        )
+    return labels
 
 
 def _timed(part: Part) -> tuple[list[Red], float]:

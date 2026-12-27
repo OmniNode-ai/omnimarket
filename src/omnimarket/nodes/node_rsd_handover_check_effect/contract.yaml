@@ -14,6 +14,11 @@ description: >
   name a changed file. CI runs the rest of its selection. A red the base shows too is not counted.
   An added evidence item whose pytest run also passes on the merge base with the change's test files
   is NOT-READY.
+  A contract whose delivers list differs from the one the job was given is NOT-READY, with the labels
+  named. The job's lane name, set by its launcher, picks its newest CLAIM on the ticket among the rows
+  read once from the work ledger query node; the list and the parent lane come from that stored row,
+  and the parent's later approval replaces the list whole. No file is read. An unread list is noted
+  and changes no verdict.
   A missing contract, a refused command and the time limit are CANNOT-CHECK, never READY.
 input_model:
   name: ModelRsdHandoverCheckRequest
@@ -63,6 +68,9 @@ metadata:
 # The settings of the check. A settings-store row of this node's overlay, read from the process's
 # declared settings store, replaces any of them (a repository named there is replaced whole).
 #
+#   job_record           the environment names under which a launcher tells a job its lane name and host;
+#                        the request's job_record carries what they hold. The stored rows are read over
+#                        ticket_bus_lane within ticket_read_timeout_s.
 #   time_limit_s         one whole check. Measured on 2026-12-23 over 24 changes: median 3.9 minutes, one
 #                        at 9.6 on a host with two jobs per processor. A job's longest command is
 #                        ten minutes, so the limit stays under it and the check always answers.
@@ -85,6 +93,9 @@ handover_check:
   heavy_test_seconds: 60
   ticket_bus_lane: dev
   ticket_read_timeout_s: 90
+  job_record:
+    lane_env: ONEX_LANE
+    host_env: ONEX_LEDGER_HOST_NAME
   repositories:
     omnimarket:
       hook_stage: manual

@@ -82,7 +82,7 @@ def test_observe_publishes_the_whole_start_and_writes_nothing(tmp_path: Path) ->
         observed.brief_sha256
         == hashlib.sha256(request().brief.encode("utf-8")).hexdigest()
     )
-    assert observed.engine_environment_names == ("LANE_MODE",)
+    assert observed.engine_environment_names == ("LANE_MODE", "ONEX_LANE")
     assert "headless" not in observed.model_dump_json()
 
 

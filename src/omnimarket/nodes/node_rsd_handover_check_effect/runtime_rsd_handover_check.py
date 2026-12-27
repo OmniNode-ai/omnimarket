@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 from omnibase_core.runtime.runtime_local import RuntimeLocal
 
+from omnimarket.handlers.declared_setting import declared_setting
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
@@ -28,6 +29,7 @@ from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_c
     ModelRsdHandoverCheckPolicy,
     ModelRsdHandoverCheckRequest,
     ModelRsdHandoverCheckResult,
+    ModelRsdJobRecord,
     ModelRsdRepositoryChecks,
 )
 
@@ -97,6 +99,7 @@ def build_request(
 ) -> ModelRsdHandoverCheckRequest:
     """The command's request, with the settings resolved from the store and the contract."""
     settings = resolve_policy(policy or load_policy(), store)
+    names = settings.job_record
     root = Path(worktree).resolve()
     return ModelRsdHandoverCheckRequest(
         ticket=ticket,
@@ -111,6 +114,10 @@ def build_request(
         ticket_read_timeout_s=settings.ticket_read_timeout_s,
         checks=settings.repositories.get(
             repository_of(root), ModelRsdRepositoryChecks()
+        ),
+        job_record=ModelRsdJobRecord(
+            lane=declared_setting(names.lane_env),
+            host=declared_setting(names.host_env),
         ),
     )
 

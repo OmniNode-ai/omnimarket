@@ -29,10 +29,10 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from omnibase_spi.contracts.services import (
     ModelLaneHostPoolRequest,
@@ -45,6 +45,9 @@ from omnibase_spi.contracts.services import (
 )
 from omnibase_spi.protocols.lane import ProtocolLaneHostPool
 
+from omnimarket.handlers.handler_packaged_contract_loader import (
+    load_packaged_contract_section,
+)
 from omnimarket.handlers.ledger_row_grammar import (
     DELEGATED_ZERO_REASON_RE,
     LANE_END_STATUSES,
@@ -101,12 +104,17 @@ from omnimarket.nodes.node_remote_lane_start_orchestrator.orchestration.provisio
     LaneProvisioner,
     ProvisioningState,
 )
+from omnimarket.nodes.node_rsd_early_check_compute.services.early_rules import (
+    claimed_labels,
+)
 from omnimarket.nodes.node_work_ledger_append_effect.handlers.handler_work_ledger_append_effect import (
     HandlerWorkLedgerAppendEffect,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols.local_ledger_append_command import (
     ProtocolLedgerReader,
 )
+
+_NODE = "node_remote_lane_start_orchestrator"
 
 #: The zero reasons a TERMINAL's delegation cell may carry: the closed list the ledger grammar enforces (OMN-27494).
 DELEGATION_REASON_RE = DELEGATED_ZERO_REASON_RE
@@ -398,6 +406,16 @@ class RemoteLaneStartOrchestrator:
             cells.append(f"escalation_reason={request.escalation_reason}")
         return cells
 
+    def _engine_environment(
+        self, request: ModelRemoteLaneStartRequest
+    ) -> dict[str, str]:
+        """The overlay's variables, then the lane's own name, by which it finds its CLAIM (OMN-28584)."""
+        section = cast(
+            "Mapping[str, object]",
+            load_packaged_contract_section(_NODE, "lane_environment"),
+        )
+        return {**self._s.engine_environment, str(section["lane_env"]): request.lane}
+
     def _login_cells(
         self, host: ModelLaneHostRef, receipt: ModelRemoteLaneStartReceipt
     ) -> list[str]:
@@ -577,7 +595,7 @@ class RemoteLaneStartOrchestrator:
                 self._worktree_cell(request),
             ),
             engine_argv=argv,
-            engine_environment_names=tuple(sorted(self._s.engine_environment)),
+            engine_environment_names=tuple(sorted(self._engine_environment(request))),
             workdir=(
                 self._worktree_path(request)
                 if request.repo
@@ -767,6 +785,11 @@ class RemoteLaneStartOrchestrator:
             f"est ~{self._est_hours(request)} lane-hours; displaces {self._s.displaces}; ({request.ticket})",
             *self._cells(request, host_ref.name)[2:],
             f"priority={self._s.priority}",
+            *(
+                [f"delivers={','.join(labels)}"]
+                if (labels := claimed_labels(request.brief))
+                else []
+            ),
             self._worktree_cell(request),
             *login_cells,
         ]
@@ -887,7 +910,7 @@ class RemoteLaneStartOrchestrator:
                 run_id=request.run_id,
                 workdir=workdir,
                 engine_argv=argv,
-                environment=tuple(sorted(self._s.engine_environment.items())),
+                environment=tuple(sorted(self._engine_environment(request).items())),
                 timeout_seconds=self._s.start_timeout_seconds,
             ),
         ).start
