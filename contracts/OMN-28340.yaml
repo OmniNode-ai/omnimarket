@@ -1,0 +1,107 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-28340
+title: The limits of the ticket closer and of the local Done gate live in the settings store
+summary: 'The closer reads its nine limits from the sprint_closer_limits record at each run, the local Done gate reads
+  its three bounds from dod_verify_gate_limits, and unread records stop the run naming the keys. A committed list holds
+  the numbers the factory nodes still write and only shrinks. AC6 is integrated: no check of this contract answers it.'
+delivers: [AC1, AC2, AC3, AC4, AC5]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched:
+- events
+- topics
+requirements:
+- id: req-omn28340-limits
+  statement: Operating limits of the closer and the local Done gate are settings store records.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: the sprint closer takes its check time, verification time, ticket call time, projection read time, tickets at once, run budget, retry wait, reads per ticket and write reserve from the store record `sprint_closer_limits` and from no contract, code or environment value, and a value changed in the record is the one the next run uses'
+  - id: AC2
+    statement: 'AC2: when the record `sprint_closer_limits` cannot be read, or lacks a value, or holds an invalid one, a closer run ends naming the unread keys and reads, comments on and changes no ticket'
+  - id: AC3
+    statement: 'AC3: the local Done gate takes its bounds for the ticket read, the clone freshness read and one item from the store record `dod_verify_gate_limits`, and no environment variable or number in code changes them'
+  - id: AC4
+    statement: 'AC4: when one of the three bounds cannot be read, the local Done gate runs no check and answers unresolved with a cause of its own that names the unread keys'
+  - id: AC5
+    statement: 'AC5: every number that the factory''s nodes write under a limit''s name is named in one committed list, a new one is refused, one that left the tree must leave the list, and the list cannot grow past the merge base'
+evidence_requirements:
+- kind: tests
+  description: Run the limits tests.
+  command: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_limits_omn28340.py tests/unit/nodes/node_dod_verify/test_gate_limits_omn28340.py
+    tests/ci/test_code_written_limit_list.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28340-closer-limits-from-store
+  description: The tests named closer_limits_from_store pass.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k closer_limits_from_store
+    cwd: .
+- id: dod-omn28340-closer-limits-unread
+  description: The tests named closer_limits_unread pass.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k closer_limits_unread
+    cwd: .
+- id: dod-omn28340-gate-bounds-from-store
+  description: The tests named gate_bounds_from_store pass.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_dod_verify -q --no-cov -n 0 -p no:randomly -k gate_bounds_from_store
+    cwd: .
+- id: dod-omn28340-gate-bounds-unread
+  description: The tests named gate_bounds_unread pass.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_dod_verify -q --no-cov -n 0 -p no:randomly -k gate_bounds_unread
+    cwd: .
+- id: dod-omn28340-code-written-limit-list
+  description: The tests named code_written_limit_list pass.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_code_written_limit_list.py -q --no-cov -n 0 -p no:randomly -k code_written_limit_list
+    cwd: .
+- id: dod-omn28340-deploy-head-content
+  description: 'Deploy-gate evidence, read from the pushed head on GitHub: the head carries the stored-limit reader.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/operating_limits.py?ref=$(git
+      rev-parse HEAD) --jq .content | base64 -d | grep 'def read_limits' > /dev/null
+    cwd: .
+- id: dod-omn28340-integration-proof
+  description: Run the limits tests at the pushed revision on a lab worker. It binds no criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha
+      "$(git rev-parse HEAD)" --lane dod-integration-proof-28340 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv
+      run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_limits_omn28340.py tests/unit/nodes/node_dod_verify/test_gate_limits_omn28340.py
+      -q --no-cov -n 0 -p no:randomly
+    cwd: .

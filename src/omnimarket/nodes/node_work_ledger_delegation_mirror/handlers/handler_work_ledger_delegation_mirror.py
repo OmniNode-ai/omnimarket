@@ -155,7 +155,11 @@ class HandlerWorkLedgerDelegationMirror:
                     check_names=record.checks_failed,
                     failure_reasons=record.failure_reasons,
                 )
-        return failed_check_names(failure_reasons=request.quality_gates_failed)
+        # A check that is not a rule is named only by the gate's own reasons, which the terminal carries as its failed
+        # acceptance criteria.
+        return failed_check_names(
+            failure_reasons=request.quality_gates_failed
+        ) or failed_check_names(failure_reasons=request.failed_acceptance_criteria)
 
     @staticmethod
     def _reason(
