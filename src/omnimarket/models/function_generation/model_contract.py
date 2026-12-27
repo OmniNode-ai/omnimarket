@@ -38,7 +38,6 @@ from omnimarket.models.function_generation.model_types import (
     matches,
     record_name,
     uses_datetime,
-    uses_frozenset,
     value_source,
 )
 from omnimarket.models.model_code_job import (
@@ -48,6 +47,9 @@ from omnimarket.models.model_code_job import (
 )
 
 _NAME = r"^[a-z_][a-z0-9_]*$"
+
+#: The id of the strict type check in a test request: one obligation beside the contract's checks.
+TYPE_CHECK = "types_strict"
 
 
 class EnumCheckSource(StrEnum):
@@ -346,6 +348,8 @@ class ModelGenerationContract(BaseModel):
                     )
         if len(set(ids)) != len(ids):
             raise ValueError("check ids must be unique")
+        if TYPE_CHECK in ids:
+            raise ValueError(f"the check id {TYPE_CHECK} is the loop's own")
         for function in functions:
             own = {check.function for check in function.done}
             if own != {function.name}:
@@ -389,9 +393,6 @@ class ModelGenerationContract(BaseModel):
 
     def uses_datetime(self) -> bool:
         return any(uses_datetime(t) for t in self.type_names())
-
-    def uses_frozenset(self) -> bool:
-        return any(uses_frozenset(t) for t in self.type_names())
 
     def record_types(self) -> tuple[str, ...]:
         """Every record the signatures and values name, in one order."""

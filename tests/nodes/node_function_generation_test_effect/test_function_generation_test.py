@@ -266,6 +266,19 @@ def test_types_are_stated_and_checked_or_not_judged_when_mypy_gives_no_verdict(
     assert "without a verdict" in out.unrun
 
 
+def test_types_are_stated_and_checked_by_a_package_that_brings_its_checker() -> None:
+    root = Path(__file__).parents[3]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    declared = [d for d in project["project"]["dependencies"] if d.startswith("mypy")]
+    developed = [
+        d
+        for d in project["dependency-groups"]["dev"]
+        if isinstance(d, str) and d.startswith("mypy")
+    ]
+    assert declared == developed
+    assert len(declared) == 1
+
+
 def test_types_are_stated_and_checked_with_the_repository_settings() -> None:
     root = Path(__file__).parents[3]
     tool = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["tool"]

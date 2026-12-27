@@ -107,10 +107,6 @@ def uses_datetime(type_name: str) -> bool:
     return DATETIME in _names(type_name)
 
 
-def uses_frozenset(type_name: str) -> bool:
-    return "frozenset" in _names(type_name)
-
-
 def _matches(node: ast.expr, value: object) -> bool:
     if _is_none(node):
         return value is None
@@ -196,6 +192,5 @@ __all__ = [
     "matches",
     "record_name",
     "uses_datetime",
-    "uses_frozenset",
     "value_source",
 ]

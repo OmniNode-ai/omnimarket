@@ -16,7 +16,8 @@ description: >
   checks, joined only when it passed, then the part and the workflow are tested; progress is kept, a run without
   progress closes as stuck, an unanswered call closes as unserved.
   No model is asked before every function check failed at its own assertion on a planted wrong version, and every
-  closed list a rule names is one the question shows; a check of a joined level is proven on the real assembly.
+  closed list a rule names is one the question shows; a check of a joined level is proven on the real assembly,
+  where the runtime checks run with the workflow's.
   Of all failing helpers of a level failure, one with no failing helper below it is asked first, the deepest such
   first, and two of equal depth in the order the contract lists their functions.
 # The table is an omnibase_infra migration. The key is derived from the run id, or from a call id of the run.

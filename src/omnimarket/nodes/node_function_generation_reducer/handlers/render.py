@@ -16,7 +16,6 @@ from omnimarket.models.function_generation import (
     ModelStatedCall,
     check_mark,
     record_name,
-    uses_frozenset,
 )
 from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import (
     restrictions,
@@ -109,12 +108,21 @@ _DESCRIBE = """def _describe(root, required=True):
         return ""
     walk(root)
     return "\\n".join(lines)"""
-# One order for a set in the key of a stated call, in the trace of the stand-ins.
+# The one key of a stated call, for the call the test states and the call the stand-in sees: a set
+# has one order wherever it sits, in a container or a record.
 _KEY = """def _key(value):
     if isinstance(value, (set, frozenset)):
-        return "frozenset(" + repr(sorted(map(_key, value))) + ")"
-    if isinstance(value, (list, tuple)):
+        return "frozenset(" + ", ".join(sorted(map(_key, value))) + ")"
+    if isinstance(value, dict):
+        return "{" + ", ".join(sorted(_key(k) + ": " + _key(v) for k, v in value.items())) + "}"
+    if isinstance(value, list):
         return "[" + ", ".join(map(_key, value)) + "]"
+    if isinstance(value, tuple):
+        return type(value).__name__ + "(" + ", ".join(map(_key, value)) + ")"
+    fields = getattr(type(value), "model_fields", None) or getattr(type(value), "__dataclass_fields__", None)
+    if fields is not None:
+        shown = ", ".join(k + "=" + _key(getattr(value, k)) for k in fields)
+        return type(value).__name__ + "(" + shown + ")"
     return repr(value)
 
 
@@ -306,9 +314,11 @@ def extract_body(answer: str, name: str) -> str:
     body = textwrap.dedent(text).strip("\n")
     try:
         ast.parse("def probe():\n" + textwrap.indent(body, "    "))
+        # Written again from its syntax tree, as a whole function is: no comment stays.
+        kept = "\n".join(ast.unparse(item) for item in ast.parse(body).body)
     except SyntaxError:
         return _UNPARSED
-    return body or _UNPARSED
+    return kept or _UNPARSED
 
 
 def header(contract: ModelGenerationContract) -> str:
@@ -397,24 +407,23 @@ def import_test_source(contract: ModelGenerationContract) -> str:
     return "\n\n".join([_DESCRIBE, *tests] if described else tests)
 
 
-def stand_in(spec: ModelFunctionSpec, sets: bool = False) -> str:
+def stand_in(spec: ModelFunctionSpec) -> str:
     """A collaborator made from its signature and its own definition of done: a table, no model."""
     rows: list[str] = []
     for check in spec.done:
         values = {a.name: a.value.literal() for a in check.arguments}
         key = ", ".join(values[p.name] for p in spec.parameters)
-        key_of = f"_key([{key}])" if sets else f"repr([{key}])"
         outcome = (
             f"raise {check.expected_error}('stand-in')"
             if check.expected is None
             else f"return {check.expected.literal()}"
         )
-        rows.append(f"    if _args == {key_of}:\n        {outcome}")
+        rows.append(f"    if _args == _key([{key}]):\n        {outcome}")
     names = ", ".join(p.name for p in spec.parameters)
     shown = ", ".join(f"{p.name}={{{p.name}!r}}" for p in spec.parameters)
     body = "\n".join(
         [
-            f"    _args = {'_key' if sets else 'repr'}([{names}])",
+            f"    _args = _key([{names}])",
             f"    if ({spec.name!r}, _args) not in _STATED:",
             f'        _UNSTATED.append(f"{spec.name}({shown})")',
             "        raise AssertionError(f'unstated call {_UNSTATED[-1]}')",
@@ -440,15 +449,12 @@ def lone_module_source(
 ) -> str:
     """One function with the functions it calls replaced by stand-ins."""
     specs = contract.functions()
-    sets = contract.uses_frozenset()
     others = [
-        stand_in(specs[c], sets)
+        stand_in(specs[c])
         for c in specs[function].calls
         if c in specs and c != function
     ]
-    log = _CALL_LOG if others else ""
-    if others and sets:
-        log += _KEY
+    log = _CALL_LOG + _KEY if others else ""
     return (
         header(contract)
         + log
@@ -468,8 +474,7 @@ def type_source(contract: ModelGenerationContract, bodies: Mapping[str, str]) ->
 def _stated(specs: Mapping[str, ModelFunctionSpec], call: ModelStatedCall) -> str:
     values = {a.name: a.value.literal() for a in call.arguments}
     key = ", ".join(values[p.name] for p in specs[call.function].parameters)
-    sets = any(uses_frozenset(p.type) for p in specs[call.function].parameters)
-    return f"({call.function!r}, {'_key' if sets else 'repr'}([{key}]))"
+    return f"({call.function!r}, _key([{key}]))"
 
 
 def one_test(

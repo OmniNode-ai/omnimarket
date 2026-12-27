@@ -55,7 +55,6 @@ from omnimarket.models.function_generation.model_messages import (
     run_reading,
     sources_digest,
 )
-from omnimarket.models.function_generation.model_types import uses_frozenset
 
 __all__ = [
     "OPEN_RUNS_KEY",
@@ -107,5 +106,4 @@ __all__ = [
     "record_name",
     "run_reading",
     "sources_digest",
-    "uses_frozenset",
 ]

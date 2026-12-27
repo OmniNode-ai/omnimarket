@@ -31,6 +31,7 @@ from omnimarket.models.delegation.wire.model_delegation_request import (
     ModelDelegationRequest,
 )
 from omnimarket.models.function_generation.model_contract import (
+    TYPE_CHECK,
     ModelDoneCheck,
     ModelGenerationContract,
 )
@@ -42,10 +43,6 @@ _FROZEN = ConfigDict(frozen=True, extra="forbid")
 
 #: The form of the stored run state this code writes and trusts. A row without it is never read as current.
 STATE_VERSION = 2
-
-#: The id of the strict type check in a test request: one obligation beside the contract's checks.
-TYPE_CHECK = "types_strict"
-
 
 #: The hex digits of a run id that key its row. Every call id of the run starts with them,
 #: so a model's reply, which carries only its own call id, names the row of its run.
@@ -186,6 +183,9 @@ class ModelTypeIdentity(BaseModel):
     sources: str = Field(min_length=1)
     settings: str = Field(min_length=1)
     tool: str = Field(min_length=1)
+    modules: str = Field(
+        default="", description="The digest of the files of the imported modules."
+    )
 
 
 class ModelTestRunCompleted(BaseModel):
@@ -566,6 +566,10 @@ class ModelGenerationRow(BaseModel):
     in_flight: bool = False
     run: ModelGenerationState | None = None
     open_runs: tuple[UUID, ...] = ()
+    unread_run: str = Field(
+        default="",
+        description="The run of a row this code could not read, kept as it was; the run is ended.",
+    )
 
 
 __all__ = [

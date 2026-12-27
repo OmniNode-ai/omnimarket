@@ -56,6 +56,12 @@ class EnumShelfReason(Enum):
     MISSING = "missing"
 
 
+class Bag(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    items: frozenset[int]
+
+
 class Shelf(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 

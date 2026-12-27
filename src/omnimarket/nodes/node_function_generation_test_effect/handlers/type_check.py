@@ -8,12 +8,14 @@ Exemplar: node_mypy_check_effect. A check that cannot run is no verdict, never a
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import importlib.util
 import subprocess
 import sys
 import tempfile
 from functools import cache
+from importlib.machinery import PathFinder
 from pathlib import Path
 
 from omnimarket.models.function_generation import (
@@ -102,6 +104,42 @@ def _errors_of(source: str, limit_seconds: int) -> str:
     return "\n".join(found[:5])
 
 
+def _module_files(name: str) -> list[Path]:
+    """The source files of one module, found without importing it or a parent."""
+    parts = name.split(".")
+    spec = importlib.util.find_spec(parts[0])
+    for end in range(2, len(parts) + 1):
+        if spec is None:
+            break
+        spec = PathFinder.find_spec(
+            ".".join(parts[:end]), spec.submodule_search_locations
+        )
+    if spec is None or spec.origin is None:
+        return []
+    origin = Path(spec.origin)
+    if spec.submodule_search_locations is not None:
+        # A package may hand on a type defined in a module under it.
+        return sorted(origin.parent.rglob("*.py"))
+    return [origin] if origin.is_file() else []
+
+
+def _revisions(source: str) -> str:
+    """One digest over every module the source imports."""
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            names.add(node.module)
+        elif isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+    importlib.invalidate_caches()
+    digest = hashlib.sha256()
+    for name in sorted(names):
+        digest.update(name.encode("utf-8"))
+        for path in _module_files(name):
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
 def check_types(sources: tuple[str, ...], limit_seconds: int) -> ModelCheckResult:
     """One result for all sources, bound to them, the settings and the tool version."""
     tool = _tool()
@@ -110,6 +148,8 @@ def check_types(sources: tuple[str, ...], limit_seconds: int) -> ModelCheckResul
         sources=sources_digest(sources),
         settings=hashlib.sha256(SETTINGS.encode("utf-8")).hexdigest(),
         tool=tool,
+        # The last source is the assembled one, with the run's own import lines.
+        modules=_revisions(sources[-1]),
     )
     return ModelCheckResult(
         check_id=TYPE_CHECK,

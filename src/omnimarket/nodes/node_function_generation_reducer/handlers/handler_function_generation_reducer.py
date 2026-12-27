@@ -34,6 +34,7 @@ import hashlib
 import json
 import re
 from datetime import datetime
+from typing import NamedTuple
 from uuid import UUID
 
 from omnibase_core.models.delegation.wire.model_delegation_result import (
@@ -43,6 +44,7 @@ from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 from omnibase_infra.runtime.state_io.state_store_adapter import (
     CONTEXTVAR_STATE_IO_ROWS,
 )
+from pydantic import ValidationError
 
 from omnimarket.models.delegation.wire.model_delegation_request import (
     ModelDelegationRequest,
@@ -76,6 +78,7 @@ from omnimarket.models.function_generation import (
     ModelTestRunRequest,
     ModelTypeIdentity,
     call_id,
+    job_key_of,
     sources_digest,
 )
 from omnimarket.models.function_generation.model_messages import (
@@ -419,11 +422,11 @@ class _Run:
             return "the type verdict names no sources, settings and tool"
         if identity.sources != sources_digest(call.test_run.type_sources):
             return "the type verdict is of other sources"
-        tool = f"{identity.settings} {identity.tool}"
+        tool = f"{identity.settings} {identity.tool} {identity.modules}"
         if call.frame:
             self.type_tool = tool
         elif tool != self.type_tool:
-            return "the type settings or tool changed during the run"
+            return "the type settings, tool or imported modules changed during the run"
         return ""
 
     def on_planted(
@@ -494,7 +497,7 @@ class _Run:
 
     def level_checks(self, gate: ModelGateState) -> tuple[ModelDoneCheck, ...]:
         if gate.level is EnumGenerationLevel.WORKFLOW:
-            return self.contract.workflow.done
+            return (*self.contract.workflow.done, *self.contract.runtime.done)
         part = next(p for p in self.contract.parts if p.name == gate.item)
         return (*part.level.done, *self.added.get(_gate_key(gate.level, gate.item), ()))
 
@@ -1426,12 +1429,9 @@ class _Run:
 
     def on_tests(self, call: ModelPendingCall, results: ModelTestRunCompleted) -> None:
         unrun = results.unrun
-        asked = set(call.test_run.check_ids) if call.test_run else set()
-        ids = sorted(r.check_id for r in results.results)
-        if not unrun and (
-            set(ids) != asked or ids.count(TYPE_CHECK) != (TYPE_CHECK in asked)
-        ):
-            # A test left out of a verdict has not passed: the run of it is asked again.
+        asked = sorted(call.test_run.check_ids) if call.test_run else []
+        if not unrun and sorted(r.check_id for r in results.results) != asked:
+            # A test left out or reported twice has not passed: the run of it is asked again.
             unrun = "the verdict does not cover exactly the tests asked for"
         unrun = unrun or self.unjudged_types(call, results)
         if unrun:
@@ -1501,12 +1501,54 @@ _Message = (
 )
 
 
-def _stored(key: str) -> ModelGenerationRow | None:
+class _Unread(NamedTuple):
+    """A stored run this code cannot read: what its envelope says, and why."""
+
+    tenant_id: str
+    closed: bool
+    run: dict[str, object]
+    reason: str
+
+
+def _unread_reason(run: dict[str, object], error: ValidationError) -> str:
+    """The version first: it says why the rest does not read."""
+    version = run.get("state_version")
+    if version is None:
+        return "the stored state carries no version"
+    if version != STATE_VERSION:
+        return f"the stored state has version {version}, not {STATE_VERSION}"
+    phase = run.get("phase")
+    if phase not in (None, *EnumRunPhase):
+        return f"the stored phase {phase!r} is not known"
+    first = error.errors()[0]
+    where = ".".join(str(part) for part in first["loc"])
+    return f"the stored state cannot be read: {where}: {first['msg']}"
+
+
+def _stored(key: str) -> ModelGenerationRow | _Unread | None:
     rows = CONTEXTVAR_STATE_IO_ROWS.get()
     if rows is None:
         raise RuntimeError("state_io rows are not bound for this dispatch")
     payload = rows.get(key, (None, 0))[0]
-    return None if payload is None else ModelGenerationRow.model_validate_json(payload)
+    if payload is None:
+        return None
+    try:
+        return ModelGenerationRow.model_validate_json(payload)
+    except ValidationError as exc:
+        data = json.loads(payload)
+        run = data.get("run")
+        if not isinstance(run, dict):
+            # No run to end: the list of open runs keeps what this code knows of it.
+            known = ModelGenerationRow.model_fields
+            return ModelGenerationRow.model_validate_json(
+                json.dumps({k: v for k, v in data.items() if k in known})
+            )
+        return _Unread(
+            tenant_id=str(data.get("tenant_id", "")),
+            closed=data.get("state") == _CLOSED or run.get("outcome") is not None,
+            run=run,
+            reason=_unread_reason(run, exc),
+        )
 
 
 def _changed(before: ModelGenerationState | None, after: ModelGenerationState) -> bool:
@@ -1662,6 +1704,8 @@ class HandlerFunctionGenerationReducer:
         if isinstance(request, ModelGenerationReduceInput):
             return self._transition(request)
         row = _stored(request.job_key)
+        if isinstance(row, _Unread):
+            return self._end_unread(row, request)
         if isinstance(request, ModelGenerationTick):
             return [
                 ModelGenerationCheckDue(run_id=run_id, now=request.now)
@@ -1670,7 +1714,49 @@ class HandlerFunctionGenerationReducer:
         if isinstance(request, ModelGenerationStateReduced):
             self._list_run(row, request.run_id, request.open)
             return None
+        if row is not None and row.unread_run:
+            # Ended once already; a tick only takes it off the list of open runs.
+            if isinstance(request, ModelGenerationCheckDue):
+                return ModelGenerationStateReduced(run_id=request.run_id, open=False)
+            return None
         return self._fold(row, request)
+
+    def _end_unread(
+        self, row: _Unread, request: _Message
+    ) -> ModelGenerationStateReduced | None:
+        """End a stored run that cannot be read, once: nothing is sent and nothing consumed."""
+        run = row.run
+        run_id = UUID(str(run["run_id"]))
+        if row.closed:
+            if isinstance(request, ModelGenerationCheckDue):
+                return ModelGenerationStateReduced(run_id=run_id, open=False)
+            return None
+        pending = run.get("pending")
+        waiting = ", ".join(sorted(pending)) if isinstance(pending, dict) else ""
+        counted = ("tries", "tokens_in", "tokens_out")
+        ended = ModelGenerationEnded.model_validate(
+            {
+                "run_id": run_id,
+                "contract_hash": str(run.get("contract_hash", "")),
+                "outcome": EnumRunOutcome.REFUSED,
+                "error": (
+                    f"{row.reason}; calls still pending and not consumed: "
+                    f"{waiting or 'none'}"
+                ),
+                **{k: run[k] for k in counted if isinstance(run.get(k), int)},
+            }
+        )
+        stage_row(
+            ModelGenerationRow(
+                job_key=job_key_of(run_id),
+                tenant_id=row.tenant_id,
+                state=_CLOSED,
+                unread_run=json.dumps(run),
+            )
+        )
+        return ModelGenerationStateReduced(
+            run_id=run_id, open=False, emissions=(ended,)
+        )
 
     def _list_run(
         self, row: ModelGenerationRow | None, run_id: UUID, is_open: bool

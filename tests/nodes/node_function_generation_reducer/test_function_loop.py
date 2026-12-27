@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import re
 import textwrap
 from dataclasses import dataclass
@@ -1805,7 +1806,7 @@ def test_repair_order_a_rejected_whole_workflow_goes_on_or_is_named_stuck(
     gate = ModelGateState(
         level=EnumGenerationLevel.WORKFLOW,
         item="workflow",
-        history=("flow_one#flow_one", "flow_one#"),
+        history=("flow_one,run_one#flow_one", "flow_one,run_one#"),
     )
     run.state = run.state.model_copy(
         update={"gates": {**run.state.gates, "workflow:workflow": gate}}
@@ -2299,7 +2300,7 @@ _OLD_ROW = Path(__file__).with_name("stored_row_566ce584.json")
 def _fold(payload: str, message: Any) -> tuple[Any, ModelGenerationRow | None]:
     """One dispatch as the runtime makes it: bind the row, handle, flush through the codec."""
     codec = StateIoCodec()
-    key = codec.decode(payload).job_key
+    key = json.loads(payload)["job_key"]
     token = CONTEXTVAR_STATE_IO_ROWS.set({key: (payload, 1)})
     try:
         reduced = HandlerFunctionGenerationReducer().handle(message)
@@ -2533,7 +2534,8 @@ def test_repair_order_a_rejected_level_verdict_restores_the_blame_with_the_body(
         }
     )
     run.feed(result)
-    assert run.state.bodies["cart_total"] == _CALLER_WRONG
+    kept_body = render.extract_body(_CALLER_WRONG, "cart_total")
+    assert run.state.bodies["cart_total"] == kept_body
     assert run.state.gates["part:pricing"].blames == kept
 
 
@@ -2580,8 +2582,8 @@ def test_ready_before_first_call_names_the_checks_left_open_and_proves_what_can_
     _complete(run, tasks)
     (end,) = run.ended()
     assert end.outcome is EnumRunOutcome.TESTS_PASSED
-    assert end.unproven_checks == ("run_one",)
-    assert run.state.open_obligations() == ("run_one",)
+    assert end.unproven_checks == ()
+    assert run.state.open_obligations() == ()
 
 
 def test_ready_before_first_call_defers_no_check_that_can_run() -> None:
@@ -2737,9 +2739,15 @@ def _forms_data(*forms: str) -> dict[str, Any]:
 
 
 def _real_run(
-    data: Any, bodies: dict[str, list[str]], request: Any = None
+    data: Any,
+    bodies: dict[str, list[str]],
+    request: Any = None,
+    in_process: bool = False,
 ) -> tuple[ModelGenerationEnded, list[ModelDelegationRequest]]:
-    """The real reducer and test effect; the answers of each function are scripted in order."""
+    """The real reducer and test effect; the answers of each function are scripted in order.
+
+    ``in_process`` runs the tests in this process, for a type only the test package holds.
+    """
     runner = HandlerFunctionGenerationTest(
         time_limit=lambda: ModelFunctionGenerationTestOverlay(test_timeout_seconds=90)
     )
@@ -2761,7 +2769,7 @@ def _real_run(
             ended.append(sent)
             continue
         if isinstance(sent, ModelTestRunRequest):
-            message: Any = runner.handle(sent)
+            message: Any = run_tests(sent) if in_process else runner.handle(sent)
         elif isinstance(sent, ModelDelegationRequest):
             asked.append(sent)
             (name,) = [
@@ -2842,6 +2850,7 @@ def test_types_are_stated_and_checked_a_red_frame_asks_no_model() -> None:
         (("name: str | None", "name: str | None, *rest: str"), "differs"),
         (("def f_optional", "async def f_optional"), "cannot state"),
         (("def f_optional", "def other"), "0 times"),
+        ((") -> str:", ") -> int:"), "differs"),
     ],
 )
 def test_types_are_stated_and_checked_against_the_pinned_frame(
@@ -2984,3 +2993,340 @@ def test_types_are_stated_and_checked_a_red_level_is_charged_to_nobody() -> None
         TYPE_CHECK,
         "",
     )
+
+
+# One type per name, one key per call, the stored version first, and what a verdict and a body may hold,
+# each through the reducer, renderer or test effect.
+
+_FIXTURES = "tests.nodes.node_function_generation_reducer.generation_fixtures"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"from {_FIXTURES} import Shelf as Item, Kind, Priced",
+        "from omnimarket.models.function_generation import ModelCheckResult as Item"
+        f"\nfrom {_FIXTURES} import Kind, Priced",
+        f"from {_FIXTURES} import Kind, Priced\n\n\nclass Item:\n    pass",
+        f"from {_FIXTURES} import Item, Kind, Priced\nfrom {_FIXTURES} import Shelf as Item",
+        f"from {_FIXTURES} import Item, Kind, Priced\nItem = dict",
+    ],
+)
+def test_types_are_stated_and_checked_so_one_name_is_one_type_in_the_frame(
+    line: str,
+) -> None:
+    data = _record_data()
+    frame = frame_of(data).replace(data["imports"][0], line)
+    request = request_for(data).model_copy(
+        update={"contract": pinned(data, frame), "frame_source": frame}
+    )
+    out = Run().feed(request)
+    assert not [e for e in out.emissions if isinstance(e, ModelTestRunRequest)]
+    (end,) = out.emissions
+    assert isinstance(end, ModelGenerationEnded)
+    assert (end.outcome, end.item) == (EnumRunOutcome.REFUSED, "priced")
+    assert "Item" in end.error
+
+
+def test_types_are_stated_and_checked_so_two_symbols_never_share_a_name() -> None:
+    data = _record_data()
+    # A name no signature states: a body could still read it.
+    data["imports"] += [
+        f"from {_FIXTURES} import Shelf as Held",
+        f"from {_FIXTURES} import Bag as Held",
+    ]
+    frame = frame_of(data)
+    request = request_for(data).model_copy(
+        update={"contract": pinned(data, frame), "frame_source": frame}
+    )
+    (end,) = Run().feed(request).emissions
+    assert isinstance(end, ModelGenerationEnded)
+    assert "Held to two different symbols" in end.error
+
+
+def test_types_are_stated_and_checked_with_the_revision_of_each_imported_module(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = tmp_path / "revised_types_omn28423.py"
+    module.write_text("class Item:\n    pass\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    run = ModelTestRunRequest(
+        correlation_id=uuid4(),
+        run_id=uuid4(),
+        contract_hash="h",
+        level=EnumGenerationLevel.FUNCTION,
+        item="x",
+        module_source="",
+        test_source="",
+        check_ids=(TYPE_CHECK,),
+        type_sources=("from revised_types_omn28423 import Item\n",),
+    )
+
+    def identity() -> str:
+        (result,) = _effect(run).results
+        return result.detail
+
+    first = identity()
+    assert identity() == first
+    module.write_text("class Item:\n    price: int\n", encoding="utf-8")
+    assert identity() != first
+
+
+def test_types_are_stated_and_checked_and_a_changed_module_judges_nothing() -> None:
+    run, tasks = start()
+    (sent,) = run.tests(run.answer(tasks["line_total"], RIGHT["line_total"]))
+    done = run_tests(sent)
+    results = []
+    for result in done.results:
+        if result.check_id == TYPE_CHECK:
+            identity = ModelTypeIdentity.model_validate_json(result.detail)
+            changed = identity.model_copy(update={"modules": "other"})
+            result = result.model_copy(update={"detail": changed.model_dump_json()})
+        results.append(result)
+    out = run.feed(done.model_copy(update={"results": tuple(results)}))
+    (said,) = [e for e in out.emissions if isinstance(e, ModelGenerationVerdict)]
+    assert "changed" in said.unserved
+    assert run.state is not None
+    assert "line_total" not in run.state.bodies
+
+
+_IGNORED = "#" + " type: ignore"
+
+
+@pytest.mark.parametrize(
+    "answered",
+    [
+        f"bad: str = 0  {_IGNORED}\nreturn price * quantity",
+        f"```python\nbad: str = 0  {_IGNORED}\nreturn price * quantity\n```",
+        "def line_total(price: int, quantity: int) -> int:\n"
+        f"    bad: str = 0  {_IGNORED}\n    return price * quantity",
+    ],
+)
+def test_types_are_stated_and_checked_and_no_comment_of_a_model_is_kept(
+    answered: str,
+) -> None:
+    bodies = {name: [body] for name, body in RIGHT.items()}
+    bodies["line_total"] = [answered, RIGHT["line_total"]]
+    end, asked = _real_run(contract_data(), bodies)
+    assert end.outcome is EnumRunOutcome.TESTS_PASSED, end.error
+    assert "ignore" not in end.module_source
+    assert len(asked) == len(RIGHT) + 1
+
+
+def _keyed_data(kind: str) -> dict[str, Any]:
+    """A caller and the helper it calls with a tuple, or a record holding a set, beside a set type."""
+    parameter, value, total = {
+        "tuple": ("tuple[int, ...]", [1, 2], 3),
+        "record": ("Bag", {"items": [8, 0]}, 8),
+    }[kind]
+    arguments = {"given": _typed(parameter, value)}
+    inner = _one_check("own_inner", "inner", arguments, _typed("int", total))
+    outer = _one_check("own_outer", "outer", arguments, _typed("int", total))
+    outer["calls"] = [
+        {
+            "function": "inner",
+            "arguments": [{"name": "given", "value": arguments["given"]}],
+        }
+    ]
+    data = _forms_data("set")
+    part = data["parts"][0]
+    for name, check, calls in (("inner", inner, []), ("outer", outer, ["inner"])):
+        part["functions"].append(
+            {
+                "name": name,
+                "parameters": [{"name": "given", "type": parameter}],
+                "result": "int",
+                "calls": calls,
+                "requirements": [{"number": 1, "text": "Add the numbers."}],
+                "done": [check],
+                "wrong_body": "return -1",
+            }
+        )
+    if kind == "record":
+        data["imports"] = [f"from {_FIXTURES} import Bag"]
+    return data
+
+
+@pytest.mark.parametrize(
+    ("kind", "inner", "outer"),
+    [
+        ("tuple", "return sum(given)", "return inner(given)"),
+        (
+            "record",
+            "return sum(given.items)",
+            "return inner(Bag(items=frozenset([0, 8])))",
+        ),
+    ],
+)
+def test_stated_calls_have_one_key_however_a_set_is_spelled(
+    kind: str, inner: str, outer: str
+) -> None:
+    bodies = {"f_set": [_FORMS["set"][4]], "inner": [inner], "outer": [outer]}
+    end, asked = _real_run(_keyed_data(kind), bodies, in_process=kind == "record")
+    assert end.outcome is EnumRunOutcome.TESTS_PASSED, end.error
+    assert len(asked) == 3
+
+
+def test_ready_before_first_call_refuses_the_id_of_the_type_check() -> None:
+    data = _cart_data()
+    data["workflow"]["done"][0]["id"] = TYPE_CHECK
+    with pytest.raises(ValidationError, match=TYPE_CHECK):
+        ModelGenerationContract.model_validate(data)
+
+
+def test_one_task_per_function_a_result_reported_twice_advances_nothing() -> None:
+    run, tasks = start()
+    (sent,) = run.tests(run.answer(tasks["line_total"], RIGHT["line_total"]))
+    done = run_tests(sent)
+    doubled = done.model_copy(update={"results": (done.results[0], *done.results)})
+    out = run.feed(doubled)
+    (said,) = [e for e in out.emissions if isinstance(e, ModelGenerationVerdict)]
+    assert said.unserved
+    assert run.state is not None
+    assert "line_total" not in run.state.bodies
+
+
+def test_only_its_own_failure_proves_every_runtime_check_on_the_real_assembly() -> None:
+    run, tasks = start()
+    _complete(run, tasks)
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.TESTS_PASSED
+    assert end.unproven_checks == ()
+    assert run.state is not None
+    assert "run_one" in run.state.proven
+
+
+@pytest.mark.parametrize("function", ["receipt", "line_total"])
+def test_only_its_own_failure_proves_no_run_passes_over_a_runtime_check_that_fails(
+    function: str,
+) -> None:
+    data = _cart_data()
+    check = data["runtime"]["done"][0]
+    if function == "line_total":
+        check.update(
+            function="line_total",
+            arguments=[
+                {"name": "price", "value": _typed("int", 2)},
+                {"name": "quantity", "value": _typed("int", 2)},
+            ],
+            expected=_typed("int", 999),
+        )
+    else:
+        check["expected"] = _typed("str", "total 999")
+    end, _ = _real_run(data, {name: [body] for name, body in RIGHT.items()})
+    assert end.outcome is not EnumRunOutcome.TESTS_PASSED
+
+
+def _row(state: ModelGenerationState) -> dict[str, Any]:
+    row = ModelGenerationRow(job_key="0" * 23 + "8", state="OPEN", run=state)
+    return row.model_dump(mode="json")
+
+
+def _unreadable(payload: dict[str, Any], fault: str) -> str:
+    run = payload["run"]
+    if fault == "phase":
+        run["phase"] = "frozen"
+    elif fault == "later_field":
+        run |= {"state_version": 3, "lease": "x"}
+    elif fault == "row_field":
+        payload["lease"] = "x"
+    else:
+        run["state_version"] = 1
+        run["contract"]["parts"][0]["functions"][0]["result"] = "dict[str, int]"
+    return json.dumps(payload)
+
+
+@pytest.mark.parametrize("kind", ["test_result", "answer", "tick", "start"])
+@pytest.mark.parametrize(
+    ("fault", "said"),
+    [
+        ("phase", "'frozen' is not known"),
+        ("later_field", "has version 3"),
+        ("row_field", "cannot be read"),
+        ("older_value", "has version 1"),
+    ],
+)
+def test_one_task_per_function_unfit_stored_state_ends_once_though_unreadable(
+    kind: str, fault: str, said: str
+) -> None:
+    run, tasks = start()
+    run.answer(tasks["line_total"], RIGHT["line_total"])
+    assert run.state is not None
+    message = _old_message(kind, run.state)
+    row = _row(run.state)
+    row["job_key"] = run.state.run_id.hex[:24]
+    reduced, staged = _fold(_unreadable(row, fault), message)
+    (end,) = reduced.emissions
+    assert end.outcome is EnumRunOutcome.REFUSED
+    assert said in end.error
+    assert all(call in end.error for call in run.state.pending)
+    assert end.run_id == run.state.run_id
+    assert not reduced.open
+    assert staged is not None
+    assert staged.state == "COMPLETED"
+    again, unchanged = _fold(staged.model_dump_json(), message)
+    assert again is None or not again.emissions
+    assert unchanged is None
+
+
+def test_one_task_per_function_unfit_stored_state_ends_once_and_a_closed_row_stays_closed() -> (
+    None
+):
+    run, _tasks = start()
+    assert run.state is not None
+    closed = run.state.model_copy(
+        update={"outcome": EnumRunOutcome.STUCK, "pending": {}}
+    )
+    row = _row(closed) | {"job_key": closed.run_id.hex[:24], "state": "COMPLETED"}
+    reduced, staged = _fold(
+        _unreadable(row, "later_field"), _old_message("start", closed)
+    )
+    assert reduced is None
+    assert staged is None
+
+
+def test_repair_order_a_whole_answer_that_fails_joined_changes_no_stored_body() -> None:
+    run, tasks = start(8)
+    _partly(run, tasks)
+    assert run.state is not None
+    before = dict(run.state.bodies)
+    (whole,) = _wholes(run)
+    queue = run.tests(run.feed(answer(whole.correlation_id, _WHOLE)))
+    while queue:
+        test_run = queue.pop(0)
+        if test_run.level is EnumGenerationLevel.PART:
+            run.feed(verdict(test_run, ("part_ten",)))
+            break
+        queue.extend(run.tests(run.feed(run_tests(test_run))))
+    assert run.state.whole_attempt == "rejected"
+    assert run.state.bodies == before
+
+
+def test_no_level_is_skipped_a_lower_test_that_passes_asks_the_model_nothing() -> None:
+    run, out = _to_the_part({"line_total": _HELPER_NO_INT})
+    assert run.state is not None
+    bodies = dict(run.state.bodies)
+    asked_before = len([e for e in run.sent if isinstance(e, ModelDelegationRequest)])
+    while not run.ended():
+        (baseline,) = run.tests(out)
+        out = run.feed(verdict(baseline))
+        assert not run.tasks(out)
+    assert len([e for e in run.sent if isinstance(e, ModelDelegationRequest)]) == (
+        asked_before
+    )
+    assert run.state.bodies == bodies
+
+
+def test_no_level_is_skipped_an_unattributed_failure_changes_no_item() -> None:
+    run, out = _to_the_part({"line_total": _HELPER_SILENT})
+    assert run.state is not None
+    assert set(run.state.bodies) == {"line_total", "discounted", "cart_total"}
+    assert not run.tasks(out)
+    assert not run.tests(out)
+    (end,) = run.ended()
+    assert (end.outcome, end.level, end.test) == (
+        EnumRunOutcome.UNASSIGNED,
+        EnumGenerationLevel.PART,
+        "part_ten",
+    )
+    assert run.state.bodies["line_total"] == _HELPER_SILENT
