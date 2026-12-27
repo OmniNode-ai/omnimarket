@@ -278,3 +278,55 @@ def test_history_database_never_uses_ambient_runtime_dsn(monkeypatch) -> None:
     monkeypatch.delenv("INTEGRATION_POSTGRES_HOST", raising=False)
     monkeypatch.setenv("OMNINODE_INTERNAL_DB_URL", "postgresql://runtime/forbidden")
     assert _test_dsn() is None
+
+
+def _insert_stamped(conn: Any, schema: str, row_ts: datetime, cells: str) -> None:
+    raw = f"{row_ts.isoformat()} | STATUS | lane=member | {cells}"
+    sql = re.sub(r"\$\d+", "%s", _INSERT_ROW).replace(
+        "omninode_internal.", f"{schema}."
+    )
+    with conn.cursor() as cursor:
+        cursor.execute(
+            sql,
+            (
+                work_ledger_row_id(raw),
+                "rolling-work-ledger",
+                row_ts,
+                "STATUS",
+                "member",
+                "[]",
+                raw,
+                "work-ledger-serve",
+                datetime.now(UTC),
+                None,
+                False,
+            ),
+        )
+
+
+def test_postgres_late_writers_count_rows_stored_late_per_writer(database) -> None:
+    """OMN-24400: ingested_at minus row_ts over the limit, per principal else host; a row from before
+    the ingest column and a prompt row are not counted."""
+    conn, schema = database
+    now = datetime.now(UTC)
+    old = now - timedelta(hours=8)
+    _insert_stamped(conn, schema, old, "principal=before-the-column")
+    migrate(conn, schema)
+    _insert_stamped(conn, schema, now, "principal=prompt-writer")
+    _insert_stamped(conn, schema, old, "principal=slow-writer | host=h-one")
+    _insert_stamped(conn, schema, old - timedelta(hours=1), "principal=slow-writer")
+    _insert_stamped(conn, schema, old, "host=h-two")
+    _insert_stamped(conn, schema, old, "note=no-writer-cell")
+
+    writers = reader(schema).read_late_writers(
+        since=now - timedelta(days=1),
+        until=now + timedelta(minutes=5),
+        over_seconds=3600,
+    )
+
+    assert [(w.writer, w.rows) for w in writers] == [
+        ("slow-writer", 2),
+        ("h-two", 1),
+        ("unnamed", 1),
+    ]
+    assert writers[0].max_delay_seconds == pytest.approx(9 * 3600, abs=120)
