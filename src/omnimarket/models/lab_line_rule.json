@@ -7,8 +7,5 @@
   "lab_clause_split": ";|,|\\(|\\)|\\.(?:\\s|$)|\\n",
   "lab_known_bad": "(?i)\\bknown[- ]bad\\b",
   "lab_known_good": "(?i)\\bknown[- ]good\\b",
-  "lab_baseline": "(?i)\\b(?:merge base|base|before|baseline|red first)\\b",
-  "lab_nonzero_exit": "(?i)\\bexit(?:ed)?(?:[ _]code)?\\s*[=:]?\\s*-?0*[1-9]\\d*\\b|\\brc\\s*[=:]\\s*-?0*[1-9]\\d*\\b",
-  "lab_zero_counts": "(?i)(?<![\\w.])(?<!\\d,)0 (?:failed|failures|errors)\\b|\\bno errors\\b",
-  "lab_failure_trace": "(?i)(?<![a-z])(?:fail|error|refus|abort|crash|timed[ -]out|broken|not proven|terminat|killed|sigkill|signal|oom|segmentation|fatal|panic|traceback|exception|interrupt|reds?(?![a-z])|reddened)|(?<=[a-z])(?-i:Error|Exception|Failure|Failed)"
+  "lab_baseline": "(?i)\\b(?:merge base|base|before|baseline|red first)\\b"
 }
