@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,6 +35,12 @@ from omnimarket.nodes.node_friction_rollup_tick_effect.protocols.protocol_bus_le
 
 FIXTURE = Path(__file__).parent / "fixtures" / "recorded_paged_rows.json"
 NOW = datetime(2026, 12, 26, 22, tzinfo=UTC)
+# The one shape a scrubbed recording holds: a row's stamp and type survive, its number names everything else.
+SCRUBBED_ROW = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \| (?:CORRECTION|TERMINAL)"
+    r" \| lane=recorded-(\d{2}) \| scrubbed row \1"
+)
+SCRUBBED_CURSOR = re.compile(r"recorded-cursor-\d{2}")
 
 
 class RecordedRead:
@@ -112,6 +119,34 @@ def test_cursor_past_twelve_pages_reaches_the_tick_report(tmp_path: Path) -> Non
     result = handler.handle(_request(tmp_path))
     assert result.state != "REFUSED", result.error_message
     assert len(port.requests) == 20
+    recorded = [line for page in port.pages for line in page["lines"]]
+    assert len(set(recorded)) == 60
+    windows = json.loads(result.report_json_text)["windows"]
+    assert set(windows) == {"24h", "2h"}
+    for report in windows.values():
+        assert [source["rows_in_window"] for source in report["sources"]] == [60]
+        assert report["duplicates_dropped"] == 0
+
+
+def test_cursor_past_twelve_pages_fixture_holds_only_scrubbed_rows_and_cursors() -> (
+    None
+):
+    pages = RecordedRead().pages
+    unscrubbed_rows = [
+        (number, index)
+        for number, page in enumerate(pages, start=1)
+        for index, line in enumerate(page["lines"], start=1)
+        if not SCRUBBED_ROW.fullmatch(line)
+    ]
+    # Page and row numbers only: a failure never prints the row it refuses.
+    assert unscrubbed_rows == []
+    unscrubbed_cursors = [
+        number
+        for number, page in enumerate(pages, start=1)
+        if page["next_cursor"] is not None
+        and not SCRUBBED_CURSOR.fullmatch(page["next_cursor"])
+    ]
+    assert unscrubbed_cursors == []
 
 
 def test_time_budget_still_refuses_a_cursor_open_when_it_ends() -> None:
@@ -148,3 +183,28 @@ def test_page_cap_not_a_stop_inside_the_time_budget() -> None:
         _one_read_settings(), now=NOW, argv=[], source=port, monotonic=lambda: 0.0
     )
     assert len((sources[0].text or "").splitlines()) == 1000
+
+
+class RefusedThenDeadRead:
+    """Refuses the first ask for its answer bound, then does not answer the smaller ask."""
+
+    def __init__(self) -> None:
+        self.requests: list[ModelPointQuery] = []
+
+    def read(self, query: ModelPointQuery) -> ModelPointAnswer:
+        self.requests.append(query)
+        if len(self.requests) == 1:
+            return ModelPointAnswer(
+                error="answer would be 200 bytes against the bound of 100 bytes"
+            )
+        return ModelPointAnswer(error="no answer")
+
+
+def test_a_page_refused_for_the_answer_bound_keeps_its_page_number() -> None:
+    port = RefusedThenDeadRead()
+    with pytest.raises(LedgerUnreadError, match="page 1 did not answer"):
+        read_window_sources(_one_read_settings(), now=NOW, argv=[], source=port)
+    first, second = (request.page_size for request in port.requests)
+    assert first is not None
+    assert second is not None
+    assert second < first
