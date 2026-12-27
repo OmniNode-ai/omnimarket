@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 from collections.abc import Callable, Collection
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -24,6 +25,7 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect import runtime_lane_queue_fill
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import (
+    gone_pr,
     lane_queue,
     queue_intake,
 )
@@ -55,15 +57,27 @@ def _second(lane: str, pr: str) -> str:
     return _line(lane, _SECOND.format(n=lane, pr=pr), pr)
 
 
+def _queue(*lines: str) -> HandlerFloorFillWorkQueue:
+    queue = HandlerFloorFillWorkQueue(
+        store=InMemoryFloorStateStore(), now=lambda: T0, lease_ttl_seconds=600
+    )
+    queue.enqueue_documents(lane_queue.read_lines("".join(lines)))
+    return queue
+
+
 def _plan(
     *lines: str,
     busy_tickets: Collection[str] = (),
     busy_prs: Collection[str] = (),
 ) -> tuple[str, ...]:
-    queue = HandlerFloorFillWorkQueue(
-        store=InMemoryFloorStateStore(), now=lambda: T0, lease_ttl_seconds=600
-    )
-    queue.enqueue_documents(lane_queue.read_lines("".join(lines)))
+    return _plan_of(_queue(*lines), busy_tickets, busy_prs).take
+
+
+def _plan_of(
+    queue: HandlerFloorFillWorkQueue,
+    busy_tickets: Collection[str] = (),
+    busy_prs: Collection[str] = (),
+) -> lane_queue.ModelLaneQueuePlan:
     kwargs = {"busy_prs": busy_prs} if busy_prs else {}
     return lane_queue.plan_tick(
         queue,
@@ -84,7 +98,7 @@ def _plan(
         ),
         busy_tickets=busy_tickets,
         **kwargs,
-    ).take
+    )
 
 
 def test_a_second_lane_is_leased_while_another_lane_holds_its_ticket() -> None:
@@ -138,10 +152,159 @@ def test_a_cell_quoted_inside_a_sentence_declares_no_second_lane() -> None:
     assert _plan(quoted, busy_tickets={"OMN-1"}) == ()
 
 
+#: An example a brief shows in a fenced block, as a file or a ticket is quoted.
+_FENCED = "\\n".join(("```", "second-lane-pr=omnimarket#7", "```"))
+
+
+def test_a_fenced_example_of_the_cell_declares_no_second_lane() -> None:
+    """The intake keeps such a line with any pr cell, so a plan that read the example would lease it beside its ticket."""
+    fenced = _line("q-o", _BRIEF.format(n="o") + "\\n" + _FENCED)
+    assert not [
+        each
+        for each in queue_intake.intake_problems(
+            "OMN-1", "-", _FENCED.replace("\\n", "\n")
+        )
+        if "second-lane-pr" in each
+    ]
+    assert _plan(fenced, busy_tickets={"OMN-1"}) == ()
+    # Such a line does not wait for the pull request its example names either.
+    assert _plan(fenced, busy_prs={"omnimarket#7"}) == ("q-o",)
+
+
+_CELL = "second-lane-pr=omnimarket#7"
+
+
+@pytest.mark.parametrize(
+    ("brief", "declares"),
+    [
+        (("```yaml", _CELL, "```"), False),
+        (("~~~", _CELL, "~~~"), False),
+        (("  ```", _CELL, "  ```"), False),
+        # The other mark does not close a block.
+        (("```", "~~~", _CELL, "```"), False),
+        (("```", "~~~", "~~~", _CELL, "```"), False),
+        (("```", "~~~", "```", _CELL), True),
+        # What follows a closed block is the brief's own again.
+        (("```", "example", "```", _CELL), True),
+        (("~~~", "example", "~~~", _CELL), True),
+        (("one", _CELL, "two"), True),
+    ],
+    ids=[
+        "named",
+        "tilde",
+        "indented",
+        "nested",
+        "nested-pair",
+        "nested-open",
+        "after",
+        "after-tilde",
+        "between",
+    ],
+)
+def test_only_the_lines_outside_a_fenced_block_declare(
+    brief: tuple[str, ...], declares: bool
+) -> None:
+    found = gone_pr.second_lane_prs("\n".join(brief))
+    assert found == (("omnimarket#7",) if declares else ())
+
+
+def test_an_indented_cell_declares_a_second_lane() -> None:
+    brief = _BRIEF.format(n="o") + "\\n  second-lane-pr=omnimarket#7  "
+    assert _plan(_line("q-o", brief, "omnimarket#7"), busy_tickets={"OMN-1"}) == (
+        "q-o",
+    )
+
+
+@pytest.mark.parametrize(
+    ("first", "waits"),
+    [
+        pytest.param(
+            _line("q-first", _BRIEF.format(n="a"), "omnimarket#7"),
+            _second("q-next", "omnimarket#7"),
+            id="its-pull-request",
+        ),
+        pytest.param(
+            _second("q-first", "omnimarket#7"),
+            _second("q-next", "omnimarket#7"),
+            id="its-pull-request-a-second-lane",
+        ),
+        pytest.param(
+            _second("q-first", "omnimarket#7"),
+            _line("q-next", _BRIEF.format(n="b")),
+            id="its-ticket",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "held_by",
+    [
+        "resumed-lease",
+        "another-run-lease",
+        "send-with-no-answer",
+        "line-in-flight",
+        "same-plan",
+    ],
+)
+def test_a_leased_or_sent_line_holds_its_ticket_and_its_pull_request(
+    first: str, waits: str, held_by: str
+) -> None:
+    """The plan reads what a line holds in three places: a lease this run resumes, a line another run holds or has sent
+    and whose lane has not claimed yet, and a line this same plan took."""
+    if held_by == "same-plan":
+        assert _plan(first, waits) == ("q-first",)
+        return
+    queue = _queue(first)
+    if held_by == "resumed-lease":
+        assert _plan_of(queue).take == ("q-first",)
+    else:
+        assert queue.lease("q-first", "old-run")
+        if held_by != "another-run-lease":
+            assert queue.mark_started("q-first", "old-run")
+        if held_by == "line-in-flight":
+            assert queue.complete("q-first", "old-run")
+    queue.enqueue_documents(lane_queue.read_lines(waits))
+    resumed = ("q-first",) if held_by == "resumed-lease" else ()
+    assert _plan_of(queue).take == resumed
+
+
+def test_a_waiting_p0_line_says_which_of_the_two_holds_it() -> None:
+    def p0(line: str) -> str:
+        return line.replace("fix ", "priority: P0\\nfix ", 1)
+
+    second = p0(_second("q-2", "omnimarket#7"))
+    plan = _plan_of(_queue(second), busy_prs={"omnimarket#7"})
+    assert plan.take == ()
+    assert [(u.lane, u.reason) for u in plan.p0_unplaced] == [
+        (
+            "q-2",
+            "not taken: a live lane or line holds its pull request, or took its lease",
+        )
+    ]
+    ordinary = p0(_line("q-o", _BRIEF.format(n="o") + "\\n" + _FENCED))
+    plan = _plan_of(_queue(ordinary), busy_tickets={"OMN-1"})
+    assert [(u.lane, u.reason) for u in plan.p0_unplaced] == [
+        ("q-o", "not taken: another lane or line holds its ticket, or took its lease")
+    ]
+
+
+def test_a_line_whose_text_no_longer_parses_still_gets_a_reason() -> None:
+    queue = _queue(_second("q-2", "omnimarket#7"))
+    queue.put_document("q-2", "not a queue line")
+    reason = lane_queue._not_taken(
+        queue, "q-2", unsettled=(), full=False, room=6, now=T0
+    )
+    assert reason == (
+        "not taken: another lane or line holds its ticket, or took its lease"
+    )
+
+
 def test_the_declared_pull_request_must_be_the_pr_cell() -> None:
     brief = "do it\nsecond-lane-pr=omnimarket#7"
     refused = queue_intake.intake_problems("OMN-1", "-", brief)
-    assert any("second-lane-pr=omnimarket#7" in each for each in refused)
+    assert [each for each in refused if "second-lane-pr" in each] == [
+        "the brief declares second-lane-pr=omnimarket#7 but the pr cell is -; fix: put omnimarket#7 in the pr cell, so "
+        "the runner writes the pr= cell of the CLAIM, by which the next second lane of it is held"
+    ]
     kept = queue_intake.intake_problems("OMN-1", "omnimarket#7", brief)
     assert not any("second-lane-pr" in each for each in kept)
 
@@ -173,6 +336,80 @@ def test_a_running_lane_claim_carries_its_pull_request() -> None:
         "omnimarket#7",
         "omnimarket#9",
     }
+
+
+@pytest.mark.parametrize("cell", ["", " | pr=-", " | pr=none"])
+def test_a_running_lane_that_names_no_pull_request_holds_none(cell: str) -> None:
+    row = {
+        "row_type": "CLAIM",
+        "row_lane": "q-author",
+        "raw_row": f"2026-12-14T19:00:00Z | CLAIM | lane=q-author | ticket=OMN-1 | host=h1 | run=r1{cell}",
+    }
+    place = runtime_lane_queue_fill._digest([row], "host=")["claims"][0][3]
+    claim = runtime_lane_queue_fill.ModelOpenClaim(
+        lane="q-author",
+        at=T0,
+        **dict(zip(("host", "run", "ticket", "pr"), place, strict=True)),
+    )
+    unread = runtime_lane_queue_fill.ModelOpenClaim(
+        lane="q-other", at=T0, host="h1", run="r2", ticket="OMN-2"
+    )
+    assert (claim.host, claim.run, claim.ticket, unread.pr) == ("h1", "r1", "OMN-1", "")
+    lanes = runtime_lane_queue_fill.ModelLaneRows(
+        claimed=frozenset({"q-author", "q-other"}),
+        running=frozenset({"q-author", "q-other"}),
+        open_claims=(claim, unread),
+    )
+    assert runtime_lane_queue_fill.running_prs(lanes) == frozenset()
+
+
+def test_a_claim_that_names_no_place_is_kept_with_empty_cells_and_no_remote_lane(
+    tmp_path: Path,
+) -> None:
+    config = {
+        **runtime_lane_queue_fill.load_queue_config(str(tmp_path))["lane_rows"],
+        "window_seconds": 3600,
+    }
+    # A lane of this machine writes neither host= nor run=, and the marker of a remote lane is not in its row.
+    here = _ledger_row("CLAIM", "q-here", T0, "actor=claude:opus:lane")
+    digest = runtime_lane_queue_fill._digest([here], config["remote_lane_cell"])
+    assert digest["claims"][0][2:] == [False, ["", "", "", ""]]
+    named = _ledger_row(
+        "CLAIM", "q-here", T0, "ticket=OMN-1 | host=h1 | run=r1 | pr=omnimarket#7"
+    )
+    environ = {config["command_env"]: _reader(tmp_path, [named], truncated=False)}
+    lanes = runtime_lane_queue_fill.lane_rows(
+        config, T0, T0 + timedelta(minutes=30), environ
+    )
+    assert "q-here" in lanes.claimed
+    assert (lanes.open_claims, lanes.remote_claims) == ((), ())
+
+
+def test_an_hour_kept_before_the_pull_request_was_read_is_read_again(
+    tmp_path: Path,
+) -> None:
+    """Dev keeps each closed hour in layout 10, whose claims carry host, run and ticket only."""
+    config = {
+        **runtime_lane_queue_fill.load_queue_config(str(tmp_path))["lane_rows"],
+        "window_seconds": 3600,
+    }
+    until = T0 + timedelta(hours=1, minutes=30)
+    rows = _claim_rows(T0 + timedelta(minutes=5), "OmniNode-ai/omnimarket#7")
+    # Each slot is asked for its own rows; this reader answers every one of them with the one claim.
+    environ = {config["command_env"]: _reader(tmp_path, rows, truncated=False)}
+    kept = HandlerFloorFillWorkQueue(
+        store=InMemoryFloorStateStore(), now=lambda: T0, lease_ttl_seconds=600
+    )
+    runtime_lane_queue_fill.lane_rows(config, T0, until, environ, cache=kept)
+    hour = runtime_lane_queue_fill._window_key(T0)
+    digest = json.loads(kept.document(hour) or "")
+    assert digest["claims"][0][3] == ["h1", "r1", "OMN-1", "OmniNode-ai/omnimarket#7"]
+    digest["shape"] = 10
+    digest["claims"][0][3].pop()
+    kept.put_document(hour, json.dumps(digest))
+    lanes = runtime_lane_queue_fill.lane_rows(config, T0, until, environ, cache=kept)
+    assert runtime_lane_queue_fill.running_prs(lanes) == {"omnimarket#7"}
+    assert [claim.pr for claim in lanes.remote_claims] == ["OmniNode-ai/omnimarket#7"]
 
 
 # The cases below go through the two callers of the plan, the queue-plan verb and the fill pass, from ledger rows: a
