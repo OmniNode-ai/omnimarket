@@ -19,6 +19,9 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.nodes.node_host_installer_registry_units.handlers import (
+    agent_wake_instance as instance,
+)
 from omnimarket.nodes.node_host_installer_registry_units.models.model_agent_wake_install import (
     ModelAgentTurnUnit,
     ModelAgentWakeHost,
@@ -64,9 +67,9 @@ def _fill_turn(template: str, turn: ModelAgentTurnUnit, agent: str) -> str:
 
 
 def render_files(
-    host: ModelAgentWakeHost, templates: Path, unit: dict[str, Any]
+    host: ModelAgentWakeHost, templates: Path, unit: dict[str, Any], revision: str = ""
 ) -> dict[str, str]:
-    """Each file the install writes on the host: absolute path to text."""
+    """Files for install or comparison. Isolated installs write only the drop-in."""
     units, wake = str(unit["unit_directory"]), str(unit["wake_directory"])
 
     def template(name: str) -> str:
@@ -86,6 +89,11 @@ def render_files(
         )
     for agent, settings in host.wakers.items():
         files[f"{wake}/{agent}.yaml"] = yaml.safe_dump(settings, sort_keys=False)
+    if host.isolate_waker:
+        target, pin = instance.instance_pin(
+            host, unit, files[f"{units}/onex-agent-wake@.service"], revision
+        )
+        files[target] = pin
     return files
 
 
@@ -103,6 +111,8 @@ def apply_script(
     revision: str,
 ) -> str:
     """The script that runs as root on the host, from the directory holding the payload."""
+    if host.isolate_waker:
+        return instance.instance_apply(host, unit, files, revision)
     quote = shlex.quote
     wake = str(unit["wake_directory"])
     venv = f"{wake}/venv-{revision[:12]}"
@@ -151,6 +161,8 @@ def apply_script(
 
 def rollback_script(host: ModelAgentWakeHost, unit: dict[str, Any]) -> str:
     """Put back what the last install replaced; a file it added is removed."""
+    if host.isolate_waker:
+        return instance.instance_rollback(host, unit)
     names = " ".join(shlex.quote(name) for name in services(host))
     return "\n".join(
         [
@@ -211,22 +223,17 @@ def run_agent_wake(
     ssh = ["ssh", *options]
     staging = str(unit["staging_directory"])  # relative to the ssh login's home
     if request.mode == "rollback":
-        return result(
-            out=checked(
-                [
-                    *ssh,
-                    host.ssh,
-                    f"sudo -n sh -c {shlex.quote(rollback_script(host, unit))}",
-                ]
-            )
-        )
+        undo = shlex.quote(rollback_script(host, unit))
+        return result(out=checked([*ssh, host.ssh, f"sudo -n sh -c {undo}"]))
 
     revision = checked(["git", "-C", str(project), "rev-parse", "HEAD"]).strip()
+    if host.isolate_waker and request.mode == "status" and request.expected_revision:
+        revision = request.expected_revision
     if request.expected_revision and revision != request.expected_revision:
         raise ValueError(
             f"{project} is at {revision}, not the expected {request.expected_revision}"
         )
-    files = render_files(host, project / str(unit["source_directory"]), unit)
+    files = render_files(host, project / str(unit["source_directory"]), unit, revision)
     script = apply_script(host, files, unit, revision)
     rendered = "".join(f"# {path}\n{text}\n" for path, text in files.items())
 
@@ -240,13 +247,20 @@ def run_agent_wake(
             done = run([*ssh, host.ssh, f"cat {shlex.quote(path)}"])
             state = "IN SYNC" if done.stdout == text else "DIFFERS FROM RENDER"
             drift.append(f"UNIT TEXT {path}: {'ABSENT' if done.returncode else state}")
-        build = run(
-            [*ssh, host.ssh, f"cat {shlex.quote(str(unit['wake_directory']))}/BUILD"]
+        command = (
+            instance.instance_status(host, unit, revision)
+            if host.isolate_waker
+            else f"cat {shlex.quote(str(unit['wake_directory']))}/BUILD"
         )
+        build = run([*ssh, host.ssh, command])
         active = run(
             [*ssh, host.ssh, "systemctl is-active " + " ".join(services(host))]
         )
         bad = active.returncode or any(not line.endswith("IN SYNC") for line in drift)
+        if host.isolate_waker and (
+            build.returncode or build.stdout.strip() != revision
+        ):
+            bad = True
         return result(
             1 if bad else 0,
             out="\n".join(drift)
@@ -259,7 +273,8 @@ def run_agent_wake(
     if checked(["git", "-C", str(project), "status", "--porcelain"]).strip():
         raise ValueError(f"{project} has uncommitted changes")
     with TemporaryDirectory(prefix="agent-wake-") as scratch:
-        payload = Path(scratch) / f"onex-agent-wake-{revision[:12]}"
+        suffix = f"-{next(iter(host.wakers))}" if host.isolate_waker else ""
+        payload = Path(scratch) / f"onex-agent-wake-{revision[:12]}{suffix}"
         (payload / "files").mkdir(parents=True)
         for index, text in enumerate(files.values()):
             (payload / "files" / str(index)).write_text(text, encoding="utf-8")

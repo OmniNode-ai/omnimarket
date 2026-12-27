@@ -50,12 +50,18 @@ from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_wake i
     ModelAgentWakeState,
 )
 from omnimarket.nodes.node_agent_message_client_effect.runtime import BusSettings
+from omnimarket.nodes.node_agent_message_effect.container.container_agent_message_effect import (
+    create_directory,
+)
 from omnimarket.nodes.node_agent_message_effect.handlers.handler_agent_message import (
     decode_message,
     load_contract,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.protocol_ungrouped_bus import (
     require_ungrouped,
+)
+from omnimarket.protocols.protocol_agent_sender_registry import (
+    ProtocolAgentSenderRegistry,
 )
 
 _BOUNDS = yaml.safe_load(
@@ -115,10 +121,27 @@ def _log(line: dict[str, object]) -> None:
     sys.stdout.flush()
 
 
+async def _public_lookup(
+    config: ModelAgentWakeConfig, directory: Callable[[], ProtocolAgentSenderRegistry]
+) -> str:
+    """Check the configured public records only. This never authorizes a turn."""
+    try:
+        async with asyncio.timeout(config.retry_delay_seconds):
+            registry = directory()
+            for sender in config.allowed_senders:
+                if await registry.lookup(sender) is None:
+                    return "unresolved"
+    except Exception:  # An unavailable reader is a status, not a bus reconnect.
+        return "unavailable"
+    return "resolved"
+
+
 async def _listen(
     config: ModelAgentWakeConfig,
     one_pass: Callable[[ModelAgentWakeConfig], ModelAgentWakeReport],
     workspace_root: Path | None = None,
+    *,
+    directory: Callable[[], ProtocolAgentSenderRegistry] | None = None,
 ) -> int:
     topic = str(load_contract()["event_bus"]["publish_topics"][0])
     open_bus = positional_opener(open_lab_run_bus)
@@ -132,6 +155,10 @@ async def _listen(
 
         unsubscribe = await require_ungrouped(bus).subscribe_ungrouped(topic, on_record)
         _log({"listening": config.agent_name})
+        waiting_for_directory = 0
+        last_lookup = ""
+        next_lookup = 0.0
+        clock = asyncio.get_running_loop().time
         wait = config.safety_pass_seconds
         try:
             while True:
@@ -139,6 +166,9 @@ async def _listen(
                     await asyncio.wait_for(wake.wait(), timeout=wait)
                 wake.clear()
                 report = await asyncio.to_thread(one_pass, config)
+                if report.awaiting_registration != waiting_for_directory:
+                    waiting_for_directory = report.awaiting_registration
+                    _log({"awaiting_registration": waiting_for_directory})
                 for refusal in report.refused:
                     _log(
                         {
@@ -156,6 +186,14 @@ async def _listen(
                         f"{report.state.stopped_reason}\n"
                     )
                     return 0
+                if directory is not None and clock() >= next_lookup:
+                    status = await _public_lookup(config, directory)
+                    if last_lookup != status:
+                        _log(
+                            {"agent": config.agent_name, "public_sender_lookup": status}
+                        )
+                        last_lookup = status
+                    next_lookup = clock() + config.safety_pass_seconds
                 wait = min(
                     report.retry_after_seconds or config.safety_pass_seconds,
                     config.safety_pass_seconds,
@@ -176,7 +214,9 @@ async def serve(
             one_pass = functools.partial(
                 run_pass, handler=handler, workspace_root=workspace_root
             )
-            return await _listen(config, one_pass, workspace_root)
+            return await _listen(
+                config, one_pass, workspace_root, directory=create_directory
+            )
         except AgentWakeRefusalError:
             raise
         except Exception as exc:  # the service boundary: a lost bus is waited out

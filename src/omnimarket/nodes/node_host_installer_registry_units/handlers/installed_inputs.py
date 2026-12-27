@@ -17,6 +17,7 @@ import shlex
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+from xml.parsers.expat import ExpatError
 
 from omnimarket.nodes.node_host_installer_registry_units.models.model_registry_units import (
     ModelRegistryUnitsRequest,
@@ -44,7 +45,13 @@ def unit_environment(path: Path) -> dict[str, str]:
                     name, _, value = pair.partition("=")
                     found[name] = value
         return found
-    except (OSError, ValueError, AttributeError, plistlib.InvalidFileException):
+    except (
+        OSError,
+        ValueError,
+        AttributeError,
+        plistlib.InvalidFileException,
+        ExpatError,
+    ):
         return {}
 
 
@@ -103,6 +110,10 @@ def with_installed_inputs(
     request: ModelRegistryUnitsRequest, unit: Mapping[str, Any]
 ) -> ModelRegistryUnitsRequest:
     """``request`` with each empty input it needs taken from the installed unit; a named input is kept."""
+    # Agent units run on an explicitly selected remote host. Never infer
+    # that destination from a service installed on the caller's machine.
+    if unit.get("kind") == "agent_wake_units":
+        return request
     home = Path(request.home)
     installed: dict[str, dict[str, str]] = {}
     for directory, suffix in (

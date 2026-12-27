@@ -7,9 +7,16 @@ It is host data, kept outside this repository and named by ``--agent-hosts-file`
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StringConstraints,
+    model_validator,
+)
 
 # A value written into a unit file or the apply script: one line, nothing else.
 _Line = Annotated[str, StringConstraints(pattern=r"^[^\r\n]+$")]
@@ -51,6 +58,17 @@ class ModelAgentWakeHost(BaseModel):
     # Account name to the overlay of the waker's `agent_wake` contract block, written as its settings file.
     wakers: dict[AgentName, dict[str, object]] = Field(default_factory=dict)
     turns: dict[AgentName, ModelAgentTurnUnit] = Field(default_factory=dict)
+    isolate_waker: StrictBool = False
+
+    @model_validator(mode="after")
+    def _check_isolated(self) -> Self:
+        if self.isolate_waker:
+            if len(self.wakers) != 1 or self.turns:
+                raise ValueError("an isolated install requires one waker and no turns")
+            name, settings = next(iter(self.wakers.items()))
+            if settings.get("agent_name") != name:
+                raise ValueError("the waker name must match agent_name")
+        return self
 
 
 class ModelAgentWakeHosts(BaseModel):

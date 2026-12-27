@@ -22,6 +22,9 @@ from importlib.resources import files
 
 import yaml
 
+from omnimarket.enums.enum_agent_message_verification_reason import (
+    EnumAgentMessageVerificationReason,
+)
 from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_message import (
     ModelAgentMessage,
 )
@@ -197,9 +200,20 @@ class HandlerAgentWake:
         ]
         for message in result.messages:
             newest = max(newest, message.sent_at)
+        awaiting_registration = 0
         for rejection in result.rejections:
             if rejection.sender is None:
                 continue
+            if (
+                rejection.reason is EnumAgentMessageVerificationReason.UNKNOWN_SENDER
+                and rejection.sender in config.allowed_senders
+                and (
+                    config.thread == _EVERY_THREAD or rejection.thread == config.thread
+                )
+            ):
+                # An unavailable directory and a missing row have the same result.
+                # Only a future verified read can start a turn for this record.
+                awaiting_registration += 1
             key = f"rejected:{rejection.sender}:{rejection.message_id or ''}"
             if key in state.handled:
                 continue
@@ -323,6 +337,10 @@ class HandlerAgentWake:
 
         # The next read starts at the oldest message still waiting, else the lookback before the newest one
         # seen; it never moves back, so a pruned id can never be read again.
+        if awaiting_registration:
+            # Rejections do not carry a trusted time. Pin the previous cursor while
+            # the record is retained. The normal safety pass retries the lookup.
+            waiting.append(since)
         next_since = (
             min(waiting)
             if waiting
@@ -347,6 +365,7 @@ class HandlerAgentWake:
             retry_after_seconds=retry_after,
             unverified=result.unverified,
             rejections=len(result.rejections),
+            awaiting_registration=awaiting_registration,
             state=state,
         )
 

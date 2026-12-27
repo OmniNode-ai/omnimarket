@@ -128,4 +128,9 @@ class ModelAgentWakeReport(BaseModel):
     retry_after_seconds: float | None = None
     unverified: int = 0
     rejections: int = 0
+    awaiting_registration: int = Field(
+        default=0,
+        ge=0,
+        description="Records awaiting another sender lookup, never admitted without verification.",
+    )
     state: ModelAgentWakeState
