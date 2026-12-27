@@ -315,6 +315,18 @@ def test_early_check_counts_correction_and_after_edit_stand_apart() -> None:
     assert _column(done, "a", "render") == ["caught", "truth_unknown", "truth_unknown"]
 
 
+def test_early_check_counts_local_rows_keep_the_recorded_phase() -> None:
+    rows = [_row("a", recorded_phase="first_render")]
+
+    assert [
+        _got(rows, check) for check in ("local_scope", "local_evidence", "base_control")
+    ] == [
+        [("first_render", "clear")],
+        [("first_render", "clear")],
+        [("first_render", "not_judged")],
+    ]
+
+
 def test_early_check_counts_no_complete_render_is_not_scorable() -> None:
     row = _row("a", renders=[_render(BOUND, declared_complete=False)])
     assert _got([row], "render") == [("first_render", "not_scorable")]

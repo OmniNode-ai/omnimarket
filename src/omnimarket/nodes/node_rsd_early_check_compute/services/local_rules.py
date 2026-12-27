@@ -46,6 +46,15 @@ class _CoreLabelRule(ModelTicketContract):
 normalise = _CoreLabelRule.normalise
 
 
+def readable(label: str) -> bool:
+    """False for a label whose number is too long for the interpreter to read."""
+    try:
+        normalise(label)
+    except ValueError:
+        return False
+    return True
+
+
 def scope_codes(delivers: tuple[str, ...] | None) -> set[EnumLocalCode]:
     if not delivers:
         return {EnumLocalCode.LIVE_SCOPE_UNKNOWN}
@@ -53,7 +62,7 @@ def scope_codes(delivers: tuple[str, ...] | None) -> set[EnumLocalCode]:
     seen: set[str] = set()
     for entry in delivers:
         label = entry.strip()
-        if AC_LABEL_RE.match(label) is None:
+        if AC_LABEL_RE.match(label) is None or not readable(label):
             codes.add(EnumLocalCode.BAD_LABEL)
         else:
             value = normalise(label)
@@ -75,13 +84,13 @@ def evidence_codes(
     for item in evidence.items:
         if item.binds_ac is not None:
             for entry in item.binds_ac:
-                if BINDS_AC_LABEL_RE.match(entry) is None:
+                if BINDS_AC_LABEL_RE.match(entry) is None or not readable(entry):
                     codes.add(EnumLocalCode.BAD_BIND_LABEL)
             for t in item.check_types:
                 if EnumDodCheckType(t) not in BINDS_AC_CHECK_TYPES:
                     codes.add(EnumLocalCode.FORBIDDEN_BIND_KIND)
         for label in item.delivered_by:
-            if AC_LABEL_RE.match(label.strip()) is None:
+            if AC_LABEL_RE.match(label.strip()) is None or not readable(label.strip()):
                 codes.add(EnumLocalCode.BAD_CARRY_LABEL)
     if (
         scope_codes(header.delivers) == {EnumLocalCode.DISTINCT_SCOPE}
@@ -111,13 +120,13 @@ def evidence_codes(
             integrated_ids = {
                 normalise(criterion.id)
                 for criterion in evidence.criteria
-                if criterion.integrated
+                if criterion.integrated and readable(criterion.id)
             }
             linked = False
             for item in evidence.items:
                 if item.binds_ac is None:
                     continue
-                bound = {normalise(x) for x in item.binds_ac}
+                bound = {normalise(x) for x in item.binds_ac if readable(x)}
                 if bound & integrated_ids and any(
                     is_integration_check_type(EnumDodCheckType(t))
                     for t in item.check_types
