@@ -25,6 +25,9 @@ from omnimarket.models.work_ledger_query import ModelWorkLedgerRowRecord
 from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
     work_ledger_query_replay as replay,
 )
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_caller_share import (
+    eviction_key,
+)
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_window_cache import (
     ModelRowsWindowCacheSettings,
 )
@@ -221,6 +224,8 @@ class ReadCache:
         self._entries: dict[tuple[object, ...], tuple[HeldRead, float]] = {}
         # when each entry was last asked or put: the entry used least recently is evicted (OMN-27234)
         self._used: dict[tuple[object, ...], float] = {}
+        # the caller that first put each entry, for its share of the capacity (OMN-24239)
+        self._owners: dict[tuple[object, ...], str] = {}
 
     def get(self, key: tuple[object, ...]) -> HeldRead | None:
         now = self._clock()
@@ -231,11 +236,12 @@ class ReadCache:
             if now - entry[1] > self._settings.ttl_seconds:
                 del self._entries[key]
                 self._used.pop(key, None)
+                self._owners.pop(key, None)
                 return None
             self._used[key] = now
             return entry[0]
 
-    def put(self, key: tuple[object, ...], held: HeldRead) -> None:
+    def put(self, key: tuple[object, ...], held: HeldRead, caller: str) -> None:
         """Hold ``held``, unless the hold already there is newer: an older read never replaces it."""
         now = self._clock()
         with self._lock:
@@ -248,9 +254,11 @@ class ReadCache:
                 return
             self._entries[key] = (held, now)
             self._used[key] = now
+            self._owners.setdefault(key, caller)
             while len(self._entries) > self._settings.max_read_windows:
-                oldest = min(self._entries, key=lambda k: self._used.get(k, 0.0))
+                oldest = eviction_key(self._owners, self._used)
                 del self._entries[oldest]
+                del self._owners[oldest]
                 self._used.pop(oldest, None)
 
 
