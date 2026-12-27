@@ -59,6 +59,7 @@ from omnimarket.nodes.node_projection_floor_integration.handlers.handler_floor_i
 from omnimarket.nodes.node_prove_running_workflow.handlers.integration_projection_reader import (
     read_integration_batch,
 )
+from tests.helpers.operating_limits import LimitsStore
 from tests.nodes.node_integration_reading_publish_effect.large_batch import (
     batch,
     records,
@@ -68,6 +69,17 @@ pytestmark = pytest.mark.unit
 
 SNAPSHOT = "onex.snapshot.projection.floor-integration.v1"
 COUNT = 200
+LIMITS_RECORD = "integration_publish_limits"
+# The test's own stored value; the live one is only in the settings store.
+FULL_COPY_INTERVAL_S = 10800
+
+
+@pytest.fixture(autouse=True)
+def stored_interval(operating_limits_store: LimitsStore) -> LimitsStore:
+    operating_limits_store.records[LIMITS_RECORD] = {
+        "full_copy_interval_s": FULL_COPY_INTERVAL_S
+    }
+    return operating_limits_store
 
 
 def _example(node: str) -> str:
@@ -281,7 +293,7 @@ def test_a_full_copy_in_parts_goes_out_on_the_declared_interval(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("KAFKA_MAX_REQUEST_SIZE", "100000")
-    interval_h = runtime._contract()["runtime"]["full_copy_interval_s"] // 3600
+    interval_h = FULL_COPY_INTERVAL_S // 3600
     topic = _Topic(monkeypatch, tmp_path)
     first = topic.run(_pass(0))
     assert len(first) > 1
@@ -296,6 +308,23 @@ def test_a_full_copy_in_parts_goes_out_on_the_declared_interval(
     folded = fold_publications(records(topic.sent), "integration")
     assert folded.envelope is not None
     assert folded.envelope.payload == _expected(due)
+
+
+def test_an_unread_interval_sends_a_full_copy_every_pass(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    stored_interval: LimitsStore,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    del stored_interval.records[LIMITS_RECORD]
+    topic = _Topic(monkeypatch, tmp_path)
+    topic.run(_pass(0))
+    with caplog.at_level(logging.WARNING):
+        (full,) = topic.run(_pass(1, changed=(7,)), "--incremental")
+
+    assert full.follows is None
+    assert len(_rows(full)) == COUNT
+    assert f"LIMITS_UNREAD: record={LIMITS_RECORD} " in caplog.text
 
 
 def test_a_lost_change_is_reported_and_the_next_pass_sends_a_full_copy(
@@ -615,7 +644,6 @@ def test_the_change_record_is_this_record() -> None:
 
 
 def test_a_full_copy_is_due_three_hours_after_the_last_one_and_not_before() -> None:
-    assert runtime._contract()["runtime"]["full_copy_interval_s"] == 10800
     held = FoldedPublication(_full(1, _state(a=1)), full_as_of=NOON)
     due = _full(3, _state(a=2))
     early = due.model_copy(update={"as_of": due.as_of - timedelta(seconds=1)})

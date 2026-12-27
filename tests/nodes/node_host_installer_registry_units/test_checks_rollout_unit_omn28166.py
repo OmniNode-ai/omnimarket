@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from importlib import import_module, resources
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -35,12 +36,22 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_checks_
     ModelLabChecksRolloutReceipt,
     ModelLabChecksRolloutRequest,
 )
+from tests.helpers.operating_limits import LimitsStore
 
 pytestmark = pytest.mark.unit
 
 UNIT = "lab-checks-rollout"
 KUBECONFIG_KEY = "LAB_CHECKS_K3S_DEPLOY_KUBECONFIG_B64"
 ALIASES = [{"ip": "192.0.2.1", "hostnames": ["broker.invalid"]}]
+LIMITS_RECORD = "lab_checks_rollout_limits"
+# The test's own stored value; the live one is only in the settings store.
+RUN_SECONDS = 480
+
+
+@pytest.fixture(autouse=True)
+def stored_run_limit(operating_limits_store: LimitsStore) -> LimitsStore:
+    operating_limits_store.records[LIMITS_RECORD] = {"run_seconds": RUN_SECONDS}
+    return operating_limits_store
 
 
 def _cronjob(
@@ -366,7 +377,7 @@ def test_the_node_declares_the_operation_and_its_settings() -> None:
     assert isinstance(getattr(handler, entry["handler"]["class"]), type)
     assert contract["config"]["lab_checks_rollout"] == {
         "namespace": "lab-checks",
-        "run_seconds": 480,
+        "limits_record": LIMITS_RECORD,
         "settings_store": {
             "deploy_kubeconfig": KUBECONFIG_KEY,
             "apply_command": "LAB_ROLLOUT_APPLY_COMMAND",
@@ -675,8 +686,7 @@ def test_a_run_whose_applies_hang_ends_before_the_units_bound_and_names_each(
     ]
     # Neither store key reaches a command's environment.
     assert bounds == [(300, {"KEPT": "yes"})] * 5 + [(180, {"KEPT": "yes"})]
-    declared = _contract()["config"]["lab_checks_rollout"]["run_seconds"]
-    assert declared < load_units()[UNIT]["schedule"]["run_timeout_s"]
+    assert load_units()[UNIT]["schedule"]["run_timeout_s"] > RUN_SECONDS
 
 
 def test_the_last_part_of_a_second_still_starts_a_command(
@@ -688,6 +698,41 @@ def test_the_last_part_of_a_second_still_starts_a_command(
     assert [seconds for seconds, _ in bounds] == [200, 200, 200, 200, 200, 200, 161, 1]
     assert code == 1
     assert [item["name"] for item in record["not_applied"]] == ["CronJob/brand-new"]
+
+
+@pytest.mark.parametrize(
+    "stored", [None, {}, {"run_seconds": 0}, {"run_seconds": 480, "other": 1}]
+)
+def test_a_run_whose_limit_is_unread_applies_nothing_and_records_why(
+    tmp_path: Path,
+    stored_run_limit: LimitsStore,
+    stored: dict[str, object] | None,
+) -> None:
+    stored_run_limit.records[LIMITS_RECORD] = stored
+    cluster = FakeCluster(live=LIVE)
+    code, record = _run(tmp_path, cluster)
+    assert code == 3
+    assert record["detail"].startswith(f"LIMITS_UNREAD: record={LIMITS_RECORD} ")
+    assert cluster.calls == []
+
+
+def test_a_host_that_declares_no_store_reads_the_limit_from_its_lanes_store(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stored_run_limit: LimitsStore,
+) -> None:
+    limits_module = "omnimarket.handlers.operating_limits"
+    asked: list[bool] = []
+
+    def lane_store(_environ: Mapping[str, str], *, files: bool) -> SimpleNamespace:
+        asked.append(files)
+        return SimpleNamespace(store=stored_run_limit)
+
+    monkeypatch.setattr(f"{limits_module}._process_store", lambda: None)
+    monkeypatch.setattr(f"{limits_module}.resolve_lane_overlay_store", lane_store)
+    code, record = _run(tmp_path, FakeCluster(live=LIVE))
+    assert code == 0, record
+    assert asked == [True]
 
 
 @pytest.mark.parametrize(

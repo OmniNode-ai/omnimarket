@@ -28,6 +28,8 @@ from omnibase_core.container import ModelONEXContainer
 from omnibase_core.utils.util_run_coro_sync import run_coro_sync
 
 from omnimarket.handlers.host_store_environment import host_store_environment
+from omnimarket.handlers.operating_limits import LimitsUnreadError, read_limits
+from omnimarket.models.model_operating_limits import ModelLabChecksRolloutLimits
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
     LabRolloutCommandError,
     LabRolloutConfigError,
@@ -138,14 +140,17 @@ def main(
         sys.stderr.write("--state-dir is required for a run\n")
         return EXIT_UNREADABLE
     base_env = {k: v for k, v in environ.items() if k not in set(keys.values())}
-    within_run = _WithinRun(
-        lambda seconds: runner or SubprocessCommandPort(seconds, base_env),
-        run_seconds=declared["run_seconds"],
-        command_seconds=args.command_timeout_seconds,
-    )
-    ctx = LabRolloutContext(StoreSettingsReader(environ), keys, within_run)
     reading: dict[str, object] = {"ran_at": datetime.now(UTC).isoformat()}
     try:
+        limits = read_limits(
+            declared["limits_record"], ModelLabChecksRolloutLimits, host_files=True
+        )
+        within_run = _WithinRun(
+            lambda seconds: runner or SubprocessCommandPort(seconds, base_env),
+            run_seconds=limits.run_seconds,
+            command_seconds=args.command_timeout_seconds,
+        )
+        ctx = LabRolloutContext(StoreSettingsReader(environ), keys, within_run)
         command = ctx.value("apply_command")
         # The manifests sit beside the apply script the lab rollout runs, in a directory named after their namespace.
         overlay = Path(_flag(command, "--script")).parent
@@ -158,6 +163,9 @@ def main(
                 namespace=declared["namespace"],
             )
         )
+    except LimitsUnreadError as exc:
+        code = EXIT_UNREADABLE
+        reading["detail"] = str(exc)
     except LabRolloutConfigError as exc:
         code = EXIT_UNREADABLE
         reading["detail"] = f"a setting is not bound: {exc}"
