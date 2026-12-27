@@ -25,6 +25,9 @@ _REPEATED_FLOOR_RULES_RE = re.compile(
 _GIVE_BACK_LABEL_RE = re.compile(
     r"(?:rubric_failed|pre_filter_rejected|score_below_required_bar|acceptance_criteria_failed): "
 )
+# The class scorer refuses an answer the gate passed with one whole entry per criterion. An entry with more than a name
+# after the label is the orchestrator's sentence above, or text that is no name.
+_SCORER_CRITERION_RE = re.compile(rf"rubric_failed: ({_CHECK_NAME_RE.pattern})")
 _FAILURES_MARKER = "; failures="
 _DECIDING_RULES_MARKER = " deciding_rules="
 
@@ -51,14 +54,17 @@ def failed_check_names(
 
     Failed rule evaluations and recorded check names come first. A gate
     decision that names neither is named by its reason categories, or by the rules the orchestrator's reason lists.
+    The criteria the class scorer refused are named either way: a failed rule that only scores did not decide.
     """
     named = [
         *(evaluation.rule for evaluation in rule_evaluations if not evaluation.passed),
         *check_names,
     ]
     names = [name for name in named if _CHECK_NAME_RE.fullmatch(name)]
-    if not named:
-        for reason in failure_reasons:
+    for reason in failure_reasons:
+        if criterion := _SCORER_CRITERION_RE.fullmatch(reason):
+            names.append(criterion.group(1))
+        elif not named:
             if rules := _listed_rules(reason):
                 names.extend(rule for rule in rules if _CHECK_NAME_RE.fullmatch(rule))
             elif match := _REASON_CATEGORY_RE.match(reason):

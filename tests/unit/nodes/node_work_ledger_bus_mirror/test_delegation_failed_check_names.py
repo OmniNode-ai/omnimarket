@@ -317,3 +317,90 @@ def test_mirror_names_failed_checks_never_reads_rules_from_answer_text(
 
     assert not any(cell.startswith("failed_checks=") for cell in cells)
     assert "SECRET" not in " | ".join(cells)
+
+
+def test_mirror_names_failed_checks_omits_a_listed_rule_that_is_not_a_name() -> None:
+    """A caller's own criterion is a sentence; the orchestrator lists it beside its rules."""
+    cells = _cells(
+        status="failed",
+        quality_gates_failed=[
+            "acceptance_criteria_failed: actual_score=0.900 "
+            f"deciding_rules=accurate,must say {ANSWER}; failures=x"
+        ],
+    )
+    assert "failed_checks=accurate" in cells
+    assert "SECRET" not in " | ".join(cells)
+
+
+@pytest.mark.parametrize(
+    "ceiling",
+    [
+        (),
+        (
+            "above_measured_correct_ceiling: input 9000 tokens > lab research "
+            "ceiling 8169 (overlay key a.b.c); scorer FAIL",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "field", ["quality_gates_failed", "failed_acceptance_criteria"]
+)
+def test_mirror_names_failed_checks_of_a_scorer_refusal(
+    ceiling: tuple[str, ...], field: str
+) -> None:
+    """The class scorer names each criterion in a reason of its own."""
+    cells = _cells(
+        status="failed",
+        terminal_failure_cause="returned_to_caller",
+        **{
+            field: [
+                *ceiling,
+                "rubric_failed: cites_sources",
+                "rubric_failed: claims_traceable",
+            ]
+        },
+    )
+    assert "failed_checks=cites_sources,claims_traceable" in cells
+
+
+def test_mirror_names_failed_checks_of_a_scorer_refusal_beside_a_rule_that_only_scores() -> (
+    None
+):
+    """The gate passed the answer, so the failed rule in its record decided nothing."""
+    cells = _cells(
+        status="failed",
+        terminal_failure_cause="returned_to_caller",
+        attempts=[
+            _attempt(
+                checks_evaluated=[
+                    {**_evaluation("concise", passed=False), "enforcement": "scored"}
+                ],
+                checks_failed=["concise"],
+                fail_category="rubric_failed",
+                failure_reasons=[
+                    f"MALFORMED: {ANSWER}",
+                    "rubric_failed: cites_sources",
+                ],
+            )
+        ],
+    )
+    assert "failed_checks=concise,cites_sources" in cells
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        f"rubric_failed: {ANSWER}",
+        "rubric_failed: SECRET-ANSWER-TEXT and more",
+        "rubric_failed: SECRET-ANSWER-TEXT\n",
+        "the reply said rubric_failed: SECRET-ANSWER-TEXT",
+        f"rubric_failed: {'SECRET' * 14}",
+    ],
+)
+def test_mirror_names_failed_checks_reads_a_scorer_criterion_from_a_whole_entry_only(
+    reason: str,
+) -> None:
+    cells = _cells(status="failed", quality_gates_failed=[reason])
+
+    assert not any(cell.startswith("failed_checks=") for cell in cells)
+    assert "SECRET" not in " | ".join(cells)

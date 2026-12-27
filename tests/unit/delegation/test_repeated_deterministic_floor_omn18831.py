@@ -6,20 +6,27 @@ import asyncio
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import pytest
 from pydantic import BaseModel
 
+from omnimarket.delegation.rubric import attempt_verdict
+from omnimarket.delegation.rubric.contract_loader import load_delegation_class_rubrics
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
+from omnimarket.handlers.routing import measured_correct_ceiling
 from omnimarket.handlers.routing.delegation_backend_resolution import (
     ModelResolvedDelegationBackend,
 )
 from omnimarket.inference.task_class_authority import load_task_class_authority
+from omnimarket.models.delegation.wire.model_attempt_rubric_verdict import (
+    ModelAttemptRubricVerdict,
+)
 from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
     ModelDelegateSkillTerminalProjection,
 )
+from omnimarket.models.ranges import EnumRangeVerdict
 from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate_skill import (
     ModelDelegateSkillRequest,
     _response_from_result,
@@ -351,6 +358,60 @@ def test_mirror_names_failed_checks_of_a_give_back_by_the_reply_checks(
 
     assert "failed_checks=WEAK_OUTPUT,REFUSAL" in row
     assert "cannot" not in " | ".join(row)
+
+
+@pytest.mark.parametrize("above_ceiling", [False, True])
+@pytest.mark.parametrize("outcome", ["FAIL", "UNDETERMINED"])
+def test_mirror_names_failed_checks_of_a_give_back_by_the_class_scorer(
+    ladder: tuple[hw.HandlerDelegationWorkflow, UUID],
+    monkeypatch: pytest.MonkeyPatch,
+    above_ceiling: bool,
+    outcome: Literal["FAIL", "UNDETERMINED"],
+) -> None:
+    """The gate passes the answer and the class scorer refuses it (OMN-18925)."""
+    handler, cid = ladder
+    monkeypatch.setattr(hw, "tier_max_retries", lambda _tier: 0)
+    monkeypatch.setattr(hw, "next_eligible_tier", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(hw, "sibling_backend_available_in_tier", lambda *_a: None)
+    contract = load_delegation_class_rubrics()
+    monkeypatch.setattr(
+        hw,
+        "record_attempt_rubric_verdict",
+        lambda **_: ModelAttemptRubricVerdict(
+            rubric_version=contract.rubric_version,
+            task_class="code_generation",
+            outcome=outcome,
+            failed_criteria=("cites_sources",) if outcome == "FAIL" else (),
+            undetermined_criteria=("claims_traceable",),
+        ),
+    )
+    if above_ceiling:
+        monkeypatch.setattr(
+            measured_correct_ceiling,
+            "exceeds_measured_correct_ceiling",
+            lambda *_args: True,
+        )
+        monkeypatch.setattr(
+            measured_correct_ceiling,
+            "measured_correct_ceiling",
+            lambda *_args, **_kwargs: 5,
+        )
+    else:
+        raw = contract.model_dump(mode="json")
+        raw["false_pass_status"]["code_generation"] = EnumRangeVerdict.MET.value
+        decided = type(contract).model_validate(raw)
+        monkeypatch.setattr(attempt_verdict, "_load_contract", lambda: decided)
+    events = _answer(handler, cid, passed=True)
+    failed = next(event for event in events if isinstance(event, ModelDelegationFailed))
+    assert failed.failure_reason.startswith("rubric_failed: ")
+    assert ("above_measured_correct_ceiling" in failed.failure_reason) is above_ceiling
+
+    row = _row_of_give_back(cid, failed)
+
+    names = (
+        "cites_sources,claims_traceable" if outcome == "FAIL" else "claims_traceable"
+    )
+    assert f"failed_checks={names}" in row
 
 
 @pytest.mark.parametrize(
