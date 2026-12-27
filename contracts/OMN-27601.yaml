@@ -32,6 +32,14 @@ requirements:
     acceptance:
       - id: "AC14"
         statement: "AC14: isolated: the batch ingest door publishes to the broker of the lane file its own settings record names, also when the runtime exports another lane file for its other nodes, and the exported one is left as it was -- falsifier: uv run pytest tests/nodes/node_gateway_batch_ingest_effect/test_lifespan_lane_declaration.py -q fails at the merge base and passes on the change"
+context:
+  ac_binding_provenance:
+    dod-omn27601-door-own-lane-file:
+      - label: "AC14"
+        criterion_hash: "sha256:5b9bda2b80cc1d363ff2f2fa21b4495e805a4d900510f065bf9a3bbfb600fa58"
+        proposed_by: "lane=custstart2-1940"
+        accepted_by: "lane=devnext3-0005"
+        accepted_at: "2026-12-27T01:18:26Z"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -103,12 +111,6 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_gateway_batch_ingest_effect/test_lifespan_lane_declaration.py -q --no-cov"
         cwd: "."
-    ac_bindings:
-      - label: "AC14"
-        criterion_hash: "sha256:5b9bda2b80cc1d363ff2f2fa21b4495e805a4d900510f065bf9a3bbfb600fa58"
-        proposed_by: "lane=custstart2-1940"
-        accepted_by: "lane=devnext3-0005"
-        accepted_at: "2026-12-27T01:18:26Z"
   - id: "dod-omn27601-deploy-probe"
     description: >-
       Deploy probe: the node package list of the checked-out commit on the remote no longer holds the command door, which the
