@@ -14,11 +14,12 @@ description: >
   name a changed file. CI runs the rest of its selection. A red the base shows too is not counted.
   An added evidence item whose pytest run also passes on the merge base with the change's test files
   is NOT-READY.
-  A contract whose delivers list differs from the one the job was given is NOT-READY, with the labels
-  named. The job's lane name, set by its launcher, picks its newest CLAIM on the ticket among the rows
-  read once from the work ledger query node; the list and the parent lane come from that stored row,
-  and the parent's later approval replaces the list whole. No file is read. An unread list is noted
-  and changes no verdict.
+  A contract that delivers less than the job was given is NOT-READY, with the missing labels named;
+  a label delivered beyond the given list is named in a note, with the job that holds it where the
+  same answer shows one, and never stops. The job's lane name, set by its launcher, picks its newest
+  CLAIM on the ticket among the rows read once from the work ledger query node; the list and the
+  parent lane come from that stored row, and the parent's later approval replaces the list whole.
+  No file is read. An unread list is noted and changes no verdict.
   A missing contract, a refused command and the time limit are CANNOT-CHECK, never READY.
 input_model:
   name: ModelRsdHandoverCheckRequest

@@ -189,14 +189,17 @@ def _run(
     return HandlerRsdHandoverCheck().handle(request)
 
 
-def _stops(result: ModelRsdHandoverCheckResult, missing: str, added: str) -> None:
-    assert result.line == (
-        f"RSD-HANDOVER NOT-READY item={ITEM}missing={missing}:added={added}"
-    ), result
+def _stops(result: ModelRsdHandoverCheckResult, missing: str) -> None:
+    assert result.line == f"RSD-HANDOVER NOT-READY item={ITEM}missing={missing}", result
+
+
+def _also(result: ModelRsdHandoverCheckResult) -> list[str]:
+    return [n for n in result.notes if n.startswith("also delivers")]
 
 
 def _ready(result: ModelRsdHandoverCheckResult, note: str = "") -> None:
     assert result.line == "RSD-HANDOVER READY", result
+    assert _also(result) == [], result.notes
     said = [n for n in result.notes if NOTE in n or "approval" in n or "labels" in n]
     if note:
         assert any(note in n for n in said), result.notes
@@ -210,13 +213,13 @@ def test_delivers_differs_names_a_missing_label(
     stored = _Stored([_claim("AC1,AC2", stored=True)])
     result = _run(tmp_path, monkeypatch, stored)
 
-    _stops(result, "AC2", "")
+    _stops(result, "AC2")
     assert "AC2" in result.tail
     [asked] = stored.asked
     assert asked.ticket == "OMN-1"
 
 
-def test_delivers_differs_names_an_added_label(
+def test_delivers_differs_names_an_added_label_and_does_not_stop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     result = _run(
@@ -226,19 +229,95 @@ def test_delivers_differs_names_an_added_label(
         contract=_contract(delivers='["AC1", "AC7"]'),
     )
 
-    _stops(result, "", "AC7")
+    assert result.line == "RSD-HANDOVER READY", result
+    assert _also(result) == ["also delivers AC7, not given to this job"], result.notes
 
 
-def test_delivers_differs_names_both(
+def test_delivers_differs_stops_the_missing_label_and_names_the_extra_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _run(tmp_path, monkeypatch, _Stored([_claim("AC2", stored=True)]))
+
+    _stops(result, "AC2")
+    assert _also(result) == ["also delivers AC1, not given to this job"], result.notes
+
+
+@pytest.mark.parametrize("cut", [False, True], ids=["complete", "cut-off"])
+def test_delivers_differs_the_line_names_the_job_that_holds_an_extra_label(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: bool
+) -> None:
+    stored = _Stored(
+        [
+            _claim("AC1", stored=True),
+            _claim("ac-07", stored=True, lane="job-beta", req="peer"),
+        ],
+        truncated=cut,
+    )
+    result = _run(
+        tmp_path,
+        monkeypatch,
+        stored,
+        contract=_contract(delivers='["AC1", "AC7", "AC8"]'),
+    )
+
+    assert result.line == "RSD-HANDOVER READY", result
+    assert _also(result) == [
+        "also delivers AC7, AC8, not given to this job; AC7 is on the CLAIM of job-beta"
+    ], result.notes
+
+
+def test_delivers_differs_a_missing_label_another_job_holds_still_stops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored = _Stored(
+        [
+            _claim("AC1,AC2", stored=True),
+            _claim("AC2", stored=True, lane="job-beta", req="peer"),
+        ]
+    )
+    result = _run(tmp_path, monkeypatch, stored)
+
+    _stops(result, "AC2")
+
+
+def test_delivers_differs_stops_another_label_of_the_same_length(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     result = _run(
         tmp_path,
         monkeypatch,
-        _Stored([_claim("AC2", stored=True)]),
+        _Stored([_claim("AC1", stored=True)]),
+        contract=_contract(delivers='["ac-02"]'),
+        ticket=_Ticket(*TWO),
     )
 
-    _stops(result, "AC2", "AC1")
+    _stops(result, "AC1")
+
+
+def test_delivers_differs_takes_ac_01_for_ac1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _run(
+        tmp_path,
+        monkeypatch,
+        _Stored([_claim("AC1", stored=True)]),
+        contract=_contract(delivers='["ac-01"]'),
+    )
+
+    _ready(result)
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["as-written", "reversed"])
+def test_delivers_differs_the_newest_of_two_claims_of_this_job_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, order: int
+) -> None:
+    claims = [
+        _claim("AC1", stored=True, req="first", run="run-0"),
+        _claim("AC1,AC2", stored=True, stamp=T_LATER),
+    ]
+    result = _run(tmp_path, monkeypatch, _Stored(claims[::order]))
+
+    _stops(result, "AC2")
 
 
 def test_delivers_differs_is_silent_on_the_same_set_in_another_order_and_spelling(
@@ -255,40 +334,45 @@ def test_delivers_differs_is_silent_on_the_same_set_in_another_order_and_spellin
     _ready(result)
 
 
-@pytest.mark.parametrize(
-    "contract", [_contract(delivers="[]"), "no-list"], ids=["empty", "absent"]
-)
+def _no_list(shape: str) -> str:
+    """The fixture with an empty delivers list, or none, and no pinned criteria."""
+    text = _contract(delivers="[]").replace("evidence_requirements", "x_unpinned")
+    if shape == "absent":
+        text = text.replace("delivers: []\n", "")
+        assert "delivers:" not in text
+    return text
+
+
+@pytest.mark.parametrize("shape", ["empty", "absent"])
 def test_delivers_differs_an_empty_or_absent_list_means_every_live_criterion(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, contract: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str
 ) -> None:
-    if contract == "no-list":
-        contract = _contract().replace('delivers: ["AC1"]\n', "")
-        assert "delivers:" not in contract
     result = _run(
         tmp_path,
         monkeypatch,
         _Stored([_claim("AC1", stored=True)]),
-        contract=contract,
+        contract=_no_list(shape),
         ticket=_Ticket("AC1: the file holds the value"),
     )
 
-    _ready(result)
+    assert "delivers-differs" not in result.line, result
+    assert _also(result) == [], result.notes
 
 
-def test_delivers_differs_an_empty_list_beside_a_shorter_authorised_list(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("shape", ["empty", "absent"])
+def test_delivers_differs_an_empty_or_absent_list_stops_a_label_the_ticket_lacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str
 ) -> None:
     result = _run(
         tmp_path,
         monkeypatch,
         _Stored([_claim("AC1", stored=True)]),
-        contract=_contract(delivers="[]").replace(
-            "evidence_requirements", "x_unpinned"
-        ),
-        ticket=_Ticket(*TWO),
+        contract=_no_list(shape),
+        ticket=_Ticket("AC2: the second behaviour"),
     )
 
-    assert result.item == f"{ITEM}missing=:added=AC2", result
+    _stops(result, "AC1")
+    assert _also(result) == ["also delivers AC2, not given to this job"], result.notes
 
 
 def test_delivers_differs_is_judged_for_a_contract_unchanged_since_the_base(
@@ -302,7 +386,7 @@ def test_delivers_differs_is_judged_for_a_contract_unchanged_since_the_base(
         ticket=_Ticket(*TWO),
     )
 
-    _stops(result, "AC2", "")
+    _stops(result, "AC2")
 
 
 def test_delivers_differs_an_unread_ticket_gives_a_note_and_keeps_the_verdict(
@@ -322,27 +406,40 @@ def test_delivers_differs_an_unread_ticket_gives_a_note_and_keeps_the_verdict(
     assert any("ticket labels not read" in note for note in result.notes), result
 
 
+def test_delivers_differs_judges_an_explicit_list_with_the_ticket_unread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _run(
+        tmp_path,
+        monkeypatch,
+        _Stored([_claim("AC1,AC2", stored=True)]),
+        ticket=_Ticket(reason="the bus is away"),
+    )
+
+    _stops(result, "AC2")
+
+
 def test_delivers_differs_stops_an_appended_label_that_is_not_delivered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stored = _Stored([_claim("AC1", stored=True), _approval("AC1,AC9")])
     result = _run(tmp_path, monkeypatch, stored)
 
-    _stops(result, "AC9", "")
+    _stops(result, "AC9")
 
 
-def test_delivers_differs_stops_despite_a_stated_reason_in_the_contract(
+def test_delivers_differs_a_stated_reason_excuses_no_missing_label(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    reasoned = _contract(delivers='["AC1", "AC3"]') + "\n# AC3 came in for a reason\n"
+    reasoned = _contract() + "\n# AC2 was left out for a reason\n"
     result = _run(
         tmp_path,
         monkeypatch,
-        _Stored([_claim("AC1", stored=True)]),
+        _Stored([_claim("AC1,AC2", stored=True)]),
         contract=reasoned,
     )
 
-    _stops(result, "", "AC3")
+    _stops(result, "AC2")
 
 
 def test_delivers_differs_takes_a_real_incoming_approval(
@@ -367,7 +464,7 @@ def test_delivers_differs_the_last_approval_replaces_the_list_whole(
     )
     result = _run(tmp_path, monkeypatch, stored)
 
-    _stops(result, "AC3", "")
+    _stops(result, "AC3")
 
 
 @pytest.mark.parametrize(
@@ -415,13 +512,22 @@ def test_delivers_differs_unread_rows_give_a_note_and_no_stop(
     _ready(result, "approvals not read")
 
 
-def test_delivers_differs_a_cut_off_answer_gives_a_note_and_no_stop(
+def test_delivers_differs_a_cut_off_answer_that_holds_the_claim_still_stops(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stored = _Stored([_claim("AC2", stored=True)], truncated=True)
+    stored = _Stored([_claim("AC1,AC2", stored=True)], truncated=True)
     result = _run(tmp_path, monkeypatch, stored)
 
-    _ready(result, "approvals not read")
+    _stops(result, "AC2")
+
+
+def test_delivers_differs_a_cut_off_answer_without_the_claim_is_not_judged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored = _Stored([_claim("AC2", stored=True, lane="job-beta")], truncated=True)
+    result = _run(tmp_path, monkeypatch, stored)
+
+    _ready(result, "no stored CLAIM")
 
 
 @pytest.mark.parametrize(
@@ -492,7 +598,7 @@ def test_delivers_differs_order_fields_decide_one_second(
     stored = _Stored([_claim("AC1", stored=True), *approvals], ordered=True)
     result = _run(tmp_path, monkeypatch, stored)
 
-    _stops(result, "AC2" if flip else "AC3", "")
+    _stops(result, "AC2" if flip else "AC3")
 
 
 def test_delivers_differs_reads_the_jobs_own_claim_among_others(
@@ -571,7 +677,7 @@ def test_delivers_differs_reads_the_claim_the_launcher_really_generates(
         built.model_copy(update={"correlation_id": uuid.uuid4()})
     )
 
-    _stops(result, "AC2", "")
+    _stops(result, "AC2")
 
 
 def test_delivers_differs_ignores_an_approval_before_the_claim_in_ledger_order(

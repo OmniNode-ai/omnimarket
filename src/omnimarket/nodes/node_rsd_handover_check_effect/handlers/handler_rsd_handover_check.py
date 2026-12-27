@@ -61,6 +61,9 @@ from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
 from omnimarket.nodes.node_rsd_early_check_compute.services.early_rules import (
     judge_sets,
 )
+from omnimarket.nodes.node_rsd_early_check_compute.services.local_rules import (
+    normalise,
+)
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     EnumHandoverVerdict,
     ModelRsdHandoverCheckRequest,
@@ -81,7 +84,6 @@ from omnimarket.nodes.node_rsd_handover_check_effect.services.criteria_at_head i
 from omnimarket.nodes.node_rsd_handover_check_effect.services.repository_tests import (
     plan_tests,
 )
-from omnimarket.occ_contract_pin import canonical_ac_label
 
 Part = tuple[str, Callable[[], list[Red]]]
 
@@ -289,13 +291,23 @@ class HandlerRsdHandoverCheck:
         rel: str,
         notes: list[str],
     ) -> None:
-        """NOT-READY when the contract delivers other labels than the job was given.
+        """NOT-READY when the contract delivers less than the job was given.
 
-        Whatever cannot be read is a note and no judgment: it stops no hand-over.
+        A label delivered beyond the given list is named in a note and never stops: the
+        contract lists what every job of the change delivers. Whatever cannot be read is a
+        note and no judgment.
         """
         try:
-            given = _given_list(request, notes)
+            given, rows = _given_list(request, notes)
             delivered = _delivered_labels(request, path)
+            lane = request.job_record.lane if request.job_record else ""
+            extra = tuple(label for label in delivered if label not in given)
+            if extra:
+                peers = _peer_holders(rows, extra, lane, request.ticket)
+                notes.append(
+                    f"also delivers {', '.join(extra)}, not given to this job"
+                    + (f"; {', '.join(peers)}" if peers else "")
+                )
         except _UnreadListError as exc:
             notes.append(str(exc))
             return
@@ -304,18 +316,20 @@ class HandlerRsdHandoverCheck:
                 f"authorised list not read: the comparison raised {type(exc).__name__}"
             )
             return
-        # No appended label and no stated reason excuses a difference at the hand-over.
+        # The delivered side is cut to the given labels, so no extra one reaches the rule; and
+        # no appended label or stated reason excuses a missing one.
+        kept = tuple(label for label in delivered if label in given)
         if all(
             found.verdict.value != "contradiction"
-            for found in judge_sets(given, delivered, (), None)
+            for found in judge_sets(given, kept, (), None)
         ):
             return
         missing = ",".join(label for label in given if label not in delivered)
-        added = ",".join(label for label in delivered if label not in given)
         raise NotReadyError(
-            f"{rel}:delivers-differs:missing={missing}:added={added}",
-            f"The job was given {','.join(given)} and {rel} delivers {','.join(delivered)}. "
-            "Deliver the given list, or ask the parent lane to approve another one.",
+            f"{rel}:delivers-differs:missing={missing}",
+            f"The job was given {','.join(given)} and {rel} delivers "
+            f"{','.join(delivered)}. Deliver every given label, or ask the parent lane "
+            "to approve another list.",
         )
 
     def _static_contract_checks(
@@ -428,14 +442,47 @@ def _own_claim(
 
 
 def _labels_of(cell: str) -> tuple[str, ...]:
+    """The labels of a comma list in one spelling, by the existing label rule."""
     words = (word.strip() for word in cell.split(","))
-    return tuple(dict.fromkeys(canonical_ac_label(w) or w.upper() for w in words if w))
+    return tuple(dict.fromkeys(normalise(w).upper() for w in words if w))
+
+
+def _peer_holders(
+    rows: tuple[ModelWorkLedgerRowRecord, ...],
+    extra: tuple[str, ...],
+    lane: str,
+    ticket: str,
+) -> tuple[str, ...]:
+    """Which other job's CLAIM in the same answer holds each extra label, where one does."""
+    holders: dict[str, str] = {}
+    for row in rows:
+        if " | CLAIM | " not in row.raw_row:
+            continue
+        try:
+            parsed = parse_ledger_row(row.raw_row)
+            peer = parsed.row_lane
+            if peer == lane or ticket not in parsed.tickets:
+                continue
+            held = _labels_of(_cell(row.raw_row, "delivers") or "")
+        except (LedgerRowRefusalError, ValueError):
+            continue  # an unread peer row only leaves the job's name out
+        for label in held:
+            holders.setdefault(label, peer or "")
+    return tuple(
+        f"{label} is on the CLAIM of {holders[label]}"
+        for label in extra
+        if holders.get(label)
+    )
 
 
 def _given_list(
     request: ModelRsdHandoverCheckRequest, notes: list[str]
-) -> tuple[str, ...]:
-    """The list the job was given: the stored CLAIM's, or the parent's last approval of it."""
+) -> tuple[tuple[str, ...], tuple[ModelWorkLedgerRowRecord, ...]]:
+    """The list the job was given (the stored CLAIM's, or the parent's last approval of it),
+    with the rows of the one answer it was read from.
+
+    A cut-off answer that holds the job's CLAIM still gives the list.
+    """
     record = request.job_record
     if record is None or not record.lane:
         raise _UnreadListError("authorised list not read: no lane name")
@@ -452,8 +499,8 @@ def _given_list(
             bus_lane=request.ticket_bus_lane,
             timeout_s=clamp_to_budget(request.ticket_read_timeout_s),
         )
-        if result.error or result.status != "ok" or result.truncated:
-            raise ValueError("the answer was refused or cut off")
+        if result.error or result.status != "ok":
+            raise ValueError("the answer was refused")
     except Exception as exc:
         raise _UnreadListError(
             f"authorised list not read: approvals not read ({type(exc).__name__})"
@@ -468,7 +515,7 @@ def _given_list(
         )
     approval = _last_approval(claim, result.rows, lane, ticket)
     if approval is None:
-        return _labels_of(cell)
+        return _labels_of(cell), result.rows
     writer = _cell(approval.raw_row, "principal")
     on_claim_host = not record.host or record.host == _cell(claim.raw_row, "host")
     if not writer or not login or writer == login or not on_claim_host:
@@ -477,7 +524,7 @@ def _given_list(
             "told apart from the job's host"
         )
     notes.append("delivers list taken from the parent lane's last approval")
-    return _labels_of(_cell(approval.raw_row, "delivers") or "")
+    return _labels_of(_cell(approval.raw_row, "delivers") or ""), result.rows
 
 
 def _is_approval(row: str, parent: str, lane: str, ticket: str) -> bool:

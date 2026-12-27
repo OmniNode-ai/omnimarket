@@ -8,7 +8,7 @@ summary: >-
   question a verdict with the labels it names. It prints and refuses nothing. Stage B calls the hand-over check's own
   contract function. Three local checks of one recorded contract file and a frozen-manifest count stand beside
   them, in observation only. AC4, the replay over recorded jobs, stays open. The hand-over check stops a job
-  whose contract delivers other labels than the job was given (AC5), the list being read from the stored
+  whose contract delivers less than the job was given (AC5), the list being read from the stored
   work record.
 delivers: [AC5]
 is_seam_ticket: false
@@ -46,7 +46,7 @@ requirements:
       - id: AC3
         statement: "AC3: an unbound criterion and an invalid mapping of a rendered contract are named by the existing hand-over function"
   - id: req-omn28584-handover-delivers
-    statement: A job whose contract delivers other labels than the job was given is stopped before the hand-over.
+    statement: A job whose contract delivers less than the job was given is stopped before the hand-over.
     acceptance:
       - id: AC5
         statement: "AC5: the hand-over check names a delivered list that differs from the one the job was given, read from the stored work record, and never stops a job whose given list could not be read"
