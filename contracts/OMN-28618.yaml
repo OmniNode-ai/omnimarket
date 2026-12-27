@@ -15,8 +15,9 @@ context:
     dod-omn28618-ac1-sizes-and-alarm:
       - label: AC1
         criterion_hash: "sha256:140e5414d7af2f41339fb299c128b21b50ccb2d0401e4c8be6c984ad28f69adf"
-        accepted_by: lane=q-dbsizes28618-1102
-        accepted_at: "2026-12-27T11:54:00Z"
+        proposed_by: lane=q-dbsizes28618-1102
+        accepted_by: lane=q-rd9390c-1409
+        accepted_at: "2026-12-27T14:45:18Z"
 requirements:
   - id: req-sizes-and-alarm
     statement: "The sweep answers table sizes and an unbound cleanup raises a named alarm."
