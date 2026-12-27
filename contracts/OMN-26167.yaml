@@ -13,6 +13,13 @@ delivers: ["AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26167-changes-and-full-copy:
+      - label: "AC7"
+        criterion_hash: "sha256:fb6c545322cb8204fc30c7f9c00b81a737f3de94dc5487624ddc277737c92758"
+        accepted_by: "lane=reader-0518"
+        accepted_at: "2026-12-27T08:42:25Z"
 requirements:
   - id: "req-omn26167-parts"
     statement: >-
