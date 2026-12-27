@@ -3,8 +3,7 @@ ticket_id: OMN-24239
 title: Each open host drift item past its limit gets one owned fix lane
 summary: A new effect node reads the host drift checker's open items, renders each as the FRICTION row the alarm owner responder reads, and starts one lane per cause that no live lane covers, through the remote-lane runner. The runner path, the bounds, the actor and the paths are the node's overlay; the unit that runs it is declared in the registry units installer, so the dispatch command is no longer set by hand.
 delivers:
-- AC35
-- AC38
+- AC49
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -60,6 +59,11 @@ requirements:
   acceptance:
   - id: AC38
     statement: 'AC38: isolated: the history import node splits a planned history into one request per window and applies a request that carries its rows with no file present, and a request naming both or neither source is refused -- falsifier: uv run pytest tests/nodes/node_work_ledger_history_import_effect -q -k "carried_plan or one_source" fails at the merge base and passes on the change'
+- id: req-omn24239-named-read-narrowed
+  statement: A rows read that names a ticket or a pull request, with a start, is narrowed in the store and keeps its own held window.
+  acceptance:
+  - id: AC49
+    statement: 'AC49: isolated: a rows read of the work record that names a ticket or a pull request, with a start, asks the store only for rows that hold that name, keeps its own held window, and leaves the held window of an unfiltered read in place -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_ticket_read_narrowed_omn24239.py -q fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The tests of the owner dispatch node and of its installer unit pass.
@@ -292,3 +296,19 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_work_ledger_history_import_effect -q --no-cov -n 0 -p no:cacheprovider -k "carried_plan or one_source"
     cwd: .
+- id: dod-omn24239-named-read-narrowed
+  description: A ticket or pull request read with a start asks the store with that name, holds its own window and leaves the unfiltered window in place; the row bound counts the narrowed rows and the answer equals the unnarrowed one. The new cases fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC49
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_ticket_read_narrowed_omn24239.py -q --no-cov -n 0 -p no:cacheprovider
+    cwd: .
+- id: dod-omn24239-named-read-integration-proof
+  description: Run the narrowed ticket read test on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24239-named-read --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_ticket_read_narrowed_omn24239.py -q --no-cov -n 0
