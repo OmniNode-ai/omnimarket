@@ -78,7 +78,11 @@ class _Clock:
 @pytest.mark.parametrize("layout", ["one-flat-folder", "many-folders"])
 @pytest.mark.parametrize(
     ("class_name", "kept"),
-    [("lab_run", "; the walks are kept for the next run"), ("worktrees", "")],
+    [
+        ("uv_cache", "; the walks are kept for the next run"),
+        ("lab_run", "; the walks are kept for the next run"),
+        ("worktrees", ""),
+    ],
 )
 def test_one_slow_entry_does_not_make_the_scan_run_past_its_share(
     tmp_path: Path,
@@ -88,7 +92,9 @@ def test_one_slow_entry_does_not_make_the_scan_run_past_its_share(
     kept: str,
 ) -> None:
     paths = make_host(tmp_path)
-    (slow,) = paths[class_name].iterdir()
+    root = paths["uv"] / "archive-v0" if class_name == "uv_cache" else paths[class_name]
+    listed = list(root.iterdir())
+    slow = listed[0]
     for index in range(_FILES_IN_THE_SLOW_ENTRY):
         folder = slow if layout == "one-flat-folder" else slow / f"d{index}"
         folder.mkdir(exist_ok=True)
@@ -126,10 +132,11 @@ def test_one_slow_entry_does_not_make_the_scan_run_past_its_share(
     classes: dict[str, ModelDiskClassReading] = {
         item.class_name: item for item in reading.host_disk.classes
     }
-    assert classes["uv_cache"].status == "read"
+    if class_name != "uv_cache":
+        assert classes["uv_cache"].status == "read"
     assert classes[class_name].status == "unread"
     assert classes[class_name].unread_reason == (
-        f"scan budget spent after 0 of 1 entries{kept}"
+        f"scan budget spent after 0 of {len(listed)} entries{kept}"
     )
 
 
