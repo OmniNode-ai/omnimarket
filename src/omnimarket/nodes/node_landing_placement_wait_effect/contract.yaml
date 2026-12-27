@@ -9,7 +9,9 @@ contract_version:
   minor: 0
   patch: 0
 node_version: 1.0.0
-description: Classify a killed worker at its lease deadline as placement-wait when
+description: Classify a worker that could not be run on a target (any runner refusal
+  before an engine starts, or a refused placement) as not_placed with its cause, and
+  hold its gate while the cause stands. Classify a killed worker at its lease deadline as placement-wait when
   it never obtained a host or had less than half its lease window left at placement.
   Read lease and placement records; stamp missing-result gates from the failure journal
   and expire them after two hours. Gate settlement returns records to its caller.
@@ -36,7 +38,12 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: Direct Python invocation by the landing controller.
+  external_trigger: Direct Python invocation of the handler.
+  on_demand:
+    command: >-
+      uv run python -c 'import sys; from omnimarket.nodes.node_landing_placement_wait_effect import NodeLandingPlacementWaitEffect as N, models as m;
+      print(N().handle(m.ModelLandingPlacementWaitRequest.model_validate_json(sys.argv[1])).model_dump_json())' '<request json>'
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful
