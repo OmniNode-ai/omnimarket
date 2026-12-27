@@ -159,6 +159,14 @@ def test_the_unit_is_declared_and_reads_the_checks_deploy_login_from_the_store()
     assert (root.parent / unit["entry_file"]).is_file()
 
 
+def test_the_unit_is_started_with_every_setting_its_module_declares() -> None:
+    unit = load_units()[UNIT]
+    module = importlib.import_module(unit["module"])
+    names = unit["store_environment"]["names"]
+    for key in module._declared()["settings_store"].values():
+        assert names.get(key) == key, key
+
+
 def test_a_cronjob_the_cluster_lacks_is_created_on_the_running_images(
     tmp_path: Path,
 ) -> None:
