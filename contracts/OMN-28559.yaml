@@ -48,12 +48,6 @@ dod_evidence:
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC2]
-    ac_bindings:
-      - label: AC2
-        criterion_hash: sha256:cb965228f859f15ee97389e5d3e33026eb6b992cab9d0a309f25da0b6bdea392
-        proposed_by: lane=q-rsd-clausefaults-1905
-        accepted_by: lane=q-rsd-clausereader-2359
-        accepted_at: '2026-12-27T01:00:00Z'
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_clause_faults.py -q --no-cov -n 0 -p no:randomly -k clause_fault_caught_for_the_right_reason
@@ -66,12 +60,6 @@ dod_evidence:
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC2]
-    ac_bindings:
-      - label: AC2
-        criterion_hash: sha256:cb965228f859f15ee97389e5d3e33026eb6b992cab9d0a309f25da0b6bdea392
-        proposed_by: lane=q-rsd-clausecatch-2125
-        accepted_by: lane=q-rsd-clausereader-2359
-        accepted_at: '2026-12-27T01:00:00Z'
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_clause_faults.py -q --no-cov -n 0 -p no:randomly -k clause_fault_caught_for_the_right_reason_assertion_line
@@ -90,12 +78,6 @@ dod_evidence:
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC4]
-    ac_bindings:
-      - label: AC4
-        criterion_hash: sha256:9922c5c60d20eecfbe818533d25ea84b1089b37c4e91b9ad989e6375cdc0437e
-        proposed_by: lane=q-rsd-clausefaults-1905
-        accepted_by: lane=q-rsd-clausereader-2359
-        accepted_at: '2026-12-27T01:00:00Z'
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_clause_faults.py -q --no-cov -n 0 -p no:randomly -k clause_report_changes_no_verdict
