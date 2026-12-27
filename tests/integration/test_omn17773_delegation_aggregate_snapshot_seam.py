@@ -338,13 +338,13 @@ class TestContractDeclaresTheAggregates:
         by_topic = {e["topic"]: e for e in contract["projection_api"]["exposures"]}
         decisions = by_topic["onex.snapshot.projection.delegation.decisions.v1"]
         assert decisions.get("bus_backed") is True
-        assert decisions.get("key_columns") == ["correlation_id"]
+        assert decisions.get("key_columns") == ["tenant_id", "correlation_id"]
         assert decisions.get("tenant_column") == "tenant_id"
         assert "tenant_id" in decisions["columns"]
 
         trace = by_topic["onex.snapshot.projection.delegation.correlation-trace.v1"]
         assert trace.get("bus_backed") is True
-        assert trace.get("key_columns") == ["correlation_id"]
+        assert trace.get("key_columns") == ["tenant_id", "correlation_id"]
         assert trace.get("tenant_column") == "tenant_id"
         assert "tenant_id" in trace["columns"]
 
@@ -497,7 +497,7 @@ class TestFlagCannotOutrunTheWriter:
         for exposure in contract["projection_api"]["exposures"]:
             if exposure["topic"] == "delegation":
                 exposure["bus_backed"] = True
-                exposure["key_columns"] = ["correlation_id"]
+                exposure["key_columns"] = ["tenant_id", "correlation_id"]
         forged = tmp_path / "contract.yaml"
         forged.write_text(yaml.safe_dump(contract))
 

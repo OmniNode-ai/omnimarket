@@ -496,7 +496,10 @@ class TestTheRepublishedRowCarriesWhatTheReadbackReads:
                 topic = _row_exposure().topic
                 deltas = [value for sent_topic, value in sent if sent_topic == topic]
                 assert deltas
-                assert json.loads(deltas[-1])["key"] == [correlation_id]
+                message = json.loads(deltas[-1])
+                tenant = message["row"]["tenant_id"]
+                assert tenant
+                assert message["key"] == [tenant, correlation_id]
 
         asyncio.run(_run())
 
@@ -510,7 +513,8 @@ class TestTheRepublishedRowCarriesWhatTheReadbackReads:
                 deltas = [value for sent_topic, value in sent if sent_topic == topic]
                 assert deltas, f"nothing was republished onto {topic!r}"
                 message = json.loads(deltas[-1])
-                assert message["key"] == [correlation_id]
-                assert message["row"].get("tenant_id") is not None
+                tenant = message["row"]["tenant_id"]
+                assert tenant
+                assert message["key"] == [tenant, correlation_id]
 
         asyncio.run(_run())

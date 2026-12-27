@@ -545,7 +545,6 @@ def create_hook_routing_decisions(conn: sqlite3.Connection) -> None:
     )
 
 
-# The run-level one-time store steps (step, apply, what it did), run by SqliteDatabaseAdapter in this order.
 # OMN-28615: the delegation writer upserts on (tenant_id, correlation_id), and
 # SQLite takes that conflict target only with a unique index on exactly those.
 ROW_KEY_INDEX_STEP = "omn28615_delegation_events_tenant_row_key"
@@ -558,6 +557,7 @@ def _index_delegation_row_key(conn: sqlite3.Connection) -> None:
     )
 
 
+# The run-level one-time store steps (step, apply, what it did), run by SqliteDatabaseAdapter in this order.
 LOCAL_RUN_STORE_STEPS: tuple[
     tuple[str, Callable[[sqlite3.Connection], None], str], ...
 ] = (

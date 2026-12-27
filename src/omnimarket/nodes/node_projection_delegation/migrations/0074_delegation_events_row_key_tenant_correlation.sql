@@ -5,6 +5,31 @@
 -- its name is (a reconciled legacy table may carry another one), so it is found
 -- by its column set. A plain index keeps lookups by run number indexed.
 -- Vendored into omnibase_infra byte for byte.
+--
+-- ORDER: PAUSE THE WRITER, APPLY THIS FILE, START THE NEW WRITER.
+--   1. Pause the delegation writer: every runtime that runs
+--      node_projection_delegation. Its events wait on their topics.
+--   2. Apply this file. It is safe to run again.
+--   3. Start the writer that upserts on the pair. It continues from the
+--      committed offsets, so the waiting events are written then.
+-- No migration runner pauses a writer, and a rollout that applies migrations
+-- and then replaces the runtime leaves the old writer running in between, so
+-- step 1 belongs to whoever rolls this out.
+--
+-- WITHOUT THAT ORDER. The table and the writer accept only the same key. The
+-- old writer on the new table, and the new writer on the old table, get
+-- SQLSTATE 42P10 (no unique constraint matches the ON CONFLICT specification)
+-- and store nothing. The runtime delivers such a record again five times; at
+-- the sixth equal failure it goes to the dead letter topic and the partition
+-- moves on. The dead letter replay sends it back a bounded number of times;
+-- while the mismatch lasts it fails again and ends in quarantine, where nothing
+-- writes it later by itself.
+--
+-- WAY BACK. Pause the writer, run rollback/ with this file's name, start the
+-- old writer. Postgres refuses that file (23505) once two tenants have a row
+-- with the same run number, and then nothing is changed. From then on the way
+-- back is forward: keep this key and a writer that upserts on the pair, and
+-- repair that writer. Do not delete rows to make the old key fit.
 
 BEGIN;
 

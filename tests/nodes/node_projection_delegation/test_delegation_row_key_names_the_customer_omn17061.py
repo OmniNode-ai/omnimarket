@@ -30,13 +30,15 @@ from omnimarket.events.delegation_judge_verdict import (
 from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation import (
     DelegationProjectionRunner,
 )
-from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
-    stored_tenant_run,
-)
 from omnimarket.projection.envelope import unwrap_envelope
 from omnimarket.projection.runner import MessageMeta
 from omnimarket.projection.snapshot_publisher import encode_snapshot_delta
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
+from tests.test_omn15909_real_postgres_projection_write_path_gate import (
+    _MIGRATIONS_DIR,
+    _real_delegation_completed_payload,
+    _test_schema_safe_sql,
+)
 from tests.test_omn20162_backend_id_and_host_real_postgres import (
     _runner,
     dsn,
@@ -57,6 +59,15 @@ _SELECT = (
     "SELECT tenant_id::text AS tenant_id, response_text FROM delegation_events "
     "WHERE correlation_id = $1 ORDER BY response_text"
 )
+_ROW_KEY_STEP = "0074_delegation_events_row_key_tenant_correlation.sql"
+_INDEXES = """
+    SELECT i.indisunique, array_agg(a.attname::text ORDER BY k.ord) AS columns
+    FROM pg_index i
+    CROSS JOIN unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
+    JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+    WHERE i.indrelid = 'delegation_events'::regclass
+    GROUP BY i.indexrelid, i.indisunique
+"""
 
 
 def _terminal(tenant: str, correlation_id: str, response: str) -> dict[str, Any]:
@@ -107,6 +118,7 @@ async def test_two_tenants_with_one_run_number_keep_two_rows(
 ) -> None:
     cid = str(uuid4())
     published: list[tuple[Any, dict[str, Any]]] = []
+    source_ids: set[str] = set()
 
     async with _runner(dsn) as (runner, admin, schema):
         real_publish = runner.publish_snapshot_delta
@@ -114,6 +126,7 @@ async def test_two_tenants_with_one_run_number_keep_two_rows(
         async def record(exposure: Any, **kwargs: Any) -> bool:
             if exposure.table == "delegation_events":
                 published.append((exposure, kwargs["row"]))
+                source_ids.add(kwargs["source_event_id"])
             return await real_publish(exposure, **kwargs)
 
         monkeypatch.setattr(runner, "publish_snapshot_delta", record)
@@ -126,9 +139,7 @@ async def test_two_tenants_with_one_run_number_keep_two_rows(
                 assert await runner.project_event(
                     topic, _terminal(tenant, cid, text), _meta(offset, cid)
                 )
-            stored = await stored_tenant_run(
-                runner.db, "delegation_events", cid, _TENANT_B
-            )
+            stored = await runner._stored_tenant_run(cid, _TENANT_B)
             assert [r["response_text"] for r in stored] == ["b-first"]
         rows = [dict(r) for r in await admin.fetch(_SELECT, cid)]
 
@@ -152,6 +163,7 @@ async def test_two_tenants_with_one_run_number_keep_two_rows(
         keys.setdefault(exposure.topic, set()).add(message.key)
     assert keys, "no per-row snapshot was published"
     assert all(len(found) == 2 for found in keys.values()), keys
+    assert source_ids == {cid}
 
 
 @asynccontextmanager
@@ -295,3 +307,111 @@ async def test_a_judge_verdict_is_filed_under_its_sender_only(
     expected = [_TENANT_B] if sender_has_a_run else []
     assert [r["tenant_id"] for r in filed] == expected
     assert len(refused) == (0 if sender_has_a_run else 1), refused
+
+
+def _schema_step(schema: str, folder: str = "migrations") -> str:
+    """This change's schema step (or its way back), pointed at the test's schema."""
+    raw = (_MIGRATIONS_DIR.parent / folder / _ROW_KEY_STEP).read_text(encoding="utf-8")
+    return _test_schema_safe_sql(raw).replace("public.%I", f"{schema}.%I")
+
+
+async def _row_key_indexes(admin: asyncpg.Connection) -> set[tuple[bool, str]]:
+    """Each index that starts at the run number or the pair, as (unique, columns)."""
+    named = {
+        (r["indisunique"], ",".join(r["columns"])) for r in await admin.fetch(_INDEXES)
+    }
+    return {i for i in named if i[1] in {"correlation_id", "tenant_id,correlation_id"}}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("bound", [True, False], ids=["bound", "unbound"])
+async def test_a_sparse_terminal_is_folded_with_its_own_tenants_run_only(
+    dsn: str | None, bound: bool
+) -> None:
+    """What a tenant's terminal leaves out is filled from that tenant's run alone.
+
+    The same sparse terminal is stored under two numbers nobody else has. Columns
+    that differ between those two rows vary per run; every other column of the row
+    under the shared number must equal theirs.
+    """
+
+    def completed(tenant: str, cid: str, *, sparse: bool) -> dict[str, Any]:
+        payload = _real_delegation_completed_payload(
+            correlation_id=cid, tenant_id=tenant
+        )
+        payload.update(content="a answer", prompt_text="a prompt")
+        if sparse:
+            for key in ("content", "prompt_text", "context_pack_hash"):
+                del payload[key]
+            payload.update(prompt_tokens=0, completion_tokens=0, latency_ms=0)
+        return payload
+
+    shared, first, second = (str(uuid4()) for _ in range(3))
+    async with _runner(dsn) as (runner, admin, schema):
+        login = _bound_login(runner, admin, schema, dsn) if bound else _no_change()
+        async with login:
+            topic = runner._topic_delegation_completed
+            sent = [(_SLUG_A, shared)]
+            sent += [(_SLUG_B, cid) for cid in (first, second, shared)]
+            for offset, (tenant, cid) in enumerate(sent):
+                payload = completed(tenant, cid, sparse=tenant == _SLUG_B)
+                assert await runner.project_event(topic, payload, _meta(offset, cid))
+        rows = {
+            (str(r["tenant_id"]), r["correlation_id"]): dict(r)
+            for r in await admin.fetch("SELECT * FROM delegation_events")
+        }
+
+    assert rows[_TENANT_A, shared]["prompt_text"] == "a prompt"
+    alone, again = rows[_TENANT_B, first], rows[_TENANT_B, second]
+    steady = {key for key in alone if alone[key] == again[key]}
+    assert {"prompt_text", "response_text", "tokens_input"} <= steady
+    stored = rows[_TENANT_B, shared]
+    assert {k: stored[k] for k in steady} == {k: alone[k] for k in steady}
+
+
+@pytest.mark.integration
+async def test_the_schema_step_replaces_any_unique_index_on_the_number(
+    dsn: str | None,
+) -> None:
+    """A legacy unique index of any name goes, and a plain lookup index stays."""
+    async with _runner(dsn) as (_, admin, schema):
+        await admin.execute(
+            "DROP INDEX ux_delegation_events_tenant_correlation;"
+            "DROP INDEX idx_delegation_events_correlation_id;"
+            "CREATE UNIQUE INDEX legacy_run_number ON delegation_events (correlation_id)"
+        )
+        assert await _row_key_indexes(admin) == {(True, "correlation_id")}
+        await admin.execute(_schema_step(schema))
+        assert await _row_key_indexes(admin) == {
+            (True, "tenant_id,correlation_id"),
+            (False, "correlation_id"),
+        }
+
+
+@pytest.mark.integration
+async def test_the_writer_and_the_schema_step_go_together(dsn: str | None) -> None:
+    """The order the schema step states: each half alone stores nothing."""
+    cid = str(uuid4())
+    async with _runner(dsn) as (runner, admin, schema):
+        topic = runner._topic_delegate_skill_completed
+
+        async def write(tenant: str, offset: int) -> bool:
+            terminal = _terminal(tenant, cid, f"{tenant} answer")
+            return await runner.project_event(topic, terminal, _meta(offset, cid))
+
+        await admin.execute(_schema_step(schema, "rollback"))
+        with pytest.raises(asyncpg.InvalidColumnReferenceError):
+            await write(_SLUG_A, 0)
+        assert await admin.fetch(_SELECT, cid) == []
+
+        await admin.execute(_schema_step(schema))
+        assert await write(_SLUG_A, 0)
+        assert await write(_SLUG_B, 1)
+
+        # Two tenants share the number: the way back is refused, rows and key stay.
+        with pytest.raises(asyncpg.UniqueViolationError):
+            await admin.execute(_schema_step(schema, "rollback"))
+        await admin.execute("ROLLBACK")
+        assert len(await admin.fetch(_SELECT, cid)) == 2
+        assert (True, "tenant_id,correlation_id") in await _row_key_indexes(admin)
+        assert await write(_SLUG_A, 2)

@@ -36,7 +36,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 from uuid import UUID
 
 import yaml
@@ -183,21 +183,6 @@ TABLE = "delegation_events"
 CONFLICT_KEY = "correlation_id"
 #: OMN-28615: a delegation_events row is one run of one tenant.
 DELEGATION_KEY_COLUMNS = ("tenant_id", "correlation_id")
-
-
-async def stored_tenant_run(
-    db: Any, table: str, correlation_id: str, tenant: str
-) -> list[dict[str, Any]]:
-    """The stored row of one tenant's run, named by the pair and read under it."""
-    rows: list[dict[str, Any]] = await db.execute(
-        f"SELECT * FROM {table} WHERE correlation_id = $1 AND tenant_id = $2",
-        correlation_id,
-        tenant,
-        tenant=tenant,
-    )
-    return rows
-
-
 # The delegated_to a delegate-skill terminal states when it names no model or
 # provider (ModelDelegationEventProjectionRow.from_terminal_event).
 _DELEGATE_SKILL_PLACEHOLDER = "delegate-skill"

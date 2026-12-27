@@ -6,7 +6,7 @@ node_version: {major: 1, minor: 0, patch: 0}
 input_model: omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation.ModelProjectionTaskDelegatedEvent
 description: >
   Projects delegation terminal events into the delegation_events table.
-  Dedup by correlation_id. Sources are the canonical delegation terminal pair
+  Dedup by (tenant_id, correlation_id). Sources are the canonical delegation terminal pair
   (delegation-completed/failed.v1), shadow comparisons, node generation
   completions, and delegate-skill terminal events. (OMN-13629: the legacy compat
   task-delegated.v1 secondary path was dropped; the canonical terminal is

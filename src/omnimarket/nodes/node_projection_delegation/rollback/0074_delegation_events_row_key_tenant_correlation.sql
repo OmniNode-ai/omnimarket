@@ -1,7 +1,9 @@
 -- OMN-28615 rollback: return the row key to correlation_id.
 --
--- Fails, and changes nothing, unless each correlation_id is on one row. Roll the
--- writer back before running this.
+-- Fails, and changes nothing, unless each correlation_id is on one row.
+-- Order: pause the writer, run this, start the writer that upserts on
+-- correlation_id. The note in migrations/ under this file's name says what a
+-- mismatch does and what the way back is once two tenants share a number.
 --
 -- Manual execution only. rollback/ is read by no runner, and this does not
 -- remove 0074's ledger row.

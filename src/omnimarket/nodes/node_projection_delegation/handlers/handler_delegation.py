@@ -108,7 +108,6 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_del
     _stamp_unmeasured_latency,
     _stored_row,
     compute_generation_proof_fields,
-    stored_tenant_run,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_run_savings import (
     RUN_SAVINGS_DERIVED_COLUMNS,
@@ -1232,9 +1231,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         # ``score_source`` on a row its terminal already wrote. The probe runs
         # under the SAME tenant the write uses (OMN-15919 / OMN-17422).
         correlation_id = str(event.correlation_id)
-        existing = await stored_tenant_run(
-            self.db, self._table_delegation, correlation_id, write_tenant
-        )
+        existing = await self._stored_tenant_run(correlation_id, write_tenant)
         fill = rung_verdict_fill(
             dict(existing[0]) if existing else None,
             {"score_source": event.score_source or None},
@@ -1531,6 +1528,13 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             self._last_delegation_write_tenant = tenant
         return written
 
+    async def _stored_tenant_run(self, run: str, tenant: str) -> list[dict[str, Any]]:
+        """The stored row of one tenant's run, named by the pair and read under it."""
+        pair = f"{self._table_delegation} WHERE correlation_id = $1 AND tenant_id = $2"
+        return await self.db.execute(
+            f"SELECT * FROM {pair}", run, tenant, tenant=tenant
+        )
+
     async def _preserve_existing_evidence_async(self, row: dict[str, object]) -> bool:
         """Async port of ``handler_projection_delegation._preserve_existing_evidence``.
 
@@ -1548,12 +1552,9 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         # write will use (resolved from this row, mirroring _dynamic_upsert's
         # own resolution) -- otherwise an RLS-enforced writer role never sees
         # the very row it is about to merge evidence from/into.
-        tenant = resolve_write_tenant(
-            row.get("tenant_id"), table=self._table_delegation
-        )
-        existing_rows = await stored_tenant_run(
-            self.db, self._table_delegation, str(correlation_id), tenant
-        )
+        table = self._table_delegation
+        tenant = resolve_write_tenant(row.get("tenant_id"), table=table)
+        existing_rows = await self._stored_tenant_run(str(correlation_id), tenant)
         if not existing_rows:
             # OMN-19448: same first-write reconcile as the sync writer.
             apply_terminal_precedence({}, row)
