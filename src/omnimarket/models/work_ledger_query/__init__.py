@@ -41,6 +41,7 @@ from omnimarket.models.work_ledger_query.model_work_ledger_refusal import (
     ModelWorkLedgerRefusal,
     ModelWorkLedgerRowBoundRefusal,
     ModelWorkLedgerStateRefusal,
+    ModelWorkLedgerWindowBoundRefusal,
 )
 from omnimarket.models.work_ledger_query.model_work_ledger_state import (
     ModelWorkLedgerLaneActivity,
@@ -88,4 +89,5 @@ __all__ = [
     "ModelWorkLedgerStatePage",
     "ModelWorkLedgerStateQuery",
     "ModelWorkLedgerStateRefusal",
+    "ModelWorkLedgerWindowBoundRefusal",
 ]

@@ -35,6 +35,7 @@ from omnimarket.models.work_ledger_query.model_work_ledger_refusal import (
     ModelWorkLedgerRefusal,
     ModelWorkLedgerRowBoundRefusal,
     ModelWorkLedgerStateRefusal,
+    ModelWorkLedgerWindowBoundRefusal,
 )
 
 _LANE = r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
@@ -442,7 +443,8 @@ class ModelWorkLedgerQueryResult(BaseModel):
             ModelWorkLedgerRefusal
             | ModelWorkLedgerStateRefusal
             | ModelWorkLedgerFullReadRefusal
-            | ModelWorkLedgerRowBoundRefusal,
+            | ModelWorkLedgerRowBoundRefusal
+            | ModelWorkLedgerWindowBoundRefusal,
             Field(discriminator="code"),
         ]
         | None
