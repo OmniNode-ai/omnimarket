@@ -34,6 +34,14 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+context:
+  ac_binding_provenance:
+    dod-omn24400-late-stored-rows:
+    - label: AC8
+      criterion_hash: 16d92a7b435bf52cf1e3bc8fc6c04e9fa4331bbd61810d83e8b65daba9b81b33
+      proposed_by: lane=q-recorddelay24400-0842
+      accepted_by: lane=q-rd9377-1317
+      accepted_at: '2026-12-27T13:58:00Z'
 dod_evidence:
 - id: dod-omn24400-tests
   description: AC1 to AC5 proven by the named tests; AC6 is read on the dev runtime and named in the pull request.
