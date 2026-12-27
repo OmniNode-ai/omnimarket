@@ -7,15 +7,20 @@ Exit 0: answered within the freshness bound. Exit 1: answered, but stale (the li
 printed). Exit 3: the reader is not moved; the caller keeps its own read. Exit 69: unreadable;
 nothing was read, and the file is not read in its place; also an answer past the contract's
 stdout bound with no ``--out`` (reason=answer-over-stdout-bound, nothing printed on stdout).
+The ``python -m`` process also exits 69 (reason=caller-gone) once the process that started it has
+exited: the caller's own timeout dies with the caller, so nothing else ends the read (OMN-27273).
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import re
 import sys
 import tempfile
+import threading
+import time
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,6 +35,7 @@ from omnimarket.nodes.node_work_ledger_reader_effect.handlers import (
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.handlers.detail_capture_bound import (
     bound_capture,
+    load_contract_section,
     load_detail_capture_settings,
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.handlers.inbox_rows import (
@@ -41,6 +47,9 @@ from omnimarket.nodes.node_work_ledger_reader_effect.models import (
     ModelReaderOverlay,
     ModelReaderRequest,
     ModelReaderResult,
+)
+from omnimarket.nodes.node_work_ledger_reader_effect.models.model_caller_watch import (
+    ModelCallerWatchSettings,
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.models.model_detail_capture import (
     ModelDetailCaptureSettings,
@@ -59,6 +68,26 @@ EXIT = {
     EnumReaderStatus.NOT_MOVED: 3,
     EnumReaderStatus.UNREADABLE: 69,
 }
+
+
+def watch_caller(caller_pid: int) -> None:
+    """End this process with exit 69 once ``caller_pid`` is no longer its parent.
+
+    For the process entry only: it exits the whole interpreter, from a daemon thread, while the
+    main thread is still blocked in a read.
+    """
+    poll_seconds = ModelCallerWatchSettings.model_validate(
+        load_contract_section("caller_watch")
+    ).poll_seconds
+
+    def watch() -> None:
+        while os.getppid() == caller_pid:
+            time.sleep(poll_seconds)
+        with contextlib.suppress(OSError):  # the caller's end of stderr may be closed
+            os.write(2, b"READER status=unreadable reason=caller-gone\n")
+        os._exit(EXIT[EnumReaderStatus.UNREADABLE])
+
+    threading.Thread(target=watch, name="caller-watch", daemon=True).start()
 
 
 def build_sink(

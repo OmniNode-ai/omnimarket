@@ -1,0 +1,98 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28584
+title: "The checks that stop a finished job are measured before a job starts, on recorded jobs and without refusing any"
+summary: >-
+  A compute node says, from the papers a job had at its start, what a check before the start could have said: per
+  question a verdict with the labels it names. It prints and refuses nothing. Stage B calls the hand-over check's own
+  contract function. Three local checks of one recorded contract file and a frozen-manifest count stand beside
+  them, in observation only. AC4, the replay over recorded jobs, stays open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+# Second-worker reading of the acceptance records, at head b7acf769a4f1a46158600e874e2b0a00114bbae0.
+context:
+  ac_binding_provenance:
+    dod-omn28584-start-papers:
+      - label: AC1
+        criterion_hash: "aac54cfbc0c02d658c6590e19d7e09453dd6f15acbcf98afa39e28e734421cd2"
+        proposed_by: "lane=q-rsd-earlycheck-0500"
+        accepted_by: "lane=q-rsd-earlycheckreader2-0912"
+        accepted_at: "2026-12-27T09:44:00Z"
+    dod-omn28584-base-control:
+      - label: AC2
+        criterion_hash: "5123b5465bc7556b83332a2e2549c5fc0dfa0e17a5de3b21c3a64581e5fa4b75"
+        proposed_by: "lane=q-rsd-earlycheck-0500"
+        accepted_by: "lane=q-rsd-earlycheckreader2-0912"
+        accepted_at: "2026-12-27T09:44:00Z"
+    dod-omn28584-rendered-contract:
+      - label: AC3
+        criterion_hash: "d5a639c54de6ff1b17f610053b00b0199b44e1ba220e39dd2bf90494f808cb61"
+        proposed_by: "lane=q-rsd-earlycheck-0500"
+        accepted_by: "lane=q-rsd-earlycheckreader2-0912"
+        accepted_at: "2026-12-27T09:44:00Z"
+requirements:
+  - id: req-omn28584-early-check
+    statement: A check before the start says what the later checks would have said, and decides nothing.
+    acceptance:
+      - id: AC1
+        statement: "AC1: one verdict names a duplicate label, an unknown claimed label and a claimed set that differs from the continued contract without a reason; an appended extra is pending, a missing revision is not scorable, no verdict changes the claim"
+      - id: AC2
+        statement: "AC2: a control already true at the base is a warning only when the job marks the criterion and the identical command picks a test there; other work is not applicable, a missing test is not judged"
+      - id: AC3
+        statement: "AC3: an unbound criterion and an invalid mapping of a rendered contract are named by the existing hand-over function"
+evidence_requirements:
+  - kind: tests
+    description: Run the early check tests.
+    command: uv run --frozen pytest tests/nodes/node_rsd_early_check_compute -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28584-start-papers
+    description: Duplicate, unknown and continued-set labels, pending appends and not-scorable papers, with wrong versions refused.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_early_check_compute -q --no-cov -n 0 -p no:randomly -k "early_check and (duplicate_label or unknown_label or continued_set or pending_append or not_scorable)"
+        cwd: .
+  - id: dod-omn28584-base-control
+    description: A control already true at the base warns only where the job marks it; missing facts are not judged.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_early_check_compute -q --no-cov -n 0 -p no:randomly -k "early_check and (base_green or missing_test or not_applicable)"
+        cwd: .
+  - id: dod-omn28584-rendered-contract
+    description: A rendered contract is judged by the hand-over check's own contract function.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_early_check_compute -q --no-cov -n 0 -p no:randomly -k "early_check and rendered_contract"
+        cwd: .
+  - id: dod-omn28584-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      early check handler.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_rsd_early_check_compute/handlers/handler_rsd_early_check.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class HandlerRsdEarlyCheck' > /dev/null"
+        cwd: .
+  - id: dod-omn28584-integration-proof
+    description: Run the early check tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28584 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_early_check_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .

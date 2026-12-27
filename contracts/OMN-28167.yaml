@@ -23,6 +23,12 @@ context:
         criterion_hash: 'sha256:1c90cd6935d5229acf4bf27a6e3ab59bda008b35b8501c0f932b56ca2b69a3a2'
         accepted_by: 'lane=q-rd9261b-0944'
         accepted_at: '2026-12-27T10:15:33Z'
+    dod-omn28167-reserve-settable:
+      - label: "AC64"
+        criterion_hash: "sha256:132e5160009f5c3c073a05ccd0afa11b07a9882ae7f2084a055b443cfa8affd6"
+        proposed_by: "lane=reason2-2010"
+        accepted_by: "lane=q-fwreada9333-0748"
+        accepted_at: "2026-12-27T08:17:27Z"
 requirements:
   - id: "req-omn28167-local-servers-from-the-store"
     statement: "A runtime that declares a settings store knows the model servers the store names."
@@ -41,6 +47,8 @@ requirements:
     acceptance:
       - id: "AC7"
         statement: "AC7: isolated: with customer_reserved_slots set to 1 in the settings store, a request of the house tenant to a server of two slots names a slot outside the reserve and a request of any other tenant names none; with the contract default 0, with no store, or with a server that states no slot count, the body is unchanged -- falsifier: uv run pytest tests/unit/routing/test_customer_reserved_slots.py -q in omnimarket fails at the merge base and passes on the change"
+      - id: "AC64"
+        statement: "AC64: isolated: the settings command declares customer_reserved_slots of node_llm_delegation_call_effect, so that the first set creates the record a delegation reads and a count the reader cannot use is refused -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect/test_customer_reserved_slots_setting_omn18925.py -q in omnimarket fails at the merge base and passes on the change"
   - id: "req-omn28167-late-answer-kept"
     statement: "The delegate-skill time budget is a measured setting and a late answer is kept."
     acceptance:
@@ -334,4 +342,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/test_omn19998_stall_alert_attaches_without_channel.py -q --no-cov -p no:randomly -k once_per_key"
+        cwd: "."
+  - id: "dod-omn28167-reserve-settable"
+    description: >-
+      The settings command declares the reserve count: the first set creates the record a delegation reads, and a count the
+      reader cannot use is refused. All four tests fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC64"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_overlay_setting_set_effect/test_customer_reserved_slots_setting_omn18925.py -q --no-cov -p no:randomly"
         cwd: "."
