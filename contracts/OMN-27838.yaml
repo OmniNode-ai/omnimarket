@@ -16,6 +16,8 @@ context:
     - label: AC6
       criterion_hash: sha256:8feb149bd2d895d8b32b95919da210291177217e74788a6292e1d20f0e3c8049
       proposed_by: lane=q-readerlines27838-0552
+      accepted_by: lane=q-rd9363-1020
+      accepted_at: '2026-12-27T11:16:00Z'
 requirements:
 - id: req-omn27838-second-reader-lines
   statement: A request for a second reader becomes a queued line without a session writing it.
