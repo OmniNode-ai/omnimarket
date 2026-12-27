@@ -3,8 +3,8 @@
 schema_version: "1.0.0"
 ticket_id: OMN-28075
 title: "The conflict briefs of the landing decision merge the base and push a fast-forward"
-summary: "The CONFLICT_MECHANICAL and CONFLICT_SUBSTANTIVE worker instructions tell the worker to merge the base into the head, never rebase, commit the merge and push a plain fast-forward."
-delivers: [AC6]
+summary: "The CONFLICT_MECHANICAL and CONFLICT_SUBSTANTIVE worker instructions tell the worker to merge the base into the head, never rebase, commit the merge and push a plain fast-forward. The silent failure alarm reads the installed landing decision pin against the merged changes of the nodes it runs, so a merged change that runs nowhere is raised with its pull request."
+delivers: [AC6, AC9]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -14,13 +14,25 @@ context:
     - label: AC6
       criterion_hash: e5ba94f5b184ba92fa8631a64366cac43da2cf00573af4d1369a155465606b5c
       proposed_by: lane=q-5wmergebase-0110c
+    dod-omn28075-ac9:
+    - label: AC9
+      criterion_hash: 9bf6c0e74e443623ff980d3f3fc6f3161c57667069eb9457f0e1a573d2363b82
+      proposed_by: lane=pin2787b-1640
 requirements:
   - id: req-omn28075-conflict-brief
     statement: A conflict worker does not rewrite the history of the pull request it repairs.
     acceptance:
       - id: AC6
         statement: 'AC6: the conflict briefs of the landing decision tell the worker to merge the base and push a fast-forward, never to rebase -- falsifier: uv run pytest tests/unit/pr_landing/test_conflict_brief_merges_base.py -q, failing at the merge base'
+  - id: req-omn28075-decision-pin
+    statement: A merged change of a landing decision node that the installed pin lacks is raised on the host that runs the pin.
+    acceptance:
+      - id: AC9
+        statement: 'AC9: the silent failure alarm on the landing controller host raises one alarm naming the pull requests when a merged change of a node the installed landing decision pin runs is not in the pin -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_decision_pin_alarm_omn28075.py -q, failing at the merge base'
 evidence_requirements:
+  - kind: tests
+    description: The decision pin alarm tests pass; at the merge base they fail.
+    command: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_decision_pin_alarm_omn28075.py -q --no-cov -p no:randomly
   - kind: tests
     description: The conflict brief tests pass; at the merge base they fail.
     command: uv run pytest tests/unit/pr_landing/test_conflict_brief_merges_base.py -q --no-cov -p no:randomly
@@ -36,6 +48,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/pr_landing/test_conflict_brief_merges_base.py -q --no-cov -p no:randomly
+        cwd: .
+  - id: dod-omn28075-ac9
+    description: AC9 proven by its named test file, which fails at the merge base.
+    source: manual
+    binds_ac: [AC9]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_decision_pin_alarm_omn28075.py -q --no-cov -p no:randomly
         cwd: .
   - id: dod-omn28075-deploy-probe
     description: "Deploy probe: the decision node's brief text at the checked-out commit tells the worker to merge the base, which the merge base does not."

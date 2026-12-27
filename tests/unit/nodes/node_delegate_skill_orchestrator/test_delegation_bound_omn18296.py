@@ -50,8 +50,11 @@ class _Store:
         self._document = document
 
     async def read_current(self, overlay_id):
-        assert overlay_id == "delegation_reaper"
-        return None if self._document is None else {"document": self._document}
+        # The store holds the reaper record alone. The claim path also reads the
+        # budget records, which this store answers as absent.
+        if overlay_id != "delegation_reaper" or self._document is None:
+            return None
+        return {"document": self._document}
 
 
 def _declare_store(monkeypatch, document) -> None:

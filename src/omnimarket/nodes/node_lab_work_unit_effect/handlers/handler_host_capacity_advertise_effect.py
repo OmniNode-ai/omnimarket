@@ -39,11 +39,13 @@ from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_infra.errors import RuntimeHostError
 
 from omnimarket.delegated_test_loop.lab_run_bus import ProtocolLabRunBus, event_type_for
+from omnimarket.handlers.admit_bars_overlay import AdmitLimitsUnreadError
 from omnimarket.handlers.host_capacity_overlay import load_host_capacity_limits
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.lane_toolchain import load_lane_toolchain_table
+from omnimarket.models.model_environment_layout import ModelEnvironmentLayout
 from omnimarket.models.model_host_capacity import (
-    ModelHostCapacityLimits,
+    ModelHostCapacityBars,
     ModelHostCapacityReading,
     ModelHostCapacityRequest,
 )
@@ -64,6 +66,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader impo
     default_registry_root,
     default_run_root,
     read_clone_tools,
+    read_environment_tools,
     read_run_root_writable,
     tools_for_drain_and_lanes,
 )
@@ -95,7 +98,7 @@ class HandlerHostCapacityAdvertiseEffect:
         self,
         reader: ProtocolHostReader | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
-        limits: Callable[[], ModelHostCapacityLimits] = load_host_capacity_limits,
+        limits: Callable[[], ModelHostCapacityBars] = load_host_capacity_limits,
         watermark: Callable[[str], tuple[str, ...]] = _watermark_tools,
         run_root: Callable[[], Path] = default_run_root,
         registry_root: Callable[[], Path | None] = default_registry_root,
@@ -126,7 +129,9 @@ class HandlerHostCapacityAdvertiseEffect:
         writable = read_run_root_writable(self._run_root())
         if writable is not None:
             tools.add(f"{RUN_ROOT_WRITABLE_TOOL_PREFIX}{str(writable).lower()}")
-        tools.update(read_clone_tools(self._registry_root()))
+        registry_root = self._registry_root()
+        tools.update(read_clone_tools(registry_root))
+        tools.update(read_environment_tools(registry_root, environment_layout()))
         tools.update(
             tools_for_drain_and_lanes(request.draining_until, request.running_lanes)
         )
@@ -168,6 +173,13 @@ class HandlerHostCapacityAdvertiseEffect:
             )
         try:
             limits = self._limits()
+        except AdmitLimitsUnreadError as exc:  # no unit is placed on an unjudged host
+            logger.warning("shared admission limits unread: %s", exc)
+            return (
+                request.max_units,
+                f"fixed max_units={request.max_units}: shared admission limits unread",
+                str(exc),
+            )
         except (
             NodeOverlayError
         ) as exc:  # the advertisement says the cap was not computed
@@ -205,6 +217,12 @@ class HandlerHostCapacityAdvertiseEffect:
 logger = logging.getLogger(__name__)
 
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
+
+
+def environment_layout() -> ModelEnvironmentLayout:
+    """The node contract's ``capacity.test_environment``."""
+    declared = yaml.safe_load(CONTRACT_PATH.read_text())["capacity"]["test_environment"]
+    return ModelEnvironmentLayout.model_validate(declared)
 
 
 def silent_exit_seconds() -> int:

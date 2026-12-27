@@ -12,6 +12,12 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 from omnimarket.models.delegation.model_feature_provenance import (
     ModelFeatureProvenance as ModelFeatureProvenance,
 )
+from omnimarket.models.model_code_job import (
+    EnumCodeFit,
+    ModelCodeInterface,
+    ModelCodeLimitReading,
+    ModelSizeOfWork,
+)
 from omnimarket.nodes.node_routing_complexity_compute.models.model_complexity import (
     ModelComplexityClassification,
     ModelComplexityFeatures,
@@ -26,6 +32,10 @@ class EnumRubricInput(StrEnum):
     OUTPUT_KIND = "output_kind"
     VERIFICATION = "verification"
     EXECUTION_REQUIRED = "execution_required"
+    SIZE_OF_WORK = "size_of_work"
+    FUNCTIONS_TO_WRITE = "functions_to_write"
+    EXPECTED_ANSWER_TOKENS = "expected_answer_tokens"
+    ANSWER_TOKEN_LIMIT = "answer_token_limit"
 
 
 class ModelRoutingRequest(BaseModel):
@@ -45,6 +55,11 @@ class ModelRoutingRequest(BaseModel):
     output_kind: JsonValue = None
     verification: JsonValue = None
     execution_required: JsonValue = None
+    size_of_work: JsonValue = None
+    functions_to_write: JsonValue = None
+    expected_answer_tokens: JsonValue = None
+    answer_token_limit: JsonValue = None
+    code_interface: ModelCodeInterface | None = None
 
 
 class ModelTrustedComplexityClassification(ModelComplexityClassification):
@@ -81,6 +96,10 @@ class ModelRoutingClassification(BaseModel):
 
     status: Literal["classified"] = "classified"
     classification: ModelTrustedComplexityClassification
+    #: The three below are set only for a request that declares a code interface.
+    size_of_work: ModelSizeOfWork | None = None
+    limit: ModelCodeLimitReading | None = None
+    fit: EnumCodeFit | None = None
 
 
 class ModelRoutingRefusal(BaseModel):

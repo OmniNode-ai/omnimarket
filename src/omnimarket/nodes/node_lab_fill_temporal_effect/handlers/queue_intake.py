@@ -20,6 +20,7 @@ from itertools import dropwhile, takewhile
 from pathlib import Path
 from typing import Any, NamedTuple
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.handlers.rules_frozen_repo import frozen_destination
@@ -29,24 +30,39 @@ from omnimarket.models.model_brief_prerequisites import (
 from omnimarket.models.model_repo_commit_checks import (
     ModelRepoCommitChecksRequest,
 )
+from omnimarket.models.model_ticket_io import CRITERION_LINE_RE
 from omnimarket.models.model_umbrella_ticket import (
     ModelUmbrellaTicketRequest,
 )
 from omnimarket.nodes.node_brief_prerequisites_compute.container.container_brief_prerequisites_compute import (
     create_handler_brief_prerequisites,
 )
+from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import (
+    contract_delivers,
+)
+from omnimarket.nodes.node_dod_verify.services.criteria_drift import doubled_labels
 from omnimarket.nodes.node_floor_simple_effect.handlers.sources import read_admissions
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    FENCES as _FENCE,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    second_lane_prs,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    unfenced as _unfenced,
+)
 from omnimarket.nodes.node_repo_commit_checks_compute.container.container_repo_commit_checks_compute import (
     create_handler_repo_commit_checks,
 )
 from omnimarket.nodes.node_umbrella_ticket_compute.container.container_umbrella_ticket_compute import (
     create_handler_umbrella_ticket,
+    read_umbrella_tickets,
 )
+from omnimarket.occ_contract_pin import canonical_ac_label, item_text
 
 LAB_INPUT_FIX = "inline the content into the brief or the ticket comment, or run the line where it exists"
 _CONTINUES = re.compile(r"continues-pr=([\w.-]+#\d+)")
 _PR_CELL = re.compile(r"[\w.-]+#\d+")
-_FENCE = ("```", "~~~")
 #: The runner's lane-kind rule 3 lifts: an open-ended lane, or an escalation cell (``lane_kind_rules.json``).
 _LANE_KIND_OPEN = re.compile(r"^[ \t]*Lane kind:[ \t]*open-ended[ \t]*$", re.MULTILINE)
 _ESCALATION_CELL = re.compile(
@@ -79,6 +95,14 @@ _PATCH_ONLY = re.compile(r"(?<![\w-])patch-only=(\S*)")
 _TICKET = re.compile(r"OMN-\d+")
 #: Newest partial reading TERMINAL time of a ticket (None when it has none or its newest reading ended done).
 PartialAt = Callable[[str], str | None]
+#: ``(repo, base, path)`` to the file's text at ``origin/<base>`` of the canonical clone, or None when it cannot be read.
+BaseFileReader = Callable[[str, str, str], str | None]
+#: The file by which a repository declares that src-freeze closes it to new code files.
+SRC_FREEZE_DECLARATION = "config/migration/destinations.yaml"
+#: A test file as a falsifier command names it, its ``::`` selector and leading ``./`` left off.
+_TEST_FILE = re.compile(
+    r"(?<![\w./-])(?:\./)?((?:[\w.-]+/)*tests/(?:[\w.-]+/)*[\w.-]+\.py)\b"
+)
 #: Time of the latest dev image roll.
 RollAt = Callable[[], str | None]
 
@@ -91,19 +115,6 @@ class ModelFrozenRepo(BaseModel):
     destination: str = Field(min_length=1)
     #: Paths a line may still change there; one ending in ``/`` covers everything under it.
     stays: tuple[str, ...] = ()
-
-
-def _unfenced(brief: str) -> str:
-    """The brief without its fenced examples."""
-    kept: list[str] = []
-    fence: str | None = None
-    for line in brief.splitlines():
-        marker = line.strip()[:3]
-        if marker in _FENCE:
-            fence = None if fence == marker else marker if fence is None else fence
-        elif fence is None:
-            kept.append(line)
-    return "\n".join(kept)
 
 
 def _docker_dev_read_refusals(brief: str, read_prefix: str) -> list[str]:
@@ -140,15 +151,29 @@ def _docker_dev_read_refusals(brief: str, read_prefix: str) -> list[str]:
     return out
 
 
+def pass_umbrella_tickets() -> tuple[str, ...]:
+    """The umbrella ticket set, read now: a pass reads it once and hands it to every line's intake (OMN-28116).
+
+    It raises as the per-line read does when the settings store does not answer."""
+    return read_umbrella_tickets()
+
+
 def _umbrella_refusals(
-    ticket: str, text: str, environ: Mapping[str, str] | None
+    ticket: str,
+    text: str,
+    environ: Mapping[str, str] | None,
+    tickets: Collection[str] | None,
 ) -> tuple[str, ...]:
     """The umbrella node's refusals of a PR-opening lane on ``ticket`` with ``text``; an unreadable set raises."""
     return (
         create_handler_umbrella_ticket()
         .handle(
             ModelUmbrellaTicketRequest(
-                tickets=(ticket,), text=text, opens_pr=True, environ=environ
+                tickets=(ticket,),
+                text=text,
+                opens_pr=True,
+                environ=environ,
+                umbrella_tickets=None if tickets is None else tuple(tickets),
             )
         )
         .refusals
@@ -233,11 +258,13 @@ def intake_problems(
     dev_read_prefix: str = "",
     live_criteria: Collection[str] = (),
     frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
+    base_file: BaseFileReader | None = None,
+    umbrella_tickets: Collection[str] | None = None,
 ) -> tuple[str, ...]:
     """Every refusal of the runner's own checks that the line's cells show."""
     problems: list[str] = []
-    if _umbrella_refusals(ticket, "", environ):
-        if _umbrella_refusals(ticket, _unfenced(brief), environ):
+    if _umbrella_refusals(ticket, "", environ, umbrella_tickets):
+        if _umbrella_refusals(ticket, _unfenced(brief), environ, umbrella_tickets):
             problems.append(
                 f"umbrella ticket {ticket} cannot identify a lane's pull request, and the runner refuses it; "
                 "fix: name a child ticket of it in the ticket cell, or carry an `Umbrella evidence: <reason>` line "
@@ -261,6 +288,12 @@ def intake_problems(
         for declared in dict.fromkeys(_CONTINUES.findall(_unfenced(brief)))
         if declared != pr
     )
+    problems.extend(
+        f"the brief declares second-lane-pr={declared} but the pr cell is {pr}; fix: put {declared} in the pr cell, "
+        "so the runner writes the pr= cell of the CLAIM, by which the next second lane of it is held"
+        for declared in second_lane_prs(_unfenced(brief))
+        if declared != pr
+    )
     if kept_out is not None and _PR_CELL.fullmatch(pr) and (why := kept_out(pr)):
         problems.append(
             f"the pr cell {pr} is a change the landing controller keeps out, and the runner refuses a worker on it: {why}; "
@@ -270,6 +303,10 @@ def intake_problems(
     problems.extend(_docker_dev_read_refusals(brief, dev_read_prefix))
     if pr == "-":
         problems.extend(_frozen_repo_refusals(repo, brief, frozen_repos or {}))
+    if base_file is not None and repo:
+        problems.extend(
+            _src_frozen_refusals(ticket, repo, brief, frozen_repos or {}, base_file)
+        )
     if pr == "-" and open_changes is not None and repo:
         named = set(_NAMES_CHANGE.findall(_unfenced(brief)))
         problems.extend(
@@ -290,20 +327,14 @@ ConfigReader = Callable[[str, str], str | None]
 _COMMENT_REF = re.compile(r"(?<=[\w.-])#(?=\d)")
 
 
-def base_config_reader(clone_root: Path, timeout_seconds: int) -> ConfigReader:
-    """Read a repository's pre-commit config at ``origin/<base>`` of its canonical clone, never its working tree."""
+def base_file_reader(clone_root: Path, timeout_seconds: int) -> BaseFileReader:
+    """Read one file of a repository at ``origin/<base>`` of its canonical clone, never its working tree."""
 
-    def read(repo: str, base: str) -> str | None:
+    def read(repo: str, base: str, path: str) -> str | None:
         clone = clone_root / repo.split("/")[-1]
         try:
             shown = subprocess.run(
-                [
-                    "git",
-                    "-C",
-                    str(clone),
-                    "show",
-                    f"origin/{base}:.pre-commit-config.yaml",
-                ],
+                ["git", "-C", str(clone), "show", f"origin/{base}:{path}"],
                 capture_output=True,
                 text=True,
                 timeout=timeout_seconds,
@@ -316,17 +347,29 @@ def base_config_reader(clone_root: Path, timeout_seconds: int) -> ConfigReader:
     return read
 
 
-def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
+def base_config_reader(clone_root: Path, timeout_seconds: int) -> ConfigReader:
+    """Read a repository's pre-commit config at ``origin/<base>`` of its canonical clone."""
+    read = base_file_reader(clone_root, timeout_seconds)
+    return lambda repo, base: read(repo, base, ".pre-commit-config.yaml")
+
+
+def repo_checks_block(brief: str, read_config: ConfigReader, ticket: str) -> str:
     """The block a code line's stored brief gains: each commit-stage ratchet covering a declared site, or why unread.
 
+    The line's ticket contract counts as a declared path beside each site: a code lane writes it, so the hooks that
+    judge it are told before the first commit although no ``fix-site`` or ``creates`` line names it.
+
     Empty for a read-only line, a line that declares no site, a brief that already carries the block and a config with
-    no covering ratchet. It refuses nothing. The comments are fenced, so no intake rule reads them as the line's words.
+    no covering ratchet. It refuses nothing. The comments are fenced, so no intake rule reads them as the line's words,
+    and each is a quoted line, so a premise check that skips quotes but not fences reads no ticket id in them.
     """
     if is_read_only(brief) or REPO_CHECKS_SENTENCE in brief:
         return ""
     declared: dict[tuple[str, str], list[str]] = {}
     for found in _SITE_LINE.finditer(_own_lines(brief)):
         declared.setdefault((found["repo"], found["base"]), []).append(found["path"])
+    for paths in declared.values():
+        paths.append(f"contracts/{ticket}.yaml")
     handler = create_handler_repo_commit_checks()
     said: list[str] = []
     for (repo, base), paths in declared.items():
@@ -336,7 +379,9 @@ def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
             if text is None
             else handler.handle(
                 ModelRepoCommitChecksRequest(
-                    config_text=text, paths=tuple(dict.fromkeys(paths))
+                    config_text=text,
+                    paths=tuple(dict.fromkeys(paths)),
+                    contract_path=f"contracts/{ticket}.yaml",
                 )
             )
         )
@@ -350,7 +395,7 @@ def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
             said.append(
                 f"- {check.hook_id} ({', '.join(f'{repo}@{base}:{p}' for p in check.paths)})"
             )
-            said.extend(f"  {_COMMENT_REF.sub(' #', line)}" for line in check.comment)
+            said.extend(f"  > {_COMMENT_REF.sub(' #', line)}" for line in check.comment)
     if not said:
         return ""
     return "\n".join([f"{REPO_CHECKS_SENTENCE}:", "```text", *said, "```"])
@@ -399,7 +444,21 @@ _PROVES_LINE = re.compile(
     re.MULTILINE | re.IGNORECASE,
 )
 _APPENDS = re.compile(r"^[ \t]*appends-criterion:[ \t]*(AC\d+)\b", re.MULTILINE)
+#: Every label an ``appends-criterion:`` line names; prose after the list is not read.
+_APPENDED_LIST = re.compile(
+    r"^[ \t]*appends-criterion:[ \t]*(AC\d+(?:[ \t]*,[ \t]*AC\d+)*)\b", re.MULTILINE
+)
+#: A saved patch file a brief cites (absolute, under ``$OMNI_HOME`` or relative to it), and the words that restore one.
+_PATCH_FILE = re.compile(
+    r"(?<![\w./$-])((?:\$\{?OMNI_HOME\}?/|/|\.?[\w.-]+/)[\w./-]*\.patch)(?![\w-])"
+)
+_RESTORES = re.compile(r"\b(?:restor|resum|appl)\w*", re.IGNORECASE)
 _LABEL = re.compile(r"\bAC\d+\b")
+#: The label a criterion's text opens with, and its separator: what the repair line writes again in one form.
+_LABEL_PREFIX = re.compile(
+    r"^[\s*_]*AC[-_ .]?\d+[a-zA-Z]?\b[*_]*\s*(?:(?::|\.|\)|\]|--|-|\u2014|\u2013)[*_]*\s*)?",
+    re.IGNORECASE,
+)
 #: The ``proves:`` line as the remote-lane runner reads it for the CLAIM's ``delivers=`` cell: commas only.
 _RUNNER_PROVES = re.compile(
     r"^[ \t]*[-*]?[ \t]*proves:[ \t]*(AC\d+(?:[ \t]*,[ \t]*AC\d+)*)[ \t]*$",
@@ -523,6 +582,66 @@ def _frozen_repo_refusals(
     ]
 
 
+def _src_frozen_refusals(
+    ticket: str,
+    repo: str,
+    brief: str,
+    frozen_repos: Mapping[str, ModelFrozenRepo],
+    base_file: BaseFileReader,
+) -> list[str]:
+    """SRC-FROZEN-TEST for a test file a quoted falsifier names that a src-frozen repository lacks at its base.
+
+    A file that exists at the base is an edit and passes. A repository whose declaration cannot be read refuses nothing.
+    """
+    if is_read_only(brief):
+        return []
+    named = dict.fromkeys(
+        path
+        for criterion in _quoted(ticket, brief)
+        for path in _TEST_FILE.findall(criterion.partition("falsifier:")[2])
+    )
+    if not named:
+        return []
+    short = repo.split("/")[-1]
+    base = next(
+        (
+            m["base"]
+            for m in _SITE_LINE.finditer(_own_lines(brief))
+            if m["repo"] == short
+        ),
+        "HEAD",
+    )
+    declared = base_file(short, base, SRC_FREEZE_DECLARATION)
+    if declared is None:
+        return []
+    new = [path for path in named if base_file(short, base, path) is None]
+    if not new:
+        return []
+    destinations = yaml.safe_load(declared)
+    fallback = destinations["unlisted"]["destination"]
+    out: list[str] = []
+    for path in new:
+        covering = [
+            (len(prefix), item["destination"])
+            for item in destinations["items"]
+            for prefix in item["prefixes"]
+            if path.startswith(prefix)
+        ]
+        destination = (
+            frozen_repos[short].destination
+            if short in frozen_repos
+            else max(covering)[1]
+            if covering
+            else fallback
+        )
+        out.append(
+            f"SRC-FROZEN-TEST: a falsifier names {path}, which {short} lacks at origin/{base}, and src-freeze refuses "
+            f"a new code file there; fix: build it at {destination} and name that repository and its test file, or "
+            "change the criterion to a test file that exists at the base"
+        )
+    return out
+
+
 def _quoted(ticket: str, brief: str) -> list[str]:
     lines = [line.strip() for line in brief.splitlines()]
     if (head := f"ticket-criteria: {ticket}") not in lines:
@@ -548,6 +667,41 @@ def _criteria_refusals(
             "live criterion; fix: copy the criteria from the live ticket"
         ]
     return []
+
+
+def _repair(ticket: str, label: str, description: str) -> str:
+    """The command that leaves ``label`` one text, or that the ticket is edited by hand.
+
+    ``replace-criterion`` changes a checkbox line only, so a command is offered when replacing one such line with the
+    later text of the body leaves one text."""
+    said = [
+        (line, text)
+        for line in description.splitlines()
+        if (text := item_text(line)) and canonical_ac_label(text) == label
+    ]
+    if said:
+        newer = _LABEL_PREFIX.sub("", " ".join(said[-1][1].split()), count=1)
+        replacement = f"- [ ] {label}: {newer}"
+        for old, _text in said[:-1]:
+            repaired = description.replace(old, replacement)
+            if CRITERION_LINE_RE.match(old) and label not in doubled_labels(repaired):
+                return (
+                    f"fix: onex ticket replace-criterion {ticket} --line-file <old> "
+                    f"--replacement-line-file <new>, with these two lines as <old> and <new>:\n{old}\n{replacement}"
+                )
+    return f"fix: edit {ticket} by hand so that one line carries {label}"
+
+
+def doubled_label_refusals(ticket: str, brief: str, description: str) -> list[str]:
+    """One refusal for each label the job proves that has two texts on its ticket; none for a read-only brief."""
+    if is_read_only(brief):
+        return []
+    doubled = doubled_labels(description)
+    return [
+        f"DOUBLED-LABEL {ticket} {label}: two texts; {_repair(ticket, label, description)}"
+        for label in delivers_of(brief)
+        if label in doubled
+    ]
 
 
 def _own_lines(brief: str) -> str:
@@ -584,6 +738,185 @@ def delivers_line(brief: str) -> str:
     if tuple(dict.fromkeys(read)) == wanted:
         return ""
     return f"proves: {', '.join(wanted)}"
+
+
+#: The labels the pull request's head declares, written into a stored brief by the load and by nothing else: it keeps
+#: them out of the one-lane refusal when the plan step parses the line again (OMN-26961).
+_HEAD_DELIVERS_LINE = re.compile(r"(?m)^head-delivers:[ \t]*(.*)$")
+#: Any line a submitted brief writes under that key; the load drops each, so a line cannot exempt itself.
+_HEAD_DELIVERS_WRITTEN = re.compile(r"(?m)^[ \t]*head-delivers:.*(?:\n|$)")
+#: The two ways a brief says its pr cell is not continued.
+_NOT_CONTINUED = re.compile(r"(?:cites|supersedes)-pr=([\w.-]+#\d+)")
+
+
+class HeadDelivers(NamedTuple):
+    """The ``delivers`` list of the contract a pull request's head changes, or why it was not read."""
+
+    labels: tuple[str, ...]
+    unread: str = ""
+
+
+#: ``(repo#n, ticket)`` to the head's delivers list.
+HeadDeliversReader = Callable[[str, str], HeadDelivers]
+
+
+def head_delivers_reader(
+    environ: Mapping[str, str],
+    clone_root: Path,
+    timeout_seconds: int,
+    watcher_state: str,
+) -> HeadDeliversReader:
+    """Read ``delivers`` of ``contracts/<ticket>.yaml`` from the local clone at the PR watcher's head sha.
+
+    ``watcher_state`` is the contract's state file under the registry root, read when the variable names none.
+    """
+    path = environ.get(WATCHER_STATE_ENV, "").strip() or watcher_state
+    try:
+        state = json.loads(Path(path).read_text())
+        prs = dict(state.get("prs") or {})
+    except (OSError, ValueError, AttributeError, TypeError):
+        prs = {}
+
+    def git(clone: Path, *args: str) -> str | None:
+        try:
+            done = subprocess.run(
+                ["git", "-C", str(clone), *args],
+                capture_output=True,
+                text=True,
+                timeout=timeout_seconds,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+            return None
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    def read(pr: str, ticket: str) -> HeadDelivers:
+        facts = (prs.get(pr) or {}).get("facts") or {}
+        head, base = str(facts.get("head_sha") or ""), str(facts.get("base") or "")
+        if not head or not base:
+            return HeadDelivers((), f"the PR watcher snapshot holds no head of {pr}")
+        clone = clone_root / pr.partition("#")[0]
+        contract = f"contracts/{ticket}.yaml"
+        fork = git(clone, "merge-base", f"origin/{base}", head)
+        changed = (
+            None
+            if fork is None
+            else git(clone, "diff", "--name-only", fork, head, "--", contract)
+        )
+        if changed is None:
+            return HeadDelivers(
+                (), f"head {head} of {pr} cannot be read in the local clone"
+            )
+        if not changed:
+            return HeadDelivers((), f"head {head} of {pr} changes no {contract}")
+        shown = git(clone, "show", f"{head}:{contract}")
+        try:
+            data = None if shown is None else yaml.safe_load(shown)
+        except yaml.YAMLError:
+            data = None
+        named = contract_delivers(data) if isinstance(data, Mapping) else ()
+        labels = tuple(dict.fromkeys(label.upper() for label in named))
+        if not labels or not all(_LABEL.fullmatch(label) for label in labels):
+            return HeadDelivers(
+                (), f"{contract} at head {head} of {pr} has no delivers list to read"
+            )
+        return HeadDelivers(labels)
+
+    return read
+
+
+def continues_change(pr: str, brief: str) -> bool:
+    """Whether the launch text continues the pr cell: it names one the brief neither cites nor supersedes."""
+    if not _PR_CELL.fullmatch(pr):
+        return False
+    own = _unfenced(brief)
+    return pr in _CONTINUES.findall(own) or pr not in _NOT_CONTINUED.findall(own)
+
+
+def head_delivers_of(brief: str) -> tuple[str, ...]:
+    """The labels the load recorded from the pull request's head; empty when it read none."""
+    return tuple(
+        label
+        for found in _HEAD_DELIVERS_LINE.finditer(brief)
+        for label in _LABEL.findall(found[1])
+    )
+
+
+def without_head_delivers(brief: str) -> str:
+    return _HEAD_DELIVERS_WRITTEN.sub("", brief)
+
+
+def appended_labels(brief: str) -> tuple[str, ...]:
+    """The labels the brief's own ``appends-criterion:`` lines name: criteria the job writes and then delivers."""
+    return tuple(
+        dict.fromkeys(
+            label
+            for found in _APPENDED_LIST.finditer(_own_lines(brief))
+            for label in _LABEL.findall(found[1])
+        )
+    )
+
+
+def with_head_delivers(
+    brief: str, labels: Sequence[str], head: Sequence[str] = ()
+) -> str:
+    """The brief with its ``proves:`` lines replaced by ``labels``. ``head`` is the part the pull request's head
+    declares, all of ``labels`` when empty; only that part is exempt from the one-lane refusal."""
+    kept = _PROVES_LINE.sub("", brief).rstrip("\n")
+    return f"{kept}\nproves: {', '.join(labels)}\nhead-delivers: {', '.join(head or labels)}"
+
+
+def _patch_delivers(patch: str, contract: str) -> tuple[str, ...]:
+    """The ``delivers`` list of ``contract`` as the patch leaves it; empty when no hunk of the patch shows it."""
+    named: tuple[str, ...] = ()
+    for section in re.split(r"(?m)^diff --git ", patch)[1:]:
+        header, _, body = section.partition("\n")
+        if not header.endswith(f" b/{contract}"):
+            continue
+        # The new side of each hunk; an unindented marker ends a list that a hunk cuts off.
+        after = "\n".join(
+            "#" if line.startswith("@@") else line[1:]
+            for line in body.splitlines()
+            if line.startswith(("@@", " ", "+")) and not line.startswith("+++ ")
+        )
+        found = re.search(r"(?m)^delivers:.*(?:\n(?:[ \t-].*)?)*", after)
+        if found is None:
+            continue
+        try:
+            data = yaml.safe_load(found[0])
+        except yaml.YAMLError:
+            continue
+        if isinstance(data, Mapping):
+            named = tuple(label.upper() for label in contract_delivers(data))
+    return named if all(_LABEL.fullmatch(label) for label in named) else ()
+
+
+def saved_patch_refusals(ticket: str, brief: str, registry_root: Path) -> list[str]:
+    """A line restoring a saved patch whose ticket contract delivers other labels than its ``proves:`` line.
+
+    A patch this host cannot read, or one that shows no ``delivers`` list, refuses nothing.
+    """
+    own = _own_lines(brief)
+    if is_read_only(brief) or not _RESTORES.search(own):
+        return []
+    wanted = delivers_of(brief)
+    refusals: list[str] = []
+    for cited in dict.fromkeys(_PATCH_FILE.findall(own)):
+        relative = re.sub(r"^\$\{?OMNI_HOME\}?/", "", cited)
+        try:
+            text = (registry_root / relative).read_text(
+                encoding="utf-8", errors="replace"
+            )
+        except OSError:
+            continue
+        held = _patch_delivers(text, f"contracts/{ticket}.yaml")
+        if held and set(held) != set(wanted):
+            refusals.append(
+                f"PATCH-DELIVERS {ticket} saved patch {cited} delivers {', '.join(held)} in "
+                f"contracts/{ticket}.yaml, and the line's `proves:` names {', '.join(wanted) or 'none'}; "
+                f"fix: put `proves: {', '.join(held)}` in the brief, or cite the patch that delivers its labels"
+            )
+    return refusals
 
 
 def open_labels(ticket: str, brief: str) -> tuple[str, ...]:
@@ -641,7 +974,12 @@ def _unprovable_refusals(ticket: str, brief: str) -> list[str]:
         if (found := _QUOTE_LABEL.match(item))
     }
     named = delivers_of(brief)
-    stuck = [label for label in named if _outruns_lane(quoted.get(label, ""))]
+    claimed = head_delivers_of(brief)
+    stuck = [
+        label
+        for label in named
+        if label not in claimed and _outruns_lane(quoted.get(label, ""))
+    ]
     if not stuck:
         return []
     fix = (
@@ -726,9 +1064,12 @@ def _fit_refusals(ticket: str, brief: str) -> list[str]:
         return []
     quote = [m[1] for q in _quoted(ticket, brief) if (m := _QUOTE_LABEL.match(q))]
     named = _proved(brief)
+    # A head-joined line carries its appended labels in ``proves:``; they are not in the quote yet.
+    claimed = head_delivers_of(brief)
+    known = {*quote, *claimed, *(appended_labels(brief) if claimed else ())}
     if not named:
         why = "it carries no `proves:` line and no `appends-criterion:` line with the verb named"
-    elif stray := [label for label in dict.fromkeys(named) if label not in quote]:
+    elif stray := [label for label in dict.fromkeys(named) if label not in known]:
         why = f"`proves:` names {', '.join(stray)}, not a label of the quote ({', '.join(quote) or 'none'})"
     else:
         return _five_whys_refusals(ticket, brief)
@@ -768,6 +1109,41 @@ def _text_refusals(
                 "fix: inline the content into the brief"
             )
     return out
+
+
+def public_lab_refusals(
+    brief: str, repo: str, public_repos: Collection[str], base_file: BaseFileReader
+) -> tuple[str, ...]:
+    """What a public repository's line may not carry at queue-load (OMN-27340): a lab host name outside the exempt
+    lines, or a lab node no public repository's base branch holds, anywhere but a quote line (a ``creates:`` line adds it)."""
+    if repo not in public_repos:
+        return ()
+
+    def on_base(node: str) -> bool:
+        return any(
+            base_file(name, base, f"src/{name}/nodes/{node}/contract.yaml") is not None
+            for name in public_repos
+            for base in (SITE_BASE, "main")
+        )
+
+    out: list[str] = []
+    for number, line in enumerate(brief.splitlines(), 1):
+        text = line.strip()
+        if text.startswith(">"):
+            continue
+        for name in dict.fromkeys(found[0] for found in _LAB_NAME.finditer(text)):
+            if name.startswith("node_lab_"):
+                if not on_base(name):
+                    out.append(
+                        f"PUBLIC-LAB: line {number} adds a lab node ({name}) to a public repository; "
+                        "fix: put the node in a private repository or give it a name outside the lab pattern"
+                    )
+            elif not text.startswith(_PUBLIC_EXEMPT):
+                out.append(
+                    f"PUBLIC-LAB: line {number} names a lab host ({name}) in a public repository; "
+                    "fix: write `a lab host`, or say it in an Evidence or quote line"
+                )
+    return tuple(out)
 
 
 def _parked_within_window(parked: Mapping[str, str], key: str, now: str) -> bool:
@@ -1207,6 +1583,7 @@ def build_producer_row(
     environ: Mapping[str, str] | None = None,
     last_partial_at: PartialAt | None = None,
     latest_roll_at: RollAt | None = None,
+    base: str = SITE_BASE,
 ) -> ProducerRow:
     """The one call a fill producer makes per row: declare the site, quote the live criteria, name what it proves, ask the door.
 
@@ -1214,7 +1591,13 @@ def build_producer_row(
     door still refuses is ``refused`` with every reason; only ``write`` rows go to the queue.
     """
     site = declare_row_site(
-        ticket_title, ticket_text, pr_files, repo, tree_for, baseline=baseline
+        ticket_title,
+        ticket_text,
+        pr_files,
+        repo,
+        tree_for,
+        baseline=baseline,
+        base=base,
     )
     line, key = declare_or_park(ticket, pr, body, site, parked=parked, now=now)
     if line is None:

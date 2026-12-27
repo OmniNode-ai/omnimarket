@@ -355,6 +355,11 @@ class ModelLabHostsTable(_ModelOverlayBase):
     registry_root_candidates: (
         Annotated[tuple[RegistryRoot, ...], Field(min_length=1)] | None
     ) = None
+    # The Claude client version every lab host runs (OMN-28145); it decides which model the names sonnet and opus
+    # resolve to. Unset leaves the host installer's contract default.
+    claude_client_version: Annotated[
+        str | None, StringConstraints(pattern=r"^\d+\.\d+\.\d+$")
+    ] = None
 
     @model_validator(mode="after")
     def _roles_have_one_desired_publisher(self) -> "ModelLabHostsTable":

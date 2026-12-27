@@ -50,6 +50,7 @@ _RENDER_NODE = "node_broker_acl_overlay_render_compute"
 _REPORT = re.compile(r"declared=(\d+) live=(\d+) missing=(\d+) undeclared=(\d+)")
 
 Runner = Callable[[Sequence[str], float], "subprocess.CompletedProcess[str]"]
+LiveReader = Callable[[], frozenset[driver_broker_acl.AclGrant]]
 
 
 def contract() -> dict[str, Any]:
@@ -163,6 +164,22 @@ def demanded_placeholders(nodes_root: Path | None = None) -> frozenset[str]:
     return frozenset(names)
 
 
+def broker_declaration(
+    loaded: Mapping[str, Any], environ: Mapping[str, str]
+) -> dict[str, Any]:
+    """The contract's declaration, with the broker target the principals overlay names in place of the declared one."""
+    declaration = dict(loaded["broker_acl_declaration"])
+    scope = loaded["broker_acl_reconcile"].get("derive_principals_scope")
+    if scope:
+        try:
+            overlay = load_principals_overlay(scope, environ)
+        except NodeOverlayNotFoundError:
+            return declaration
+        if overlay.broker_kubernetes is not None:
+            declaration["broker_kubernetes"] = overlay.broker_kubernetes.model_dump()
+    return declaration
+
+
 def derived_grants(
     settings: Mapping[str, Any],
     declared: Sequence[Mapping[str, str]],
@@ -223,15 +240,19 @@ def derived_grants(
 def fill_source(
     settings: Mapping[str, Any], environ: Mapping[str, str]
 ) -> Mapping[str, str]:
-    """The one source for ${NAME} fills: the overlay's placeholder_fills when it is found, else the environment."""
+    """The source for ${NAME} fills: the overlay's placeholder_fills when it is found, else the environment.
+
+    Under either sits the contract's unassigned_placeholder_logins, which only fills a name the source leaves unset.
+    """
+    unassigned = settings.get("unassigned_placeholder_logins") or {}
     scope = settings.get("derive_principals_scope")
     if not scope:
-        return environ
+        return {**unassigned, **environ}
     try:
         overlay = load_principals_overlay(scope, environ)
     except NodeOverlayNotFoundError:
-        return environ
-    return overlay.placeholder_fills()
+        return {**unassigned, **environ}
+    return {**unassigned, **overlay.placeholder_fills()}
 
 
 def scope_overlay_rows(
@@ -357,18 +378,23 @@ class HandlerBrokerAclReconcile:
         environ: Mapping[str, str] | None = None,
         remote_runner: driver_broker_acl.RemoteRunner | None = None,
         on_broker_host: bool = False,
+        live_reader: LiveReader | None = None,
     ) -> None:
         self._runner = runner
         self._remote_runner = remote_runner
         self._environ = os.environ if environ is None else environ
         # The unit on the broker host (OMN-24005): the runner is local, so no ssh target and no command override apply.
         self._on_broker_host = on_broker_host
+        # The read-only check (OMN-24005 AC6): the broker's rows come from this reader and no script is built.
+        self._live_reader = live_reader
 
     def handle(
         self, request: ModelBrokerAclReconcileRequest
     ) -> ModelBrokerAclReconcileResult:
         loaded = contract()
         settings = loaded["broker_acl_reconcile"]
+        if self._live_reader is not None:
+            return self._read_only_check(request, loaded, self._live_reader)
         target = (
             "broker"
             if self._on_broker_host
@@ -440,6 +466,38 @@ class HandlerBrokerAclReconcile:
                 )
         return self._result(request, completed)
 
+    def _read_only_check(
+        self,
+        request: ModelBrokerAclReconcileRequest,
+        loaded: Mapping[str, Any],
+        live_reader: LiveReader,
+    ) -> ModelBrokerAclReconcileResult:
+        """Name each declared, derived or moved-write row the broker lacks. It creates and removes nothing."""
+        if request.mode != "dry_run":
+            return ModelBrokerAclReconcileResult(
+                mode=request.mode,
+                exit_code=2,
+                error="the read-only check creates and removes nothing: mode must be dry_run",
+            )
+        try:
+            # No script is built from this connection, so its SSH target cell is never used.
+            connection, grants, _, derived, uncovered = self._prepare(loaded, "broker")
+            live = live_reader()
+            owed = driver_broker_acl.moved_write_rows(declared_write_moves(), live)
+            missing, lines = driver_broker_acl.compare(
+                frozenset(grants) | owed, live, connection.lane
+            )
+            completed = subprocess.CompletedProcess(
+                [], int(bool(missing)), "\n".join(lines) + "\n", ""
+            )
+            return self._result(request, completed).model_copy(
+                update={"derived": derived, "uncovered_topics": uncovered}
+            )
+        except (ValueError, OSError, RuntimeError) as error:
+            return ModelBrokerAclReconcileResult(
+                mode=request.mode, exit_code=2, error=str(error)
+            )
+
     def _ready_check(
         self,
         request: ModelBrokerAclReconcileRequest,
@@ -458,7 +516,7 @@ class HandlerBrokerAclReconcile:
                     raise ValueError(
                         f"{request.node} derives no rows for {request.principal}"
                     )
-            declaration = dict(loaded["broker_acl_declaration"])
+            declaration = broker_declaration(loaded, self._environ)
             declaration.pop("principals", None)
             keys = ("principal", "resource_type", "pattern", "name", "operation")
             declaration["rows"] = [
@@ -518,7 +576,7 @@ class HandlerBrokerAclReconcile:
         int,
     ]:
         """The aggregated declared and derived rows as a validated connection, grants and runner."""
-        declaration = dict(loaded["broker_acl_declaration"])
+        declaration = broker_declaration(loaded, self._environ)
         declared = aggregate_declared_grants()
         derived, uncovered = derived_grants(
             loaded["broker_acl_reconcile"], declared, self._environ
@@ -645,15 +703,29 @@ class HandlerBrokerAclReconcile:
         # The last report line is the readback after the apply or the reconcile.
         counts = [int(value) for value in reports[-1]] if reports else [None] * 4
 
-        def rows(prefix: str) -> tuple[str, ...]:
+        lines = completed.stdout.splitlines()
+        readback = max(
+            (index for index, line in enumerate(lines) if _REPORT.search(line)),
+            default=0,
+        )
+
+        def rows(prefix: str, start: int = 0) -> tuple[str, ...]:
             return tuple(
                 line.removeprefix(f"{prefix} ")
-                for line in completed.stdout.splitlines()
+                for line in lines[start:]
                 if line.startswith(f"{prefix} ")
             )
 
-        missing_rows = rows("MISSING")
+        # A row the first listing lacked and the readback holds is not missing.
+        missing_rows = rows("MISSING", readback)
         would_remove_rows = rows("REMOVE")
+        # apply only: what the first listing lacked and the readback no longer names.
+        created_rows: tuple[str, ...] = ()
+        if request.mode == "apply" and readback:
+            still_missing = set(missing_rows)
+            created_rows = tuple(
+                row for row in rows("MISSING") if row not in still_missing
+            )
         removed_rows = rows("REMOVED")
         return ModelBrokerAclReconcileResult(
             mode=request.mode,
@@ -666,6 +738,7 @@ class HandlerBrokerAclReconcile:
             removed=len(removed_rows) if request.mode == "reconcile" else None,
             would_remove_rows=would_remove_rows,
             removed_rows=removed_rows,
+            created_rows=created_rows,
             out_of_scope_rows=rows("OUT_OF_SCOPE"),
             held_rows=rows("HELD"),
             output=completed.stdout,

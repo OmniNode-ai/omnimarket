@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+import yaml
 
 from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
@@ -32,6 +33,17 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
     InMemoryFloorStateStore,
 )
+from omnimarket.nodes.node_lab_alarm_deliver_effect import (
+    runtime_lab_alarm_deliver as runtime_deliver,
+)
+from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.inmemory_adapters import (
+    InMemoryAlarmChannel,
+    InMemoryAlarmLedger,
+)
+from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers import (
+    handler_lab_alarm_deliver_route as route,
+)
+from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import ModelDeliveryOverlay
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     SETTINGS_KEY,
@@ -47,6 +59,7 @@ pytestmark = pytest.mark.unit
 
 T0 = datetime(2026, 12, 22, 20, 0, tzinfo=UTC)
 CONDITION = "lane_host_takes_no_lane_host-a"
+OVERLAY_EXAMPLE = Path(route.__file__).resolve().parents[1] / "overlay.example.yaml"
 
 
 class _Lab:
@@ -77,6 +90,7 @@ class _Lab:
         self.running = 3
         self.hosts_unread = False
         self.fail_delivery = False
+        self.fake_delivery = True
         self.sent: list[ModelLabAlarmDeliveryRequest] = []
 
     def queue_line(self) -> None:
@@ -146,7 +160,7 @@ class _Lab:
                 settle_lanes=self._settle,
                 make_placer=self._placer,
                 now=lambda: self.at,
-                deliver_alarm=self._deliver,
+                deliver_alarm=self._deliver if self.fake_delivery else None,
                 read_hosts=self._hosts,
             )
             == 0
@@ -257,3 +271,34 @@ def test_an_unread_host_table_is_named_and_alarms_nobody(
         lab.run(minute)
     assert lab.raised() == []
     assert "UNREAD lane-hosts" in capsys.readouterr().out
+
+
+def test_the_alarm_is_delivered_with_no_state_root_declared(
+    lab: _Lab,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The pod declares no ONEX_STATE_DIR: the delivery keeps its state under the pass's own --state-dir."""
+    channel = InMemoryAlarmChannel()
+    overlay = yaml.safe_load(OVERLAY_EXAMPLE.read_text(encoding="utf-8"))
+    overlay.pop("post_policy", None)
+    overlay.pop("post_policy_state_path", None)
+    overlay.pop("placement_outage", None)
+    overlay["backend"] = "runtime"
+    overlay["ledger"]["dedupe_reader"] = ""
+    overlay["ledger"]["workspace_root"] = str(tmp_path)
+    monkeypatch.setattr(
+        route, "load_overlay", lambda: ModelDeliveryOverlay.model_validate(overlay)
+    )
+    monkeypatch.setattr(runtime_deliver, "ChannelFromSlackApi", lambda _t: channel)
+    monkeypatch.setattr(runtime_deliver, "BusLedger", lambda *_a: InMemoryAlarmLedger())
+    monkeypatch.delenv("ONEX_STATE_DIR", raising=False)
+    monkeypatch.delenv("ONEX_STATE_ROOT", raising=False)
+    lab.fake_delivery = False
+    for minute in (0, 10, 20, 30):
+        lab.run(minute)
+    out = capsys.readouterr().out
+    assert "HOST-IDLE host-a has had no lane" in out
+    assert "undelivered" not in out
+    assert (lab.state / "lab-alarm" / "delivery-state.json").is_file()

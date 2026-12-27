@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 from pydantic import SecretStr, ValidationError
 
@@ -163,6 +165,34 @@ def test_a_value_never_reaches_a_row_an_event_or_a_result() -> None:
         "".join(ledger.lines)
         + result.model_dump_json()
         + repr(events_of(result, load_topics()))
+    )
+    assert GATE_VALUE not in text
+    assert DECIDER_VALUE not in text
+
+
+def test_a_value_never_reaches_a_log(
+    caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A clean run, a found value, a revoked scope and a refused append log no value."""
+    caplog.set_level(logging.DEBUG)
+    leaked = surfaces()
+    leaked.texts[LOG_SURFACE] = f"oops {DECIDER_VALUE} printed\n"
+    revoked = store()
+    revoked.revoke("gate")
+    refusing = InMemoryLedger()
+    refusing.append_status = "refused"
+
+    handler(store(), InMemoryLedger()).handle(_command())
+    handler(store(), InMemoryLedger(), leaked).handle(_command())
+    handler(revoked, InMemoryLedger()).handle(_command())
+    handler(store(), refusing).handle(_command())
+
+    captured = capsys.readouterr()
+    text = (
+        caplog.text
+        + "".join(f"{r.getMessage()} {r.__dict__!r}" for r in caplog.records)
+        + captured.out
+        + captured.err
     )
     assert GATE_VALUE not in text
     assert DECIDER_VALUE not in text

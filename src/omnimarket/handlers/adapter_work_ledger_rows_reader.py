@@ -114,8 +114,14 @@ class SubprocessLedgerRowsReader:
         window_hours: int,
         kinds: Sequence[str] = (),
         lanes: Sequence[str] = (),
+        ticket: str = "",
+        term: str = "",
     ) -> tuple[str, ...]:
         argv = self._argv(reader, "rows", window_hours)
+        if ticket:
+            argv += ["--ticket", ticket]
+        if term:
+            argv += ["--term", term]
         for kind in kinds:
             argv += ["--kind", kind]
         for lane in lanes:

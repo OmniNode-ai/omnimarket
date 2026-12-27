@@ -79,7 +79,12 @@ def test_not_decomposable_typed(task_class: str) -> None:
             ROOT / "src/omnimarket/nodes/node_delegation_split_compute/contract.yaml"
         ).read_text()
     )
-    assert contract["split_rules"][task_class] == "not_decomposable"
+    # OMN-28244 AC2: a code job that declares an interface has a split rule; one without stays whole.
+    assert contract["split_rules"][task_class] == (
+        "by_node_kind_then_named_function"
+        if task_class == "code_generation"
+        else "not_decomposable"
+    )
     result = HandlerDelegationSplit().handle(
         ModelDelegationSplitRequest(
             task_id="opaque",
@@ -163,7 +168,7 @@ def test_split_contract_rules_and_registration() -> None:
         "migration": "per_listed_unit",
         "planning": "not_decomposable",
         "reasoning": "not_decomposable",
-        "code_generation": "not_decomposable",
+        "code_generation": "by_node_kind_then_named_function",
     }
     entries = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"][
         "entry-points"

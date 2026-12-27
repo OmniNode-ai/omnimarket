@@ -7,18 +7,25 @@ The golden and error chain event tests are in test_broker_load_chain_events.py.
 
 from __future__ import annotations
 
+import asyncio
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 
 import pytest
 
+from omnimarket.nodes.node_broker_load_reading_effect.adapters.consumer_start import (
+    KafkaConsumerStart,
+)
 from omnimarket.nodes.node_broker_load_reading_effect.adapters.metrics_source import (
     SshBrokerMetrics,
     parse_public_metrics,
 )
 from omnimarket.nodes.node_broker_load_reading_effect.models.model_broker_load import (
+    EnumConsumerStart,
     ModelBrokerLoadCommand,
     ModelBrokerLoadResult,
+    ModelBrokerMetrics,
+    ModelConsumerStart,
 )
 from omnimarket.nodes.node_broker_load_reading_effect.overlay import (
     ModelBrokerMetricsSource,
@@ -208,3 +215,107 @@ def test_ssh_read_names_why_it_could_not_say(
 ) -> None:
     with pytest.raises(BrokerMetricsError, match=reason):
         SshBrokerMetrics(SOURCE, environ, run).read()
+
+
+# --- boundary tests -----------------------------------------------------------------------
+
+
+def test_partitions_at_bar_and_consumer_at_bar_reads_working() -> None:
+    world = World()
+    world.metrics = ModelBrokerMetrics(
+        topics=900, partitions=1000, shards=1, empty_partitions=0
+    )
+    world.consumer = ModelConsumerStart(
+        outcome=EnumConsumerStart.STARTED, elapsed_ms=5000
+    )
+    result = _read(world)
+    assert result.verdict.value == "WORKING"
+    assert result.reasons == ("inside-both-bars",)
+
+
+def test_one_over_each_bar_reads_not_working() -> None:
+    world = World()
+    world.metrics = ModelBrokerMetrics(
+        topics=900, partitions=1001, shards=1, empty_partitions=0
+    )
+    world.consumer = ModelConsumerStart(
+        outcome=EnumConsumerStart.STARTED, elapsed_ms=5001
+    )
+    result = _read(world)
+    assert result.verdict.value == "NOT_WORKING"
+    assert result.reasons == (
+        "partitions-per-shard-1001-over-1000",
+        "consumer-start-5001ms-over-5000ms",
+    )
+
+
+# --- the probe consumer's deadline, on the real adapter over a fake transport --------------
+
+
+def _measure(
+    monkeypatch: pytest.MonkeyPatch,
+    start: Callable[[], Awaitable[None]],
+    deadline_seconds: float,
+) -> tuple[ModelConsumerStart, list[str]]:
+    """Run KafkaConsumerStart with no broker; returns what it saw and the transport's closes."""
+    closed: list[str] = []
+
+    class _Transport:
+        def __init__(self, **_: object) -> None:
+            pass
+
+        async def start(self) -> None:
+            await start()
+
+        async def close(self) -> None:
+            closed.append("closed")
+
+    monkeypatch.setattr(
+        "omnibase_infra.event_bus.kafka_transport.KafkaTransport", _Transport
+    )
+    monkeypatch.setattr(KafkaConsumerStart, "_config", lambda _: None)
+    adapter = KafkaConsumerStart(overlay().consumer)
+    return adapter.measure(deadline_seconds), closed
+
+
+def test_consumer_start_past_its_deadline_reads_not_working(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def hangs() -> None:
+        await asyncio.sleep(5)
+
+    seen, closed = _measure(monkeypatch, hangs, 0.05)
+    assert seen.outcome is EnumConsumerStart.TIMEOUT
+    assert closed == ["closed"]
+    world = World()
+    world.consumer = seen
+    result = _read(world)
+    assert result.verdict.value == "NOT_WORKING"
+    assert result.reasons == ("consumer-start-timeout",)
+
+
+def test_consumer_start_inside_its_deadline_is_timed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def starts() -> None:
+        return None
+
+    seen, closed = _measure(monkeypatch, starts, 1.0)
+    assert seen.outcome is EnumConsumerStart.STARTED
+    assert seen.elapsed_ms is not None
+    assert closed == ["closed"]
+
+
+def test_consumer_transport_that_cannot_open_reads_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def refused() -> None:
+        raise OSError("connection refused")
+
+    seen, _ = _measure(monkeypatch, refused, 1.0)
+    assert seen.outcome is EnumConsumerStart.UNREADABLE
+    world = World()
+    world.consumer = seen
+    result = _read(world)
+    assert result.verdict.value == "UNKNOWN"
+    assert result.reasons == ("consumer-unreadable-oserror",)

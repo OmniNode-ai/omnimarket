@@ -296,15 +296,24 @@ def installer_reason(stdout: str, stderr: str) -> str:
     return " ".join((reason or stderr).split())
 
 
-def downgrade_verdict(lines: Iterable[str], rows: Sequence[Any]) -> tuple[str, ...]:
-    """The run's diagnostics, with an IN_SYNC verdict replaced when a pinned tree failed to re-render."""
+def downgrade_verdict(
+    lines: Iterable[str], rows: Sequence[Any], missing_inputs: Sequence[str] = ()
+) -> tuple[str, ...]:
+    """The run's diagnostics, with an IN_SYNC verdict replaced when a pinned tree failed to re-render or an
+    installed unit lacks a required input."""
     failed = [row.unit for row in rows if row.action == "rerender-failed"]
-    if not failed:
+    if failed:
+        verdict = (
+            f"VERDICT: PINNED_TREE_NOT_RERENDERED — {len(failed)} pinned tree(s) not re-rendered: "
+            + ", ".join(failed)
+        )
+    elif missing_inputs:
+        verdict = (
+            f"VERDICT: UNIT_MISSING_INPUT — {len(missing_inputs)} installed unit(s) lack a required input: "
+            + ", ".join(missing_inputs)
+        )
+    else:
         return tuple(lines)
     return tuple(
-        f"VERDICT: PINNED_TREE_NOT_RERENDERED — {len(failed)} pinned tree(s) not re-rendered: "
-        + ", ".join(failed)
-        if line.startswith("VERDICT: IN_SYNC")
-        else line
-        for line in lines
+        verdict if line.startswith("VERDICT: IN_SYNC") else line for line in lines
     )

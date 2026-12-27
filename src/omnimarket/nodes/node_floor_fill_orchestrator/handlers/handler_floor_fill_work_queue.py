@@ -12,7 +12,8 @@ A key may carry a document (the work itself), written before the key is listed, 
 is completed by the next one. Every row change is a conditional write by the row's holder. A line is marked started
 before it is sent, and the mark outlives a lapsed lease, so a placer that takes the line over knows a send was attempted
 and can look for its lane first. ``release`` puts a line back (after a delay, with its reason), ``refuse`` ends it with
-its reason, and a held line is stored but not placeable until ``activate``.
+its reason, and a held line is stored with why it is held and when the hold ends: it is not placeable until that time or
+``activate``.
 
 A work item whose document carries ``priority: P0`` on a line of its own is pending before every item that does not;
 load order holds within each of the two.
@@ -58,16 +59,20 @@ class NotBeforeError(ValueError):
     """A ``not_before`` that cannot be trusted: it carries no UTC offset, or it is asked of a held line."""
 
 
-def _utc(not_before: datetime) -> datetime:
-    if not_before.tzinfo is None or not_before.utcoffset() is None:
+class HoldError(ValueError):
+    """A hold without both its reason and its end, or a reason or end given for a line that is not held."""
+
+
+def _utc(when: datetime, name: str = "not_before") -> datetime:
+    if when.tzinfo is None or when.utcoffset() is None:
         raise NotBeforeError(
-            "not_before-needs-utc-offset: a naive time is never read as host time"
+            f"{name}-needs-utc-offset: a naive time is never read as host time"
         )
-    return not_before.astimezone(UTC)
+    return when.astimezone(UTC)
 
 
 class HandlerFloorFillWorkQueue:
-    """Queue and lease operations over the shared conditional store; holds no state of its own."""
+    """Queue and lease operations over the shared conditional store; the store holds the queue's state."""
 
     def __init__(
         self,
@@ -79,6 +84,8 @@ class HandlerFloorFillWorkQueue:
         self._store = store
         self._now = now
         self._ttl_seconds = lease_ttl_seconds
+        #: The umbrella ticket set the pass using this queue read, once; None reads it per line.
+        self.umbrella_tickets: tuple[str, ...] | None = None
 
     def _index(self) -> tuple[list[str], int]:
         read = self._store.load(INDEX_KEY)
@@ -119,34 +126,57 @@ class HandlerFloorFillWorkQueue:
     def rows(self) -> dict[str, dict[str, Any]]:
         """Every queued key with its row, in queue order (an empty row for a key nothing happened to yet)."""
         held, _ = self._index()
-        if not isinstance(self._store, ProtocolFloorStateBulkReader):
-            return {item: self.row(item) or {} for item in held}
-        read = self._store.load_many([LEASE_PREFIX + item for item in held])
-        found = {key: found.payload for key, found in read.items() if found.payload}
+        found = self._payloads(LEASE_PREFIX, held)
+        return {item: json.loads(found[item]) if item in found else {} for item in held}
+
+    def documents(self) -> dict[str, str]:
+        """The work of every queued key that carries a document, in any state and in queue order, read at once."""
+        held, _ = self._index()
+        found = self._payloads(DOCUMENT_PREFIX, held)
+        return {item: str(json.loads(found[item])) for item in held if item in found}
+
+    def _payloads(self, prefix: str, items: Sequence[str]) -> dict[str, str]:
+        """The stored payload of each item's ``prefix`` row; an item with none is left out. One read on a bulk store."""
+        keys = {item: prefix + item for item in items}
+        if isinstance(self._store, ProtocolFloorStateBulkReader):
+            read = self._store.load_many(list(keys.values()))
+        else:
+            read = {key: self._store.load(key) for key in keys.values()}
         return {
-            item: json.loads(found[LEASE_PREFIX + item])
-            if LEASE_PREFIX + item in found
-            else {}
-            for item in held
+            item: payload
+            for item, key in keys.items()
+            if key in read and (payload := read[key].payload)
         }
 
     def counts(self) -> dict[str, int]:
         """How many keys are in each state."""
         rows = self.rows().values()
-        return dict(Counter(str(r.get("state", STATE_QUEUED)) for r in rows))
+        return dict(
+            Counter(
+                STATE_QUEUED
+                if r.get("state") == STATE_HELD and not self._is_closed(r)
+                else str(r.get("state", STATE_QUEUED))
+                for r in rows
+            )
+        )
+
+    def _is_closed(self, row: Mapping[str, Any]) -> bool:
+        """Whether no placer may take the row. A hold whose end has passed is over; a row that names no end stays held."""
+        if row.get("state") != STATE_HELD:
+            return row.get("state") in _CLOSED
+        until = row.get("held_until")
+        return not until or datetime.fromisoformat(str(until)) > self._now()
 
     def pending(
         self, rows: Mapping[str, Mapping[str, Any]] | None = None
     ) -> tuple[str, ...]:
-        """The queued keys that are neither placed, refused nor held: the P0 ones first, each group in queue order.
+        """The queued keys that are neither placed, refused nor still held: the P0 ones first, each group in queue order.
 
         ``rows`` is a reading the caller already took with ``rows()``: the live store answers one key at a time, so a
         caller that asks several questions of one moment reads once.
         """
         read = self.rows() if rows is None else rows
-        waiting = [
-            item for item, row in read.items() if row.get("state") not in _CLOSED
-        ]
+        waiting = [item for item, row in read.items() if not self._is_closed(row)]
         return tuple(sorted(waiting, key=lambda item: not self.is_p0(item)))
 
     def is_p0(self, item: str) -> bool:
@@ -179,26 +209,59 @@ class HandlerFloorFillWorkQueue:
         documents: Mapping[str, str],
         *,
         held: bool = False,
+        hold_reason: str = "",
+        held_until: datetime | None = None,
         not_before: datetime | None = None,
     ) -> int:
         """Load keys with their work; answers how many were new. ``held`` stores them without making them placeable.
+
+        A hold needs ``hold_reason`` and ``held_until`` (a time with a UTC offset), else ``HoldError`` and nothing is
+        stored; loading a held key again replaces both.
 
         ``not_before`` (a time with a UTC offset; a naive one raises ``NotBeforeError``) stores each new key as a
         released row that ``lease`` refuses until that time. A key that already holds a released row has its
         ``not_before`` raised to the later of the two, never lowered; a key in any other state is left as it is."""
         gate = None if not_before is None else _utc(not_before)
         if gate is not None and held:
-            raise NotBeforeError("not_before-with-held: a held line waits for activate")
+            raise NotBeforeError("not_before-with-held: a held line takes held_until")
+        hold = self.hold_row(held, hold_reason, held_until)
         for item, text in documents.items():
             if self.row(item) is None or not held:
                 self.put_document(item, text)
-            if held:
-                self._store.compare_and_set(
-                    LEASE_PREFIX + item, 0, 1, json.dumps({"state": STATE_HELD})
-                )
+            if hold is not None:
+                self._hold(item, hold)
             elif gate is not None:
                 self._gate(item, gate)
         return self.enqueue(documents)
+
+    @staticmethod
+    def hold_row(
+        held: bool, reason: str, until: datetime | None
+    ) -> dict[str, str] | None:
+        """The row a held line is stored as, or None for a line that is not held; ``HoldError`` when they disagree."""
+        if not held:
+            if reason or until is not None:
+                raise HoldError("a reason or an end of a hold is only for a held line")
+            return None
+        if not reason.strip() or until is None:
+            raise HoldError(
+                "a held line needs the reason it is held and the time the hold ends"
+            )
+        return {
+            "state": STATE_HELD,
+            "reason": reason.strip(),
+            "held_until": _utc(until, "held_until").isoformat(),
+        }
+
+    def _hold(self, item: str, hold: Mapping[str, str]) -> None:
+        """Write ``hold`` on a new or already held row; a line in any other state is left as it is."""
+        for _ in range(_MAX_ATTEMPTS):
+            row, version = self._lease_row(item)
+            if row is not None and row.get("state") != STATE_HELD:
+                return
+            if self._write(item, version, {**_carried(row), **hold}):
+                return
+        raise RuntimeError("queue-row-contended")
 
     def _gate(self, item: str, gate: datetime) -> None:
         """Write ``gate`` as the row's ``not_before`` when the row is new or released with an earlier one."""
@@ -245,7 +308,7 @@ class HandlerFloorFillWorkQueue:
         row, version = self._lease_row(item)
         now = self._now()
         if row is not None:
-            if row.get("state") in _CLOSED:
+            if self._is_closed(row):
                 return False
             until = row.get("expires_at") or row.get("not_before")
             if until and datetime.fromisoformat(str(until)) > now:
@@ -346,6 +409,36 @@ class HandlerFloorFillWorkQueue:
             item, placer, STATE_REFUSED, reason=reason, document=self._digest(item)
         )
 
+    def retire(self, item: str, placer: str, reason: str) -> bool:
+        """End a waiting, held, delayed or refused ``item`` with ``reason``, without leasing it first.
+
+        ``lease`` rejects a held line and one waiting out a delay, so this is one conditional write on the row read:
+        False when a placer holds it live, it is done, or the row changed since the read."""
+        row, version = self._lease_row(item)
+        if row is not None and (
+            row.get("state") == STATE_DONE or self.live_holder(row) is not None
+        ):
+            return False
+        return self._write(
+            item,
+            version,
+            {
+                **_carried(row),
+                "holder": placer,
+                "state": STATE_REFUSED,
+                "reason": reason,
+                "document": self._digest(item),
+            },
+        )
+
+    def live_holder(self, row: Mapping[str, Any]) -> str | None:
+        """The placer whose lease on ``row`` has not lapsed, else None."""
+        if row.get("state") != STATE_LEASED:
+            return None
+        if datetime.fromisoformat(str(row["expires_at"])) <= self._now():
+            return None
+        return str(row.get("holder"))
+
     def reopen(self, item: str, reason: str, *, counted: bool = True) -> bool:
         """Put a placed ``item`` back on the queue: its lane never started. Adds one to its restarts, or, when
         ``counted`` is false (the host refused the start), one to its host_state_ends instead."""
@@ -420,4 +513,9 @@ def lease_next(
     return tuple(won)
 
 
-__all__: list[str] = ["HandlerFloorFillWorkQueue", "NotBeforeError", "lease_next"]
+__all__: list[str] = [
+    "HandlerFloorFillWorkQueue",
+    "HoldError",
+    "NotBeforeError",
+    "lease_next",
+]

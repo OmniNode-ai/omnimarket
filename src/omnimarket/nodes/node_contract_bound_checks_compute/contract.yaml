@@ -1,0 +1,147 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_contract_bound_checks_compute
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_type: compute
+node_version:
+  major: 1
+  minor: 0
+  patch: 0
+description: Count the bound checks a change adds to or changes in a ticket contract, from the evidence items of its two versions,
+  without I/O. An item counts when it binds a criterion and is not scoped local_done_gate.
+inputs:
+  before:
+    type: list
+    items:
+      type: object
+      fields:
+        id:
+          type: string
+          required: true
+        binds_ac:
+          type: list
+          items:
+            type: string
+          required: false
+        execution_scope:
+          type: string
+          required: false
+        checks:
+          type: list
+          required: true
+          items:
+            type: object
+            fields:
+              check_type:
+                type: string
+                required: true
+              check_value:
+                type: string
+                required: true
+  after:
+    type: list
+    items:
+      type: object
+      fields:
+        id:
+          type: string
+          required: true
+        binds_ac:
+          type: list
+          items:
+            type: string
+          required: false
+        execution_scope:
+          type: string
+          required: false
+        checks:
+          type: list
+          required: true
+          items:
+            type: object
+            fields:
+              check_type:
+                type: string
+                required: true
+              check_value:
+                type: string
+                required: true
+outputs:
+  bound_checks:
+    type: integer
+    minimum: 0
+  items:
+    type: list
+    items:
+      type: string
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+  - operation: handle
+    handler:
+      name: HandlerContractBoundChecksCompute
+      module: omnimarket.nodes.node_contract_bound_checks_compute.handlers.handler_contract_bound_checks_compute
+    input_model: omnimarket.nodes.node_contract_bound_checks_compute.models.model_contract_bound_checks_compute.ModelContractBoundChecksComputeRequest
+    output_model: omnimarket.nodes.node_contract_bound_checks_compute.models.model_contract_bound_checks_compute.ModelContractBoundChecksComputeResult
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  side_effects: []
+  runtime_profiles:
+  - main
+event_bus:
+  subscribe_topics:
+  - onex.cmd.omnimarket.contract-bound-checks-requested.v1
+  publish_topics:
+  - onex.evt.omnimarket.contract-bound-checks-counted.v1
+terminal_event: onex.evt.omnimarket.contract-bound-checks-counted.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.contract-bound-checks-requested.v1
+  on_demand:
+    command: uv run onex node node_contract_bound_checks_compute --input <request.json>
+    owner: OmniNode Platform Team
+externally_consumed_topics:
+- onex.evt.omnimarket.contract-bound-checks-counted.v1
+caller_owed:
+  ticket: OMN-28374
+  criterion: AC3
+broker_acl_grants:
+- principal: ${ONEX_ACL_RUNTIME_PRINCIPAL}
+  grants:
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.cmd.omnimarket.contract-bound-checks-requested.v1
+    operation: READ
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.cmd.omnimarket.contract-bound-checks-requested.v1
+    operation: DESCRIBE
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.evt.omnimarket.contract-bound-checks-counted.v1
+    operation: WRITE
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.evt.omnimarket.contract-bound-checks-counted.v1
+    operation: DESCRIBE
+metadata:
+  node_name: ContractBoundChecksCompute
+  service_name: contract_bound_checks_compute
+  namespace: omnimarket.contract_bound_checks
+  node_type: COMPUTE
+  version:
+    major: 1
+    minor: 0
+    patch: 0
+  description: Count the bound checks a change adds to or changes in a ticket contract, from the evidence items of its two
+    versions, without I/O. An item counts when it binds a criterion and is not scoped local_done_gate.
+  tags: []
+  author: OmniNode Contract Assembly
+  ticket: OMN-28374
+  transport_type: kafka
+lifecycle: experimental
+subcontracts: {}

@@ -47,6 +47,33 @@ handler_routing:
     handler:
       name: HandlerLabSshPeers
       module: omnimarket.nodes.node_host_capability_compute.handlers.handler_lab_ssh_peers
+# OMN-28225: the shared lab admission limits the lab pool placement judges a host by. Their values live in the settings store,
+# in the record of overlay id node_host_capability_compute, and nowhere else: this block names each key and holds no value.
+# Read one with ``onex settings get node_host_capability_compute <key>``; write one with ``onex settings set``. A key the store
+# cannot give refuses the placement by name.
+settings:
+  store_overlay: node_host_capability_compute
+  keys:
+    admit.max_load_per_core:
+      type: float
+      unit: one-minute load per logical core
+      meaning: a host over it takes no unit; judges only a reading that lacks a CPU or an I/O pressure
+    admit.max_cpu_psi:
+      type: float
+      unit: percent, CPU pressure some avg60
+      meaning: a host over it takes no unit
+    admit.max_io_psi:
+      type: float
+      unit: percent, I/O pressure some avg60
+      meaning: a host over it takes no unit
+    admit.max_swap_out_kb_s:
+      type: float
+      unit: KB per second swapped out
+      meaning: a host over it is paging and takes no unit
+    admit.headroom_gb:
+      type: float
+      unit: GiB of memory
+      meaning: free memory a host keeps above one lane's memory cap
 event_bus:
   subscribe_topics: []
   publish_topics: []

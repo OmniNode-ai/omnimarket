@@ -386,6 +386,11 @@ async def test_start_up_reads_start_programs_and_a_later_read_does_not(
                 break
         later = [a for a in started[before:] if "models" in a and "list" in a]
         assert later == [], f"a read after start-up started a program: {later}"
+        # What was read is still to be drawn: a test that ends before that takes
+        # the screens away under it (IndexError on a busy runner).
+        while any(worker.group == "status" for worker in app.workers):
+            assert time.monotonic() - begun < 60, "the status was never drawn"
+            await pilot.pause(0.05)
 
 
 def test_a_hung_in_tui_read_never_holds_a_quit() -> None:

@@ -20,6 +20,7 @@ class EnumIntegrationClass(StrEnum):
 class EnumClassifyOperation(StrEnum):
     BUILD_SET = "build_set"
     SCORE_ANSWERS = "score_answers"
+    SCORE_JUDGEMENTS = "score_judgements"
 
 
 class EnumClassifyEvalFailure(StrEnum):
@@ -33,3 +34,5 @@ class EnumClassifyEvalFailure(StrEnum):
     UNKNOWN_TASK = "unknown_task"
     DUPLICATE_ANSWER = "duplicate_answer"
     MISSING_PAYLOAD = "missing_payload"
+    BAR_UNAVAILABLE = "bar_unavailable"
+    INVALID_JUDGEMENT_INPUT = "invalid_judgement_input"

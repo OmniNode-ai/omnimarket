@@ -15,7 +15,8 @@ description: >
   Dry run by default; execute retries compose down and confirms disappearance. Alarms append
   FRICTION, each pass appends STATUS and writes last-run.json. No volumes, images or pruning.
   CLAIM and TERMINAL rows are read over the bus through the ledger rows loader node under the reader
-  name lab-stack-reaper; an unread, stale or claim-less answer refuses the pass before any removal.
+  name lab-stack-reaper, one stack lane at a time and never as the whole claim window; an unread or stale answer, or a control
+  read with no CLAIM row, refuses the pass before any removal.
   Scheduled passes read the lane census from the census host. On macOS the same read-only source
   also inventories all ticket roots
   through the declared SSH access; missing, stale or wrong-host inventory refuses the pass before
@@ -42,6 +43,11 @@ runtime_dispatch:
   on_demand:
     command: python -m omnimarket.nodes.node_lab_stack_reaper_effect, run by the scheduled local timer or by an operator
     owner: OmniNode Platform Team
+
+# The window of the positive control read (OMN-28228): long enough to hold a CLAIM row, far smaller than the claim
+# window. The code holds no default of its own.
+claim_read_bounds:
+  control_hours: 24
 
 env_dependencies:
   ONEX_LAB_STACK_LEASE_DIR:

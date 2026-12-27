@@ -12,7 +12,8 @@ The table is the one lab host list: YAML ``hosts:`` holding a list of rows, each
 and a ``target`` and ``fallback_targets`` (how it is reached), and the ``hostnames`` the row declares for the
 names its hook events carry (omnimarket ModelLabHostRow). A host answers to its declared ``hostnames`` and to
 each ``target`` or ``fallback_targets`` entry that is a machine name (an address, which no event carries, is
-skipped). The older mapping ``hosts: {<host id>: {hostnames: [<name>, ...]}}`` is read the same way. Every
+skipped). It also answers to the ``hostnames`` the settings store's ``lab_hosts`` record declares for its row
+(OMN-19513), so a host reached by address alone is named by a setting, with no line added to the file. The older mapping ``hosts: {<host id>: {hostnames: [<name>, ...]}}`` is read the same way. Every
 other key of a host is ignored; a host that gives no name is not attributable and is left out.
 """
 
@@ -26,7 +27,11 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.handlers.overlay_keys import resolve_lab_hosts_table
+from omnimarket.handlers.overlay_store import declared_source
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayNotFoundError
+from omnimarket.models.overlay_keys.model_overlay_documents import ModelLabHostsOverlay
 
 
 class HostTableError(ValueError):
@@ -121,6 +126,57 @@ def read_host_aliases(path: Path) -> dict[str, tuple[str, ...]]:
     if not aliases:
         raise HostTableError(f"{path}: no host gives a machine name")
     return aliases
+
+
+def read_stored_host_names(
+    environ: Mapping[str, str] | None = None,
+) -> tuple[dict[str, tuple[str, ...]], str]:
+    """The event labels the settings store declares for each host, and why it could not be read ('' when read).
+
+    The store is the one this process declares, else the lane's snapshot, the read ``onex settings get`` makes.
+    A process with neither, and a store that holds no ``lab_hosts`` record, declare no names. A store that is
+    there and does not answer is a reason, never read as "no names".
+    """
+    try:
+        store, env = declared_source.resolve_process_overlay_store(environ)
+        if store is None:
+            return {}, ""
+        table = load_structured_overlay(
+            "lab_hosts", ModelLabHostsOverlay, env, store=store, files=False
+        )
+    except NodeOverlayNotFoundError:
+        return {}, ""
+    except Exception as exc:  # reported into the tick, never raised out of it
+        return {}, " ".join(f"{type(exc).__name__}: {exc}".split())[:200]
+    names: dict[str, tuple[str, ...]] = {}
+    for row in table.hosts:
+        labels = tuple(
+            dict.fromkeys(event_label(n) for n in row.hostnames if n.strip())
+        )
+        if labels:
+            names[row.name] = labels
+    return names, ""
+
+
+def add_host_names(
+    aliases: Mapping[str, str | tuple[str, ...]],
+    names: Mapping[str, tuple[str, ...]],
+) -> dict[str, str | tuple[str, ...]]:
+    """``aliases`` with each host's further ``names``; raises ``HostTableError`` when one label gets two hosts."""
+    merged = dict(aliases)
+    for host, added in names.items():
+        held = merged.get(host, ())
+        labels = (held,) if isinstance(held, str) else held
+        merged[host] = tuple(dict.fromkeys((*labels, *added)))
+    owner: dict[str, str] = {}
+    for host, held in merged.items():
+        for name in (held,) if isinstance(held, str) else held:
+            label = event_label(name)
+            if owner.setdefault(label, host) != host:
+                raise HostTableError(
+                    f"the event name {label} belongs to {owner[label]} and {host}"
+                )
+    return merged
 
 
 def read_unavailable_hosts(

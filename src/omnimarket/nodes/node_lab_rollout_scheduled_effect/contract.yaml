@@ -43,6 +43,16 @@ in_process_handlers:
     handler:
       module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_failed_roll_alarm
       class: HandlerFailedRollAlarm
+  # Manual operation only (lab_rollout.build_only, run by runtime_lab_branch_deploy build-only): no tick, subscription,
+  # pin or new writer. Its container binds the build ports, which the auto-wiring cannot supply.
+  build_only:
+    operation: lab_rollout.build_only
+    handler:
+      module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_branch_build
+      class: HandlerLabBranchBuild
+    input_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_build.ModelLabBuildRequest
+    output_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_build.ModelLabBuildReceipt
+    description: Build and verify a pinned private artifact under the roll lock without applying it.
 
 input_model:
   name: ModelRuntimeTick
@@ -100,6 +110,12 @@ config:
     # A CronJob whose image lacks a change merged more than this long ago to a node its command runs raises one STATUS row
     # (verdict merged_not_running) naming it, repeated as the pin alarm is. LAB_ROLLOUT_MERGED_MAX_AGE_HOURS overrides.
     merged_not_running_max_age_hours: 6
+    # The same for the runtime Deployment: a row when its running image lacks a change to runtime_paths (what
+    # Dockerfile.runtime copies into the image) merged more than this long ago, naming the newest such change and the tag
+    # still running (OMN-27589). LAB_ROLLOUT_RUNTIME_MERGED_MAX_AGE_HOURS overrides.
+    runtime_merged_not_running_max_age_hours: 1
+    runtime_deployment: omninode-runtime
+    runtime_paths: [src, pyproject.toml, Dockerfile.runtime, config/ci_bus_lanes.yaml, config/onex]
   # Where merged history is read: the registry clone under the run's --omni-home and its dev ref (OMN-28116).
   lab_merged_lag:
     clone_name: omnimarket
@@ -109,6 +125,10 @@ config:
   lab_rollout_alarm:
     alert_channel_library: omniclaude/plugins/onex/hooks/scripts/alert-channel.sh
     send_timeout_seconds: 60
+    # The bounds of the alarm owner responder's policy for the episode's owner (OMN-28302). The repeat interval is
+    # the settings-store key named under settings_store; unset means an open episode is not raised again.
+    owner_required_after_hours: 1
+    redispatch_after_hours: 24
   # The factory image of the proven build: its repository name beside the runtime image (LAB_ROLLOUT_IMAGE_FACTORY
   # overrides the whole reference), and the namespaces the apply's --factory-image writes, which the deploy credential
   # must be able to patch before the image is passed (OMN-28116).
@@ -138,6 +158,15 @@ config:
     base_image_build_arg: INFRA_RUNTIME_IMAGE
     revision_build_arg: OMNIMARKET_VCS_REF
     tag_infix: mkt
+    image_timeout_seconds: 3600
+    # Manual build-only shares the roll lock and never schedules, pins or applies.
+    build_only:
+      request_model: ModelLabBuildRequest
+      receipt_model: ModelLabBuildReceipt
+      tag_prefix: branch-artifact
+      receipt_directory: branch-artifacts
+      registry_timeout_seconds: 15
+      timeout_seconds: 900
     # The registry clone's ref of the dev tip the head is merged with in the build context (never pushed).
     dev_ref: refs/remotes/origin/dev
     hold_hours: 4
@@ -170,9 +199,14 @@ settings_store:
   pin_namespaces: LAB_ROLLOUT_PIN_NAMESPACES
   max_age_hours: LAB_ROLLOUT_MAX_AGE_HOURS
   merged_max_age_hours: LAB_ROLLOUT_MERGED_MAX_AGE_HOURS
+  runtime_merged_max_age_hours: LAB_ROLLOUT_RUNTIME_MERGED_MAX_AGE_HOURS
   # Optional: a comma-separated list of Deployments the lab no longer runs. The readiness read before the apply skips them, so
   # one that lingers unready until its removal is applied holds no roll. Unset or empty skips none.
   retired_deployments: LAB_ROLLOUT_RETIRED_DEPLOYMENTS
+  # Optional: the minutes after which a still-open failed-roll episode is posted and sent to its owner again
+  # (OMN-28302). Unset means no repeat. The host units do not pass it yet: the store reader refuses to start a unit
+  # for a named key the store does not answer for, so it is added to their names once the row is written.
+  alarm_repeat_minutes: LAB_ROLLOUT_ALARM_REPEAT_MINUTES
 
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
@@ -185,3 +219,9 @@ broker_acl_grants:
 metadata:
   ticket: OMN-27589
   transport_type: kafka
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run applies the roll again and writes a second status row."

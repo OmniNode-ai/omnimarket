@@ -114,4 +114,8 @@ class HandlerHookCloudForward:
         return self._spool.outbox.directory
 
 
-__all__ = ["HandlerHookCloudForward", "emitted_at", "lab_event_key"]
+__all__ = [
+    "HandlerHookCloudForward",
+    "emitted_at",
+    "lab_event_key",
+]

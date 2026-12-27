@@ -21,7 +21,6 @@ import yaml
 from omnimarket.codegen.models import (
     ModelCodegenPipelineState,
     ModelCodegenSerializeOutcome,
-    ModelCodegenSpec,
     ModelCodegenTypecheckOutcome,
     ModelCodegenValidationOutcome,
     ModelGeneratedCodeValidation,
@@ -29,6 +28,7 @@ from omnimarket.codegen.models import (
     ModelMypyCheckResult,
 )
 from omnimarket.contract_assembly.models import EnumLintStatus, ModelContractDocument
+from omnimarket.models.model_codegen_spec import ModelCodegenSpec
 from omnimarket.nodes.node_codegen_outcome_reducer.handlers.handler_codegen_outcome_reducer import (
     HandlerCodegenOutcomeReducer,
 )
@@ -75,7 +75,14 @@ def _state(
     correlation_id: str, source: str = "class X: pass\n"
 ) -> ModelCodegenPipelineState:
     return ModelCodegenPipelineState(
-        spec=ModelCodegenSpec(node_name="NodeX", namespace="ns", archetype="compute"),
+        spec=ModelCodegenSpec(
+            inputs={"name": {"type": "str"}},
+            outputs={"greeting": {"type": "str"}},
+            rule="Greet by name.",
+            node_name="NodeX",
+            namespace="ns",
+            archetype="compute",
+        ),
         correlation_id=correlation_id,
         source_text=source,
     )

@@ -110,6 +110,13 @@ lab_serve:
   bus_lane: dev
   host_name_env: ONEX_LEDGER_HOST_NAME
   operator_capture: true
+# OMN-28118: where the lab can see this node run. No shared runtime consumes it (see the head of this file).
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The work-ledger serve process runs it and reads the writer topics itself; the node declares no event_bus block."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then the serve's completion log lines read after it runs the change"
+    host_classes: [lab]
 # OMN-20275: the serve host watches that its consumers hold partition assignments. When they do not for
 # `unhealthy_probes_before_degraded` probes in a row the host reports degraded, raises one alarm for the
 # episode and drops and retakes every subscription, waiting `backoff_initial_seconds` growing by

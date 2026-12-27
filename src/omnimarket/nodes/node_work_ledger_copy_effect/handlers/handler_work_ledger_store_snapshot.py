@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""One daily run over the settings store and both key stores (OMN-27588 AC4).
+"""One daily run over the settings store, both key stores (OMN-27588 AC4) and, when declared, the workflow
+server's database file (OMN-18944).
 
 Each store is dumped to a lab host other than the one that runs it, read back by digest, restored into a scratch
 database and compared table by table on row counts. Every store ends in a typed outcome and one store's failure
@@ -42,9 +43,10 @@ class HandlerWorkLedgerStoreSnapshot:
         self._min_free = min_free_bytes
 
     def handle(self, request: ModelDailyRequest) -> ModelStoreSnapshotResult:
+        names = LAB_STORES if self._dumps is None else self._dumps.declared_stores()
         result = ModelStoreSnapshotResult(
             run_id=request.run_id,
-            stores=tuple(self._one(store, request.run_id) for store in LAB_STORES),
+            stores=tuple(self._one(store, request.run_id) for store in names),
         )
         self._reporter.report_stores(result)
         return result

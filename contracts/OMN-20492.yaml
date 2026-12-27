@@ -1,7 +1,7 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-20492"
 title: "claims_grounded no longer reads an imperative as a claim"
-summary: "The delegation quality gate claims_grounded check no longer reads the first imperative word of a conventional commit subject as a state claim, no longer treats a ticket id inside a path segment or file stem as a ticket anchor, and still vetoes a genuinely ungrounded state claim. Covered by the new commit subject test file."
+summary: "The delegation quality gate claims_grounded check no longer reads the first imperative word of a conventional commit subject as a state claim, no longer treats a ticket id inside a path segment or file stem as a ticket anchor, and still vetoes a genuinely ungrounded state claim. A source with no section header that names one ticket id is read whole for a claim about that id. Covered by the commit subject and sole-ticket test files."
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -12,15 +12,28 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: |-
-          AC1: an imperative resolve at the start of a commit subject is not a completed claim, a ticket id inside a file path is not an anchor, and an ungrounded state claim about a real identifier still vetoes -- falsifier: env -u PYTHONPATH uv run pytest tests/unit/delegation/test_omn20492_claim_grounding_commit_subject.py -q
+          AC1: a commit subject of the form type(OMN-n): resolve ... is not vetoed by claims_grounded, with the 3 E4 items as fixtures -- falsifier: uv run pytest omnimarket/tests/unit/delegation -k claim_grounding_commit_subject fails on any of the 3 fixtures
+      - id: "AC2"
+        statement: |-
+          AC2: a genuinely ungrounded state claim still vetoes (negative control, a clause citing a real identifier and asserting a state absent from its source rows) -- falsifier: uv run pytest omnimarket/tests/unit/delegation -k claim_grounding_commit_subject passes the control as not vetoed
+      - id: "AC3"
+        statement: |-
+          AC3: the test is RED on origin/dev before the change and green after -- falsifier: uv run pytest on the new test file at the origin/dev pre-image shows no failure
+      - id: "AC5"
+        statement: |-
+          AC5: when the source declares no section header and names exactly one distinct ticket id, a claim about that id is checked against the whole source; two ticket ids on separate rows with the state only on the other id row still refuses -- falsifier: uv run pytest tests/unit/delegation/test_omn20492_claim_grounding_sole_ticket_source.py fails
 evidence_requirements:
   - kind: "tests"
     description: "The commit subject claim grounding tests pass."
     command: "env -u PYTHONPATH uv run pytest tests/unit/delegation/test_omn20492_claim_grounding_commit_subject.py -q"
+  - kind: "tests"
+    description: "The sole-ticket source claim grounding tests pass."
+    command: "env -u PYTHONPATH uv run pytest tests/unit/delegation/test_omn20492_claim_grounding_sole_ticket_source.py -q"
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
+delivers: ["AC1", "AC2", "AC3", "AC5"]
 dod_evidence:
   - id: "dod-claims-grounded-imperative-ac1"
     description: "The tests prove an imperative subject verb is not a state claim, a path segment is not an anchor, and an ungrounded state claim still vetoes."
@@ -30,3 +43,19 @@ dod_evidence:
         check_value: "uv run pytest tests/unit/delegation/test_omn20492_claim_grounding_commit_subject.py -q"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC1"]
+  - id: "dod-claims-grounded-sole-ticket-source"
+    description: "A source with no section header that names one ticket id is read whole for that id, two ids keep rows apart, the commit subject exemption and its negative control still hold. The sole-ticket cases fail at the merge base and pass at the head. AC1 to AC3 behaviour merged in omnimarket#3356; the commit subject file guards it here."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_omn20492_claim_grounding_sole_ticket_source.py tests/unit/delegation/test_omn20492_claim_grounding_commit_subject.py -q --no-cov"
+        cwd: "."
+  - id: "dod-claims-grounded-integration-proof"
+    description: "Run the claim grounding tests on a lab host at the pushed head; only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-20492 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_omn20492_claim_grounding_sole_ticket_source.py tests/unit/delegation/test_omn20492_claim_grounding_commit_subject.py -q --no-cov -p no:randomly'
+        cwd: "."

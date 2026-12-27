@@ -1,0 +1,72 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-28304"
+title: "The fill queue door refuses a resend of blocked work from the ledger store, not from the ledger file"
+summary: >-
+  queue-place reads each line's ticket TERMINAL rows through the work-ledger query node, refuses a line whose newest TERMINAL is
+  blocked for its repository and host unless the line answers it, and holds the line uncounted when the read does not answer. AC1 is
+  delivered and AC2 is proven with it. AC3 is read on the running lab fill after the merge and stays open.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28304-refuses-blocked-resend:
+      - label: AC1
+        criterion_hash: "a9bbe3a779d68fd359acbdafc0d9b96db230db270c291c3aefa455ed038e5224"
+        proposed_by: lane=q-resendstore-1920
+    dod-omn28304-reader-fault-holds:
+      - label: AC2
+        criterion_hash: "4a853e8f0b183dfd9379ca596f2700c06076eefe1cbfcf9004ddbb794c1d2328"
+        proposed_by: lane=q-resendstore-1920
+requirements:
+  - id: "req-omn28304-refuse-and-hold"
+    statement: "queue-place refuses a blocked resend from the ledger store and holds a line it cannot read for"
+    acceptance:
+      - id: "AC1"
+        statement: 'AC1: the fill refuses a line whose ticket newest TERMINAL in the ledger store is blocked for the same repository and host, unless the line names that lane in addresses-block or different-task-from, with no ledger file on disk -- falsifier: `uv run pytest tests/nodes -q -k fill_refuses_blocked_resend_from_store` in omnimarket fails at the merge base and passes on the change'
+      - id: "AC2"
+        statement: 'AC2: a read that does not answer holds the line with a typed reason and opens no file -- falsifier: `uv run pytest tests/nodes -q -k fill_resend_reader_fault_holds` in omnimarket fails at the merge base and passes on the change'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28304-refuses-blocked-resend"
+    description: "A blocked newest TERMINAL in the store refuses the line, with no ledger file on disk. The refusing cases fail at the merge base."
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q -k fill_refuses_blocked_resend_from_store --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28304-reader-fault-holds"
+    description: "A read with no whole answer holds the line uncounted with a resend-unread reason. These cases fail at the merge base."
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q -k fill_resend_reader_fault_holds --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28304-deploy-head-content"
+    description: >-
+      Deploy-gate evidence: the queue-place step of the lane queue fill changes, and no topic, migration or image is added. Reads the
+      checked-out head.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -F 'resend=resend_reader(' src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py"
+        cwd: "."
+  - id: "dod-omn28304-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the change's test file runs through the lab work unit. It binds no acceptance
+      criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28304 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_place_resend_store.py -q --no-cov -p no:randomly"
+        cwd: "."

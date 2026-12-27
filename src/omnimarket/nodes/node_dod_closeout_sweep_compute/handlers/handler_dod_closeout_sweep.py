@@ -19,6 +19,7 @@ from omnimarket.handlers.runtime_proof_close_rules import (
     MERGED_NOT_PROVEN_RUNNING,
     evaluate_proof_close,
 )
+from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
 from omnimarket.models.dod_closeout_sweep import (
     CLOCK_FORMAT,
     UUID_PATTERN,
@@ -38,12 +39,19 @@ from omnimarket.models.dod_closeout_sweep import (
     ModelScopeTicket,
     ModelSprintProject,
     ModelTicketResult,
+    ModelUnmetCriterion,
 )
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_binding_rules import (
     merged_branch,
     refusal_of,
     refusal_reason,
     same_actor,
+)
+from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_carried_rules import (
+    Hold,
+    carried_holds,
+    counts_of,
+    excluded_hold,
 )
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_completion_rules import (
     completion_rows,
@@ -75,6 +83,7 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_ticket_rul
     read_dod_verify,
     select_candidates,
     tick_comment,
+    verified_evidence,
 )
 from omnimarket.nodes.node_dod_closeout_sweep_compute.models.model_scope_bundle import (
     parse_scope_bundle,
@@ -481,10 +490,37 @@ def flip_decision(
     """
     kind = EnumCloseoutDecisionKind.FLIP_DECISION
     assert request.total_checks is not None
+    assert request.ticket_id is not None
+    facts = request.guard_facts
+    # OMN-28270: an excluded ticket is refused before any evidence is judged.
+    fence = excluded_hold(facts, request.ticket_id)
+    if fence is not None:
+        return ModelDodCloseoutDecisionResult(
+            kind=kind,
+            action=EnumCloseoutAction.HELD_GAP,
+            predicate_met=False,
+            unmet=[fence.code],
+            primary_blocker=fence.code,
+            unbound_criteria=[],
+            reason=fence.reason,
+        )
+    assert facts is not None
     unbound = [c for c in request.criteria if c not in set(request.bound_criteria)]
     unmet: list[str] = []
     if not request.all_prs_merged:
         unmet.append(BLOCK_PR_UNMERGED)
+    holds = carried_holds(
+        facts,
+        ModelCloserVerdictCounts(
+            total_checks=request.total_checks,
+            verified_count=request.verified_count,
+            failed_count=request.failed_count,
+            non_probative_count=request.non_probative_count,
+            behavior_proving_count=request.behavior_proving_count,
+        ),
+        bool(request.bound_criteria),
+    )
+    unmet.extend(h.code for h in holds)
     if not request.criteria:
         unmet.append(BLOCK_AC_UNPARSEABLE)
     elif unbound:
@@ -523,7 +559,10 @@ def flip_decision(
             unmet=unmet,
             primary_blocker=unmet[0],
             unbound_criteria=unbound,
-            reason=proof_reason or None,
+            reason="; ".join(
+                [h.reason for h in holds] + ([proof_reason] if proof_reason else [])
+            )
+            or None,
         )
     if request.released is EnumReleasedState.MERGED_UNRELEASED:
         return ModelDodCloseoutDecisionResult(
@@ -942,6 +981,10 @@ def judge_ticket(
     with the unmet criteria and the comment the ticket receives."""
     assert request.ticket_id is not None
     assert request.acs is not None
+    fence = excluded_hold(request.guard_facts, request.ticket_id)
+    if fence is not None:
+        return _fenced_ticket(fence)
+    assert request.guard_facts is not None
     dod_verify = (
         {}
         if request.dod_verify_receipt is None
@@ -968,12 +1011,24 @@ def judge_ticket(
             decision = EnumTicketDecision.OPEN
         elif decision is EnumTicketDecision.DONE and planned:
             ticked, ticks = text, planned
+    holds = carried_holds(
+        request.guard_facts,
+        counts_of(dod_verify),
+        bool(verified_evidence(dod_verify)),
+    )
+    unread_only = not unmet and all(h.unread for h in holds)
+    if holds:
+        decision, ticked, ticks = EnumTicketDecision.OPEN, None, None
+        unmet.extend(ModelUnmetCriterion(label=h.code, reason=h.reason) for h in holds)
     opened = decision is EnumTicketDecision.OPEN
     needs_amendment = any(u.amendment for u in unmet)
     sha = request.text_sha if needs_amendment else ""
     signature = f"signature={comment_signature(unmet, sha)}" if opened else None
     # OMN-20521: a refusal already commented with this signature is not commented again.
-    due = opened and signature != request.prior_signature
+    # A hold made only of facts that were not read says nothing about the ticket (OMN-28270).
+    due = (
+        opened and signature != request.prior_signature and not (holds and unread_only)
+    )
     return ModelDodCloseoutDecisionResult(
         kind=EnumCloseoutDecisionKind.DECIDE_TICKET,
         decision=decision,
@@ -995,6 +1050,17 @@ def judge_ticket(
             if ticks
             else None
         ),
+    )
+
+
+def _fenced_ticket(fence: Hold) -> ModelDodCloseoutDecisionResult:
+    """A ticket behind the fence is left untouched: no comment, no tick (OMN-28270)."""
+    return ModelDodCloseoutDecisionResult(
+        kind=EnumCloseoutDecisionKind.DECIDE_TICKET,
+        decision=EnumTicketDecision.OPEN,
+        ticket_unmet=[ModelUnmetCriterion(label=fence.code, reason=fence.reason)],
+        needs_amendment=False,
+        comment_due=False,
     )
 
 

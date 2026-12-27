@@ -59,6 +59,7 @@ from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     NODE_ID,
     T0,
     FixedClassifier,
+    GoalAdmittedHandler,
     answer,
     only_request,
     passing_gate_facts,
@@ -87,7 +88,7 @@ def _handler(
     classifier: FixedClassifier | None = None,
 ) -> HandlerPrLandingOrchestrator:
     """The runtime's handler: contract config, real reducer and arm gate."""
-    return HandlerPrLandingOrchestrator(
+    return GoalAdmittedHandler(
         reducer=HandlerPrLandingReducer(),
         arm_gate=HandlerPrArmGate(),
         classifier=classifier if classifier is not None else FixedClassifier(),

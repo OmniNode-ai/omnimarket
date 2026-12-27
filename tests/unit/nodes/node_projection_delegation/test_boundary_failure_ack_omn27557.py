@@ -12,6 +12,7 @@ earlier keyed skips (OMN-18389, OMN-27387) did not name it.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import pytest
@@ -148,3 +149,34 @@ def test_boundary_failure_ack_dispatch_path_answers_before_it_reads_the_database
     handler = HandlerProjectionDelegation.__new__(HandlerProjectionDelegation)
     out = handler.handle({**BOUNDARY_FAILURE, "_event_type": "delegate-skill-failed"})
     assert out["rows_upserted"] == 0
+
+
+def _duration_lines(caplog: pytest.LogCaptureFixture, node: str) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if "handler_duration_ms=" in r.getMessage()
+        and f"node={node} " in r.getMessage()
+    ]
+
+
+def test_boundary_failure_ack_logs_one_duration_on_each_path(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="omnimarket.handlers.delivery_timing")
+
+    writer = DelegationProjectionWriter()
+    delivery = {**BOUNDARY_FAILURE, "_topic": FAILED_TOPIC, "_partition": 0}
+    assert writer.handle({**delivery, "_offset": 9}) == {"projected": True}
+    assert writer._host.thread is None
+    assert len(_duration_lines(caplog, "DelegationProjectionWriter")) == 1
+
+    db = _CountingDb()
+    _writer(db, monkeypatch).handle(_kernel_seam_delivery(BOUNDARY_FAILURE))
+    assert db.connects == 0
+    readings = "node_projection_delegation_budget_readings"
+    assert len(_duration_lines(caplog, readings)) == 1
+
+    handler = HandlerProjectionDelegation.__new__(HandlerProjectionDelegation)
+    handler.handle({**BOUNDARY_FAILURE, "_event_type": "delegate-skill-failed"})
+    assert len(_duration_lines(caplog, "node_projection_delegation_dispatch")) == 1

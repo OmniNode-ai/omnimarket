@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-28223
+title: "onex agent-message read goes to the end offsets or says it did not finish"
+summary: "onex agent-message read listened for a fixed window from a fresh consumer group and could answer empty while messages waited. It now reads with no consumer group to the end offsets the topic had when it began, or is refused read_failed."
+delivers: [AC874101, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-agent-message-read-to-end
+    statement: onex agent-message read reaches the end offsets the topic had when the read began, or is refused, so a waiting message is never reported as absent.
+    acceptance:
+      - id: AC874101
+        statement: "AC874101: a read returns every record up to the end offsets taken as it opened, and a read that cannot reach them is refused read_failed with no messages -- falsifier: tests/unit/nodes/node_agent_message_effect/test_agent_message_read_to_end.py fails at the merge base, where the read listened for a fixed window from a fresh consumer group"
+      - id: AC2
+        statement: "AC2: integrated: on a lab host at the pushed sha the read-to-end cases pass through the lab work unit -- falsifier: onex lab-work run --bus-lane dev --kind test -- uv run pytest tests/unit/nodes/node_agent_message_effect/test_agent_message_read_to_end.py -q --no-cov exits non-zero on the lab host"
+evidence_requirements:
+  - kind: tests
+    description: The read-to-end cases pass at the pushed head.
+    command: uv run pytest tests/unit/nodes/node_agent_message_effect/test_agent_message_read_to_end.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28223-read-to-end
+    description: "AC874101 and AC2 (AC2 also runs on a lab host in the item below): a read reaches the end offsets the topic had when it began, or is refused read_failed; it never answers with part of the topic. The cases fail at the merge base."
+    source: manual
+    binds_ac: [AC874101, AC2]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_agent_message_effect/test_agent_message_read_to_end.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28223-integration-proof
+    description: "AC2: on a lab host, at the pushed sha, the read-to-end cases run through the lab work unit."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28223 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_agent_message_effect/test_agent_message_read_to_end.py -q --no-cov
+        cwd: .

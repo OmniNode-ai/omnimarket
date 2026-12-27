@@ -202,6 +202,7 @@ class HandlerAgentMessageSend:
             platform=platform,
             text=text,
             target_message_id=target or None,
+            stable_id=request.stable_id.strip() or None,
             sent_at=self._clock().astimezone(UTC),
         )
         event_id = self._node.send(message)

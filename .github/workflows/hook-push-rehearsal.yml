@@ -10,6 +10,7 @@ name: Hook Push Rehearsal
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   merge_group:
 
 concurrency:
@@ -21,6 +22,7 @@ permissions:
 
 jobs:
   hook-push-rehearsal:
+    if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
     uses: OmniNode-ai/omnibase_core/.github/workflows/hook-push-rehearsal.yml@dev-20261031034124-e3433152a2f6

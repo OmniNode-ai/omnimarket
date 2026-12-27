@@ -41,6 +41,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit impor
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader import (
     HostReading,
 )
+from tests.helpers.admit_limits import ADMIT_LIMITS
 
 NOW = datetime(2026, 11, 14, 4, 0, 0, tzinfo=UTC)
 HOST = "host-a.test"
@@ -66,8 +67,16 @@ def install_overlay(
     ):
         target = root / overlay_id / "overlay.yaml"
         target.parent.mkdir(parents=True)
-        target.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
+        own_bar = "max_load_per_core: 0.25\n" if overlay_id == "host_capacity" else ""
+        target.write_text(
+            example.read_text(encoding="utf-8") + own_bar, encoding="utf-8"
+        )
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(root))
+    # The pressure bars are the settings store's (OMN-28225): this test's own values stand in for it.
+    monkeypatch.setattr(
+        "omnimarket.handlers.admit_bars_overlay._snapshot_document",
+        lambda: {"admit": dict(ADMIT_LIMITS)},
+    )
     return load_host_introspection_overlay()
 
 

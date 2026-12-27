@@ -14,6 +14,9 @@ description: >-
   the container unit installer node (node_host_installer_container_units) for each unit, so nothing is started by hand. A target
   that is not a lab_hosts row is refused; a lab_hosts row with no declared target is reported as uncovered. The readback mode asks
   Prometheus for each lab_hosts row and says READ (up, reading no older than the declared bound), STALE, DOWN or NO TARGET.
+  A publishing readback (the scheduled one) also judges each host's disk full IO stall against the settings store's
+  host_io_stall_alarm limit and hold time and hands the lab alarm delivery one episode per host, with one recovery message;
+  a setting that cannot be read raises its own alarm, and so does a target with no stall sample for the hold time.
 input_model:
   name: ModelObservabilityInstallRequest
   module: omnimarket.nodes.node_host_observability_install_effect.models.model_observability
@@ -61,7 +64,10 @@ readback_publish:
   timeout_s: 15
 
 # The node's own every-minute readback, installed by `schedule install --host <observer>`, removed by `schedule uninstall`.
-# A readback is read-only: it asks Prometheus and publishes one event naming each lab_hosts row's state and reading age.
+# A readback asks Prometheus and publishes one event naming each lab_hosts row's state and reading age; the publishing one
+# also raises the disk full stall alarm through the lab alarm delivery (OMN-28174). `schedule install`
+# needs `--settings-env-file`: a host file the unit loads, declaring the settings store inputs or the overlay roots a run reads
+# its settings and the alarm delivery through.
 schedule:
   unit_name: onex-host-observability-readback
   state_directory: .onex_state/host-observability
@@ -85,6 +91,7 @@ descriptor:
   - writes the Prometheus, alert rule and Grafana provisioning files under the declared config root
   - runs the container unit installer for each declared unit
   - publishes one readback event on the bus when a readback runs with publish
+  - raises and ends the disk full stall alarm through node_lab_alarm_deliver_effect when a readback runs with publish
   - signals the Prometheus container to reload its configuration when its files changed
 metadata:
   ticket: OMN-26657

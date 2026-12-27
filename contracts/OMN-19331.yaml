@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-19331
+title: "The code graph shadow check lists the readers outside a changed contract's node"
+summary: "For each contract.yaml an open pull request changes, the shadow check lists the lines outside the node that name the node or its topics, in that pull request and in the files other open pull requests change. It is a report and refuses nothing. AC1 to AC4 are not delivered here."
+delivers: [AC5]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-contract-outside-readers
+    statement: A changed contract's readers outside its node are reported with file and line, and the report refuses nothing.
+    acceptance:
+      - id: AC5
+        statement: "AC5: for a changed contract, the readers outside its node in the change and in other open pull requests of the repository are listed with file and line, as a report that refuses nothing -- falsifier: uv run pytest tests/nodes/node_code_graph_effect/test_contract_outside_readers.py -q --no-cov fails at the merge base, where the file is absent"
+evidence_requirements:
+  - kind: tests
+    description: The reader report cases pass at the pushed head.
+    command: uv run pytest tests/nodes/node_code_graph_effect/test_contract_outside_readers.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn19331-outside-readers
+    description: "AC5: readers in the change and in other open pull requests with file and line, an unread pull request named, no verdict changed."
+    source: manual
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_code_graph_effect/test_contract_outside_readers.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn19331-integration-proof
+    description: "AC5: on a lab host, at the pushed sha, the reader report cases run through the lab work unit."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19331 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_code_graph_effect/test_contract_outside_readers.py -q --no-cov
+        cwd: .

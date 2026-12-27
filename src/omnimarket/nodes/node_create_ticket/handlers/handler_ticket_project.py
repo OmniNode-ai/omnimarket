@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from omnimarket.handlers.handler_lane_intake import (
     ModelLaneIntakePolicy,
 )
+from omnimarket.handlers.ticket_read_copies import SHARED_TICKET_READ_COPIES
 from omnimarket.models.model_ticket_io import (
     EnumTicketOperation,
     ModelCreateTicketRequest,
@@ -226,6 +227,9 @@ class HandlerTicketProject:
 
     def handle(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
         """Run the request's clear_project or repair_project operation."""
+        if not request.dry_run:
+            # A project write drops the shared copies, also when routed here directly (OMN-27938).
+            SHARED_TICKET_READ_COPIES.drop_all()
         if request.operation is EnumTicketOperation.CLEAR_PROJECT:
             return self.clear(str(request.ticket_id), dry_run=request.dry_run)
         if request.operation is EnumTicketOperation.REPAIR_PROJECT:

@@ -1,0 +1,24 @@
+# The waker of one agent account (OMN-28238); the instance name is the account: onex-agent-wake@<agent>.
+# Its settings file is the overlay of the contract's agent_wake block. Stopped by the breaker it exits 0 and stays down.
+[Unit]
+Description=Wake %i on a message addressed to it
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=%i
+EnvironmentFile=/opt/onex-agent/dev-lane.env
+EnvironmentFile=/home/%i/.onex/agent-message.env
+Environment=HOME=/home/%i ONEX_LANE=%i ONEX_EMIT_EFFECT_SPOOL_DIR=/home/%i/.onex/spool
+StateDirectory=onex-agent-wake/%i
+StateDirectoryMode=0700
+ExecStart=/opt/onex-agent/wake/venv/bin/python -m omnimarket.nodes.node_agent_message_client_effect.runtime_agent_wake --settings /opt/onex-agent/wake/%i.yaml --workspace-root ${OMNIBASE_PATH}
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/home/%i/.onex
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -6,12 +6,14 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
 from omnimarket.models.model_repo_commit_checks import ModelRepoCommitChecksRequest
@@ -34,11 +36,11 @@ RATCHET = "overlay-root-read-ratchet"
 CONFIG = Path(__file__).resolve().parents[3] / ".pre-commit-config.yaml"
 
 
-def _clone(root: Path, repo: str = "omnimarket") -> None:
-    """A clone under the registry root whose ``origin/dev`` carries this repository's own pre-commit config."""
+def _clone(root: Path, repo: str = "omnimarket", config: Path = CONFIG) -> None:
+    """A clone under the registry root whose ``origin/dev`` carries a pre-commit config, by default this repository's."""
     clone = root / repo
     clone.mkdir()
-    shutil.copy(CONFIG, clone / ".pre-commit-config.yaml")
+    shutil.copy(config, clone / ".pre-commit-config.yaml")
     for argv in (
         ["init", "-q"],
         ["add", ".pre-commit-config.yaml"],
@@ -114,6 +116,32 @@ def test_a_src_site_names_the_ratchet_and_an_uncovered_site_does_not(
     assert SENTENCE in lane_queue.parse_line(stored).brief
 
 
+def test_every_comment_line_of_the_block_is_quoted(tmp_path: Path) -> None:
+    """A ticket id in a hook comment sits on a quoted line, so no premise check reads it as the line's premise."""
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        "repos:\n"
+        "  - repo: local\n"
+        "    hooks:\n"
+        "      # OMN-99999: a shrink-only count.\n"
+        "      # Added by OMN-99999.\n"
+        "      - id: covered\n"
+        "        files: ^src/\n",
+        encoding="utf-8",
+    )
+    _clone(tmp_path, config=config)
+    store = InMemoryFloorStateStore()
+    src = _line("q-src", 1, "fix-site: omnimarket@dev:src/omnimarket/a.py")
+    assert _load(tmp_path, store, src) == 0
+
+    lines = _stored(store, "q-src").splitlines()
+    naming = [line for line in lines if "OMN-99999" in line]
+    assert len(naming) == 2
+    assert all(line.lstrip().startswith(">") for line in naming), naming
+    # The hook line itself is not quoted.
+    assert "- covered (omnimarket@dev:src/omnimarket/a.py)" in lines
+
+
 def test_loading_the_same_line_again_adds_the_block_once(tmp_path: Path) -> None:
     _clone(tmp_path)
     store = InMemoryFloorStateStore()
@@ -183,3 +211,203 @@ repos:
     )
     assert broken.unreadable
     assert broken.checks == ()
+
+
+def test_before_writing_selects_marked_commit_and_push_hooks(tmp_path: Path) -> None:
+    text = """
+repos:
+  - repo: local
+    hooks:
+      # before-writing: at commit.
+      - id: marked-commit
+        files: ^src/
+        stages: [pre-commit]
+      # A push check.
+      # before-writing: at push, no pattern.
+      - id: marked-push
+        stages: [pre-push]
+      # before-writing: other sites only.
+      - id: marked-elsewhere
+        files: ^docs/
+      # before-writing: run by hand.
+      - id: marked-manual
+        stages: [manual]
+      # A shrink-only count at push.
+      - id: unmarked-push
+        stages: [pre-push]
+"""
+    config = tmp_path / "config.yaml"
+    config.write_text(text, encoding="utf-8")
+    _clone(tmp_path, config=config)
+    store = InMemoryFloorStateStore()
+    src = _line("q-src", 1, "fix-site: omnimarket@dev:src/a.py")
+    assert _load(tmp_path, store, src) == 0
+
+    brief = _stored(store, "q-src")
+    block = brief[brief.index(SENTENCE) :].splitlines()[2:-1]
+    assert block == [
+        "- marked-commit (omnimarket@dev:src/a.py)",
+        "  > # before-writing: at commit.",
+        "- marked-push (omnimarket@dev:src/a.py, omnimarket@dev:contracts/OMN-1.yaml)",
+        "  > # A push check.",
+        "  > # before-writing: at push, no pattern.",
+    ]
+
+
+def test_marked_hooks_of_this_repository_are_told_to_a_queued_line(
+    tmp_path: Path,
+) -> None:
+    _clone(tmp_path)
+    store = InMemoryFloorStateStore()
+    line = _line(
+        "q-marked",
+        1,
+        "creates: omnimarket@dev:src/omnimarket/nodes/node_x/contract.yaml",
+        "creates: omnimarket@dev:tests/nodes/test_x.py",
+        "creates: omnimarket@dev:contracts/OMN-1.yaml",
+    )
+    assert _load(tmp_path, store, line) == 0
+
+    lines = _stored(store, "q-marked").splitlines()
+    for hook_id in (
+        "contract-lab-surface",
+        "test-duration-record-check",
+        "lab-boundary",
+        "ticket-contract-prerequisite",
+        "dod-evidence-binds-listed-criterion",
+    ):
+        named = [n for n, t in enumerate(lines) if t.startswith(f"- {hook_id} (")]
+        assert named, f"{hook_id} is not named"
+        comment = []
+        for text in lines[named[0] + 1 :]:
+            if not text.startswith("  > "):
+                break
+            comment.append(text)
+        assert any(t.startswith("  > # before-writing: ") for t in comment), (
+            f"{hook_id} carries no quoted marker sentence"
+        )
+
+
+def test_a_code_line_is_told_every_declared_ticket_contract_rule(
+    tmp_path: Path,
+) -> None:
+    """The line declares a src/ site only; its ticket contract is written too (OMN-24650 AC11).
+
+    Which hooks judge a ticket contract, and what each rule says, is read from this repository's config here as
+    queue-load reads it, so a rule declared there and absent from the brief fails this test.
+    """
+    declared: dict[str, list[str]] = {}
+    for repo in yaml.safe_load(CONFIG.read_text(encoding="utf-8"))["repos"]:
+        for hook in repo["hooks"]:
+            declared[hook["id"]] = [str(hook.get("files") or "")]
+    text = CONFIG.read_text(encoding="utf-8").splitlines()
+    rules: dict[str, str] = {}
+    for number, line in enumerate(text):
+        found = re.match(r"\s*- id: (\S+)", line)
+        if not found or not declared.get(found[1], [""])[0].startswith(
+            ("^contracts/OMN-", "^(contracts/OMN-")
+        ):
+            continue
+        above = number - 1
+        while above >= 0 and text[above].strip().startswith("#"):
+            if text[above].strip().startswith("# before-writing:"):
+                rules[found[1]] = text[above].strip()
+            above -= 1
+    assert {
+        "dod-evidence-binds-listed-criterion",
+        "ticket-contract-schema",
+        "provisioning-ratchet",
+    } <= set(rules)
+
+    _clone(tmp_path)
+    store = InMemoryFloorStateStore()
+    src = _line("q-src", 7, "fix-site: omnimarket@dev:src/omnimarket/x.py")
+    assert _load(tmp_path, store, src) == 0
+
+    brief = _stored(store, "q-src")
+    for hook_id, rule in rules.items():
+        assert f"- {hook_id} (" in brief, f"{hook_id} is not named"
+        assert f"  > {rule}" in brief, f"the rule of {hook_id} is absent"
+    assert "omnimarket@dev:contracts/OMN-7.yaml" in brief
+
+
+def _declared_contract_hooks(contract: str) -> dict[str, str]:
+    """Each commit or push hook of this repository whose own ``files`` pattern singles out a ticket contract.
+
+    Read here straight from the config, apart from the code under test, so a declared rule it drops fails the test.
+    """
+    elsewhere = f"x/{Path(contract).name}"
+    declared: dict[str, str] = {}
+    for repo in yaml.safe_load(CONFIG.read_text(encoding="utf-8"))["repos"]:
+        for hook in repo["hooks"]:
+            files = hook.get("files")
+            if "manual" in hook.get("stages", ()) or not files:
+                continue
+            if re.search(files, contract) and not re.search(files, elsewhere):
+                declared[hook["id"]] = files
+    return declared
+
+
+def _comment_of(hook_id: str) -> list[str]:
+    """The comment lines directly above ``- id: <hook_id>`` in this repository's config."""
+    lines = CONFIG.read_text(encoding="utf-8").splitlines()
+    index = next(n for n, t in enumerate(lines) if t.strip() == f"- id: {hook_id}")
+    above: list[str] = []
+    while index and lines[index - 1].strip().startswith("#"):
+        index -= 1
+        above.insert(0, lines[index].strip())
+    return above
+
+
+def test_a_code_line_is_told_every_declared_contract_hook_rule(tmp_path: Path) -> None:
+    """A code lane writes its ticket contract, so it is told each contract rule though its line declares source only."""
+    declared = _declared_contract_hooks("contracts/OMN-1.yaml")
+    assert "dod-evidence-binds-listed-criterion" in declared
+    _clone(tmp_path)
+    store = InMemoryFloorStateStore()
+    src = _line("q-src", 1, "fix-site: omnimarket@dev:src/omnimarket/a.py")
+    assert _load(tmp_path, store, src) == 0
+
+    brief = _stored(store, "q-src")
+    for hook_id in declared:
+        assert f"- {hook_id} (" in brief, f"{hook_id} is absent"
+        comment = _comment_of(hook_id)
+        assert comment, f"{hook_id} declares no rule"
+        for text in comment:
+            assert f"  > {re.sub(r'(?<=[\w.-])#(?=\d)', ' #', text)}" in brief
+
+
+def test_a_newly_declared_contract_hook_is_told_without_a_mark(tmp_path: Path) -> None:
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        "repos:\n"
+        "  - repo: local\n"
+        "    hooks:\n"
+        "      # A new contract rule at commit.\n"
+        "      - id: new-contract-rule\n"
+        "        files: ^contracts/OMN-[0-9]+\\.yaml$\n"
+        "      # A new contract rule at push.\n"
+        "      - id: new-contract-push-rule\n"
+        "        files: ^(src/b/|contracts/)\n"
+        "        stages: [pre-push]\n"
+        "      # Any YAML file, not a contract rule.\n"
+        "      - id: any-yaml\n"
+        "        files: \\.yaml$\n"
+        "      # Run by hand.\n"
+        "      - id: manual-contract-rule\n"
+        "        files: ^contracts/\n"
+        "        stages: [manual]\n",
+        encoding="utf-8",
+    )
+    _clone(tmp_path, config=config)
+    store = InMemoryFloorStateStore()
+    src = _line("q-src", 1, "fix-site: omnimarket@dev:src/a.py")
+    assert _load(tmp_path, store, src) == 0
+
+    brief = _stored(store, "q-src")
+    assert brief[brief.index(SENTENCE) :].splitlines()[2:-1] == [
+        "- new-contract-rule (omnimarket@dev:contracts/OMN-1.yaml)",
+        "  > # A new contract rule at commit.",
+        "- new-contract-push-rule (omnimarket@dev:contracts/OMN-1.yaml)",
+        "  > # A new contract rule at push.",
+    ]

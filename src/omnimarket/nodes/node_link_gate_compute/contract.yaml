@@ -37,6 +37,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation with supplied host readings.
+  on_demand:
+    command: a host placement process calls NodeLinkGateCompute().handle in process with its ping readings
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute
   purity: pure

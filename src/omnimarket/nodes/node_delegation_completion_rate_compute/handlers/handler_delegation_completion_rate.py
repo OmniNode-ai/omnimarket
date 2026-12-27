@@ -5,7 +5,7 @@
 The rows of the window are those with ``now - window < event_time <= now``. A row dated after the read time is counted apart and
 never judged. The reading is NOT_WORKING when ``R_all`` or ``R_dep`` is under its bound or ``failed_rate`` is over its bound: an
 empty window is under both bounds, so a dead lane reads NOT_WORKING and never reads as a zero that passes. Rows that could not be
-read read UNKNOWN, never zero. The reading is carried to the floor as one STATUS ledger row the floor's ``ledger_shadows`` rule
+read read UNKNOWN, never zero. Where the overlay sets a ``day`` window, its two numbers are judged too. The reading is carried to the floor as one STATUS ledger row the floor's ``ledger_shadows`` rule
 declares as its source.
 """
 
@@ -17,6 +17,7 @@ from omnimarket.models.model_delegation_completion_rate import (
     ModelDelegationCompletionRate,
     ModelDelegationCompletionRateRequest,
     ModelDelegationEventFact,
+    ModelDelegationRateDay,
     ModelDelegationRateOverlay,
 )
 from omnimarket.models.model_reading import EnumReadingVerdict
@@ -34,10 +35,12 @@ def reason_token(text: str) -> str:
 
 
 def in_window(
-    request: ModelDelegationCompletionRateRequest,
+    request: ModelDelegationCompletionRateRequest, window_seconds: int | None = None
 ) -> tuple[list[ModelDelegationEventFact], int]:
-    """The rows inside the window, and how many were dated after the read time."""
-    start = request.now - timedelta(seconds=request.overlay.window_seconds)
+    """The rows inside the window (the overlay's hour unless given), and how many were dated after the read time."""
+    start = request.now - timedelta(
+        seconds=window_seconds or request.overlay.window_seconds
+    )
     inside: list[ModelDelegationEventFact] = []
     future = 0
     for event in request.events:
@@ -48,13 +51,19 @@ def in_window(
     return inside, future
 
 
+def real_rows(
+    overlay: ModelDelegationRateOverlay, rows: list[ModelDelegationEventFact]
+) -> list[ModelDelegationEventFact]:
+    return [
+        r for r in rows if r.data_source == overlay.real_data_source and not r.is_shadow
+    ]
+
+
 def count_rates(
     overlay: ModelDelegationRateOverlay, rows: list[ModelDelegationEventFact]
 ) -> tuple[int, int, float | None]:
     """``R_all``, ``R_dep`` and ``failed_rate`` of rows already inside the window."""
-    real = [
-        r for r in rows if r.data_source == overlay.real_data_source and not r.is_shadow
-    ]
+    real = real_rows(overlay, rows)
     completed = [
         r for r in real if r.terminal_ok is True and r.quality_gate_passed is True
     ]
@@ -88,12 +97,46 @@ def judge(
     return failures
 
 
+def count_day(
+    overlay: ModelDelegationRateOverlay, rows: list[ModelDelegationEventFact]
+) -> tuple[float | None, tuple[str, ...]]:
+    """``unfinished_share`` and the ids of the unfinished rows with no typed cause or no words, oldest first."""
+    real = real_rows(overlay, rows)
+    unfinished = [r for r in real if r.terminal_ok is not True]
+    silent = sorted(
+        (
+            r
+            for r in unfinished
+            if not (r.failure_cause or "").strip() or r.says_why is False
+        ),
+        key=lambda r: r.event_time,
+    )
+    share = len(unfinished) / len(real) if real else None
+    return share, tuple(r.correlation_id or "no-correlation-id" for r in silent)
+
+
+def judge_day(
+    day: ModelDelegationRateDay, share: float | None, without_reason: int
+) -> list[str]:
+    failures: list[str] = []
+    if share is not None and share >= day.unfinished_share_below:
+        failures.append(
+            f"unfinished_share-not-below-bound:{share:.4f}>={day.unfinished_share_below:.4f}"
+        )
+    if without_reason > day.max_failures_without_reason:
+        failures.append(
+            f"failures_without_reason-above-bound:{without_reason}>{day.max_failures_without_reason}"
+        )
+    return failures
+
+
 def ledger_row(
     request: ModelDelegationCompletionRateRequest,
     verdict: EnumReadingVerdict,
     reasons: tuple[str, ...],
     numbers: tuple[int, int, float | None] | None,
     rows_in_window: int,
+    day_numbers: tuple[float | None, int] | None = None,
 ) -> str:
     """The STATUS row the floor's declared source reads: numbers and verdict, or the reason the rows were not read."""
     overlay = request.overlay
@@ -116,6 +159,7 @@ def ledger_row(
         f"failed_rate={shown[2]}",
         f"rows={rows_in_window}",
         f"window_s={overlay.window_seconds}",
+        *_day_cells(overlay, day_numbers),
         f"probed_at={now}",
         f"published_at={now}",
         f"max_age={overlay.publish_max_age_seconds}",
@@ -126,6 +170,19 @@ def ledger_row(
         + " | ".join(cells)
         + " | delegation completion rate over delegation_events"
     )
+
+
+def _day_cells(
+    overlay: ModelDelegationRateOverlay, numbers: tuple[float | None, int] | None
+) -> list[str]:
+    if overlay.day is None:
+        return []
+    share, count = (None, None) if numbers is None else numbers
+    return [
+        f"unfinished_share={_NO_NUMBER if share is None else f'{share:.4f}'}",
+        f"failures_without_reason={_NO_NUMBER if count is None else count}",
+        f"day_window_s={overlay.day.window_seconds}",
+    ]
 
 
 class HandlerDelegationCompletionRate:
@@ -155,7 +212,16 @@ class HandlerDelegationCompletionRate:
             )
         rows, future = in_window(request)
         r_all, r_dep, failed_rate = count_rates(overlay, rows)
-        reasons = tuple(judge(overlay, r_all, r_dep, failed_rate))
+        broken = judge(overlay, r_all, r_dep, failed_rate)
+        share: float | None = None
+        silent: tuple[str, ...] = ()
+        without_reason: int | None = None
+        if overlay.day is not None:
+            day_rows, _ = in_window(request, overlay.day.window_seconds)
+            share, silent = count_day(overlay, day_rows)
+            without_reason = len(silent)
+            broken += judge_day(overlay.day, share, without_reason)
+        reasons = tuple(broken)
         verdict = (
             EnumReadingVerdict.NOT_WORKING if reasons else EnumReadingVerdict.WORKING
         )
@@ -170,15 +236,25 @@ class HandlerDelegationCompletionRate:
             window_seconds=overlay.window_seconds,
             read_at=request.now,
             ledger_row=ledger_row(
-                request, verdict, reasons, (r_all, r_dep, failed_rate), len(rows)
+                request,
+                verdict,
+                reasons,
+                (r_all, r_dep, failed_rate),
+                len(rows),
+                None if without_reason is None else (share, without_reason),
             ),
+            unfinished_share=share,
+            failures_without_reason=without_reason,
+            failures_without_reason_ids=silent,
         )
 
 
 __all__: list[str] = [
     "HandlerDelegationCompletionRate",
+    "count_day",
     "count_rates",
     "in_window",
     "judge",
+    "judge_day",
     "ledger_row",
 ]

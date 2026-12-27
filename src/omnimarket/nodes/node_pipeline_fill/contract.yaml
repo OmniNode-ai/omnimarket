@@ -85,8 +85,17 @@ config:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.pipeline-fill-start.v1
+  on_demand:
+    command: "onex run-node node_pipeline_fill --input '<envelope-json>'"
+    owner: OmniNode Platform Team
 
 # OMN-18013 -- explicit SINK declaration (contract topic graph closure).
 # No node contract subscribes to these; they leave the ONEX node graph here.
 externally_consumed_topics:
   - onex.evt.omnimarket.pipeline-fill-completed.v1
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run publishes the ticket start commands again. The dispatch state is saved only after all of them are sent."

@@ -300,6 +300,7 @@ def test_no_umbrella_ticket_declared_maps_hold_no_umbrella() -> None:
         "settings-store-wait": "OMN-24052",
         "failed-units": "OMN-28152",
         "daily-backup": "OMN-26619",
+        "decision-pin": "OMN-28075",
     }
     assert JOB_TICKETS == {"ai.omninode.landing-tick-orchestrator": "OMN-26609"}
     stamped = set(ALARM_CLASS_TICKETS.values()) | set(JOB_TICKETS.values())

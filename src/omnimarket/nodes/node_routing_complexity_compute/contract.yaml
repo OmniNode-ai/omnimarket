@@ -9,7 +9,8 @@ description: >-
   Definition-B deterministic trusted-input complexity classification (OMN-18341).
   Workflow identifies a catalogue task class. Composition loads its Market
   authority and the packaged task_complexity_rubric.v1.yaml once; handle reads
-  no files and mutates no state. Refuse request-supplied rubric fields by name.
+  no files and mutates no state. A declared code interface also gets its size of
+  work and its fit against the stored per-model limit (OMN-28244). Refuse request-supplied rubric fields by name.
   Refusals may carry trusted diagnostic classifications that do not authorize
   routing. Every feature carries contract or text-measurement provenance.
 input_model:
@@ -36,12 +37,25 @@ descriptor:
   purity: pure
   idempotent: true
   timeout_ms: 500
+# OMN-28244: the one setting this node reads, and only for a request that declares a code interface. The contract names
+# it and holds no value; a store that holds no record of it, or does not answer, reads as an unknown limit.
+settings:
+  code_answer_size_limits:
+    overlay_id: code_answer_size_limits
+    model: omnimarket.models.model_code_job.ModelCodeAnswerLimits
+    unit: expected answer tokens per delegated code call
+    meaning: >-
+      Per served model, the largest expected answer one code call is given. A code job over it is split.
 inputs:
   prompt: {type: str, required: true}
   workflow: {type: str, required: true}
+  code_interface: {type: object, required: false}
 outputs:
   status: {type: str}
   classification: {type: object}
+  size_of_work: {type: object}
+  limit: {type: object}
+  fit: {type: str}
   reason: {type: str}
   fields: {type: array}
 # The node is callable directly and through run-node dispatch. Both accepted
@@ -51,6 +65,9 @@ outputs:
 terminal_event: onex.evt.omnimarket.routing-complexity-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.routing-complexity-requested.v1
+  # Called as a function in the caller's process; a command caller is owed below.
+  callers:
+    - path: src/omnimarket/nodes/node_delegated_code_edit_orchestrator/handlers/code_job.py
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.routing-complexity-requested.v1
@@ -64,3 +81,7 @@ metadata:
   author: OmniNode Team
   created: "2026-10-02"
   related_tickets: [OMN-18341]
+# OMN-28244 calls this node's work in one process; the command caller is owed (OMN-28118).
+caller_owed:
+  ticket: OMN-28258
+  criterion: AC1

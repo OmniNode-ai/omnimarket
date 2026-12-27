@@ -159,7 +159,7 @@ def test_a_failed_index_write_keeps_the_folder_and_reports_it(tmp_path: Path) ->
     assert "OSError" in result.errors[0]
 
 
-def test_a_folder_a_live_process_names_is_kept(tmp_path: Path) -> None:
+def test_a_folder_held_by_a_live_process_is_kept(tmp_path: Path) -> None:
     root = store_root(tmp_path)
     store = FakePreCommitStore()
     refs = ProcessReferences(

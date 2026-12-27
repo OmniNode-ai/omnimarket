@@ -163,6 +163,18 @@ send_gate:
 
 # OMN-23376: the public canonical clones whose default branches the merged-ticket skip reads beside the PR watcher's state (no GitHub
 # read). The private repositories the deployment also reads are the overlay's extra_repos, never named here.
+# The pre-launch ticket read on a host that holds no tracker key (OMN-19998): the step environment's command_env holds the
+# ticket read command. It answers a state's name, so the closed names are declared here with the type each one is.
+ticket_read_command:
+  command_env: ONEX_TICKET_READ_COMMAND
+  timeout_seconds: 60
+  closed_state_types:
+    done: completed
+    completed: completed
+    canceled: canceled
+    cancelled: canceled
+    duplicate: canceled
+
 merged_history:
   repos: [omnimarket, omnibase_core, omnibase_infra, omnibase_spi, omniclaude, omniintelligence, omnimemory]
   base_refs: [origin/dev, origin/main]

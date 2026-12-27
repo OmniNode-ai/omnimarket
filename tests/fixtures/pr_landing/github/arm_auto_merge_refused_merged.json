@@ -22,7 +22,7 @@
         "method": "POST",
         "path": "/graphql",
         "body": {
-          "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { autoMergeAllowed pullRequest(number: $number) { id number headRefOid baseRefName isDraft title state merged isMergeQueueEnabled isInMergeQueue mergeStateStatus labels(first: 100) { nodes { name } } autoMergeRequest { mergeMethod } } } }",
+          "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { autoMergeAllowed pullRequest(number: $number) { id number headRefOid baseRefName baseRefOid isDraft title state merged isMergeQueueEnabled isInMergeQueue mergeStateStatus labels(first: 100) { nodes { name } } autoMergeRequest { mergeMethod } } } }",
           "variables": {
             "owner": "OmniNode-ai",
             "name": "omnimarket",
@@ -50,6 +50,7 @@
                 "number": 2962,
                 "headRefOid": "c5dea513fd94a0e940938f13a798c685ab7a88cb",
                 "baseRefName": "dev",
+                "baseRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "isDraft": false,
                 "title": "feat(OMN-19000): an example product change",
                 "state": "MERGED",

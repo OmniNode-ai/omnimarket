@@ -12,12 +12,18 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import AsyncIterator
 from typing import Any
 
+from omnimarket.nodes.node_projection_dlq_redrive_effect.models import (
+    DeadLetterTopicUnavailableError,
+    QuarantineScanIncompleteError,
+)
 from omnimarket.topic_namespace import apply_topic_namespace
 
 BOOTSTRAP_ENV = "KAFKA_BOOTSTRAP_SERVERS"
 _POLL_TIMEOUT_MS = 10_000
+_EMPTY_POLLS_BEFORE_STOP = 3
 
 
 async def _consumer(bootstrap: str) -> Any:
@@ -33,6 +39,28 @@ async def _consumer(bootstrap: str) -> Any:
     )
     await consumer.start()
     return consumer
+
+
+async def _partitions(consumer: Any, topic: str) -> list[Any]:
+    """Every partition of ``topic``, after loading its metadata into the client.
+
+    ``topics()`` lists names but the client does not keep them: it learns a
+    topic's partitions once one is assigned, and an offset read of that one
+    returns only after it has. Every topic has a partition 0. The listing comes
+    first so that an absent topic is refused without being asked for by name.
+    """
+    from aiokafka import TopicPartition
+
+    if topic in await consumer.topics():
+        first = TopicPartition(topic, 0)
+        consumer.assign([first])
+        await consumer.end_offsets([first])
+        numbers = consumer.partitions_for_topic(topic)
+        if numbers:
+            return [TopicPartition(topic, number) for number in sorted(numbers)]
+    raise DeadLetterTopicUnavailableError(
+        f"dead-letter topic {topic} has no partitions this login can read"
+    )
 
 
 class LazyKafkaSourceReader:
@@ -65,38 +93,51 @@ class LazyKafkaSourceReader:
 
 
 class LazyKafkaDeadLetterReader:
-    """Reads every envelope on the dead-letter topic, keeping the requested ones."""
+    """Reads every envelope on the dead-letter topic, keeping the requested ones.
 
-    async def read_dead_letters(
-        self, dlq_topic: str, correlation_ids: frozenset[str]
-    ) -> list[bytes]:
-        from aiokafka import TopicPartition
+    ``read_records`` streams: the quarantine topic is too large to collect.
+    """
+
+    async def read_records(
+        self, dlq_topic: str
+    ) -> AsyncIterator[tuple[int, int, bytes]]:
 
         consumer = await _consumer(os.environ[BOOTSTRAP_ENV])
-        kept: list[bytes] = []
         try:
             topic = apply_topic_namespace(dlq_topic)
-            await consumer.topics()
-            partitions = consumer.partitions_for_topic(topic) or set()
-            tps = [TopicPartition(topic, p) for p in sorted(partitions)]
+            tps = await _partitions(consumer, topic)
             consumer.assign(tps)
             await consumer.seek_to_beginning(*tps)
             ends = await consumer.end_offsets(tps)
             pending = {tp for tp in tps if await consumer.position(tp) < ends[tp]}
+            empty = 0
             while pending:
                 batch = await consumer.getmany(timeout_ms=_POLL_TIMEOUT_MS)
-                if not batch:
-                    break
+                empty = 0 if batch else empty + 1
+                if empty >= _EMPTY_POLLS_BEFORE_STOP:
+                    raise QuarantineScanIncompleteError(
+                        f"no records from {topic} short of its end"
+                    )
                 for tp, records in batch.items():
                     for record in records:
-                        if record.value is not None and _wanted(
-                            record.value, correlation_ids
-                        ):
-                            kept.append(record.value)
+                        if record.offset < ends[tp]:
+                            yield tp.partition, record.offset, record.value or b""
                     if await consumer.position(tp) >= ends[tp]:
                         pending.discard(tp)
         finally:
             await consumer.stop()
+
+    async def read_dead_letters(
+        self, dlq_topic: str, correlation_ids: frozenset[str]
+    ) -> list[bytes]:
+
+        kept: list[bytes] = []
+        try:
+            async for _, _, value in self.read_records(dlq_topic):
+                if value and _wanted(value, correlation_ids):
+                    kept.append(value)
+        except QuarantineScanIncompleteError:
+            pass  # this read keeps what arrived, as it did before
         return kept
 
 

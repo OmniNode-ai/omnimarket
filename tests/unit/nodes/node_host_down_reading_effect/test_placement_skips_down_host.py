@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from omnimarket.models.model_host_capacity_advertisement import (
     ModelHostCapacityAdvertisement,
 )
@@ -17,6 +19,8 @@ from omnimarket.nodes.node_lab_placement_compute.models import (
     EnumPlacementDecision,
     ModelLabPoolPlaceRequest,
 )
+
+pytestmark = pytest.mark.usefixtures("lab_admit_limits")
 
 NOW = datetime(2026, 11, 7, 15, 0, tzinfo=UTC)
 

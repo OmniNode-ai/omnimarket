@@ -13,17 +13,15 @@ Output contract: agent is prompted to return a JSON payload parseable as
 
 SCOPE NOTE (OMN-12743): Track A lives in experiments/adk_eval/track_a_adk/
 and runs in a dedicated venv isolated from the omnimarket demo bus. It is
-classified as EXPERIMENT-ONLY — not on the live demo path. The model is
-resolved from the TRACK_A_GEMINI_MODEL environment variable so the harness
-operator can override without editing source. The env-var default
-"gemini-flash-latest" is experiment-local and intentionally not routed
-through contract/overlay config (Track A predates the ONEX contract layer
-and runs outside the omnimarket node runtime).
+classified as EXPERIMENT-ONLY — not on the live demo path. The model is the
+``model_id`` in ``app/model_registry.yaml``; this module holds no default.
 """
 
 import os
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 # AI Studio — NOT Vertex. Scaffold default uses Vertex via google.auth.default();
 # we override before importing ADK so it picks the AI Studio path.
@@ -34,10 +32,8 @@ from google.adk.apps import App
 from google.adk.models import Gemini
 from google.genai import types
 
-# Model resolved from env var; "gemini-flash-latest" is the experiment default.
-# Override via TRACK_A_GEMINI_MODEL env var before invoking the harness.
-# experiment-model-literal-ok: OMN-12743 — Track A is experiment-only (not demo-path)
-TRACK_A_GEMINI_MODEL = os.environ.get("TRACK_A_GEMINI_MODEL", "gemini-flash-latest")
+_REGISTRY = yaml.safe_load(Path(__file__).with_name("model_registry.yaml").read_text())
+TRACK_A_GEMINI_MODEL = _REGISTRY["models"]["track_a"]["model_id"]
 _ATTEMPTS = int(os.environ["TRACK_A_GEMINI_RETRY_ATTEMPTS"])
 
 

@@ -38,6 +38,10 @@ descriptor:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.delegation-split-requested.v1
+  # Called as a function in the caller's process; a command caller is owed below.
+  callers:
+    - path: src/omnimarket/nodes/node_delegated_code_edit_orchestrator/handlers/code_job.py
+    - path: src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_shrink_retry.py
 terminal_event: onex.evt.omnimarket.delegation-split-completed.v1
 
 event_bus:
@@ -61,7 +65,7 @@ split_rules:
   migration: per_listed_unit
   planning: not_decomposable
   reasoning: not_decomposable
-  code_generation: not_decomposable
+  code_generation: by_node_kind_then_named_function
 
 size_bands:
   order: [small, medium, large, extra_large]
@@ -84,6 +88,14 @@ source_rules:
   migration: >
     migration_units is the exclusive source: one nonempty listed string per
     unit, in listed order. Do not attach other units or parent source.
+  code: >
+    A code_generation request with a declared code interface splits by node kind,
+    then module, then named function: names are packed in declared order while a
+    part's expected answer stays within part_size_limit, which the caller reads
+    from the settings store. Each unit carries its own names' requirements and only
+    the signatures of their direct neighbours. Size bands do not apply. With no
+    declared interface code_generation stays not decomposable; with no limit, or
+    fewer than two parts, the result is typed not_decomposable.
   atomic_input: Fewer than two slices yields typed not_decomposable.
   identities: unit_id is task_id followed by colon and the zero-based source position.
 
@@ -93,9 +105,16 @@ inputs:
   size_band: {type: str, required: true}
   source: {type: str, required: false}
   migration_units: {type: tuple, required: false}
+  code_interface: {type: object, required: false}
+  name_sizes: {type: tuple, required: false}
+  part_size_limit: {type: int, required: false}
 outputs:
   status: {type: str, enum: [split, not_decomposable]}
   task_id: {type: str}
   units: {type: tuple, description: Present only on split.}
   task_class: {type: str, description: Present only on not_decomposable.}
   reason: {type: str, description: Present only on not_decomposable.}
+# OMN-28244 calls this node's work in one process; the command caller is owed (OMN-28118).
+caller_owed:
+  ticket: OMN-28258
+  criterion: AC2

@@ -431,8 +431,10 @@ async def test_plain_text_is_delegated_and_its_receipt_reaches_the_status_bar() 
         # The time waited; test_card_time_omn26620_a29.py proves which (AC180).
         assert re.search(r"\d+\.\d s", text), text
         assert "saved $0.0104" in text
-        status = str(app.query_one("#status").render())
-        assert "$0.0000" in status
+        # Amended 2026-12-24 (OMN-26620 AC219): the cost stands with the task; the
+        # bottom line says how to copy the answer.
+        assert "$0.0000" in text
+        assert "ctrl+y copy" in str(app.query_one("#status").render())
         # At 80 columns the run id stays on the task card, not cut off the
         # status line (end-to-end pass 2026-11-26).
         assert "175dde92" in text

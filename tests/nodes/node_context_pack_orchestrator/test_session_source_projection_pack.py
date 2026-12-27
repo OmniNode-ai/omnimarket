@@ -34,7 +34,6 @@ def test_compaction_pack_carries_session_projection_prompt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("ONEX_SESSION_TRANSCRIPT_ROOT", raising=False)
-    monkeypatch.delenv("ONEX_LEDGER_PATH", raising=False)
     projection = live_projection()
     bound: dict[EnumContextFactor, ProtocolContextTierSource] = dict(sources())
     bound[EnumContextFactor.OPERATOR_WORDS_UNRECORDED] = HandlerSessionContextSources(

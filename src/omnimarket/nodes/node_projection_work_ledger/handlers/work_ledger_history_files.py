@@ -9,8 +9,9 @@ numbers, the numbers a ``<ledger>:<line>`` citation uses.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 from omnimarket.handlers.work_ledger_text import (
@@ -20,6 +21,63 @@ from omnimarket.handlers.work_ledger_text import (
 
 LIVE_KEY = "live"
 SPLIT_GLOB = "ROLLING_WORK_LEDGER_*-split.md"
+# A row written before the ``<stamp> | TYPE`` grammar: a bullet or a bare date line.
+_HEAD_ROW_START = re.compile(r"^(?:- )?\d{4}-\d{2}-\d{2}T")
+# Such a row's stamp as it was typed: ``x`` or ``?`` for an unknown digit, a leading ``~``,
+# no seconds, a numeric offset, or no time at all.
+_HEAD_STAMP = re.compile(
+    r"^(?:- )?(?P<day>\d{4}-\d{2}-\d{2})T~?"
+    r"(?:(?P<hour>[0-9x?]{2}):?(?P<minute>[0-9x?]{2})(?::(?P<second>[0-9x?]{2}))?"
+    r"(?P<zone>Z|[+-]\d{2}:?\d{2})?)?"
+)
+
+
+def head_row_stamp(raw_row: str) -> datetime:
+    """The UTC instant of a pre-grammar row; an unknown digit reads 0, no time reads midnight."""
+    found = _HEAD_STAMP.match(raw_row)
+    if found is None:
+        raise ValueError(f"not a dated row: {raw_row[:40]!r}")
+    day = datetime.strptime(found["day"], "%Y-%m-%d").replace(tzinfo=UTC)
+    hour, minute, second = (
+        int((found[part] or "00").replace("x", "0").replace("?", "0"))
+        for part in ("hour", "minute", "second")
+    )
+    if hour > 23 or minute > 59 or second > 59:
+        return day
+    zone = found["zone"]
+    offset = UTC
+    if zone and zone != "Z":
+        sign = 1 if zone[0] == "+" else -1
+        delta = timedelta(hours=int(zone[1:3]), minutes=int(zone[-2:]))
+        offset = timezone(sign * delta)
+    return day.replace(
+        hour=hour, minute=minute, second=second, tzinfo=offset
+    ).astimezone(UTC)
+
+
+def _head_rows(text: str, end: int) -> list[tuple[int, int, str]]:
+    """``(first_line, last_line, raw_row)`` of the dated rows in the first ``end`` lines.
+
+    Lines before the first dated one are the split's own header. A heading, a roll
+    comment or a rule closes the row before it and belongs to none.
+    """
+    spans: list[list[int]] = []
+    rows: list[list[str]] = []
+    open_row = False
+    for index, line in enumerate(text.splitlines()[:end]):
+        if _HEAD_ROW_START.match(line):
+            rows.append([line])
+            spans.append([index + 1, index + 1])
+            open_row = True
+        elif line.startswith(("## ", "<!--")) or line.strip() == "---":
+            open_row = False
+        elif open_row and line.strip():
+            rows[-1].append(line)
+            spans[-1][1] = index + 1
+    return [
+        (span[0], span[1], "\n".join(row).strip())
+        for span, row in zip(spans, rows, strict=True)
+    ]
 
 
 @dataclass(frozen=True)
@@ -54,6 +112,8 @@ class LedgerHistory:
     rows: tuple[LedgerFileRow, ...]
     blocks: tuple[LedgerRollBlock, ...]
     live_preamble_lines: int
+    head_rows: tuple[LedgerFileRow, ...] = ()
+    """The pre-grammar rows at the head of each split, in file order; no citation reads them."""
 
 
 def read_ledger_history(ledger: Path, archive_dir: Path | None) -> LedgerHistory:
@@ -65,6 +125,7 @@ def read_ledger_history(ledger: Path, archive_dir: Path | None) -> LedgerHistory
     rows: list[LedgerFileRow] = []
     blocks: list[LedgerRollBlock] = []
     preamble = 0
+    head: list[LedgerFileRow] = []
     for key, path in paths:
         text = path.read_text(encoding="utf-8")
         found = split_ledger_rows_with_lines(text)
@@ -72,6 +133,11 @@ def read_ledger_history(ledger: Path, archive_dir: Path | None) -> LedgerHistory
         if key == LIVE_KEY:
             preamble = (found[0][0] - 1) if found else len(text.splitlines())
             continue
+        end = found[0][0] - 1 if found else len(text.splitlines())
+        head.extend(
+            LedgerFileRow(key, first, last, raw)
+            for first, last, raw in _head_rows(text, end)
+        )
         blocks.extend(
             LedgerRollBlock(key, line, at, count)
             for line, at, count in roll_headers(text)
@@ -81,6 +147,7 @@ def read_ledger_history(ledger: Path, archive_dir: Path | None) -> LedgerHistory
         rows=tuple(rows),
         blocks=tuple(blocks),
         live_preamble_lines=preamble,
+        head_rows=tuple(head),
     )
 
 
@@ -89,5 +156,6 @@ __all__ = [
     "LedgerFileRow",
     "LedgerHistory",
     "LedgerRollBlock",
+    "head_row_stamp",
     "read_ledger_history",
 ]

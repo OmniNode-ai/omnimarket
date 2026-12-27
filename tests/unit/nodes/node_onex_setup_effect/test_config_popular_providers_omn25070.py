@@ -13,10 +13,10 @@ from __future__ import annotations
 import pytest
 
 from omnimarket.handlers.routing.provider_feature_flags import provider_turned_off
-from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     setup_provider_traits,
 )
+from tests.unit.nodes.node_onex_setup_effect import tui_parts
 
 pytestmark = pytest.mark.unit
 
@@ -24,7 +24,8 @@ pytestmark = pytest.mark.unit
 def _screen(mine: list[str]) -> object:
     cls = next(
         c
-        for c in vars(cli_tui).values()
+        for part in tui_parts.modules()
+        for c in vars(part).values()
         if isinstance(c, type) and "_ordered" in vars(c) and "_set_up" in vars(c)
     )
     screen = cls.__new__(cls)

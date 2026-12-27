@@ -16,7 +16,10 @@ from omnimarket.models.model_code_graph_lookup import (
     EnumCodeGraphQuestion,
     ModelCodeGraphLookupCommand,
 )
-from omnimarket.models.pr_handoff import ModelPrHandoffRequested
+from omnimarket.models.pr_handoff import (
+    ModelPrHandoffLandingScopeOverlay,
+    ModelPrHandoffRequested,
+)
 from omnimarket.nodes.node_pr_handoff_orchestrator.models.model_pr_handoff_impact import (
     ModelPrHandoffImpact,
 )
@@ -41,12 +44,13 @@ def _digest(*inputs: str) -> str:
 
 
 def plan_impact(
-    request: ModelPrHandoffRequested, landing_scope: tuple[str, ...] | None
+    request: ModelPrHandoffRequested,
+    landing_scope: ModelPrHandoffLandingScopeOverlay | None,
 ) -> ModelPrHandoffImpact | None:
     """The asks for the request's changed files, or None: no files, or a repo outside the scope."""
     if not request.changed_files:
         return None
-    if landing_scope is None or request.repo not in landing_scope:
+    if landing_scope is None or landing_scope.refuses(request.repo):
         return None
     files = tuple(sorted(dict.fromkeys(request.changed_files)))
     looked_up = files[:MAX_IMPACT_FILES]

@@ -412,3 +412,113 @@ def test_failed_jobs_window_is_measured_from_the_failure_not_the_job_creation() 
     )
     result = _Rig(_job_list(old)).handler.handle(_command())
     assert result.outcome is EnumFailedJobsOutcome.OK
+
+
+# OMN-28167: a CronJob that must succeed (a backup) alarms when it stops succeeding, not only when a Job fails.
+
+_BACKUP = "example-datastore-backup"
+_DAY = 86400.0
+
+
+def _cronjob_document(
+    *, last_success: str | None, created: str = "2026-12-01T00:00:00Z"
+) -> str:
+    status = {} if last_success is None else {"lastSuccessfulTime": last_success}
+    return json.dumps(
+        {
+            "kind": "CronJob",
+            "metadata": {"name": _BACKUP, "creationTimestamp": created},
+            "status": status,
+        }
+    )
+
+
+def _required(document: str | None, *, max_age_seconds: float = _DAY) -> _Rig:
+    rig = _Rig(_job_list())
+    rig.reader.cronjobs = (
+        {} if document is None else {f"{_NAMESPACE}/{_BACKUP}": document}
+    )
+    settings = ModelFailedJobsSettings.model_validate(
+        {
+            **_settings().model_dump(),
+            "required_successes": [
+                {
+                    "namespace": _NAMESPACE,
+                    "cronjob": _BACKUP,
+                    "max_age_seconds": max_age_seconds,
+                }
+            ],
+        }
+    )
+    rig.handler._settings = settings
+    return rig
+
+
+@pytest.mark.parametrize(
+    ("document", "expected"),
+    [
+        pytest.param(
+            _cronjob_document(last_success="2026-12-19T04:17:00Z"),
+            "last succeeded at 2026-12-19T04:17:00Z",
+            id="stale",
+        ),
+        pytest.param(
+            _cronjob_document(last_success=None), "has never succeeded", id="never"
+        ),
+        pytest.param(None, "does not exist", id="absent"),
+    ],
+)
+def test_failed_jobs_required_success_that_is_missing_alarms(
+    document: str | None, expected: str
+) -> None:
+    rig = _required(document)
+    result = rig.handler.handle(_command())
+    assert result.outcome is EnumFailedJobsOutcome.ALARM
+    [alarm] = result.alarms
+    subject, _, detail = alarm.partition(": ")
+    assert subject == f"{_NAMESPACE}/{_BACKUP}"
+    assert expected in detail
+    assert len(rig.ledger.rows) == 1
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        pytest.param(
+            _cronjob_document(last_success="2026-12-21T04:17:00Z"), id="fresh"
+        ),
+        pytest.param(
+            _cronjob_document(last_success=None, created="2026-12-21T01:00:00Z"),
+            id="new-cronjob-not-yet-due",
+        ),
+    ],
+)
+def test_failed_jobs_required_success_within_its_bound_is_ok(document: str) -> None:
+    rig = _required(document)
+    result = rig.handler.handle(_command())
+    assert result.outcome is EnumFailedJobsOutcome.OK
+    assert rig.ledger.rows == []
+
+
+def test_failed_jobs_required_success_that_cannot_be_read_is_indeterminate() -> None:
+    rig = _required(_cronjob_document(last_success="2026-12-21T04:17:00Z"))
+    rig.reader.cronjobs = {f"{_NAMESPACE}/{_BACKUP}": "not json"}
+    result = rig.handler.handle(_command())
+    assert result.outcome is EnumFailedJobsOutcome.INDETERMINATE
+
+
+def test_failed_jobs_real_adapter_reads_one_cronjob(tmp_path: Path) -> None:
+    stub = tmp_path / "kubectl"
+    stub.write_text(f"#!/bin/sh\necho \"$@\" >> {tmp_path}/argv\necho '{{}}'\n")
+    stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
+    SshKubectlJobReader((str(stub),)).read_cronjob(_NAMESPACE, _BACKUP, 30)
+    assert (tmp_path / "argv").read_text().split() == [
+        "get",
+        "cronjob",
+        _BACKUP,
+        "-n",
+        _NAMESPACE,
+        "-o",
+        "json",
+        "--ignore-not-found",
+    ]

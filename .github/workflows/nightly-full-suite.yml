@@ -216,6 +216,14 @@ jobs:
             --timeout=300 --timeout-method=thread \
             --junitxml="junit-${SPLIT}.xml"
 
+      # OMN-28405: this read needs a token, which the full run above does not have, and its answer depends on what is
+      # open on GitHub, so it stands here and in no merge-blocking check.
+      - name: Read open pull requests from live GitHub
+        if: always() && matrix.split == 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run pytest tests/integration/node_merge_sweep_compute/test_pr_graphql_live.py -q -rs --no-cov -n 0 -p no:randomly
+
       - name: Emit coverage artifact metadata
         if: always()
         env:

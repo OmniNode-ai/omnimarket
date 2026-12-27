@@ -46,3 +46,12 @@ def test_a_planted_second_block_is_found(tmp_path: Path) -> None:
     assert [
         ("node_planted" in line, "runs" in line) for line in duplicate_keys(tmp_path)
     ] == [(True, True)]
+
+
+def test_the_host_hygiene_contract_names_caller_owed_once() -> None:
+    """OMN-24610 and OMN-28213 each wrote a caller_owed block into one mapping 34 minutes apart."""
+    path = NODES / "node_host_hygiene_orchestrator/contract.yaml"
+    mapping = load_yaml_mapping_no_duplicates(
+        path.read_text(encoding="utf-8"), source=path.parent.name
+    )
+    assert mapping["caller_owed"] == {"ticket": "OMN-28213", "criterion": "AC3"}

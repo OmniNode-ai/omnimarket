@@ -40,6 +40,9 @@ descriptor:
   runtime_profiles: []
 runtime_dispatch:
   external_trigger: "The goal-run controller and the node runner invoke the local node with the caps file text, the counters and the signals it observed; no bus command reaches it."
+  on_demand:
+    command: uv run onex node node_goal_run_stop_compute --input <request.json>
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics: []
   publish_topics: []
@@ -116,3 +119,4 @@ stop_rules:
       budget_exhausted: turn_cap
       delegate_failed: infra_fault
       infra_error: infra_fault
+      cut_off: infra_fault

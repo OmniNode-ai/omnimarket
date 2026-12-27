@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28290"
+title: "The lab cluster database alarm names an owner and raises again while the cleanup stays stopped"
+summary: >-
+  This change delivers AC2: an alarm episode still in ALARM past the repeat interval the delivery settings declare is
+  posted and routed to its owner again, naming how long it has been open. AC1, the drill on the running lab cluster,
+  and the writing of the interval and the k3s_datastore owner route to the settings store are not delivered here.
+delivers: ["AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28290-ac2-repeat-after-interval:
+      - label: AC2
+        criterion_hash: "8053ff8e7700c025751ab8e3997ab04f384bbaf5cdcb496f5221eb7c6f4bd5ad"
+        proposed_by: lane=q-alarmrepeat-1915
+requirements:
+  - id: "req-omn28290-open-episode-raises-again"
+    statement: "an alarm episode that stays open is raised again after the interval the settings store declares"
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: isolated: an episode still in ALARM past a repeat interval read from the settings store is posted and routed again, naming how long it has been open, and one inside the interval is not -- falsifier: a focused test with an injected clock fails when the second raise is absent after the interval or present before it"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28290-ac2-repeat-after-interval"
+    description: >-
+      The delivery runs on an injected clock: nothing one second inside the interval, a second post and MSG row at it
+      and another one interval later, each naming how long the episode has been open. Red at the merge base, where the
+      settings refuse the interval and an open episode is never posted again. The second check is the deploy-gate
+      evidence: the change adds no topic, migration or image, and the delivery and severity router tests run at the
+      checkout on a hosted runner.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_alarm_deliver_effect/test_repeat_interval.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_alarm_deliver_effect tests/nodes/node_lab_alarm/test_lab_alarm_delivery_wiring.py tests/nodes/node_lab_alarm/test_lab_alarm_severity_routing.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28290-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the node's tests run through the lab work unit. It binds no acceptance
+      criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28290 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm_deliver_effect -q --no-cov -p no:randomly"
+        cwd: "."

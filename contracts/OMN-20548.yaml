@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-20548
 title: The hold, inbox and open-rulings readers answer from the bus-fed projection and name the source on a fault
 summary: The moved reader node reports the seconds each read took on its injected clock (elapsed_s on the result and its READER line), and a new test module proves, for the inbox, pause-check and open-rulings readers, that the answer comes from the projection fixture while the ledger file is missing or poisoned, that the read is checked against a time budget, that a node fault is unreadable (exit 69, nothing printed) and never an empty answer, and that taking the reader out of moved_readers restores the caller's own file read.
+delivers:
+  - AC4
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -15,6 +17,11 @@ requirements:
         statement: 'AC2: each read reports elapsed_s on the injected clock, is held to its budget constant, and a read at the measured latency is seen over the 1 s plan figure -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_source_db_verb.py -q --no-cov -k budget'
       - id: AC3
         statement: 'AC3: a node fault exits 69 with nothing on stdout and source=none, and a reader not in moved_readers exits 3 and asks the node nothing (the flag back to file) -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_source_db_verb.py -q --no-cov -k "node_fault or flip_rollback_file"'
+  - id: req-omn20548-held-whatever-age
+    statement: A hold still in force is in the rows pause_check reads, however long ago it was placed.
+    acceptance:
+      - id: AC4
+        statement: 'AC4: the repo-rows query pause_check reads returns every HOLD and REVIEW_HOLD still in force whatever its age, with the releases that name it -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_window_point_queries_omn27896.py -q -n 0 --no-cov -k older_than_the_window fails at the merge base and passes on the change'
 evidence_requirements:
   - kind: tests
     description: The reader node's unit suite at the pushed head.
@@ -50,6 +57,15 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_source_db_verb.py -q --no-cov --tb=line -k "node_fault or flip_rollback_file"
+        cwd: .
+  - id: dod-omn20548-ac4
+    description: A hold placed before the window is in the repo-rows answer while it is in force, and a released or expired one is not. At the merge base only the window's rows are read, so this fails.
+    source: manual
+    binds_ac:
+      - AC4
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_window_point_queries_omn27896.py -q -n 0 --no-cov --tb=line -k older_than_the_window
         cwd: .
   - id: dod-omn20548-integration-proof
     description: "Run the focused reader tests on a lab host at the pushed head; the local Done gate runs this unbound check."

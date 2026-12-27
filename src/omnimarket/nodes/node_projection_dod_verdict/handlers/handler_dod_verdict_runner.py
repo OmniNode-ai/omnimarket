@@ -40,6 +40,7 @@ WHY THE KEY CARRIES THE COMPLETION TIME
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
@@ -70,6 +71,7 @@ from omnimarket.projection.runner import (
 logger = logging.getLogger(__name__)
 
 TABLE = "omninode_internal.dod_verify_runs"
+CRITERIA_TABLE = "omninode_internal.dod_verify_criterion_verdicts"
 
 # The report key the runtime reads for rows a writer DECLINED on purpose
 # (omnibase_infra ``ROWS_REFUSED_KEY``, OMN-18992). A declined message is
@@ -132,6 +134,29 @@ _UPSERT = f"""
         contract_commit_sha = EXCLUDED.contract_commit_sha,
         contract_repo_path = EXCLUDED.contract_repo_path
     RETURNING ticket_id, correlation_id, completed_at, outcome, outcome_refusal
+"""
+
+
+# OMN-28271: one statement, so a run's criterion rows land together. DO NOTHING
+# because a run's verdicts are history: a redelivery writes no second row.
+_INSERT_CRITERIA = f"""
+    INSERT INTO {CRITERIA_TABLE} (
+        ticket_id, correlation_id, completed_at, criterion_label, verdict,
+        evidence_id, contract_revision, contract_commit_sha,
+        criteria_revision, projected_at
+    )
+    SELECT r.ticket_id, r.correlation_id, r.completed_at, r.criterion_label,
+        r.verdict, r.evidence_id, r.contract_revision, r.contract_commit_sha,
+        r.criteria_revision, now()
+    FROM jsonb_to_recordset($1::jsonb) AS r(
+        ticket_id text, correlation_id uuid, completed_at timestamptz,
+        criterion_label text, verdict text, evidence_id text,
+        contract_revision uuid, contract_commit_sha text,
+        criteria_revision text
+    )
+    ON CONFLICT (ticket_id, correlation_id, completed_at, criterion_label)
+    DO NOTHING
+    RETURNING criterion_label
 """
 
 
@@ -227,12 +252,15 @@ class DodVerdictProjectionWriter(BaseProjectionRunner):
                 "rows_upserted": 0,
                 ROWS_REFUSED_KEY: 1,
                 "dod_verdict_rows": [],
+                "criterion_rows_written": 0,
+                "criterion_rows_refusal": None,
             }
         row = result.row
         declined = row is None
         await self.db.connect()
         try:
             written = None if row is None else await self._persist(row)
+            criteria_written = await self._persist_criteria(result)
         finally:
             await self._stop_producer()
             await self.db.close()
@@ -249,6 +277,12 @@ class DodVerdictProjectionWriter(BaseProjectionRunner):
             "rows_upserted": 0 if written is None else 1,
             ROWS_REFUSED_KEY: 1 if declined else 0,
             "dod_verdict_rows": [] if written is None else [written],
+            "criterion_rows_written": criteria_written,
+            "criterion_rows_refusal": (
+                None
+                if result.criterion_refusal is None
+                else result.criterion_refusal.value
+            ),
         }
 
     async def project_event(
@@ -275,7 +309,9 @@ class DodVerdictProjectionWriter(BaseProjectionRunner):
         result = self._fold_verdict(data)
         if result is None or result.row is None:
             return None
-        return await self._persist(result.row)
+        written = await self._persist(result.row)
+        await self._persist_criteria(result)
+        return written
 
     def _fold_verdict(
         self, data: dict[str, Any]
@@ -331,6 +367,20 @@ class DodVerdictProjectionWriter(BaseProjectionRunner):
                 event.correlation_id,
             )
         return result
+
+    async def _persist_criteria(self, result: ModelDodVerdictProjectionResult) -> int:
+        """Insert the run's criterion rows; return how many were new."""
+        if result.criterion_refusal is not None:
+            logger.info(
+                "projection_dod_verdict: no criterion rows for %s: %s",
+                None if result.row is None else result.row.ticket_id,
+                result.criterion_refusal.value,
+            )
+        if not result.criterion_rows:
+            return 0
+        rows = [row.model_dump(mode="json") for row in result.criterion_rows]
+        written = await self.db.execute(_INSERT_CRITERIA, json.dumps(rows))
+        return len(written or [])
 
     async def _persist(self, row: ModelDodVerdictRow) -> dict[str, Any] | None:
         """Upsert one folded row; describe what the database accepted."""

@@ -65,9 +65,10 @@ def only_models(rule: str | None, clear: bool) -> None:
         )
     chosen = cast(Literal["local", "free"], rule.lower())
     handler.handle(ModelModelSetupRequest(operation="set_only", only=chosen))
+    cloud = " OmniNode Cloud gets no task either." if chosen == "local" else ""
     click.echo(
         f"Delegation now uses {model_scope_text(chosen)}; any other model is "
-        f"skipped. {_CLEAR_HOW}."
+        f"skipped.{cloud} {_CLEAR_HOW}."
     )
 
 

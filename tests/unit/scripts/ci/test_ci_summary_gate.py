@@ -4,7 +4,7 @@
 
 These pin the DEFAULT-DENY / FAIL-CLOSED verdict policy that lets ``omnimarket``
 drop the ``needs``-gated ``ci-summary`` (which went absent under fleet
-saturation and wedged PRs forever) for a NO-``needs`` poller that always renders
+saturation and wedged PRs forever) for a poller that always renders
 a terminal state.
 
 The load-bearing G2 proof is
@@ -473,6 +473,10 @@ def test_every_gate_name_maps_to_a_real_ci_job() -> None:
     for defn in jobs.values():
         if isinstance(defn, dict) and defn.get("name"):
             display_names.add(str(defn["name"]))
+    # OMN-26822: a check of the Short Checks job reports a row of its own, by its step's name.
+    display_names |= {
+        str(step["name"]) for step in jobs["short-checks"]["steps"] if step.get("id")
+    }
 
     for gate_name in (*STRICT_GATE_JOBS, *SKIPPABLE_GATE_JOBS):
         if " / " in gate_name:
@@ -819,6 +823,11 @@ def test_red_replay_deploy_gate_red_now_fails() -> None:
 # self-declared staged/deferred promotion, or an explicitly time-boxed
 # deferral with a stated follow-up condition.
 EXEMPT_CONTEXTS: dict[tuple[str, str], str] = {
+    ("hook-push-rehearsal.yml", "hook-push-rehearsal"): (
+        "OMN-17427 hook push rehearsal, a call to an omnibase_core reusable "
+        "workflow and not a required context of dev. This scan did not read it "
+        "until OMN-26815 gave its pull_request trigger a types list."
+    ),
     ("delegation-health-check.yml", "delegation-health-check"): (
         "OMN-25514: a dev signal that reads lab and stability verdicts, in no "
         "required list; it runs on schedule and push to dev, and a dated "
@@ -1041,6 +1050,9 @@ _CI_YML_STRUCTURALLY_COVERED_KEYS: frozenset[str] = frozenset(
         # OMN-27589: the lab rollout samples. A failed job is caught by the L3 default-deny sweep; naming it
         # in a gate tuple changes the bytes the recorded-head replay pins.
         "lab-rollout-samples",
+        # OMN-26822: the job whose steps are the short checks. Each step is judged under its own
+        # name; the default-deny sweep fails the job itself when its environment does not come up.
+        "short-checks",
         # Overlay Main Load: unconditional, no skip path other than the fork
         # guard; covered by the L3 default-deny sweep, not individually named
         # (naming it in STRICT_GATE_JOBS changes the bytes the recorded-head
@@ -1241,9 +1253,8 @@ def test_no_asserted_external_workflow_has_a_pull_request_paths_filter() -> None
 # otherwise -- still fails CI Summary closed". So the relaxation must be
 # CONDITIONAL, never a move into SKIPPABLE_GATE_JOBS.
 #
-# `ci-summary` is a NO-`needs` poller (that property is what stopped it going
-# absent under fleet saturation, OMN-14127) and job OUTPUTS are absent from the
-# actions/runs/{id}/jobs payload it reads, so it cannot consume
+# `ci-summary` takes its verdict from the actions/runs/{id}/jobs payload, which
+# carries no job OUTPUTS, so it does not consume
 # `needs.zone-filter.outputs.docs_only` the way omnibase_core's `quality-gate`
 # does (OMN-16625). Instead a tiny in-run marker job carries the bit: the
 # poller derives docs_only from a job it can already see, and only a marker
@@ -1523,16 +1534,16 @@ def test_docs_only_tier_jobs_are_zone_filter_gated_in_ci_yml() -> None:
         assert "zone-filter" in needs_list, f"{key} needs: {needs_list}"
 
 
-def test_ci_summary_job_still_has_no_needs() -> None:
-    """OMN-14127's load-bearing property must survive this change.
+def test_ci_summary_reads_no_needs_result_or_output() -> None:
+    """`needs` may order the poller's start and must decide nothing (OMN-27865).
 
-    A `needs`-gated poller gets no check-run until its needs terminalize, which
-    is exactly how the pre-OMN-14127 gate went ABSENT under fleet saturation and
-    wedged PRs BLOCKED with 0 failing / 0 pending. The marker-job design exists
-    precisely so this stays true.
+    The verdict comes from the jobs list, where the marker job carries the
+    docs-only bit. A `needs.*` expression in the job would be a second authority.
     """
 
-    assert not _ci_jobs()["ci-summary"].get("needs")
+    assert "needs." not in json.dumps(
+        {k: v for k, v in _ci_jobs()["ci-summary"].items() if k != "needs"}
+    )
 
 
 def test_draft_gate_still_fails_closed_without_marker() -> None:
@@ -2369,16 +2380,24 @@ class TestSweepIsWiredIntoProductionPoller:
             "pull_request",
         ]
         assert gate.main(args) == EXIT_SUCCESS
-        # OMN-19998: a merge_group run must carry the full 20-split suite.
+        # OMN-19998: a merge_group run must carry the full 12-split suite.
         queue_jobs = [
             *(j for j in jobs if not str(j["name"]).startswith("Tests (Split ")),
             *(
-                _job(f"Tests (Split {i}/20)", conclusion="success")
-                for i in range(1, 21)
+                _job(f"Tests (Split {i}/12)", conclusion="success")
+                for i in range(1, 13)
             ),
         ]
         (tmp_path / "jobs.json").write_text(json.dumps(queue_jobs), encoding="utf-8")
         assert gate.main([*args[:-1], "merge_group"]) == EXIT_SUCCESS
+        # One group short, or a complete set of another count, is not the full suite.
+        for splits in ([(i, 12) for i in range(1, 12)], [(i, 5) for i in range(1, 6)]):
+            short = [
+                *(j for j in jobs if not str(j["name"]).startswith("Tests (Split ")),
+                *(_job(f"Tests (Split {i}/{n})") for i, n in splits),
+            ]
+            (tmp_path / "jobs.json").write_text(json.dumps(short), encoding="utf-8")
+            assert gate.main([*args[:-1], "merge_group"]) == EXIT_PENDING
         (tmp_path / "jobs.json").write_text(json.dumps(jobs), encoding="utf-8")
         assert gate.main([*args[:-4], "--event", "pull_request"]) == EXIT_FAILURE
 
@@ -2687,10 +2706,11 @@ def test_prompt_cost_estimate_contract_workflow_reports_on_every_shape() -> None
     )
     triggers = _yaml_on_block(doc)
     assert set(triggers) == {"pull_request", "merge_group"}
-    assert not triggers["pull_request"]
+    # OMN-26815: activity types only; no branch or path filter.
+    assert set(triggers["pull_request"]) <= {"types"}
     job = doc["jobs"][PROMPT_COST_CONTEXT]
     assert job["name"] == PROMPT_COST_CONTEXT
-    assert "if" not in job
+    assert job.get("if") in (None, "${{ !github.event.pull_request.draft }}")
 
 
 # OMN-23505: the gate reads the registries the node resolved and holds no loader of them.
@@ -2796,8 +2816,8 @@ class TestDelegationHealthCheckLeavesRequiredListsOmn25514:
             jobs = [
                 *(j for j in jobs if not str(j["name"]).startswith("Tests (Split ")),
                 *(
-                    _job(f"Tests (Split {i}/20)", conclusion="success")
-                    for i in range(1, 21)
+                    _job(f"Tests (Split {i}/12)", conclusion="success")
+                    for i in range(1, 13)
                 ),
             ]
         (tmp_path / "jobs.json").write_text(json.dumps(jobs), encoding="utf-8")

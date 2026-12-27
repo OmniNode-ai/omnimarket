@@ -1,0 +1,73 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27766"
+title: "The lane open-pull-request check runs in omnimarket and agrees with its writers on covering pull requests, read-only lines and ended lanes"
+summary: >-
+  The open-pull-request check moves into the omnimarket lane placement node with three fixes: required_cells writes
+  every covering pull request after the first under supersedes, a brief marked kind: analysis gets overlap and holder
+  findings as warnings, and the runner's lane-end STATUS row ends a lane like a TERMINAL.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27766-ac1"
+    statement: "when a ticket is covered by two or more open pull requests of the line repository that no live lane holds, required_cells returns the first under continues and every other under supersedes, and the open-pull-request check of a brief carrying exactly those cells returns no refusal"
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: when a ticket is covered by two or more open pull requests of the line repository that no live lane holds, required_cells returns the first under continues and every other under supersedes, and the open-pull-request check of a brief carrying exactly those cells returns no refusal -- falsifier: uv run pytest tests/nodes/node_lane_placement_recovery_effect -k required_cells_roundtrip -q fails at the merge base, where the second pull request comes back under cites and is refused, and passes on the change"
+  - id: "req-omn27766-ac2"
+    statement: "a brief marked kind: analysis gets the open-pull-request overlap and holder findings as warnings and no refusal, and a brief not so marked keeps every refusal it has today"
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: a brief marked kind: analysis gets the open-pull-request overlap and holder findings as warnings and no refusal, and a brief not so marked keeps every refusal it has today -- falsifier: uv run pytest tests/nodes/node_lane_placement_recovery_effect -k analysis_overlap_is_a_warning -q fails at the merge base and passes on the change"
+  - id: "req-omn27766-ac3"
+    statement: "the holder read counts the runner lane-end STATUS row (text detached lane <lane> ended status=) that follows a lane newest CLAIM as that lane end, as a TERMINAL is counted, so a replay built from the recorded rows of q-hnd2488-2110 (CLAIM, then the 21:06:04Z no-host STATUS row) returns no holder"
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: the holder read counts the runner lane-end STATUS row (text detached lane <lane> ended status=) that follows a lane newest CLAIM as that lane end, as a TERMINAL is counted, so a replay built from the recorded rows of q-hnd2488-2110 (CLAIM, then the 21:06:04Z no-host STATUS row) returns no holder -- falsifier: uv run pytest tests/nodes/node_lane_placement_recovery_effect -k ended_status_releases -q fails at the merge base, where that lane reads live until 120 minutes after the STATUS row, and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27766-required-cells-roundtrip"
+    description: >-
+      The focused test required_cells_roundtrip in tests/nodes/node_lane_placement_recovery_effect/test_open_pr_overlap.py fails at the merge base and passes on the change.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_placement_recovery_effect -k required_cells_roundtrip -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27766-analysis-overlap-is-a-warning"
+    description: >-
+      The focused test analysis_overlap_is_a_warning in tests/nodes/node_lane_placement_recovery_effect/test_open_pr_overlap.py fails at the merge base and passes on the change.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_placement_recovery_effect -k analysis_overlap_is_a_warning -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27766-ended-status-releases"
+    description: >-
+      The focused test ended_status_releases in tests/nodes/node_lane_placement_recovery_effect/test_open_pr_overlap.py fails at the merge base and passes on the change.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_placement_recovery_effect -k ended_status_releases -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27766-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the focused test file runs through the lab work unit (hosted CI holds no lab bus,
+      so only the local Done gate runs this unbound check). It binds no acceptance criterion; the Lab line carries the
+      reading, and the integrated criterion AC4 of the ticket is read from the first fill pass after the install.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27766 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_placement_recovery_effect/test_open_pr_overlap.py -q --no-cov -p no:randomly"
+        cwd: "."

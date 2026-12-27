@@ -17,8 +17,12 @@ from typing import Any
 
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy, WorkflowIDConflictPolicy
+from temporalio.exceptions import ActivityError, CancelledError
 
 with workflow.unsafe.imports_passed_through():
+    from omnimarket.models.superseded_run.model_superseded_run_sweep_shadow import (
+        ModelSupersededRunSweepShadowRecord,
+    )
     from omnimarket.models.temporal_run_bounds import (
         ACTIVITY_SCHEDULE_TO_START,
         DEFAULT_EXECUTION_TIMEOUT,
@@ -139,7 +143,11 @@ class LandingShadowWorkflow:
 
 @workflow.defn(name=WORKFLOW_NAME)
 class LandingPassWorkflow:
-    """decide (the bus tick node) -> one act step per action of a declared kind, when the plan acts."""
+    """decide (the bus tick node) -> one act step per action of a declared kind, when the plan acts.
+
+    A plan with a sweep shadow step then runs it for the decided controller tick; its failure is recorded in the
+    result and never fails the pass.
+    """
 
     @workflow.run
     async def run(self, plan_json: str) -> str:
@@ -148,7 +156,13 @@ class LandingPassWorkflow:
         wf_id, run_id = info.workflow_id, info.run_id
 
         async def step(
-            name: str, argv: tuple[str, ...], action: ModelLandingPassAction | None
+            name: str,
+            argv: tuple[str, ...],
+            action: ModelLandingPassAction | None,
+            *,
+            tick: int | None = None,
+            timeout_seconds: int | None = None,
+            max_attempts: int | None = None,
         ) -> str:
             step_input = ModelLandingPassStepInput(
                 step=name.split("/", 1)[0],
@@ -156,16 +170,19 @@ class LandingPassWorkflow:
                 workflow_id=wf_id,
                 run_id=run_id,
                 action=action,
+                tick=tick,
             )
             return str(
                 await workflow.execute_activity(
                     ACTIVITY_NAME,
                     args=[list(argv), step_input.model_dump_json()],
-                    start_to_close_timeout=timedelta(seconds=plan.step_timeout_seconds),
+                    start_to_close_timeout=timedelta(
+                        seconds=timeout_seconds or plan.step_timeout_seconds
+                    ),
                     schedule_to_start_timeout=ACTIVITY_SCHEDULE_TO_START,
                     heartbeat_timeout=timedelta(seconds=60),
                     retry_policy=RetryPolicy(
-                        maximum_attempts=plan.step_max_attempts,
+                        maximum_attempts=max_attempts or plan.step_max_attempts,
                         initial_interval=timedelta(seconds=5),
                         backoff_coefficient=2.0,
                     ),
@@ -184,7 +201,30 @@ class LandingPassWorkflow:
                         await step(f"act/{n}", plan.steps.act, action)
                     )
                 )
+        shadow: ModelSupersededRunSweepShadowRecord | None = None
+        if plan.steps.sweep_shadow and decision.tick is not None:
+            try:
+                shadow = ModelSupersededRunSweepShadowRecord.model_validate_json(
+                    await step(
+                        "sweep_shadow",
+                        plan.steps.sweep_shadow,
+                        None,
+                        tick=decision.tick,
+                        timeout_seconds=plan.sweep_shadow_timeout_seconds,
+                        max_attempts=plan.sweep_shadow_max_attempts,
+                    )
+                )
+            except ActivityError as exc:
+                if isinstance(exc.cause, CancelledError):
+                    raise
+                shadow = ModelSupersededRunSweepShadowRecord(
+                    tick=decision.tick,
+                    step_key=f"{wf_id}/{run_id}/sweep_shadow",
+                    status="error",
+                    detail=str(exc.cause)[:300],
+                )
         return ModelLandingPassResult(
+            sweep_shadow=shadow,
             workflow_id=wf_id,
             run_id=run_id,
             act_enabled=plan.act_enabled,

@@ -7,9 +7,24 @@ summary: >-
   a probe consumer takes to start on an existing topic, judges both against overlay bars, names the shards the bar
   would need and the partitions to remove, and appends one reading row. NOT_WORKING when either is over its bar,
   UNKNOWN with a typed reason when the broker or the probe cannot be read. It changes nothing on the broker.
+delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn22800-ac1-verdicts:
+      - label: AC1
+        criterion_hash: 78164de24221ff6a83647df4abe0e5a23ee4a795b78781716ace656a8b9aa1b2
+        proposed_by: lane=q-sprint-omn-22800
+    dod-omn22800-ac2-chain-events:
+      - label: AC2
+        criterion_hash: 16887de03d15d81186c4245cf9a61b776303cf5535ee074633c82a1447fdc123
+        proposed_by: lane=q-sprint-omn-22800
+    dod-omn22800-ac3-recorded-metrics:
+      - label: AC3
+        criterion_hash: c72b0083dec84ef7ba64f5a09729ee04ad71d5395dcd17134c388e11e23ca8e2
+        proposed_by: lane=q-sprint-omn-22800
 requirements:
   - id: req-omn22800-broker-load
     statement: The broker's overload is a reading with bars from an overlay, a golden and an error chain event test, and a failing control.
@@ -30,7 +45,36 @@ emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
+# The node these checks exercise merged earlier in 0e34f845de (#5242).
 dod_evidence:
+  - id: dod-omn22800-ac1-verdicts
+    description: Each bar and each unreadable side gives its verdict and named reason, including the real probe adapter past its deadline; with the verdict logic reverted these fail.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_broker_load_reading_effect -q --no-cov
+        cwd: .
+  - id: dod-omn22800-ac2-chain-events
+    description: The golden and error chain event tests; the golden assertion passes unbroken and turns red on the overloaded-shard break.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_broker_load_reading_effect/test_broker_load_chain_events.py -q --no-cov
+        cwd: .
+  - id: dod-omn22800-ac3-recorded-metrics
+    description: The metrics parse reads the counts out of the output recorded from the dev broker.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_broker_load_reading_effect/test_broker_load_reading.py -q --no-cov
+        cwd: .
+# The suite item below is carried unchanged from dev. It names AC4, which the suite does not read; AC4 is not delivered here.
   - id: dod-omn22800-broker-load-tests
     description: The node tests pass with the change; with the verdict logic reverted they fail.
     source: manual

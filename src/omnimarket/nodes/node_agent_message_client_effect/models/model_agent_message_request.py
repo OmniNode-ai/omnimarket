@@ -28,6 +28,7 @@ class ModelAgentMessageSendRequest(BaseModel):
     text: str = ""
     sender: str | None = None
     target_message_id: str = ""
+    stable_id: str = ""
 
 
 class ModelAgentMessageReadRequest(BaseModel):

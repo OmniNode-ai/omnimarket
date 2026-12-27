@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-19812"
+title: "Consumer flow writer: a flow window with no consumer deltas is an expected no-op"
+summary: >-
+  A runtime with no attached consumer still sends a flow window on its heartbeat. The consumer flow writer had no flow row
+  to write for it and did not say why, so the dispatching runtime logged a zero-row error on every such heartbeat. The writer
+  now attests the no-op. A window that has consumer deltas is judged as before. The reading on lab dev needs a build that
+  holds this change and is left to the local Done gate.
+delivers: ["AC9"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-consumer-flow-empty-window"
+    statement: >-
+      The consumer flow writer reports no error for a heartbeat that owes no flow row, and keeps the error for one that does.
+    acceptance:
+      - id: "AC9"
+        statement: "AC9: a heartbeat carrying consumer flow counts writes its row on lab dev -- falsifier: the zero-rows error appears for ConsumerFlowProjectionWriter on a heartbeat"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn19812-consumer-flow-empty-window"
+    description: "The writer result for a window with no consumer deltas is read by the runtime's classifier as an attested no-op, and a window with consumer deltas that writes nothing is not. The two no-op cases fail at the merge base."
+    source: "manual"
+    binds_ac: ["AC9"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/test_omn19812_consumer_flow_empty_window.py -q --no-cov -p no:randomly --refuse-skips"
+        cwd: "."
+  - id: "dod-omn19812-integration-proof"
+    description: >-
+      Hosted CI is not the lab, so only the local Done gate runs this unbound check: the writer's tests run on a lab host at
+      the pushed sha. The reading of the running lab dev runtime is taken after a build holds this change and is not repeated by it.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19812 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn19812_consumer_flow_empty_window.py tests/test_omn16874_consumer_flow_writer_dispatch.py -q --no-cov -p no:randomly'
+        cwd: "."

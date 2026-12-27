@@ -46,6 +46,8 @@
 #     plan section 5.1 (public knowledge-base,
 #     plans/2026-09-27-pr-landing-state-machine-revision.md, section 3); 0.3.0
 #     adds the runtime wiring and changes no transition.
+#   * 0.4.0 / state_machine 2.1.0 adds the action-time refusal edge
+#     (OMN-20866) to that revision.
 #   * state_io's table is created by the omnibase_infra forward migration for
 #     pr_landing_workflow_state, with the runtime's grant; the codec is
 #     state_codec.StateIoCodec.
@@ -54,7 +56,7 @@ contract_name: "node_pr_landing_orchestrator"
 node_name: "node_pr_landing_orchestrator"
 contract_version:
   major: 0
-  minor: 3
+  minor: 4
   patch: 0
 node_version:
   major: 0
@@ -68,8 +70,13 @@ description: >
   commands (the autobind command with op derive, regenerate or verify; GitHub
   landing effect requests), and emits one transitioned event per transition, an
   agent-needed event for real reds, declined companions, spent budgets and
-  stalls, and exactly one merged or closed terminal per PR. It never merges:
-  GitHub merges an armed or enqueued PR when its required contexts pass.
+  stalls, and one merged or closed terminal per PR episode. On a terminal
+  transition or loading a terminal row, discard the old episode's work.
+  MERGED is final. CLOSED retains pending and outstanding PR reads so a
+  confirmed reopen can start another episode. Queued PR reads retain the
+  latest prompt time even while another effect is outstanding. Reconciliation
+  checks expiry at the tick's own time. GitHub performs the merge once the
+  required contexts pass on an armed or enqueued PR.
 input_model:
   name: "ModelPrLandingObservation"
   module: "omnimarket.nodes.node_pr_landing_orchestrator.models"
@@ -92,8 +99,8 @@ state_io:
 state_machine:
   version: {major: 2, minor: 0, patch: 0}
   state_machine_name: pr_landing_workflow
-  state_machine_version: {major: 2, minor: 0, patch: 0}
-  description: "PR landing workflow machine, keyed by (repository, pr_number). Transcribed from section 3 of the model-checked revision of plan section 5.1 (revision 1: F1-F10, R1-R4, G5) and held equal to tests/fixtures/pr_landing/fsm_transitions.yaml by the conformance test. Drops and the rows out of CLOSED are not FSM edges; the fixture records them. timeout_ms is the per-state completion bound; its expiry, correlated by (episode, state_entry_generation), is the completion_bound_expired trigger."
+  state_machine_version: {major: 2, minor: 1, patch: 0}
+  description: "PR landing workflow machine, keyed by (repository, pr_number). Transcribed from section 3 of the model-checked revision of plan section 5.1 (revision 1: F1-F10, R1-R4, G5), extended by OMN-20866 and held equal to tests/fixtures/pr_landing/fsm_transitions.yaml by the conformance test. Drops and the rows out of CLOSED are not FSM edges; the fixture records them. timeout_ms is the per-state completion bound; its expiry, correlated by (episode, state_entry_generation), is the completion_bound_expired trigger."
   initial_state: OBSERVED
   terminal_states: [MERGED, CLOSED]
   error_states: []
@@ -122,12 +129,12 @@ state_machine:
     - version: {major: 2, minor: 0, patch: 0}
       state_name: CHECKS_PENDING
       state_type: operational
-      description: "Companion merged or not required; waiting for check results."
+      description: "Waiting for checks, a PR read matching the admitted ticket IDs in order, and current ledger evidence."
       timeout_ms: 7200000
     - version: {major: 2, minor: 0, patch: 0}
       state_name: READY
       state_type: operational
-      description: "Every required context green, not held, not draft."
+      description: "Every required context green, not held, not draft. A queued arm returns to polling if the latest PR tickets differ from admission or are unknown."
       timeout_ms: 900000
     - version: {major: 2, minor: 0, patch: 0}
       state_name: ARMED
@@ -514,6 +521,12 @@ state_machine:
       from_state: READY
       to_state: ARMED
       trigger: armed_confirmed
+    # OMN-20866: a correlated refusal before the arm or enqueue mutation
+    - version: {major: 2, minor: 0, patch: 0}
+      transition_name: ready_to_checks_pending_on_gate_withheld
+      from_state: READY
+      to_state: CHECKS_PENDING
+      trigger: gate_withheld
     # revision row 35: ARMED | disarmed
     - version: {major: 2, minor: 0, patch: 0}
       transition_name: armed_to_checks_pending_on_disarmed
@@ -651,10 +664,11 @@ state_machine:
       trigger: completion_bound_expired
 # OMN-20866: the orchestrator's operator config, read by the handler at start
 # (orchestration/contract_config.py). The canary is omnimarket:
-#   * enforce for reads and the arm. The landing controller and auto-merge.yml
-#     already arm omnimarket PRs with auto-merge; the effect completes an arm
-#     that is already in place without sending the mutation again, so a second
-#     arm path changes nothing on GitHub.
+#   * reads are always sent. The arm is sent only where a lane's overlay binds
+#     both the mode and the arm action to enforce (below). The landing controller
+#     and auto-merge.yml already arm omnimarket PRs with auto-merge; the effect
+#     completes an arm that is already in place without sending the mutation
+#     again, so a second arm path changes nothing on GitHub.
 #   * companion-exempt: omnimarket's change-control cut-over has landed (its dev
 #     ruleset and classic protection require no change-control context), so its
 #     PRs go from evaluation straight to the head-check read.
@@ -685,13 +699,14 @@ state_machine:
 #     dev branch of theirs requires conversation resolution. Their push prompts
 #     still start rows, so the watcher does not prompt them.
 # A lane's private overlay sets whether that lane acts (OMN-20867): the
-# enforce repositories' mode and the arm gate's action_mode are overlay
-# references whose inline default is the shipped value. A lane bound to
-# dry_run and report_only sends reads only, and arms nothing.
+# canary's mode and the arm gate's action_mode are overlay references whose
+# inline default does not act (OMN-20866): a lane that binds neither sends
+# reads only and arms nothing. A lane acts only when it binds enforce.
 landing_config:
+  served_base_refs: [dev, main]
   github_mode: dry_run
   github_mode_by_repository:
-    OmniNode-ai/omnimarket: "${env.ONEX_PR_LANDING_GITHUB_MODE:enforce}"
+    OmniNode-ai/omnimarket: "${env.ONEX_PR_LANDING_GITHUB_MODE:dry_run}"
   dry_run_operations:
     - rerun_runs
     - update_branch
@@ -705,7 +720,7 @@ landing_config:
     - OmniNode-ai/omnimarket
     - OmniNode-ai/omnibase_infra
   arm_policy:
-    action_mode: "${env.ONEX_PR_LANDING_ARM_ACTION_MODE:enforce}"
+    action_mode: "${env.ONEX_PR_LANDING_ARM_ACTION_MODE:report_only}"
     kill_switch: false
 event_bus:
   version:
@@ -725,6 +740,8 @@ event_bus:
     # I3 (OMN-20866): the PR watcher's observations, a prompt for the
     # repositories landing_config.observed_prompt_repositories names.
     - onex.evt.omnimarket.pr-state-observed.v1
+    # OMN-20866: the watcher facts node's goal judgment of one PR.
+    - onex.evt.omnimarket.pr-landing-goal-judged.v1
   publish_topics:
     # Companion commands (op derive, regenerate, verify) to the producer.
     - onex.cmd.omnimarket.occ-autobind.v1
@@ -820,6 +837,16 @@ handler_routing:
         module: "omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingress"
       topic: onex.evt.omnimarket.pr-state-observed.v1
       description: "A watcher observation of a named repository issues a conditional read_pr_state and drains the row; any other repository is dropped."
+    - operation: "pr_landing.orchestrate.goal_judged"
+      message_category: "event"
+      handler:
+        name: "HandlerPrLandingOrchestrator"
+        module: "omnimarket.nodes.node_pr_landing_orchestrator.handlers.handler_pr_landing_orchestrator"
+      event_model:
+        name: "ModelPrLandingGoalJudgedIngress"
+        module: "omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingress"
+      topic: onex.evt.omnimarket.pr-landing-goal-judged.v1
+      description: "The newest goal-scope judgment of the PR is kept on its row; no arm or enqueue is sent without one (OMN-20866)."
 # OMN-20866: the ledger facts every green head is checked against before an arm
 # or enqueue (orchestration/gate_facts.py), read by the handler from the lab
 # projections the bus already folds (orchestration/gate_facts_reader.py):
@@ -845,6 +872,20 @@ landing_gate_facts:
     hold_state_relation: omninode_internal.work_ledger_state
     ledger_rows_relation: omninode_internal.work_ledger_rows
     lab_proof_receipts_relation: omninode_internal.lab_proof_receipts
+# OMN-20866: a green head is armed or enqueued only while the newest goal-scope
+# judgment of that head admits the PR (orchestration/goal_admission.py), and it
+# is judged again as the arm is sent. The judgments are the watcher facts node's;
+# the lander reads no ticket system. An absent judgment, one of another head, or
+# one older than this bound (the producer's own bound on the watcher state it
+# judges) withholds the arm.
+landing_goal_facts:
+  max_age_seconds: 900
+# OMN-24005: the broker permission for the goal judgment subscription (OMN-20866).
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-goal-judged.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-goal-judged.v1, operation: DESCRIBE}
 # The landing goal and the repository scope (rebuild piece 9, OMN-22918): read from the node's overlay, no key has a default.
 overlay:
   node: node_pr_landing_orchestrator

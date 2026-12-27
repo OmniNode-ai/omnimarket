@@ -4,12 +4,22 @@
 schema_version: "1.0.0"
 ticket_id: OMN-26733
 title: "The omnimarket post-release dev bump lands after each release, so commits that touch src pass the release identity hook"
-summary: The 0.4.331 post-release bump is red on the release CHANGELOG.md the bump left on the tree; the bump script now recognises the file the release squash added, and the file is removed.
-delivers: [AC2]
+summary: The post-release bumps landed and dev reads a version above the newest tag; this records the evidence for the dev version, the bump-red fixes and the release identity hook on src changes.
+delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
+  - id: req-omn26733-dev-ahead-of-tag
+    statement: dev reads a version greater than the newest release tag after the post-release bump.
+    acceptance:
+      - id: AC1
+        statement: "AC1: omnimarket#6997 (or its replacement) is green at its head and merged, and origin/dev pyproject.toml reads a version greater than the newest v* tag -- falsifier: git -C omnimarket show origin/dev:pyproject.toml | grep -m1 '^version' reads 0.4.329"
+  - id: req-omn26733-release-identity-on-src
+    statement: A commit that touches src/ passes check-release-identity after the bump lands.
+    acceptance:
+      - id: AC3
+        statement: "AC3: a commit that touches src/ passes check-release-identity after the bump lands -- falsifier: uv run pre-commit run check-release-identity on a src change exits non-zero at origin/dev"
   - id: req-omn26733-bump-red-fixed-at-source
     statement: Each red check on the post-release bump is fixed at its source or named as a base red with its commit and job.
     acceptance:
@@ -31,4 +41,31 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/ci/test_release_cut_changelog_omn26500.py tests/ci/test_changelog_absent_omn26488.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26733-dev-ahead-of-tag
+    description: "omnimarket#6997 (the 0.4.330 bump) and #7056 (0.4.331) are merged on dev. The checked-in version is above v0.4.329, and a version equal to the published release is not treated as ahead."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_omn26733_dev_ahead_of_v0_4_329.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26733-release-identity-on-src
+    description: "The pinned check-release-identity validator passes a src change on a branch and refuses a release ref whose version equals the published one, and the hook passes a src file at this head."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_release_identity_context_omn26770.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+      - check_type: command
+        check_value: uv run pre-commit run check-release-identity --files src/omnimarket/__init__.py
+        cwd: .
+  - id: dod-omn26733-lock-pin-survives-bump
+    description: "omnimarket#7056 failed with input_pin_mismatch: uv.lock. #7066 fixed it at its source: a version-only bump keeps the work-contract pins and a changed dependency still fails."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/test_work_contract_pins_current.py -q --no-cov -n 0 -p no:randomly
         cwd: .

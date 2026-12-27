@@ -35,6 +35,9 @@ red_facts_line_chars: 240
 red_facts_max_log_bytes: 1048576
 # Seconds between filler ticks; a not-cached `onex scm job-log` answer names this wait.
 filler_tick_seconds: 120
+# Workflows whose failed scheduled and default-branch runs (no pull request) are filled ahead. Each entry is
+# {repo: owner/name, workflow: file.yml, default_branch: dev, max_runs: 2}. Empty: only pull request runs.
+scheduled_workflows: []
 default_profile: inmemory
 profiles:
   inmemory:

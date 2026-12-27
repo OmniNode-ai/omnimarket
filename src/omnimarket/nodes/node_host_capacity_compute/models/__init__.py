@@ -3,6 +3,7 @@
 """Typed models for node_host_capacity_compute."""
 
 from omnimarket.models.model_host_capacity import (
+    ModelHostCapacityBars,
     ModelHostCapacityLimits,
     ModelHostCapacityReading,
     ModelHostCapacityRequest,
@@ -11,6 +12,7 @@ from omnimarket.models.model_host_capacity import (
 )
 
 __all__ = [
+    "ModelHostCapacityBars",
     "ModelHostCapacityLimits",
     "ModelHostCapacityReading",
     "ModelHostCapacityRequest",

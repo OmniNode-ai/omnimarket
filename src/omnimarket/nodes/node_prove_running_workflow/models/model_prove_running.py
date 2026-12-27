@@ -154,6 +154,22 @@ class ModelProveRunningEarlier(_Frozen):
     status: str = Field(min_length=1)
     result: ModelProveRunningResult | None = None
 
+    @property
+    def still_running(self) -> bool:
+        return self.status == "RUNNING"
+
+    @property
+    def read_running(self) -> bool:
+        """The earlier workflow completed with a proof: it read the change running."""
+        result = self.result
+        return (
+            self.status == "COMPLETED"
+            and result is not None
+            and result.outcome is EnumProveRunningOutcome.PROVED
+            and result.last_reading is not None
+            and result.last_reading.running
+        )
+
 
 class ModelProveRunningLinePayload(_Frozen):
     """A NOT RUNNING line whose result row the batch writes itself: it was started before, never became a start, or its
@@ -178,10 +194,28 @@ class ModelProveRunningLineWritten(_Frozen):
     result: EnumProveRunningResultKind
 
 
+class ModelProveRunningPassSummary(_Frozen):
+    """The counts of the lines of one pass that end in no row of their own, carried by the pass's one summary row."""
+
+    lines_read: int = Field(ge=0)
+    started: int = Field(ge=0)
+    #: Started by an earlier pass: proven then, ended then without a proof, or still running.
+    already_proven: int = Field(default=0, ge=0)
+    already_ended: int = Field(default=0, ge=0)
+    still_running: int = Field(default=0, ge=0)
+    start_cap: int = Field(default=0, ge=0)
+    unresolved: int = Field(default=0, ge=0)
+    budget_spent: int = Field(default=0, ge=0)
+    #: The stage the pass was in when its budget ended or a step failed, and why; blank for a pass that ran through.
+    stopped_in: str = ""
+    detail: str = ""
+
+
 class ModelProveRunningLinesPayload(_Frozen):
     """Every line of one pass whose result row the batch writes itself, in the order the rows are written."""
 
     lines: tuple[ModelProveRunningLinePayload, ...]
+    summary: ModelProveRunningPassSummary | None = None
 
 
 class ModelProveRunningLinesWritten(_Frozen):
@@ -318,8 +352,9 @@ class ModelProveRunningHostGroups(_Frozen):
 
 
 class ModelProveRunningBatchResult(_Frozen):
-    """Counts and outcomes from one scheduled workflow run: ``lines_read`` NOT RUNNING lines read, ``results_written``
-    result rows written (one per line), ``results`` the kind of each (proven, blocked or next-step)."""
+    """Counts and outcomes from one scheduled workflow run: ``lines_read`` NOT RUNNING lines read, ``results`` the kind
+    (proven, blocked or next-step) of each line that ended in a row of its own, ``results_written`` how many did, and
+    ``summary`` the counts of every other line (none for a pass that read no line)."""
 
     batch_id: str
     read_changes: int
@@ -330,6 +365,7 @@ class ModelProveRunningBatchResult(_Frozen):
     lines_read: int = 0
     results_written: int = 0
     results: dict[str, str] = Field(default_factory=dict)
+    summary: ModelProveRunningPassSummary | None = None
 
 
 class ModelProveRunningHostsOverlay(_Frozen):

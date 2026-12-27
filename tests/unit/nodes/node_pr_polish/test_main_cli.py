@@ -160,6 +160,7 @@ exit 1
         **os.environ,
         "ONEX_STATE_DIR": str(tmp_path / "state"),
         "ONEX_PR_POLISH_DISABLE_DELEGATION_PUBLISH": "1",
+        "ONEX_LANE_CHAIN_TENANT_IDS": "tenant-of-the-lane",
         "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
     }
 
@@ -182,30 +183,32 @@ exit 1
         "feature/test-pr",
     )
 
-    assert completed.returncode == 0, completed.stderr
+    # Publishing is switched off, so no repair request has an answer (OMN-28278).
+    assert completed.returncode == 1, completed.stderr
     payload = json.loads(completed.stdout)
-    assert payload["final_phase"] == "done"
+    assert payload["final_phase"] == "failed"
 
     result_path = run_dir / "result.json"
     assert result_path.exists()
     result = json.loads(result_path.read_text())
-    assert result["final_state"] == "COMPLETE"
+    assert result["final_state"] == "FAILED"
+    assert "ONEX_PR_POLISH_DISABLE_DELEGATION_PUBLISH" in result["error_message"]
     assert result["repo"] == "OmniNode-ai/omnimarket"
     assert result["pr_number"] == 42
     assert result["worktree_path"] is None
-    assert result["push_status"] == "deferred_to_repair_worker"
-    assert result["auto_merge_status"] == "deferred_to_repair_worker"
+    assert result["push_status"] == "not_delegated"
+    assert result["auto_merge_status"] == "not_delegated"
     assert result["completed_event"]["repair_worker_payloads_prepared"] == 1
     assert result["completed_event"]["repair_workers_dispatched"] == 0
     assert result["completed_event"]["delegation_publish_status"] == "skipped_disabled"
     assert Path(result["completed_event"]["dispatch_worker_spec_path"]).exists()
     assert result["phase_results"] == [
-        {"phase": "resolve_conflicts", "status": "delegated_to_repair_worker"},
-        {"phase": "fix_ci", "status": "delegated_to_repair_worker"},
-        {"phase": "address_comments", "status": "delegated_to_repair_worker"},
+        {"phase": "resolve_conflicts", "status": "repair_request_failed"},
+        {"phase": "fix_ci", "status": "repair_request_failed"},
+        {"phase": "address_comments", "status": "repair_request_failed"},
         {
             "phase": "local_review",
-            "status": "delegated_to_repair_worker",
+            "status": "repair_request_failed",
             "detail": "Repair worker owns worktree creation, local checks, push, and evidence.",
         },
     ]

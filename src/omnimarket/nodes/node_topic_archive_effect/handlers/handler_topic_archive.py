@@ -64,11 +64,20 @@ from omnimarket.topic_archive.protocols import (
 _CONTRACT = Path(__file__).resolve().parents[1] / "contract.yaml"
 
 
+def _contract_topic_list(key: str) -> list[str]:
+    data = yaml.safe_load(_CONTRACT.read_text(encoding="utf-8"))
+    topics: list[str] = list(data["config"]["topic_archive"][key])
+    return topics
+
+
 def contract_source_topics() -> list[str]:
     """The topics this node archives by default, as its contract declares them."""
-    data = yaml.safe_load(_CONTRACT.read_text(encoding="utf-8"))
-    topics: list[str] = list(data["config"]["topic_archive"]["source_topics"])
-    return topics
+    return _contract_topic_list("source_topics")
+
+
+def contract_encrypted_only_topics() -> list[str]:
+    """The full-text topics that are never archived with a plaintext cipher."""
+    return _contract_topic_list("encrypted_only_topics")
 
 
 @dataclass
@@ -121,6 +130,20 @@ class HandlerTopicArchive:
                     "cipher is 'none'; nothing was read or written"
                 ),
             )
+        full_text = sorted(set(topics) & set(contract_encrypted_only_topics()))
+        if plaintext and full_text and request.topics:
+            return ModelTopicArchiveResult(
+                verdict=EnumArchiveVerdict.REFUSED,
+                sink_location=self._sink.location,
+                topics=topics,
+                detail=(
+                    f"refused: {', '.join(full_text)} carry full text and the "
+                    "cipher is 'none'; nothing was read or written"
+                ),
+            )
+        # The default request leaves full text out of a plaintext run and says so.
+        left_out = full_text if plaintext else []
+        topics = [t for t in topics if t not in left_out]
         now = self._now or dt.datetime.now(dt.UTC)
         wanted = set(request.days) if request.days else None
         files: list[ModelArchiveFileResult] = []
@@ -138,6 +161,11 @@ class HandlerTopicArchive:
             topics=topics,
             files=files,
             already_archived=covered,
+            detail=(
+                f"left out: {', '.join(left_out)} carry full text and the cipher is 'none'"
+                if left_out
+                else ""
+            ),
         )
 
     async def _archive_partition(

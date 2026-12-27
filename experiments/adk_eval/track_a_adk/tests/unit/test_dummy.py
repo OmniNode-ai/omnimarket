@@ -16,9 +16,10 @@ parent ``omnimarket`` package). Parser-internal coverage lives at
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
+
+import yaml
 
 # AI Studio path, NOT Vertex. Match test_agent_shape.py — must be set before
 # any google.adk import is resolved transitively.
@@ -48,7 +49,8 @@ def test_agent_card_advertises_local_a2a_url_on_loopback() -> None:
     """OMN-9639 makes the scout runnable over A2A — the card must point at a
     local loopback URL on the same port the FastAPI app binds (8000).
     """
-    card_path = Path(__file__).resolve().parents[2] / "app" / "agent.json"
-    card = json.loads(card_path.read_text(encoding="utf-8"))
-    assert card["name"] == "type-debt-scout-adk"
-    assert card["url"].startswith("http://127.0.0.1:8000/")
+    contract_path = Path(__file__).resolve().parents[2] / "app" / "contract.yaml"
+    contract = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    assert contract["agent_card"]["name"] == "type-debt-scout-adk"
+    address = contract["agent_card_address"]
+    assert (address["host"], address["port"]) == ("127.0.0.1", 8000)

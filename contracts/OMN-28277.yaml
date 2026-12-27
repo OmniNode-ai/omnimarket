@@ -1,0 +1,92 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-28277"
+title: "A reasoning answer that was all thinking is failed and re-asked, and a thinking value can be set for one served model"
+summary: >-
+  A locally served reasoning model can spend its whole output budget on thinking and return no answer text. The settings
+  store's class_sampling takes a key scoped to one served model, both delegation paths apply it, a cut reply with no
+  answer text carries its own failure message and is asked once more with thinking off when no other rung is left, and a
+  command reports every self-served rung with neither thinking off nor a bound. Delivers AC1, AC2 and AC3; AC4
+  (integrated: five real reasoning delegations on the running dev lane) stays open on the ticket until that lane runs
+  this change.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28277-bound-or-off"
+    statement: "A thinking switch or bound reaches the model it is set for, with the value held only in the settings store."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a reasoning delegation served by the lab Qwen4 model carries either a thinking-off flag or a thinking bound that the server honours, with the value held only in the settings store -- falsifier: build the outbound request through the dispatch port for task type reasoning and backend Qwen4, and compare token counts from the server with and without the field"
+  - id: "req-omn28277-failed-attempt"
+    statement: "A reply with no answer text is a failed attempt."
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: an attempt whose answer text is empty, or that stopped at the length limit with only reasoning, is a failed attempt with a named reason and is never recorded as completed -- falsifier: uv run pytest of the new delegation unit test, red before the change"
+  - id: "req-omn28277-coverage-check"
+    statement: "A model that can think and has neither off nor a bound is reported."
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: a check fails when a model on any task type ladder can think and has neither thinking off nor a bound -- falsifier: uv run pytest of the new coverage test with a thinking model added to a ladder without a bound"
+evidence_requirements:
+  - kind: tests
+    description: "The tests of this change."
+    command: "uv run pytest tests/unit/delegation/test_thinking_empty_answer_omn28277.py tests/unit/nodes/test_delegation_sampling_wiring.py -q --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28277-bound-or-off"
+    description: "The entry scoped to the routed model reaches that model's request on the bus path and no other."
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_thinking_empty_answer_omn28277.py -k 'scoped or model_entry or class_wide' -q --no-cov"
+        cwd: "."
+  - id: "dod-omn28277-overlay-values-on-request"
+    description: "The settings values, applied by the thinking control module, go onto the outbound request."
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/test_delegation_sampling_wiring.py tests/unit/nodes/node_llm_delegation_call_effect/test_anthropic_messages_options_omn27999.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn28277-failed-attempt"
+    description: "A cut reply with no answer text is named, failed, and asked once more with thinking off."
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_thinking_empty_answer_omn28277.py -k 'thinking_off or cut_with_no_answer' -q --no-cov"
+        cwd: "."
+  - id: "dod-omn28277-coverage-check"
+    description: "A rung with neither thinking off nor a bound fails the command."
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_thinking_empty_answer_omn28277.py -k 'neither or without_end' -q --no-cov"
+        cwd: "."
+  - id: "dod-omn28277-deploy-head-content"
+    description: >-
+      Deploy-gate evidence: handlers change and no topic, migration or image is added. The thinking control module at the
+      checked-out head carries the rung check, read from GitHub at that sha; the base has no such file.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "bash -o pipefail -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/delegation_thinking_control.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -F \"def unbounded_thinking_rungs\"'"
+        cwd: "."
+  - id: "dod-omn28277-integration-proof"
+    description: "On a lab host, at the pushed sha, the tests of this change pass."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28277 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_thinking_empty_answer_omn28277.py -q --no-cov"
+        cwd: "."

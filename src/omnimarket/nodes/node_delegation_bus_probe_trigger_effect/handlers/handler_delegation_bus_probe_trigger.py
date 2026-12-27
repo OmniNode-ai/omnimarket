@@ -16,9 +16,8 @@ from pathlib import Path
 import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
-from omnimarket.config.settings import get_settings
 from omnimarket.events.delegation import ModelDelegationRequest
-from omnimarket.handlers.routing.customer_key_terminus import lane_chain_tenant_ids
+from omnimarket.handlers.routing.customer_key_terminus import declared_lane_tenant
 from omnimarket.models.delegation_bus_probe import encode_probe_correlation_id
 
 _CONTRACT_PATH = Path(__file__).parent.parent / "contract.yaml"
@@ -32,21 +31,6 @@ def _schedule(contract_path: Path) -> tuple[int, str, str]:
             f"{contract_path}: probe_schedule.probe_interval_seconds must be a positive integer"
         )
     return interval, str(raw["task_type"]), str(raw["prompt"])
-
-
-def _lane_tenant() -> str:
-    """The tenant declared for this lane: the runtime's own, else its one lane-chain tenant."""
-    configured = get_settings().onex_tenant_id.strip()
-    if configured:
-        return configured
-    declared = lane_chain_tenant_ids()
-    if len(declared) == 1:
-        return next(iter(declared))
-    raise ValueError(
-        "delegation bus probe not published: ONEX_TENANT_ID is unset and "
-        f"ONEX_LANE_CHAIN_TENANT_IDS declares {len(declared)} tenants, not one; "
-        "the delegation projection refuses a terminal with no tenant"
-    )
 
 
 class HandlerDelegationBusProbeTrigger:
@@ -73,7 +57,7 @@ class HandlerDelegationBusProbeTrigger:
                 "source_session_id": "delegation-bus-probe",
                 "correlation_id": encode_probe_correlation_id(now),
                 "emitted_at": now,
-                "tenant_id": _lane_tenant(),
+                "tenant_id": declared_lane_tenant(),
             }
         )
 

@@ -912,7 +912,9 @@ class TestCiWiring:
         """
         job = self._job()
         assert "needs" not in job, "the hold gate must not be cascade-skippable"
-        assert "if" not in job, "the hold gate must not be conditional"
+        assert job.get("if") in (None, "${{ !github.event.pull_request.draft }}"), (
+            "the hold gate must not be conditional"
+        )
 
     def test_job_invokes_this_script(self) -> None:
         """The wiring points at the script these tests exercise."""

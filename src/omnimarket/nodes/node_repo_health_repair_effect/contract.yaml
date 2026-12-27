@@ -55,7 +55,8 @@ handler_routing:
 descriptor:
   node_archetype: effect
   purity: impure
-  idempotent: true
+  # Not yet shown on a running tracker that a second run finds the first ticket.
+  idempotent: false
   timeout_ms: 30000
   runtime_profiles:
     - effects
@@ -96,3 +97,9 @@ metadata:
 
 timeouts:
   linear_graphql_timeout_seconds: 30  # Bounds each Linear GraphQL request.
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run is not yet shown to find the first ticket on a running tracker."

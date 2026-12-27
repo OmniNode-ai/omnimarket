@@ -8,9 +8,24 @@ summary: >-
   runs it, installed and removed by the node's own schedule verbs. A check verb compares a pull request's head with
   its base and names the modules the head adds that no root reaches. Every setting is in the overlay; the repository
   source is injected, with an in-memory backend and a git-object backend, and both run the same suite.
+delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn22651-ac1-golden-and-error-chain:
+      - label: AC1
+        criterion_hash: f0ec0fc23623eccec39340dcab547464a37f6ccad70912c44df2937289587d8f
+        proposed_by: lane=q-sprint-omn-22651
+    dod-omn22651-ac2-named-break:
+      - label: AC2
+        criterion_hash: 4ffe9c30e76fff9e4ae995af5a1c8228ad662482f5b59d85538b419d88efd9b9
+        proposed_by: lane=q-sprint-omn-22651
+    dod-omn22651-ac3-check-verb:
+      - label: AC3
+        criterion_hash: 30a2fdd65517d85dbf168cc3672ed3630e4d163c82cd3e8b83e41fd669b2eaad
+        proposed_by: lane=q-sprint-omn-22651
 requirements:
   - id: req-omn22651-code-graph-node
     statement: The code graph is a node with a contract, typed models, an overlay with no defaults and an injected repository source, and each run appends one reading row the piece 1 reading reads.
@@ -31,7 +46,36 @@ emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
+# The node these checks exercise merged earlier in ae05304149 (#5187).
 dod_evidence:
+  - id: dod-omn22651-ac1-golden-and-error-chain
+    description: The golden chain receives every event in order under one correlation id, and the unreadable-repository error chain ends in run-failed with a NOT_WORKING ledger row.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_code_graph_effect/test_code_graph_chain_events.py -q --no-cov -p no:randomly
+        cwd: .
+  - id: dod-omn22651-ac2-named-break
+    description: The named break that drops the contract links turns the golden chain assertions red and names the unreached handler.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_code_graph_effect/test_code_graph_chain_events.py -q --no-cov -p no:randomly -k break
+        cwd: .
+  - id: dod-omn22651-ac3-check-verb
+    description: The check verb exits 1 on a head that adds an unreached module and 0 on the base, on real git clones.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_code_graph_effect/test_code_graph_check.py -q --no-cov -p no:randomly
+        cwd: .
+# The suite item below is carried unchanged from dev. It names AC4, which the suite does not read; AC4 is not delivered here.
   - id: dod-omn22651-code-graph-suite
     description: The node's suite passes, including the golden and error chain tests, the named breaks and the check verb's planted module.
     source: manual

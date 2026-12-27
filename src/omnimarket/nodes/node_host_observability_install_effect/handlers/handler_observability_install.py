@@ -29,6 +29,13 @@ from omnimarket.handlers.node_overlay_reader import (
 )
 from omnimarket.handlers.overlay_keys import resolve_lab_hosts_table
 from omnimarket.models.overlay_keys.model_overlay_documents import ModelLabHostsTable
+from omnimarket.nodes.node_host_observability_install_effect.handlers.io_stall import (
+    Deliver,
+    SettingsReader,
+    load_stall_settings,
+    no_delivery,
+    run_io_stall,
+)
 from omnimarket.nodes.node_host_observability_install_effect.handlers.publish_readback import (
     ProtocolReadbackPublisher,
     open_publisher,
@@ -99,7 +106,11 @@ class HandlerObservabilityInstall:
         environ: Mapping[str, str] | None = None,
         publisher: ProtocolReadbackPublisher | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        stall_settings: SettingsReader = load_stall_settings,
+        deliver: Deliver = no_delivery,
     ) -> None:
+        self.stall_settings = stall_settings
+        self.deliver = deliver
         self.publisher = publisher
         self.clock = clock
         self.run = run
@@ -135,9 +146,11 @@ class HandlerObservabilityInstall:
             )
         uncovered = tuple(name for name in names if name not in overlay.targets)
         if request.mode == "readback":
-            return self._readback(
+            result = self._readback(
                 overlay, names, uncovered, tuple(collaborator), request.publish
             )
+            # The scheduled readback publishes; it alone raises alarms, so a readback by hand stays read-only.
+            return self._io_stall(overlay, names, result) if request.publish else result
         units = units_for_host(overlay, request.host_name)
         if not units:
             return ModelObservabilityInstallResult(
@@ -428,6 +441,43 @@ class HandlerObservabilityInstall:
             exit_code=exit_code,
             stdout="\n".join(lines) + "\n",
             uncovered_hosts=uncovered,
+        )
+
+    def _io_stall(
+        self,
+        overlay: ModelObservabilityOverlay,
+        names: list[str],
+        readback: ModelObservabilityInstallResult,
+    ) -> ModelObservabilityInstallResult:
+        """Add the disk full stall alarm to a readback; a delivery that fails makes the run fail."""
+        prom = overlay.prometheus
+        # A launchd host is a Mac: its kernel reports no IO stall, so there is nothing to judge there.
+        hosts = [
+            name
+            for name in names
+            if name in overlay.targets and overlay.targets[name].exporter != "launchd"
+        ]
+        report = run_io_stall(
+            hosts,
+            query_url=f"http://{prom.address}:{prom.port}/api/v1/query",
+            job=prom.job_name,
+            scrape_interval_seconds=prom.scrape_interval_seconds,
+            max_age_seconds=overlay.max_reading_age_seconds,
+            get=self.get,
+            now=self.clock().timestamp(),
+            environ=self.environ,
+            read_settings=self.stall_settings,
+            deliver=self.deliver,
+        )
+        failed = "".join(
+            f"IO STALL delivery failed: {item}\n" for item in report.failures
+        )
+        return readback.model_copy(
+            update={
+                "exit_code": 3 if report.failures else readback.exit_code,
+                "stdout": readback.stdout + "".join(f"{x}\n" for x in report.lines),
+                "stderr": readback.stderr + failed,
+            }
         )
 
     def _top_processes(

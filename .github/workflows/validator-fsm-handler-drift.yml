@@ -29,6 +29,7 @@ on:
   push:
     branches: [main, develop, dev, "hotfix/**"]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, develop, dev]
 
 env:
@@ -41,6 +42,7 @@ concurrency:
 
 jobs:
   fsm-handler-drift:
+    if: ${{ !github.event.pull_request.draft }}
     name: fsm-handler-drift
     # OMNI_RUNNER_SELECTOR_V1 - trusted events default to ubuntu-latest; pull_request defaults to ubuntu-latest
     runs-on: >-

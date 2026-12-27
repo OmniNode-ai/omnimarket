@@ -23,9 +23,12 @@ import pytest
 
 from omnimarket.delegation.rubric import attempt_verdict
 from omnimarket.delegation.rubric.contract_loader import load_delegation_class_rubrics
+from omnimarket.handlers import task_context
+from omnimarket.handlers.delegation_model_scope import write_model_scope
 from omnimarket.handlers.routing.delegation_backend_resolution import (
     ModelResolvedDelegationBackend,
 )
+from omnimarket.inference import local_byok_credential_adapter
 from omnimarket.models.delegation.model_size_band import EnumSizeBand
 from omnimarket.models.delegation.wire.model_attempt_configuration import (
     ModelAttemptConfiguration,
@@ -82,18 +85,24 @@ def _backend(tier: str) -> ModelResolvedDelegationBackend:
 
 
 class _Effect:
-    """Answers the whole request badly and each part well; a swap answers well."""
+    """Answers the whole request badly and each part well; a swap answers well. The local
+    model cannot do the part ``too_hard``."""
 
-    def __init__(self, *, good_at_temperature: float | None = None) -> None:
+    def __init__(
+        self, *, good_at_temperature: float | None = None, too_hard: str = ""
+    ) -> None:
         self.calls: list[ModelLlmDelegationCallRequest] = []
         self.good_at_temperature = good_at_temperature
+        self.too_hard = too_hard
 
     def __call__(
         self, request: ModelLlmDelegationCallRequest
     ) -> ModelLlmDelegationCallResult:
         self.calls.append(request)
         match = re.findall(r"diff --git a/(\S+) b/", request.prompt)
-        if (
+        if match == [self.too_hard] and request.model_tier == "local":
+            content = _MARKER + _BAD
+        elif (
             self.good_at_temperature is not None
             and request.temperature == self.good_at_temperature
         ) or len(match) == 1:
@@ -186,10 +195,9 @@ def _cell(
     )
 
 
-def _run(
-    tmp_path: Path, effect: _Effect, *, reader: _Cells | None = None
-) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    db_path = tmp_path / "delegation.sqlite"
+def _ask(
+    db_path: Path, effect: _Effect, *, reader: _Cells | None = None
+) -> tuple[UUID, dict[str, Any]]:
     port = LocalDelegationDispatchPort(
         effect_handler=effect,
         evidence_db_path=db_path,
@@ -213,6 +221,14 @@ def _run(
             tenant_id=None,
         )
     )
+    return correlation_id, result
+
+
+def _run(
+    tmp_path: Path, effect: _Effect, *, reader: _Cells | None = None
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    db_path = tmp_path / "delegation.sqlite"
+    correlation_id, result = _ask(db_path, effect, reader=reader)
     connection = sqlite3.connect(db_path)
     connection.row_factory = sqlite3.Row
     try:
@@ -250,6 +266,8 @@ def test_shrink_retry_same_model_then_whole_check_through_the_local_port(
         True,
         True,
     ]
+    # OMN-26620 AC218: each part names the server that got it, as every attempt does.
+    assert [rung["host"] for rung in stored[1:3]] == ["local-host.example"] * 2
     first = stored[0]
     assert first["failure_class"] == "rubric_failed"
     assert {r["split_id"] for r in stored[1:]} != {None}
@@ -328,3 +346,44 @@ def test_config_swap_capped_through_the_local_port(
     assert kinds[:2] == ["first_try", "config_swap"]
     assert "split_child" in kinds
     assert kinds[-1] == "recombine_check"
+
+
+@pytest.mark.parametrize("kept", ["own models only", "the answers before it"])
+def test_ac201_a_part_of_a_task_goes_only_where_the_whole_may(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kept: str
+) -> None:
+    """OMN-26620: the switch of /privacy, and earlier answers that a provider may not get.
+    The first task has neither, so its hard part goes to the provider."""
+    _arm(monkeypatch)
+    hard = _FILES[1][0]
+
+    def asked() -> list[tuple[str, bool]]:
+        """Which server got what: its tier, and whether it was the hard part alone."""
+        effect = _Effect(too_hard=hard)
+        _ask(tmp_path / "delegation.sqlite", effect)
+        other = _FILES[0][0]
+        return [
+            (c.model_tier, hard in c.prompt and other not in c.prompt)
+            for c in effect.calls
+        ]
+
+    assert ("cheap_cloud", True) in asked()
+
+    if kept == "own models only":
+        store = (
+            tmp_path / "state" / "delegation.sqlite"
+        )  # all tests share the other one
+        monkeypatch.setattr(
+            local_byok_credential_adapter, "default_evidence_db_path", lambda: store
+        )
+        write_model_scope("local")
+    else:
+        before = task_context.TaskContext(
+            earlier=(task_context.Exchange("What changed?", "Two values."),),
+            answered_at=task_context.server_in("https://local-host.example:8443"),
+        )
+        monkeypatch.setattr(task_context, "given", lambda: before)
+    calls = asked()
+
+    assert ("local", True) in calls
+    assert {tier for tier, _ in calls} == {"local"}

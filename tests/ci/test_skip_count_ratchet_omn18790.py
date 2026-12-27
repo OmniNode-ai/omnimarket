@@ -231,7 +231,10 @@ def test_ac4_ratchet_job_is_unconditional() -> None:
     """A registered job that can legitimately skip wedges the umbrella; ours uses always()."""
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     job = workflow["jobs"]["skip-count-ratchet"]
-    assert str(job.get("if", "")).strip() == "always()"
+    assert str(job.get("if", "")).strip() in (
+        "always()",
+        "always() && !github.event.pull_request.draft",
+    )
 
 
 # ---------------------------------------------------------------- AC5

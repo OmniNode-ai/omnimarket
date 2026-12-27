@@ -33,6 +33,7 @@ from omnimarket.handlers import metering_task_words as words
 from omnimarket.handlers.cli_failure import fail
 from omnimarket.handlers.cli_identity_failure import fail_identity
 from omnimarket.handlers.metering_window import window_bounds
+from omnimarket.handlers.shown_values import shown_money, shown_time, times_shown
 from omnimarket.local_deployment.tenant_identity import (
     LocalTenantIdentityError,
     require_local_tenant_identity,
@@ -73,21 +74,19 @@ WINDOWS = ("all", "today")
 _runs = words.runs_text
 
 
-def _usd(value: Decimal | None, places: str = "0.0001") -> str:
+def _usd(value: Decimal | None) -> str:
     """Money for a human, or an explicit unknown. Never a stand-in zero."""
-    if value is None:
-        return "unknown"
-    return f"${value.quantize(Decimal(places)):,}"
+    return "unknown" if value is None else shown_money(value)
 
 
 def render_text(summary: ModelMeteringSummary, db_path: Path) -> str:
     """Render the summary as the block a customer reads."""
     lines: list[str] = []
     window = summary.window
-    start = window.start.isoformat() if window.start else "(all time)"
+    start = shown_time(window.start) if window.start else "(all time)"
     lines.append(f"Local delegation metering — window {window.label}")
     lines.append(f"  from {start}")
-    lines.append(f"  to   {window.end.isoformat()} (exclusive)")
+    lines.append(f"  to   {shown_time(window.end)}")
     lines.append(f"  source {db_path}")
     lines.append("")
 
@@ -302,8 +301,9 @@ def _refusal(refusal: ModelMeteringRowRefusal, *, as_json: bool) -> NoReturn:
     if as_json:
         click.echo(json.dumps(refusal.model_dump(mode="json"), sort_keys=True))
     else:
+        said = times_shown(refusal.reason, refusal.newest_run_at, refusal.row_as_of)
         click.echo(
-            f"{refusal.state.value}: {refusal.reason}\n"
+            f"{refusal.state.value}: {said}\n"
             f"  tenant {refusal.tenant_id}, window {refusal.window_kind} "
             f"{refusal.window_start or '(all time)'}, baseline "
             f"{refusal.baseline_model}\n"
@@ -366,7 +366,7 @@ def metering_command(
 ) -> None:
     """Read this install's own delegation metering and savings.
 
-    The same figures are on /dashboard in the onex app, in its Usage panel.
+    In the onex TUI, /metering prints the same figures.
 
     Every figure is the stored metering row the end of each `onex delegate`
     refreshes. A run that recorded no measurement is counted as unknown, never
@@ -433,7 +433,7 @@ def metering_command(
     summary = ModelMeteringSummary.model_validate(row["summary_json"])
     summary = summary.model_copy(update={"by_model": summary.by_model[:top]})
     click.echo(render_text(summary, resolved_db))
-    click.echo(f"  row as of          {row['as_of']}")
+    click.echo(f"  row as of          {shown_time(row['as_of'])}")
 
 
 if __name__ == "__main__":  # pragma: no cover - module entry for doubted installs

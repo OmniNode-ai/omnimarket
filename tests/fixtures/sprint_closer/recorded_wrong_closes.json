@@ -1,0 +1,187 @@
+{
+  "_recorded": "Criterion lines are copied from the two tickets as read on 2026-12-23. Check ids, statuses and bindings are the dod_verify reading of the closer replay of that day. That reading carried no command or proof class; both are copied from the contract at the recorded commit.",
+  "OMN-22880": {
+    "criterion_lines": [
+      "- [ ] AC1: the refusing call sites are named from the FRICTION rows, each is moved to a worktree path or the guard's declared route, and the count falls to zero over 6 hours, with a failing control for the most frequent site -- falsifier: uv run pytest of the fixed call site's test plus the floor row's count"
+    ],
+    "contract_repository": "OmniNode-ai/omniclaude",
+    "contract_commit_sha": "13ac72117391",
+    "contract_repo_path": "contracts/OMN-22880.yaml",
+    "checks": [
+      {
+        "evidence_id": "dod-omn22880-subagent-start-registered",
+        "status": "verified",
+        "binds_ac": [
+          "AC1"
+        ],
+        "proof_class": "behavior",
+        "test_commands": [
+          "uv run pytest tests/hooks/test_subagent_start.py tests/hooks/test_hooks_baseline_omn_13244.py -q --no-cov"
+        ]
+      },
+      {
+        "evidence_id": "dod-omn22880-heavy-run-route",
+        "status": "verified",
+        "binds_ac": [
+          "AC1"
+        ],
+        "proof_class": "behavior",
+        "test_commands": [
+          "uv run pytest tests/hooks/test_subagent_start.py -q --no-cov -k heavy_run_route"
+        ]
+      },
+      {
+        "evidence_id": "durable_gate::receipt_tracked",
+        "status": "verified",
+        "binds_ac": []
+      },
+      {
+        "evidence_id": "durable_gate::contract_cites_merge_commit",
+        "status": "verified",
+        "binds_ac": []
+      },
+      {
+        "evidence_id": "durable_gate::contract_on_occ_main",
+        "status": "verified",
+        "binds_ac": []
+      }
+    ]
+  },
+  "OMN-27442": {
+    "criterion_lines": [
+      "- [ ] AC1: the dev deploy agent does not recreate the runtime onto an image digest it already recreated unhealthy -- falsifier: three StartedAt values with one image id in an hour on docker inspect of the dev runtime container",
+      "- [ ] AC2: a malformed delegate-skill-failed event is dead-lettered once and its offset committed, and a refused event or an already-typed failure terminal is never answered with another terminal -- falsifier: uv run pytest tests/unit/runtime/test_message_dispatch_engine_malformed_failure_terminal_omn26026.py and publisher_malformed count above 0 per minute 10 minutes after boot on the dev runtime log",
+      "- [ ] AC3: a unit test fails today because a member command for another host reaches the load gate and asks the recreate window, and passes once node_member_command_fence_compute classifies it as foreign and the consumer refuses it as foreign_member before the gate -- falsifier: uv run --project scripts/deploy-agent --extra dev pytest scripts/deploy-agent/tests/unit/test_foreign_member_never_spends_window_omn27442.py -q"
+    ],
+    "contract_repository": "OmniNode-ai/omnibase_infra",
+    "contract_commit_sha": "c10f62025c4f",
+    "contract_repo_path": "contracts/OMN-27442.yaml",
+    "checks": [
+      {
+        "evidence_id": "dod-omn27442-no-terminal-cascade",
+        "status": "verified",
+        "binds_ac": [
+          "AC2"
+        ],
+        "proof_class": "behavior",
+        "test_commands": [
+          "uv run --frozen pytest tests/unit/runtime/test_malformed_failure_terminal_no_cascade_omn27442.py tests/unit/runtime/test_message_dispatch_engine_malformed_failure_terminal_omn26026.py -q --no-cov"
+        ]
+      },
+      {
+        "evidence_id": "dod-omn27442-no-terminal-cascade-integration",
+        "status": "verified",
+        "binds_ac": [
+          "AC2"
+        ],
+        "proof_class": "behavior",
+        "test_commands": [
+          "uv run --frozen pytest tests/integration/runtime/test_malformed_terminal_no_cascade_omn27442.py -q --no-cov"
+        ]
+      },
+      {
+        "evidence_id": "dod-omn27442-no-unhealthy-recreate",
+        "status": "verified",
+        "binds_ac": [
+          "AC1"
+        ],
+        "proof_class": "behavior",
+        "test_commands": [
+          "uv run --frozen pytest tests/unit/handlers/test_recreate_unhealthy_image_omn27442.py -q --no-cov"
+        ]
+      },
+      {
+        "evidence_id": "dod-omn27442-no-unhealthy-recreate-deployed",
+        "status": "verified",
+        "binds_ac": [
+          "AC1"
+        ],
+        "proof_class": "merge-state",
+        "test_commands": [
+          "bash -o pipefail -c 'gh api \"repos/OmniNode-ai/omnibase_infra/contents/src/omnibase_infra/handlers/dev_recreate_window/handler_dev_recreate_window.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -F \"EnumDevRecreateReason.IMAGE_UNHEALTHY\"'"
+        ]
+      },
+      {
+        "evidence_id": "dod-omn27442-no-unhealthy-recreate-integration",
+        "status": "verified",
+        "binds_ac": [
+          "AC1"
+        ],
+        "proof_class": "behavior",
+        "test_commands": [
+          "uv run --frozen pytest tests/integration/test_recreate_unhealthy_image_omn27442.py -q --no-cov"
+        ]
+      },
+      {
+        "evidence_id": "dod-omn27442-foreign-member-fence",
+        "status": "verified",
+        "binds_ac": [
+          "AC3"
+        ],
+        "proof_class": "behavior",
+        "test_commands": [
+          "uv run --frozen pytest tests/unit/handlers/test_member_command_fence_omn27442.py -q --no-cov"
+        ]
+      },
+      {
+        "evidence_id": "dod-omn27442-foreign-member-fence-consumer",
+        "status": "verified",
+        "binds_ac": [
+          "AC3"
+        ],
+        "proof_class": "behavior",
+        "test_commands": [
+          "uv run --project scripts/deploy-agent --extra dev pytest scripts/deploy-agent/tests/unit/test_foreign_member_never_spends_window_omn27442.py scripts/deploy-agent/tests/unit/test_every_rejection_reason_publishes_omn17079.py -q --no-cov"
+        ]
+      },
+      {
+        "evidence_id": "dod-omn27442-refused-image-is-terminal",
+        "status": "verified",
+        "binds_ac": [
+          "AC1"
+        ],
+        "proof_class": "behavior",
+        "test_commands": [
+          "uv run --frozen pytest scripts/deploy-agent/tests/unit/test_load_gate_omn19507.py scripts/deploy-agent/tests/unit/test_every_rejection_reason_publishes_omn17079.py -q -n 0 --no-cov -p no:cacheprovider"
+        ]
+      },
+      {
+        "evidence_id": "dod-omn27442-unhealthy-mark-clears",
+        "status": "verified",
+        "binds_ac": [
+          "AC1"
+        ],
+        "proof_class": "behavior",
+        "test_commands": [
+          "uv run --frozen pytest tests/unit/handlers/test_recreate_unhealthy_image_omn27442.py tests/integration/test_recreate_unhealthy_image_omn27442.py -q --no-cov"
+        ]
+      },
+      {
+        "evidence_id": "dod-omn27442-drift-heartbeat",
+        "status": "verified",
+        "binds_ac": [
+          "AC1"
+        ],
+        "proof_class": "behavior",
+        "test_commands": [
+          "uv run --frozen pytest scripts/deploy-agent/tests/unit/test_dev_lane_lag_bound_omn21146.py -q -n 0 --no-cov -p no:cacheprovider"
+        ]
+      },
+      {
+        "evidence_id": "durable_gate::receipt_tracked",
+        "status": "verified",
+        "binds_ac": []
+      },
+      {
+        "evidence_id": "durable_gate::contract_cites_merge_commit",
+        "status": "verified",
+        "binds_ac": []
+      },
+      {
+        "evidence_id": "durable_gate::contract_on_occ_main",
+        "status": "verified",
+        "binds_ac": []
+      }
+    ]
+  }
+}

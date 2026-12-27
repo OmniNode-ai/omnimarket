@@ -14,13 +14,16 @@ document, under the call site this contract's ``harness_backend_call`` block nam
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from importlib import resources
 from typing import Any, Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 import yaml
 
+from omnimarket.handlers.container.container_claude_api_call import (
+    bind_claude_api_call,
+)
 from omnimarket.handlers.container.container_overlay_dependencies import (
     declared_handler_dependencies,
     overlay_documents,
@@ -53,8 +56,13 @@ from omnimarket.nodes.node_llm_delegation_call_effect.models.model_harness_backe
     ModelHarnessBackendCallRequest,
     ModelHarnessBackendCallResult,
 )
+from omnimarket.protocols.protocol_claude_api_backend_call import (
+    ProtocolClaudeApiBackendCall,
+)
 
 logger = logging.getLogger(__name__)
+
+ClaudeApiBinding = Callable[..., ProtocolClaudeApiBackendCall]
 
 _CONTRACT_BLOCK = "harness_backend_call"
 
@@ -107,10 +115,17 @@ class HandlerHarnessDelegation:
         event_bus: Any = None,
         dependencies: Mapping[str, object] | None = None,
         call: HandlerHarnessBackendCall | None = None,
+        in_process: bool = False,
+        claude_api: ClaudeApiBinding = bind_claude_api_call,
     ) -> None:
         self._bus = event_bus
         self._dependencies = dependencies
         self._call = call
+        # OMN-27099: a pin to a declared Claude API backend is one call to the provider, not a process.
+        self._bind_claude_api = claude_api
+        self._claude_api: ProtocolClaudeApiBackendCall | None = None
+        # OMN-28300: True when the caller's own process runs the harness, not the deployed runtime.
+        self._in_process = in_process
 
     @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:
@@ -138,6 +153,7 @@ class HandlerHarnessDelegation:
                     settings=documents,
                     codex=HandlerCodexHarnessAttempt(dependencies=bound),
                     local_rung=HandlerLabAgentLocalRung(),
+                    in_process=self._in_process,
                 ),
                 gate=HandlerHarnessAnswerGate(),
                 cost_sink=HandlerHarnessCostPublisher(block["attempt_topic"]),
@@ -147,6 +163,16 @@ class HandlerHarnessDelegation:
     async def handle(
         self, request: ModelHarnessBackendCallRequest
     ) -> ModelHarnessBackendCallResult:
+        if request.pinned_backend_id is not None:
+            if self._claude_api is None:
+                self._claude_api = self._bind_claude_api(
+                    gate=HandlerHarnessAnswerGate(),
+                    cost_sink=HandlerHarnessCostPublisher(
+                        _contract_block()["attempt_topic"]
+                    ),
+                )
+            if self._claude_api.backend(request.pinned_backend_id) is not None:
+                return await self._claude_api.handle(request)
         return await self._bind().handle(request)
 
 

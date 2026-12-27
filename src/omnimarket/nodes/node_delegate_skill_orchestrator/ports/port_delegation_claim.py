@@ -46,18 +46,24 @@ It is also keyed on envelope id rather than correlation id.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import importlib
 import json
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 from uuid import UUID, uuid4
 
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_hand_back import (
+    ModelDelegationHandBack,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_late_answer import (
     ModelDelegationLateAnswer,
@@ -77,6 +83,18 @@ CLAIMS_TABLE = "delegate_skill_command_claims"
 REAP_CONTEXT_PREFIX = "reap:"
 TERMINAL_SLOT_PREFIX = "slot:"
 LATE_EVIDENCE_PREFIX = "late:"
+# OMN-28148: "back:<delivery>:<n>" is the n-th time a stopping runtime handed the
+# run back; "taken:<delivery>:<n>" is the one delivery that took that one up.
+HAND_BACK_PREFIX = "back:"
+TAKE_BACK_PREFIX = "taken:"
+# Rows that are not a command's own claim.
+_SIDE_ROW_PREFIXES = (
+    REAP_CONTEXT_PREFIX,
+    TERMINAL_SLOT_PREFIX,
+    LATE_EVIDENCE_PREFIX,
+    HAND_BACK_PREFIX,
+    TAKE_BACK_PREFIX,
+)
 
 # OMN-18887: the key is the DELIVERY, not the correlation.
 #
@@ -104,11 +122,24 @@ class ModelDelegationClaimOutcome:
     loss and only once the original run has recorded one, which is why it is
     optional even when the claim was lost: a redelivery can arrive while the
     first attempt is still in flight, and the honest answer then is "somebody
-    else owns this and has not finished".
+    else owns this and has not finished". ``content_conflict`` marks a loss
+    where this delivery id first arrived with different content (OMN-27774).
     """
 
     won: bool
     served_terminal: dict[str, object] | None = None
+    content_conflict: bool = False
+
+
+def _stored_input_identity(raw: object) -> str | None:
+    """The input digest of a stored reap context, ``None`` when it names none."""
+    try:
+        context = ModelDelegationReapContext.model_validate_json(str(raw))
+    except ValueError:
+        return None
+    if context.request is None:
+        return None
+    return request_input_identity(context.request)
 
 
 @dataclass(frozen=True)
@@ -126,6 +157,7 @@ class ModelStalledDelegationClaim:
     delivery_id: UUID
     claimed_at: datetime
     context: ModelDelegationReapContext
+    hand_backs: int = 0
 
 
 @dataclass(frozen=True)
@@ -195,6 +227,28 @@ class ProtocolDelegationIdempotencyPort(Protocol):
     ) -> ModelDelegationTerminalOutcome: ...
 
 
+@runtime_checkable
+class ProtocolDelegationHandBackPort(Protocol):
+    """Hand a run a stop interrupts to the next runtime, once per stop."""
+
+    survives_process: bool
+    """Whether a claim written here can be read after this process is gone."""
+
+    def hand_back(
+        self,
+        *,
+        delivery_id: UUID,
+        correlation_id: UUID,
+        record: ModelDelegationHandBack,
+    ) -> None: ...
+
+    def hand_backs(self, *, delivery_id: UUID, correlation_id: UUID) -> int: ...
+
+    def take_back(
+        self, *, delivery_id: UUID, correlation_id: UUID
+    ) -> ModelDelegationHandBack | None: ...
+
+
 class ProtocolDelegationReaperPort(Protocol):
     """Find overdue commands and hand off their slot winners."""
 
@@ -239,6 +293,39 @@ def _decode_terminal(raw: object) -> dict[str, object] | None:
     return decoded if isinstance(decoded, dict) else None
 
 
+# OMN-28298: one store call, or one check-then-claim pair, at a time in this
+# process. The event loop serialised them while they ran on it; off the loop
+# this lock does, so two commands on one correlation cannot both pass the check.
+_STORE_LOCK = threading.Lock()
+
+
+def _call_under_store_lock[T](call: Callable[[], T]) -> T:
+    with _STORE_LOCK:
+        return call()
+
+
+async def claim_store_call[T](call: Callable[[], T]) -> tuple[T, bool]:
+    """Run a blocking claim-store call off the event loop (OMN-28298).
+
+    A write that has started cannot be stopped, so a cancellation that arrives
+    meanwhile is held until the store answers, as it was while the call ran on
+    the loop. The flag says one arrived: a caller with more work to do cancels
+    its task again, and a caller about to answer returns its answer.
+    """
+
+    pending = asyncio.ensure_future(asyncio.to_thread(_call_under_store_lock, call))
+    cancelled = False
+    while not pending.done():
+        try:
+            await asyncio.wait({pending})
+        except asyncio.CancelledError:
+            cancelled = True
+            task = asyncio.current_task()
+            if task is not None:
+                task.uncancel()
+    return pending.result(), cancelled
+
+
 def _require_attested_write(
     database: ProtocolProjectionDatabaseSync,
 ) -> _ProtocolClaimDatabase:
@@ -272,6 +359,7 @@ class DelegationClaimPort:
         database: ProtocolProjectionDatabaseSync | None = None,
         *,
         resolve_database: Callable[[], ProtocolProjectionDatabaseSync] | None = None,
+        survives_process: bool = False,
     ) -> None:
         # OMN-19654: `resolve_database` defers choosing the backing store to
         # the first claim. A claim is only ever attempted for a bus delivery,
@@ -285,6 +373,9 @@ class DelegationClaimPort:
                 "`resolve_database`"
             )
         self._resolve_database = resolve_database
+        # OMN-28148: only a store another process reads can take a hand-back; a
+        # file inside the runtime's own container is gone with it.
+        self.survives_process = survives_process
         self._resolved: _ProtocolClaimDatabase | None = (
             _require_attested_write(database) if database is not None else None
         )
@@ -342,12 +433,21 @@ class DelegationClaimPort:
     ) -> ModelDelegationClaimOutcome:
         mine = datetime.now(UTC).isoformat()
         if reap_context is not None:
-            self._insert_only(
+            offered = reap_context.model_dump_json()
+            stored = self._insert_only(
                 f"{REAP_CONTEXT_PREFIX}{delivery_id}",
                 str(correlation_id),
-                reap_context.model_dump_json(),
+                offered,
                 mine,
             )
+            # OMN-27774: the row keeps the FIRST delivery's request, so the
+            # returned value says whether this delivery asks for the same thing.
+            first = _stored_input_identity(
+                stored[0].get("terminal_json") if stored else None
+            )
+            second = _stored_input_identity(offered)
+            if first is not None and second is not None and first != second:
+                return ModelDelegationClaimOutcome(won=False, content_conflict=True)
         # OMN-27775: the verdict token is per attempt, not a bare instant. Two
         # in-flight deliveries that read the same clock tick would otherwise
         # both see their own value come back and both dispatch.
@@ -448,9 +548,7 @@ class DelegationClaimPort:
             CLAIMS_TABLE, {"correlation_id": str(correlation_id)}
         ):
             key = str(row.get(_DELIVERY_COLUMN, ""))
-            if key.startswith(
-                (REAP_CONTEXT_PREFIX, TERMINAL_SLOT_PREFIX, LATE_EVIDENCE_PREFIX)
-            ):
+            if key.startswith(_SIDE_ROW_PREFIXES):
                 continue
             try:
                 other = UUID(key)
@@ -476,15 +574,105 @@ class DelegationClaimPort:
                 return other
         return None
 
+    def _side_rows(
+        self, correlation_id: str, prefix: str
+    ) -> dict[int, dict[str, object]]:
+        """The rows of one command under ``prefix``, by their ordinal."""
+        found: dict[int, dict[str, object]] = {}
+        for row in self._database().query(
+            CLAIMS_TABLE, {"correlation_id": correlation_id}
+        ):
+            key = str(row.get(_DELIVERY_COLUMN, ""))
+            if not key.startswith(prefix):
+                continue
+            ordinal = key.removeprefix(prefix)
+            if ordinal.isdigit():
+                found[int(ordinal)] = row
+        return found
+
+    def hand_back(
+        self,
+        *,
+        delivery_id: UUID,
+        correlation_id: UUID,
+        record: ModelDelegationHandBack,
+    ) -> None:
+        """Keep what the run had done, for the delivery that takes it up again."""
+        prefix = f"{HAND_BACK_PREFIX}{delivery_id}:"
+        ordinal = max(self._side_rows(str(correlation_id), prefix), default=0) + 1
+        self._insert_only(
+            f"{prefix}{ordinal}",
+            str(correlation_id),
+            record.model_dump_json(),
+            datetime.now(UTC).isoformat(),
+        )
+
+    def hand_backs(self, *, delivery_id: UUID, correlation_id: UUID) -> int:
+        """How many stops handed this command back."""
+        return max(
+            self._side_rows(str(correlation_id), f"{HAND_BACK_PREFIX}{delivery_id}:"),
+            default=0,
+        )
+
+    def take_back(
+        self, *, delivery_id: UUID, correlation_id: UUID
+    ) -> ModelDelegationHandBack | None:
+        """Win the latest hand-back, or ``None`` when another delivery holds it."""
+        back = self._side_rows(str(correlation_id), f"{HAND_BACK_PREFIX}{delivery_id}:")
+        if not back:
+            return None
+        ordinal = max(back)
+        token = f"{datetime.now(UTC).isoformat()}#{uuid4().hex}"
+        rows = self._insert_only(
+            f"{TAKE_BACK_PREFIX}{delivery_id}:{ordinal}",
+            str(correlation_id),
+            "taken",
+            token,
+        )
+        if not rows or str(rows[0].get(_CLAIMED_AT_COLUMN, "")) != token:
+            return None
+        return ModelDelegationHandBack.model_validate_json(
+            str(back[ordinal].get("terminal_json", ""))
+        )
+
+    def _handed_back(
+        self,
+        delivery_id: UUID,
+        claimed_at: datetime,
+        context: ModelDelegationReapContext,
+    ) -> ModelStalledDelegationClaim:
+        """The claim with its bound measured from its latest hand-back or take.
+
+        The window is the one the first claim set (budget plus reaper grace), so
+        no second bound exists. A run waiting for the next runtime, or running
+        on it, is not closed by the clock of the runtime that stopped.
+        """
+        correlation_id = str(context.correlation_id)
+        back = self._side_rows(correlation_id, f"{HAND_BACK_PREFIX}{delivery_id}:")
+        if not back:
+            return ModelStalledDelegationClaim(delivery_id, claimed_at, context)
+        taken = self._side_rows(correlation_id, f"{TAKE_BACK_PREFIX}{delivery_id}:")
+        latest = max(
+            datetime.fromisoformat(str(row[_CLAIMED_AT_COLUMN]).split("#")[0])
+            for row in (*back.values(), *taken.values())
+        )
+        deadline_at = max(
+            context.deadline_at, latest + (context.deadline_at - claimed_at)
+        )
+        return ModelStalledDelegationClaim(
+            delivery_id,
+            claimed_at,
+            context.model_copy(update={"deadline_at": deadline_at}),
+            hand_backs=max(back),
+        )
+
     def _pending_claims(
         self, filters: dict[str, object]
     ) -> list[ModelStalledDelegationClaim]:
         stalled: list[ModelStalledDelegationClaim] = []
         for row in self._database().query(CLAIMS_TABLE, filters):
             key = str(row.get(_DELIVERY_COLUMN, ""))
-            if key.startswith(
-                (REAP_CONTEXT_PREFIX, TERMINAL_SLOT_PREFIX, LATE_EVIDENCE_PREFIX)
-            ):
+            if key.startswith(_SIDE_ROW_PREFIXES):
                 continue
             if key in self._without_context:
                 continue
@@ -505,9 +693,7 @@ class DelegationClaimPort:
                 )
                 if claimed_at.tzinfo is None or claimed_at.utcoffset() is None:
                     continue
-                stalled.append(
-                    ModelStalledDelegationClaim(delivery_id, claimed_at, context)
-                )
+                stalled.append(self._handed_back(delivery_id, claimed_at, context))
             except Exception:
                 # A legacy or unreadable context cannot establish a reap deadline.
                 continue
@@ -679,11 +865,53 @@ def resolve_delegation_claim_store() -> DelegationClaimPort:
     return DelegationClaimPort(
         _adapter_for_dsn(
             binding.resolve_database_url(), postgres_schema=claims_schema()
-        )
+        ),
+        survives_process=True,
     )
 
 
 _CONTRACT_PATH = Path(__file__).resolve().parent.parent / "contract.yaml"
+
+# The part of the bus that leaves a cancelled delivery's offset where it is.
+_FAILED_DELIVERY_SETTLER = (
+    "omnibase_infra.models.event_bus.model_failed_delivery_settler"
+)
+
+
+def bus_redelivers_cancelled_delivery() -> bool:
+    """Whether the installed bus delivers a cancelled delivery again (OMN-28148).
+
+    An older bus moves the offset past it, so a run handed back on that bus gets
+    no terminal. The package version does not tell the two apart; this module,
+    which only the newer bus has, does.
+    """
+    try:
+        importlib.import_module(_FAILED_DELIVERY_SETTLER)
+    except ImportError:
+        return False
+    return True
+
+
+def _contract_mapping(contract_path: Path) -> object:
+    """``contract.yaml`` parsed, the one place this port reads it."""
+    import yaml
+
+    return yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=4)
+def failed_delivery_redelivers(contract_path: Path = _CONTRACT_PATH) -> bool:
+    """Whether ``contract.yaml`` lets a cut delivery run again (OMN-19260).
+
+    The bus reads the same key; an absent one means it delivers again. A value
+    that is not the boolean ``true`` is read as declined, so a malformed
+    declaration never repeats a run.
+    """
+    raw = _contract_mapping(contract_path)
+    declared = raw.get("failed_delivery") if isinstance(raw, dict) else None
+    if declared is None:
+        return True
+    return isinstance(declared, dict) and declared.get("redeliver", True) is True
 
 
 def claims_schema(contract_path: Path = _CONTRACT_PATH) -> str:
@@ -695,9 +923,7 @@ def claims_schema(contract_path: Path = _CONTRACT_PATH) -> str:
     anything else is refused, because a guessed schema is how a claim lands
     in a relation nobody granted or migrated.
     """
-    import yaml
-
-    raw = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    raw = _contract_mapping(contract_path)
     tables = raw.get("db_io", {}).get("db_tables", []) if isinstance(raw, dict) else []
     declared = [
         entry
@@ -714,6 +940,7 @@ def claims_schema(contract_path: Path = _CONTRACT_PATH) -> str:
 
 __all__ = [
     "CLAIMS_TABLE",
+    "HAND_BACK_PREFIX",
     "LATE_EVIDENCE_PREFIX",
     "REAP_CONTEXT_PREFIX",
     "TERMINAL_SLOT_PREFIX",
@@ -722,10 +949,14 @@ __all__ = [
     "ModelDelegationReapOutcome",
     "ModelDelegationTerminalOutcome",
     "ModelStalledDelegationClaim",
+    "ProtocolDelegationHandBackPort",
     "ProtocolDelegationIdempotencyPort",
     "ProtocolDelegationReaperPort",
     "ProtocolDelegationRecoveryPort",
+    "bus_redelivers_cancelled_delivery",
+    "claim_store_call",
     "claims_schema",
     "default_claim_db_path",
+    "failed_delivery_redelivers",
     "resolve_delegation_claim_store",
 ]

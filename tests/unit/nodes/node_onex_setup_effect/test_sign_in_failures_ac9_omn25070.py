@@ -44,6 +44,7 @@ from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session impo
     ModelSignInSession,
 )
 from tests.unit.nodes.node_onex_setup_effect import tabs_redesign_support as sup
+from tests.unit.nodes.node_onex_setup_effect.dplus_support import choose
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _Runner, _type
 
 pytestmark = pytest.mark.unit
@@ -222,7 +223,7 @@ async def test_the_raw_cause_goes_to_the_debug_log_only(
     async with app.run_test(size=sup.SIZES[1], notifications=True) as pilot:
         await sup.settle(pilot)
         if case.startswith("sign-in"):
-            await pilot.press("enter")
+            await choose(pilot, app, "sign-in")
         else:
             command = "/logout" if case.startswith("logout") else "/settings"
             await _type(pilot, command)
@@ -277,13 +278,13 @@ async def test_a_sign_in_that_fails_twice_says_what_to_do_instead(
         await sup.settle(pilot)
         shown = []
         for _ in range(2):
-            await pilot.press("enter")
+            await choose(pilot, app, "sign-in")
             await sup.settle(pilot, 10)
             await app.workers.wait_for_complete()
             await sup.settle(pilot, 10)
             said = app.screen.query_one("#gate-said", Static).render()
             shown.append(" ".join(str(said).split()))
-        assert "Choose Sign in to try again" in shown[0]
+        assert "Choose “With OmniNode” to try again" in shown[0]
         assert "run onex login in your terminal to see why" in shown[1]
         assert "try again" not in shown[1]
         text = " ".join(sup.screen_text(app).split())
@@ -321,7 +322,8 @@ async def test_a_login_from_the_prompt_that_fails_twice_says_what_to_do_instead(
     async with app.run_test(size=sup.SIZES[1]) as pilot:
         await sup.settle(pilot)
         first = await _run_command(pilot, app, "/login")
-        assert " ".join(cli_tui._say("gate_failed").split()) in first, first
+        failed = cli_tui._say("gate_failed", choice="Sign in")
+        assert " ".join(failed.split()) in first, first
         await pilot.press("enter")  # Sign in, the first choice
         await sup.settle(pilot, 10)
         await app.workers.wait_for_complete()

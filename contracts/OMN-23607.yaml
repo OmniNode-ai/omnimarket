@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-23607
 title: 'Move lanes off an account before its limit: per-account usage verdict'
 summary: A pure compute node reads each Claude token-pool label's measured usage against its five-hour and weekly windows and answers per label the fraction used, the seconds to reset and a verdict (ok, drain, limited, unknown) from overlay thresholds, and lists the labels the pool should skip for new lane starts.
+delivers: ["AC1", "AC2", "AC3", "AC4"]
 is_seam_ticket: true
 interface_change: true
 interfaces_touched:
@@ -13,13 +14,13 @@ requirements:
   - id: AC1
     statement: 'AC1: a compute node returns, per pool label, fraction used and seconds to reset for the five-hour and weekly windows and a verdict (ok, drain, limited, unknown) from overlay thresholds, with the thresholds in the overlay and none in code -- falsifier: pytest tests/nodes/node_pool_usage_verdict_compute/test_handler_pool_usage_verdict.py -q fails at the base where the node is absent, and its failing-control test flips a verdict by changing only the policy'
   - id: AC2
-    statement: 'AC2: the drain list is empty unless at least one label is ok, and a stale or never-read label is unknown, never ok -- falsifier: pytest tests/nodes/node_pool_usage_verdict_compute/test_handler_pool_usage_verdict.py -q -k "drain_labels or stale or no_reading"'
+    statement: 'AC2: the node''s drain list is empty unless at least one label is ok, and a stale or never-read label is unknown, never ok -- falsifier: pytest tests/nodes/node_pool_usage_verdict_compute/test_handler_pool_usage_verdict.py -q -k "drain_labels or stale or no_reading"'
   - id: AC3
-    statement: 'AC3: the seams are measured: the usage source (floor cloud accounts and pool status mirror) to this node, and this node''s drain list to the pool resolve input owned by the pool-pin lane -- falsifier: pytest tests/nodes/node_pool_usage_verdict_compute/test_seam_floor_to_pool_usage_verdict.py tests/nodes/node_pool_usage_verdict_compute/test_seam_pool_resolve_input.py -q fails when either side renames or retypes the field'
+    statement: 'AC3: the seams are measured: the usage source (floor cloud accounts and pool status mirror) to this node, and this node''s drain list to the pool''s resolve input owned by the pool-pin lane -- falsifier: pytest tests/nodes/node_pool_usage_verdict_compute/test_seam_floor_to_pool_usage_verdict.py tests/nodes/node_pool_usage_verdict_compute/test_seam_pool_resolve_input.py -q fails when either side renames or retypes the field'
   - id: AC4
     statement: 'AC4: golden and error chain tests pass on the in-memory bus and on the real broker -- falsifier: pytest tests/nodes/node_pool_usage_verdict_compute/test_golden_chain_pool_usage_verdict_compute.py tests/nodes/node_pool_usage_verdict_compute/test_error_chain_pool_usage_verdict_compute.py -q'
   - id: AC5
-    statement: 'AC5: integrated: in the running dev runtime the node, given the live pool readings, prints one verdict per account label (labels only) -- falsifier: the runtime receipt shows a label with a verdict and a time to reset, and an empty readings list shows no verdicts rather than ok'
+    statement: 'AC5: integrated: in the running dev runtime the node, given the live pool''s readings, prints one verdict per account label (labels only) -- falsifier: the runtime receipt shows a label with a verdict and a time to reset, and an empty readings list shows no verdicts rather than ok'
 evidence_requirements:
 - kind: tests
   description: The node's handler, golden chain, error chain, overlay, mapper and seam tests
@@ -49,7 +50,7 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_pool_usage_verdict_compute/test_seam_floor_to_pool_usage_verdict.py tests/nodes/node_pool_usage_verdict_compute/test_seam_pool_resolve_input.py tests/nodes/node_pool_usage_verdict_compute/test_mapper_floor_readings.py -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn23607-chains
-  description: Golden chain from a JSON request to the verdict, over the in-memory bus from the command topic to the terminal event, and the error chain (percent-scaled utilization, duplicate labels, naive clock, inverted thresholds, missing overlay) refused.
+  description: Golden chain from a JSON request to the verdict, over the in-memory bus from the command topic to the terminal event (the hosted customer path job runs the same chains on a Redpanda broker, refusing a skip), and the error chain (percent-scaled utilization, duplicate labels, naive clock, inverted thresholds, missing overlay) refused.
   source: manual
   binds_ac:
   - AC4

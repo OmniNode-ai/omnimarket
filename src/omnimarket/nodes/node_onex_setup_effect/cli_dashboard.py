@@ -137,7 +137,8 @@ _NO_ADDRESS = (
 )
 
 
-def _onex_root() -> Path:
+def onex_root() -> Path:
+    """The folder of what onex keeps for this person."""
     return Path.home() / ".onex"
 
 
@@ -211,7 +212,7 @@ def dashboard_open(json_output: bool, correlation_id: str | None, local: bool) -
     if local:
         _open_local(json_output, correlation_id)
         return
-    root = _onex_root()
+    root = onex_root()
     person = signed_in_dashboard()
     if person is None:
         try:

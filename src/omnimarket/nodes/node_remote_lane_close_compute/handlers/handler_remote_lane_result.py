@@ -26,6 +26,12 @@ from omnimarket.models.remote_lane_close import (
 )
 from omnimarket.nodes.node_remote_lane_close_compute.overlay import load_needs_policy
 
+from .delegation_observed import (
+    NOT_OBSERVED_PROBLEM,
+    brief_has_delegation_step,
+    declared_not_attempted,
+    delegate_calls,
+)
 from .exemplar_graph_cell import (
     FINISHING_OUTCOMES,
     NO_CELL_PROBLEM,
@@ -229,6 +235,14 @@ class HandlerRemoteLaneResult:
             outcome in FINISHING_OUTCOMES and not carried and code_lane(request.brief)
         ):  # OMN-24686: a code lane copies an exemplar and queries the graph, and says so
             outcome, problem = "partial", NO_CELL_PROBLEM
+        calls = delegate_calls(request.engine_output)
+        if (
+            outcome in FINISHING_OUTCOMES
+            and calls == 0
+            and declared_not_attempted(parse_delegation_line(message))
+            and brief_has_delegation_step(request.brief)
+        ):  # OMN-27914: the brief asks for a delegate call, the lane says it made none, the engine output shows none
+            outcome, problem = "partial", NOT_OBSERVED_PROBLEM
         usage = receipt_usage(
             request.engine, request.engine_output, request.brief, request.wall_seconds
         )
@@ -238,6 +252,8 @@ class HandlerRemoteLaneResult:
             for key in ("contract_id", "attempt_id")
             if (value := getattr(usage, key)) is not None
         }
+        if calls is not None:
+            ledger_cells["delegate_calls"] = str(calls)
         if withdrawn_by is not None:
             ledger_cells["withdrawn-by"] = withdrawn_by
         ledger_cells.update(

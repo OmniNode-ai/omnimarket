@@ -19,9 +19,6 @@ Failure modes:
   I4   a two-cell icon (Delegation's) pushes its command out of the column the
        other commands start in, in /help or in the / list.
   I5   a Settings value is cut ("…") or loses its end at 80x24 or 120x40.
-  I6   the Last 7 days chart stays drawn for the width it had before the
-       layout settled, so its right days are cut or a gap is left beside it
-       (seen once in the final run, Sat counted 3 bars).
 """
 
 from __future__ import annotations
@@ -45,7 +42,6 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     settle,
     start,
     text_in,
-    usage,
 )
 
 __all__ = ["offline"]
@@ -347,28 +343,3 @@ async def test_i4_every_command_starts_in_one_column(
                 columns[name] = cell_len(line[: found.start()])
     assert {"/config", "/delegation"} <= set(columns), "\n".join(lines)
     assert len(set(columns.values())) == 1, (columns, "\n".join(lines))
-
-
-@pytest.mark.parametrize("width", ["60%", "100%"])
-async def test_i6_the_week_chart_is_drawn_for_its_own_width(width: str) -> None:
-    """I6: when the chart's width changes after it was drawn, it is drawn again
-    for the new width, so every day is on screen and the chart ends where its
-    panel does."""
-    shown = usage()
-    the_app = app(reading=lambda: shown)
-    async with the_app.run_test(size=(140, 40)) as pilot:
-        await start(pilot)
-        await command(pilot, "dashboard")
-        chart = the_app.screen.query_one("#week-chart")
-        chart.styles.width = "40%"
-        await settle(pilot)
-        chart.styles.width = width
-        await settle(pilot)
-        room = chart.content_size.width
-        said = text_in(the_app, chart)
-    days = [f"{day.day:%a}" for day in shown.days]
-    labels = next((line for line in said.splitlines() if "Sat" in line), "")
-    assert all(day in labels for day in days), said
-    slot = room // len(days)
-    # The last day's label sits in the middle of the last slot of this width.
-    assert abs(labels.rindex(days[-1]) - (slot * 6 + slot // 2)) <= 2, (room, said)

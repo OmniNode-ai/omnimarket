@@ -15,6 +15,9 @@ from omnimarket.models.model_delegation_split_recombine import (
     ModelDelegationSplitUnit,
     ModelNotDecomposable,
 )
+from omnimarket.nodes.node_delegation_split_compute.handlers.code_split import (
+    split_code,
+)
 
 
 def _sections(source: str) -> tuple[str, ...]:
@@ -75,6 +78,8 @@ class HandlerDelegationSplit:
     def handle(
         self, request: ModelDelegationSplitRequest
     ) -> ModelDelegationSplitResult:
+        if request.code_interface is not None:
+            return split_code(request)
         if request.task_class in {"planning", "reasoning", "code_generation"}:
             return ModelNotDecomposable(
                 task_id=request.task_id,

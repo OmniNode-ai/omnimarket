@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: "1.0.0"
+ticket_id: "OMN-28255"
+title: "A failed delegation terminal carries the prompt it was given"
+summary: >-
+  Seven refusal and failure paths of the delegate skill handler and the reaper's close of an overdue claim built a
+  failed terminal with an empty prompt_text. Each now sets it from the request it answers. A claim recorded without its
+  request still closes with an empty prompt_text.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers: [AC3]
+context:
+  ac_binding_provenance:
+    dod-omn28255-failed-prompt:
+      - label: "AC3"
+        criterion_hash: "4901162658ad1a37a1f0007262562bbbe8bc13d22b9fd4cd96628b874ae060aa"
+        proposed_by: "lane=q-cap-failedprompt-0355"
+        accepted_by: "lane=verify8814-1145"
+        accepted_at: "2026-12-24T16:37:35Z"
+requirements:
+  - id: "req-omn28255-failed-prompt"
+    statement: "A failed terminal of the delegate skill orchestrator carries the prompt it was given."
+    acceptance:
+      - id: "AC3"
+        statement: 'AC3: every failed terminal path of the delegate skill orchestrator carries the whole prompt it was given -- falsifier: uv run pytest tests/nodes/node_delegate_skill_orchestrator -q fails on the new case at the merge base'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28255-failed-prompt"
+    description: >-
+      Each refusal and failure path of the handler and the reaper is driven and its serialized terminal carries the
+      prompt; ten cases fail at the merge base. Both failed publishes of the in-process port are driven too, and each
+      new case fails when its publish drops the prompt.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegate_skill_orchestrator -q -n 0 --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28255-deploy-read"
+    description: >-
+      Hosted deploy check with no lab route: gh api reads the reaper handler at the checked-out commit and finds the
+      prompt taken from the claimed request; at the merge base the read finds nothing.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_delegation_reaper.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "ctx.request.prompt" > /dev/null'
+        cwd: "."
+  - id: "dod-omn28255-integration-proof"
+    description: >-
+      The new cases run on a lab host at the head under check. This reads no failed topic, which AC2 asks for and this
+      item does not deliver.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket
+          --sha "$(git rev-parse HEAD)" --lane omn-28255-proof -- uv run --frozen pytest
+          tests/nodes/node_delegate_skill_orchestrator -q --no-cov -n 0
+        cwd: "."

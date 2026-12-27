@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """The required-contexts write path against real Postgres (OMN-26316).
 
-Builds a disposable schema carrying the table, retargets the writer's real statement at it and applies audits through
-the real asyncpg adapter: a stand-in database cannot catch a column-type mismatch (a datetime bound as text, a JSON
+Applies the node's create migration in a disposable schema, retargets the writer's real statement at it and applies
+audits over a real asyncpg connection: a stand-in database cannot catch a column-type mismatch (a datetime bound as text, a JSON
 column bound as a list). The pure fold lives in the writer module, so this path covers both. Skipped, as the host disk projection's proof is, when INTEGRATION_POSTGRES_PASSWORD is unset.
 """
 
@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from pathlib import Path
 from urllib.parse import quote_plus
 
 import asyncpg
@@ -20,17 +21,21 @@ import pytest
 from omnimarket.nodes.node_projection_required_contexts.handlers import (
     handler_required_contexts_writer as writer_module,
 )
+from omnimarket.nodes.node_required_contexts_read_compute.handlers import (
+    source_required_contexts_projection as source_module,
+)
 
 _SCHEMA = "omn26316_required_contexts"
-_DDL = f"""
-CREATE SCHEMA {_SCHEMA};
-CREATE TABLE {_SCHEMA}.required_contexts (
-    repo TEXT NOT NULL, branch TEXT NOT NULL, contexts JSONB NOT NULL DEFAULT '[]'::jsonb,
-    audited_at TIMESTAMPTZ NOT NULL, audit_count INTEGER NOT NULL DEFAULT 1,
-    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    projection_cursor BIGSERIAL, PRIMARY KEY (repo, branch)
-);
-"""
+_MIGRATION = (
+    Path(__file__).resolve().parents[3]
+    / "src/omnimarket/nodes/node_projection_required_contexts/migrations"
+    / "0001_required_contexts.sql"
+)
+
+
+def _scoped(statement: str) -> str:
+    """A real statement, retargeted at the disposable fixture schema."""
+    return statement.replace("omninode_internal.", f"{_SCHEMA}.")
 
 
 def _dsn_or_skip() -> str:
@@ -54,15 +59,17 @@ async def _roundtrip(dsn: str) -> tuple[int, int, list[str]]:
     conn = await asyncpg.connect(dsn)
     try:
         await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
-        await conn.execute(_DDL)
-        statement = writer_module._UPSERT.replace("omninode_internal.", f"{_SCHEMA}.")
+        await conn.execute(f"CREATE SCHEMA {_SCHEMA}")
+        ddl = _scoped(_MIGRATION.read_text(encoding="utf-8"))
+        await conn.execute(ddl)
+        # The runner may replay a file whose ledger row was lost.
+        await conn.execute(ddl)
+        statement = _scoped(writer_module._UPSERT)
         newer = datetime(2026, 12, 9, 23, 0, tzinfo=UTC)
         older = datetime(2026, 12, 9, 22, 0, tzinfo=UTC)
         first = await conn.fetch(statement, "r", "dev", json.dumps(["A"]), newer)
         second = await conn.fetch(statement, "r", "dev", json.dumps(["B"]), older)
-        row = await conn.fetchrow(
-            f"SELECT contexts FROM {_SCHEMA}.required_contexts WHERE repo = 'r'"
-        )
+        row = await conn.fetchrow(_scoped(source_module._SELECT))
         assert row is not None
         return len(first), len(second), json.loads(row["contexts"])
     finally:

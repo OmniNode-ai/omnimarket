@@ -47,6 +47,12 @@ class ModelCriterionDrift(BaseModel):
                 f"{self.label} retired while the ticket still carries it (accepted "
                 f"bindings on items {', '.join(self.item_ids)})"
             )
+        if self.kind is EnumCriteriaDriftKind.RESTATED:
+            return (
+                f"{self.label} statement restated (the acceptance statement this change "
+                f"adds or edits does not hold the ticket's {self.label} text; write that "
+                "text, or use a label the ticket does not have)"
+            )
         if self.kind is EnumCriteriaDriftKind.ADDED:
             return (
                 f"{self.label} added to the ticket (live {(self.live_hash or '')[:12]})"
@@ -71,7 +77,8 @@ class ModelCriteriaAmendment(BaseModel):
     ``rebind`` entries move an existing binding to the live text, ``retire``
     entries withdraw bindings of a criterion the ticket dropped, ``add`` entries
     bind a criterion the contract never carried, and ``disambiguate`` entries
-    name labels the ticket body must make unique first. A rebind is accepted by
+    name labels the ticket body must make unique first, and ``restate`` entries name
+    labels whose contract statement must take the ticket's text. A rebind is accepted by
     a lane other than the one that proposed it; until then the criterion stays
     unproven.
     """
@@ -86,6 +93,7 @@ class ModelCriteriaAmendment(BaseModel):
     retire: tuple[ModelCriteriaAmendmentEntry, ...] = Field(default=())
     add: tuple[ModelCriteriaAmendmentEntry, ...] = Field(default=())
     disambiguate: tuple[ModelCriteriaAmendmentEntry, ...] = Field(default=())
+    restate: tuple[ModelCriteriaAmendmentEntry, ...] = Field(default=())
 
 
 class ModelCriteriaCheck(BaseModel):

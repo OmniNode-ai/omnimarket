@@ -22,9 +22,11 @@ from omnimarket.nodes.node_seam_field_diff_check_effect.handlers.handler_seam_fi
     HandlerSeamFieldDiffCheck,
 )
 from tests.nodes.node_seam_field_diff_check_effect.fixture_repo import (
+    MATCHING_CONSUMER_FIELDS,
     MISSING_FIELD_CONSUMER_FIELDS,
     commit,
     config,
+    git,
     new_package_name,
     new_repo,
     write_package,
@@ -118,3 +120,81 @@ def test_a_scan_that_resolves_fewer_pairs_than_the_floor_is_unreadable(
     result = _check(repo, package, floor=5)
     assert result.exit_code == 2
     assert "fewer than the 5" in result.output_lines[0]
+
+
+def _fork_then_fix_on_main(repo: Path, package: str) -> None:
+    """A branch forks from main with an unrelated change; main then removes the difference."""
+    git(repo, "checkout", "-q", "-b", "change")
+    (repo / "README.md").write_text("an unrelated change\n")
+    commit(repo, "the change")
+    git(repo, "checkout", "-q", "main")
+    write_package(repo, package, consumer_fields=MATCHING_CONSUMER_FIELDS)
+    commit(repo, "main removes the difference after the fork")
+
+
+def test_a_difference_main_removed_after_the_fork_is_not_the_changes_own(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The CI shape: HEAD is the merge of the change into the main of that moment, and main moves
+    # on before the step fetches it (omnimarket#8862: node_dev_seed_effect, 2026-12-24).
+    package = new_package_name()
+    repo = new_repo(tmp_path, package, consumer_fields=MISSING_FIELD_CONSUMER_FIELDS)
+    merged_into = git(repo, "rev-parse", "main").strip()
+    _fork_then_fix_on_main(repo, package)
+    git(repo, "checkout", "-q", "--detach", merged_into)
+    git(repo, "merge", "-q", "--no-ff", "-m", "merge ref", "change")
+    monkeypatch.syspath_prepend(str(repo / "src"))
+    result = _check(repo, package, ref="main")
+    assert result.exit_code == 0, result.output_lines
+    assert result.new_findings == ()
+    assert f"since main at {merged_into[:10]}" in result.output_lines[-1]
+
+
+def test_a_difference_the_change_adds_is_refused_after_main_has_moved(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    package = new_package_name()
+    repo = new_repo(tmp_path, package)
+    git(repo, "checkout", "-q", "-b", "change")
+    write_package(repo, package, consumer_fields=MISSING_FIELD_CONSUMER_FIELDS)
+    commit(repo, "the change adds a required consumer field")
+    git(repo, "checkout", "-q", "main")
+    (repo / "README.md").write_text("main moves\n")
+    commit(repo, "main moves")
+    git(repo, "checkout", "-q", "change")
+    monkeypatch.syspath_prepend(str(repo / "src"))
+    result = _check(repo, package, ref="main")
+    assert result.exit_code == 1, result.output_lines
+    assert [f.field for f in result.new_findings] == ["label"]
+
+
+def test_a_difference_main_brings_into_an_uncommitted_merge_is_not_judged(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The pre-commit shape while main is being merged into the branch: HEAD is still the branch.
+    package = new_package_name()
+    repo = new_repo(tmp_path, package)
+    git(repo, "checkout", "-q", "-b", "change")
+    (repo / "README.md").write_text("an unrelated change\n")
+    commit(repo, "the change")
+    git(repo, "checkout", "-q", "main")
+    write_package(repo, package, consumer_fields=MISSING_FIELD_CONSUMER_FIELDS)
+    commit(repo, "main carries a difference")
+    git(repo, "checkout", "-q", "change")
+    git(repo, "merge", "-q", "--no-ff", "--no-commit", "main")
+    monkeypatch.syspath_prepend(str(repo / "src"))
+    result = _check(repo, package, ref="main")
+    assert result.exit_code == 0, result.output_lines
+
+
+def test_a_base_with_no_common_ancestor_is_unreadable_not_clean(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    package = new_package_name()
+    repo = new_repo(tmp_path, package)
+    git(repo, "checkout", "-q", "--orphan", "apart")
+    commit(repo, "no shared history")
+    monkeypatch.syspath_prepend(str(repo / "src"))
+    result = _check(repo, package, ref="main")
+    assert result.exit_code == 2
+    assert result.status == "unreadable"

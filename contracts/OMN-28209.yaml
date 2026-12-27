@@ -5,7 +5,7 @@ summary: >-
   queue-place takes the read-first reading of a new version 2 code line as a lab work unit before it sends the model job, and ends
   an already-met line done with one state=already-met row. The step is off until a reading host is set. AC4 is read on the lab after
   the merge of this change and of omnimarket 8615.
-delivers: ["AC1", "AC2", "AC3", "AC5", "AC6"]
+delivers: ["AC1", "AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -23,6 +23,15 @@ requirements:
         statement: 'AC5: the check before sending runs only for a job of RSD version 2 until 40 ready pull requests per version have been read; a control job and a version 1.1 job are sent unchanged -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k presend_only_version_2` fails at the merge base and passes on the change'
       - id: "AC6"
         statement: 'AC6: a line ends already met only with its row written: a refused row places the job as before, a lease another placer took during the reading gets no row, and the lease is renewed before the row for longer than a ledger write may take -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_place_already_met.py -q -k receipt_first` fails at the merge base and passes on the change'
+  - id: "req-omn28209-no-third-empty-job"
+    statement: "queue-place sends no third job for a line whose earlier jobs ended with nothing to change"
+    acceptance:
+      - id: "AC7"
+        statement: 'AC7: a line whose ticket and delivered labels ended done with nothing to change in two jobs in a row is not sent a third time while the quoted criterion lines of those labels are the same; it ends refused with one STATUS row that names both earlier jobs, and a line that names no labels is matched on its ticket and all its quoted criterion lines -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k refused_after_two_empty` fails at the merge base and passes on the change'
+      - id: "AC8"
+        statement: 'AC8: one empty ending, a changed criterion line and any other ending in between each leave the line sent as before, and a replay of the recorded jobs of 2026-12-23 and 2026-12-24 stops at least 50 jobs and none that delivered a pull request -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k empty_endings_replay` fails at the merge base and passes on the change'
+      - id: "AC10"
+        statement: 'AC10: a job counts as ended with nothing to change only when every closing row it wrote says done and none names another check result, and its closing rows count as one job; a line that names no labels is matched only with jobs that named none either or delivered every quoted criterion; a line that continues a pull request is always sent; and a replay of the raw ledger rows of 2026-12-23 and 2026-12-24 stops at least 50 jobs and at most one that delivered a pull request -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k empty_endings_raw_rows` fails at the merge base and passes on the change'
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -91,4 +100,79 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28209 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_place_already_met.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28209-refused-after-two-empty"
+    description: "A line with two empty endings in a row ends refused with one row naming both jobs, and each doubt sends it. The test module does not import at the merge base."
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q -k refused_after_two_empty --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28209-empty-endings-replay"
+    description: "One empty ending, a changed criterion line and another ending in between leave the line sent, and the replay of the recorded jobs stops at least 50 and none that delivered. The test module does not import at the merge base."
+    source: "manual"
+    binds_ac: ["AC8"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q -k empty_endings_replay --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28209-empty-endings-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the new test file passes. It binds no acceptance criterion; AC9 is read on the lab after the merge.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28209 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_refuse_after_two_empty.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28209-empty-endings-deploy"
+    description: >-
+      Deploy-gate evidence: the queue-place step of the lane queue fill changes, and no topic, migration or image is added. Reads the
+      checked-out head.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -F 'empty_endings=empty_endings_reader(' src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py"
+        cwd: "."
+  - id: "dod-omn28209-empty-endings-raw-rows"
+    description: "Every closing row of a job is read, a line without labels and a line that continues a pull request are judged as the criterion says, and the replay of the raw rows stops at least 50 jobs and at most one that delivered. These cases fail at the merge base."
+    source: "manual"
+    binds_ac: ["AC10"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q -k empty_endings_raw_rows --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28209-sender-reads-before-send"
+    description: >-
+      A whole pass of the program that sends queued lines: a NOTHING-CHANGED reading starts no job and records one row, and a line
+      with two empty endings in a row ends refused with no job. These cases fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC1", "AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q -k through_the_sender --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28209-sender-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the sender's test file passes. It binds no acceptance criterion; AC4 and AC9 are read on the
+      lab after the settings are set.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28209 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_sender_reads_before_send_omn28209.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28209-sender-deploy"
+    description: >-
+      Deploy-gate evidence: the launch step of the fill tick pass changes, and no topic, migration or image is added. Reads the
+      checked-out head.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -F 'already_met=read_first_reader(' src/omnimarket/nodes/node_lane_fill_tick_effect/runtime_fill_tick.py"
         cwd: "."

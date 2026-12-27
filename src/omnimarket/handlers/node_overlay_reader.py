@@ -14,6 +14,7 @@ setting and how to supply it. There is no packaged fallback value.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import socket
 import sys
@@ -24,7 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
 import yaml
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from omnimarket.handlers.overlay_store.overlay_errors import (
     NodeOverlayError as NodeOverlayError,
@@ -108,13 +109,13 @@ def find_node_overlay(
 _REFUSED_ROOTS: set[tuple[str, str]] = set()
 
 
-def _process_declared_overlay(
+def find_process_declared_overlay(
     overlay_id: str, environ: Mapping[str, str]
 ) -> Path | None:
     """The first ``<root>/<overlay_id>/overlay.yaml`` under a root the process's own ``ONEX_SKILL_OVERLAY_ROOTS`` names.
 
-    The customer-path read of a process that declares no settings store (OMN-17427). Only the roots the process input
-    names are looked at: no resolver, no store root, no overlay clone. No input, no file.
+    The customer-path file read (OMN-17427, OMN-27465). Only the roots the process input names are looked at: no
+    resolver, no store root, no overlay clone. No input, no file.
     """
     for root in environ.get(OVERLAY_ROOTS_ENV, "").split(os.pathsep):
         if root.strip():
@@ -347,7 +348,9 @@ def load_structured_overlay[ModelT: BaseModel](
         raw = stored
         source = f"settings store overlay {overlay_id}"
     elif not files:
-        declared = _process_declared_overlay(overlay_id, env) if store is None else None
+        declared = (
+            find_process_declared_overlay(overlay_id, env) if store is None else None
+        )
         if declared is None:
             if default is not None:
                 return default
@@ -511,3 +514,26 @@ def resolve_swarm_endpoint_registry_path(default: Path) -> Path:
     return resolve_overlay_file(
         SWARM_REGISTRY_NODE, default, env_var=SWARM_REGISTRY_ENV
     )
+
+
+WRITE_LOGINS_OVERLAY_ID = "node_github_repo_write_effect"
+
+
+class _WriteLogins(BaseModel):
+    """The one key read of the repository write node's document."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    comment_author_logins: tuple[str, ...] = ()
+
+
+def read_write_logins() -> frozenset[str]:
+    """The declared write logins; empty (no writer treatment) when unreadable (OMN-28008)."""
+    try:
+        document = load_structured_overlay(WRITE_LOGINS_OVERLAY_ID, _WriteLogins)
+    except (NodeOverlayError, ValueError) as exc:
+        logging.getLogger(__name__).warning(
+            "write logins unreadable: %s", type(exc).__name__
+        )
+        return frozenset()
+    return frozenset(document.comment_author_logins)

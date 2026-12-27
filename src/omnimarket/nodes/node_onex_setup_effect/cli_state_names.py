@@ -8,7 +8,7 @@ program's own name as a folder or a command name, and the command word "first"
 in ``onex models first``. Anything a person reads comes from
 ``tui_design().words``; the status-word scan in test_model_catalog keeps the
 two lists from becoming one by accident, so a name that happens to read like a
-word lives here, not in ``cli_tui.py``.
+word lives here, not in the files of the onex TUI.
 """
 
 from __future__ import annotations

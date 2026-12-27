@@ -129,7 +129,9 @@ def test_every_dependency_is_pinned_exactly() -> None:
     assert "omninode-claude==0.28.1" in dependencies
     # Amended 2026-12-09 (OMN-25070): omnibase-core 0.47.91, the release that frees `onex uninstall`.
     # Amended 2026-12-15 (OMN-26992): omnibase-core 0.47.93, the core omnibase-infra 0.38.105 locks.
-    assert "omnibase-core==0.47.93" in dependencies
+    # Amended 2026-12-27 (OMN-25070): omnibase-core 0.47.100 and omnibase-infra 0.38.113,
+    # the lowest releases omnimarket allows. Its pyproject.toml says what needs each.
+    assert "omnibase-core==0.47.100" in dependencies
     # Amended 2026-12-09 (OMN-25070, onex 0.0.4): the latest omnibase-infra and
     # omninode-memory releases on PyPI, and the 0.0.4 version.
     # Amended 2026-12-10 (OMN-25070, onex 0.0.5): omnibase-infra 0.38.99, the
@@ -139,7 +141,7 @@ def test_every_dependency_is_pinned_exactly() -> None:
     # Amended 2026-12-15 (OMN-26992): omnibase-infra 0.38.105, the
     # first release that vendors the tenant credentials key slot migration 0011,
     # and omninode-memory 0.18.20, which locks the same core.
-    assert "omnibase-infra==0.38.105" in dependencies
+    assert "omnibase-infra==0.38.113" in dependencies
     assert "omnibase-spi==0.23.16" in dependencies
     assert "omninode-memory==0.18.20" in dependencies
     # Amended 2026-12-15 (OMN-27629 AC10, operator): the next onex release is 0.0.5;
@@ -151,7 +153,13 @@ def test_every_dependency_is_pinned_exactly() -> None:
     # cloud task type picked automatically ship as 0.0.7.
     # Amended 2026-12-19 (OMN-26044, operator): 0.0.7 is on PyPI pinning omnimarket
     # 0.4.356, which lacks the C14 local routing fix, so that fix ships as 0.0.8.
-    assert _project()["version"] == "0.0.8"
+    # Amended 2026-12-24 (OMN-26620, operator): 0.0.8 is on PyPI (2026-12-19) pinning
+    # omnimarket 0.4.357, which still sends a file with secrets to a model, so that fix
+    # (OMN-28180) and the first stages of the onex CLI and TUI work ship as 0.0.9.
+    # Amended 2026-12-25 (OMN-26620, operator): 0.0.9 is on PyPI (2026-12-24) and its update
+    # can take away the onex that works, so the safe update and the rest of the onex CLI
+    # and TUI work ship as 0.0.10.
+    assert _project()["version"] == "0.0.10"
     requirements = [Requirement(str(item)) for item in dependencies]
     assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS | CAPPED_DISTRIBUTIONS
     for requirement in requirements:
@@ -638,17 +646,27 @@ def test_unpinned_pip_resolves_this_release(tmp_path: Path) -> None:
     pip runs on Python 3.12 for the host it runs on. Fails at the merge base:
     with no OpenTelemetry caps pip backtracks the 0.0.5 metadata and resolves
     0.0.4 from the index.
+
+    When the package pins the omnimarket release this checkout becomes, that
+    release is on PyPI only after the merge, so its wheel is built here as well.
     """
     uv = shutil.which("uv")
     assert uv is not None, "uv is not on PATH"
-    built = subprocess.run(
-        [uv, "build", "--wheel", "--out-dir", str(tmp_path / "dist"), str(PACKAGE_DIR)],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=600,
-    )
-    assert built.returncode == 0, built.stderr
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    with MARKET_PYPROJECT.open("rb") as stream:
+        market = tomllib.load(stream)["project"]["version"]
+    sources = [PACKAGE_DIR]
+    if pins["omnimarket"].specifier.contains(market, prereleases=True):
+        sources.append(REPO_ROOT)
+    for source in sources:
+        built = subprocess.run(
+            [uv, "build", "--wheel", "--out-dir", str(tmp_path / "dist"), str(source)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=600,
+        )
+        assert built.returncode == 0, built.stderr
     report = tmp_path / "report.json"
     resolved = subprocess.run(
         [
@@ -702,6 +720,44 @@ def test_the_omnimarket_pin_carries_the_onex_007_code() -> None:
     assert Version(spec[0].version) >= ONEX_007_CODE_RELEASE, (
         f"omnimarket=={spec[0].version} predates the onex 0.0.7 code, "
         f"first released in {ONEX_007_CODE_RELEASE}"
+    )
+
+
+# Added 2026-12-24 (OMN-26620, onex 0.0.9): omnimarket#8535 (a secret file is never sent to a
+# model), #8526, #8699 and #8704 (the first stages of the onex CLI and TUI work) and #8808 (only
+# their owner can read the event files) are first released together in 0.4.361. onex 0.0.8 pins
+# 0.4.357, which has none of them. A constant, as for the fixes around it.
+ONEX_009_CODE_RELEASE = Version("0.4.361")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_onex_009_code() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= ONEX_009_CODE_RELEASE, (
+        f"omnimarket=={spec[0].version} predates the onex 0.0.9 code, "
+        f"first released in {ONEX_009_CODE_RELEASE}"
+    )
+
+
+# Added 2026-12-25 (OMN-26620, onex 0.0.10): omnimarket#8922 (an update that never takes away the
+# onex that works) and the change that brings this line (the exact list of parts, the window of
+# /update and the installer's menu) are first released together in 0.4.363. onex 0.0.9 pins
+# 0.4.361, which has neither. A constant, as for the fixes around it.
+ONEX_010_CODE_RELEASE = Version("0.4.363")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_onex_010_code() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= ONEX_010_CODE_RELEASE, (
+        f"omnimarket=={spec[0].version} predates the onex 0.0.10 code, "
+        f"first released in {ONEX_010_CODE_RELEASE}"
     )
 
 

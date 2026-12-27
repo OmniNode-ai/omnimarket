@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import platform
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
@@ -149,6 +150,11 @@ def test_the_local_reader_reads_total_memory_and_a_swap_rate_from_the_second_rea
     assert first.mem_total_bytes
     assert first.mem_total_bytes >= first.mem_available_bytes
     assert first.swap_in_kb_s is None, "no earlier counters, no rate"
+    if platform.system() == "Darwin":
+        # LocalHostReader samples swap counters only on Linux.
+        assert second.swap_in_kb_s is None
+        assert second.swap_out_kb_s is None
+        return
     assert second.swap_in_kb_s is not None
     assert second.swap_in_kb_s >= 0.0
 

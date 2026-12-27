@@ -11,15 +11,25 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from omnimarket.config.state_root import (
+    OnexStateRootUnconfiguredError,
+    resolve_onex_state_root,
+)
 from omnimarket.handlers.alarm_post_policy import run_ticket_command
 from omnimarket.handlers.alarm_post_policy_source import PostPolicySource
-from omnimarket.handlers.state_path import resolve_state_path
+from omnimarket.handlers.state_path import (
+    resolve_state_path,
+    resolve_state_path_under,
+)
 from omnimarket.models.alarm_post_policy import ModelPostDecision
 from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.inmemory_adapters import (
     InMemoryAlarmChannel,
     InMemoryAlarmLedger,
     InMemoryDeliveryState,
     InMemoryFiveWhysStarter,
+)
+from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.owner_adapters import (
+    delivery_alarm_owners,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.policy_gated_channel import (
     PolicyGatedChannel,
@@ -74,6 +84,7 @@ def _inmemory(
         placement_outage=_placement_outage(
             overlay, InMemoryDeliveryState(), lambda _: InMemoryFiveWhysStarter()
         ),
+        owners=delivery_alarm_owners(),
     )
 
 
@@ -136,6 +147,7 @@ def _runtime(
             overlay.ledger.timeout_seconds,
             socket.gethostname().split(".", 1)[0],
         ),
+        owners=delivery_alarm_owners(),
         state=FileDeliveryState(_state_path(overlay)),
         clock=clock,
         ledger_reader=_ledger_reader(overlay),
@@ -193,10 +205,34 @@ _BACKEND_BUILDERS: dict[
 ] = {"inmemory": _inmemory, "runtime": _runtime}
 
 
+def _under(overlay: ModelDeliveryOverlay, state_root: Path) -> ModelDeliveryOverlay:
+    """``overlay`` with its relative state paths under ``state_root``, when the process declares no state root."""
+    try:
+        resolve_onex_state_root(purpose="node_lab_alarm_deliver_effect state")
+    except OnexStateRootUnconfiguredError:
+        paths = {
+            "state_path": overlay.state_path,
+            "post_policy_state_path": overlay.post_policy_state_path,
+        }
+        return overlay.model_copy(
+            update={
+                key: str(resolve_state_path_under(state_root, value))
+                for key, value in paths.items()
+                if value
+            }
+        )
+    return overlay
+
+
 def build_handler(
-    overlay: ModelDeliveryOverlay, *, clock: Callable[[], datetime] = _utc_now
+    overlay: ModelDeliveryOverlay,
+    *,
+    clock: Callable[[], datetime] = _utc_now,
+    state_root: Path | None = None,
 ) -> HandlerLabAlarmDeliver:
-    """The delivery handler wired to the overlay's backend."""
+    """The delivery handler wired to the overlay's backend; ``state_root`` serves a caller with its own state directory."""
+    if state_root is not None:
+        overlay = _under(overlay, state_root)
     return _BACKEND_BUILDERS[overlay.backend](overlay, clock)
 
 

@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-21124
+title: "omnimarket's context-source results state has_more, entry counts and leg timings"
+summary: >-
+  Core 0.47.100 (omnibase_core#2467) made has_more, entry_counts and leg_timings_ms required on
+  ModelContextSourceResult, the core half of AC6. This change moves omnimarket to that core and makes every
+  context-source result omnimarket builds state the three fields, so omnimarket runs on it. It adapts omnimarket to
+  AC6 and delivers no acceptance criterion of the ticket: AC6 is met in omnibase_core, and AC3 stays with omnibase_spi.
+delivers: []
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn21124-results-state-the-fields
+    statement: Every context-source result omnimarket builds states has_more, entry counts and leg timings.
+    acceptance:
+      - id: AC6
+        statement: "AC6: `ModelContextSourceResult` carries `has_more`, per-source entry counts and per-leg timings as typed fields, and a response that fails validation yields a typed error status, never an empty `resolved` -- falsifier: a result without those fields validates, or an invalid response becomes an empty result."
+evidence_requirements:
+  - kind: tests
+    description: The context-source handler tests pass on core 0.47.100.
+    command: uv run --frozen pytest tests/unit/nodes/node_context_source_guidance_effect tests/unit/nodes/node_context_source_ledger_effect tests/unit/nodes/node_context_source_repo_doctrine_effect tests/unit/nodes/node_context_source_work_state_effect tests/nodes/node_session_context_sources_effect tests/nodes/node_context_pack_orchestrator -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn21124-handlers-state-the-fields
+    description: >-
+      On core 0.47.100, where a result without the three fields fails validation, the six context-source handlers'
+      tests pass, and the repository doctrine source says has_more exactly when its rulings cap drops a ruling. It is
+      evidence for omnimarket's side of AC6 only; AC6 itself is delivered in omnibase_core.
+    binds_ac: [AC6]
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_context_source_guidance_effect tests/unit/nodes/node_context_source_ledger_effect tests/unit/nodes/node_context_source_repo_doctrine_effect tests/unit/nodes/node_context_source_work_state_effect tests/nodes/node_session_context_sources_effect tests/nodes/node_context_pack_orchestrator -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn21124-integration-proof
+    description: On a lab host, at the pushed sha, the context-source handler tests pass through the lab work unit. It binds no acceptance criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-21124 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_context_source_guidance_effect tests/unit/nodes/node_context_source_ledger_effect tests/unit/nodes/node_context_source_repo_doctrine_effect tests/unit/nodes/node_context_source_work_state_effect tests/nodes/node_session_context_sources_effect tests/nodes/node_context_pack_orchestrator -q --no-cov -n 0 -p no:randomly
+        cwd: .

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from datetime import timedelta
 from pathlib import Path
 from typing import cast
 
@@ -43,6 +44,10 @@ from omnimarket.nodes.node_event_emit_effect.handlers.handler_event_emit_effect 
     HandlerEventEmitEffect,
 )
 from tests.cli.agent_message_fakes import FIXED_NOW
+from tests.unit.nodes.node_agent_message_effect.agent_directory_fakes import (
+    FakeAgentDirectory,
+    make_agent,
+)
 from tests.unit.nodes.node_agent_message_effect.conftest import FakeBus
 
 pytestmark = pytest.mark.unit
@@ -62,9 +67,7 @@ def bus() -> FakeBus:
 @pytest.fixture
 def handler(bus: FakeBus, tmp_path: Path) -> HandlerAgentMessage:
     emitter = HandlerEventEmitEffect(publish_adapter=bus, spool_dir=tmp_path / "spool")
-    return HandlerAgentMessage(
-        emitter=emitter, bus=bus, read_window_seconds=0.05, quiet_gap_seconds=0.02
-    )
+    return HandlerAgentMessage(emitter=emitter, bus=bus)
 
 
 def _message(**updates: object) -> ModelAgentMessage:
@@ -202,3 +205,46 @@ def test_the_client_kinds_and_platforms_are_the_nodes() -> None:
 
     assert EnumAgentMessageKind is NodeKind
     assert EnumAgentMessagePlatform is NodePlatform
+
+
+def test_a_stable_id_keeps_one_event_id_across_a_resend(
+    handler: HandlerAgentMessage,
+) -> None:
+    first = _run_send(handler, _message(stable_id="relay:m1"))
+    again = _run_send(
+        handler,
+        _message(stable_id="relay:m1", sent_at=FIXED_NOW + timedelta(seconds=30)),
+    )
+    assert first == again
+    read = _run_read(handler, ModelAgentMessageQuery(to="lane-b", thread="thread-1"))
+    assert [m.message_id for m in read] == [first]
+
+
+def test_a_read_carries_whether_each_message_verified(
+    handler: HandlerAgentMessage,
+) -> None:
+    _run_send(handler, _message())
+    [read] = _run_read(handler, ModelAgentMessageQuery(to="lane-b", thread="thread-1"))
+    assert read.sender_verified is False
+
+
+def test_a_read_of_a_signed_message_says_it_verified(
+    bus: FakeBus, tmp_path: Path
+) -> None:
+    agent = make_agent("lane-a", "User:test-lane-a")
+    directory = FakeAgentDirectory(
+        registered={agent.name: agent.registered()},
+        held_keys={agent.name: agent.signing_key()},
+    )
+    signer = HandlerAgentMessage(
+        emitter=HandlerEventEmitEffect(
+            publish_adapter=bus, spool_dir=tmp_path / "signed-spool"
+        ),
+        bus=bus,
+        registry=directory,
+        signing_keys=directory,
+        login_principal=lambda: None,
+    )
+    _run_send(signer, _message())
+    [read] = _run_read(signer, ModelAgentMessageQuery(to="lane-b", thread="thread-1"))
+    assert read.sender_verified is True

@@ -4,10 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-27896"
 title: "Ledger cut-over: every reader reads the database and the writer stops writing the file"
 summary: >-
-  The work ledger read node is what every reader asks once the file is gone, so it must answer a point query fast.
-  A read process now parses the node contract once, skips the SPI protocol import and asks point pages for lines
-  only. This change is part of AC1; the reader default flip and the end of the file write land in their own changes.
-delivers: ["AC6"]
+  This change delivers AC14: the census node has a run mode that starts every listed reader command with the ledger
+  path variable naming a file that does not exist, and is red when one does not answer from another source.
+delivers: ["AC14"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -32,12 +31,34 @@ requirements:
     acceptance:
       - id: "AC6"
         statement: "AC6: the settings store wiring logs one line naming the store it reads and no address or credential -- falsifier: uv run pytest tests/unit/handlers/test_overlay_store_wiring_log_omn27896.py -q fails at the merge base and passes on the change"
+  - id: "req-omn27896-reconcile-reads-pin-target"
+    statement: >-
+      The host reconcile and the venv tool hold the dispatch venv to one target.
+    acceptance:
+      - id: "AC8"
+        statement: "AC8: the host reconcile judges the dispatch venv omnimarket commit against the venv tool's pin target, so a live declared branch install is not a failure -- falsifier: uv run pytest tests/test_host_reconcile_declared_branch_install.py -q fails at the merge base and passes on the change"
+  - id: "req-omn27896-reader-run-no-file"
+    statement: >-
+      Every listed reader command is started with no ledger file and judged by what it answers.
+    acceptance:
+      - id: "AC14"
+        statement: "AC14: node_work_ledger_file_census_effect has a run mode that starts every reader command its overlay lists with the ledger path variable naming a file that does not exist, one placement up to its brief check among them, and is red when one ends with a file or attribute error, answers no row, or is a counted opener with no listed command -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_file_census_effect/test_reader_run_missing_file_omn27896.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn27896-reconcile-declared-branch-install"
+    description: >-
+      A live declaration is the venv target; an expired one falls back to the clone head; a commit that is neither is
+      still a failure. The first case fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC8"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_host_reconcile_declared_branch_install.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn27896-read-process-start"
     description: >-
       A read process parses the node contract once and imports no SPI protocol package, and a point page asked for
@@ -143,4 +164,25 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/settings_store/test_store_wiring.py tests/unit/handlers/test_overlay_store_wiring_log_omn27896.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27896-reader-run-missing-file"
+    description: >-
+      The run mode starts real reader processes with the path variable naming a missing file and is red on a file or
+      attribute error, no row, a stale row, or a counted opener with no listed command. The test file is absent at
+      the merge base, so the check fails there.
+    source: "manual"
+    binds_ac: ["AC14"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_file_census_effect/test_reader_run_missing_file_omn27896.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: dod-omn27896-deploy-reader-run-head-content
+    description: >-
+      Deploy-gate evidence: the census node gains one handler run from its own command; no topic, migration or image
+      is added. Reads the pushed head's handler.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_work_ledger_file_census_effect/handlers/handler_reader_run.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "class HandlerReaderRun" > /dev/null'
         cwd: "."

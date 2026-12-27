@@ -33,7 +33,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.models import (
     ModelHostCapacityAdvertisement,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 # The h101 and h053 rows as the launcher's table carried them, `fallback_targets` written inline.
 RECORDED_TABLE = """\

@@ -63,4 +63,10 @@ stores:
     pod: example-keys-dev-pg-0
   key_store_stability:
     pod: example-keys-stability-pg-0
+  # optional: the workflow server's SQLite file, copied from inside its pod and restored on the store host
+  temporal_store:
+    namespace: example-workflow-namespace
+    pod: example-workflow-server-0
+    container: example-workflow-server
+    path: /var/lib/example-workflow-server/server.db
 timeout_seconds: 900

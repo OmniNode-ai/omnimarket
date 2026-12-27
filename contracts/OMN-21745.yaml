@@ -24,7 +24,20 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+delivers:
+- AC2
+- AC3
 dod_evidence:
+- id: dod-omn21745-binding-module-sites
+  description: The gateway terminal wiring, the hostile reviewer orchestrator and the workflow gateway dependencies take their handlers from their nodes' binding modules; the contracts_and_di check reports no handler_hand_construction on the three modules.
+  source: manual
+  binds_ac:
+  - AC2
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/test_cdi_slice_handler_binding_sites.py -q --no-cov --tb=line
+    cwd: .
 - id: dod-omn21745-slice-check-clean
   description: The contracts_and_di check reports no handler_hand_construction finding on any __main__.py of the twenty-six slice nodes.
   source: manual

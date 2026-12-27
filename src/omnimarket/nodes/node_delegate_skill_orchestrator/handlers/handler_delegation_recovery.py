@@ -4,6 +4,7 @@
 
 import logging
 from datetime import UTC, datetime
+from functools import partial
 from uuid import UUID
 
 from omnibase_core.models.delegation.wire import (
@@ -27,6 +28,7 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_r
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_claim import (
     ProtocolDelegationRecoveryPort,
+    claim_store_call,
     resolve_delegation_claim_store,
 )
 
@@ -46,17 +48,21 @@ class HandlerDelegationRecovery:
             self._port = resolve_delegation_claim_store()
         # The inner workflow has several bus hops, so its final event's parent
         # is not the initial command. Join only an unambiguous correlation.
-        claims = self._port.pending_claims(correlation_id=result.correlation_id)
+        claims, _ = await claim_store_call(
+            partial(self._port.pending_claims, correlation_id=result.correlation_id)
+        )
         if len(claims) != 1:
             if not claims:
-                self._keep_if_run_closed(result)
+                await claim_store_call(partial(self._keep_if_run_closed, result))
             return None
         claim = claims[0]
         ctx = claim.context
         now = datetime.now(UTC)
         if now >= ctx.deadline_at:
             # OMN-28167: past the budget and not yet closed: keep the answer.
-            self._keep(result, claim.delivery_id, ctx.tenant_id)
+            await claim_store_call(
+                partial(self._keep, result, claim.delivery_id, ctx.tenant_id)
+            )
             return None
         if (
             ctx.request is None
@@ -84,7 +90,8 @@ class HandlerDelegationRecovery:
                 execution_duration_ms=max(
                     0, int((now - claim.claimed_at).total_seconds() * 1000)
                 ),
-                budget_evidence=result.budget_evidence,
+                budget_evidence=result.budget_evidence or ctx.budget_evidence,
+                budget_source=ctx.budget_source,
             )
         ).model_copy(
             update={
@@ -94,12 +101,16 @@ class HandlerDelegationRecovery:
                 "session_id": ctx.session_id,
             }
         )
-        outcome = self._port.record_terminal(
-            delivery_id=claim.delivery_id,
-            terminal={
-                "cls": type(terminal).__name__,
-                "data": terminal.model_dump(mode="json"),
-            },
+        record: dict[str, object] = {
+            "cls": type(terminal).__name__,
+            "data": terminal.model_dump(mode="json"),
+        }
+        outcome, _ = await claim_store_call(
+            partial(
+                self._port.record_terminal,
+                delivery_id=claim.delivery_id,
+                terminal=record,
+            )
         )
         return terminal if outcome.won else None
 

@@ -3,8 +3,8 @@
 name: node_work_ledger_history_import_effect
 node_type: effect
 runtime_profiles: [effects]
-contract_version: {major: 1, minor: 0, patch: 0}
-node_version: "1.0.0"
+contract_version: {major: 1, minor: 1, patch: 0}
+node_version: "1.1.0"
 description: >-
   Runs the work-ledger history import (plan task L3, OMN-19609) from a bus command: it reads the archive splits and the live
   ledger file in file order, plans the rows the store lacks, and with apply writes them with source archive-import and a
@@ -38,9 +38,12 @@ descriptor:
   runtime_profiles:
     - effects
 inputs:
-  ledger_path: {type: str, required: true, description: The live markdown ledger file.}
+  ledger_path: {type: str, required: false, description: The live markdown ledger file; give this or plan.}
+  plan: {type: ModelHistoryImportPlan, required: false, description: Rows planned on the host that holds the files; give this or ledger_path.}
   archive_dir: {type: str, required: false, description: Archive splits; empty means the archive directory beside the ledger.}
   ledger_id: {type: str, required: false, description: The ledger id the rows are stored under.}
+  split_into: {type: str, required: false, description: Directory for one request per window of the plan; touches no database.}
+  rows_per_request: {type: int, required: false, description: With split_into, the rows one request carries.}
   since: {type: str, required: false, description: First UTC day to import (YYYY-MM-DD).}
   days: {type: int, required: false, description: With since, how many UTC days; 0 means to the end of the history.}
   commit_every: {type: int, required: false, description: Rows per transaction.}
@@ -52,18 +55,30 @@ outputs:
   exit_code: {type: int}
   state: {type: str}
   planned_rows: {type: int}
+  requests_written: {type: int}
   inserted_rows: {type: int}
   parity_exact: {type: bool}
+  file_sha256: {type: str}
+  database_rows: {type: int}
+  database_sha256: {type: str}
   log_line: {type: str}
   error_message: {type: str}
 terminal_event: onex.evt.omnimarket.work-ledger-history-import-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.work-ledger-history-import-requested.v1
+  # Run once per history load, on the host that holds the files.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_work_ledger_history_import_effect < request.json
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.work-ledger-history-import-requested.v1
   publish_topics:
     - onex.evt.omnimarket.work-ledger-history-import-completed.v1
+# The host holding the files splits them (split_into) and sends each request; that load is the ticket's criterion.
+caller_owed:
+  ticket: OMN-21947
+  criterion: AC5
 externally_consumed_topics:
   - onex.evt.omnimarket.work-ledger-history-import-completed.v1
 # The broker grants the node's two topics need (coverage gate): the runtime login reads the request and writes the answer.

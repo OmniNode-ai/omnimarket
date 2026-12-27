@@ -448,11 +448,9 @@ class HandlerBrokerLag:
     def _over_ceiling(self, readings: Sequence[ModelGroupReading]) -> tuple[str, ...]:
         """One alarm line per read group whose lag is above the overlay's declared ceiling (OMN-26609).
 
-        The bound and the owner are the overlay's data; with no ``lag.ceiling`` block nothing is over.
+        The bound and the owner are the overlay's data.
         """
         ceiling = self._overlay.lag.ceiling
-        if ceiling is None:
-            return ()
         return tuple(
             f"{r.group}: lag {r.lag} is over the declared ceiling {ceiling.max_lag} (owner {ceiling.owner})"
             for r in readings
@@ -619,10 +617,7 @@ class HandlerBrokerLag:
             return self._with_delivery_failure(
                 result, (), f"delivery-unavailable:{type(exc).__name__}"
             )
-        entries = tuple(
-            f"{d.key} channel={d.channel.value} ledger={d.ledger.value}"
-            for d in reply.deliveries
-        )
+        entries = tuple(d.line() for d in reply.deliveries)
         if reply.outcome is EnumDeliveryOutcome.FAILED:
             return self._with_delivery_failure(
                 result, entries, f"delivery-failed:{reply.failure}"

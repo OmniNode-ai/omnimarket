@@ -24,6 +24,7 @@ from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection 
     ModelDelegateSkillTerminalProjection,
     ModelTaskDelegatedSavingsSource,
 )
+from omnimarket.nodes.node_projection_savings import savings_amounts
 from omnimarket.nodes.node_projection_savings.handlers.handler_savings import (
     SAVINGS_METHOD_VALUES,
     USAGE_SOURCE_VALUES,
@@ -277,9 +278,7 @@ class HandlerProjectionSavings:
             "session_id": event.session_id,
             "model_local": event.model_local,
             "model_cloud_baseline": event.model_cloud_baseline,
-            "local_cost_usd": event.local_cost_usd,
-            "cloud_cost_usd": event.cloud_cost_usd,
-            "savings_usd": event.savings_usd,
+            **savings_amounts.stored_savings_columns(event),
             "repo_name": event.repo_name,
             "machine_id": event.machine_id,
             "created_at": now,
@@ -337,9 +336,7 @@ class HandlerProjectionSavings:
             "session_id": str(projection.session_id),
             "model_local": projection.model_local,
             "model_cloud_baseline": projection.model_cloud_baseline,
-            "local_cost_usd": projection.local_cost_usd,
-            "cloud_cost_usd": projection.cloud_cost_usd,
-            "savings_usd": projection.savings_usd,
+            **savings_amounts.stored_savings_columns(projection),
             "repo_name": projection.repo_name,
             "machine_id": (
                 str(projection.machine_id)

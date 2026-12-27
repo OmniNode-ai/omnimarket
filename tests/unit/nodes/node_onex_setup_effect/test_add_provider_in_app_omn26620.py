@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
+from tests.unit.nodes.node_onex_setup_effect import tui_parts
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     app,
     command,
@@ -73,8 +74,9 @@ async def _open_key_window(pilot, the_app, *, open_page: bool = True) -> None:
 
 def test_no_guided_setup_binding() -> None:
     """G2: no screen binds Ctrl+G or `a`, and the app has no wizard to run."""
-    for name in dir(cli_tui):
-        screen = getattr(cli_tui, name)
+    for name, screen in [
+        one for part in tui_parts.modules() for one in vars(part).items()
+    ]:
         if isinstance(screen, type) and hasattr(screen, "BINDINGS"):
             for binding in getattr(screen, "BINDINGS", ()):
                 keys = getattr(binding, "key", "")

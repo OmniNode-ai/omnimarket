@@ -5,7 +5,8 @@
 Nothing here has a default: the contract names the audience and every attribute and claim, and a block missing one is
 refused. The attribute names are the user attributes the sign-in client's mappers read; the claim names and the audience
 are the ones the runtime edge's identity resolver checks on a bearer token (its overlay's ``audience``,
-``tenant_id_claim`` and ``tenant_slug_claim``). A seam test holds each pair against the repo's own copies.
+``tenant_id_claim`` and ``tenant_slug_claim``), plus ``principal_id``, which onex-api's signed-in reads require
+(OMN-27397). A seam test holds each pair against the repo's own copies.
 """
 
 from __future__ import annotations
@@ -21,8 +22,10 @@ class ModelTenantBinding(BaseModel):
     audience: str = Field(min_length=1)
     tenant_id_attribute: str = Field(min_length=1)
     tenant_slug_attribute: str = Field(min_length=1)
+    principal_id_attribute: str = Field(min_length=1)
     tenant_id_claim: str = Field(min_length=1)
     tenant_slug_claim: str = Field(min_length=1)
+    principal_id_claim: str = Field(min_length=1)
     required_provisioning_state: str = Field(min_length=1)
 
 

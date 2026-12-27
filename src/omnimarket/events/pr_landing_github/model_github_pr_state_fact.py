@@ -54,10 +54,10 @@ def _head_sha(value: str, context: str) -> str:
     return value
 
 
-def _base_sha(base: object) -> str | None:
-    """The REST base's sha when it is a full sha; anything else is unknown."""
-    value = base.get("sha") if isinstance(base, dict) else None
-    return value if isinstance(value, str) and _FULL_SHA.match(value) else None
+def _base_sha(base: object, key: str = "sha") -> str | None:
+    """A missing or malformed target revision cannot authorize a mutation."""
+    value = base.get(key) if isinstance(base, dict) else None
+    return value if isinstance(value, str) and _FULL_SHA.fullmatch(value) else None
 
 
 def _label_names(nodes: object, context: str) -> tuple[str, ...]:
@@ -88,9 +88,8 @@ class ModelGithubPrStateFact(BaseModel):
         default=None,
         pattern=r"^[0-9a-f]{40}$",
         description=(
-            "The base branch's head as the REST read reported it (OMN-20750): "
-            "a conflict request is keyed on (PR, head, base head). None from "
-            "the GraphQL policy read, which does not ask for it."
+            "The base branch tip reported alongside this head in the REST pull "
+            "or GraphQL policy read. None when the tip could not be established."
         ),
     )
     draft: bool
@@ -187,6 +186,7 @@ class ModelGithubPrStateFact(BaseModel):
             pr_number=number,
             head_sha=_head_sha(_require_str(pr, "headRefOid", pctx), pctx),
             base_ref=_require_str(pr, "baseRefName", pctx),
+            base_sha=_base_sha(pr, "baseRefOid"),
             draft=_require_bool(pr, "isDraft", pctx),
             title=_require_str(pr, "title", pctx),
             labels=_label_names(labels, pctx),

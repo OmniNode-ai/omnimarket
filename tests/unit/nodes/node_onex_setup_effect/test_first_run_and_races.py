@@ -22,13 +22,13 @@ from textual.widgets import DataTable, Static
 from omnimarket.cli.cli_metering import metering_command
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
-    DashboardScreen,
     DelegationScreen,
     ModelPickScreen,
     ModelTuiStatus,
     OnexTui,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
+from omnimarket.nodes.node_onex_setup_effect.tui_output import OutputPane
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
     _root,
     _Runner,
@@ -184,10 +184,8 @@ async def test_metering_on_a_new_install_says_no_usage_yet(tmp_path) -> None:
         await _type(pilot, "/metering")
         await pilot.press("enter")
         await _settle(pilot, 8)
-        # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
-        assert isinstance(app.screen, DashboardScreen)
-        note = " ".join(
-            str(app.screen.query_one("#usage-note", Static).render()).split()
-        )
-    assert cli_tui._say("problem_metering") not in note, note
-    assert cli_tui._say("metering_empty") in note, note
+        # AC206: it prints the numbers under the prompt, or says there are none.
+        assert len(app.screen_stack) == 1, app.screen
+        said = " ".join(app.query_one("#output", OutputPane).blocks[-1].plain.split())
+    assert cli_tui._say("problem_metering") not in said, said
+    assert cli_tui._say("metering_empty") in said, said

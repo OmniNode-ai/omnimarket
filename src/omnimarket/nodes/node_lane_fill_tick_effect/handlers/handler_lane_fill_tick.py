@@ -22,15 +22,19 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LaneQueueInputError,
+    ModelLaneRows,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
     ModelFloorBackfillRequest,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
+    EnumLaneBoundSource,
     EnumLaneFillRefusal,
     ModelLaneFillRefusal,
     ModelLaneFillTickRequest,
     ModelLaneFillTickResult,
+    ModelPreviousPass,
+    ModelQueueLow,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_tick import (
     ProtocolFloorKeeper,
@@ -46,6 +50,45 @@ from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_ti
 SETTINGS_ABSENT_TEXT = "holds none"
 #: A placer factory that finds this host without the runner starts its text with this.
 RUNNER_ABSENT_PREFIX = "runner:"
+
+
+def _not_a_worker(name: str, prefixes: tuple[str, ...]) -> bool:
+    """Whether a running lane is no worker: a live run no claim names is known by its run id (``rlane-<lane>-<hex>``)."""
+    return name.removeprefix("rlane-").startswith(prefixes)
+
+
+def _ended_since(
+    previous: ModelPreviousPass | None,
+    lanes: ModelLaneRows,
+    settled: Sequence[str],
+    not_workers: tuple[str, ...],
+) -> int:
+    """The remote lanes that ended since the previous pass: a TERMINAL it did not read, or one this pass writes.
+
+    Only a lane that could have been counted as running is one: its CLAIM names a host, and no newer CLAIM of it is open.
+    With no previous pass there is nothing to count from.
+    """
+    if previous is None:
+        return 0
+    closed = {
+        claim.lane
+        for claim in lanes.remote_claims
+        if (end := lanes.terminal_at.get(claim.lane)) is not None
+        and end >= claim.at
+        and end > previous.read_at
+    }
+    gone = (closed | set(settled)) - set(previous.settled)
+    return len([lane for lane in gone if not _not_a_worker(lane, not_workers)])
+
+
+def _placed_since(
+    lanes: ModelLaneRows, since: datetime, not_workers: tuple[str, ...]
+) -> int:
+    """The remote worker lanes whose newest CLAIM is after ``since``: the placements of that time."""
+    return sum(
+        claim.at > since and not _not_a_worker(claim.lane, not_workers)
+        for claim in lanes.remote_claims
+    )
 
 
 def _left(lane: str, reason: str) -> str:
@@ -74,6 +117,15 @@ class HandlerLaneFillTick:
         placement_seconds: int,
         read_p0: Callable[[], Sequence[str]],
         keep_floor: ProtocolFloorKeeper,
+        read_previous: Callable[[], ModelPreviousPass | None],
+        keep_previous: Callable[[ModelPreviousPass], None],
+        stage: Callable[[str], None] = lambda _text: None,
+        runner_fit: Callable[[], int | None] = lambda: None,
+        stored_min_lanes: int | None = None,
+        stored_max_lanes: int | None = None,
+        queue_low_seconds: int | None = None,
+        read_stored: Callable[[], int | None] = lambda: None,
+        not_workers: tuple[str, ...] = (),
     ) -> None:
         self._read_settings = read_settings
         self._read_lanes = read_lanes
@@ -90,6 +142,15 @@ class HandlerLaneFillTick:
         self._placement_seconds = placement_seconds
         self._read_p0 = read_p0
         self._keep_floor = keep_floor
+        self._read_previous = read_previous
+        self._keep_previous = keep_previous
+        self._stage = stage
+        self._runner_fit = runner_fit
+        self._stored_min_lanes = stored_min_lanes
+        self._stored_max_lanes = stored_max_lanes
+        self._queue_low_seconds = queue_low_seconds
+        self._read_stored = read_stored
+        self._not_workers = not_workers
 
     def _placeable(self) -> tuple[int, float]:
         """The lines this pass can still start, in whole waves, and the seconds left until its last start time."""
@@ -98,7 +159,31 @@ class HandlerLaneFillTick:
             return 0, left
         return self._wave_size * (1 + int(left // self._placement_seconds)), left
 
+    def _queue_low(self, lanes: ModelLaneRows, placed: int) -> ModelQueueLow | None:
+        """The warning, when the lines left stored are fewer than the lanes placed in the warning time."""
+        if self._queue_low_seconds is None:
+            return None
+        # The lane rows reach no further back than the lookback, so a longer time would count short.
+        seconds = min(self._queue_low_seconds, self._lookback_seconds)
+        since = self._now - timedelta(seconds=seconds)
+        placements = placed + _placed_since(lanes, since, self._not_workers)
+        stored = self._read_stored()
+        if stored is None or stored >= placements:
+            return None
+        return ModelQueueLow(stored=stored, placements=placements, seconds=seconds)
+
     def handle(self, request: ModelLaneFillTickRequest) -> ModelLaneFillTickResult:
+        # The settings store's floor and ceiling win; the command line holds only for a bound the store holds none of.
+        min_lanes, floor_source = request.min_lanes, EnumLaneBoundSource.COMMAND_LINE
+        if self._stored_min_lanes is not None:
+            min_lanes, floor_source = self._stored_min_lanes, EnumLaneBoundSource.STORE
+        max_lanes, ceiling_source = request.max_lanes, EnumLaneBoundSource.COMMAND_LINE
+        if self._stored_max_lanes is not None:
+            max_lanes, ceiling_source = (
+                self._stored_max_lanes,
+                EnumLaneBoundSource.STORE,
+            )
+
         def refused(
             kind: EnumLaneFillRefusal,
             detail: str,
@@ -107,7 +192,9 @@ class HandlerLaneFillTick:
             running: int = 0,
         ) -> ModelLaneFillTickResult:
             return ModelLaneFillTickResult(
-                min_lanes=request.min_lanes,
+                min_lanes=min_lanes,
+                floor_source=floor_source,
+                ceiling_source=ceiling_source,
                 ceiling=ceiling,
                 running=running,
                 room=0,
@@ -130,7 +217,9 @@ class HandlerLaneFillTick:
                 else EnumLaneFillRefusal.STORE_UNAVAILABLE
             )
             return refused(kind, str(exc))
-        ceiling = min(request.max_lanes, settings.max_running_lanes)
+        ceiling = min(max_lanes, settings.max_running_lanes)
+        if settings.max_running_lanes < max_lanes:
+            ceiling_source = EnumLaneBoundSource.STORE
 
         # A minute ahead, so a row stamped by a host whose clock runs fast is inside the last window.
         until = self._now + timedelta(minutes=1)
@@ -144,13 +233,22 @@ class HandlerLaneFillTick:
             return refused(
                 EnumLaneFillRefusal.LANES_UNREADABLE, str(exc), ceiling=ceiling
             )
-        running = len(settled.running)
+        others = sum(_not_a_worker(name, self._not_workers) for name in settled.running)
+        running = len(settled.running) - others
         reading: dict[str, Any] = {
+            "not_workers": others,
             "live": settled.live,
             "unread_hosts": settled.unread,
             "settled_lanes": tuple(f"{e.lane}:{e.outcome}" for e in settled.endings),
         }
-        room = max(0, min(request.min_lanes, ceiling) - running)
+        self._stage(f"lanes-read running={running}")
+        floor_bound = min(min_lanes, ceiling)
+        endings = tuple(e.lane for e in settled.endings)
+        ended = _ended_since(self._read_previous(), lanes, endings, self._not_workers)
+        # Lanes end faster than passes come, so filling to the floor alone leaves the average under it (OMN-28003 AC11).
+        # A count at the floor with lanes ending is under it before the next pass, so it replaces them too (OMN-19998).
+        free = max(0, ceiling - running - others)
+        room = max(0, min(free, floor_bound - running + ended))
 
         try:
             placer = self._make_placer(settings)
@@ -166,10 +264,13 @@ class HandlerLaneFillTick:
 
         if request.dry_run:
             return ModelLaneFillTickResult(
-                min_lanes=request.min_lanes,
+                min_lanes=min_lanes,
+                floor_source=floor_source,
+                ceiling_source=ceiling_source,
                 ceiling=ceiling,
                 running=running,
                 room=room,
+                ended=ended,
                 leased=0,
                 placed=0,
                 pending=0,
@@ -185,12 +286,25 @@ class HandlerLaneFillTick:
                 f"with {room} under the floor"
             )
         room = min(room, capacity)
+        width = max(0, ceiling - running - others)
+        # Each placement leaves a runner in this pod, so the pass starts no more than its memory holds (AC12).
+        fit = self._runner_fit()
+        if fit is not None:
+            if room and not fit:
+                late = f"no placement can start: the pod's memory holds no runner, with {room} under the floor"
+            room, width = min(room, fit), min(width, fit)
         # Lines the brief rules refuse place nothing, so the pass leases more than its room and stops when the room is full.
         lease = room * self._lease_factor
 
+        self._stage(
+            f"placement-start room={room} fit={'unbounded' if fit is None else fit}"
+        )
         try:
-            plan = self._plan(lease, lanes)
-            launched = self._launch(plan, placer, room)
+            # The plan's ticket fence reads the running lanes the hosts report, as the count does.
+            plan = self._plan(lease, lanes._replace(running=frozenset(settled.running)))
+            # The floor is the target and the ceiling the bound: lines are tried side by side up to the ceiling's room, so the
+            # refused ones of a wave cost no second wave inside the pass's short start window (OMN-19998).
+            launched = self._launch(plan, placer, room, width)
         except LaneQueueError as exc:
             return self._floor_of_refusal(
                 refused(
@@ -202,10 +316,13 @@ class HandlerLaneFillTick:
                 request,
             )
         result = ModelLaneFillTickResult(
-            min_lanes=request.min_lanes,
+            min_lanes=min_lanes,
+            floor_source=floor_source,
+            ceiling_source=ceiling_source,
             ceiling=ceiling,
             running=running,
             room=room,
+            ended=ended,
             leased=plan.leased,
             placed=launched.placed,
             pending=plan.pending,
@@ -215,15 +332,20 @@ class HandlerLaneFillTick:
             placed_lanes=tuple(
                 p.lane for p in launched.placements if p.outcome == "placed"
             ),
-            queue_empty=running + launched.placed < request.min_lanes
-            and plan.pending == 0,
+            queue_empty=running + launched.placed < min_lanes and plan.pending == 0,
             shortfall=late or launched.shortfall,
             **reading,
         )
+        self._stage(
+            f"placement-done leased={plan.leased} placed={launched.placed} "
+            f"pending={plan.pending - launched.placed}"
+        )
+        self._keep_previous(ModelPreviousPass(read_at=self._now, settled=endings))
+        self._stage("backfill-start")
         floor = self._keep_floor(
             ModelFloorBackfillRequest(
                 count=running + launched.placed,
-                floor=min(request.min_lanes, ceiling),
+                floor=floor_bound,
                 pending=plan.pending - launched.placed,
                 unfilled=max(0, room - launched.placed),
                 claimed_tickets=tuple(sorted(lanes.claimed_tickets)),
@@ -233,9 +355,12 @@ class HandlerLaneFillTick:
                 ),
             )
         )
+        self._stage(f"backfill-done stored={len(floor.stored)}")
         return result.model_copy(
             update={
                 "floor": floor,
+                # Read after the floor step, so the lines it stored count.
+                "queue_low": self._queue_low(lanes, launched.placed),
                 "queue_empty": result.queue_empty and not floor.stored,
             }
         )
@@ -249,7 +374,7 @@ class HandlerLaneFillTick:
         floor = self._keep_floor(
             ModelFloorBackfillRequest(
                 count=result.running,
-                floor=min(request.min_lanes, result.ceiling),
+                floor=min(result.min_lanes, result.ceiling),
                 pending=0,
                 refusal=result.refusal.kind.value,
             )

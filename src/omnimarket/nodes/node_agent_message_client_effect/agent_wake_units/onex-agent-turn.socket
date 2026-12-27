@@ -1,0 +1,16 @@
+# The turn socket of one agent (OMN-28238), installed as onex-<agent>-turn.socket: whoever may connect may ask
+# for one turn, so it is owned by the waker's account (a path) or limited to the waker's host address (a port).
+# Placeholders: the listen address (a unix path or address:port) and the access lines that limit it.
+[Unit]
+Description=Turn socket of @AGENT@
+
+[Socket]
+# The address may not be there yet at boot: bind before it exists (OMN-28167). No network-online ordering, it cycles with sockets.target.
+FreeBind=yes
+ListenStream=@LISTEN@
+@ACCESS@
+Accept=yes
+MaxConnections=1
+
+[Install]
+WantedBy=sockets.target

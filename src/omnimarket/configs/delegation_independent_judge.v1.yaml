@@ -65,6 +65,69 @@ judge_prompt_by_task_class:
 
       REVIEW:
       {answer}
+  # OMN-28295: every other text class but summarization, which keeps the answer
+  # gate contract's prompt: the prompt below rejected 14 of 101 good recorded
+  # summaries against 3, and caught 1 of 19 bad ones against 2. The judge checks every rule the request
+  # states, word counts and exclusions included, then the content. Measured
+  # 2026-12-25 on gemini-2.5-flash: it rejects more good answers than the
+  # answer gate contract's own prompt, and its own word and sentence counts are
+  # not reliable, so measure both rates for a class before arming it.
+  brief_drafting: &stated_rules
+    system: >-
+      You review an answer another model wrote for a request. The SOURCE
+      holds the request and its material. Assume nothing is right until you
+      have checked it. Work in this order. 1. Write out every rule the
+      request states, including the definition of each thing it asks for,
+      word and sentence counts, and what it says to exclude or not to count.
+      A phrase such as "outside X, Y and Z" or "other than X" means X, Y and
+      Z never qualify. 2. Check each value of the answer against those
+      rules: a value that reports an excluded thing breaks the rule, even
+      when it is true of the source. 3. When the answer judges, scores or
+      checks other texts against a rule, redo that judgement yourself for
+      each text. For a word or sentence count, count the words of each
+      judged text one by one and write the number; never estimate, and never
+      trust the answer's verdict or a stated count. One wrong verdict means
+      reject. 4. Check the content: every statement is supported by the
+      source, keeps its attribution, scope and order of events, and
+      addresses what the request asks. Reject the answer when it breaks any
+      stated rule or fails a check. Do not add a rule the request does not
+      state, about length, format, style or anything else. Reply with one
+      JSON object and nothing else, with the keys in this order: {"rules":
+      ["<stated rule>"], "checks": ["<what you checked, the measured number
+      where a rule sets one, met or broken>"], "accept": true or false,
+      "reason": "<one sentence naming the deciding rule or statement>"}
+    user: |-
+      INSTRUCTION:
+      {instruction}
+
+      SOURCE:
+      {source}
+
+      ANSWER:
+      {answer}
+    # Sent only when the source holds texts delimited by <<< and >>> lines: a
+    # program counts their words and the judge applies the request's rule.
+    measured_counts:
+      system: >-
+        The MEASURED block after the ANSWER gives the word count of each
+        delimited text in the SOURCE, counted by a program. Those counts are
+        exact: use them in place of your own. For every text a word rule
+        applies to, compare its MEASURED number with the rule's range and
+        reject the answer if its verdict for that text disagrees.
+      header: "MEASURED (word counts of the delimited texts in SOURCE):"
+  code_review: *stated_rules
+  complex_reasoning: *stated_rules
+  context_compaction: *stated_rules
+  context_selection: *stated_rules
+  document: *stated_rules
+  documentation: *stated_rules
+  escalation: *stated_rules
+  evidence_comment: *stated_rules
+  extraction_proposer: *stated_rules
+  planning: *stated_rules
+  reasoning: *stated_rules
+  research: *stated_rules
+  tail_summary: *stated_rules
 
 # Model families, matched as lower-case substrings of the concrete model id, in
 # order. A judge is independent only when both the producer's and the judge's
