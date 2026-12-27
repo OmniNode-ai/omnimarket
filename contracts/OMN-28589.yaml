@@ -5,8 +5,9 @@ ticket_id: OMN-28589
 title: "A refused dry pass of the lane queue's fill tick sends no message and changes no queue document"
 summary: >-
   Every refused pass is built by one builder that carries the dry-run flag of the request. The waiting report takes the
-  flag when it is made and decides from it. A dry pass reads the kept slot digests and writes none. AC3 stays open.
-delivers: [AC1, AC2]
+  flag when it is made and decides from it. A dry pass reads the kept slot digests and writes none. AC3 was run on a lab
+  host; no second worker has checked that reading yet.
+delivers: [AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -32,6 +33,8 @@ requirements:
         statement: "AC1: a dry pass that is refused for any reason (settings unreadable, runner absent, store unavailable, an error raised in the pass) returns a result that says it was dry, sends no message and changes no queue document, while the same refused pass without the dry flag reports as today"
       - id: AC2
         statement: "AC2: the report decides from the request that started the pass and not only from the result it is given, so a new way to refuse that forgets the flag cannot send"
+      - id: AC3
+        statement: "AC3: integrated: on a lab host one dry pass with the runner missing and one waiting P0 line, against a queue store and a record sink made for the test, ends refused and leaves both unchanged"
 evidence_requirements:
   - kind: tests
     description: Run the refused dry pass tests.
@@ -60,6 +63,23 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -n 0 -p no:randomly -k report_reads_the_request
+        cwd: .
+  - id: dod-omn28589-ac3-lab-dry-pass
+    description: >-
+      The hosted half of AC3: a refused dry pass with the runner missing, a waiting P0 line and the real lane row read
+      writes no queue document and sends nothing. The lab half was observed once on a lab host at revision
+      5175f67ba781ea7494d505b0b3cfb679ff9dda90, through the node's command line against a throwaway PostgreSQL holding
+      the queue table from its migration, a throwaway broker with a stand-in ledger reader on invented rows, and a record
+      sink in its own process: exit 69, refused runner-absent, result marked dry, the digest of every table identical
+      before and after, no message in the sink. The same set-up without the dry flag, and the dry pass at merge base
+      bf0899f60c196161cc29a7030003e238a6580592, each sent one message and changed queue documents. No second worker
+      has checked this reading yet.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -n 0 -p no:randomly -k refused_dry_pass_writes_nothing_with_the_real_lane_row_read
         cwd: .
   - id: dod-omn28589-deploy-head-content
     description: >-
