@@ -47,8 +47,10 @@ def read(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
+    unreadable: str | None = None,
 ) -> tuple[int, str, list[str]]:
     ledger = Recording(rows)
+    ledger.unreadable = unreadable
     monkeypatch.setattr(runtime, "InMemoryLedger", lambda: ledger)
     monkeypatch.setattr(runtime, "load_overlay", lambda: OVERLAY)
     code = runtime.main(["read", "--omni-home", str(tmp_path), *flags])
@@ -84,13 +86,19 @@ def test_dry_read_appends_nothing_when_the_rows_cannot_be_read(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    ledger = Recording(())
-    ledger.unreadable = "bus down"
-    monkeypatch.setattr(runtime, "InMemoryLedger", lambda: ledger)
-    monkeypatch.setattr(runtime, "load_overlay", lambda: OVERLAY)
-    code = runtime.main(["read", "--omni-home", str(tmp_path), "--dry-run"])
-    out = capsys.readouterr().out
-    assert ledger.attempts == []
-    assert code == 2
-    assert "verdict=UNREAD" in out
+    live_code, live_out, live_attempts = read(
+        (), [], monkeypatch, capsys, tmp_path, unreadable="bus down"
+    )
+    assert live_code == 2
+    assert len(live_attempts) == 1
+    assert " | verdict=UNREAD | " in live_attempts[0]
+    assert "verdict=UNREAD" in live_out
+    assert "appended=yes" in live_out
+
+    code, out, attempts = read(
+        (), ["--dry-run"], monkeypatch, capsys, tmp_path, unreadable="bus down"
+    )
+    assert attempts == []
     assert "appended=no " in out
+    assert code == live_code
+    assert out == live_out.replace("appended=yes", "appended=no")

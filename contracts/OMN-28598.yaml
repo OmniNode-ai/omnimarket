@@ -61,6 +61,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_item_owner_dispatch_effect -k dry_read_appends_nothing -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn28598-dry-read-unreadable
+    description: >-
+      A read of a work record that cannot be read appends one unread row when it is not dry and none when dry, with the
+      same verdict and exit code.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_item_owner_dispatch_effect -k dry_read_appends_nothing_when_the_rows_cannot_be_read -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn28598-dry-then
     description: A dry tick with a command behind it starts nothing and keeps no result.
     source: manual
