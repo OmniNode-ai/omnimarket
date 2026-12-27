@@ -11,6 +11,20 @@ delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28594-no-publisher:
+    - label: AC2
+      criterion_hash: sha256:cec42f1a649d7b582eacaed5fea2260bd63adb47c4145f772a89f642d28f52f1
+      proposed_by: lane=q-rsd-overnightdry-0650
+      accepted_by: lane=q-rsd-overnightreader-0915
+      accepted_at: '2026-12-27T10:02:34Z'
+    dod-omn28594-live-run:
+    - label: AC3
+      criterion_hash: sha256:a5de642a20729a090251f38cb345360fdcd2190f799897db9bf66f14cc0c94a3
+      proposed_by: lane=q-rsd-overnightdry-0650
+      accepted_by: lane=q-rsd-overnightreader-0915
+      accepted_at: '2026-12-27T10:02:34Z'
 requirements:
   - id: req-omn28594-dry-run
     statement: A dry overnight command acts on nothing, and a command that is not dry acts as before.
