@@ -125,7 +125,9 @@ async def test_a_host_the_table_does_not_hold_is_refused_and_not_added() -> None
     assert bus.published == []
 
 
-@pytest.mark.parametrize("key", ["hosts.h201.target", "hosts.h201.unit_slots", "hosts"])
+@pytest.mark.parametrize(
+    "key", ["hosts.host-a.target", "hosts.host-a.unit_slots", "unit_needs"]
+)
 async def test_another_key_of_the_host_table_is_still_refused(key: str) -> None:
     handler, bus, _ = build({OVERLAY_ID: hosts_record()})
     with pytest.raises(SettingNotDeclaredError):

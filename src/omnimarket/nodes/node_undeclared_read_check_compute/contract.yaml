@@ -17,7 +17,8 @@ description: >-
   the overlay documents in; the reads the diff adds (environment variables, repository variables of
   a workflow, image build arguments) and the ones no overlay declares out. A name is declared when it
   is a whole string value of any overlay document or a line of the declared_settings register, or it
-  starts with a platform prefix the register lists. A change that adds an undeclared read is refused.
+  starts with a platform prefix the register lists. A change that adds an undeclared read is refused. It also reports each
+  overlay key the source reads through the settings store that no settable_settings row of the settings setter declares.
 
 input_model:
   name: ModelUndeclaredReadCheckRequest

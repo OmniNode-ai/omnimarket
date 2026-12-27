@@ -202,12 +202,12 @@ class HandlerOverlaySettingSet:
     ) -> tuple[ModelSettableSetting, str]:
         """The declaration the key falls under and the setting path it names."""
         for spec in self._settings:
-            if spec.overlay_id == request.overlay_id:
+            if spec.covers(request.overlay_id):
                 path = spec.resolve(request.key)
                 if path is not None:
                     return spec, path
         declared = sorted(
-            spec.key for spec in self._settings if spec.overlay_id == request.overlay_id
+            spec.key for spec in self._settings if spec.covers(request.overlay_id)
         )
         raise SettingNotDeclaredError(
             f"{request.overlay_id}: {request.key!r} is not a declared setting; "
