@@ -1341,3 +1341,13 @@ dod_evidence:
   - check_type: test_passes
     check_value: 'uv run pytest tests/unit/handlers/test_named_keys_stay_with_claude_omn26620_a36.py -k "grows_in_step or slow_pattern" -q -n 0 --no-cov -p no:cacheprovider'
     cwd: .
+- id: dod-omn26620-stack-guard
+  description: 'AC161: the tests of the stack commands and of the /docker keys never start or change the shipped stack, or Docker, on the computer that runs them. A stand-in for docker refuses such a command and fails the test that asked for it. The new test file needs this stand-in, so it cannot pass at the merge base.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC161
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_run_never_starts_the_shipped_stack_omn26620.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .

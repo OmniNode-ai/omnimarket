@@ -5,7 +5,7 @@
 The onex setup tests run the real ``onex stack`` commands in-process, so a test that fakes
 nothing reaches ``docker compose`` on the machine that runs it. A program named ``docker`` is
 put first on PATH for those tests: it refuses every command that starts or changes the shipped
-stack, records the refusal, and hands every other command to the docker that PATH held before.
+stack or Docker Desktop itself, records the refusal, and hands every other command to the docker that PATH held before.
 The fixture that installs it fails the test that asked.
 """
 
@@ -20,13 +20,13 @@ shipped=0
 changes=0
 for arg in "$@"; do
   case "$arg" in
-    */node_onex_setup_effect/stack/compose.yaml|onex-self-hosted) shipped=1 ;;
-    up|create|run|start|restart|stop|down|rm|kill) changes=1 ;;
+    */node_onex_setup_effect/stack/compose.yaml|onex-self-hosted|onex-self-hosted[-_]*|desktop) shipped=1 ;;
+    up|create|run|start|restart|stop|down|rm|kill|pause|unpause|scale) changes=1 ;;
   esac
 done
-if [ "$1" = compose ] && [ "$shipped" = 1 ] && [ "$changes" = 1 ]; then
+if [ "$shipped" = 1 ] && [ "$changes" = 1 ]; then
   printf '%s\\n' "$*" >> {record}
-  echo "refused: a test run never starts or changes the shipped onex-self-hosted stack" >&2
+  echo "refused: a test run never starts or changes the shipped onex-self-hosted stack or Docker" >&2
   exit 1
 fi
 if [ -z "${env}" ]; then

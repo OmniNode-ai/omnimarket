@@ -39,7 +39,22 @@ def _stand_in(folder: Path) -> tuple[Path, Path]:
 
 
 @pytest.mark.parametrize(
-    "verb", [["up", "-d"], ["restart"], ["down"], ["down", "--volumes"]]
+    "verb",
+    [
+        ["up", "-d"],
+        ["create"],
+        ["run", "redpanda"],
+        ["start"],
+        ["restart"],
+        ["stop"],
+        ["down"],
+        ["down", "--volumes"],
+        ["rm", "--force"],
+        ["kill"],
+        ["pause"],
+        ["unpause"],
+        ["scale", "redpanda=0"],
+    ],
 )
 async def test_a_state_change_of_the_shipped_stack_is_refused(
     verb: list[str],
@@ -66,8 +81,41 @@ async def test_a_state_change_of_the_shipped_stack_is_refused(
 @pytest.mark.parametrize(
     "arguments",
     [
+        ["--context", "default", "compose", "-f", "{shipped}", "up", "-d"],
+        ["compose", "-p", "onex-self-hosted", "up", "-d"],
+        ["stop", "onex-self-hosted-redpanda-1"],
+        ["rm", "-f", "onex-self-hosted-postgres-1"],
+        ["volume", "rm", "onex-self-hosted_pgdata"],
+        ["desktop", "stop"],
+        ["desktop", "start"],
+    ],
+)
+async def test_other_ways_to_change_the_stack_or_docker_are_refused(
+    arguments: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    shipped_stack_guard: ShippedStackGuard,
+) -> None:
+    shipped_stack_guard.require_first_on_path(shutil.which("docker"))
+    program, record = _stand_in(tmp_path)
+    monkeypatch.setenv(shipped_stack_guard.real_docker_env, str(program))
+    given = [part.format(shipped=cli_stack.COMPOSE_FILE) for part in arguments]
+
+    code, _err, _out = await run_compose(["docker", *given])
+
+    assert code != 0
+    assert not record.exists(), "the refused command reached docker"
+    assert shipped_stack_guard.take_refusals() == [" ".join(given)]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
         ["compose", "-p", "onex-e2e-1a2b", "-f", "{tmp}/compose.yaml", "up", "-d"],
         ["compose", "-f", "{shipped}", "ps", "--all"],
+        ["ps", "--filter", "name=onex-self-hosted-redpanda-1"],
+        ["stop", "another-container"],
+        ["desktop", "status"],
         ["info"],
     ],
 )
