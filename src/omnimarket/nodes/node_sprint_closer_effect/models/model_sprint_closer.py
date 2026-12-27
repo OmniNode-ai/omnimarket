@@ -187,6 +187,22 @@ class ModelMergedChange(BaseModel):
     )
 
 
+class ModelAuthorshipAsk(BaseModel):
+    """What the reads of who authored are made for: one ticket, its merged changes and its readers."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_id: str
+    reader_runs: tuple[str, ...] = ()
+    changes: tuple[ModelMergedChange, ...] = ()
+    revision: str = ""
+    contract_ref: str | None = None
+    check_ids: tuple[str, ...] = ()
+    not_before: datetime = Field(
+        description="A read made earlier than this does not count."
+    )
+
+
 class ModelChangeContainment(BaseModel):
     """Whether one read revision contains one merge commit; None when that cannot be read."""
 

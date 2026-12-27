@@ -6,8 +6,9 @@ title: "A second worker's reading counts only with proof of the reader, the cont
 summary: >-
   The ticket closer looks the reader and the authors of a lab reading up in the work record by run, requires a control
   that fails the expectation the working state satisfies, accepts only a merged revision, joins readings by run, label,
-  revision and the digest of the text, and orders them as they were stored. No source of readings and no work record is
-  declared, so no live run uses it; the live readings of AC6 stay open.
+  revision and the digest of the text, and orders them as they were stored. The closer reads who authored from the
+  merged commits, the pull request comments and the reader's closing row. No source of readings and no work record is
+  declared, so no live run accepts a reading; the live readings of AC6 stay open.
 delivers: [AC1, AC2, AC3, AC4, AC5]
 is_seam_ticket: false
 interface_change: false
@@ -80,6 +81,17 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_reading_proof.py -q -k reader_is_not_the_author_source
+        cwd: .
+  - id: dod-omn28563-author-reads
+    description: >-
+      The closer as it starts reads the commits of every merged change, the pull request comments and the reader's
+      closing row; a reader among them, or a source that is not read, holds the ticket, and an honest reading answers.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_author_readers.py -q
         cwd: .
   - id: dod-omn28563-control-fails
     description: A reading with no control, or one that also satisfies the expectation, holds the ticket.

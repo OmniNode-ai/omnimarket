@@ -21,7 +21,7 @@ import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib import resources
 from pathlib import Path
 from typing import Any, Protocol, cast
@@ -72,6 +72,10 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources
 )
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_scope_overlay import (
     load_scope_overlay,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_author_reads import (
+    PrTextRead,
+    SprintCloserAuthorReads,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
     CloseoutDecision,
@@ -128,6 +132,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     EnumCheckStatus,
     EnumCloserAction,
     EnumCloserVerdict,
+    ModelAuthorshipAsk,
     ModelAuthorshipReadSettings,
     ModelAuthorshipRecord,
     ModelChangeContainment,
@@ -780,7 +785,9 @@ class LiveSprintCloserSources:
     criterion_readings: ProtocolCriterionReadings | None = None
     # Reads who authored a ticket's change; None: not declared, so only the contracts' proposers are read and every
     # reading stays held.
-    authorship_record: Callable[[str], ModelAuthorshipRecord] | None = None
+    authorship_record: Callable[[ModelAuthorshipAsk], ModelAuthorshipRecord] | None = (
+        None
+    )
     # The decision time, read once per decision, after the reads of who authored.
     clock: Callable[[], datetime] = _utc_now
     # Reads the CLAIM rows that say who read and who wrote; None: no work record is declared, so no reading counts.
@@ -903,12 +910,15 @@ class LiveSprintCloserSources:
         ticket_id: str,
         contract_ref: str | None,
         check_ids: Sequence[str],
-        revision: str,
+        readings: Sequence[ModelCriterionReading],
+        changes: Sequence[ModelMergedChange],
+        max_age_s: int | None,
     ) -> tuple[ModelAuthorshipRecord | None, datetime]:
         """Who authored, and the decision time; a source that is undeclared or unread holds the reading.
 
         With no record declared only the contracts' proposers are read.
         """
+        revision = change_revision(changes)
         if self.authorship_record is None:
             decided_at = self.clock()
             proposers = contract_proposers(
@@ -921,8 +931,21 @@ class LiveSprintCloserSources:
                 revision,
             )
             return ModelAuthorshipRecord(reads=(proposers,)), decided_at
+        now = _utc_now()
+        merged = [c.merged_at for c in changes if c.merged_at is not None]
+        oldest = now if max_age_s is None else now - timedelta(seconds=max_age_s)
         try:
-            record = self.authorship_record(ticket_id)
+            record = self.authorship_record(
+                ModelAuthorshipAsk(
+                    ticket_id=ticket_id,
+                    reader_runs=tuple(sorted({r.reader_run for r in readings})),
+                    changes=tuple(changes),
+                    revision=revision,
+                    contract_ref=contract_ref,
+                    check_ids=tuple(check_ids),
+                    not_before=max([oldest, *merged]),
+                )
+            )
         except Exception as exc:
             logger.warning(
                 "%s: authorship unreadable: %s: %s",
@@ -1235,7 +1258,9 @@ class LiveSprintCloserSources:
                 ticket_id,
                 contract_ref,
                 [c.evidence_id for c in checks],
-                change_revision(evidence.merged_changes or ()),
+                evidence.readings or (),
+                evidence.merged_changes or (),
+                max_age,
             )
             evidence = evidence.model_copy(
                 update={
@@ -1355,6 +1380,7 @@ def live_sources_from_env(
     *,
     closeout_node: ProtocolCloseoutNode | None = None,
     verifier_receipt: VerifierReceipt | None = None,
+    pr_text_read: PrTextRead | None = None,
 ) -> LiveSprintCloserSources:
     def setting(name: str) -> str:
         return os.environ.get(name, "").strip() or _contract_default(name)
@@ -1420,6 +1446,7 @@ def live_sources_from_env(
         return receipts, requests
 
     return LiveSprintCloserSources(
+        authorship_record=SprintCloserAuthorReads(home_root, overlay, pr_text_read),
         recorded_runs=read_runs,
         linear=LinearTicketNode(BusTicketCall(), state_dir),
         dod=DodVerifyCall(

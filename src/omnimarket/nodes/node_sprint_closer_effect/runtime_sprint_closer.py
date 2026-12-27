@@ -26,6 +26,7 @@ import yaml
 if TYPE_CHECKING:
     from temporalio.client import Client
 
+from omnimarket.handlers.scm.handler_gateway_read_client import read_over_bus
 from omnimarket.models.runtime_proof.model_runtime_proof_close import (
     ModelProofCloseRequest,
 )
@@ -73,6 +74,7 @@ def live_sources(home_root: Path) -> LiveSprintCloserSources:
     decision_node = HandlerDodCloseoutSweep()
     return live_sources_from_env(
         home_root,
+        pr_text_read=read_over_bus,
         closeout_node=decision_node,
         verifier_receipt=_ScheduledCloserProof().verifier_receipt,
     )

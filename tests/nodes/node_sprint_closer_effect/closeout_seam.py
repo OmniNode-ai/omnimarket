@@ -59,6 +59,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources i
 )
 from omnimarket.nodes.node_sprint_closer_effect.models import (
     EnumAuthorshipSource,
+    ModelAuthorshipAsk,
     ModelAuthorshipRead,
     ModelAuthorshipRecord,
     ModelSprintCloserPlan,
@@ -447,7 +448,8 @@ def declare_authorship(world: World, sources: LiveSprintCloserSources) -> None:
         lambda _id, model: model(authorship_read_max_age_s=86400),
     )
 
-    def read(ticket_id: str) -> ModelAuthorshipRecord:
+    def read(ask: ModelAuthorshipAsk) -> ModelAuthorshipRecord:
+        ticket_id = ask.ticket_id
         merged, _ = sources._pr_facts(ticket_id, sources.pr_state())
         changes = merged_changes_of(
             ticket_id, merged, sources.closeout.home_root, sources.overlay
