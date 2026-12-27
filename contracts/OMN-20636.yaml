@@ -14,6 +14,12 @@ context:
         proposed_by: "lane=devhealth-2225"
         accepted_by: "lane=q-fwread9313-0013"
         accepted_at: "2026-12-27T00:45:15Z"
+    dod-omn20636-landing-scope-record-from-file-tests:
+      - label: AC9
+        criterion_hash: "475e2dea960fc74b786d601815d1e581331a8a2555b125400fdc96f4c746cf0b"
+        proposed_by: "lane=q-fwscope20636b-0138"
+        accepted_by: "lane=q-rd9313-0913"
+        accepted_at: "2026-12-27T10:42:05Z"
 requirements:
   - id: "req-pr-handoff-over-the-bus"
     statement: "PR handoff runs over the bus, decided by a mechanical orchestrator on the PR watcher's observations. The criterion below is labeled AC1 so the binding item can claim it through binds_ac."
