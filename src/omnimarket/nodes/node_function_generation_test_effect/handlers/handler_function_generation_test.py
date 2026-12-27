@@ -21,6 +21,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -120,6 +121,16 @@ def _said(case: ElementTree.Element) -> str:
     )
 
 
+def _asserted_by_the_test(case: ElementTree.Element) -> bool:
+    """Whether an assertion of the test file itself failed: where it arose, not what it says."""
+    where = rf"{re.escape(_TEST_FILE)}:\d+: AssertionError"
+    for child in case:
+        if child.tag == "failure":
+            lines = (child.text or "").strip().splitlines()
+            return bool(lines) and re.fullmatch(where, lines[-1]) is not None
+    return False
+
+
 def _grade(
     request: ModelTestRunRequest, report: Path, exit_code: int
 ) -> tuple[ModelCheckResult, ...]:
@@ -137,7 +148,8 @@ def _grade(
     for case in cases:
         name = case.get("name", "")
         errors.setdefault(name, []).append(_case_error(case))
-        said_by[name] = said_by.get(name, "") + _said(case)
+        if _asserted_by_the_test(case):
+            said_by[name] = said_by.get(name, "") + _said(case)
     if exit_code not in _RAN_TO_THE_END:
         # Only what no check raised, such as a failed import: a check's own text would be read as another's.
         own = {f"test_{c}" for c in request.check_ids}

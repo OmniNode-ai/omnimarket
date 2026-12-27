@@ -3330,3 +3330,103 @@ def test_no_level_is_skipped_an_unattributed_failure_changes_no_item() -> None:
         "part_ten",
     )
     assert run.state.bodies["line_total"] == _HELPER_SILENT
+
+
+def _add_two_data() -> dict[str, Any]:
+    """One function that calls nothing, checked at another input on each level."""
+
+    def level(name: str, value: int) -> dict[str, Any]:
+        check = _one_check(
+            name, "add_two", {"a": _typed("int", value)}, _typed("int", value + 2)
+        )
+        return {"requirements": [{"number": 1, "text": "Add two."}], "done": [check]}
+
+    function = {
+        "name": "add_two",
+        "parameters": [{"name": "a", "type": "int"}],
+        "result": "int",
+        "wrong_body": "return a",
+        **level("at_three", 3),
+    }
+    part = {"name": "adding", "functions": [function], "level": level("at_seven", 7)}
+    return {
+        "task": "Add two.",
+        "parts": [part],
+        "workflow": level("at_eleven", 11),
+        "runtime": level("at_nineteen", 19),
+    }
+
+
+@pytest.mark.parametrize(
+    ("body", "passes"),
+    [("return a + 2", True), ("return a + 1 if a == 19 else a + 2", False)],
+)
+def test_only_its_own_failure_proves_and_each_runtime_check_needs_its_own_pass(
+    body: str, passes: bool
+) -> None:
+    end, _ = _real_run(_add_two_data(), {"add_two": [body]})
+    assert (end.outcome is EnumRunOutcome.TESTS_PASSED) == passes, end.error
+    if not passes:
+        assert end.test == "at_nineteen"
+
+
+def test_only_its_own_failure_proves_and_no_id_passes_under_another() -> None:
+    run, tasks = start()
+    queue = list(tasks.items())
+    while queue:
+        name, task = queue.pop(0)
+        pending = run.tests(run.answer(task, RIGHT[name]))
+        while pending:
+            test_run = pending.pop(0)
+            if test_run.level is EnumGenerationLevel.WORKFLOW:
+                done = run_tests(test_run)
+                (flow,) = [r for r in done.results if r.check_id == "flow_one"]
+                swapped = tuple(
+                    flow if r.check_id == "run_one" else r for r in done.results
+                )
+                out = run.feed(done.model_copy(update={"results": swapped}))
+                (said,) = [
+                    e for e in out.emissions if isinstance(e, ModelGenerationVerdict)
+                ]
+                assert said.unserved
+                assert not run.ended()
+                return
+            out = run.feed(run_tests(test_run))
+            pending.extend(run.tests(out))
+            queue.extend(run.tasks(out).items())
+    raise AssertionError("the workflow was not tested")
+
+
+@pytest.mark.parametrize(
+    ("body", "refutes"),
+    [
+        ('raise ValueError("[check at_three]")', False),
+        ('raise AssertionError("[check at_three]")', False),
+        ('raise ValueError("no mark")', False),
+        ('raise ValueError("[check at_seven]")', False),
+        ('assert False, "[check at_three]"', False),
+        ("return a", True),
+    ],
+)
+def test_only_its_own_failure_proves_and_not_by_the_words_a_body_raises(
+    body: str, refutes: bool
+) -> None:
+    data = _add_two_data()
+    data["parts"][0]["functions"][0]["wrong_body"] = body
+    end, asked = _real_run(data, {"add_two": ["return a + 2"]})
+    assert (end.outcome is EnumRunOutcome.TESTS_PASSED) == refutes, end.error
+    if not refutes:
+        assert (end.outcome, end.test, asked) == (
+            EnumRunOutcome.REFUSED,
+            "at_three",
+            [],
+        )
+
+
+def test_only_its_own_failure_proves_by_a_later_wrong_version() -> None:
+    data = _add_two_data()
+    function = data["parts"][0]["functions"][0]
+    function["wrong_body"] = 'raise ValueError("[check at_three]")'
+    function["more_wrong_bodies"] = ["return a"]
+    end, _ = _real_run(data, {"add_two": ["return a + 2"]})
+    assert end.outcome is EnumRunOutcome.TESTS_PASSED, end.error

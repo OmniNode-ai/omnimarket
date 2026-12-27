@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import sys
+import traceback
 from datetime import UTC, datetime
 from enum import Enum
 from types import ModuleType
@@ -443,12 +444,17 @@ def run_tests(run: ModelTestRunRequest) -> ModelTestRunCompleted:
                     case()
             except Exception as exc:
                 error = f"{type(exc).__name__}: {exc}"
+                # As the runner does: only an assertion raised by the test file proves.
+                frames = traceback.extract_tb(exc.__traceback__)
+                asserted = isinstance(exc, AssertionError)
+                asserted = asserted and frames[-1].filename == "test_level"
+                failed = failure_of(error if asserted else "", check_id)
             results.append(
                 ModelCheckResult(
                     check_id=check_id,
                     passed=not error,
                     error=error,
-                    failure=failure_of(error, check_id) if error else "",
+                    failure=failed if error else "",
                     **({"detail": said[0]} if said else {}),
                 )
             )
