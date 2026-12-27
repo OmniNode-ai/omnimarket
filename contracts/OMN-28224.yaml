@@ -31,6 +31,12 @@ context:
         proposed_by: lane=q-rsd-wrapfix-1600
         accepted_by: lane=q-rsd-wrapreader2-1735
         accepted_at: "2026-12-27T19:03:00Z"
+    dod-omn28224-pinned-reading:
+      - label: AC1
+        criterion_hash: "sha256:6b937b7eb7a7bd6be8ecf0649c9620552e43b42847815686371c943bb5a1d0a2"
+        proposed_by: lane=q-rsd-wrappins-1935
+        accepted_by: lane=q-rsd-wrapreader2-2120
+        accepted_at: "2026-12-27T22:20:00Z"
 requirements:
   - id: "req-omn28224-falsifier-kind"
     statement: "A criterion is met only by evidence of the kind its falsifier asks for."
