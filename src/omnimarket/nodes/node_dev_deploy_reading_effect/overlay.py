@@ -14,15 +14,33 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping
+from datetime import UTC, datetime
+from importlib import resources
+from pathlib import Path
 from typing import Literal
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayError,
+    load_structured_overlay,
+)
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    declared_store_from_inputs,
+)
+from omnimarket.handlers.overlay_store.snapshot_document import (
+    StoreSnapshotUnusableError,
+    read_fresh_snapshot_overlay,
+)
 from omnimarket.models.model_dev_deploy_reading import ModelLineageRule
 from omnimarket.nodes.node_reading_writer_effect.overlay import ModelLedgerAppendRoute
 
 NODE_NAME = "node_dev_deploy_reading_effect"
+
+
+class KeptCopyUnreadError(NodeOverlayError):
+    """The process declares no settings store and the host's kept copy of the record is absent or cannot be used."""
 
 
 class ModelDevDeployPublish(BaseModel):
@@ -88,7 +106,7 @@ class ModelDeployAgentSettings(BaseModel):
     kubectl_command: tuple[str, ...] = ()
     #: The namespace the dev runtime runs in.
     namespace: str = Field(default="", pattern=r"^([a-z0-9]([a-z0-9-]*[a-z0-9])?)?$")
-    #: The deployment whose image tag names the running build.
+    #: The deployment whose image is the running build.
     deployment: str = Field(
         default="omninode-runtime", pattern=r"^([a-z0-9]([a-z0-9.-]*[a-z0-9])?)?$"
     )
@@ -96,11 +114,15 @@ class ModelDeployAgentSettings(BaseModel):
     health_url: str | None = Field(default=None, exclude=True)
     queue_url: str | None = Field(default=None, exclude=True)
     timeout_seconds: int = Field(default=10, gt=0)
+    #: The HTTP address of the registry the image's labels are read from; empty takes the host's registry mirror file.
+    registry_url: str = ""
+    #: The host's registry mirror file (the k3s agent's), which says where the image reference's registry answers.
+    registry_mirrors_path: str = "/etc/rancher/k3s/registries.yaml"
     #: How long a settled namespace may leave a runtime-affecting merge out of the running build before it reads NOT WORKING.
     idle_grace_seconds: int = Field(default=7200, gt=0)
     #: Which section of the runtime's build record names the merge repository.
     provenance_section: Literal["siblings", "build_context"] = "build_context"
-    #: The merge repository whose commit the image tag names.
+    #: The merge repository whose commit the image's runtime base label names.
     source_repo: str = Field(default="omnibase_infra", min_length=1)
     #: Every repository the probe-merge verb may read a merge of; the hourly reading uses ``source_repo``.
     merge_repos: tuple[ModelDeployMergeRepo, ...] = Field(
@@ -219,8 +241,49 @@ def load_overlay(
     return load_structured_overlay(NODE_NAME, ModelDevDeployReadingOverlay, environ)
 
 
+def store_snapshot_root() -> str:
+    """The folder of the host's kept copies, as this node's contract declares it."""
+    text = (
+        resources.files(f"omnimarket.nodes.{NODE_NAME}")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    return str(yaml.safe_load(text)["overlay"]["store_snapshot_root"])
+
+
+def load_reading_overlay(
+    environ: Mapping[str, str] | None = None, *, now: datetime | None = None
+) -> ModelDevDeployReadingOverlay:
+    """The reading's own settings (OMN-28342).
+
+    A process that declares a settings store reads as :func:`load_overlay` does. One that declares none takes the host's
+    kept copy of the record while it is within its bound; an absent or stale copy refuses by name, and no overlay file is
+    read in its place.
+    """
+    if (
+        declared_store_from_inputs(NODE_NAME, environ, bootstrap_overlay=True)
+        is not None
+    ):
+        return load_overlay(environ)
+    root = store_snapshot_root()
+    copy = Path(root).expanduser() / NODE_NAME / "overlay.yaml"
+    try:
+        held = read_fresh_snapshot_overlay(
+            NODE_NAME,
+            ModelDevDeployReadingOverlay,
+            root,
+            now=datetime.now(UTC) if now is None else now,
+        )
+    except (StoreSnapshotUnusableError, OSError, UnicodeError) as exc:
+        raise KeptCopyUnreadError(f"the kept copy {copy} is refused: {exc}") from None
+    if held is None:
+        raise KeptCopyUnreadError(f"the kept copy {copy} is absent")
+    return held
+
+
 __all__ = [
     "NODE_NAME",
+    "KeptCopyUnreadError",
     "ModelDeployAgentSettings",
     "ModelDeployMergeRepo",
     "ModelDevDeployPublish",
@@ -233,4 +296,6 @@ __all__ = [
     "ModelReceiptSettings",
     "ModelScheduleUnits",
     "load_overlay",
+    "load_reading_overlay",
+    "store_snapshot_root",
 ]

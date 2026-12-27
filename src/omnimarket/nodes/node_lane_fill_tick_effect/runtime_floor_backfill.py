@@ -289,8 +289,8 @@ def _site_repos(
 def _queued_tickets(queue: HandlerFloorFillWorkQueue) -> tuple[str, ...]:
     """The ticket cell of every line the queue holds, in any state."""
     named: set[str] = set()
-    for name in queue.rows():
-        cells = (queue.document(name) or "").split("\t")
+    for document in queue.documents().values():
+        cells = document.split("\t")
         if len(cells) > 1:
             named.add(cells[1])
     return tuple(sorted(named))

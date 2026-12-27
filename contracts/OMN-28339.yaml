@@ -1,0 +1,87 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-28339
+title: The ticket closer asks for proof of running for every repository a ticket merged into
+summary: >-
+  Before a Done, each repository a ticket merged into needs a receipt of the running build. AC5 (the replay over real
+  tickets) is open on the ticket and this change does not deliver it.
+delivers: [AC1, AC2, AC3, AC4]
+is_seam_ticket: false
+interface_change: false
+requirements:
+- id: req-omn28339-every-repository
+  statement: A ticket is proposed Done only on proof of running in every repository it merged into.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a ticket with merges in several repositories is proposed Done only when the newest merge of each repository that runs something is contained by a receipt of that repository, a hold names each repository without one, a repository is excused only by a stored setting on its entry, and a repository the reader did not reach is unread'
+  - id: AC2
+    statement: 'AC2: the omnibase_infra receipt is the commit that the labels of the running runtime image record for its runtime base, and there is none when the labels are absent, unread or disagree'
+  - id: AC3
+    statement: 'AC3: the omnibase_core and omnibase_spi receipts are the commit and the release tag that uv.lock of omnibase_infra names at that running commit, never the lock of omnimarket, and there is none for a build whose source is not a release or a version with no tag'
+  - id: AC4
+    statement: 'AC4: a merge in a plugin repository is covered only by the installed revision in the plugin installation record of a lab host (gitCommitSha), and an absent, unread or older record holds the ticket with that reason'
+evidence_requirements:
+- kind: tests
+  description: Run the running-proof tests.
+  command: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_running_proof.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28339-running-proof-every-repo
+  description: The AC1 cases of the running-proof tests.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k running_proof_every_repo
+    cwd: .
+- id: dod-omn28339-running-infra-label
+  description: The AC2 cases of the running-proof tests.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k running_infra_label
+    cwd: .
+- id: dod-omn28339-running-lock-pins
+  description: The AC3 cases of the running-proof tests.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k running_lock_pins
+    cwd: .
+- id: dod-omn28339-installed-plugin-receipt
+  description: The AC4 cases of the running-proof tests.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k installed_plugin_receipt
+    cwd: .
+- id: dod-omn28339-deploy-head-content
+  description: 'Deploy-gate evidence, read from the pushed head on GitHub: the head carries the per-repository check.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/sprint_closer_running_proof.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def repository_holds(' > /dev/null
+    cwd: .
+- id: dod-omn28339-integration-proof
+  description: Run the running-proof tests at the pushed revision on a lab worker. It binds no criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28339 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_running_proof.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

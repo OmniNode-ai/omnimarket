@@ -165,6 +165,14 @@ settable_settings:
     path: drain_seconds
     document_model: "omnimarket.models.overlay_documents.model_runtime_shutdown_drain_overlay:ModelRuntimeShutdownDrainOverlay"
     first_document: {}
+  # OMN-19355: how long a listener with no record in dispatch may go without a poll before the event bus restarts it,
+  # in seconds. The bus reads the record when it starts, and with none every listener keeps the poll interval bound.
+  - overlay_id: runtime_consumer_idle_bound
+    loader_asserted: false
+    key: idle_seconds
+    path: idle_seconds
+    document_model: "omnimarket.models.overlay_documents.model_runtime_consumer_idle_bound_overlay:ModelRuntimeConsumerIdleBoundOverlay"
+    first_document: {}
   # OMN-19415: the connection limit of each pool that opens the shared database, one entry per service. A pool reads the
   # record when it opens and refuses with none. The first record is set as the whole ``document``, which is also how a new
   # service is added; after that one limit of a service the record holds is set on its own. No check here sums the limits
@@ -296,6 +304,14 @@ settable_settings:
     path: max_lanes
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
     first_document: {}
+  # OMN-28003 AC15: the fill-tick's warning time in seconds. With the key absent the pass prints no QUEUE-LOW. Set it only
+  # once the readers carry it, as for the two keys above.
+  - overlay_id: lane_queue_limits
+    loader_asserted: false
+    key: queue_low_seconds
+    path: queue_low_seconds
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
+    first_document: {}
   # OMN-27100: the landing order and each repository's ready limit. The store holds the only values; with no record the
   # ready limit writes nothing. The first ``document`` set creates the record; after that one value is set on its own.
   - overlay_id: landing_priority
@@ -332,6 +348,20 @@ settable_settings:
     key: lookback_seconds
     path: lookback_seconds
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_empty_endings:ModelEmptyEndingsSettings"
+    first_document: {}
+  # OMN-28330: the most lines one fill pass loads for owed lab readings, and the age past which the closer's list loads
+  # none. No line is loaded until the record holds both keys.
+  - overlay_id: lane_queue_owed_readings
+    loader_asserted: false
+    key: max_lines_per_pass
+    path: max_lines_per_pass
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings:ModelOwedReadingsSettings"
+    first_document: {}
+  - overlay_id: lane_queue_owed_readings
+    loader_asserted: false
+    key: max_list_age_seconds
+    path: max_list_age_seconds
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings:ModelOwedReadingsSettings"
     first_document: {}
   # OMN-23477: how many on-demand job-log fills a lane may spend per window. The gateway reads the record on every
   # request; with no record its contract default holds.
@@ -1238,6 +1268,23 @@ settable_settings:
     path: excluded_ticket_ids
     document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer:ModelSprintCloserExclusions"
     first_document: {}
+  # OMN-28510: the sprint closer's time limits of a ticket read. No file and no code holds a value, and the closer refuses a run without
+  # them, so the first ``document`` set creates the record with both. The document holds no secret.
+  - overlay_id: node_sprint_closer_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer:ModelSprintCloserLimits"
+    first_document: {}
+    whole_document: true
+  # OMN-28496: the tickets a live run of the sprint closer may write for, each a whole ticket id. A live run writes nothing
+  # while the store has no record, so the first set creates it; an empty list approves nothing. The row holds no secret.
+  - overlay_id: sprint_closer_live_approval
+    loader_asserted: false
+    key: approved_ticket_ids
+    path: approved_ticket_ids
+    document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer:ModelSprintCloserLiveApproval"
+    first_document: {}
   # OMN-28279: where a code job publishes its planned and ended events (one of bus_lane and kafka_bootstrap) and how long a publish may
   # take. A store without the record publishes nothing, so the first ``document`` set creates it. The document holds no secret.
   - overlay_id: node_delegated_code_edit_orchestrator_events
@@ -1254,6 +1301,22 @@ settable_settings:
     key: document
     path: document
     document_model: "omnimarket.models.criterion_reading.model_recorded_check_run:ModelRecordedRunSettings"
+    first_document: {}
+    whole_document: true
+  # OMN-28340: the operating limits of the sprint closer and of the local Done gate. The set value replaces the record
+  # whole and the models need all their keys. A closer run, and a local Done gate run, stops while its record is unread.
+  - overlay_id: sprint_closer_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelSprintCloserRunLimits"
+    first_document: {}
+    whole_document: true
+  - overlay_id: dod_verify_gate_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelDodVerifyGateLimits"
     first_document: {}
     whole_document: true
   # OMN-28343: the bar a judgement trial is read against. The set value replaces the record whole, and the model needs all

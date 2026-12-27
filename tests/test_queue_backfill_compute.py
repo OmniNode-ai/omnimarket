@@ -18,6 +18,9 @@ import pytest
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     split_lines,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    row_verdict,
+)
 from omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfill import (
     HandlerQueueBackfill,
 )
@@ -28,6 +31,8 @@ from omnimarket.nodes.node_queue_backfill_compute.models.model_queue_backfill im
 pytestmark = pytest.mark.unit
 
 FIXTURES = Path(__file__).parent / "fixtures" / "queue_backfill"
+#: The site a ticket declares; a code line with none is refused by the queue door (OMN-27720).
+SITE = "omnimarket@dev:src/omnimarket/__init__.py"
 
 
 def ticket(tid: str, state: str = "Backlog", **kw: Any) -> dict[str, Any]:
@@ -36,6 +41,7 @@ def ticket(tid: str, state: str = "Backlog", **kw: Any) -> dict[str, Any]:
         "title": f"title {tid}",
         "state": state,
         "criteria": ["AC1: x"],
+        "fix_site": SITE,
         **kw,
     }
 
@@ -508,3 +514,62 @@ def test_a_sprint_ticket_with_a_site_and_a_criterion_gives_a_line_the_queue_take
     accepted, refused = split_lines(line.tsv, require_read_at=True)
     assert list(accepted) == [line.lane]
     assert refused == ()
+
+
+def _source_request(source: str, fact: dict[str, Any]) -> dict[str, Any]:
+    if source == "readiness":
+        red = {"criterion": "c", "environment": "dev", "goal_rank": 0, "ticket": fact}
+        return {"readiness_reds": [red]}
+    if source == "ruling":
+        return {"rulings": [{"ts": "2026-12-12T16:58:31Z", "pending_ticket": fact}]}
+    return {"sprint_tickets": [fact]}
+
+
+@pytest.mark.parametrize("source", ["readiness", "sprint", "ruling"])
+def test_fill_line_site_parked_a_ticket_with_no_site_writes_no_line(
+    source: str,
+) -> None:
+    """OMN-27720 AC3: the door refuses such a line as SITE-UNDECLARED, so it is skipped by name."""
+    result = run(**_source_request(source, ticket("OMN-9101", fix_site="")))
+    assert result.lines == []
+    assert [(s.ticket, s.reason) for s in result.skipped] == [
+        ("OMN-9101", "NEEDS-SITE")
+    ]
+
+
+@pytest.mark.parametrize("source", ["readiness", "sprint", "ruling"])
+def test_fill_line_site_door_every_source_declares_site_criteria_and_proves(
+    source: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OMN-27720 AC1: a sited ticket's line carries what the door reads, from every source."""
+    monkeypatch.setenv("ONEX_UMBRELLA_TICKETS", "OMN-17427")
+    fact = ticket("OMN-9102", fix_site=SITE, repo="omnimarket")
+    (line,) = run(**_source_request(source, fact)).lines
+    assert line.repo == "omnimarket"
+    brief = line.tsv.split("\t")[5].split("\\n")
+    assert f"fix-site: {SITE}" in brief
+    assert "ticket-criteria: OMN-9102" in brief
+    assert "proves: AC1" in brief
+    assert (
+        row_verdict(
+            "OMN-9102",
+            "omnimarket",
+            "-",
+            "\n".join(brief),
+            live_criteria=fact["criteria"],
+            base_tree=lambda _repo, _base: {"src/omnimarket/__init__.py"},
+            public_repos=(),
+            parked={},
+            now="2026-12-26T18:00:00Z",
+        )
+        == ()
+    )
+
+
+def test_fill_line_site_door_a_sited_ticket_with_no_provable_label_writes_no_line() -> (
+    None
+):
+    fact = ticket("OMN-9103", fix_site=SITE, unprovable=["AC1"])
+    result = run(sprint_tickets=[fact])
+    assert result.lines == []
+    assert [s.reason for s in result.skipped] == ["needs-proves"]
