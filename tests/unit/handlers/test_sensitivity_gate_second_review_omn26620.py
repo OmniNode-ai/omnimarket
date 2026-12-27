@@ -10,6 +10,10 @@ from __future__ import annotations
 import pytest
 
 from omnimarket.handlers.prompt_screening.sensitivity_gate import SensitivityGate
+from tests.unit.handlers.gate_growth_timing import (
+    SIZE_STEP,
+    assert_time_grows_in_step,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -61,10 +65,10 @@ def test_second_review_ordinary_prompt_is_not_sensitive(name: str) -> None:
     assert not result.is_sensitive, (name, result.reasons)
 
 
-def test_long_digit_runs_are_checked_quickly() -> None:
-    import time
+def test_long_digit_runs_time_grows_in_step() -> None:
+    def text(pairs: int, nines: int) -> str:
+        return ("The PIN is " + "1-" * pairs + "x ") * 5 + _PW + "9" * nines + "x"
 
-    text = ("The PIN is " + "1-" * 5000 + "x ") * 5 + _PW + "9" * 20000 + "x"
-    started = time.monotonic()
-    SensitivityGate().check(text)
-    assert time.monotonic() - started < 2.0
+    assert_time_grows_in_step(
+        text(5000 // SIZE_STEP, 20000 // SIZE_STEP), text(5000, 20000)
+    )

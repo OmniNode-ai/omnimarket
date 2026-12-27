@@ -10,10 +10,9 @@ cannot be read from it. The door builds its producer from the same lane-binding 
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import importlib
-import os
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Protocol
 
 from pydantic import SecretStr
@@ -28,7 +27,6 @@ from omnimarket.nodes.node_gateway_batch_ingest_effect.overlay import (
 )
 
 _SASL_ENVIRONMENT = ("KAFKA_SASL_USERNAME", "KAFKA_SASL_PASSWORD")
-_CONFIG_ROOT_ENV = "ONEX_WORKSPACE_CONFIG_ROOT"
 
 
 class ProtocolProducer(Protocol):
@@ -49,36 +47,47 @@ class ProtocolProducer(Protocol):
     def flush(self, timeout: float) -> int: ...
 
 
-@contextlib.contextmanager
-def _config_root_declared(root: str | None) -> Iterator[None]:
-    """Name the overlay's mounted config root for the lane resolver while the lane binds.
+def broker_for_lane(
+    lane: str, environ: Mapping[str, str], *, config_root: str | None = None
+) -> ModelNodeBroker:
+    """The broker and client transport of `lane`, resolved from the lane declaration and the host's credential.
 
-    The dev runtime mounts the lane declaration but exports no ONEX_WORKSPACE_CONFIG_ROOT, so the resolver found
-    no config/lab/ci_bus_lanes.yaml and the lifespan failed. A root the environment already names wins; the
-    variable is put back as it was once the lane is bound, because only the bind reads it.
+    `config_root` is the root the door's overlay names. Its lane file is read directly, whatever root the runtime
+    exports: a runtime that serves other nodes may export one whose lane of the same name is another broker. Without
+    it the shared resolver finds the file.
     """
-    if root is None or os.environ.get(_CONFIG_ROOT_ENV, "").strip():
-        yield
-        return
-    os.environ[_CONFIG_ROOT_ENV] = root
-    try:
-        yield
-    finally:
-        os.environ.pop(_CONFIG_ROOT_ENV, None)
-
-
-def broker_for_lane(lane: str, environ: Mapping[str, str]) -> ModelNodeBroker:
-    """The broker and client transport of `lane`, resolved from the lane declaration and the host's credential."""
-    from omnibase_infra.cli.delegate_lane_credentials import resolve_lane_binding
-
-    selection, transport = resolve_lane_binding(
-        lane,
-        environ={
-            "OMNIBASE_PATH": environ.get("OMNIBASE_PATH")
-            or environ.get("OMNI_HOME", ""),
-            **{name: environ.get(name, "") for name in _SASL_ENVIRONMENT},
-        },
+    from omnibase_infra.cli.delegate_lane import LANE_DECLARATION_RELATIVE_PATH
+    from omnibase_infra.cli.delegate_lane_credentials import (
+        resolve_lane_binding,
+        resolve_lane_client_transport_for,
     )
+    from omnibase_infra.cli.model_delegate_lane_selection import (
+        ModelDelegateLaneSelection,
+    )
+    from omnibase_infra.doctor.delegation_doctor_support import default_onex_home
+    from omnibase_infra.nodes.node_chain_canary_effect.lane_transport import (
+        load_lane_transport,
+    )
+
+    login = {name: environ.get(name, "") for name in _SASL_ENVIRONMENT}
+    if config_root is None:
+        workspace = environ.get("OMNIBASE_PATH") or environ.get("OMNI_HOME", "")
+        selection, transport = resolve_lane_binding(
+            lane, environ={"OMNIBASE_PATH": workspace, **login}
+        )
+    else:
+        declaration = Path(config_root) / LANE_DECLARATION_RELATIVE_PATH
+        declared = load_lane_transport(declaration, lane)
+        selection = ModelDelegateLaneSelection(
+            lane=declared.lane,
+            bootstrap_servers=declared.bootstrap_servers,
+            security_protocol=declared.security_protocol,
+            sasl_mechanism=declared.sasl_mechanism,
+            declared_in=declaration,
+        )
+        transport = resolve_lane_client_transport_for(
+            lane_target=selection, onex_home=default_onex_home(), environ=login
+        )
     if transport is not None:
         return ModelNodeBroker(
             kind="kafka",
@@ -138,8 +147,11 @@ class KafkaConfirmingPublisher:
         broker: ModelNodeBroker | None = None,
     ) -> KafkaConfirmingPublisher:
         if broker is None:
-            with _config_root_declared(overlay.kafka.workspace_config_root):
+            root = overlay.kafka.workspace_config_root
+            if root is None:
                 broker = broker_for_lane(overlay.kafka.lane, environ)
+            else:
+                broker = broker_for_lane(overlay.kafka.lane, environ, config_root=root)
         resolved = broker
         producer_cls = importlib.import_module("confluent_kafka").Producer
         return cls(
