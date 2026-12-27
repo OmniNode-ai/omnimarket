@@ -330,7 +330,7 @@ class _BoundedStore(InMemoryWorkLedgerQueryReader):
             since=since,
             until=until,
             kinds=kinds,
-            contains=contains[0] if contains else None,
+            contains=contains,
             term=term,
         )
         return rows[-limit:]
@@ -349,7 +349,7 @@ class _BoundedStore(InMemoryWorkLedgerQueryReader):
             since=since,
             until=until,
             kinds=kinds,
-            contains=contains[0] if contains else None,
+            contains=contains,
             term=term,
         )
         return min(stop, len(rows))

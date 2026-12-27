@@ -23,6 +23,7 @@ from omnimarket.models.criterion_reading import (
     EnumReadingVerdict,
     ModelCriterionReading,
 )
+from omnimarket.models.readings_owed import ModelReadingOwed
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumFalsifierKind,
     EnumLabReadingHold,
@@ -32,7 +33,6 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelLabReadingHold,
     ModelMergedChange,
     ModelMergedState,
-    ModelReadingOwed,
     ModelTicketEvidence,
 )
 
@@ -228,6 +228,8 @@ def readings_owed(
             label=h.label,
             criterion_hash=ev.criterion_hashes[h.label],
             repositories=repositories,
+            criterion_text=ev.criterion_texts.get(h.label, ""),
+            merged_changes=tuple(sorted({c.name for c in ev.merged_changes or ()})),
         )
         for h in holds
         if h.label in ev.criterion_hashes
@@ -246,6 +248,11 @@ def read_criterion_readings(
     for raw in publications:
         row = json.loads(raw)["row"]
         if row["ticket_id"] == ticket_id:
+            # The stored row (OMN-28328) names the label criterion_label and carries two columns of the store.
+            if "criterion_label" in row:
+                row["label"] = row.pop("criterion_label")
+                row.pop("correlation_id", None)
+                row.pop("projected_at", None)
             found.append(ModelCriterionReading.model_validate(row))
     return tuple(found)
 

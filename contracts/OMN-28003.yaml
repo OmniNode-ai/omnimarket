@@ -18,14 +18,22 @@ summary: >-
   The twelfth criterion keeps the ticket backfill from ending placement: it runs as its own limited process, each stage is
   written as it happens, and a pass starts no more runners than the pod's memory holds. The run on the lab cluster needs
   the image built after the merge and is not delivered here.
+  The fifteenth criterion prints QUEUE-LOW while work is still left, from the warning time held in the lane_queue_limits
+  record. No value of that key is written here; the pass prints none until the record holds it.
   The fourteenth criterion reads the queued-tickets part's stored lines in bulk. The run on the lab cluster needs the
   image built after the merge and is not delivered here.
-delivers: ["AC14"]
+delivers: ["AC15"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn28003-ac15-queue-low:
+    - label: AC15
+      criterion_hash: "sha256:1ed1d133c6ad21798f73df04ccb0c8f9ba0e4c8a044db99499f9d226399a0b98"
+      proposed_by: lane=q-fw-queuelow-2245
+      accepted_by: lane=reader-0518
+      accepted_at: '2026-12-27T07:33:27Z'
     dod-omn28003-ac14-queued-tickets-bulk:
     - label: AC14
       criterion_hash: "sha256:64e919cab6047d37700cce4ef7d771773dfeb16a063674fa73b991b5b990f791"
@@ -88,6 +96,11 @@ requirements:
     acceptance:
       - id: "AC14"
         statement: "AC14: isolated: the queued-tickets part of a fill pass reads the queue's stored lines in bulk, so its count of store reads does not grow with the number of done and refused lines -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect/test_queued_tickets_bulk_read_omn28003.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28003-ac15"
+    statement: "the fill pass warns while work is still left"
+    acceptance:
+      - id: "AC15"
+        statement: "AC15: isolated: a fill pass whose stored lines cover less than the declared warning time of placements prints a QUEUE-LOW line naming the stored count and the placements of that time, while work is still left, and prints none when they cover it -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect -q -k queue_low fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -254,4 +267,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_queued_tickets_bulk_read_omn28003.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28003-ac15-queue-low"
+    description: >-
+      The pass runs through main with a stored warning time and lanes claimed in that time: it prints QUEUE-LOW with the
+      stored count and the placements, none when the lines cover them and none with no stored time. Red at the merge base,
+      where the setting is refused.
+    source: "manual"
+    binds_ac: ["AC15"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -p no:randomly -k queue_low"
         cwd: "."

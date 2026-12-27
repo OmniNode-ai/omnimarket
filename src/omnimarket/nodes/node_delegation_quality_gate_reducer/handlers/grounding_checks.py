@@ -24,6 +24,8 @@ from omnimarket.delegation.identifier_grounding import (
     answer_segment,
     resolve_identifier_grounding_policy,
 )
+from omnimarket.handlers.routing.prompt_waiver import carries_material, matches_any
+from omnimarket.inference.task_class_authority import resolve_quality_rule
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_cause_grounding import (
     ModelCauseGroundingPolicy,
     ModelCauseGroundingVerdict,
@@ -32,11 +34,15 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_cause_gr
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_identifier_grounding import (
     ModelUngroundedIdentifier,
 )
+from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_gate_result import (
+    ModelQualityGateResult,
+)
 
 UNGROUNDED_PREFIX = "UNGROUNDED"
 
 _CAUSE_SECTION = "cause_grounding"
 _MARKUP_RE = re.compile(r"[*_`]+")
+_HEADING_RE = re.compile(r"^[ \t]*#{1,6}[ \t].*$", re.MULTILINE)
 
 
 @lru_cache(maxsize=64)
@@ -134,6 +140,79 @@ def evaluate_cause_grounding(
         evaluated=True,
         checked_count=checked,
         ungrounded=tuple(ungrounded[: policy.failure_policy.max_reported]),
+    )
+
+
+def refuse_unanswered_cause(
+    result: ModelQualityGateResult, content: str, grounding_source: str | None
+) -> ModelQualityGateResult:
+    """Veto a reply that only says "unknown" to a bare why question (OMN-19432).
+
+    A class-independent floor, like the truncation veto: the class rule that
+    would judge the cause is waived for exactly these requests, so a declared
+    check could not reach them. The ``REFUSAL:`` verdict makes the run climb.
+    """
+    reason = check_cause_unanswered(content, grounding_source)
+    if reason is None:
+        return result
+    return result.model_copy(
+        update={
+            "passed": False,
+            "fail_category": "fail_deterministic"
+            if result.fail_category == "fail_deterministic"
+            else "fail_heuristic",
+            "quality_score": 0.0,
+            "failure_reasons": (*result.failure_reasons, reason),
+            "fallback_recommended": True,
+        }
+    )
+
+
+def check_cause_unanswered(content: str, grounding_source: str | None) -> str | None:
+    """Refuse a reply that only says "unknown" to a bare why question (OMN-19432).
+
+    Applies where the request asks for a cause (the ``causes_grounded`` rule's
+    own prompt patterns) and hands over no material (its material patterns):
+    there the rule is not stated, so "unknown" answers nothing. With material,
+    "the cause is unknown" is a faithful answer and is left alone.
+    """
+    policy = resolve_cause_grounding_policy()
+    rule = resolve_quality_rule(policy.check_name)
+    if grounding_source is not None and policy.stated_task_marker is not None:
+        grounding_source = grounding_source.rsplit(policy.stated_task_marker, 1)[-1]
+    if (
+        grounding_source is None
+        or rule is None
+        or not rule.waived_unless_material_matches
+        or not matches_any(rule.waived_unless_prompt_matches, grounding_source)
+        or carries_material(rule.waived_unless_material_matches, grounding_source)
+    ):
+        return None
+
+    terminator = (
+        resolve_identifier_grounding_policy().answer_segment.stray_trace_terminator
+    )
+    answer = _MARKUP_RE.sub("", answer_segment(content, terminator=terminator))
+    answer = _HEADING_RE.sub("", answer)
+    statements = [
+        statement
+        for statement in compiled(policy.statement_split, re.IGNORECASE).split(answer)
+        if statement and statement.strip()
+    ]
+    if not statements:
+        return None
+    for statement in statements:
+        if not any(
+            compiled(marker, re.IGNORECASE).search(statement)
+            for marker in policy.unanswered_markers
+        ) or any(
+            compiled(pattern, re.IGNORECASE).search(statement)
+            for pattern in policy.unanswered_contrast_patterns
+        ):
+            return None
+    return (
+        "REFUSAL: UNANSWERED: the reply only says the cause is unknown, and the "
+        "request hands over no material to take a cause from"
     )
 
 

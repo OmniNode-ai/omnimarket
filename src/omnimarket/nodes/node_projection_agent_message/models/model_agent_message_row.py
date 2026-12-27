@@ -8,6 +8,10 @@ from enum import StrEnum
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from omnimarket.enums.enum_agent_message_verification_reason import (
+    EnumAgentMessageVerificationReason,
+)
+
 
 class EnumAgentMessageRowStatus(StrEnum):
     OK = "ok"
@@ -54,6 +58,7 @@ class ModelAgentMessageRow(BaseModel):
     broker_at: AwareDatetime | None = None
     sender_verified: bool = Field(
         default=False,
-        description="True only when a deployed sender proof vouches for the sender; no proof is deployed yet.",
+        description="True only when a deployed sender proof vouches for the sender.",
     )
+    verification_reason: EnumAgentMessageVerificationReason | None = None
     projected_at: AwareDatetime | None = None

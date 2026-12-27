@@ -23,6 +23,8 @@ from typing import NamedTuple
 
 from omnimarket.models.model_host_disk_reading import (
     ALL_CLASSES,
+    FILESYSTEM_CLASSES,
+    OPTIONAL_CLASSES,
     ModelDiskClassReading,
     ModelDiskGroup,
 )
@@ -32,6 +34,8 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_water
 )
 from omnimarket.nodes.node_temp_retention_effect.handlers.handler_temp_retention import (
     ProcessReferences,
+    ScanBudgetSpentError,
+    _check_deadline,
     _held_names,
     read_process_references,
 )
@@ -43,24 +47,30 @@ _UNIT = {"B": 1, "K": 1000, "M": 1000**2, "G": 1000**3, "T": 1000**4}
 class _Walk(NamedTuple):
     size: int
     newest: float
+    #: Something under the entry is there and could not be read, so ``size`` is short of it. A vanished path is not.
+    closed: bool = False
 
 
-def walk_entry(path: Path) -> _Walk:
+def walk_entry(path: Path, spent: Callable[[], bool] | None = None) -> _Walk:
     """Allocated bytes (each inode once, symlinks not followed, as ``du -s``) and the newest change under ``path``, in one walk.
 
     node_temp_retention_effect takes the two in two walks (``tree_bytes`` and ``_scan``); a reading walks a cache of
     thousands of entries, so one walk halves the stat calls. An entry or child that cannot be read counts as just touched.
+    ``spent`` is asked before each path; true raises ``ScanBudgetSpentError``, so one large entry cannot outlast the scan.
     """
     size = 0
     newest = 0.0
+    closed = False
     seen: set[tuple[int, int]] = set()
     stack = [str(path)]
     while stack:
         current = stack.pop()
+        _check_deadline(spent, current)
         try:
             info = os.lstat(current)
-        except OSError:
+        except OSError as exc:
             newest = float("inf")
+            closed = closed or not isinstance(exc, FileNotFoundError)
             continue
         newest = max(newest, info.st_mtime)
         if info.st_nlink > 1 and not stat.S_ISDIR(info.st_mode):
@@ -73,9 +83,12 @@ def walk_entry(path: Path) -> _Walk:
             try:
                 with os.scandir(current) as children:
                     stack.extend(child.path for child in children)
-            except OSError:
+            except OSError as exc:
                 newest = float("inf")
-    return _Walk(size, newest)
+                closed = closed or not isinstance(
+                    exc, (FileNotFoundError, NotADirectoryError)
+                )
+    return _Walk(size, newest, closed)
 
 
 class _Item(NamedTuple):
@@ -249,6 +262,9 @@ class HostDiskClassReader:
         """The entries the last reading listed and then could not read (gone before the scan reached them), per class."""
         return tuple(sorted(self._skipped.items()))
 
+    def _budget_spent(self) -> bool:
+        return self._deadline is not None and self.monotonic() >= self._deadline
+
     def _docker_text(self, command: Sequence[str], timeout: int) -> str:
         """One docker command is run once per reading, however many classes read its output, and so is its failure.
 
@@ -284,7 +300,13 @@ class HostDiskClassReader:
         )
         self._entry_cache_file = entry_cache_file
         self._persist_entry_cache = persist_entry_cache
-        return tuple(self._class(name, row, settings, refs) for name in ALL_CLASSES)
+        declared = {root.name for root in row.class_roots}
+        names = (
+            *FILESYSTEM_CLASSES,
+            *(name for name in OPTIONAL_CLASSES if name in declared),
+            *(name for name in ALL_CLASSES if name not in FILESYSTEM_CLASSES),
+        )
+        return tuple(self._class(name, row, settings, refs) for name in names)
 
     def _class(
         self,
@@ -293,7 +315,7 @@ class HostDiskClassReader:
         settings: ModelHostDiskReadingSettings,
         refs: ProcessReferences | None,
     ) -> ModelDiskClassReading:
-        if name in ("uv_cache", "worktrees", "lab_run"):
+        if name in FILESYSTEM_CLASSES or name in OPTIONAL_CLASSES:
             return self._filesystem(name, row, settings, refs)
         return self._docker(name, row, settings, refs)
 
@@ -320,7 +342,9 @@ class HostDiskClassReader:
             entries = [
                 child
                 for child in entries_dir.iterdir()
-                if child.is_dir() and not child.is_symlink()
+                # In the added classes a large entry is as often a single file (a lane log, a database file) as a folder.
+                if not child.is_symlink()
+                and (child.is_dir() or (name in OPTIONAL_CLASSES and child.is_file()))
             ]
         except OSError as exc:
             return ModelDiskClassReading(
@@ -331,6 +355,7 @@ class HostDiskClassReader:
         held = _held_names(entries_dir, refs) if refs is not None else set()
         groups: dict[tuple[str, str], list[_Item]] = {}
         total = 0
+        closed = 0
         cache_file = _class_cache_file(self._entry_cache_file, name)
         cached = _load_entry_cache(cache_file)
         kept_cache: dict[str, _CachedEntry] = {}
@@ -352,7 +377,9 @@ class HostDiskClassReader:
                 size, newest, key = hit.size, hit.newest, (hit.package, hit.revision)
                 kept_cache[child.name] = hit
             else:
-                if self._deadline is not None and self.monotonic() >= self._deadline:
+                try:
+                    walked = walk_entry(child, self._budget_spent)
+                except ScanBudgetSpentError:
                     # The walks this run did not reach stay kept: the next run takes them instead of walking again.
                     unreached = {entry.name for entry in entries[index:]}
                     self._save_entry_cache(
@@ -372,11 +399,11 @@ class HostDiskClassReader:
                             )
                         ),
                     )
-                walked = walk_entry(child)
                 if walked.newest == float("inf") and not os.path.lexists(child):
                     self._skipped[name] = self._skipped.get(name, 0) + 1
                     continue
                 size, newest = walked.size, walked.newest
+                closed += walked.closed
                 key = _dist_info_key(child) if name == "uv_cache" else (child.name, "")
                 if changed is not None and newest != float("inf"):
                     kept_cache[child.name] = _CachedEntry(
@@ -388,6 +415,14 @@ class HostDiskClassReader:
             )
             total += size
         self._save_entry_cache(cache_file, kept_cache)
+        # A database folder belongs to the database's own user, and /tmp holds other users' private folders: what this
+        # user could not open is not in the total, so an added class holding one is unread, never a short size (AC76).
+        if closed and name in OPTIONAL_CLASSES:
+            return ModelDiskClassReading(
+                class_name=name,
+                status="unread",
+                unread_reason=f"{closed} of {len(entries)} entries not readable by this user",
+            )
         built = [
             ModelDiskGroup(
                 package=key[0],
