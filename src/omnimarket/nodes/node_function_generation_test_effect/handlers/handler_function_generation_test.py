@@ -31,6 +31,7 @@ from typing import Literal
 from xml.etree import ElementTree
 
 from omnimarket.models.function_generation import (
+    TYPE_CHECK,
     EnumCheckFailure,
     ModelCheckResult,
     ModelTestRunCompleted,
@@ -39,6 +40,10 @@ from omnimarket.models.function_generation import (
 )
 from omnimarket.models.overlay_documents.model_function_generation_test_overlay import (
     ModelFunctionGenerationTestOverlay,
+)
+from omnimarket.nodes.node_function_generation_test_effect.handlers.type_check import (
+    TypeCheckNotRunError,
+    check_types,
 )
 from omnimarket.nodes.node_function_generation_test_effect.overlay import (
     load_time_limit,
@@ -198,6 +203,16 @@ class HandlerFunctionGenerationTest:
         limit = self._time_limit()
         if limit is None:
             return answer(unrun="the stored test time limit is unread")
+        tested = tuple(c for c in request.check_ids if c != TYPE_CHECK)
+        types: tuple[ModelCheckResult, ...] = ()
+        if request.type_sources:
+            try:
+                types = (check_types(request.type_sources, limit.test_timeout_seconds),)
+            except TypeCheckNotRunError as exc:
+                return answer(unrun=f"not judged: {exc}")
+        if not tested:
+            return answer(types)
+        request_tests = request.model_copy(update={"check_ids": tested})
         if importlib.util.find_spec("pytest") is None:
             return answer(unrun="pytest is not installed where the runner runs")
         try:
@@ -215,12 +230,13 @@ class HandlerFunctionGenerationTest:
                 if exit_code is None:
                     return answer(
                         _all_failed(
-                            request,
+                            request_tests,
                             f"timed out after {limit.test_timeout_seconds} seconds",
                             EnumCheckFailure.TIMEOUT,
                         )
+                        + types
                     )
-                return answer(_grade(request, root / _REPORT, exit_code))
+                return answer(_grade(request_tests, root / _REPORT, exit_code) + types)
         except OSError as exc:
             return answer(unrun=f"the runner could not run the tests: {exc}")
 

@@ -50,6 +50,7 @@ from omnimarket.models.delegation.wire.model_delegation_request import (
 from omnimarket.models.function_generation import (
     OPEN_RUNS_KEY,
     STATE_VERSION,
+    TYPE_CHECK,
     EnumCheckFailure,
     EnumGateStatus,
     EnumGenerationLevel,
@@ -73,7 +74,9 @@ from omnimarket.models.function_generation import (
     ModelGenerationVerdict,
     ModelTestRunCompleted,
     ModelTestRunRequest,
+    ModelTypeIdentity,
     call_id,
+    sources_digest,
 )
 from omnimarket.models.function_generation.model_messages import (
     EnumWholeAttempt,
@@ -84,7 +87,7 @@ from omnimarket.models.function_generation.model_messages import (
 from omnimarket.models.overlay_documents.model_function_generation_overlay import (
     ModelFunctionGenerationOverlay,
 )
-from omnimarket.nodes.node_function_generation_reducer.handlers import render
+from omnimarket.nodes.node_function_generation_reducer.handlers import frame, render
 from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import (
     choose_blame,
     choose_failing_test,
@@ -100,6 +103,7 @@ from ..state_codec import stage_row
 
 _WORKFLOW = "workflow"
 _IMPORTS = "imports"
+_FRAME = "frame"
 _CLOSED_LIST = "closed-list: "
 
 
@@ -140,6 +144,8 @@ class _Run:
         self.whole_gate = state.whole_gate
         self.whole_bodies = dict(state.whole_bodies)
         self.whole_failed = state.whole_failed
+        self.type_tool = state.type_tool
+        self.typed_artifact = state.typed_artifact
         self.emissions: list[
             ModelDelegationRequest
             | ModelTestRunRequest
@@ -191,6 +197,8 @@ class _Run:
                 "whole_gate": self.whole_gate,
                 "whole_bodies": self.whole_bodies,
                 "whole_failed": self.whole_failed,
+                "type_tool": self.type_tool,
+                "typed_artifact": self.typed_artifact,
             }
         )
 
@@ -242,6 +250,7 @@ class _Run:
         own: tuple[ModelDoneCheck, ...],
         down: tuple[ModelDoneCheck, ...] = (),
         stand_ins: bool = False,
+        types: tuple[str, ...] = (),
     ) -> None:
         correlation_id = self._next_id()
         request = ModelTestRunRequest(
@@ -259,7 +268,11 @@ class _Run:
                 else ""
             ),
             test_source=render.level_test_source(self.contract, own, down, stand_ins),
-            check_ids=tuple(c.id for c in (*own, *down)),
+            check_ids=(
+                *(c.id for c in (*own, *down)),
+                *((TYPE_CHECK,) if types else ()),
+            ),
+            type_sources=types,
         )
         self.pending[str(correlation_id)] = call.model_copy(
             update={"test_run": request}
@@ -352,6 +365,10 @@ class _Run:
                 ),
             )
             return
+        frame_types: tuple[str, ...] = (
+            self.base.frame_source,
+            render.type_source(self.contract, {}),
+        )
         runnable = {c.id for name in self.specs for c in self.first_checks(name)}
         self.unproven_joined = tuple(
             c.id for c in self.contract.checks() if c.id not in runnable
@@ -363,13 +380,51 @@ class _Run:
                         function=name,
                         gate=_gate_key(EnumGenerationLevel.FUNCTION, name),
                         proof=True,
+                        frame=bool(frame_types),
                     ),
                     EnumGenerationLevel.FUNCTION,
                     name,
                     render.lone_module_source(self.contract, name, wrong),
                     self.first_checks(name),
                     stand_ins=True,
+                    types=frame_types,
                 )
+                frame_types = ()
+
+    def refused_frame(self, results: ModelTestRunCompleted) -> bool:
+        """Whether the frame or its typed stand-ins fail the type check, closing the run if so."""
+        result = next(r for r in results.results if r.check_id == TYPE_CHECK)
+        if result.passed:
+            return False
+        self.close(
+            EnumRunOutcome.REFUSED,
+            level=EnumGenerationLevel.FUNCTION,
+            item=_FRAME,
+            test=TYPE_CHECK,
+            error=f"the frame fails the strict type check: {result.error}",
+        )
+        return True
+
+    def unjudged_types(
+        self, call: ModelPendingCall, results: ModelTestRunCompleted
+    ) -> str:
+        """Why the type verdict judges nothing, or an empty text; the frame's fixes the tool."""
+        assert call.test_run is not None
+        if TYPE_CHECK not in call.test_run.check_ids:
+            return ""
+        result = next(r for r in results.results if r.check_id == TYPE_CHECK)
+        try:
+            identity = ModelTypeIdentity.model_validate_json(result.detail)
+        except ValueError:
+            return "the type verdict names no sources, settings and tool"
+        if identity.sources != sources_digest(call.test_run.type_sources):
+            return "the type verdict is of other sources"
+        tool = f"{identity.settings} {identity.tool}"
+        if call.frame:
+            self.type_tool = tool
+        elif tool != self.type_tool:
+            return "the type settings or tool changed during the run"
+        return ""
 
     def on_planted(
         self, call: ModelPendingCall, results: ModelTestRunCompleted
@@ -432,6 +487,9 @@ class _Run:
             spec.done,
             self.added.get(function, ()),
             stand_ins=True,
+            types=()
+            if baseline
+            else (render.type_source(self.contract, {function: body}),),
         )
 
     def level_checks(self, gate: ModelGateState) -> tuple[ModelDoneCheck, ...]:
@@ -465,13 +523,21 @@ class _Run:
             ModelPendingCall(gate=key, asked_check=asked),
             level,
             item,
-            render.module_source(self.contract, self.bodies, list(self.specs)),
+            assembled := render.module_source(
+                self.contract, self.bodies, list(self.specs)
+            ),
             self.level_checks(gate),
+            types=(assembled,),
         )
 
     # -- closing -------------------------------------------------------------
 
     def close(self, outcome: EnumRunOutcome, **named: object) -> None:
+        if outcome is EnumRunOutcome.TESTS_PASSED:
+            source = render.module_source(self.contract, self.bodies, list(self.specs))
+            if _digest(source) != self.typed_artifact:
+                outcome = EnumRunOutcome.UNSERVED
+                named = {"error": "the assembled source was not type checked"}
         self.outcome = outcome
         self.pending = {}
         proof: dict[str, object] = {}
@@ -631,9 +697,17 @@ class _Run:
 
     # -- the rule ------------------------------------------------------------
 
+    def named_check(self, function: str, test: str) -> ModelDoneCheck | None:
+        """The function's check of this id; None for the type check, which is no check of it."""
+        if test == TYPE_CHECK:
+            return None
+        checks = (*self.specs[function].done, *self.added.get(function, ()))
+        return next(c for c in checks if c.id == test)
+
     def ask_again(
-        self, gate: ModelGateState, function: str, check: ModelDoneCheck
+        self, gate: ModelGateState, function: str, check: ModelDoneCheck | None
     ) -> None:
+        test = check.id if check else TYPE_CHECK
         self.put_gate(gate.model_copy(update={"status": EnumGateStatus.OPEN}))
         self.send_delegation(
             function,
@@ -642,20 +716,21 @@ class _Run:
                 function,
                 self.bodies,
                 check,
-                gate.errors.get(check.id, ""),
+                gate.errors.get(test, "") if check else "",
                 [
                     (
                         a.body,
-                        a.error if a.check_id == check.id else "a failing check",
+                        a.error if a.check_id == test else "a failing check",
                     )
                     for a in gate.failed_answers
                 ],
                 self.records,
+                type_error="" if check else gate.errors.get(test, ""),
             ),
             ModelPendingCall(
                 function=function,
                 gate=_gate_key(gate.level, gate.item),
-                asked_check=check.id,
+                asked_check=test,
             ),
         )
 
@@ -855,6 +930,7 @@ class _Run:
                 self.specs[name].done,
                 self.added.get(name, ()),
                 stand_ins=True,
+                types=(render.type_source(self.contract, {name: bodies[name]}),),
             )
 
     def send_whole_level(self, level: EnumGenerationLevel, item: str) -> None:
@@ -862,10 +938,11 @@ class _Run:
             ModelPendingCall(gate=_gate_key(level, item), whole=True),
             level,
             item,
-            render.module_source(
+            assembled := render.module_source(
                 self.contract, {**self.bodies, **self.whole_bodies}, list(self.specs)
             ),
             self.level_checks(self.gate(level, item)),
+            types=(assembled,),
         )
 
     def on_whole_tests(
@@ -873,6 +950,10 @@ class _Run:
     ) -> None:
         """The same ladder as single answers: functions, then the part, then the workflow."""
         self.whole_failed |= not all(r.passed for r in results.results)
+        if call.gate.startswith(EnumGenerationLevel.WORKFLOW.value):
+            assert call.test_run is not None
+            if all(r.passed for r in results.results):
+                self.typed_artifact = _digest(call.test_run.type_sources[0])
         if any(c.whole for c in self.pending.values()):
             return
         stage = EnumGenerationLevel(call.gate.split(":")[0])
@@ -956,6 +1037,7 @@ class _Run:
             return
         lone = self.gate(EnumGenerationLevel.FUNCTION, function)
         failing = set(self.all_checks(function) - lone.passing)
+        failing |= {TYPE_CHECK} & set(lone.errors)
         if not failing:
             self.passed(lone)
         elif lone.tries < self.base.limits.max_tries_without_progress:
@@ -989,8 +1071,7 @@ class _Run:
         gate = gate.model_copy(
             update={"asked": {**gate.asked, test: gate.asked.get(test, 0) + 1}}
         )
-        checks = (*self.specs[function].done, *self.added.get(function, ()))
-        self.ask_again(gate, function, next(c for c in checks if c.id == test))
+        self.ask_again(gate, function, self.named_check(function, test))
 
     # -- form ----------------------------------------------------------------
 
@@ -1038,25 +1119,35 @@ class _Run:
         if gate.tries >= self.base.limits.max_tries_without_progress:
             self.stuck(gate, call.function, test)
             return
-        checks = (
-            *self.specs[call.function].done,
-            *self.added.get(call.function, ()),
-        )
         # A level's own check is not one of the function's: the repair asks for it from where it was sent.
         if gate.level is EnumGenerationLevel.FUNCTION:
-            self.ask_again(gate, call.function, next(c for c in checks if c.id == test))
+            self.ask_again(gate, call.function, self.named_check(call.function, test))
 
     def judge(self, call: ModelPendingCall, results: ModelTestRunCompleted) -> None:
         gate = self.gates.get(call.gate) or self.gate(
             EnumGenerationLevel(call.gate.split(":")[0]), call.gate.split(":", 1)[1]
         )
-        failed_ids = {r.check_id for r in results.results if not r.passed}
+        # The type check is an obligation of its own, never one more passing test.
+        judged = [r for r in results.results if r.check_id != TYPE_CHECK]
+        type_error = next(
+            (
+                r.error or "refused"
+                for r in results.results
+                if r.check_id == TYPE_CHECK and not r.passed
+            ),
+            "",
+        )
+        failed_ids = {r.check_id for r in judged if not r.passed}
         # A case that both passes and fails counts as failed.
-        after = frozenset(r.check_id for r in results.results if r.passed) - failed_ids
-        errors = {r.check_id: r.error for r in results.results if not r.passed}
-        required = {r.check_id for r in results.results}
+        after = frozenset(r.check_id for r in judged if r.passed) - failed_ids
+        errors = {r.check_id: r.error for r in judged if not r.passed}
+        required = {r.check_id for r in judged}
+        if type_error and gate.level is EnumGenerationLevel.FUNCTION:
+            errors[TYPE_CHECK] = type_error
         asked = call.asked_check or None
-        kept = keeps_answer(gate.passing, after, asked, gate.seen)
+        kept = keeps_answer(gate.passing, after, asked, gate.seen) or (
+            asked == TYPE_CHECK and not type_error and len(after) >= len(gate.passing)
+        )
         # A helper repaired for this level passed its own boundary test: it stays, whatever else fails.
         at_boundary = gate.level is not EnumGenerationLevel.FUNCTION and any(
             o.gate == call.gate and o.check.returns_type is not None
@@ -1076,16 +1167,20 @@ class _Run:
             "history": gate.history
             if gate.history[-1:] == (entry,)
             else (*gate.history, entry)[-3:],
-            "blames": {r.check_id: r.detail for r in results.results if not r.passed},
+            "blames": {r.check_id: r.detail for r in judged if not r.passed},
         }
         if kept or first_of_level:
             update |= {"passing": after, "errors": errors}
         else:
-            update["errors"] = self.present_errors(gate, call.function, errors)
+            shown = errors
+            # The refused answer's type error says nothing of the code still shown.
+            if call.function in self.bodies:
+                shown = {k: v for k, v in errors.items() if k != TYPE_CHECK}
+            update["errors"] = self.present_errors(gate, call.function, shown)
         failed_body = ""
         if gate.level is EnumGenerationLevel.FUNCTION:
             candidate = self.candidates.pop(call.function)
-            if kept or required <= after:
+            if kept or (required <= after and not type_error):
                 changed = self.bodies.get(call.function, candidate) != candidate
                 self.bodies[call.function] = candidate
                 if changed:
@@ -1136,7 +1231,24 @@ class _Run:
         if gate.level is not EnumGenerationLevel.FUNCTION:
             for function in [f for f, o in self.origins.items() if o.gate == call.gate]:
                 del self.origins[function]
-        if required <= after:
+        if (
+            type_error
+            and gate.level is not EnumGenerationLevel.FUNCTION
+            and required <= after
+        ):
+            # Every function passed its own type check: no one function is at fault.
+            self.close(
+                EnumRunOutcome.UNASSIGNED,
+                level=gate.level,
+                item=gate.item,
+                test=TYPE_CHECK,
+                error=type_error,
+            )
+            return
+        if gate.level is EnumGenerationLevel.WORKFLOW and not type_error:
+            assert call.test_run is not None
+            self.typed_artifact = _digest(call.test_run.type_sources[0])
+        if required <= after and not type_error:
             self.passed(
                 gate.model_copy(
                     update={"status": EnumGateStatus.PASSED, "passing": after}
@@ -1315,12 +1427,26 @@ class _Run:
     def on_tests(self, call: ModelPendingCall, results: ModelTestRunCompleted) -> None:
         unrun = results.unrun
         asked = set(call.test_run.check_ids) if call.test_run else set()
-        if not unrun and {r.check_id for r in results.results} != asked:
+        ids = sorted(r.check_id for r in results.results)
+        if not unrun and (
+            set(ids) != asked or ids.count(TYPE_CHECK) != (TYPE_CHECK in asked)
+        ):
             # A test left out of a verdict has not passed: the run of it is asked again.
             unrun = "the verdict does not cover exactly the tests asked for"
+        unrun = unrun or self.unjudged_types(call, results)
         if unrun:
             self.unserved(call, unrun)
             return
+        if call.frame:
+            if self.refused_frame(results):
+                return
+            results = results.model_copy(
+                update={
+                    "results": tuple(
+                        r for r in results.results if r.check_id != TYPE_CHECK
+                    )
+                }
+            )
         if call.imports or call.proof or call.confirm or call.baseline:
             self.report(call, results)
         if call.whole:
@@ -1497,6 +1623,7 @@ class HandlerFunctionGenerationReducer:
                 contract_hash=contract_hash,
                 emitted_at=message.emitted_at,
                 limits=limits,
+                frame_source=message.frame_source,
             )
         )
         if gap := message.contract.call_without_value():
@@ -1506,6 +1633,14 @@ class HandlerFunctionGenerationReducer:
                 item=gap[0],
                 function=gap[0],
                 error=gap[1],
+            )
+        elif (unpinned := frame.refusal(message.contract, message.frame_source))[1]:
+            run.close(
+                EnumRunOutcome.REFUSED,
+                level=EnumGenerationLevel.FUNCTION,
+                item=unpinned[0] or _FRAME,
+                function=unpinned[0],
+                error=unpinned[1],
             )
         elif message.contract.imports:
             run.check_imports()

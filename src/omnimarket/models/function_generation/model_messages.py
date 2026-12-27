@@ -9,6 +9,7 @@ merged. Every event names the contract by its hash, so an answer to an older con
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
@@ -40,7 +41,10 @@ from omnimarket.models.overlay_documents.model_function_generation_overlay impor
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 
 #: The form of the stored run state this code writes and trusts. A row without it is never read as current.
-STATE_VERSION = 1
+STATE_VERSION = 2
+
+#: The id of the strict type check in a test request: one obligation beside the contract's checks.
+TYPE_CHECK = "types_strict"
 
 
 #: The hex digits of a run id that key its row. Every call id of the run starts with them,
@@ -102,6 +106,10 @@ class ModelGenerationRunRequest(BaseModel):
     correlation_id: UUID
     emitted_at: datetime
     contract: ModelGenerationContract
+    frame_source: str = Field(
+        default="",
+        description="The committed frame whose sha256 the contract pins.",
+    )
 
 
 class EnumCheckFailure(StrEnum):
@@ -156,10 +164,28 @@ class ModelTestRunRequest(BaseModel):
         default="",
         description="The joined present code, for tests sent down from a higher level.",
     )
+    type_sources: tuple[str, ...] = Field(
+        default=(),
+        description="The sources the strict type check reads; with them check_ids holds it once.",
+    )
 
     def digest(self) -> str:
         """Over the whole request: ids, level, module, sources, tests and ordered obligations."""
         return hashlib.sha256(self.model_dump_json().encode("utf-8")).hexdigest()
+
+
+def sources_digest(sources: tuple[str, ...]) -> str:
+    return hashlib.sha256(json.dumps(sources).encode("utf-8")).hexdigest()
+
+
+class ModelTypeIdentity(BaseModel):
+    """What one type verdict judged and with what: the sources, the settings and the tool."""
+
+    model_config = _FROZEN
+
+    sources: str = Field(min_length=1)
+    settings: str = Field(min_length=1)
+    tool: str = Field(min_length=1)
 
 
 class ModelTestRunCompleted(BaseModel):
@@ -321,6 +347,9 @@ class ModelPendingCall(BaseModel):
     baseline: bool = False
     version: int = Field(default=0, description="Which wrong version a confirm ran.")
     imports: bool = False
+    frame: bool = Field(
+        default=False, description="The run also carries the type check of the frame."
+    )
     whole: bool = Field(default=False, description="Part of the whole attempt.")
     waiting_since: datetime | None = Field(
         default=None, description="The time of the first tick that saw the call."
@@ -342,6 +371,15 @@ class ModelGenerationState(BaseModel):
 
     model_config = _FROZEN
 
+    frame_source: str = ""
+    type_tool: str = Field(
+        default="",
+        description="The settings and tool version of the frame's type verdict; every later one must equal it.",
+    )
+    typed_artifact: str = Field(
+        default="",
+        description="The digest of the last assembled source that passed the type check at workflow level.",
+    )
     state_version: int | None = None
     phase: EnumRunPhase | None = None
     run_id: UUID
@@ -533,6 +571,7 @@ class ModelGenerationRow(BaseModel):
 __all__ = [
     "OPEN_RUNS_KEY",
     "STATE_VERSION",
+    "TYPE_CHECK",
     "EnumCheckFailure",
     "EnumGateStatus",
     "EnumGenerationLevel",
@@ -561,9 +600,11 @@ __all__ = [
     "ModelRuntimeVerdict",
     "ModelTestRunCompleted",
     "ModelTestRunRequest",
+    "ModelTypeIdentity",
     "call_id",
     "check_mark",
     "failure_of",
     "job_key_of",
     "run_reading",
+    "sources_digest",
 ]

@@ -24,6 +24,7 @@ from omnimarket.models.delegation.wire.model_delegation_request import (
     ModelDelegationRequest,
 )
 from omnimarket.models.function_generation import (
+    TYPE_CHECK,
     EnumGenerationLevel,
     EnumRunOutcome,
     ModelGenerationAnswered,
@@ -38,6 +39,8 @@ from omnimarket.models.function_generation import (
     ModelGenerationTaskRequested,
     ModelGenerationVerdict,
     ModelTestRunRequest,
+    ModelTypedValue,
+    ModelTypeIdentity,
 )
 from omnimarket.models.function_generation.model_messages import ModelGateState
 from omnimarket.models.overlay_documents.model_function_generation_overlay import (
@@ -73,8 +76,12 @@ from tests.nodes.node_function_generation_reducer.generation_fixtures import (
     AT,
     RIGHT,
     answer,
+    behaviour,
     contract,
     contract_data,
+    frame_of,
+    pinned,
+    request_for,
     run_request,
     run_tests,
     verdict,
@@ -148,10 +155,7 @@ def start(
 ) -> tuple[Run, dict[str, ModelDelegationRequest]]:
     """The run started and every planted wrong body refused by its checks."""
     run = Run(max_tries)
-    request = run_request()
-    if data is not None:
-        contract = ModelGenerationContract.model_validate(data)
-        request = request.model_copy(update={"contract": contract})
+    request = run_request() if data is None else request_for(data)
     return run, run.tasks(proofs(run, run.feed(request)))
 
 
@@ -425,9 +429,7 @@ def _limits_for_run() -> ModelFunctionGenerationOverlay:
 
 
 def _start(data: dict[str, Any]) -> ModelGenerationReduceOutput:
-    request = run_request().model_copy(
-        update={"contract": ModelGenerationContract.model_validate(data)}
-    )
+    request = request_for(data)
     return HandlerFunctionGenerationReducer().handle(
         ModelGenerationReduceInput(
             state=None, message=request, limits=_limits_for_run()
@@ -678,7 +680,7 @@ def test_record_types_a_right_body_passes_and_the_prompt_shows_the_fields() -> N
     assert "Kind (enum): CHEAP='cheap', DEAR='dear'" in task.prompt
     judged = _feed(imported, answer(task.correlation_id, _PRICED))
     (run,) = [e for e in judged.emissions if isinstance(e, ModelTestRunRequest)]
-    assert [r.passed for r in run_tests(run).results] == [True]
+    assert [r.passed for r in behaviour(run_tests(run))] == [True]
 
 
 @pytest.mark.parametrize(
@@ -706,7 +708,7 @@ def test_record_types_an_equal_result_of_another_type_fails(body: str) -> None:
     (task,) = [e for e in imported.emissions if isinstance(e, ModelDelegationRequest)]
     judged = _feed(imported, answer(task.correlation_id, body))
     (run,) = [e for e in judged.emissions if isinstance(e, ModelTestRunRequest)]
-    assert [r.passed for r in run_tests(run).results] == [False]
+    assert [r.passed for r in behaviour(run_tests(run))] == [False]
 
 
 def test_record_types_one_is_not_true() -> None:
@@ -715,7 +717,7 @@ def test_record_types_one_is_not_true() -> None:
     (task,) = [e for e in imported.emissions if isinstance(e, ModelDelegationRequest)]
     judged = _feed(imported, answer(task.correlation_id, "return 1"))
     (run,) = [e for e in judged.emissions if isinstance(e, ModelTestRunRequest)]
-    assert [r.passed for r in run_tests(run).results] == [False]
+    assert [r.passed for r in behaviour(run_tests(run))] == [False]
 
 
 def test_record_types_a_tuple_of_records_is_a_type() -> None:
@@ -854,11 +856,11 @@ def test_only_its_own_failure_proves_a_declared_error_not_raised() -> None:
 def test_only_its_own_failure_proves_the_verdict_types_the_failure() -> None:
     run, tasks = start()
     (test_run,) = run.tests(run.answer(tasks["line_total"], "return 0"))
-    assert {r.failure.value for r in run_tests(test_run).results} == {"assertion"}
+    assert {r.failure.value for r in behaviour(run_tests(test_run))} == {"assertion"}
     crashed = test_run.model_copy(
         update={"module_source": "def line_total(price, quantity):\n    return nope\n"}
     )
-    assert {r.failure.value for r in run_tests(crashed).results} == {"error"}
+    assert {r.failure.value for r in behaviour(run_tests(crashed))} == {"error"}
 
 
 @pytest.mark.parametrize(
@@ -1134,12 +1136,15 @@ def test_only_its_own_failure_proves_and_a_timeout_is_not_an_assertion() -> None
     data = _cart_data()
     data["parts"][0]["functions"][0]["wrong_body"] = "while True:\n    pass"
     run = Run()
-    out = run.feed(
-        run_request().model_copy(
-            update={"contract": ModelGenerationContract.model_validate(data)}
-        )
-    )
+    out = run.feed(request_for(data))
     planted = next(t for t in run.tests(out) if t.item == "line_total")
+    # The test run alone: the type check shares the limit and would not finish in it.
+    planted = planted.model_copy(
+        update={
+            "type_sources": (),
+            "check_ids": tuple(c for c in planted.check_ids if c != TYPE_CHECK),
+        }
+    )
     runner = HandlerFunctionGenerationTest(
         time_limit=lambda: ModelFunctionGenerationTestOverlay(test_timeout_seconds=2)
     )
@@ -1200,12 +1205,16 @@ def test_one_task_per_function_is_judged_by_every_test_of_the_request() -> None:
     for function in contract_data()["parts"][0]["functions"]:
         matching = [t for t in tests if t.item == function["name"]]
         assert len(matching) == 1
-        assert set(matching[0].check_ids) == {c["id"] for c in function["done"]}
+        assert set(matching[0].check_ids) - {TYPE_CHECK} == {
+            c["id"] for c in function["done"]
+        }
     run, tasks = start()
     for function in contract_data()["parts"][0]["functions"]:
         name = function["name"]
         (judging,) = run.tests(run.answer(tasks[name], RIGHT[name]))
-        assert set(judging.check_ids) == {c["id"] for c in function["done"]}
+        assert set(judging.check_ids) - {TYPE_CHECK} == {
+            c["id"] for c in function["done"]
+        }
 
 
 def test_works_needs_runtime_proof_a_late_verdict_of_an_older_artifact_promotes_nothing() -> (
@@ -1564,7 +1573,9 @@ def test_repair_order_a_level_at_the_limit_is_stuck_and_asks_no_whole_part() -> 
     result = result.model_copy(
         update={
             "results": tuple(
-                r.model_copy(update={"detail": '["caller","cart_total",0,"",{}]'})
+                r
+                if r.check_id == TYPE_CHECK
+                else r.model_copy(update={"detail": '["caller","cart_total",0,"",{}]'})
                 for r in result.results
             )
         }
@@ -1720,7 +1731,10 @@ def _rejected_whole_of_a_part(
     result = result.model_copy(
         update={
             "results": tuple(
-                r.model_copy(update={"detail": detail}) for r in result.results
+                r
+                if r.check_id == TYPE_CHECK
+                else r.model_copy(update={"detail": detail})
+                for r in result.results
             )
         }
     )
@@ -1800,7 +1814,9 @@ def test_repair_order_a_rejected_whole_workflow_goes_on_or_is_named_stuck(
     result = result.model_copy(
         update={
             "results": tuple(
-                r.model_copy(update={"detail": '["caller","receipt",0,"",{}]'})
+                r
+                if r.check_id == TYPE_CHECK
+                else r.model_copy(update={"detail": '["caller","receipt",0,"",{}]'})
                 for r in result.results
             )
         }
@@ -1857,7 +1873,10 @@ def test_repair_order_a_recorded_argument_of_the_wrong_type_never_crashes() -> N
     result = result.model_copy(
         update={
             "results": tuple(
-                r.model_copy(update={"detail": detail}) for r in result.results
+                r
+                if r.check_id == TYPE_CHECK
+                else r.model_copy(update={"detail": detail})
+                for r in result.results
             )
         }
     )
@@ -2049,8 +2068,7 @@ def _asked(out: ModelGenerationReduceOutput) -> list[ModelDelegationRequest]:
 def _ran(data: Any) -> tuple[Run, list[ModelGenerationReduceOutput]]:
     """The run of ``data`` through its imports and proofs, every step kept."""
     run = Run()
-    contract_ = ModelGenerationContract.model_validate(data)
-    steps = [run.feed(run_request().model_copy(update={"contract": contract_}))]
+    steps = [run.feed(request_for(data))]
     queue = run.tests(steps[0])
     while queue and not run.ended():
         steps.append(run.feed(run_tests(queue.pop(0))))
@@ -2086,8 +2104,7 @@ def test_ready_before_first_call_reads_the_lists_through_the_test_effect() -> No
         "from omnimarket.models.function_generation import ModelCheckResult"
     ]
     run = Run()
-    contract_ = ModelGenerationContract.model_validate(data)
-    out = run.feed(run_request().model_copy(update={"contract": contract_}))
+    out = run.feed(request_for(data))
     runner = HandlerFunctionGenerationTest(
         time_limit=lambda: ModelFunctionGenerationTestOverlay(test_timeout_seconds=60)
     )
@@ -2338,7 +2355,7 @@ def _stamped(payload: str) -> str:
 
 
 @pytest.mark.parametrize("kind", ["test_result", "answer", "tick", "start"])
-def test_one_task_per_function_nothing_is_sent_for_a_stored_state_of_the_older_rule(
+def test_one_task_per_function_unfit_stored_state_ends_once_under_the_older_rule(
     kind: str,
 ) -> None:
     payload = _stamped(_OLD_ROW.read_text(encoding="utf-8"))
@@ -2365,24 +2382,28 @@ def test_one_task_per_function_nothing_is_sent_for_a_stored_state_of_the_older_r
     ("field", "value", "said"),
     [
         ("state_version", None, "carries no version"),
-        ("state_version", 2, "has version 2"),
+        ("state_version", 1, "has version 1"),
         ("contract_hash", "0" * 64, "contract digest"),
         ("phase", None, "phase"),
         ("phase", "closed", "phase"),
     ],
 )
-def test_one_task_per_function_a_state_that_does_not_fit_ends_with_no_request(
+def test_one_task_per_function_unfit_stored_state_ends_once_with_no_request(
     field: str, value: object, said: str
 ) -> None:
     run, tasks = start()
     assert run.state is not None
-    assert (run.state.state_version, run.state.phase) == (1, "building")
+    assert (run.state.state_version, run.state.phase) == (2, "building")
     data = run.state.model_dump(mode="json") | {field: value}
     run.state = ModelGenerationState.model_validate(data)
     out = run.answer(tasks["line_total"], RIGHT["line_total"])
     (end,) = out.emissions
     assert end.outcome is EnumRunOutcome.REFUSED
     assert said in end.error
+    closed = run.state
+    again = run.answer(tasks["line_total"], RIGHT["line_total"])
+    assert not again.emissions
+    assert run.state == closed
 
 
 @pytest.mark.parametrize(
@@ -2504,7 +2525,9 @@ def test_repair_order_a_rejected_level_verdict_restores_the_blame_with_the_body(
     result = result.model_copy(
         update={
             "results": tuple(
-                r.model_copy(update={"detail": '["helper","line_total",1,"",{}]'})
+                r
+                if r.check_id == TYPE_CHECK
+                else r.model_copy(update={"detail": '["helper","line_total",1,"",{}]'})
                 for r in result.results
             )
         }
@@ -2628,3 +2651,336 @@ def test_no_level_is_skipped_the_join_itself_asks_that_every_function_is_ready()
     run.state = run.state.model_copy(update={"ready": frozenset({"line_total"})})
     out = confirmed(run, run.feed(run_tests(lone)))
     assert not [t for t in run.tests(out) if t.level is EnumGenerationLevel.PART]
+
+
+# AC16: the closed grammar, the pinned frame and the strict type check.
+def _one_check(
+    check_id: str, function: str, arguments: dict[str, Any], expected: dict[str, Any]
+) -> dict[str, Any]:
+    return {
+        "id": check_id,
+        "function": function,
+        "requirements": [1],
+        "arguments": [{"name": k, "value": v} for k, v in arguments.items()],
+        "expected": expected,
+        "source": "rule",
+    }
+
+
+_FORMS: dict[str, tuple[list[dict[str, Any]], str, dict[str, Any], Any, str]] = {
+    "optional": (
+        [{"name": "name", "type": "str | None"}],
+        "str",
+        {"name": _typed("str | None", None)},
+        "nobody",
+        "return name or 'nobody'",
+    ),
+    "set": (
+        [{"name": "tags", "type": "frozenset[str]"}],
+        "int",
+        {"tags": _typed("frozenset[str]", ["b", "a"])},
+        2,
+        "return len(tags)",
+    ),
+    "time": (
+        [{"name": "at", "type": "datetime"}],
+        "int",
+        {"at": _typed("datetime", "2026-03-01T00:00:00+00:00")},
+        2026,
+        "return at.year",
+    ),
+    "keyword_only": (
+        [
+            {"name": "a", "type": "int"},
+            {"name": "b", "type": "int", "keyword_only": True},
+        ],
+        "int",
+        {"a": _typed("int", 1), "b": _typed("int", 2)},
+        3,
+        "return a + b",
+    ),
+}
+_WRONG_OF = {"str": "return 'x'", "int": "return -1"}
+
+
+def _forms_data(*forms: str) -> dict[str, Any]:
+    functions, checks = [], []
+    for form in forms:
+        parameters, result, arguments, expected, _ = _FORMS[form]
+        done = _one_check(
+            f"own_{form}", f"f_{form}", arguments, _typed(result, expected)
+        )
+        checks.append(done)
+        functions.append(
+            {
+                "name": f"f_{form}",
+                "parameters": parameters,
+                "result": result,
+                "requirements": [{"number": 1, "text": f"The {form} rule."}],
+                "done": [done],
+                "wrong_body": _WRONG_OF[result],
+            }
+        )
+
+    def level(prefix: str) -> dict[str, Any]:
+        return {
+            "requirements": [{"number": 1, "text": "Every rule holds."}],
+            "done": [{**c, "id": f"{prefix}_{c['id']}"} for c in checks],
+        }
+
+    return {
+        "task": "State each form.",
+        "parts": [{"name": "forms", "functions": functions, "level": level("part")}],
+        "workflow": level("flow"),
+        "runtime": level("run"),
+    }
+
+
+def _real_run(
+    data: Any, bodies: dict[str, list[str]], request: Any = None
+) -> tuple[ModelGenerationEnded, list[ModelDelegationRequest]]:
+    """The real reducer and test effect; the answers of each function are scripted in order."""
+    runner = HandlerFunctionGenerationTest(
+        time_limit=lambda: ModelFunctionGenerationTestOverlay(test_timeout_seconds=90)
+    )
+    reducer = HandlerFunctionGenerationReducer()
+    out = reducer.handle(
+        ModelGenerationReduceInput(
+            state=None,
+            message=request or request_for(data),
+            limits=_limits_for_run(),
+        )
+    )
+    queue = list(out.emissions)
+    asked: list[ModelDelegationRequest] = []
+    ended: list[ModelGenerationEnded] = []
+    left = {name: list(answers) for name, answers in bodies.items()}
+    while queue:
+        sent = queue.pop(0)
+        if isinstance(sent, ModelGenerationEnded):
+            ended.append(sent)
+            continue
+        if isinstance(sent, ModelTestRunRequest):
+            message: Any = runner.handle(sent)
+        elif isinstance(sent, ModelDelegationRequest):
+            asked.append(sent)
+            (name,) = [
+                n for n in left if f"Write the whole function `def {n}(" in sent.prompt
+            ]
+            answers = left[name]
+            message = answer(
+                sent.correlation_id, answers.pop(0) if len(answers) > 1 else answers[0]
+            )
+        else:
+            continue
+        out = reducer.handle(
+            ModelGenerationReduceInput(state=out.state, message=message)
+        )
+        queue.extend(out.emissions)
+    (end,) = ended
+    return end, asked
+
+
+def test_types_are_stated_and_checked_in_every_form_to_tests_passed() -> None:
+    data = _forms_data(*_FORMS)
+    end, asked = _real_run(data, {f"f_{k}": [v[4]] for k, v in _FORMS.items()})
+    assert end.outcome is EnumRunOutcome.TESTS_PASSED, end.error
+    prompt = asked[0].prompt
+    for signature in (
+        "def f_optional(name: str | None) -> str:",
+        "def f_set(tags: frozenset[str]) -> int:",
+        "def f_time(at: datetime) -> int:",
+        "def f_keyword_only(a: int, *, b: int) -> int:",
+    ):
+        assert signature in prompt
+
+
+_RED = "bad: str = 0\nreturn "
+
+
+def test_types_are_stated_and_checked_so_a_red_body_never_passes_the_run() -> None:
+    bodies = {name: [body] for name, body in RIGHT.items()}
+    for name in ("line_total", "discounted"):
+        bodies[name] = [RIGHT[name].replace("return ", _RED, 1)]
+    end, _ = _real_run(contract_data(), bodies)
+    assert end.outcome is EnumRunOutcome.STUCK, end.error
+    assert end.test == TYPE_CHECK
+
+
+def test_types_are_stated_and_checked_a_red_body_is_repaired_with_the_error() -> None:
+    bodies = {name: [body] for name, body in RIGHT.items()}
+    bodies["line_total"] = [
+        RIGHT["line_total"].replace("return ", _RED, 1),
+        RIGHT["line_total"],
+    ]
+    end, asked = _real_run(contract_data(), bodies)
+    assert end.outcome is EnumRunOutcome.TESTS_PASSED, end.error
+    assert "bad: str" not in end.module_source
+    (again,) = [t for t in asked if "Its error: artifact.py" in t.prompt]
+    assert "def line_total(" in again.prompt.rsplit("Write the whole", 1)[1]
+    # The siblings are kept: each was asked once.
+    assert len(asked) == len(RIGHT) + 1
+
+
+def test_types_are_stated_and_checked_a_red_frame_asks_no_model() -> None:
+    data = _forms_data("optional")
+    frame = frame_of(data) + "\n\nwrong: int = 'no'\n"
+    request = request_for(data).model_copy(
+        update={"contract": pinned(data, frame), "frame_source": frame}
+    )
+    end, asked = _real_run(data, {"f_optional": ["return ''"]}, request)
+    assert (end.outcome, end.item, asked) == (EnumRunOutcome.REFUSED, "frame", [])
+    assert "Incompatible types" in end.error
+
+
+@pytest.mark.parametrize(
+    ("frame_edit", "said"),
+    [
+        (("str | None", "str"), "differs"),
+        (("name: str | None", "name: str | None = None"), "differs"),
+        (("name: str | None", "*, name: str | None"), "differs"),
+        (("name: str | None", "name: str | None, *rest: str"), "differs"),
+        (("def f_optional", "async def f_optional"), "cannot state"),
+        (("def f_optional", "def other"), "0 times"),
+    ],
+)
+def test_types_are_stated_and_checked_against_the_pinned_frame(
+    frame_edit: tuple[str, str], said: str
+) -> None:
+    data = _forms_data("optional")
+    frame = frame_of(data).replace(*frame_edit)
+    request = request_for(data).model_copy(
+        update={"contract": pinned(data, frame), "frame_source": frame}
+    )
+    (end,) = Run().feed(request).emissions
+    assert isinstance(end, ModelGenerationEnded)
+    assert end.outcome is EnumRunOutcome.REFUSED
+    assert said in end.error
+
+
+def test_types_are_stated_and_checked_keyword_only_passed_by_position_is_refused() -> (
+    None
+):
+    data = _forms_data("keyword_only")
+    frame = frame_of(data).replace("*, b: int", "b: int")
+    request = request_for(data).model_copy(
+        update={"contract": pinned(data, frame), "frame_source": frame}
+    )
+    (end,) = Run().feed(request).emissions
+    assert isinstance(end, ModelGenerationEnded)
+    assert "differs" in end.error
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        ({"frame_source": "x = 1\n"}, "not the frame the contract pins"),
+        ({"contract": None}, "pins no frame"),
+    ],
+)
+def test_types_are_stated_and_checked_only_with_the_frame_the_contract_pins(
+    change: dict[str, Any], said: str
+) -> None:
+    request = run_request()
+    if "contract" in change:
+        change = {"contract": ModelGenerationContract.model_validate(contract_data())}
+    (end,) = Run().feed(request.model_copy(update=change)).emissions
+    assert isinstance(end, ModelGenerationEnded)
+    assert end.outcome is EnumRunOutcome.REFUSED
+    assert said in end.error
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        "int | str",
+        "str | int | None",
+        "Optional[str]",
+        "dict[str, int]",
+        "set[int]",
+        "frozenset[list[int]]",
+        "list[float]",
+        "tuple[int, str]",
+    ],
+)
+def test_types_are_stated_and_checked_or_the_form_is_named(form: str) -> None:
+    data = _forms_data("optional")
+    data["parts"][0]["functions"][0]["parameters"][0]["type"] = form
+    with pytest.raises(ValidationError, match="cannot be stated"):
+        ModelGenerationContract.model_validate(data)
+
+
+@pytest.mark.parametrize(
+    ("kind", "value"),
+    [
+        ("frozenset[str]", ["a", "a"]),
+        ("int", True),
+        ("tuple[int, ...]", [1, True]),
+        ("datetime", "2026-03-01T00:00:00"),
+        ("str", None),
+    ],
+)
+def test_types_are_stated_and_checked_in_each_value(kind: str, value: Any) -> None:
+    with pytest.raises(ValidationError, match="is not of type"):
+        ModelTypedValue(type=kind, value=value)
+
+
+def test_types_are_stated_and_checked_null_is_a_value_and_sets_have_one_order() -> None:
+    assert ModelTypedValue(type="str | None", value=None).literal() == "None"
+    one = ModelTypedValue(type="frozenset[str]", value=["b", "a"])
+    other = ModelTypedValue(type="frozenset[str]", value=["a", "b"])
+    assert (one.canonical(), one.literal()) == (other.canonical(), other.literal())
+    ordered = ModelTypedValue(type="tuple[str, ...]", value=["b", "a"])
+    assert ordered.literal() == "('b', 'a', )"
+
+
+@pytest.mark.parametrize("fault", ["missing", "twice", "other_sources", "other_tool"])
+def test_types_are_stated_and_checked_or_the_verdict_is_not_judged(
+    fault: str,
+) -> None:
+    run, tasks = start()
+    (test_run,) = run.tests(run.answer(tasks["line_total"], RIGHT["line_total"]))
+    assert test_run.check_ids.count(TYPE_CHECK) == 1
+    done = run_tests(test_run)
+    types = done.results[-1]
+    identity = ModelTypeIdentity.model_validate_json(types.detail)
+    if fault == "missing":
+        results = done.results[:-1]
+    elif fault == "twice":
+        results = (*done.results, types)
+    else:
+        change = {"sources": "0"} if fault == "other_sources" else {"tool": "mypy 0"}
+        detail = identity.model_copy(update=change).model_dump_json()
+        results = (*done.results[:-1], types.model_copy(update={"detail": detail}))
+    out = run.feed(done.model_copy(update={"results": results}))
+    assert run.state is not None
+    assert "line_total" not in run.state.bodies
+    (said,) = [e for e in out.emissions if isinstance(e, ModelGenerationVerdict)]
+    assert said.unserved
+
+
+def test_types_are_stated_and_checked_against_typed_stubs_of_the_other_functions() -> (
+    None
+):
+    run, tasks = start()
+    judged(run, tasks["line_total"], RIGHT["line_total"])
+    (test_run,) = run.tests(run.answer(tasks["discounted"], RIGHT["discounted"]))
+    (source,) = test_run.type_sources
+    assert RIGHT["discounted"] in source
+    assert RIGHT["line_total"] not in source
+    assert "def line_total(price: int, quantity: int) -> int:" in source
+
+
+def test_types_are_stated_and_checked_a_red_level_is_charged_to_nobody() -> None:
+    run, tasks = start()
+    for name in ("line_total", "discounted", "cart_total"):
+        sent = judged(run, tasks[name], RIGHT[name])
+    (part,) = run.tests(sent)
+    assert part.type_sources
+    run.feed(verdict(part, (TYPE_CHECK,)))
+    (end,) = run.ended()
+    assert (end.outcome, end.test, end.function) == (
+        EnumRunOutcome.UNASSIGNED,
+        TYPE_CHECK,
+        "",
+    )

@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import configparser
+import tomllib
 from pathlib import Path
 from uuid import uuid4
 
@@ -11,10 +13,13 @@ import pytest
 import yaml
 
 from omnimarket.models.function_generation import (
+    TYPE_CHECK,
     EnumCheckFailure,
     EnumGenerationLevel,
     ModelTestRunCompleted,
     ModelTestRunRequest,
+    ModelTypeIdentity,
+    sources_digest,
 )
 from omnimarket.models.overlay_documents.model_function_generation_test_overlay import (
     ModelFunctionGenerationTestOverlay,
@@ -22,6 +27,7 @@ from omnimarket.models.overlay_documents.model_function_generation_test_overlay 
 from omnimarket.nodes.node_function_generation_test_effect import overlay
 from omnimarket.nodes.node_function_generation_test_effect.handlers import (
     HandlerFunctionGenerationTest,
+    type_check,
 )
 
 _CONTRACT = yaml.safe_load(
@@ -193,3 +199,81 @@ def test_an_abnormal_end_gives_no_check_the_error_of_another() -> None:
     assert not by_id["two"].passed
     assert "did not run to the end" in by_id["two"].error
     assert "MARKER-A" not in by_id["two"].error
+
+
+# AC16: the strict type check runs on the sources of the request, with the repository's settings.
+def _types(*sources: str, limit: int | None = 90) -> ModelTestRunCompleted:
+    stored = (
+        None
+        if limit is None
+        else ModelFunctionGenerationTestOverlay(test_timeout_seconds=limit)
+    )
+    return HandlerFunctionGenerationTest(time_limit=lambda: stored).handle(
+        ModelTestRunRequest(
+            correlation_id=uuid4(),
+            run_id=uuid4(),
+            contract_hash="h",
+            level=EnumGenerationLevel.FUNCTION,
+            item="double",
+            module_source="",
+            test_source="",
+            check_ids=(TYPE_CHECK,),
+            type_sources=sources,
+        )
+    )
+
+
+_GOOD = "def double(x: int) -> int:\n    return x * 2\n"
+_BAD = "def double(x: int) -> int:\n    bad: str = x\n    return x * 2\n"
+
+
+@pytest.mark.parametrize(
+    ("sources", "passed"),
+    [((_GOOD,), True), ((_BAD,), False), ((_GOOD, _BAD), False)],
+)
+def test_types_are_stated_and_checked_strictly(
+    sources: tuple[str, ...], passed: bool
+) -> None:
+    out = _types(*sources)
+    (result,) = out.results
+    assert (out.unrun, result.check_id, result.passed) == ("", TYPE_CHECK, passed)
+    identity = ModelTypeIdentity.model_validate_json(result.detail)
+    assert identity.sources == sources_digest(sources)
+    assert identity.tool.startswith("mypy ")
+    assert passed or "Incompatible types" in result.error
+
+
+def test_types_are_stated_and_checked_or_not_judged_without_mypy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    found = type_check.importlib.util.find_spec
+    monkeypatch.setattr(
+        type_check.importlib.util,
+        "find_spec",
+        lambda name: None if name == "mypy" else found(name),
+    )
+    out = _types(_BAD)
+    assert out.results == ()
+    assert "mypy is not installed" in out.unrun
+
+
+def test_types_are_stated_and_checked_or_not_judged_when_mypy_gives_no_verdict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(type_check, "SETTINGS", "[mypy]\nplugins = no_such_plugin\n")
+    out = _types(_GOOD)
+    assert out.results == ()
+    assert "without a verdict" in out.unrun
+
+
+def test_types_are_stated_and_checked_with_the_repository_settings() -> None:
+    root = Path(__file__).parents[3]
+    tool = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["tool"]
+    used = configparser.ConfigParser()
+    used.read_string(type_check.SETTINGS)
+    assert used.getboolean("mypy", "strict") is tool["mypy"]["strict"]
+    assert used.get("mypy", "python_version") == tool["mypy"]["python_version"]
+    assert used.get("mypy", "plugins").split(",") == tool["mypy"]["plugins"]
+    assert {k: used.getboolean("pydantic-mypy", k) for k in used["pydantic-mypy"]} == (
+        tool["pydantic-mypy"]
+    )

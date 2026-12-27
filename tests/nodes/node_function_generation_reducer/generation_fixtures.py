@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import sys
 from datetime import UTC, datetime
 from enum import Enum
@@ -17,12 +18,15 @@ from omnibase_core.models.delegation.wire.model_delegation_result import (
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from omnimarket.models.function_generation import (
+    TYPE_CHECK,
     ModelCheckResult,
     ModelGenerationContract,
     ModelGenerationRunRequest,
     ModelTestRunCompleted,
     ModelTestRunRequest,
+    ModelTypeIdentity,
     failure_of,
+    sources_digest,
 )
 
 RUN_ID = UUID("00000000-0000-4000-8000-000000028423")
@@ -316,14 +320,39 @@ def contract_data() -> dict[str, object]:
     }
 
 
+def frame_of(data: dict[str, object]) -> str:
+    """The frame of a contract's data: its imports and one typed stub per function."""
+    unpinned = ModelGenerationContract.model_validate(data)
+    stubs = "".join(
+        f"\n\n{spec.signature()}\n    raise NotImplementedError\n"
+        for spec in unpinned.functions().values()
+    )
+    extra = ["from datetime import datetime"] if unpinned.uses_datetime() else []
+    return "\n".join([*unpinned.imports, *extra]) + stubs
+
+
+def pinned(data: dict[str, object], frame: str) -> ModelGenerationContract:
+    digest = hashlib.sha256(frame.encode("utf-8")).hexdigest()
+    return ModelGenerationContract.model_validate({**data, "frame_digest": digest})
+
+
+def request_for(data: dict[str, object]) -> ModelGenerationRunRequest:
+    frame = frame_of(data)
+    return ModelGenerationRunRequest(
+        correlation_id=RUN_ID,
+        emitted_at=AT,
+        contract=pinned(data, frame),
+        frame_source=frame,
+    )
+
+
 def contract() -> ModelGenerationContract:
-    return ModelGenerationContract.model_validate(contract_data())
+    data = contract_data()
+    return pinned(data, frame_of(data))
 
 
 def run_request() -> ModelGenerationRunRequest:
-    return ModelGenerationRunRequest(
-        correlation_id=RUN_ID, emitted_at=AT, contract=contract()
-    )
+    return request_for(contract_data())
 
 
 def answer(correlation_id: UUID, content: str) -> ModelDelegationResult:
@@ -340,6 +369,24 @@ def answer(correlation_id: UUID, content: str) -> ModelDelegationResult:
     )
 
 
+def typed(run: ModelTestRunRequest, passed: bool = True) -> ModelCheckResult:
+    """The type verdict of the stand-in: the sources bound, a named fake tool."""
+    identity = ModelTypeIdentity(
+        sources=sources_digest(run.type_sources), settings="s", tool="stand-in"
+    )
+    return ModelCheckResult(
+        check_id=TYPE_CHECK,
+        passed=passed,
+        error="" if passed else "artifact.py:1: error: refused",
+        detail=identity.model_dump_json(),
+    )
+
+
+def behaviour(done: ModelTestRunCompleted) -> list[ModelCheckResult]:
+    """The results of the contract's checks, without the type verdict."""
+    return [r for r in done.results if r.check_id != TYPE_CHECK]
+
+
 def verdict(
     run: ModelTestRunRequest, failing: tuple[str, ...] = ()
 ) -> ModelTestRunCompleted:
@@ -349,7 +396,9 @@ def verdict(
         contract_hash=run.contract_hash,
         request_digest=run.digest(),
         results=tuple(
-            ModelCheckResult(
+            typed(run, c not in failing)
+            if c == TYPE_CHECK
+            else ModelCheckResult(
                 check_id=c,
                 passed=c not in failing,
                 error="assert failed" if c in failing else "",
@@ -375,6 +424,9 @@ def run_tests(run: ModelTestRunRequest) -> ModelTestRunCompleted:
         exec(compile(run.test_source, "test_level", "exec"), cases.__dict__)
         results = []
         for check_id in run.check_ids:
+            if check_id == TYPE_CHECK:
+                results.append(typed(run))
+                continue
             error = ""
             said: list[str] = []
             case = getattr(cases, f"test_{check_id}")

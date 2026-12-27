@@ -21,6 +21,7 @@ from omnimarket.models.function_generation.model_contract import (
 from omnimarket.models.function_generation.model_messages import (
     OPEN_RUNS_KEY,
     STATE_VERSION,
+    TYPE_CHECK,
     EnumCheckFailure,
     EnumGateStatus,
     EnumGenerationLevel,
@@ -46,16 +47,20 @@ from omnimarket.models.function_generation.model_messages import (
     ModelRuntimeVerdict,
     ModelTestRunCompleted,
     ModelTestRunRequest,
+    ModelTypeIdentity,
     call_id,
     check_mark,
     failure_of,
     job_key_of,
     run_reading,
+    sources_digest,
 )
+from omnimarket.models.function_generation.model_types import uses_frozenset
 
 __all__ = [
     "OPEN_RUNS_KEY",
     "STATE_VERSION",
+    "TYPE_CHECK",
     "EnumCheckFailure",
     "EnumCheckSource",
     "EnumGateStatus",
@@ -93,6 +98,7 @@ __all__ = [
     "ModelStatedCall",
     "ModelTestRunCompleted",
     "ModelTestRunRequest",
+    "ModelTypeIdentity",
     "ModelTypedValue",
     "call_id",
     "check_mark",
@@ -100,4 +106,6 @@ __all__ = [
     "job_key_of",
     "record_name",
     "run_reading",
+    "sources_digest",
+    "uses_frozenset",
 ]

@@ -16,6 +16,11 @@ context:
   # input a check of the helper refuses), and
   # test_repair_order_a_b_a_asks_once_for_the_whole_part_and_green_is_accepted (the part is tested after the functions).
   # The recorded verdicts the tests replay now also carry the digest of the request that was run.
+  # Changed again for the type grammar, the pinned frame and the type check. Their acceptances no longer stand for
+  # AC1 (two state tests renamed to the AC17 name, one test subtracts the type check from the ids), AC9 (three
+  # record type tests read behaviour results only), AC10 (two tests), AC14 (four tests keep the type verdict's detail)
+  # and AC15 (the closed-list test). Every bound test also runs through changed fixtures: the request now carries a
+  # pinned frame and a recorded verdict carries a type verdict.
   ac_binding_provenance:
     dod-omn28423-one-task:
       - label: AC1
@@ -89,7 +94,7 @@ context:
         proposed_by: "lane=q-rsd-looprepair-1505"
         accepted_by: "lane=q-rsd-loopreader-1615"
         accepted_at: "2026-12-26T17:42:00Z"
-delivers: [AC1, AC2, AC3, AC4, AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14, AC15]
+delivers: [AC1, AC2, AC3, AC4, AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14, AC15, AC16, AC17]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: []
@@ -133,6 +138,12 @@ requirements:
       - id: AC15
         statement: >-
           AC15: before the first model call the loop refuses a contract by name when a closed list that a rule or a result type uses is not shown with each member and its value, a forbidden construct the judge refuses is not announced, or a check that no planted wrong version fails at its own assertion exists; every refusal costs no model call, and a joined check that cannot be proven before the parts exist is recorded as unproven and proven on the real assembly
+      - id: AC16
+        statement: >-
+          AC16: the loop shows the model exactly the signature pinned from the frame that will be committed, optional, set, time and keyword-only forms included, refuses any form it cannot state before the first model call, and closes a run as tests_passed only when the assembled source also passes the repository's strict type check, a check that could not run counting as not judged
+      - id: AC17
+        statement: >-
+          AC17: a stored state whose version, contract digest or phase does not fit the running code ends its run once with a named reason and sends no request, and a second delivery changes nothing
 evidence_requirements:
   - kind: tests
     description: Run the function generation tests.
@@ -142,6 +153,26 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: dod-omn28423-types
+    description: >-
+      Every form is stated as the pinned frame has it, another form is refused before the first model call, and no
+      run passes on a source the strict type check refused or did not judge.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC16]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer tests/nodes/node_function_generation_test_effect -q --no-cov -n 0 -p no:randomly -k types_are_stated_and_checked
+        cwd: .
+  - id: dod-omn28423-unfit-state
+    description: A stored state that does not fit the running code ends its run once and sends nothing.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC17]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer -q --no-cov -n 0 -p no:randomly -k unfit_stored_state_ends_once
+        cwd: .
   - id: dod-omn28423-ready-before-first-call
     description: >-
       Every closed list is shown with its members, what the judge refuses is announced from its own list, and no

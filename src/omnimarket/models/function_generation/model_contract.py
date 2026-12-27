@@ -19,7 +19,6 @@ import ast
 import builtins
 import hashlib
 import json
-import re
 from collections.abc import Iterator
 from enum import StrEnum
 
@@ -32,6 +31,16 @@ from pydantic import (
     model_validator,
 )
 
+from omnimarket.models.function_generation.model_types import (
+    EnumValueType,
+    canonical_value,
+    checked_type,
+    matches,
+    record_name,
+    uses_datetime,
+    uses_frozenset,
+    value_source,
+)
 from omnimarket.models.model_code_job import (
     EnumCodeNodeKind,
     ModelCodeInterface,
@@ -39,16 +48,6 @@ from omnimarket.models.model_code_job import (
 )
 
 _NAME = r"^[a-z_][a-z0-9_]*$"
-
-
-class EnumValueType(StrEnum):
-    INT = "int"
-    FLOAT = "float"
-    STR = "str"
-    BOOL = "bool"
-    LIST_INT = "list[int]"
-    LIST_STR = "list[str]"
-    NONE = "None"
 
 
 class EnumCheckSource(StrEnum):
@@ -60,27 +59,6 @@ class EnumCheckSource(StrEnum):
 
 
 Scalar = bool | int | float | str | None
-
-# A type that is not in ``EnumValueType`` names a record an import line brings in, or a tuple of them.
-_RECORD = re.compile(
-    r"^(?:(?P<one>[A-Z][A-Za-z0-9_]*)|tuple\[(?P<many>[A-Z][A-Za-z0-9_]*), \.\.\.\])$"
-)
-_PRIMITIVES = frozenset(member.value for member in EnumValueType)
-
-
-def record_name(type_name: str) -> str:
-    """The record a type names, or an empty text for a primitive type."""
-    if type_name in _PRIMITIVES:
-        return ""
-    found = _RECORD.match(type_name)
-    if found is None:
-        raise ValueError(f"not a primitive, a record or a tuple of one: {type_name!r}")
-    return found["one"] or found["many"]
-
-
-def _checked_type(type_name: str) -> str:
-    record_name(type_name)
-    return type_name
 
 
 class ModelTypedValue(BaseModel):
@@ -102,35 +80,22 @@ class ModelTypedValue(BaseModel):
             data = {**data, "value": tuple(data["value"])}
         return data
 
+    _known_type = field_validator("type")(checked_type)
+
     @model_validator(mode="after")
     def _matches_type(self) -> ModelTypedValue:
-        value = self.value
-        if record_name(self.type):
-            # Only the type itself can judge a record; the import test asks it before the first model call.
-            return self
-        matches = {
-            EnumValueType.INT: type(value) is int,
-            EnumValueType.FLOAT: type(value) is float,
-            EnumValueType.STR: type(value) is str,
-            EnumValueType.BOOL: type(value) is bool,
-            EnumValueType.LIST_INT: isinstance(value, tuple)
-            and all(type(item) is int for item in value),
-            EnumValueType.LIST_STR: isinstance(value, tuple)
-            and all(type(item) is str for item in value),
-            EnumValueType.NONE: value is None,
-        }[EnumValueType(self.type)]
-        if not matches:
-            raise ValueError(f"value {value!r} is not of type {self.type}")
+        if not matches(self.type, self.value):
+            raise ValueError(f"value {self.value!r} is not of type {self.type}")
         return self
 
     def canonical(self) -> str:
-        return json.dumps(self.value, sort_keys=True)
+        return json.dumps(canonical_value(self.type, self.value), sort_keys=True)
 
     def literal(self) -> str:
         """The value as Python source; a record is read from its JSON by its own type."""
         if record_name(self.type):
             return f"_TypeAdapter({self.type}).validate_json({self.canonical()!r}, strict=True)"
-        return repr(list(self.value) if isinstance(self.value, tuple) else self.value)
+        return value_source(self.type, self.value)
 
 
 class ModelParameter(BaseModel):
@@ -138,8 +103,9 @@ class ModelParameter(BaseModel):
 
     name: str = Field(pattern=_NAME)
     type: str
+    keyword_only: bool = False
 
-    _known_type = field_validator("type")(_checked_type)
+    _known_type = field_validator("type")(checked_type)
 
 
 class ModelArgument(BaseModel):
@@ -296,13 +262,24 @@ class ModelFunctionSpec(ModelLevelSpec):
         description="Further wrong versions; a check counts when any one fails at its assertion.",
     )
 
+    @model_validator(mode="after")
+    def _keyword_only_last(self) -> ModelFunctionSpec:
+        kinds = [p.keyword_only for p in self.parameters]
+        if kinds != sorted(kinds):
+            raise ValueError(f"{self.name}: keyword-only parameters come last")
+        return self
+
     def wrong_versions(self) -> tuple[str, ...]:
         return (self.wrong_body, *self.more_wrong_bodies)
 
-    _known_result = field_validator("result")(_checked_type)
+    _known_result = field_validator("result")(checked_type)
 
     def signature(self) -> str:
-        params = ", ".join(f"{p.name}: {p.type}" for p in self.parameters)
+        shown = [f"{p.name}: {p.type}" for p in self.parameters]
+        kinds = [p.keyword_only for p in self.parameters]
+        if True in kinds:
+            shown.insert(kinds.index(True), "*")
+        params = ", ".join(shown)
         return f"def {self.name}({params}) -> {self.result}:"
 
     def rule(self) -> str:
@@ -326,6 +303,10 @@ class ModelGenerationContract(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     task: str = Field(min_length=1)
+    frame_digest: str = Field(
+        default="",
+        description="The sha256 of the committed frame the signatures must be equal to.",
+    )
     imports: tuple[str, ...] = Field(
         default=(),
         description="One import statement each, for every name from outside the module that a body may use.",
@@ -397,15 +378,26 @@ class ModelGenerationContract(BaseModel):
         yield from self.workflow.done
         yield from self.runtime.done
 
-    def record_types(self) -> tuple[str, ...]:
-        """Every record the signatures and values name, in one order."""
+    def type_names(self) -> list[str]:
+        """Every type a signature or a value states."""
         types = [
             t
             for f in self.functions().values()
             for t in (*(p.type for p in f.parameters), f.result)
         ]
-        types += [value.type for c in self.checks() for _, value in c.values()]
-        return tuple(sorted({name for t in types if (name := record_name(t))}))
+        return types + [value.type for c in self.checks() for _, value in c.values()]
+
+    def uses_datetime(self) -> bool:
+        return any(uses_datetime(t) for t in self.type_names())
+
+    def uses_frozenset(self) -> bool:
+        return any(uses_frozenset(t) for t in self.type_names())
+
+    def record_types(self) -> tuple[str, ...]:
+        """Every record the signatures and values name, in one order."""
+        return tuple(
+            sorted({name for t in self.type_names() if (name := record_name(t))})
+        )
 
     def _refuse_wrong_types(self, specs: dict[str, ModelFunctionSpec]) -> None:
         if missing := sorted(set(self.record_types()) - self.imported_names()):

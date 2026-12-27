@@ -13,6 +13,7 @@ dependencies:
   - "omnibase-spi>=0.20.0"
   - "omnibase_infra"
   - "pytest"
+  - "mypy"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["code-generation", "effect"]

@@ -16,6 +16,7 @@ from omnimarket.models.function_generation import (
     ModelStatedCall,
     check_mark,
     record_name,
+    uses_frozenset,
 )
 from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import (
     restrictions,
@@ -108,6 +109,16 @@ _DESCRIBE = """def _describe(root, required=True):
         return ""
     walk(root)
     return "\\n".join(lines)"""
+# One order for a set in the key of a stated call, in the trace of the stand-ins.
+_KEY = """def _key(value):
+    if isinstance(value, (set, frozenset)):
+        return "frozenset(" + repr(sorted(map(_key, value))) + ")"
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(map(_key, value)) + "]"
+    return repr(value)
+
+
+"""
 _UNPARSED = 'raise NotImplementedError("the answer did not parse")'
 
 _EXEMPLAR = """Example of a correct answer for another function:
@@ -305,6 +316,8 @@ def header(contract: ModelGenerationContract) -> str:
     lines = "".join(f"{line}\n" for line in contract.imports)
     if contract.record_types():
         lines += f"{_ADAPTER}\n"
+    if contract.uses_datetime() and "datetime" not in contract.imported_names():
+        lines += "from datetime import datetime\n"
     return _HEADER + (f"{lines}\n\n" if lines else "")
 
 
@@ -329,6 +342,8 @@ def import_checks(contract: ModelGenerationContract) -> dict[str, tuple[str, str
             f"def test_import_{index}() -> None:\n    exec({line!r}, {{}})\n",
         )
     before = [*contract.imports, _ADAPTER]
+    if contract.uses_datetime() and "datetime" not in contract.imported_names():
+        before.append("from datetime import datetime")
     body = "".join(f"    {line}\n" for line in before)
     for index, name in enumerate(contract.record_types()):
         checks[f"record_{index}"] = (
@@ -382,23 +397,24 @@ def import_test_source(contract: ModelGenerationContract) -> str:
     return "\n\n".join([_DESCRIBE, *tests] if described else tests)
 
 
-def stand_in(spec: ModelFunctionSpec) -> str:
+def stand_in(spec: ModelFunctionSpec, sets: bool = False) -> str:
     """A collaborator made from its signature and its own definition of done: a table, no model."""
     rows: list[str] = []
     for check in spec.done:
         values = {a.name: a.value.literal() for a in check.arguments}
         key = ", ".join(values[p.name] for p in spec.parameters)
+        key_of = f"_key([{key}])" if sets else f"repr([{key}])"
         outcome = (
             f"raise {check.expected_error}('stand-in')"
             if check.expected is None
             else f"return {check.expected.literal()}"
         )
-        rows.append(f"    if _args == repr([{key}]):\n        {outcome}")
+        rows.append(f"    if _args == {key_of}:\n        {outcome}")
     names = ", ".join(p.name for p in spec.parameters)
     shown = ", ".join(f"{p.name}={{{p.name}!r}}" for p in spec.parameters)
     body = "\n".join(
         [
-            f"    _args = repr([{names}])",
+            f"    _args = {'_key' if sets else 'repr'}([{names}])",
             f"    if ({spec.name!r}, _args) not in _STATED:",
             f'        _UNSTATED.append(f"{spec.name}({shown})")',
             "        raise AssertionError(f'unstated call {_UNSTATED[-1]}')",
@@ -424,12 +440,15 @@ def lone_module_source(
 ) -> str:
     """One function with the functions it calls replaced by stand-ins."""
     specs = contract.functions()
+    sets = contract.uses_frozenset()
     others = [
-        stand_in(specs[c])
+        stand_in(specs[c], sets)
         for c in specs[function].calls
         if c in specs and c != function
     ]
     log = _CALL_LOG if others else ""
+    if others and sets:
+        log += _KEY
     return (
         header(contract)
         + log
@@ -437,10 +456,20 @@ def lone_module_source(
     )
 
 
+def type_source(contract: ModelGenerationContract, bodies: Mapping[str, str]) -> str:
+    """The module the type check reads: every function, a typed stand-in where no body is given."""
+    specs = contract.functions()
+    return header(contract) + "\n\n".join(
+        function_source(specs[n], bodies.get(n, "raise NotImplementedError"))
+        for n in specs
+    )
+
+
 def _stated(specs: Mapping[str, ModelFunctionSpec], call: ModelStatedCall) -> str:
     values = {a.name: a.value.literal() for a in call.arguments}
     key = ", ".join(values[p.name] for p in specs[call.function].parameters)
-    return f"({call.function!r}, repr([{key}]))"
+    sets = any(uses_frozenset(p.type) for p in specs[call.function].parameters)
+    return f"({call.function!r}, {'_key' if sets else 'repr'}([{key}]))"
 
 
 def one_test(
@@ -490,6 +519,9 @@ def one_test(
             for way in check.call_ways()
         ]
         union = ", ".join(_stated(specs, c) for c in check.stated_calls())
+        if "_key(" in union:
+            union = union.replace("_key(", f"{module}._key(")
+            ways = [w.replace("_key(", f"{module}._key(") for w in ways]
         body = [
             f"{module}._STATED = [{union}]",
             f"{module}._MADE = []",
@@ -531,6 +563,8 @@ def level_test_source(
         or any(c.returns_type for c in (*own, *joined))
     )
     lines = [*contract.imports, *([_ADAPTER] if adapter else [])]
+    if contract.uses_datetime() and "datetime" not in contract.imported_names():
+        lines.append("from datetime import datetime")
     imports += "".join(f"{line}\n" for line in lines)
     specs = contract.functions() if stand_ins else None
     tests = [one_test(c, "module", specs, traced) for c in own]
@@ -626,6 +660,7 @@ def task_prompt(
     error: str = "",
     failed_answers: Sequence[tuple[str, str]] = (),
     records: Sequence[str] = (),
+    type_error: str = "",
 ) -> str:
     specs = contract.functions()
     lines = [
@@ -646,6 +681,11 @@ def task_prompt(
         _present_code(contract, bodies),
         *_announced(specs, function),
     ]
+    if type_error:
+        lines += [
+            "The strict type check (mypy --strict) refuses this function.",
+            f"Its error: {type_error}",
+        ]
     if failing is not None:
         # The test as it is run: the function's own against stand-ins, a sent-down one joined.
         own = failing in specs[function].done
@@ -676,5 +716,6 @@ __all__ = [
     "one_test",
     "stand_in",
     "task_prompt",
+    "type_source",
     "whole_prompt",
 ]
