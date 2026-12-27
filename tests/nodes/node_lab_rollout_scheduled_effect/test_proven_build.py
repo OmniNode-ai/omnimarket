@@ -27,6 +27,9 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect import (
     runtime_lab_rollout_apply,
     runtime_lab_rollout_tick,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
+    roll_lock,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_proven_build import (
     FileProvenBuild,
 )
@@ -265,10 +268,16 @@ def _hand_applied(
     running: str,
     asked: str = PROVEN,
     answer_ok: bool = True,
+    signin_ok: bool = True,
     ready: int = 1,
     sidecar: str | None = None,
     marked: bool = True,
     held: str | None = None,
+    held_namespace: str = "ns-under-test",
+    moves_to: str | None = None,
+    lock_held: bool = False,
+    argv: tuple[str, ...] | None = None,
+    monkeypatch: pytest.MonkeyPatch | None = None,
 ) -> tuple[int, FileProvenBuild]:
     """``--record-running`` through the host run, with the registry, the cluster and the check as commands on PATH."""
     keys = load_lab_rollout_keys()
@@ -278,29 +287,47 @@ def _hand_applied(
         (state / runtime_lab_rollout_tick.SCHEDULED_MARK_FILE).write_text("{}")
     port = FileProvenBuild(state / runtime_lab_rollout_tick.PROVEN_BUILD_FILE)
     if held is not None:
-        port.write(ModelProvenBuild(namespace="ns-under-test", tag=held, proven_at=NOW))
-    containers = [{"name": "rt", "image": f"r.example/rt:{running}"}]
-    deployments = [("omninode-runtime", containers)]
-    if sidecar is not None:
-        seed = {"name": "seed", "image": f"r.example/rt:{sidecar}"}
-        deployments.append(("sign-in", [seed]))
-    listed = {
-        "items": [
-            {
-                "kind": "Deployment",
-                "metadata": {"name": name},
-                "spec": {"replicas": 1, "template": {"spec": {"containers": held_}}},
-                "status": {"readyReplicas": ready},
-            }
-            for name, held_ in deployments
+        port.write(ModelProvenBuild(namespace=held_namespace, tag=held, proven_at=NOW))
+
+    def listed(running_tag: str) -> dict[str, Any]:
+        deployments = [
+            (
+                "omninode-runtime",
+                [{"name": "rt", "image": f"r.example/rt:{running_tag}"}],
+            )
         ]
-    }
-    (tmp_path / "workloads.json").write_text(json.dumps(listed))
-    answer = {"signin_ok": True, "answer_ok": answer_ok, "detail": ""}
+        if sidecar is not None:
+            deployments.append(
+                ("sign-in", [{"name": "seed", "image": f"r.example/rt:{sidecar}"}])
+            )
+        return {
+            "items": [
+                {
+                    "kind": "Deployment",
+                    "metadata": {"name": name},
+                    "spec": {
+                        "replicas": 1,
+                        "template": {"spec": {"containers": held_}},
+                    },
+                    "status": {"readyReplicas": ready},
+                }
+                for name, held_ in deployments
+            ]
+        }
+
+    (tmp_path / "workloads.json").write_text(json.dumps(listed(running)))
+    if moves_to is not None:
+        (tmp_path / "workloads-after.json").write_text(json.dumps(listed(moves_to)))
+    answer = {"signin_ok": signin_ok, "answer_ok": answer_ok, "detail": ""}
+    move = (
+        f"cp {tmp_path / 'workloads-after.json'} {tmp_path / 'workloads.json'}; "
+        if moves_to is not None
+        else ""
+    )
     scripts = {
         "curl": f"echo '{json.dumps({'tags': TAGS})}'",
         "kubectl": f'case "$*" in *configmap*) ;; *) cat {tmp_path}/workloads.json ;; esac',
-        "lab-check": f"echo '{json.dumps(answer)}'",
+        "lab-check": f"{move}echo '{json.dumps(answer)}'",
     }
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -314,23 +341,50 @@ def _hand_applied(
         "image_infra_migrate",
         "image_cloud_migrate",
     )
-    code = runtime_lab_rollout_tick.record_running(
-        asked,
-        environ={
-            "PATH": f"{bin_dir}:/usr/bin:/bin",
-            keys["namespace"]: "ns-under-test",
-            keys["registry_url"]: "http://registry.example",
-            keys["registry_repository"]: "lab/runtime",
-            keys["read_kubeconfig"]: kubeconfig,
-            keys["deploy_kubeconfig"]: kubeconfig,
-            keys["check_command"]: "lab-check",
-            **{keys[logical]: f"r.example/{logical}" for logical in images},
-            keys["image_runtime"]: "r.example/rt",
-        },
-        now=NOW,
-        state_dir=state,
-        command_timeout_s=30,
-    )
+    environ = {
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        keys["namespace"]: "ns-under-test",
+        keys["registry_url"]: "http://registry.example",
+        keys["registry_repository"]: "lab/runtime",
+        keys["read_kubeconfig"]: kubeconfig,
+        keys["deploy_kubeconfig"]: kubeconfig,
+        keys["check_command"]: "lab-check",
+        **{keys[logical]: f"r.example/{logical}" for logical in images},
+        keys["image_runtime"]: "r.example/rt",
+    }
+    if argv is not None:
+        assert monkeypatch is not None
+        rolled: list[int] = []
+
+        def no_roll(**_: object) -> int:
+            rolled.append(1)
+            return 0
+
+        monkeypatch.setattr(
+            runtime_lab_rollout_tick, "host_store_environment", lambda: environ
+        )
+        monkeypatch.setattr(runtime_lab_rollout_tick, "run_once", no_roll)
+        code = runtime_lab_rollout_tick.main(
+            ["--state-dir", str(state), "--command-timeout-seconds", "30", *argv]
+        )
+        assert rolled == []
+    elif lock_held:
+        with roll_lock(state / runtime_lab_rollout_tick.ROLL_LOCK_FILE, 0):
+            code = runtime_lab_rollout_tick.record_running(
+                asked,
+                environ=environ,
+                now=NOW,
+                state_dir=state,
+                command_timeout_s=30,
+            )
+    else:
+        code = runtime_lab_rollout_tick.record_running(
+            asked,
+            environ=environ,
+            now=NOW,
+            state_dir=state,
+            command_timeout_s=30,
+        )
     return code, port
 
 
@@ -357,6 +411,10 @@ def test_a_hand_applied_build_that_passes_the_check_records_its_tag(
         },
         {"running": "20261221T235900Z-00000000", "asked": "20261221T235900Z-00000000"},
         {"marked": False},
+        {"signin_ok": False},
+        {"moves_to": BEFORE},
+        {"held_namespace": "another-ns"},
+        {"lock_held": True},
     ],
     ids=[
         "check-failed",
@@ -366,12 +424,54 @@ def test_a_hand_applied_build_that_passes_the_check_records_its_tag(
         "not-a-build-tag",
         "not-in-registry",
         "unmarked-state-dir",
+        "signin-failed",
+        "build-moved-during-check",
+        "record-of-another-namespace",
+        "roll-lock-held",
     ],
 )
 def test_a_refused_hand_record_records_nothing_new(
     tmp_path: Path, case: dict[str, Any]
 ) -> None:
     code, port = _hand_applied(tmp_path, held=OLD, **{"running": PROVEN, **case})
+    assert code == runtime_lab_rollout_tick.EXIT_FAILED
+    recorded = port.read()
+    assert recorded is not None
+    assert recorded.tag == OLD
+    assert recorded.namespace == case.get("held_namespace", "ns-under-test")
+
+
+def test_the_command_line_records_the_named_build_and_never_rolls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code, port = _hand_applied(
+        tmp_path,
+        running=PROVEN,
+        held=BEFORE,
+        argv=("--record-running", PROVEN),
+        monkeypatch=monkeypatch,
+    )
+    assert code == runtime_lab_rollout_tick.EXIT_COMPLETED
+    recorded = port.read()
+    assert recorded is not None
+    assert recorded.tag == PROVEN
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [("--record-running", ""), ("--record-running=",)],
+    ids=["separate-empty-value", "equals-form"],
+)
+def test_an_empty_record_running_value_records_nothing_and_never_rolls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: tuple[str, ...]
+) -> None:
+    code, port = _hand_applied(
+        tmp_path,
+        running=PROVEN,
+        held=OLD,
+        argv=argv,
+        monkeypatch=monkeypatch,
+    )
     assert code == runtime_lab_rollout_tick.EXIT_FAILED
     recorded = port.read()
     assert recorded is not None

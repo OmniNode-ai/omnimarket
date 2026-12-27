@@ -292,7 +292,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--probe", action="store_true")
     parser.add_argument("--record-running", metavar="TAG")
     args = parser.parse_args(argv)
-    if args.record_running:
+    if args.record_running is not None:
         return record_running(
             args.record_running,
             environ=host_store_environment(),

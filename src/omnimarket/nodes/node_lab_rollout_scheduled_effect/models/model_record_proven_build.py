@@ -12,7 +12,7 @@ class ModelRecordProvenBuildRequest(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    tag: str = Field(min_length=1)
+    tag: str
 
 
 class ModelRecordProvenBuildResult(BaseModel):
@@ -21,7 +21,7 @@ class ModelRecordProvenBuildResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     namespace: str = Field(min_length=1)
-    tag: str = Field(min_length=1)
+    tag: str
     recorded: bool
     detail: str = Field(min_length=1)
 
