@@ -19,17 +19,18 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import FrameType
-from typing import Literal
+from typing import IO, Literal
 
 import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
+from omnimarket.handlers.flock_wait import wait_for_flock
 from omnimarket.handlers.repository_retirement_policy import load_retirement_policy
 from omnimarket.models.model_clone_lock_policy import ModelCloneLockPolicy
 from omnimarket.models.model_host_reconcile import (
@@ -81,6 +82,12 @@ _INSTALLER_MODULE = "omnimarket.nodes.node_host_installer_registry_units"
 # What creating or reclaiming the lock raises on a root mounted read-only or
 # denied to the caller.
 _UNWRITABLE_ROOT_ERRNOS = frozenset({errno.EROFS, errno.EACCES, errno.EPERM})
+
+
+def _cut(marker: Path) -> str:
+    """When the history was cut and at which commits, as the report line says it."""
+    at = datetime.fromtimestamp(marker.stat().st_mtime, UTC)
+    return f"cut_at={at:%Y-%m-%dT%H:%M:%SZ} boundary={','.join(marker.read_text().split())}"
 
 
 def _parse_guard_readback(stdout: str) -> tuple[str, str, int, tuple[str, ...]]:
@@ -295,7 +302,7 @@ class _ReconcilePass:
             for arg in args[1:]:
                 if skip:
                     skip = False
-                elif arg == "-C":
+                elif arg in ("-C", "-c"):
                     skip = True
                 elif not arg.startswith("-"):
                     label = f"git {arg}"
@@ -828,8 +835,109 @@ class _ReconcilePass:
             self._clone_lock_policy = load_clone_lock_policy()
         return self._clone_lock_policy
 
+    def restore_cut_history(self) -> None:
+        """Make each registry clone whose history was cut short whole again (OMN-18984).
+
+        A clone cut short answers ``merge-base`` and ``rev-list`` wrongly with no error, and a
+        fetch of its branch leaves it cut. A check names it and changes nothing.
+        """
+        for clone in sorted(self.root.iterdir()):
+            marker = clone / ".git" / "shallow"
+            if clone.is_symlink() or not marker.is_file():
+                continue
+            if self.request.mode == "check":
+                self._history_fact(clone, _cut(marker), "check mode changes nothing")
+                continue
+            cut = ""
+            try:
+                cut = _cut(marker)
+                with self._sync_lock(clone):
+                    # Another holder of the lock may have repaired it meanwhile.
+                    if not marker.is_file():
+                        continue
+                    cut = _cut(marker)
+                    fetch = self.command(
+                        [
+                            "git",
+                            "-C",
+                            str(clone),
+                            "-c",
+                            "gc.auto=0",
+                            "-c",
+                            "maintenance.auto=false",
+                            "fetch",
+                            "--quiet",
+                            "--unshallow",
+                            "--no-tags",
+                            "origin",
+                        ],
+                        owner=True,
+                    )
+                    if fetch.returncode == 0 and not marker.exists():
+                        self.say(
+                            f"history cut short: clone={clone.name} {cut}; "
+                            "restored to full history"
+                        )
+                        continue
+                    errors = fetch.stderr.strip().splitlines()
+                    self._history_fact(
+                        clone,
+                        cut,
+                        f"not restored: fetch exited {fetch.returncode}: "
+                        f"{errors[0] if errors else 'the history is still cut'}",
+                        refused=True,
+                    )
+            except ReconcileStopError as exc:
+                self._history_fact(
+                    clone, cut, f"not restored: {exc.detail}", refused=True
+                )
+                raise
+            except TimeoutError:
+                self._history_fact(
+                    clone,
+                    cut,
+                    "not restored: the clone's sync lock stayed held",
+                    refused=True,
+                )
+            except OSError as exc:
+                self._history_fact(clone, cut, f"not restored: {exc}", refused=True)
+
+    def _history_fact(
+        self, clone: Path, cut: str, outcome: str, *, refused: bool = False
+    ) -> None:
+        prefix = "REFUSED " if refused else ""
+        line = f"{prefix}history cut short: clone={clone.name} {cut}; {outcome}"
+        self.say(line)
+        self.facts.append(
+            ModelSurfaceUnhealthyFact(surface=f"history:{clone.name}", reason=line)
+        )
+
+    @contextmanager
+    def _sync_lock(self, clone: Path) -> Iterator[None]:
+        """The lock the canonical clone sync takes: its ``refs/`` file, then the older one."""
+        handles: list[IO[str]] = []
+        try:
+            for name in self.clone_lock_policy().persistent_flock_files:
+                for path in (
+                    clone / ".git" / "refs" / name,
+                    clone / ".git" / name,
+                ):
+                    if not path.exists():
+                        # As the clone's owner, so the sync can still open it.
+                        self.command(["touch", str(path)], owner=True)
+                    handles.append(path.open("a"))
+                    wait_s = min(
+                        self.request.step_timeout_s, self.deadline - time.monotonic()
+                    )
+                    wait_for_flock(handles[-1], path, wait_s)
+            yield
+        finally:
+            for handle in handles:
+                handle.close()
+
     def clones(self, repos: list[str]) -> None:
         self.plan_owner(repos)
+        self.restore_cut_history()
 
         def fetch() -> None:
             for repo in repos:
