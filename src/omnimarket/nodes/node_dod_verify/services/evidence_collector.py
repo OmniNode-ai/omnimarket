@@ -861,11 +861,14 @@ _PNPM_INVOCATION_RE = re.compile(
 # OMN-26725: a command check that runs ``onex lab-work`` gets the verifier's bus lane in
 # ``ONEX_LAB_WORK_BUS_LANE``; the lane is the one its SCM reads use (``ONEX_DOD_VERIFY_SCM_BUS_LANE``,
 # default ``dev``).
+# OMN-25856: the head is the bare word or the canonical ``.../scripts/onex`` wrapper path, which
+# may close a quote. ``uv run onex`` is rewritten to that path before these patterns are read.
+_ONEX_HEAD: Final[str] = r"(?:(?<![\w./-])onex|/scripts/onex[\x22\x27]?)"
 _LAB_WORK_INVOCATION_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![\w./-])onex\s+lab-work(?![\w-])"
+    _ONEX_HEAD + r"\s+lab-work(?![\w-])"
 )
 # OMN-26878: any command check that runs ``onex`` (not only ``onex lab-work``) resolves it.
-_ONEX_INVOCATION_RE: Final[re.Pattern[str]] = re.compile(r"(?<![\w./-])onex(?![\w./-])")
+_ONEX_INVOCATION_RE: Final[re.Pattern[str]] = re.compile(_ONEX_HEAD + r"(?![\w./-])")
 LAB_WORK_BUS_LANE_ENV: Final[str] = "ONEX_LAB_WORK_BUS_LANE"
 _VERIFIER_BUS_LANE_ENV: Final[str] = "ONEX_DOD_VERIFY_SCM_BUS_LANE"
 _VERIFIER_DEFAULT_BUS_LANE: Final[str] = "dev"
