@@ -85,7 +85,7 @@ def test_second_page_of_an_older_cursor_is_held_not_rebuilt(
         assert reader.ingest({"row_id": f"row-{minute}", "raw_row": raw})
     cache = RowsWindowCache(
         ModelRowsWindowCacheSettings(
-            ttl_seconds=600, max_windows=1, max_read_windows=16
+            ttl_seconds=600, max_windows=1, max_read_windows=16, max_held_rows=100000
         )
     )
     node = HandlerWorkLedgerQuery(

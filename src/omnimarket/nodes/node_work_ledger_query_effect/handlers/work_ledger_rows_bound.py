@@ -46,6 +46,7 @@ class ModelRowsWindowOverlay(BaseModel):
     rows_window_cache_ttl_seconds: int | None = Field(default=None, ge=1)
     rows_window_cache_max_windows: int | None = Field(default=None, ge=1)
     rows_window_cache_max_read_windows: int | None = Field(default=None, ge=1)
+    rows_window_cache_max_held_rows: int | None = Field(default=None, ge=1)
 
 
 def _contract_window_days(contract_path: Path) -> int:

@@ -89,6 +89,7 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_wi
     RowsWindowCache,
     WindowSnapshot,
     load_rows_window_cache_settings,
+    member_held_rows_bound,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_ruling_lookup import (
     ProtocolWorkLedgerRulingReader,
@@ -167,12 +168,21 @@ class HandlerWorkLedgerQuery:
         self._held_windows = (
             rows_window_cache
             if rows_window_cache is not None
-            else RowsWindowCache(cache_settings)
+            else RowsWindowCache(
+                cache_settings,
+                held_rows=member_held_rows_bound(
+                    self._contract_path, cache_settings.max_held_rows
+                ),
+            )
         )
         self._held_reads = (
-            ReadCache(rows_window_cache.settings, rows_window_cache.clock)
+            ReadCache(
+                rows_window_cache.settings,
+                rows_window_cache.clock,
+                held_rows=rows_window_cache.held_rows,
+            )
             if rows_window_cache is not None
-            else ReadCache(cache_settings)
+            else ReadCache(cache_settings, held_rows=self._held_windows.held_rows)
         )
         self._now = now if now is not None else lambda: datetime.now(UTC)
         self._reader = reader if reader is not None else self._postgres_reader()

@@ -158,6 +158,12 @@ work_ledger_query:
     # at 2 each new shape evicted the one asked next, so every read on dev logged path=rebuilt and
     # the append path never ran. The overlay field rows_window_cache_max_read_windows replaces it.
     max_read_windows: 16
+    # Rows held across both caches and every handler of the process (OMN-26609: the member was
+    # OOMKilled at its 8 GiB limit, and the windows were bounded by count and TTL only). A held row
+    # of 617 characters measured about 4.8 KB, so this is about 1 GB. It stays at or above
+    # rows_read_bound so a window a read may return can be held; a larger one is not held. The
+    # overlay field rows_window_cache_max_held_rows replaces it.
+    max_held_rows: 200000
   # A latest-state query with no page_size reads this many entries (OMN-23606): entries are small, so the
   # default page is larger than a point query's, and the answer bound below still refuses an answer over it.
   latest_default_page_size: 1000

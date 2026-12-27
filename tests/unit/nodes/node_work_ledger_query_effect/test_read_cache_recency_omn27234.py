@@ -43,7 +43,7 @@ def test_a_hot_shape_survives_a_new_shape() -> None:
     now = [0.0]
     cache = ReadCache(
         ModelRowsWindowCacheSettings(
-            ttl_seconds=600, max_windows=2, max_read_windows=2
+            ttl_seconds=600, max_windows=2, max_read_windows=2, max_held_rows=1000
         ),
         clock=lambda: now[0],
     )
