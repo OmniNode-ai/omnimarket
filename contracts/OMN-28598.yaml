@@ -5,7 +5,7 @@ ticket_id: OMN-28598
 title: "The hourly tick and the item owner reading obey their dry-run flag"
 summary: >-
   The hourly tick refuses a dry-run flag beside a request that is not dry and starts no model when dry. The item owner
-  reading appends no row when dry. AC4 stays open.
+  reading appends no row when dry. AC4 held in a second reader's lab run; no check is bound to it.
 delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
@@ -24,6 +24,18 @@ context:
         proposed_by: "lane=q-rsd-drytick-0740"
         accepted_by: "lane=q-rsd-drytickreader-0920"
         accepted_at: "2026-12-27T10:21:41Z"
+    dod-omn28598-dry-read:
+      - label: AC2
+        criterion_hash: "03493ab1404521460b97f6cd6e193d8f0e07109e71952d4db7d34b1e6fb634d3"
+        proposed_by: "lane=q-rsd-drytick-0740"
+        accepted_by: "lane=q-rsd-drytickreader2-1220"
+        accepted_at: "2026-12-27T13:09:12Z"
+    dod-omn28598-dry-read-unreadable:
+      - label: AC2
+        criterion_hash: "03493ab1404521460b97f6cd6e193d8f0e07109e71952d4db7d34b1e6fb634d3"
+        proposed_by: "lane=q-rsd-drytickfix-1110"
+        accepted_by: "lane=q-rsd-drytickreader2-1220"
+        accepted_at: "2026-12-27T13:09:12Z"
 requirements:
   - id: req-omn28598-dry-run
     statement: Both commands keep their dry-run flag.
