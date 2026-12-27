@@ -19,6 +19,9 @@ import pytest
 import yaml
 
 from omnimarket.nodes.node_lab_alarm import overlay as overlay_module
+from omnimarket.nodes.node_lab_alarm import (
+    runtime_lab_alarm_conditions as conditions_module,
+)
 from omnimarket.nodes.node_lab_alarm.adapters.inmemory_adapters import (
     InMemoryGrowthStreaks,
 )
@@ -338,6 +341,74 @@ def test_the_dispatcher_runs_the_verb_and_an_overlay_without_the_block_refuses()
     )
     bare = overlay.model_copy(update={"deployment_not_ready": None})
     assert run_deployment_not_ready("deployment-not-ready", overlay=bare) == 1
+
+
+def test_the_runtime_backend_keeps_the_clock_and_delivers_with_no_injected_handler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The verb builds its own handler; only kubectl, the settings store, the clock and the channel stand in."""
+    for namespace, document in _both(customer=(1, 0)).items():
+        (tmp_path / f"{namespace}.json").write_text(document, encoding="utf-8")
+    kubectl = tmp_path / "kubectl"
+    # Argv is ``get deployments -n <namespace> -o json``.
+    kubectl.write_text('#!/bin/sh\ncat "$(dirname "$0")/$4.json"\n', encoding="utf-8")
+    kubectl.chmod(kubectl.stat().st_mode | stat.S_IXUSR)
+    state = tmp_path / "since.json"
+    example = _example_overlay()
+    assert example.deployment_not_ready is not None
+    raw = example.model_dump(mode="json")
+    raw["bus"]["backend"] = "runtime"
+    raw["alarm_delivery"] = {"enabled": True}
+    raw["deployment_not_ready"] = {
+        "namespaces": ["example-dev", "example-customer"],
+        "kubectl_command": [str(kubectl)],
+        "timeout_seconds": 30,
+        "state_path": str(state),
+    }
+    overlay = ModelLabAlarmOverlay.model_validate(raw)
+
+    records = {
+        overlay_module.DEPLOYMENT_NOT_READY_RECORD: {"max_not_ready_seconds": _BOUND}
+    }
+    monkeypatch.setattr(
+        "omnimarket.handlers.settings.settings_cli.open_live_settings_table",
+        lambda: (records, None),
+    )
+    monkeypatch.setattr(
+        "omnimarket.handlers.node_overlay_reader._document_from_store",
+        lambda store, overlay_id: store.get(overlay_id),
+    )
+    delivery_raw = yaml.safe_load(
+        (_SRC / "node_lab_alarm_deliver_effect/overlay.example.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    monkeypatch.setattr(
+        conditions_module,
+        "load_delivery_overlay",
+        lambda: ModelDeliveryOverlay.model_validate(delivery_raw),
+    )
+    now = [_START]
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, _tz: object = None) -> datetime:
+            return now[0]
+
+    monkeypatch.setattr(conditions_module, "datetime", _Clock)
+
+    assert run_condition_verb("deployment-not-ready", "none", overlay=overlay) == 0, (
+        "the first sight of a short deployment is inside the bound"
+    )
+    assert state.is_file(), "the first run kept no clock on disk"
+    now[0] = _START + timedelta(seconds=_BOUND + 1)
+    lines: list[str] = []
+    code = run_deployment_not_ready(
+        "deployment-not-ready", overlay=overlay, out=lines.append
+    )
+    assert code == 2
+    assert any(line.startswith("ALARM example-customer/gateway: ") for line in lines)
+    assert any(line.startswith("DELIVERY ") for line in lines), lines
 
 
 def test_the_contract_routes_and_schedules_the_condition() -> None:
