@@ -13,6 +13,12 @@ interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn28625-missing-holds:
+      - label: AC1
+        criterion_hash: "sha256:0773eeb3f981d8581d04d8bed88d2c349d03a22cd8ff1d5b0b4a83b1b982ca6b"
+        proposed_by: lane=q-rsd-goalrule-1310
+        accepted_by: lane=q-goalrulereader2-1650
+        accepted_at: "2026-12-27T18:32:02Z"
     dod-omn28625-loaded-unreadable-missing:
       - label: AC2
         criterion_hash: "sha256:3a5df8c258bbfdf8a58b243dc08a0605e5b60268d984ff8f09e3a3c265c4d544"
