@@ -6,8 +6,10 @@ A pull request merges only when the lab proof it carries is for the change that 
 do-not-land. The answer is PROVEN or DRAFT; a DRAFT names every reason. It fails closed: a proof, a patch id or a
 ledger that cannot be read answers DRAFT with the reason "proof unreadable".
 
-* A Lab line naming a commit is required; a commit that is not the head must have the head's patch id
-  (``base...sha``), so only a base merge may differ.
+* The text is read together with its author (``omnimarket.models.lab_line_proof``): the newest eligible Lab line
+  that names the head decides, and one that records no pass is a final DRAFT. Only when no eligible line names the
+  head may an eligible passing line for another commit count, if that commit has the head's patch id
+  (``base...sha``), so only a base merge may differ. Unread input is DRAFT before any exemption.
 * A change to a grader, check, gate or judge also names a known good answer that passed and a known bad one that failed.
 * An open HOLD row or do-not-land message naming the pull request answers DRAFT whatever is green.
 * A documentation-only or test-duration-only change needs no Lab line.
@@ -17,6 +19,12 @@ from __future__ import annotations
 
 import re
 
+from omnimarket.models.lab_line_proof import (
+    EnumLabProofAnswer,
+    ModelLabProofRequest,
+    ModelLabProofResult,
+    read_lab_proof,
+)
 from omnimarket.nodes.node_landing_proof_gate_compute.models.model_proof_gate import (
     EnumProofAnswer,
     EnumProofCode,
@@ -24,7 +32,6 @@ from omnimarket.nodes.node_landing_proof_gate_compute.models.model_proof_gate im
     ModelProofGateRequest,
     ModelProofGateResult,
     ModelProofReason,
-    ModelProofText,
 )
 from omnimarket.nodes.node_landing_proof_gate_compute.protocols.protocol_proof_gate import (
     ProtocolLedgerReader,
@@ -81,11 +88,29 @@ class HandlerLandingProofGate:
                 )
             )
             return self._result(request, reasons)
+        read = read_lab_proof(
+            ModelLabProofRequest(
+                head=request.head,
+                author=text.author,
+                is_cross_repository=text.is_cross_repository,
+                body=text.body,
+                comments=text.comments,
+            )
+        )
+        if read.answer is EnumLabProofAnswer.UNREAD:
+            reasons.append(
+                ModelProofReason(
+                    code=EnumProofCode.PROOF_UNREADABLE,
+                    item="head, pull request author and fork state",
+                    detail=UNREAD,
+                )
+            )
+            return self._result(request, reasons)
         exempt = self._exempt(text.files)
         if exempt:
             return self._result(request, reasons, exempt=exempt)
-        proof = self._lab_proof(request, text, reasons)
-        self._known_answers(text, reasons)
+        proof = self._lab_proof(request, read, reasons)
+        self._known_answers(text.files, read.eligible_texts, reasons)
         return self._result(request, reasons, proof=proof)
 
     @staticmethod
@@ -123,40 +148,27 @@ class HandlerLandingProofGate:
                 return ""
         return "+".join(sorted(kinds))
 
-    def _all_lines(self, text: ModelProofText) -> list[str]:
-        return "\n".join([text.body, *text.comments]).splitlines()
-
     def _lab_proof(
         self,
         request: ModelProofGateRequest,
-        text: ModelProofText,
+        read: ModelLabProofResult,
         reasons: list[ModelProofReason],
     ) -> str:
-        lab = re.compile(self._policy.lab_line)
-        sha = re.compile(self._policy.sha)
-
-        rule = self._policy.lab_rule
-        lab_lines: list[tuple[str, str]] = []  # (the Lab line, what it records)
-        for part in (text.body, *text.comments):
-            lines = part.splitlines()
-            lab_lines += [
-                (ln, rule.records(lines, at))
-                for at, ln in enumerate(lines)
-                if lab.match(ln) and sha.search(ln)
-            ]
-        shas = sorted(
-            {x for ln, said in lab_lines if rule.passes(said) for x in sha.findall(ln)}
-        )
-        if lab_lines and not shas:
+        if read.answer is EnumLabProofAnswer.NAMES_HEAD_AND_PASSED:
+            return "head"
+        shas = read.other_passing_names
+        if read.answer is EnumLabProofAnswer.NAMES_HEAD_NOT_PASSED or (
+            read.answer is EnumLabProofAnswer.NAMES_OTHER_HEAD and not shas
+        ):
             reasons.append(
                 ModelProofReason(
                     code=EnumProofCode.LAB_RUN_FAILED,
                     item="a Lab line recording a run that passed",
-                    detail="every Lab line records no pass, or a refused, failed or unfinished run",
+                    detail="the deciding Lab line records no pass, or a refused, failed or unfinished run",
                 )
             )
             return ""
-        if not shas:
+        if read.answer is EnumLabProofAnswer.NONE:
             reasons.append(
                 ModelProofReason(
                     code=EnumProofCode.LAB_LINE_MISSING,
@@ -164,8 +176,6 @@ class HandlerLandingProofGate:
                 )
             )
             return ""
-        if any(request.head.startswith(x) for x in shas):
-            return "head"
         want = self._patch_ids.patch_id(request.repo, request.base, request.head)
         if want is None:
             reasons.append(
@@ -191,17 +201,20 @@ class HandlerLandingProofGate:
         return ""
 
     def _known_answers(
-        self, text: ModelProofText, reasons: list[ModelProofReason]
+        self,
+        files: tuple[str, ...],
+        texts: tuple[str, ...],
+        reasons: list[ModelProofReason],
     ) -> None:
         touched = [
             f
-            for f in text.files
+            for f in files
             if not self._is_test(f)
             and any(w in f.lower() for w in self._policy.gated_words)
         ]
         if not touched:
             return
-        lines = self._all_lines(text)
+        lines = "\n".join(texts).splitlines()
         if not any(re.search(self._policy.known_good, ln) for ln in lines):
             reasons.append(
                 ModelProofReason(

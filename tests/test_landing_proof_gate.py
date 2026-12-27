@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from omnimarket.models.lab_line_proof import ModelLabProofComment
 from omnimarket.nodes.node_landing_proof_gate_compute.adapters.policy import (
     load_policy,
 )
@@ -66,6 +67,13 @@ POLICY = load_policy()
 def _with_result(line: str) -> str:
     """A recorded bare ``Lab: head=<sha>`` line, with the pass OMN-26736 requires of a counted line."""
     return re.sub(r"^(Lab: head=[0-9a-f]{9,40})$", r"\1 exit 0", line, flags=re.M)
+
+
+AUTHOR = "change-author"
+
+
+def _by_author(texts: tuple[str, ...]) -> tuple[ModelLabProofComment, ...]:
+    return tuple(ModelLabProofComment(author=AUTHOR, body=t) for t in texts)
 
 
 REAL = json.loads((FIX / "omnimarket_6765_text.json").read_text())
@@ -123,8 +131,10 @@ def text_of(
     body: str | None = None,
 ) -> ModelProofText:
     return ModelProofText(
+        author=AUTHOR,
+        is_cross_repository=False,
         body=REAL["body"] if body is None else body,
-        comments=tuple(REAL["comments"]) if comments is None else comments,
+        comments=_by_author(tuple(REAL["comments"]) if comments is None else comments),
         files=files,
     )
 
@@ -379,7 +389,15 @@ def _pr_text(
 ) -> Path:
     path = tmp_path / "pr_text.json"
     path.write_text(
-        json.dumps({"body": "", "comments": comments, "files": files or [PLAIN]})
+        json.dumps(
+            {
+                "author": AUTHOR,
+                "is_cross_repository": False,
+                "body": "",
+                "comments": [{"author": AUTHOR, "body": c} for c in comments],
+                "files": files or [PLAIN],
+            }
+        )
     )
     return path
 
@@ -462,7 +480,7 @@ def test_the_file_reader_reads_body_comments_and_files(tmp_path: Path) -> None:
     path = _pr_text(tmp_path, ["c1"], ["a.py"])
     got = FileProofReader(str(path)).read("omnimarket", 1, "dev", "x")
     assert got is not None
-    assert (got.comments, got.files) == (("c1",), ("a.py",))
+    assert (got.comments, got.files) == (_by_author(("c1",)), ("a.py",))
     assert FileProofReader(str(tmp_path / "absent.json")).read("o", 1, "d", "x") is None
 
 
@@ -492,7 +510,13 @@ def _replay_one(row: dict[str, object]) -> ModelProofGateResult:
     lines, files = row["text_lines"], row["files"]
     assert isinstance(lines, list)
     assert isinstance(files, list)
-    text = ModelProofText(body="\n".join(lines), comments=(), files=tuple(files))
+    text = ModelProofText(
+        author=AUTHOR,
+        is_cross_repository=False,
+        body="\n".join(lines),
+        comments=(),
+        files=tuple(files),
+    )
     return gate(text, ids=ids).handle(
         ModelProofGateRequest(
             repo="omnimarket",
@@ -568,11 +592,12 @@ def test_the_handler_names_no_path_host_or_address() -> None:
 
 
 REAL_LINES = json.loads((FIX / "real_lab_lines.json").read_text())
-_SHA = re.compile(POLICY.sha)
+_SHA = re.compile(r"\b[0-9a-f]{9,40}\b")
 
 
 def _head_of(line: str) -> str:
-    return _SHA.findall(line)[0]
+    # the gate answers for a full head; a recorded line may give only its start
+    return str(_SHA.findall(line)[0]).ljust(40, "0")
 
 
 @pytest.mark.parametrize("case", REAL_LINES["draft"], ids=lambda c: c["pr"])
