@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -96,8 +96,10 @@ class _SnapshotStore:
     def __init__(self, reserved: object, *, answers: bool = True) -> None:
         self.reserved = reserved
         self.answers = answers
+        self.asked: list[str] = []
 
     async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
+        self.asked.append(overlay_id)
         if not self.answers:
             raise ConnectionError("no broker")
         if self.reserved is None:
@@ -385,3 +387,66 @@ def test_a_lane_store_with_no_record_reserves_nothing_and_says_so(
     with caplog.at_level(logging.WARNING, logger=reserve.__name__):
         assert "id_slot" not in _call_body(monkeypatch)
     assert any("names no reserved slot" in r.getMessage() for r in caplog.records)
+
+
+_MARKER = "OMN28167_PROCESS_MARKER"
+
+
+def test_the_lane_store_lookup_receives_the_process_environment(
+    monkeypatch: pytest.MonkeyPatch, server: _Server
+) -> None:
+    monkeypatch.setenv(_MARKER, "lane")
+    seen: list[str | None] = []
+
+    def resolve(environ: Mapping[str, str], **_k: object) -> None:
+        seen.append(environ.get(_MARKER))
+
+    _process_without_a_declared_store(monkeypatch, resolve)
+    _call_body(monkeypatch)
+    assert seen == ["lane"]
+
+
+def test_the_declared_store_lookup_receives_the_process_environment(
+    monkeypatch: pytest.MonkeyPatch, server: _Server
+) -> None:
+    monkeypatch.setenv(_MARKER, "declared")
+    seen: list[str | None] = []
+
+    def declared(
+        _overlay_id: str, environ: Mapping[str, str], **_k: object
+    ) -> _SnapshotStore:
+        seen.append(environ.get(_MARKER))
+        return _SnapshotStore(1)
+
+    monkeypatch.setattr(customer_path_settings, "declared_store_from_inputs", declared)
+    _call_body(monkeypatch)
+    assert seen == ["declared"]
+
+
+def test_a_declared_store_that_cannot_be_built_keeps_a_slot(
+    monkeypatch: pytest.MonkeyPatch,
+    server: _Server,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The lane's store holds no record, so falling back to it would keep no slot."""
+
+    def unbuildable(*_a: object, **_k: object) -> None:
+        raise RuntimeError("the declared store cannot be built")
+
+    monkeypatch.setattr(declared_source, "resolve_declared_overlay_store", unbuildable)
+    monkeypatch.setattr(
+        declared_source, "resolve_lane_overlay_store", _finds(_SnapshotStore(None))
+    )
+    with caplog.at_level(logging.WARNING, logger=reserve.__name__):
+        # One of the two slots is kept. Asked of the reserve alone: the call path reads other settings too.
+        assert reserve.house_places(_URL) == 1
+    assert any("could not be read" in r.getMessage() for r in caplog.records)
+
+
+def test_the_reserve_is_read_from_the_record_of_the_model_call_node(
+    monkeypatch: pytest.MonkeyPatch, server: _Server
+) -> None:
+    store = _SnapshotStore(1)
+    _lane_of(monkeypatch, store)
+    _call_body(monkeypatch)
+    assert store.asked == ["node_llm_delegation_call_effect"]
