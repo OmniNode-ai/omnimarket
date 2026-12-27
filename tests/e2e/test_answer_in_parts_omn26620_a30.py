@@ -58,8 +58,8 @@ class _Model:
         #: The second half of an answer in parts waits for this.
         self.go_on = threading.Event()
         self.go_on.set()
-        #: The last part waits for this. A run tells only the newest part it has, so a
-        #: test that needs two tellings holds the end until it has heard the earlier one.
+        #: The last part waits for this: a test that needs two tellings holds the end
+        #: until it has heard the earlier one.
         self.end = threading.Event()
         self.end.set()
         owner = self
@@ -95,6 +95,16 @@ class _Model:
                     one = {"index": 0, "finish_reason": "stop", "message": message}
                     self._whole({**owner.head, "choices": [one], "usage": USAGE})
 
+            def _hold(self, heard: threading.Event) -> None:
+                """Write nothing more until the test has heard what is written.
+
+                A run reports at most ten times a second, and only as a part comes, so
+                empty parts follow: one of them makes it report all it has by then.
+                """
+                until = time.monotonic() + 60
+                while not heard.wait(0.1) and time.monotonic() < until:
+                    self._part(self._choice({"content": ""}))
+
             def _wish(self) -> None:
                 """It says a few words and asks for a file, all in parts."""
                 self._part(self._choice({"content": "Let me read it."}))
@@ -119,9 +129,9 @@ class _Model:
                 parts = ("### ", "ANSWER\n", *owner.words)
                 for number, words in enumerate(parts):
                     if number == len(parts) - 2:
-                        owner.go_on.wait(60)
+                        self._hold(owner.go_on)
                     if number == len(parts) - 1:
-                        owner.end.wait(60)
+                        self._hold(owner.end)
                     if number == len(parts) - 1 and owner.way == "breaks":
                         return
                     self._part(self._choice({"content": words}))
