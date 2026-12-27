@@ -37,7 +37,7 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger
 pytestmark = pytest.mark.unit
 
 FIXTURES = Path(__file__).parent / "fixtures" / "work_ledger_query"
-LEDGER = FIXTURES / "ROLLING_WORK_LEDGER.md"
+LEDGER = FIXTURES / "work_ledger_rows.md"
 EXPECTED = json.loads((FIXTURES / "expected_markdown_reads.json").read_text())
 CONTRACT = (
     Path(__file__).parent.parent

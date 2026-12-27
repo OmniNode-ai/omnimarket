@@ -99,6 +99,9 @@ class FakeLinear:
     def open_issue_ids(self, project_id: str) -> list[str]:
         return list(self.ids)
 
+    def comment(self, ticket_id: str, body: str) -> None:
+        """A live run comments on a ticket with a missing answer."""
+
     def read_issue(self, ticket_id: str) -> LinearIssue:
         return LinearIssue(
             identifier=ticket_id,
@@ -438,7 +441,8 @@ async def test_running_workflow_survives_the_change_and_unreached_are_read_first
         ).result(timeout=30)
 
     dod = FakeDod(outlast)
-    plan = _plan(activity_timeout_seconds=5000)
+    # A live run: only a live run moves the reading order for the next one.
+    plan = _plan(activity_timeout_seconds=5000, dry_run=False)
     sources = _sources(dod, ids, tmp_path, width=2)
     _beats(sources, timeout=5000, interval=0.2)
     first, history = await _run(env, sources, plan)

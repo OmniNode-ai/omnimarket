@@ -45,6 +45,10 @@ class ModelSettableSetting(BaseModel):
     first_document: dict[str, JsonValue] | None = None
     # True: the value is the whole document (a mapping), not one key of it; each top-level key is marked as set.
     whole_document: bool = False
+    # OMN-20636: the record is a generated copy of a source file. These keys of the file, unchanged, and the hash of the
+    # file's bytes under ``source_digest_key`` are the whole document; a typed value is refused.
+    source_file_keys: tuple[str, ...] = ()
+    source_digest_key: str | None = None
     # True: node_overlay_store_load_effect lists this overlay and asserts it each hour, so a live record older than the contract's
     # max_live_age_s means the read missed the newest one. False: only a set writes it, so its record is as old as the last set and
     # the age bound does not apply (the store's revision check still refuses a write built on a replaced record). Every row of one
@@ -64,6 +68,17 @@ class ModelSettableSetting(BaseModel):
         if key_names != path_names:
             raise ValueError(
                 f"{self.key}: the key and the path name different placeholders"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _source_declaration_is_whole(self) -> ModelSettableSetting:
+        declared = bool(self.source_file_keys)
+        if declared != (self.source_digest_key is not None) or (
+            declared and not self.whole_document
+        ):
+            raise ValueError(
+                f"{self.key}: source_file_keys and source_digest_key go together, on a whole_document setting"
             )
         return self
 

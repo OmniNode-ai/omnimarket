@@ -21,7 +21,7 @@ NODE = "node_session_resume_compute"
 PACKAGE = f"omnimarket.nodes.{NODE}"
 REPO = Path(__file__).resolve().parents[3]
 IDENTITY = REPO / "tests" / "fixtures" / "team_identity" / "valid.yaml"
-LEDGER = REPO / "tests" / "fixtures" / "session_recovery" / "ROLLING_WORK_LEDGER.md"
+LEDGER = REPO / "tests" / "fixtures" / "session_recovery" / "work_ledger_rows.md"
 
 
 def test_node_is_registered_as_an_onex_node() -> None:
@@ -42,7 +42,6 @@ def _request(tmp_path: Path) -> dict[str, Any]:
     if NODE == "node_session_resume_compute":
         return {
             "operation": "dangling",
-            "ledger_path": str(LEDGER),
             "identity_claims": claims,
             "overlay_roots": [str(roots)],
             "since": "2026-10-29T00:00:00Z",
