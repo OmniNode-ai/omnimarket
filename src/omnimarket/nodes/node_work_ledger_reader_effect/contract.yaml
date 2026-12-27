@@ -94,6 +94,11 @@ detail_capture:
   head_lines: 200
   tail_lines: 200
 
+# How often the reader process looks for the process that started it (runtime_work_ledger_reader.watch_caller). Once that
+# process has exited, the reader exits 69: the whole read has no other bound than its caller's own timeout (OMN-27273).
+caller_watch:
+  poll_seconds: 1.0
+
 overlay:
   node: node_work_ledger_reader_effect
   roots_env: ONEX_SKILL_OVERLAY_ROOTS

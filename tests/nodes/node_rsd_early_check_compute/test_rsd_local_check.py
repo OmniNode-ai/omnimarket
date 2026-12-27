@@ -5,8 +5,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +27,9 @@ from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_record
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_recorded_contract_read import (
     ModelRsdRecordedContractRequest,
+)
+from omnimarket.nodes.node_rsd_handover_check_effect.runtime_rsd_recorded_contract_read import (
+    main as read_command,
 )
 
 pytestmark = pytest.mark.unit
@@ -309,3 +314,119 @@ def test_early_check_local_reads_the_blob_at_the_commit(tmp_path: Path) -> None:
     assert read("OMN-2").unavailable == "not a regular blob"
     assert read("OMN-3").unavailable == "no file at the conventional path"
     assert read("OMN-1", "b" * 40).unavailable == "commit not found"
+
+
+def test_early_check_local_read_command_answers_every_request_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _git(tmp_path, "init", "-q")
+    (tmp_path / "contracts").mkdir()
+    (tmp_path / "contracts" / "OMN-1.yaml").write_text(CLEAN)
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-qm", "c")
+    commit = _git(tmp_path, "rev-parse", "HEAD")
+    lines = [
+        json.dumps(
+            {
+                "repository_path": str(tmp_path),
+                "commit": commit,
+                "expected_ticket": ticket,
+            }
+        )
+        + "\n"
+        for ticket in ("OMN-1", "OMN-2")
+    ]
+
+    code = read_command([lines[0], "\n", lines[1]], HandlerRsdRecordedContractRead())
+
+    assert code == 0
+    records = [
+        ModelRsdRecordedContract.model_validate_json(line)
+        for line in capsys.readouterr().out.splitlines()
+    ]
+    assert [(r.expected_ticket, r.text, r.unavailable) for r in records] == [
+        ("OMN-1", CLEAN, ""),
+        ("OMN-2", None, "no file at the conventional path"),
+    ]
+
+
+def _local_command(text: str) -> subprocess.CompletedProcess[str]:
+    record = ModelRsdRecordedContract(
+        expected_ticket="OMN-1",
+        commit=COMMIT,
+        path="contracts/OMN-1.yaml",
+        sha256=hashlib.sha256(text.encode()).hexdigest(),
+        text=text,
+    )
+    return subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "omnimarket.nodes.node_rsd_early_check_compute",
+            "local",
+        ],
+        input=record.model_dump_json(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_early_check_local_operation_answers_from_the_entry_point() -> None:
+    done = _local_command(CLEAN)
+
+    assert done.returncode == 0, done.stderr
+    result = json.loads(done.stdout)
+    assert [(f["check"], f["codes"]) for f in result["findings"]] == [
+        ("local_scope", ["DISTINCT_SCOPE"]),
+        ("local_evidence", ["ALL_REFERENCED", "INTEGRATION_LINK"]),
+        ("base_control", ["REPLAY_UNAVAILABLE"]),
+    ]
+
+
+# More digits than the interpreter turns into a number.
+LONG_LABEL = "AC" + "1" * 5000
+
+
+@pytest.mark.parametrize(
+    ("text", "scope", "evidence"),
+    [
+        (
+            _contract(delivers=f"[{LONG_LABEL}]"),
+            ["BAD_LABEL"],
+            ["COVERAGE_UNKNOWN"],
+        ),
+        (
+            _contract(items=f"  - {{id: e, binds_ac: [{LONG_LABEL}]}}"),
+            ["DISTINCT_SCOPE"],
+            ["BAD_BIND_LABEL", "COVERAGE_UNKNOWN"],
+        ),
+        (
+            _contract(
+                items="  - {id: e, delivered_by: [{change: c, label: "
+                + LONG_LABEL
+                + "}]}"
+            ),
+            ["DISTINCT_SCOPE"],
+            ["BAD_CARRY_LABEL", "COVERAGE_UNKNOWN"],
+        ),
+        (
+            _v11(
+                "      - {id: " + LONG_LABEL + ", statement: s, integrated: true}",
+                "  - {id: e, binds_ac: [AC1], checks: [{check_type: behavior_proven}]}",
+            ),
+            ["DISTINCT_SCOPE"],
+            ["ALL_REFERENCED", "NO_INTEGRATION_LINK"],
+        ),
+    ],
+    ids=["delivers", "binds_ac", "delivered_by", "criterion_id"],
+)
+def test_early_check_local_label_too_long_to_read_is_a_code(
+    text: str, scope: list[str], evidence: list[str]
+) -> None:
+    done = _local_command(text)
+
+    assert done.returncode == 0, done.stderr[-300:]
+    codes = {f["check"]: f["codes"] for f in json.loads(done.stdout)["findings"]}
+    assert codes["local_scope"] == scope
+    assert codes["local_evidence"] == evidence

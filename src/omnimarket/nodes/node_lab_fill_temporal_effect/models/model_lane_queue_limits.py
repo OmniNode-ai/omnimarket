@@ -17,6 +17,9 @@ class ModelLaneQueueLimits(BaseModel):
     #: The fill-tick's floor and ceiling on running lanes. With none held, that pass uses its command-line value.
     min_lanes: int | None = Field(default=None, ge=0)
     max_lanes: int | None = Field(ge=0, default=None)
+    #: The fill-tick's warning time in seconds: fewer stored lines than it places in this long prints QUEUE-LOW. With
+    #: none held, the pass prints none.
+    queue_low_seconds: int | None = Field(default=None, ge=1)
 
 
 __all__ = ["ModelLaneQueueLimits"]
