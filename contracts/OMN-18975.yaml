@@ -10,6 +10,14 @@ delivers: [AC8]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn18975-ac8:
+      - label: AC8
+        criterion_hash: "sha256:5cf9e672fb06791d216e0362af15cb9e4a1de3d71f29340b41e5d6608a4423cf"
+        proposed_by: lane=q-costsummary18975b-rows3b
+        accepted_by: lane=accept8-0040
+        accepted_at: '2026-12-27T01:49:11Z'
 requirements:
   - id: req-omn18975-declared-writes
     statement: The cost summary node declares no table it does not write and still receives its typed event.
