@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from typing import Protocol
 from uuid import UUID
@@ -45,6 +46,10 @@ class ProtocolBusLedgerStore(Protocol):
 
     def text(self) -> str:
         """Every row the store holds, in sequence order, as ledger text."""
+        ...
+
+    def lane_rows(self, lanes: Sequence[str]) -> str:
+        """The CLAIM and TERMINAL rows of ``lanes``, as ledger text (OMN-21090)."""
         ...
 
     def holds_cell(self, cell: str) -> bool:
