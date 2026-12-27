@@ -125,3 +125,15 @@ dod_evidence:
       - check_type: "command"
         check_value: "bash -o pipefail -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/sprint_closer_falsifier.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -F \"_targets_run_as_asked(command, asked_settings)\"'"
         cwd: "."
+  - id: "dod-omn28224-shell-blanks"
+    description: >-
+      A character Python takes for a blank and a shell does not (a no-break space, a carriage return and the like) is
+      never read as a break between settings or words, so a run or a criterion line that holds one does not close its
+      criterion; inside quotes it stays an ordinary character.
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_settings_prefix.py -k 'blank or character' -q --no-cov"
+        cwd: "."

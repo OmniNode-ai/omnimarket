@@ -9,6 +9,7 @@ frozen rules do not settle a comment, a ``$`` quote form or a backslash before a
 from __future__ import annotations
 
 import json
+import sys
 from typing import Any
 
 import pytest
@@ -23,7 +24,9 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_prefix import (
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckStatus,
+    EnumFalsifierKind,
     ModelCheckResult,
+    ModelCriterionFalsifier,
 )
 
 pytestmark = pytest.mark.unit
@@ -214,3 +217,167 @@ def test_the_order_of_settings_never_matters() -> None:
     asked = ModelPrefix(set={"A": "1", "B": "2"}, unset=frozenset(), time_limit=None)
     ran = ModelPrefix(set={"B": "2", "A": "1"}, unset=frozenset(), time_limit=60)
     assert closer.compare(asked, ran, _IGNORED) is EnumComparison.SAME
+
+
+# One test for each fault that stayed green, each through the way a closer pass goes: the falsifier is read from the
+# ticket's own criterion line and a passing check bound to that criterion is asked whether it answers it.
+_TEST = "uv run pytest tests/a.py"
+_UNREAD = "the settings in front of its test command are not understood"
+# What Python takes for a blank and a shell does not: the shell's blanks are space and tab, a newline ends a command.
+_NOT_SHELL_BLANKS = [
+    pytest.param(chr(code), id=f"U+{code:04X}")
+    for code in range(sys.maxunicode + 1)
+    if chr(code).isspace() and chr(code) not in " \t\n"
+]
+
+
+def _criterion(asked: str) -> ModelCriterionFalsifier:
+    line = (
+        f"- [ ] AC1: the sum is right -- falsifier: {asked}, failing at the merge base"
+    )
+    (falsifier,) = closer.parse_falsifiers(line)
+    return falsifier
+
+
+def _closes(asked: str, ran: str) -> tuple[str, ...] | None:
+    check = ModelCheckResult(
+        evidence_id="c1",
+        status=EnumCheckStatus.PASS,
+        binds=("AC1",),
+        proof_class="behavior",
+        test_commands=(ran,),
+    )
+    return closer.answering_checks(_criterion(asked), (check,))
+
+
+@pytest.mark.parametrize(
+    "prefix", ["", "A=1 ", "env -u A ", "env A=1 ", "env -u U A=1 "]
+)
+def test_a_run_with_exactly_the_asked_settings_is_counted(prefix: str) -> None:
+    """The ticket is closed on a run made as its criterion asked."""
+    assert _closes(prefix + _TEST, prefix + _TEST) == ("c1",)
+
+
+def test_a_value_the_shell_expands_is_not_counted_without_env() -> None:
+    """No ticket is closed on a run whose value was whatever the shell held in X."""
+    assert _closes(f"A=$X {_TEST}", f"A=$X {_TEST}") is None
+
+
+def test_a_value_the_shell_expands_is_not_counted_behind_env() -> None:
+    """No ticket is closed on a run behind env whose value was whatever the shell held in X."""
+    assert _closes(f"env A=$X {_TEST}", f"env A=$X {_TEST}") is None
+
+
+@pytest.mark.parametrize(
+    ("asked", "ran"),
+    [("A=2", "A=1 A=2"), ("env A=2", "env A=1 A=2"), ("env -u U", "env -u U -u U")],
+)
+def test_a_run_that_names_a_setting_twice_is_not_counted(asked: str, ran: str) -> None:
+    """No ticket is closed on a run that writes one setting twice."""
+    assert _closes(f"{asked} {_TEST}", f"{ran} {_TEST}") is None
+
+
+def test_an_asked_time_limit_is_not_met_by_a_run_without_one() -> None:
+    """A criterion that asks for a time limit is not closed by a run that had none."""
+    assert _closes(f"timeout 5 {_TEST}", _TEST) is None
+
+
+def test_a_setting_beyond_the_asked_one_is_not_counted() -> None:
+    """A criterion that asks for A=1 is not closed by a run that also set B."""
+    assert _closes(f"A=1 {_TEST}", f"A=1 B=2 {_TEST}") is None
+
+
+@pytest.mark.parametrize(
+    ("asked", "ran"), [("env -u A", "env A=1"), ("env A=1", "env -u A")]
+)
+def test_set_and_unset_are_not_the_same(asked: str, ran: str) -> None:
+    """A criterion that wants a name set is not closed by a run that removed it, nor the reverse."""
+    assert _closes(f"{asked} {_TEST}", f"{ran} {_TEST}") is None
+
+
+@pytest.mark.parametrize(
+    ("asked", "ran"), [("", "PYTHONPATH=other "), ("PYTHONPATH=src ", "")]
+)
+def test_the_import_path_is_compared(asked: str, ran: str) -> None:
+    """No ticket is closed on a run that imported other code than its criterion asked for."""
+    assert _closes(asked + _TEST, ran + _TEST) is None
+
+
+def test_an_unread_earlier_test_holds_the_later_one() -> None:
+    """No ticket is closed on a test that ran after a step the closer could not read."""
+    assert _closes(_TEST, f"A=$X uv run pytest tests/b.py && {_TEST}") is None
+
+
+def test_only_a_plain_cd_is_passed_over() -> None:
+    """No ticket is closed on a test run in a directory only the shell knew; a plain cd still counts."""
+    assert _closes(_TEST, f"cd $D && {_TEST}") is None
+    assert _closes(_TEST, f"cd sub && {_TEST}") == ("c1",)
+
+
+def test_unread_asked_settings_are_named() -> None:
+    """The report tells the ticket's owner that the settings are what was not read."""
+    assert _criterion(f"A=$X {_TEST}").reason == _UNREAD
+
+
+def test_unread_asked_settings_are_not_listed_as_a_test_run() -> None:
+    """The report does not tell the owner that a test run is awaited when no run could ever answer."""
+    falsifier = _criterion(f"A=$X {_TEST}")
+    assert falsifier.kind is not EnumFalsifierKind.TEST_RUN
+    assert falsifier.targets == ()
+
+
+def test_an_asked_time_limit_is_refused_as_a_setting() -> None:
+    """The owner is told the time limit in front is what was not read, not that no test command was found."""
+    assert _criterion(f"timeout 5 {_TEST}").reason == _UNREAD
+
+
+def test_a_time_limit_too_long_to_be_a_number_is_not_understood() -> None:
+    """One absurd check command leaves its criterion open and does not stop the closer pass."""
+    ran = f"timeout {'9' * 5000} {_TEST}"
+    assert _closes(_TEST, ran) is None
+    assert closer.judge_wrapping(_TEST, ran, _IGNORED) == ("ran_not_understood",)
+
+
+@pytest.mark.parametrize("blank", _NOT_SHELL_BLANKS)
+def test_a_blank_a_shell_does_not_split_on_is_not_read_as_one(blank: str) -> None:
+    """No ticket is closed on a run whose value holds the character, or which never set the second name."""
+    assert _closes(f"A=1 {_TEST}", f"A=1{blank} {_TEST}") is None
+    assert _closes(f"A=1 B=2 {_TEST}", f"A=1{blank}B=2 {_TEST}") is None
+    for ran in (f"{blank}{_TEST}", f"{_TEST}{blank}"):
+        assert closer.command_targets(ran) == ()
+        assert closer.judge_wrapping(_TEST, ran, _IGNORED) == ("ran_not_understood",)
+    assert closer.judge_wrapping(f"A=1{blank} {_TEST}", _TEST, _IGNORED) == (
+        "asked_not_understood",
+    )
+
+
+@pytest.mark.parametrize("blank", _NOT_SHELL_BLANKS)
+def test_inside_quotes_the_character_is_an_ordinary_one(blank: str) -> None:
+    """A run that selects tests by a quoted expression is read as before."""
+    for quote in ("'", '"'):
+        ran = f"{_TEST} -k {quote}x{blank}y{quote}"
+        assert [t.keyword for t in closer.command_targets(ran)] == [f"x{blank}y"]
+
+
+@pytest.mark.parametrize("blank", _NOT_SHELL_BLANKS)
+def test_the_character_in_an_asked_command_leaves_the_criterion_open(
+    blank: str,
+) -> None:
+    """A ticket is not closed on a run of less than, or other than, what its criterion line holds."""
+    for asked in (
+        f"A=1{blank} {_TEST}",
+        f"A=1{blank}B=2 {_TEST}",
+        f"{_TEST} -n 4{blank}tests/b.py",
+    ):
+        falsifier = _criterion(asked)
+        assert falsifier.kind is not EnumFalsifierKind.TEST_RUN
+        assert falsifier.targets == ()
+
+
+@pytest.mark.parametrize("blank", _NOT_SHELL_BLANKS)
+def test_the_character_around_the_asked_command_changes_nothing(blank: str) -> None:
+    """A criterion line an editor left such a character in, outside its command, is read as before."""
+    line = f"- [ ] AC1: sum -- falsifier:{blank}{_TEST} -q, failing{blank}at the merge base{blank}"
+    (falsifier,) = closer.parse_falsifiers(line)
+    assert falsifier.kind is EnumFalsifierKind.TEST_RUN
+    assert [t.path for t in falsifier.targets] == ["tests/a.py"]

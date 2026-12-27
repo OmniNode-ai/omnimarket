@@ -21,7 +21,10 @@ The rules for those settings, as frozen:
 6. Compare what is left. Asked and absent in the run: setting_missing. In the run and not asked: setting_extra. Same name with another value, or set against unset: setting_differs. NAME= is set, and differs from unset and from absent. If several apply: missing, then extra, then differs.
 7. Otherwise: same. The order of settings never matters.
 8. An asked test with a prefix that is not understood stays visible and holds its criterion. A segment that does not agree gives no targets; a harmless segment beside it lends it nothing.
-9. A command is read once, left to right, respecting single quotes, double quotes and backslash escapes; && separates only outside quotes and unescaped. The WHOLE command is not understood when it holds, outside quotes: ; | || & (single) a newline, a redirection, ( ) { }, a backquote, or a here-document; when it holds $( or a backquote inside double quotes; when a quote is not closed; or when it ends in a backslash. Every segment must be ONE simple external call. An earlier segment is TRUSTED in two cases only: (a) it is one test call whose prefix is understood by rules 2 to 4; (b) it is `cd` with one plain path and nothing else, treated as today, with no claim that two directories are the same. Every other earlier segment, known or unknown, makes all LATER test segments of that command not understood; earlier ones keep their own answer. Asked and ran side alike, asked looked at first.
+9. A command is read once, left to right, respecting single quotes, double quotes and backslash escapes; && separates only outside quotes and unescaped. The WHOLE command is not understood when it holds, outside quotes: ; | || & (single) a newline, a redirection, ( ) { }, a backquote, or a here-document; when it holds $( or a backquote inside double quotes; when a quote is not closed; or when it ends in a backslash. Outside
+   quotes the shell's blanks are space and tab: any other character Python takes for a blank (a no-break space, a
+   carriage return and the like) is part of a word to the shell, so the WHOLE command is not understood; an asked
+   command that holds one is not understood either. Every segment must be ONE simple external call. An earlier segment is TRUSTED in two cases only: (a) it is one test call whose prefix is understood by rules 2 to 4; (b) it is `cd` with one plain path and nothing else, treated as today, with no claim that two directories are the same. Every other earlier segment, known or unknown, makes all LATER test segments of that command not understood; earlier ones keep their own answer. Asked and ran side alike, asked looked at first.
 
 Beyond the rules a command is also not understood when it holds an unquoted ``#`` that begins a comment, a ``$``
 quote form or a backslash before a line end: what a shell runs then is not what is written.
@@ -32,6 +35,7 @@ from __future__ import annotations
 import re
 import shlex
 from collections.abc import Sequence
+from contextlib import suppress
 from typing import NamedTuple
 
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_prefix import (
@@ -90,9 +94,13 @@ NO_TEST_COMMAND = "no_test_command"
 # The one earlier step, beside an understood test call, after which a later test is still read.
 _PLAIN_CD = re.compile(r"\s*cd[ \t]+[A-Za-z0-9_./][A-Za-z0-9_./-]*[ \t]*")
 # A prefix that is written as settings, so a refusal can say that the settings are what was not read.
-_LOOKS_LIKE_SETTINGS = re.compile(r"(?:env(?: |$)|[A-Za-z_][A-Za-z0-9_]*=)")
+_LOOKS_LIKE_SETTINGS = re.compile(r"(?:(?:env|timeout)(?: |$)|[A-Za-z_][A-Za-z0-9_]*=)")
 # Characters that, outside quotes, make one command more than one simple call.
 _NOT_SIMPLE = frozenset(";|<>(){}`\n")
+# What Python takes for a blank and a shell does not. A falsifier's joining keeps each as the one mark below, so that
+# a command which holds one is refused and a sentence around the command reads as it did.
+_NOT_A_SHELL_BLANK = re.compile(r"[^\S \t\n]")
+_KEPT_BLANK = "\xa0"
 _PATH = re.compile(r"^[A-Za-z0-9_./-]+(::[A-Za-z0-9_\[\]-]+)*$")
 _REPOSITORY = r"(?:omni[a-z_]+|onex_change_control)"
 # Statements about the named run itself. Each is matched at the start of what is left after the command.
@@ -287,12 +295,13 @@ def parse_falsifier(label: str, falsifier: str) -> ModelCriterionFalsifier:
         return ModelCriterionFalsifier(label=label, reason=reason)
 
     text = _ESCAPE.sub(r"\1", _LINK.sub(r"\1", falsifier))
-    text = " ".join(text.replace("`", " ").split())
+    text = _NOT_A_SHELL_BLANK.sub(_KEPT_BLANK, text).replace("`", " ")
+    text = " ".join(re.split(r"[ \t\n]+", text)).strip()
     start = _test_start(text, [0, *(i + 1 for i, c in enumerate(text) if c == " ")])
     if start is None:
         return undetermined("it does not begin with a test command")
     settings = text[:start]
-    if read_prefix(settings, ran=False) is None:
+    if _KEPT_BLANK in settings or read_prefix(settings, ran=False) is None:
         return undetermined(
             "the settings in front of its test command are not understood"
             if _LOOKS_LIKE_SETTINGS.match(settings)
@@ -307,7 +316,11 @@ def parse_falsifier(label: str, falsifier: str) -> ModelCriterionFalsifier:
     targets, used = _selection(words)
     if not targets:
         return undetermined("its test command names no test file or directory")
-    rest = " ".join(words[used:])
+    if any(_KEPT_BLANK in word for word in words[:used]):
+        return undetermined(
+            "its test command holds a blank a shell does not read as one"
+        )
+    rest = " ".join(" ".join(words[used:]).split())
     admitted, repository = _rest_is_about_the_run(rest)
     if not admitted:
         admitted, repository = _rest_in_the_usual_sentences(rest)
@@ -349,7 +362,7 @@ def parse_falsifiers(description: str) -> tuple[ModelCriterionFalsifier, ...]:
 
 def _segments(command: str) -> list[tuple[str, list[int]]] | None:
     """The ``&&`` segments of a command, each with where its unquoted words begin, or None (rule 9)."""
-    command = command.strip()
+    command = command.strip(" \t\n")
     found: list[tuple[str, list[int]]] = []
     begin = index = 0
     starts: list[int] = []
@@ -379,7 +392,8 @@ def _segments(command: str) -> list[tuple[str, list[int]]] | None:
             new_word = True
             index += 1
             continue
-        if char in _NOT_SIMPLE or char == "&" or pair in ("$'", '$"'):
+        # The shell's blanks are taken above, so a blank left here is one only Python knows.
+        if char in _NOT_SIMPLE or char.isspace() or char == "&" or pair in ("$'", '$"'):
             return None
         if new_word:
             if char == "#":
@@ -436,7 +450,10 @@ def _ran(command: str) -> list[_Segment] | None:
             found.append(_Segment(False, None, ()))
             held = held or not _PLAIN_CD.fullmatch(segment)
             continue
-        settings = None if held else read_prefix(segment[:start], ran=True)
+        settings = None
+        if not held:
+            with suppress(ValueError):  # a time limit too long to be read as a number
+                settings = read_prefix(segment[:start], ran=True)
         found.append(_Segment(True, settings, _targets_of(segment[start:])))
         held = settings is None
     return found
