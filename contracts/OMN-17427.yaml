@@ -18,6 +18,8 @@ context:
       - label: "AC1742800"
         criterion_hash: "678c60a9c0959606f24551826f03814a43f9deb1873b2a1c874b31efae280925"
         proposed_by: "lane=cases-0518"
+        accepted_by: "lane=reader-0518"
+        accepted_at: "2026-12-27T08:30:39Z"
 requirements:
   - id: "req-wip-admission"
     statement: "New work is refused while the started-but-unlanded count is at the repository's or the fleet's limit; a fix-forward and a ticket creation are never refused by count, and the limits are Little's law from a measured landing rate."
