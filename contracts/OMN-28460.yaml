@@ -7,7 +7,7 @@ summary: >-
   A command check that needs a declared external tool the checker's search path does not hold is recorded as not run
   with the cause tool_not_available, naming the tool, and still blocks Done. The tool is looked up by the checker and
   never read from output. AC4, the closer in the running lab runtime, stays open.
-delivers: [AC1, AC2, AC3]
+delivers: [AC1, AC2, AC3, AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -21,6 +21,8 @@ requirements:
         statement: "AC2: a declared tool that is missing behind the first command of a chain is recorded the same way when the shell answers 127, and the decision looks the tool up itself and never reads it from the command's output"
       - id: AC3
         statement: "AC3: text that is no command, a present tool that exits with 1 or 127, and a missing program that is not declared stay failed as today"
+      - id: AC5
+        statement: "AC5: isolated: an item the runtime records as tool_not_available is sent by the verifier itself to a lab host as a declared lab job, and only that job receipt for the same ticket, item and contract revision counts; a receipt the closer lane made, a failed check or another revision never counts, and the runtime gets neither docker nor a GitHub login -- falsifier: uv run pytest tests/nodes/node_dod_verify/test_missing_tool_is_not_a_failure.py -q -k lab_host_reading fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: Run the missing tool tests.
@@ -57,6 +59,15 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_dod_verify/test_missing_tool_is_not_a_failure.py -q --no-cov -n 0 -p no:randomly -k real_failures_stay_failed
         cwd: .
+  - id: dod-omn28460-lab-host-reading
+    description: A missing-tool item counts only from the verifier's own lab job at the same ticket, item and revision.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_dod_verify/test_missing_tool_is_not_a_failure.py -q --no-cov -n 0 -p no:randomly -k lab_host_reading
+        cwd: .
   - id: dod-omn28460-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
@@ -74,3 +85,11 @@ dod_evidence:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28460 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_dod_verify/test_missing_tool_is_not_a_failure.py -q --no-cov -n 0 -p no:randomly'
         cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn28460-lab-host-reading:
+      - label: AC5
+        criterion_hash: 15c392c0235ef195e316fc1d4f9751a3b990996bdb7bab7a3aae46684b8b0c3e
+        proposed_by: lane=q-closerhost28460-0805
+        accepted_by: lane=q-rd9373-1233
+        accepted_at: '2026-12-27T13:20:34Z'
