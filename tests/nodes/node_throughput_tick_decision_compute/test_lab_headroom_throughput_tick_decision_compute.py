@@ -24,6 +24,9 @@ from omnimarket.nodes.node_throughput_tick_decision_compute.handlers.handler_thr
 from omnimarket.nodes.node_throughput_tick_decision_compute.models.model_throughput_tick_decision import (
     ModelThroughputTickRequest,
 )
+from tests.nodes.node_throughput_tick_decision_compute.parity_declarations import (
+    declaring_every_bot,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -66,7 +69,9 @@ def lab_lines(result: Any) -> list[str]:
 
 @pytest.mark.parametrize("case", PARITY["cases"], ids=lambda c: str(c["name"]))
 def test_old_cli_parity(case: dict[str, Any]) -> None:
-    result = HANDLER.handle(ModelThroughputTickRequest.model_validate(case["request"]))
+    result = HANDLER.handle(
+        ModelThroughputTickRequest.model_validate(declaring_every_bot(case["request"]))
+    )
     assert [*result.lines, result.status_line] == case["expected"]["output"]
     assert result.exit_code == case["expected"]["exit_code"]
 

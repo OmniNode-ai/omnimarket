@@ -76,6 +76,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     load_queue_config,
     placement_settings,
     runner_placer,
+    running_prs,
     running_tickets,
     store_secrets,
     with_store_limits,
@@ -321,6 +322,7 @@ def lane_planner(
             draft_pr=drafts_from_config(config["pr_state"]),
             on_refused=report.closing(batch.refused()),
             busy_tickets=running_tickets(lanes),
+            busy_prs=running_prs(lanes),
             no_host=lanes.no_host,
             host_state=lanes.host_state,
             runner_refused=lanes.runner_refused,
@@ -394,6 +396,15 @@ def p0_waiting(queue: HandlerFloorFillWorkQueue) -> tuple[str, ...]:
     ) as exc:  # the pass is already refusing; its own refusal must still be printed
         sys.stderr.write(f"lane-queue P0-UNREAD {type(exc).__name__}: {exc}\n")
         return ()
+
+
+def stored_lines(queue: HandlerFloorFillWorkQueue) -> int | None:
+    """The lines waiting in the queue's store; one that cannot be read is named on stderr and warns of nothing."""
+    try:
+        return len(queue.pending())
+    except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
+        sys.stderr.write(f"fill-tick STORED-UNREAD {type(exc).__name__}: {exc}\n")
+        return None
 
 
 def previous_pass(queue: HandlerFloorFillWorkQueue) -> ModelPreviousPass | None:
@@ -734,6 +745,8 @@ def main(
             runner_fit=lambda: runners_that_fit(memory),
             stored_min_lanes=config["lane_bounds"]["min_lanes"],
             stored_max_lanes=config["lane_bounds"]["max_lanes"],
+            queue_low_seconds=config["lane_bounds"]["queue_low_seconds"],
+            read_stored=lambda: stored_lines(queue),
             not_workers=tuple(
                 cast(
                     "Mapping[str, Sequence[str]]",

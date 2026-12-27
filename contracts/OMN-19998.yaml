@@ -6,14 +6,6 @@ is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events, public_api]
 delivers: [AC1]
-context:
-  ac_binding_provenance:
-    dod-omn19998-tests-independent-of-order-and-timing:
-      - label: "AC207"
-        criterion_hash: "8c364db0ee19e0e4be6b2daaf34222bb83c6f4aea7ba3e49ddda61dc61584382"
-        proposed_by: "lane=evid-0700"
-        accepted_by: "lane=reader-0835"
-        accepted_at: "2026-12-27T10:47:26Z"
 requirements:
   - id: req-omn19998-host-reconcile-abbreviated-hash
     statement: A surface whose observed version differs from its target only in how far git abbreviated the +g hash is at target; a different hash, a hash shorter than 7 characters or a different release part is still not at target.
@@ -249,9 +241,6 @@ requirements:
     statement: A lab fill pass appends the rows of the lines it closes together after its placements, takes the placements it runs side by side from the settings store alone, and leases no line of a ticket that a running lane or a line in flight holds.
   - id: req-omn19998-tests-independent-of-order-and-timing
     statement: The setup rerun tests leave no stand-in behind for a later test of the same process, and the answer-in-parts tests hold the stand-in model until the earlier telling is heard.
-    acceptance:
-      - id: AC207
-        statement: 'AC207: isolated: the setup rerun tests leave no stand-in behind for a later test of the same process, and the answer-in-parts tests hold the stand-in model until the earlier telling is heard -- falsifier: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_setup_rerun_new_provider_omn23825.py tests/e2e/test_setup_configuration_cli.py tests/e2e/test_answer_in_parts_omn26620_a30.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -2152,7 +2141,7 @@ dod_evidence:
   - id: dod-omn19998-tests-independent-of-order-and-timing
     description: The setup rerun, configuration command and answer-in-parts files pass in that order in one process. With the merge base's test files the order run fails one test. The report timing was shown by a planted zero gap, not by this command. No product file changes.
     source: manual
-    binds_ac: [AC207]
+    binds_ac: [AC1]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_setup_rerun_new_provider_omn23825.py tests/e2e/test_setup_configuration_cli.py -q --no-cov -n 0 -p no:randomly

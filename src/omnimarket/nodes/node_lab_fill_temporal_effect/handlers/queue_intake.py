@@ -42,6 +42,15 @@ from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import (
 )
 from omnimarket.nodes.node_dod_verify.services.criteria_drift import doubled_labels
 from omnimarket.nodes.node_floor_simple_effect.handlers.sources import read_admissions
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    FENCES as _FENCE,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    second_lane_prs,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    unfenced as _unfenced,
+)
 from omnimarket.nodes.node_repo_commit_checks_compute.container.container_repo_commit_checks_compute import (
     create_handler_repo_commit_checks,
 )
@@ -54,7 +63,6 @@ from omnimarket.occ_contract_pin import canonical_ac_label, item_text
 LAB_INPUT_FIX = "inline the content into the brief or the ticket comment, or run the line where it exists"
 _CONTINUES = re.compile(r"continues-pr=([\w.-]+#\d+)")
 _PR_CELL = re.compile(r"[\w.-]+#\d+")
-_FENCE = ("```", "~~~")
 #: The runner's lane-kind rule 3 lifts: an open-ended lane, or an escalation cell (``lane_kind_rules.json``).
 _LANE_KIND_OPEN = re.compile(r"^[ \t]*Lane kind:[ \t]*open-ended[ \t]*$", re.MULTILINE)
 _ESCALATION_CELL = re.compile(
@@ -107,19 +115,6 @@ class ModelFrozenRepo(BaseModel):
     destination: str = Field(min_length=1)
     #: Paths a line may still change there; one ending in ``/`` covers everything under it.
     stays: tuple[str, ...] = ()
-
-
-def _unfenced(brief: str) -> str:
-    """The brief without its fenced examples."""
-    kept: list[str] = []
-    fence: str | None = None
-    for line in brief.splitlines():
-        marker = line.strip()[:3]
-        if marker in _FENCE:
-            fence = None if fence == marker else marker if fence is None else fence
-        elif fence is None:
-            kept.append(line)
-    return "\n".join(kept)
 
 
 def _docker_dev_read_refusals(brief: str, read_prefix: str) -> list[str]:
@@ -291,6 +286,12 @@ def intake_problems(
         f"the brief declares continues-pr={declared} but the pr cell is {pr}; fix: put {declared} in the pr cell, "
         "so the runner writes the pr= cell of the CLAIM"
         for declared in dict.fromkeys(_CONTINUES.findall(_unfenced(brief)))
+        if declared != pr
+    )
+    problems.extend(
+        f"the brief declares second-lane-pr={declared} but the pr cell is {pr}; fix: put {declared} in the pr cell, "
+        "so the runner writes the pr= cell of the CLAIM, by which the next second lane of it is held"
+        for declared in second_lane_prs(_unfenced(brief))
         if declared != pr
     )
     if kept_out is not None and _PR_CELL.fullmatch(pr) and (why := kept_out(pr)):

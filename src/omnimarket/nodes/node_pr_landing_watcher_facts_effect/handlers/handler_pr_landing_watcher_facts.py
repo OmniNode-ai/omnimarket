@@ -24,6 +24,7 @@ from uuid import UUID
 import yaml
 
 from omnimarket.enums.enum_pr_landing_goal_verdict import EnumPrLandingGoalVerdict
+from omnimarket.handlers.declared_write_logins import login_key
 from omnimarket.models.goal_scope_admission import ModelGoalCandidate
 from omnimarket.models.landing_decision import (
     SHA_PATTERN,
@@ -151,12 +152,6 @@ def _lab_line_fact(
 _FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
-def _login_key(login: object) -> str:
-    """A login as compared: an App's ``app/`` prefix and ``[bot]`` suffix dropped."""
-    text = str(login or "").strip().lower().removeprefix("app/")
-    return text.removesuffix("[bot]")
-
-
 def _base_tip(branches: Mapping[str, object], repo: object, base: str) -> str | None:
     """The base branch's head from the same state read as the PR's head; None when unread."""
     row = branches.get(f"{repo}@{base}")
@@ -197,7 +192,7 @@ def goal_verdicts(
     or scope installed the rule is off and nothing is kept out.
     """
     _, table = _table(state)
-    writers = {_login_key(x) for x in source.declared_write_logins()} - {""}
+    writers = {login_key(x) for x in source.declared_write_logins()} - {""}
     candidates: dict[str, ModelGoalCandidate] = {}
     undeclared: dict[str, str] = {}
     for entry in table.values():
@@ -211,7 +206,7 @@ def goal_verdicts(
             continue
         author = facts.get("author")
         key = _pr_key(facts, overlay)
-        if facts.get("author_is_bot") and _login_key(author) not in writers:
+        if facts.get("author_is_bot") and login_key(author) not in writers:
             undeclared[key] = f"bot login {author} is not a declared write login"
             continue
         candidates[key] = ModelGoalCandidate(
@@ -445,6 +440,20 @@ class HandlerPrLandingWatcherFacts:
                 request, EnumWatcherFactsFailureReason.GOAL_UNREADABLE, str(exc)
             )
         held = {key: why for key, why in verdicts.items() if why is not None}
+        # OMN-20866: the judgments go first. One that is not acknowledged ends the
+        # pass in the failed event, with no facts file and no written event.
+        if self._overlay.goal_judged_topic is not None:
+            try:
+                for judged in _goal_judgments(
+                    state, self._overlay, verdicts, request.correlation_id, at
+                ):
+                    self._publisher.publish(self._overlay.goal_judged_topic, judged)
+            except Exception as exc:  # whatever the bus raises, it did not acknowledge
+                return self._fail(
+                    request,
+                    EnumWatcherFactsFailureReason.GOAL_UNPUBLISHED,
+                    f"{type(exc).__name__}: {exc}",
+                )
         try:
             facts = map_watcher_state(state, self._overlay, self._required, held=held)
             where = self._sink.write(facts)
@@ -463,11 +472,6 @@ class HandlerPrLandingWatcherFacts:
             goal_held=held,
         )
         self._publisher.publish(self._overlay.written_topic, written)
-        if self._overlay.goal_judged_topic is not None:
-            for judged in _goal_judgments(
-                state, self._overlay, verdicts, request.correlation_id, at
-            ):
-                self._publisher.publish(self._overlay.goal_judged_topic, judged)
         return ModelWatcherFactsResult(
             status=EnumWatcherFactsStatus.WRITTEN,
             correlation_id=request.correlation_id,
