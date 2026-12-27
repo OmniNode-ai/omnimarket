@@ -156,6 +156,11 @@ sprint_closer:
   running_image:
     deployment: omninode-runtime
     timeout_seconds: 30
+    # Where the running image is read (OMN-26906): the namespace, the cluster command and the expected workloads are the
+    # store's sprint_closer_running_image record; the registry address is the store value named by
+    # node_lab_rollout_scheduled_effect settings_store.registry_url, held in the folder below. The record's values must
+    # not be stored before the change that uses the expected workloads is merged.
+    registry_setting_folder: /shared/env
 # The closer reads SEEN RUNNING from the floor_integration_rows snapshot topic on the bus (no ledger file, no host-declared reader).
 env_dependencies:
   ONEX_PR_WATCHER_STATE:
@@ -187,20 +192,6 @@ env_dependencies:
     required: false
     default: onex.snapshot.projection.criterion-readings.v1  # onex-topic-allow: the projection's snapshot topic
     description: "Snapshot topic of the stored lab readings the eligibility step reads."
-  ONEX_SPRINT_CLOSER_KUBECTL:
-    required: false
-    default: kubectl
-    description: "The command that reads the pods of the running runtime, words split as a shell would."
-  ONEX_SPRINT_CLOSER_RUNTIME_NAMESPACE:
-    required: false
-    default: ""
-    description: "Namespace of the running runtime's pods; unset means the running image's labels are unread."
-  ONEX_SPRINT_CLOSER_REGISTRY_URL:
-    required: false
-    default: ""
-    description: >-
-      Base address of the registry that holds the running image's labels. Unset means the labels are unread, which
-      holds every ticket with a merge that only they can prove running.
   ONEX_SPRINT_CLOSER_PLUGIN_RECORD:
     required: false
     default: "~/.claude/plugins/installed_plugins.json"
