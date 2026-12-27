@@ -1018,6 +1018,10 @@ class LiveSprintCloserSources:
             f"set Done did not read back as Done: the ticket reads {read_back or 'no state'}",
         )
 
+    def _marked_order(self, plan: ModelSprintCloserPlan) -> TicketReadOrder | None:
+        """The order this run marks: none when its plan is dry, so a preview leaves the next live run's order as it was."""
+        return None if plan.dry_run else self.read_order
+
     def _unread(
         self,
         plan: ModelSprintCloserPlan,
@@ -1025,10 +1029,10 @@ class LiveSprintCloserSources:
         reason: str,
         assignee: str | None = None,
     ) -> ModelTicketOutcome:
-        """The ticket was not read: it is not judged, nothing is written, and the next run takes it first."""
+        """The ticket was not read: it is not judged, nothing is written, and after a live run the next takes it first."""
         logger.warning("%s: ticket not read: %s", ticket_id, reason)
-        if self.read_order:
-            self.read_order.mark_unread(ticket_id)
+        if order := self._marked_order(plan):
+            order.mark_unread(ticket_id)
         return ModelTicketOutcome(
             ticket_id=ticket_id,
             assignee=assignee,
@@ -1043,14 +1047,15 @@ class LiveSprintCloserSources:
     ) -> ModelTicketOutcome:
         started = time.monotonic()
         # Numbered before the read, so a ticket whose activity fails does not stay first.
-        if self.read_order:
-            self.read_order.mark(ticket_id)
+        order = self._marked_order(plan)
+        if order:
+            order.mark(ticket_id)
         try:
             issue = self.linear.read_issue(ticket_id)
         except RuntimeError as exc:
             return self._unread(plan, ticket_id, str(exc))
-        if self.read_order:
-            self.read_order.mark_read(ticket_id)
+        if order:
+            order.mark_read(ticket_id)
         reading: tuple[str | None, str | None, tuple[ModelCheckResult, ...]] | None = (
             None
         )
