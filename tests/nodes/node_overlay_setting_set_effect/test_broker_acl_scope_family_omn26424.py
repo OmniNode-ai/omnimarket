@@ -4,13 +4,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import types
-from collections.abc import Mapping
-from typing import Any, Literal
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Literal, cast
 
 import pytest
 import yaml
+from click.testing import CliRunner, Result
 from pydantic import JsonValue
 
 from omnimarket.handlers.overlay_store.age_exempt import (
@@ -18,8 +22,12 @@ from omnimarket.handlers.overlay_store.age_exempt import (
     with_declared_age_exemption,
 )
 from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
-from omnimarket.handlers.settings.settings_cli import _resolve
+from omnimarket.handlers.overlay_store.store_postgres import PostgresOverlayStore
+from omnimarket.handlers.settings.settings_cli import _resolve, settings_group
 from omnimarket.models.overlay_store import ModelOverlayReadPolicy, document_digest
+from omnimarket.nodes.node_overlay_drift_effect.adapters.store_documents import (
+    declared_document_models,
+)
 from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
     SettingNotDeclaredError,
     SettingValueInvalidError,
@@ -32,6 +40,7 @@ from omnimarket.nodes.node_projection_overlay_store.runtime_overlay_store_writer
     declared_overlay_families,
     declared_overlay_ids,
 )
+from tests.settings_store.test_settings_cli import _pipeline, _seed_env
 from tests.unit.nodes.node_overlay_setting_set.support import ACTOR, build, contract
 
 pytestmark = pytest.mark.unit
@@ -216,3 +225,103 @@ async def test_the_store_writer_renews_the_family_members_the_table_holds() -> N
     assert PREFIX not in declared_overlay_ids()
     assert await writer.assert_held() == 1
     assert json.loads(published[0])["overlay_id"] == scope
+
+
+def held(*overlay_ids: str) -> InMemoryOverlayStore:
+    table = InMemoryOverlayStore()
+
+    async def write() -> None:
+        for overlay_id in overlay_ids:
+            await table.write_version(
+                {
+                    "overlay_id": overlay_id,
+                    "revision": 1,
+                    "document": {"marker": overlay_id},
+                    "digest": "example",
+                    "loaded_at": "2026-12-26T00:00:00+00:00",
+                }
+            )
+
+    asyncio.run(write())
+    return table
+
+
+def family_lines(args: list[str], table: InMemoryOverlayStore) -> list[str]:
+    result = CliRunner().invoke(settings_group, args, obj={"table": table})
+    assert result.exit_code == 0, result.output
+    return [line for line in result.output.splitlines() if line.startswith(PREFIX)]
+
+
+def test_the_settings_command_lists_the_named_family_scope() -> None:
+    scope = SCOPES[0]
+    lines = family_lines(["list", "--overlay", scope], held(scope))
+    assert lines == [f'{scope}\tdocument\t{{"marker": "{scope}"}}']
+
+
+def test_the_settings_command_reads_no_record_for_an_unnamed_family_scope() -> None:
+    placeholder = f"{PREFIX}{{name}}"
+    lines = family_lines(["list"], held(placeholder))
+    assert lines == [f"{placeholder}\tdocument\t<unset>"]
+
+
+def seed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str
+) -> tuple[Result, list[object]]:
+    """Run the seed with a local default file for the family prefix and for one scope of it."""
+    bootstrap = _seed_env(tmp_path, monkeypatch)
+    for overlay_id in (PREFIX, SCOPES[0]):
+        home = tmp_path / "roots" / overlay_id
+        home.mkdir()
+        (home / "overlay.yaml").write_text(
+            yaml.safe_dump(scope_document(overlay_id)), encoding="utf-8"
+        )
+    writes: list[object] = []
+    result = CliRunner().invoke(
+        settings_group,
+        ["seed", "--bootstrap-file", str(bootstrap), *args],
+        obj=_pipeline(InMemoryOverlayStore(), writes),
+    )
+    assert result.exit_code == 0, result.output
+    return result, writes
+
+
+def test_a_seed_of_every_overlay_leaves_the_family_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result, _ = seed(tmp_path, monkeypatch)
+    assert "seeded\tdelegation_check_responders" in result.output
+    assert PREFIX not in result.output
+
+
+def test_a_seed_of_a_family_scope_seeds_that_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result, writes = seed(tmp_path, monkeypatch, "--overlay", SCOPES[0])
+    assert result.output.splitlines() == [f"seeded\t{SCOPES[0]}"]
+    assert len(writes) == 1
+
+
+async def test_the_postgres_store_returns_the_ids_its_query_answers() -> None:
+    asked: list[tuple[str, tuple[object, ...]]] = []
+
+    class Connection:
+        async def fetch(self, query: str, *args: object) -> list[dict[str, str]]:
+            asked.append((query, args))
+            return [{"overlay_id": scope} for scope in SCOPES]
+
+    class Pool:
+        @asynccontextmanager
+        async def acquire(self) -> AsyncIterator[Connection]:
+            yield Connection()
+
+    store = PostgresOverlayStore(cast(Any, Pool()))
+    assert await store.read_ids_under(PREFIX) == list(SCOPES)
+    ((query, args),) = asked
+    assert "starts_with(overlay_id, $1)" in query
+    assert args == (PREFIX,)
+
+
+def test_the_drift_check_holds_no_model_for_the_family_prefix() -> None:
+    models = declared_document_models()
+    assert models
+    assert PREFIX not in models
