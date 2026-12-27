@@ -256,6 +256,17 @@ def test_an_unfiltered_read_keeps_its_held_window_across_a_ticket_read() -> None
     assert again.freshness == first.freshness
 
 
+def test_a_pull_request_read_keeps_its_own_held_window() -> None:
+    reader, node = _ledger(_Clock())
+    first = node.handle(_ask())
+    one = node.handle(_ask(pr="omnimarket#11"))
+    two = node.handle(_ask(pr="omnimarket#22"))
+    assert reader.matching == [("omnimarket#11",), ("omnimarket#22",)]
+    assert _lines(one) != _lines(two)
+    assert _lines(node.handle(_ask())) == _lines(first)
+    assert reader.whole_reads == 1
+
+
 def test_two_tickets_never_share_a_held_window() -> None:
     reader, node = _ledger(_Clock())
     one = node.handle(_ask(ticket="OMN-1"))
