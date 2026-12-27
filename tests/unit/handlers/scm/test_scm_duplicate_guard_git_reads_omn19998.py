@@ -89,7 +89,7 @@ def snapshot(world: World) -> ModelPrDuplicateGuardRequest:
         cause=None,
         watcher_state=world.state,
         ledger_reader=cast(
-            "ProtocolLedgerRowsReader", FakeLedgerRows(lines=[quiet_heartbeat_row()])
+            ProtocolLedgerRowsReader, FakeLedgerRows(lines=[quiet_heartbeat_row()])
         ),
         clone=world.root / "omnibase_core",
         worktree=world.lane,
