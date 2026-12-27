@@ -151,6 +151,7 @@ class HandlerAgentWake:
                 thread=None if config.thread == _EVERY_THREAD else config.thread,
                 since=since.isoformat(),
                 limit=_READ_LIMIT,
+                wake_handled=frozenset(state.handled),
             )
         )
         answered: list[str] = []
@@ -161,6 +162,18 @@ class HandlerAgentWake:
         alarm_sent = False
         retry_after: float | None = None
         newest = since
+        if not result.messages:
+            # Only an empty page rules out earlier, unhandled work. Recover the
+            # high-water mark of messages handled during a lookup outage. The
+            # timestamp on a refusal is the local clock, never a bus cursor.
+            newest = max(
+                (
+                    at
+                    for key, at in state.handled.items()
+                    if not key.startswith("rejected:")
+                ),
+                default=since,
+            )
         waiting: list[datetime] = []
 
         def done(message: ModelAgentMessage) -> None:

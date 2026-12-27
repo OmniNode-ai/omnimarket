@@ -39,6 +39,7 @@ class ModelAgentMessageReadRequest(BaseModel):
     since: str | None = None
     limit: int = 50
     kind: str | None = None
+    wake_handled: frozenset[str] | None = None
 
 
 class ModelAgentMessageSendResult(BaseModel):

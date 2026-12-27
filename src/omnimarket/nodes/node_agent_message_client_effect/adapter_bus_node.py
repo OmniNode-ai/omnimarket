@@ -238,6 +238,7 @@ class _NodeBackedBusNode:
                 thread=query.thread,
                 since=query.since,
                 limit=min(query.limit, MAX_READ_LIMIT),
+                wake_handled=query.wake_handled,
             )
         )
         _raise_for_refusal(result)

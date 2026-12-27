@@ -42,6 +42,10 @@ class ModelAgentMessageRequest(BaseModel):
         le=MAX_READ_LIMIT,
         description="read: at most this many messages; the newest are kept.",
     )
+    wake_handled: frozenset[str] | None = Field(
+        default=None,
+        description="Waker only. Select the oldest unhandled messages before limiting the result. Ordinary reads keep the newest.",
+    )
     since: AwareDatetime | None = Field(
         default=None, description="read: only messages sent at or after this time."
     )

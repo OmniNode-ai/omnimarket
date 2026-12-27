@@ -22,6 +22,10 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.enums.enum_agent_message_kind import (
+    TARGETED_KINDS,
+    EnumAgentMessageKind,
+)
 from omnimarket.enums.enum_agent_message_operation import EnumAgentMessageOperation
 from omnimarket.enums.enum_agent_message_refusal import EnumAgentMessageRefusal
 from omnimarket.enums.enum_agent_message_verification_reason import (
@@ -132,6 +136,34 @@ def decode_message(value: bytes) -> ModelAgentMessage:
         raise AgentMessageVerificationError(
             classify_validation_error(exc), validation_detail(exc)
         ) from exc
+
+
+def _read_page(
+    request: ModelAgentMessageRequest, matched: dict[str, ModelAgentMessage]
+) -> tuple[ModelAgentMessage, ...]:
+    """Page only after verification and deduplication, including across equal timestamps."""
+    handled = request.wake_handled
+    if handled is None:
+        return tuple(
+            sorted(matched.values(), key=lambda m: m.sent_at)[-request.limit :]
+        )
+
+    # A later signed withdrawal can sit outside the oldest page. Only the
+    # original sender may retract, and legacy text cannot cancel signed work.
+    withdrawn = {
+        (m.sender, m.target_message_id)
+        for m in matched.values()
+        if m.kind is EnumAgentMessageKind.RETRACT and m.sender_proof is not None
+    }
+    waiting = (
+        m
+        for event_id, m in matched.items()
+        if event_id not in handled
+        and m.kind not in TARGETED_KINDS
+        and (m.sender, event_id) not in withdrawn
+        and (request.thread is not None or m.to == request.to)
+    )
+    return tuple(sorted(waiting, key=lambda m: m.sent_at)[: request.limit])
 
 
 class HandlerAgentMessage:
@@ -408,12 +440,11 @@ class HandlerAgentMessage:
             if event_id not in matched and not verified:
                 unverified += 1
             matched.setdefault(event_id, message)
-        ordered = sorted(matched.values(), key=lambda m: m.sent_at)
         return ModelAgentMessageResult(
             operation=EnumAgentMessageOperation.READ,
             accepted=True,
             topic=self._topic,
-            messages=tuple(ordered[-request.limit :]),
+            messages=_read_page(request, matched),
             skipped=skipped,
             unverified=unverified,
             rejections=tuple(rejections),

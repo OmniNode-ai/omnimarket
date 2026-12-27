@@ -196,8 +196,9 @@ def test_directory_fault_is_not_a_bus_failure_or_a_log_of_the_exception(
     assert capsys.readouterr() == ("", "")
 
 
+@pytest.mark.parametrize(("newer", "withdraw"), [(1, False), (501, False), (501, True)])
 def test_signed_request_survives_registry_outage_and_checkpoint_restart(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, newer: int, withdraw: bool
 ) -> None:
     monkeypatch.setenv("ONEX_EMIT_EFFECT_SPOOL_ONLY", "true")
     relay = make_agent(RELAY, "User:test-relay")
@@ -235,6 +236,21 @@ def test_signed_request_survives_registry_outage_and_checkpoint_restart(
             platform="other",
         )
     )
+    if withdraw:
+        # The signed withdrawal sorts after the entire page of later traffic.
+        now += timedelta(seconds=60)
+        runtime.send(
+            ModelAgentMessageSendRequest(
+                sender=RELAY,
+                to="hermes",
+                thread=THREAD,
+                kind="retract",
+                target_message_id=request.message.message_id,
+                text="withdraw",
+                platform="other",
+            )
+        )
+        now -= timedelta(seconds=60)
     # The receiving host has its own signing key, but cannot resolve the
     # relay's public record until after the first pass.
     login = hermes.principal
@@ -250,7 +266,9 @@ def test_signed_request_survives_registry_outage_and_checkpoint_restart(
             "text": "unsigned noise",
         }
     )
-    bus.records.append((bus.records[0][0], json.dumps(unsigned).encode()))
+    for index in range(newer):
+        unsigned["text"] = f"unsigned noise {index}"
+        bus.records.append((bus.records[0][0], json.dumps(unsigned).encode()))
     path = tmp_path / "checkpoint.json"
     write_state(path, ModelAgentWakeState(started_at=FIXED_NOW, since=FIXED_NOW))
     turn = FakeTurn()
@@ -267,12 +285,31 @@ def test_signed_request_survives_registry_outage_and_checkpoint_restart(
         )
 
     first = run_pass()
-    assert first.awaiting_registration == 1
-    assert first.unverified == 1
+    assert first.awaiting_registration == 1 + int(withdraw)
+    assert first.unverified == newer
     assert turn.prompts == []
     directory.registered[RELAY] = registration
-    assert run_pass().answered == (request.message.message_id,)
-    assert run_pass().answered == ()
+    if newer > 500:
+        # The ordinary inbox keeps its newest records. The wake path sees
+        # the oldest unhandled assignment even when a whole page arrived later.
+        ordinary = runtime.read(
+            ModelAgentMessageReadRequest(to="hermes", thread=THREAD, limit=1000)
+        )
+        # A withdrawal takes one slot in the page and is hidden on display.
+        assert len(ordinary.messages) == 500 - int(withdraw)
+        assert all(not m.sender_verified for m in ordinary.messages)
+    recovered = run_pass()
+    if withdraw:
+        assert not recovered.answered
+        assert not run_pass().answered
+        assert not turn.prompts
+        return
+    assert recovered.answered == (request.message.message_id,)
+    assert len(first.refused) + len(recovered.refused) == newer + 1
+    repeated = run_pass()
+    assert repeated.answered == ()
+    assert not repeated.refused
+    assert repeated.state.since == now - timedelta(seconds=5)
     [prompt] = turn.prompts
     assert "original assignment" in prompt
     assert "unsigned noise" not in prompt
@@ -282,4 +319,4 @@ def test_signed_request_survives_registry_outage_and_checkpoint_restart(
     assert answer.sender == "hermes"
     assert answer.kind.value == "answer"
     assert answer.text == "@claude-code:main four"
-    assert len(bus.records) == 3
+    assert len(bus.records) == newer + 2

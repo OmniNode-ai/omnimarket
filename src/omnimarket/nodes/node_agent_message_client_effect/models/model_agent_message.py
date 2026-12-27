@@ -53,6 +53,7 @@ class ModelAgentMessageQuery(BaseModel):
     thread: str | None = None
     since: datetime | None = None
     limit: int = Field(default=50, ge=1, le=1000)
+    wake_handled: frozenset[str] | None = None
 
 
 class ModelAgentMessageReadReport(BaseModel):

@@ -101,7 +101,13 @@ class HandlerAgentMessageRead:
         since = parse_since(request.since) if request.since else None
         # The node's answer is cut by count, so ask for its whole window: a vote or retract past the cut would be lost.
         report = self._node.read(
-            ModelAgentMessageQuery(to=to, thread=thread, since=since, limit=READ_WINDOW)
+            ModelAgentMessageQuery(
+                to=to,
+                thread=thread,
+                since=since,
+                limit=READ_WINDOW,
+                wake_handled=request.wake_handled,
+            )
         )
         ordered = tuple(sorted(report.messages, key=lambda m: m.sent_at))
         retracted, votes = fold_references(ordered)
@@ -111,7 +117,11 @@ class HandlerAgentMessageRead:
             if (m.kind is kind if kind is not None else m.kind not in TARGETED_KINDS)
             and m.message_id not in retracted
         )
-        kept = shown[-request.limit :]
+        kept = (
+            shown[-request.limit :]
+            if request.wake_handled is None
+            else shown[: request.limit]
+        )
         return ModelAgentMessageReadResult(
             messages=kept,
             votes={
