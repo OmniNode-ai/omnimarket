@@ -12,6 +12,13 @@ delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24049-second-lane-lease:
+      - label: "AC5"
+        criterion_hash: "sha256:8fd9aacda0855dfadbb1b90fc4176e4082b731d580c3d41abb6a3aaea69d7aa8"
+        accepted_by: "lane=reader-0518"
+        accepted_at: "2026-12-27T08:38:47Z"
 requirements:
   - id: "req-omn24049-second-lane-lease"
     statement: >-
