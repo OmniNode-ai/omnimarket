@@ -10,9 +10,13 @@ the property. The tests above them hold the rules that need no mount, on any hos
 
 from __future__ import annotations
 
+import builtins
 import fcntl
+import io
 import json
 import os
+import pwd
+import resource
 import shutil
 import signal
 import subprocess
@@ -209,6 +213,122 @@ def test_the_sweep_takes_a_dead_guards_folder_and_never_a_live_one(
     assert live_process.folder.is_dir()
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "omninode-heavy-suite.lock",
+        "omninode-worktree-classifier.lock",
+        "omninode-data-scan.lock",
+        "deploy-agent.lock",
+        "rebase-wave.lock",
+        "cron-quick-merge.lock",
+        ".omniclaude-auto-pull.lock",
+        "onex-hook-preflight-slots-{uid}",
+        "omniclaude-delegation.sock",
+        "omniclaude-delegation.pid",
+        ".X11-unix",
+    ],
+)
+def test_every_shared_name_points_at_the_host_before_its_first_holder(
+    root: Path, tmp_path: Path, name: str
+) -> None:
+    host = tmp_path / "host"
+    name = name.format(uid=os.getuid())
+    unit_tmp = gh.prepare_unit_tmp(UNIT, str(root), [], "", str(host))
+    assert (
+        os.readlink(unit_tmp.folder / name) == f"{gh.TMP_VIEW}{gh.SYSTEM_TMP[0]}/{name}"
+    )
+    if name.startswith("onex-"):
+        assert (host / name).is_dir()
+
+
+def test_a_nested_units_staged_script_is_the_one_in_the_outer_units_folder(
+    root: Path, tmp_path: Path
+) -> None:
+    host = tmp_path / "host"
+    script = host / "staged" / "run.sh"
+    script.parent.mkdir()
+    script.touch()
+    outer = str(root / "u-0123456789ab")
+    unit_tmp = gh.prepare_unit_tmp(
+        UNIT, str(root), ["bash", str(script)], outer, str(host)
+    )
+    assert os.readlink(unit_tmp.folder / "staged") == f"{outer}/staged"
+
+
+def test_the_entry_gives_the_command_the_callers_limits_groups_user_and_umask() -> None:
+    """The entry runs as root; here its system calls are recorded instead of made, so the rule holds on any host."""
+    spec = {
+        "folder": "/data/u-0123456789ab",
+        "views": [["/run/view/tmp", "/tmp"]],
+        "uid": 1234,
+        "gid": 2345,
+        "groups": [2345, 999],
+        "umask": 0o002,
+        "rlimits": [["RLIMIT_NOFILE", 777, 888]],
+        "argv": ["true", "x"],
+    }
+    calls: list[tuple[object, ...]] = []
+
+    def record(name: str) -> object:
+        return lambda *args: calls.append((name, *args))
+
+    fake_os = SimpleNamespace(
+        getppid=lambda: 100,
+        fsencode=os.fsencode,
+        makedirs=lambda *_args, **_kwargs: None,
+        path=SimpleNamespace(ismount=lambda _p: True),
+        strerror=os.strerror,
+        setgroups=record("setgroups"),
+        setgid=record("setgid"),
+        setuid=record("setuid"),
+        umask=record("umask"),
+        execvpe=record("execvpe"),
+    )
+    modules = {
+        "os": fake_os,
+        "ctypes": SimpleNamespace(
+            CDLL=lambda *_args, **_kwargs: SimpleNamespace(mount=lambda *_args: 0),
+            get_errno=lambda: 0,
+        ),
+        "resource": SimpleNamespace(
+            RLIMIT_NOFILE="nofile", setrlimit=record("setrlimit")
+        ),
+        "json": json,
+        "sys": sys,
+    }
+    environ = b"A=1\0" + gh.ENTER_ENV.encode() + b"=" + json.dumps(spec).encode()
+    scope = dict(vars(builtins))
+    scope["__import__"] = lambda name, *_args, **_kwargs: modules[name]
+    scope["open"] = lambda *_args, **_kwargs: io.BytesIO(environ)
+    exec(gh._ENTER_SRC, {"__builtins__": scope})
+    assert calls == [
+        ("setrlimit", "nofile", (777, 888)),
+        ("setgroups", [2345, 999]),
+        ("setgid", 2345),
+        ("setuid", 1234),
+        ("umask", 0o002),
+        ("execvpe", "true", ["true", "x"], {b"A": b"1"}),
+    ]
+
+
+def test_the_entry_is_told_the_callers_groups_umask_and_limits() -> None:
+    before = os.umask(0o002)
+    try:
+        spec = json.loads(gh.enter_spec(Path("/data/u-0123456789ab"), ["true"]))
+    finally:
+        os.umask(before)
+    assert (spec["umask"], spec["uid"], spec["gid"]) == (
+        0o002,
+        os.getuid(),
+        os.getgid(),
+    )
+    assert spec["groups"] == os.getgroups()
+    assert ["RLIMIT_NOFILE", *resource.getrlimit(resource.RLIMIT_NOFILE)] in spec[
+        "rlimits"
+    ]
+
+
 # ---- live: the guard program itself, on a Linux host with a user manager and a passwordless sudo ----
 
 
@@ -232,9 +352,10 @@ live = pytest.mark.skipif(
 @pytest.fixture
 def data() -> Iterator[Path]:
     """A declared root outside /tmp, with a home of its own so the host's own declaration is not read."""
-    base = (
-        Path.home() / ".local" / "state" / f"lane-guard-tmp-test-{uuid.uuid4().hex[:8]}"
-    )
+    # The account's home, not $HOME: the suite points $HOME under pytest's temporary folder, which may lie under /tmp,
+    # and a root there is no declaration.
+    home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    base = home / ".local" / "state" / f"lane-guard-tmp-test-{uuid.uuid4().hex[:8]}"
     (base / "root").mkdir(parents=True)
     _declare(base / "home", str(base / "root"))
     yield base

@@ -214,6 +214,14 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+context:
+  ac_binding_provenance:
+    dod-omn26620-ac104-growth-ratio:
+    - label: AC104
+      criterion_hash: 84a8bfedff6ff486ebf8e4042b8772e705fec45ef1d0a79a26552c2acb89e99d
+      proposed_by: lane=landing-L71280
+      accepted_by: lane=accept10-0322
+      accepted_at: '2026-12-27T03:49:04Z'
 dod_evidence:
 - id: dod-omn26620-nine-ac2
   description: 'AC2: the words of the empty prompt are never cut, at 80x24, 100x30 and 140x40, also with a very long file name, and what is typed last stays on the screen.'
@@ -1322,4 +1330,14 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/e2e/test_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/e2e/test_onex_update_numbers_omn26620_a34_e2e.py tests/ci/test_onex_parts_list_omn26620_a34.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'an_update_reads_no_page_but or a_damaged_part_is_never or a_file_that_stays_wrong or a_file_that_was_damaged_on_the_disk or the_list_names_the_right_files or a_load_goes_on_in_the_middle or a_connection_that_ends_or_falls or a_stopped_update_goes_on or the_numbers_come_from_the_bytes or a_terminal_shows_how_much and not [50] and not [100] or a_quiet_load_keeps_to_its_speed or loading_ahead_is_slow or too_little_room_is_said or a_folder_that_cannot_be_written_is_said or another_installation_is_said_before or sudo_is_said_before or another_onex_that_comes_first or no_internet_is_said or a_proxy_that_does_not_answer or a_certificate_that_nobody_knows or without_the_list_onex_updates or another_way_to_install_is_named or where_the_list_cannot_be_used or a_good_release_is_installed or a_release_that_does_not_work and not longer or the_release_workflow_writes_checks or a_wrong_list_is_refused or the_built_package_must_hold' -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac104-growth-ratio
+  description: 'AC104: the check that keeps a prompt with a key with Claude takes time in step with the length of its text, compared at two sizes in one run, so a busy machine does not fail it. A planted quadratic pattern does.'
+  source: manual
+  binds_ac:
+  - AC104
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/handlers/test_named_keys_stay_with_claude_omn26620_a36.py -k "grows_in_step or slow_pattern" -q -n 0 --no-cov -p no:cacheprovider'
     cwd: .

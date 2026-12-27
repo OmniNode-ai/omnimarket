@@ -524,6 +524,26 @@ cause_grounding:
     - '\[\s*unverified\s*\]'
     - '\(\s*not\s+verified\s*\)'
     - '\(\s*unconfirmed\s*\)'
+  # OMN-19432: where the request asks for a cause and hands over no material
+  # (causes_grounded.waived_unless_material_matches in
+  # task_class_contracts.v1.yaml), a reply whose every statement only says the
+  # cause is not known, or asks for more input, is not an answer and is refused.
+  # A statement holding a contrast word goes on to say something and counts.
+  # The line the facts_first prompt shape puts before the task. Facts computed
+  # from the prompt ahead of it are not material the caller handed over.
+  stated_task_marker: "The task, exactly as given:\n"
+  unanswered_markers:
+    - '\b(?:cause|reason)\b[^.\n]{0,40}\b(?:unknown|unclear|not\s+(?:known|stated|given|specified|clear))\b'
+    - '^\W*(?:unknown|unclear)\W*$'
+    - '\b(?:input|request|question|prompt|task|text)\b[^.\n]{0,20}\b(?:does|do)(?:\s+not|n''t)\s+(?:say|state|give|specify|hold|contain|mention|show|tell|identify)\b'
+    - '\b(?:cannot|can\s*not|can''t)\s+(?:answer|tell|say|determine|know|establish)\b'
+    - '\bi\s+(?:do\s+not|don''t)\s+know\b'
+    - '\bno\s+(?:way\s+to\s+tell|basis)\b'
+    - '\bno\s+(?:information|evidence|record|input|details?|logs?)\b[^.\n]*\b(?:provided|supplied|given|included|attached|available)\b'
+    - '^\W*(?:if|once|please)\b[^.\n]*\b(?:share|provide|paste|attach|send)\b'
+    - '\b(?:nobody|no[\s-]*one)\b[^.\n]{0,20}\bknows?\b[^.\n]{0,25}\bwhy\W*$'
+  unanswered_contrast_patterns:
+    - '\b(?:but|however|although|though|likely|probably|usually|typically|generally)\b'
   stop_words: [that, this, with, from, have, has, been, were, was, are, the, and, for, not, but, you, your, its, it, they, them, their, there, then, than, which, what, when, while, also, into, some, such, only, will, would, could, should, may, might, can, does, did, being, each, other, those, these, because, due, owing, caused, result, results, resulted, probably, likely, possibly, perhaps, maybe, presumably, most, cause, reason]
   min_word_length: 4
   stem_length: 5
