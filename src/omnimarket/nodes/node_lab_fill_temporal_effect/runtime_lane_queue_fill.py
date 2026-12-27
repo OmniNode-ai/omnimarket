@@ -47,6 +47,7 @@ import sys
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import BoundedSemaphore, Lock
@@ -1476,10 +1477,31 @@ def store_secrets(
     return out
 
 
+def start_look(
+    config: Mapping[str, Any], environ: Mapping[str, str], run_id: str
+) -> Any:
+    """The look at each finished job text (OMN-28621), or None: whatever fails here, the pass goes on."""
+    try:
+        from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_start_look import (
+            HandlerStartLook,
+        )
+
+        declared = config["start_look"]
+        return HandlerStartLook().for_run(
+            Path(str(config["task_dir"])) / str(declared["rows_file"]),
+            environ,
+            run_id,
+        )
+    except Exception as exc:
+        sys.stderr.write(f"lane-queue START-LOOK off: {type(exc).__name__}: {exc}\n")
+        return None
+
+
 def runner_placer(
     config: Mapping[str, Any],
     settings: ModelLaneQueueSettings,
     environ: Mapping[str, str],
+    look: Any = None,
 ) -> Callable[[ModelLaneQueueLine], tuple[int, str] | None]:
     """Place one line as its own process, its output in a file: a worker that stops does not cut a placement in half."""
     task_dir = Path(str(config["task_dir"]))
@@ -1492,6 +1514,9 @@ def runner_placer(
         task = task_dir / f"task-{line.lane}.txt"
         answer = task_dir / f"place-{line.lane}.out"
         task.write_text(task_text(line, datetime.now(UTC), rsd), encoding="utf-8")
+        if look is not None:
+            with suppress(Exception):
+                look.seen(line, task)
         argv = place_argv(
             [str(part) for part in config["launch_prefix"]],
             str(config["runner_python"]),
@@ -2090,7 +2115,8 @@ def _place(
     )
     settings = placement_settings(queue)
     secrets = store_secrets(config, settings) if plan.take else {}
-    place = runner_placer(config, settings, {**env, **secrets})
+    look = start_look(config, env, plan.placer) if plan.take else None
+    place = runner_placer(config, settings, {**env, **secrets}, look)
     start_by = start_until(
         plan.placer,
         now=now(),
@@ -2117,6 +2143,7 @@ def _place(
         if plan.take
         else None,
         resend=resend_reader(config, env, now) if plan.take else None,
+        attempt_noted=None if look is None else look.attempt,
     )
     for each in launched.placements:
         if each.outcome == RESEND_REFUSED:

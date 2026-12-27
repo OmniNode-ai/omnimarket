@@ -316,6 +316,22 @@ def rendered_contract(papers: ModelStartPapers) -> list[ModelEarlyFinding]:
     ]
 
 
+def ticket_label_findings(
+    job_id: str,
+    job_text: str | None,
+    ticket_text: str | None,
+    ticket_revision: str | None,
+) -> tuple[ModelEarlyFinding, ...]:
+    """The two questions that need only the job's text and the ticket, for a caller that holds no other paper."""
+    papers = ModelStartPapers(
+        job_id=job_id,
+        job_text=job_text,
+        ticket_text=ticket_text,
+        ticket_revision=ticket_revision,
+    )
+    return (*duplicate_label(papers), *unknown_label(papers))
+
+
 def check_early(papers: ModelStartPapers) -> ModelEarlyCheckResult:
     """Stage A over the start papers, the base-control warning, then stage B."""
     return ModelEarlyCheckResult(
