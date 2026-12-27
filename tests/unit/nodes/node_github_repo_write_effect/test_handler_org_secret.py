@@ -127,6 +127,7 @@ class _Transport:
     put_body: dict[str, Any] | None = None
     raise_on: str | None = None
     read_back_status: int = 200
+    read_back_body: dict[str, Any] | None = None
     sent: list[ModelGithubHttpRequest] = field(default_factory=list)
 
     async def send(self, request: ModelGithubHttpRequest) -> ModelGithubHttpResponse:
@@ -142,6 +143,8 @@ class _Transport:
         if request.method == "GET" and request.path.startswith(
             f"/repos/{_REPO}/actions/secrets/"
         ):
+            if self.read_back_body is not None:
+                return _response(self.read_back_status, self.read_back_body)
             if self.read_back_status != 200:
                 return _response(self.read_back_status, {})
             name = request.path.rsplit("/", 1)[1]
@@ -457,6 +460,8 @@ async def test_dry_run_plans_the_calls_without_a_store_read_or_a_call(
         ("PUT", f"/orgs/{_ORG}/actions/secrets/{_NAME_USER}"),
     ]
     assert (result.requests[-1].body or {})["encrypted_value"] == SEALED_PLACEHOLDER
+    assert result.secret_name is None
+    assert result.secret_store_entry is None
     assert store.reads == []
     assert transport.sent == []
     _assert_value_absent(result, transport, caplog)
@@ -958,10 +963,11 @@ async def test_repo_secret_set_seals_the_store_value_for_the_one_repository(
         ("example-org/other-repo", _NAME_USER, _repo_overlay()),
         ("other-org/example-repo", _NAME_USER, _repo_overlay()),
         (_REPO, "KAFKA_SASL_OTHER", _repo_overlay()),
+        (_REPO, _NAME_USER.lower(), _repo_overlay()),
         # an organization entry listing the repository allows no repository write
         (_REPO, _NAME_USER, _overlay()),
     ],
-    ids=["other-repo", "other-org", "other-name", "org-list-only"],
+    ids=["other-repo", "other-org", "other-name", "other-case-name", "org-list-only"],
 )
 async def test_repo_secret_set_refuses_a_repository_not_on_the_list(
     repo: str,
@@ -977,6 +983,7 @@ async def test_repo_secret_set_refuses_a_repository_not_on_the_list(
     assert isinstance(result, ModelRepoWriteFailed)
     assert result.reason is EnumRepoWriteRefusal.REPO_SECRET_NOT_ALLOWED
     assert name in result.detail
+    assert repo in result.detail
     assert transport.sent == []
     assert store.reads == []
     _assert_value_absent(result, transport, caplog)
@@ -996,6 +1003,12 @@ async def test_repo_secret_set_matches_a_listed_repository_whatever_its_case() -
     transport = _Transport()
     result = await _handler(transport, _Store(), overlay).handle(_repo_request())
     assert isinstance(result, ModelRepoWriteCompleted)
+    # every call names the repository as the request spells it, not as the entry does
+    assert [r.path for r in transport.sent] == [
+        _REPO_KEY_PATH,
+        f"/repos/{_REPO}/actions/secrets/{_NAME_USER}",
+        f"/repos/{_REPO}/actions/secrets/{_NAME_USER}",
+    ]
 
 
 def test_repo_secret_set_list_names_an_entry_once() -> None:
@@ -1055,6 +1068,10 @@ async def test_repo_secret_set_dry_run_plans_two_calls_and_reads_nothing(
     assert result.repo == _REPO
     assert result.secret_name == _NAME_USER
     assert result.secret_store_entry == _REF[_NAME_USER]
+    assert result.requests[1].body == {
+        "encrypted_value": SEALED_PLACEHOLDER,
+        "key_id": "<key id read from GitHub>",
+    }
     assert result.secret_key_id is None
     assert store.reads == []
     assert transport.sent == []
@@ -1105,3 +1122,133 @@ async def test_repo_secret_set_fails_when_the_read_back_shows_no_secret(
     assert "read-back" in result.detail
     assert len(transport.puts) == 1
     _assert_value_absent(result, transport, caplog)
+
+
+async def test_repo_secret_set_dry_run_request_writes_nothing_where_enforced(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    transport, store = _Transport(), _Store()
+    handler = _handler(transport, store, _repo_overlay())
+    result = await handler.handle(_repo_request().model_copy(update={"dry_run": True}))
+    assert isinstance(result, ModelRepoWriteCompleted)
+    assert result.mode is EnumRepoWriteMode.DRY_RUN
+    assert store.reads == []
+    assert transport.sent == []
+    assert result.repo == _REPO
+    assert result.secret_name == _NAME_USER
+    assert result.secret_store_entry == _REF[_NAME_USER]
+    assert result.secret_key_id is None
+    assert result.secret_updated_at is None
+    assert [r.method for r in result.requests] == ["GET", "PUT", "GET"]
+    _assert_value_absent(result, transport, caplog)
+
+
+@pytest.mark.parametrize(
+    ("overlay", "request_", "calls"),
+    [(_repo_overlay(), _repo_request(), 3), (_overlay(), _request(), 3)],
+    ids=["repo", "org"],
+)
+async def test_repo_secret_set_dry_run_after_a_write_reads_no_store_value(
+    overlay: ModelRepoWriteOverlay,
+    request_: ModelRepoWriteRequest,
+    calls: int,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The same key as a completed write: the dry run plans, and reads nothing."""
+    caplog.set_level(logging.DEBUG)
+    transport, store = _Transport(), _Store()
+    handler = _handler(transport, store, overlay)
+    await handler.handle(request_)
+    reads = list(store.reads)
+    assert len(transport.sent) == calls
+    dry = await handler.handle(request_.model_copy(update={"dry_run": True}))
+    assert isinstance(dry, ModelRepoWriteCompleted)
+    assert dry.mode is EnumRepoWriteMode.DRY_RUN
+    assert dry.replayed is False
+    assert store.reads == reads
+    assert len(transport.sent) == calls
+    _assert_value_absent(dry, transport, caplog)
+    # the dry run leaves the record of the real write as it was
+    again = await handler.handle(request_)
+    assert isinstance(again, ModelRepoWriteCompleted)
+    assert again.replayed is True
+    assert len(transport.puts) == 1
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (200, {"name": "KAFKA_SASL_OTHER", "updated_at": _UPDATED_AT}),
+        (200, {"updated_at": _UPDATED_AT}),
+        (200, {"name": _NAME_USER}),
+        (200, {"name": _NAME_USER, "updated_at": ""}),
+        (200, {"name": _NAME_USER, "updated_at": None}),
+        (200, {"name": _NAME_USER, "updated_at": 1}),
+        (200, {}),
+        (404, {"name": _NAME_USER, "updated_at": _UPDATED_AT}),
+    ],
+    ids=[
+        "other-name",
+        "no-name",
+        "no-time",
+        "empty-time",
+        "null-time",
+        "number-time",
+        "empty-answer",
+        "not-found",
+    ],
+)
+async def test_repo_secret_set_read_back_must_give_the_name_and_update_time(
+    status: int, body: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    transport = _Transport(read_back_status=status, read_back_body=body)
+    result = await _handler(transport, _Store(), _repo_overlay()).handle(
+        _repo_request()
+    )
+    assert isinstance(result, ModelRepoWriteFailed)
+    assert result.reason is EnumRepoWriteRefusal.GITHUB_REFUSED
+    assert "read-back" in result.detail
+    assert len(transport.puts) == 1
+    _assert_value_absent(result, transport, caplog)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"repository": "example-org"},
+        {"repository": "example-org/example-repo/more"},
+        {"repository": "example org/example-repo"},
+        {"name": "1_BAD"},
+        {"name": "HAS SPACE"},
+        {"secret_ref": "has space"},
+        {"secret_ref": ""},
+        {"value": "a-value"},
+    ],
+    ids=str,
+)
+def test_repo_secret_set_entry_that_is_not_well_shaped_is_refused(
+    overrides: dict[str, str],
+) -> None:
+    fields = {"repository": _REPO, "name": _NAME_USER, "secret_ref": _REF[_NAME_USER]}
+    ModelRepoSecretSetEntry.model_validate(fields)
+    with pytest.raises(ValidationError):
+        ModelRepoSecretSetEntry.model_validate({**fields, **overrides})
+
+
+def test_repo_secret_set_list_is_refused_when_empty_or_with_an_unknown_key() -> None:
+    entry = {"repository": _REPO, "name": _NAME_USER, "secret_ref": _REF[_NAME_USER]}
+    ModelRepoSecretSetsOverlay.model_validate({"entries": [entry]})
+    with pytest.raises(ValidationError):
+        ModelRepoSecretSetsOverlay.model_validate({"entries": []})
+    with pytest.raises(ValidationError):
+        ModelRepoSecretSetsOverlay.model_validate({"entries": [entry], "all": True})
+
+
+def test_repo_secret_set_shipped_overlay_example_has_one_synthetic_entry() -> None:
+    document = yaml.safe_load((_NODE / "overlay.example.yaml").read_text("utf-8"))
+    overlay = ModelRepoSecretSetsOverlay.model_validate(document["repo_secret_sets"])
+    assert [(e.repository, e.name, e.secret_ref) for e in overlay.entries] == [
+        ("example-org/example-repo", "EXAMPLE_REPO_SECRET", "example/repo-secret")
+    ]

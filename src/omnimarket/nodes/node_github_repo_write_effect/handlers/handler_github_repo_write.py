@@ -751,6 +751,9 @@ class HandlerGithubRepoWriteEffect:
             EnumRepoWriteOperation.REPO_SECRET_SET,
         ):
             return False
+        if request.dry_run:
+            # A dry run is answered with its plan: comparing digests reads the store.
+            return True
         recorded = self._org_secret_digests.get(key)
         plan = self._org_secret_plan(request)
         if recorded is None or not isinstance(plan, ModelOrgSecretPlan):

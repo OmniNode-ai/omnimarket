@@ -2409,3 +2409,27 @@ def test_repo_secret_set_names_the_repository_and_never_a_value(
     assert not {"value", "encrypted_value", "secret_value"} & set(payload)
     sent = ModelRepoWriteRequest.model_validate(payload)
     assert sent.operation is EnumRepoWriteOperation.REPO_SECRET_SET
+
+
+@pytest.mark.parametrize(
+    ("flags", "dry_run"), [([], False), (["--dry-run"], True)], ids=["write", "dry"]
+)
+def test_repo_secret_set_dry_run_flag_reaches_the_request(
+    monkeypatch: pytest.MonkeyPatch, flags: list[str], dry_run: bool
+) -> None:
+    bus = FakeBus()
+    _install(monkeypatch, bus)
+    result = _run(
+        [
+            "repo-secret-set",
+            *_WRITE_ARGS["repo-secret-set"],
+            "--lane",
+            "lane-x",
+            *flags,
+        ]
+    )
+    assert result.exit_code == 0, result.output
+    assert len(bus.published) == 1
+    sent = ModelRepoWriteRequest.model_validate(bus.published[0][1]["payload"])
+    assert sent.operation is EnumRepoWriteOperation.REPO_SECRET_SET
+    assert sent.dry_run is dry_run
