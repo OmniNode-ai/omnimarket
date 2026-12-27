@@ -29,9 +29,8 @@ from pathlib import Path
 DEFAULT_RECORD = Path("config/test_file_durations.json")
 TESTS_DIR = "tests"
 
-# pytest's default ``python_files`` and ``norecursedirs``. pyproject.toml sets
-# neither, so these are the rules pytest applies to collect ``tests/``. A
-# mismatch is caught by ``verify`` against a real ``--collect-only``.
+# pytest's default python_files/norecursedirs; ``verify`` catches a mismatch.
+NODE_TEST_DIRS = "src/omnimarket/nodes/*/tests"  # outside testpaths (OMN-14880)
 PYTHON_FILE_PATTERNS: tuple[str, ...] = ("test_*.py", "*_test.py")
 NORECURSE_PATTERNS: tuple[str, ...] = (
     "*.egg",
@@ -213,7 +212,8 @@ def _plan(
     root: Path, record_path: Path, splits: int
 ) -> tuple[dict[str, float], list[str], list[list[str]]]:
     record = read_record(record_path)
-    files = discover_test_files(root)
+    dirs = [TESTS_DIR, *(str(p.relative_to(root)) for p in root.glob(NODE_TEST_DIRS))]
+    files = sorted(f for d in dirs for f in discover_test_files(root, d))
     if not files:
         raise SystemExit(f"no test files found under {root / TESTS_DIR}")
     weights, unrecorded = file_weights(files, record)
@@ -297,7 +297,7 @@ def main(argv: list[str] | None = None) -> int:
                 "--collected",
                 type=Path,
                 required=True,
-                help="output of `pytest tests/ --collect-only -q`",
+                help="output of the `pytest --collect-only -q` step",
             )
         sub.set_defaults(handler=handler)
 

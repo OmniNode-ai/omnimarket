@@ -82,6 +82,9 @@ metadata:
   transport_type: kafka
 
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_delegation_orchestrator/handlers/handler_delegation_workflow.py
+    - path: src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_local_delegation_dispatch.py
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.delegation-escalation-decision-requested.v1
 
@@ -89,3 +92,9 @@ runtime_dispatch:
 # No node contract subscribes to these; they leave the ONEX node graph here.
 externally_consumed_topics:
   - onex.evt.omnimarket.delegation-escalation-decided.v1
+# OMN-28118: nothing publishes the command topic above; both delegation paths call the handler in their own process.
+# OMN-26867 AC17 is the open criterion for what runs this node. It names no sender for the topic, so whether the
+# topic gets a sender or is removed is still open.
+caller_owed:
+  ticket: OMN-26867
+  criterion: AC17

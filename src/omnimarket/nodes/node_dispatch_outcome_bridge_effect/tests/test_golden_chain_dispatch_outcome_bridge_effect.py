@@ -15,6 +15,11 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from omnimarket.nodes.node_dispatch_outcome_bridge_effect.handlers.handler_bridge import (
+    SQL_UPSERT_DISPATCH_EVAL_RESULT,
+    process_event,
+)
+
 
 class _FakeEnumUsageSource(enum.StrEnum):
     MEASURED = "measured"
@@ -79,7 +84,13 @@ async def _fake_handle_dispatch_outcome(model_input: Any) -> _FakeModelOutput:
     )
 
 
-def _install_omniintelligence_stubs() -> None:
+@pytest.fixture(autouse=True)
+def _omniintelligence_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stub the omniintelligence peer for one test, then restore sys.modules.
+
+    A stub left in sys.modules breaks a later module that calls
+    ``importlib.util.find_spec("omniintelligence")`` (OMN-14880).
+    """
     handler_mod = types.ModuleType(
         "omniintelligence.nodes.node_dispatch_outcome_eval_effect.handlers.handler_dispatch_outcome"
     )
@@ -104,24 +115,13 @@ def _install_omniintelligence_stubs() -> None:
         "omniintelligence.nodes.node_dispatch_outcome_eval_effect.handlers",
         "omniintelligence.nodes.node_dispatch_outcome_eval_effect.models",
     ):
-        sys.modules.setdefault(module_name, types.ModuleType(module_name))
-    sys.modules[
-        "omniintelligence.nodes.node_dispatch_outcome_eval_effect.handlers.handler_dispatch_outcome"
-    ] = handler_mod
-    sys.modules[
-        "omniintelligence.nodes.node_dispatch_outcome_eval_effect.models.model_input"
-    ] = model_input_mod
-    sys.modules[
-        "omniintelligence.nodes.node_dispatch_outcome_eval_effect.models.model_output"
-    ] = model_output_mod
-
-
-_install_omniintelligence_stubs()
-
-from omnimarket.nodes.node_dispatch_outcome_bridge_effect.handlers.handler_bridge import (  # noqa: E402
-    SQL_UPSERT_DISPATCH_EVAL_RESULT,
-    process_event,
-)
+        monkeypatch.setitem(
+            sys.modules,
+            module_name,
+            sys.modules.get(module_name) or types.ModuleType(module_name),
+        )
+    for module in (handler_mod, model_input_mod, model_output_mod):
+        monkeypatch.setitem(sys.modules, module.__name__, module)
 
 
 class _FakeDb:

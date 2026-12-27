@@ -1,0 +1,78 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Node test ids that fail today. The root conftest.py marks each strict xfail, so one that
+# passes fails the run. This list only gets shorter: tests/test_node_test_known_failures.py
+# refuses a new id. Remove the entry and its ceiling line when the test is green.
+known_failures:
+  - id: "src/omnimarket/nodes/node_floor_fill_owner_count_compute/tests/test_floor_fill_owner_count.py::test_overlay_a_missing_overlay_refuses_naming_the_setting"
+    node: node_floor_fill_owner_count_compute
+    reason: "Fails on the unchanged base: the refusal message does not match the expected pattern."
+  - id: "src/omnimarket/nodes/node_floor_fill_scheduled_effect/tests/test_live_profile.py::test_live_golden_a_due_live_tick_writes_the_answer_row"
+    node: node_floor_fill_scheduled_effect
+    reason: "Fails on the unchanged base: the written answer row lacks the expected pool line."
+  - id: "src/omnimarket/nodes/node_hook_delegate_effect/tests/test_hook_delegate.py::test_the_onex_beside_this_python_is_used_before_path"
+    node: node_hook_delegate_effect
+    reason: "Fails on the unchanged base: the path assertion is false."
+  - id: "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/manual/engines/codex-host]"
+    node: node_lab_fill_orchestrator
+    reason: "Fails on the unchanged base: the parity comparison with the recorded script output does not match."
+  - id: "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/manual/engines/codex-only]"
+    node: node_lab_fill_orchestrator
+    reason: "Fails on the unchanged base: the parity comparison with the recorded script output does not match."
+  - id: "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/manual/engines/tie-load]"
+    node: node_lab_fill_orchestrator
+    reason: "Fails on the unchanged base: the parity comparison with the recorded script output does not match."
+  - id: "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/manual/engines/two-claude]"
+    node: node_lab_fill_orchestrator
+    reason: "Fails on the unchanged base: the parity comparison with the recorded script output does not match."
+  - id: "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/manual/mixed/codex-only]"
+    node: node_lab_fill_orchestrator
+    reason: "Fails on the unchanged base: the parity comparison with the recorded script output does not match."
+  - id: "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/manual/overcap/codex-only]"
+    node: node_lab_fill_orchestrator
+    reason: "Fails on the unchanged base: the parity comparison with the recorded script output does not match."
+  - id: "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/parent/engines/codex-host]"
+    node: node_lab_fill_orchestrator
+    reason: "Fails on the unchanged base: the parity comparison with the recorded script output does not match."
+  - id: "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/parent/engines/codex-only]"
+    node: node_lab_fill_orchestrator
+    reason: "Fails on the unchanged base: the parity comparison with the recorded script output does not match."
+  - id: "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/parent/engines/tie-load]"
+    node: node_lab_fill_orchestrator
+    reason: "Fails on the unchanged base: the parity comparison with the recorded script output does not match."
+  - id: "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/parent/engines/two-claude]"
+    node: node_lab_fill_orchestrator
+    reason: "Fails on the unchanged base: the parity comparison with the recorded script output does not match."
+  - id: "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/parent/mixed/codex-only]"
+    node: node_lab_fill_orchestrator
+    reason: "Fails on the unchanged base: the parity comparison with the recorded script output does not match."
+  - id: "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/parent/overcap/codex-only]"
+    node: node_lab_fill_orchestrator
+    reason: "Fails on the unchanged base: the parity comparison with the recorded script output does not match."
+  - id: "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/project/approved/codex-only]"
+    node: node_lab_fill_orchestrator
+    reason: "Fails on the unchanged base: the parity comparison with the recorded script output does not match."
+  - id: "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/project/engines/claude-only-small]"
+    node: node_lab_fill_orchestrator
+    reason: "Fails on the unchanged base: the parity comparison with the recorded script output does not match."
+  - id: "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/project/engines/codex-host]"
+    node: node_lab_fill_orchestrator
+    reason: "Fails on the unchanged base: the parity comparison with the recorded script output does not match."
+  - id: "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/project/engines/codex-only]"
+    node: node_lab_fill_orchestrator
+    reason: "Fails on the unchanged base: the parity comparison with the recorded script output does not match."
+  - id: "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/project/engines/tie-load]"
+    node: node_lab_fill_orchestrator
+    reason: "Fails on the unchanged base: the parity comparison with the recorded script output does not match."
+  - id: "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/project/engines/two-claude]"
+    node: node_lab_fill_orchestrator
+    reason: "Fails on the unchanged base: the parity comparison with the recorded script output does not match."
+  - id: "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/project/mixed/codex-only]"
+    node: node_lab_fill_orchestrator
+    reason: "Fails on the unchanged base: the parity comparison with the recorded script output does not match."
+  - id: "src/omnimarket/nodes/node_lab_fill_orchestrator/tests/test_parity_lab_fill_js.py::test_parity_with_lab_fill_js[tick/dispatch/project/overcap/codex-only]"
+    node: node_lab_fill_orchestrator
+    reason: "Fails on the unchanged base: the parity comparison with the recorded script output does not match."
+  - id: "src/omnimarket/nodes/node_swarm_fleet_discovery_effect/tests/test_handler_swarm_fleet_discovery.py::test_default_env_resolves_canonical_open_router_api_key"
+    node: node_swarm_fleet_discovery_effect
+    reason: "Fails on the unchanged base: the expected authorization header is absent."

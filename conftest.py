@@ -22,9 +22,25 @@ any narrow target, so this adds nothing to a normal run.
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
+
 # pyproject.toml's `pythonpath = ["src", "."]` puts the repo root on sys.path
 # for every pytest run, which is what makes this dotted import resolve.
 from scripts.hooks.pytest_full_suite_host_guard import enforce
+from tests.helpers.node_test_event_loop import (
+    node_test_event_loop as node_test_event_loop,
+)
+from tests.helpers.node_test_known_failures import (
+    load_known_failures,
+    mark_known_failures,
+)
+
+# OMN-14880: node tests sit outside tests/, so only this root conftest reaches them.
+_LISTED_FAILURES = load_known_failures(
+    Path(__file__).parent / "tests" / "node_tests_known_failures.yaml"
+)
 
 # Single source of truth for "what the heavy run is" here: matches
 # FULL_SUITE_TARGET in scripts/hooks/prepush_smart_tests.sh exactly.
@@ -33,3 +49,7 @@ _FULL_SUITE_TARGET = "tests/"
 
 def pytest_configure(config: object) -> None:
     enforce(config, _FULL_SUITE_TARGET)
+
+
+def pytest_itemcollected(item: pytest.Item) -> None:
+    mark_known_failures([item], _LISTED_FAILURES)

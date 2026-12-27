@@ -1,0 +1,97 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-14880
+title: "A full test run collects the tests that live beside each node"
+summary: >-
+  The full-suite shard plan and its collect proof count the test folders under each node. The node test ids that
+  fail today are named in one list that only shrinks and are marked strict expected failures. Choosing a node's own
+  tests for a pull request (AC2) and the planted-fault proof (AC4) stay open.
+delivers: [AC1, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn14880-node-tests-collected
+    statement: A full test run collects node test files and holds the failing ids to a shrinking list.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a full test run in CI collects every node test file under src/omnimarket/nodes/<node>/tests, except the test ids named in one committed list that only shrinks; an id added to that list, or a listed id that passes again, fails the check"
+      - id: AC3
+        statement: "AC3: the golden chain tests of the nine nodes this ticket names are collected by a full test run in CI, each named in the check"
+evidence_requirements:
+  - kind: tests
+    description: Run the known-failures check and the golden-chain collection check.
+    command: uv run --frozen pytest tests/test_node_test_known_failures.py tests/test_golden_chain_nodes_collected.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn14880-integration-proof
+    description: Run the node test list and golden-chain checks at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-14880 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_node_test_known_failures.py tests/test_golden_chain_nodes_collected.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
+  - id: dod-omn14880-known-failures
+    description: A planted extra id and a planted passing id are refused; every listed id is still collected.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_node_test_known_failures.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn14880-every-node-test-file-planned
+    description: >-
+      Every node test file found on disk is in a shard of a full run, and a planted file outside the plan is reported.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_node_test_known_failures.py -k "every_node_test_file or in_no_shard" -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn14880-golden-chains-collected
+    description: The golden chain files of the nine named nodes are in the full-run shard plan.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_golden_chain_nodes_collected.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn14880-escalation-node-tests-unlisted
+    description: >-
+      The escalation decision node's transition table passes with no entry in the known-failures list. At the merge
+      base one case of it fails.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest src/omnimarket/nodes/node_delegation_escalation_decision_compute/tests/test_handler_escalation_decision.py -k transition_table -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn14880-known-failures-in-skip-baseline
+    description: >-
+      The list of known failures and the skip baseline agree; a known failure missing from the baseline and an extra
+      node name in it are each reported.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_node_test_known_failures.py -k "baseline" -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn14880-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      planner's node test folders.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/scripts/ci/merge_test_durations.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'NODE_TEST_DIRS = ' > /dev/null"
+        cwd: .
