@@ -218,6 +218,10 @@ lane_queue:
     window_seconds: 30
     line_host: lab
     record_command: "onex ticket record-reading"
+  # The second-reader line loaded for each new head a worker finished as a draft (OMN-24520): its TERMINAL says outcome=done
+  # (no rsd-handover other than READY); a reading lane's close-out loads none. The host cell of the line.
+  reader_lines:
+    line_host: lab
   # The append command of a line that ends refused: the step environment's command_env, the host's name (the unit's own, else the
   # machine's), and the lane the append is made as. The STATUS row names the line, never this lane.
   ledger_append:

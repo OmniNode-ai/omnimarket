@@ -765,6 +765,25 @@ def _repairs_draft(
     return any(draft_pr(pr) for pr in named_prs(line.pr, line.brief))
 
 
+def _reading_lines(queue: HandlerFloorFillWorkQueue) -> frozenset[str]:
+    """The queued lines that only read: ``kind: analysis``. The queue's end paragraph quotes a lane, so it marks none."""
+    return frozenset(
+        lane
+        for lane, text in queue.documents().items()
+        if is_read_only(
+            text.replace("\\n", "\n")
+            .replace("\t", "\n")
+            .partition("\n\n" + END_MARK)[0]
+        )
+    )
+
+
+def reads_only(line_text: str) -> bool:
+    """Whether a stored queue line is a reading: read-only, or naming a second-lane pull request."""
+    brief = parse_line(line_text).brief.partition("\n\n" + END_MARK)[0]
+    return is_read_only(brief) or bool(second_lane_prs(brief))
+
+
 def plan_tick(
     queue: HandlerFloorFillWorkQueue,
     *,
@@ -940,6 +959,11 @@ def plan_tick(
     held_draft: list[str] = []
     waiting = queue.pending(rows)
     marked = [lane for lane in (*gave_up, *waiting) if queue.is_p0(lane)]
+    reading = _reading_lines(queue)
+    # A reading goes before the writing of the same priority (OMN-24520).
+    waiting = tuple(
+        sorted(waiting, key=lambda lane: (lane not in marked, lane not in reading))
+    )
     for lane in waiting:
         if lane in take:
             continue
@@ -983,7 +1007,7 @@ def plan_tick(
         tickets.add(line.ticket)
         prs.update(named_prs(line.pr, line.brief), second)
     # A resumed lease of an ordinary line never starts ahead of a P0 one.
-    take.sort(key=lambda lane: lane not in marked)
+    take.sort(key=lambda lane: (lane not in marked, lane not in reading))
     # A line another lane claimed, or whose pull request merged, is finished rather than left unplaced.
     finished = {*take, *already, *pr_merged}
     p0_unplaced = tuple(
