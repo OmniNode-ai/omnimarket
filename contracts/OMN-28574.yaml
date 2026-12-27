@@ -10,6 +10,13 @@ delivers: ["AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28574-ac2-floor-bots:
+      - label: AC2
+        criterion_hash: "sha256:fdb41585efb35f54e6b1874f2b87e60a06890a22b44c80febf293c562d81edb4"
+        accepted_by: lane=reader-0518
+        accepted_at: "2026-12-27T08:02:06Z"
 requirements:
   - id: req-floor-declared-bots
     statement: "The merge floor counts only declared bots."
