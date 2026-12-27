@@ -678,6 +678,9 @@ def test_transition_table_a_failed_call_takes_its_declared_transition_on_each_pa
         # A terminal makes no later provider call.
         assert run.calls == 1
         assert run.terminal_reason is not None
+        if path == "bus" and cause is EnumEscalationCause.NON_RETRYABLE_FAILURE:
+            # The reason the bus caller is answered with.
+            assert run.terminal_reason == "non_retryable_inference_response"
 
 
 @pytest.mark.unit
