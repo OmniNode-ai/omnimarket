@@ -380,3 +380,17 @@ def test_an_oldest_open_ticket_ends_the_reads_however_many_closed_copies_follow(
     assert result.ticket == "OMN-70001"
     assert store.reads == 1
     assert len(store.tickets) == 131
+
+
+def test_the_filed_description_names_a_fix_site_in_the_requests_repo() -> None:
+    store = InMemoryClusterTicketStore()
+    result = handler(store).handle(
+        request(repo="omnibase_infra", cluster="tests.unit.test_foo")
+    )
+    assert result.state == "created"
+    assert result.ticket is not None
+    description = store.tickets[result.ticket].description
+    assert (
+        "Fix-site: omnibase_infra@dev:tests/unit/test_foo.py"
+        in description.splitlines()
+    )
