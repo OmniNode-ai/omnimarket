@@ -449,19 +449,71 @@ def test_owner_list_that_matches_nobody_is_refused_from_a_stored_schedule() -> N
         ModelSprintCloserPlan.model_validate_json(stored.replace(OWNER, " "))
 
 
-@pytest.mark.parametrize("verb", ["run-once", "schedule"])
+class _Unlisting:
+    """The closer's sources as a command-line run reaches them: it notes the listing and offers no ticket."""
+
+    def __init__(self, reached: list[str]) -> None:
+        self.reached = reached
+
+    def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
+        self.reached.append("list")
+        return []
+
+    def publish_readings_owed(self, owed: object) -> None:
+        return None
+
+
+COMMANDS = {
+    "run-once": (["run-once"], ["list"]),
+    "schedule": (["schedule"], ["schedule"]),
+    "seen-running": (["seen-running", "--change", "omnimarket#1"], ["signal"]),
+}
+
+
+@pytest.mark.parametrize("verb", list(COMMANDS))
+@pytest.mark.parametrize(
+    ("owners", "live", "why"),
+    [
+        (AN_ID, True, "id-shaped"),
+        (AN_ID, False, "id-shaped"),
+        ("", True, "empty in a live run"),
+        ("", False, None),
+        (OWNER, True, None),
+        (OWNER, False, None),
+    ],
+    ids=["id-live", "id-dry", "empty-live", "empty-dry", "name-live", "name-dry"],
+)
 def test_owner_list_that_matches_nobody_is_refused_from_the_command_line(
-    verb: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    verb: str,
+    owners: str,
+    live: bool,
+    why: str | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Neither caller of the command line reaches a source or the schedule server with such a list."""
+    """A refused command reaches no list, no schedule and no signal; an accepted one reaches its own."""
     reached: list[str] = []
 
-    def record(*args: object, **kwargs: object) -> None:
-        reached.append(verb)
+    async def schedule(*args: object, **kwargs: object) -> str:
+        reached.append("schedule")
+        return "created"
 
-    monkeypatch.setattr(runtime_sprint_closer, "live_sources", record)
-    monkeypatch.setattr(runtime_sprint_closer, "create_schedule", record)
-    monkeypatch.setenv(str(load_config()["owner_assignees_env"]), "")
-    with pytest.raises(ValidationError, match="empty in a live run"):
-        runtime_sprint_closer.main([verb, "--live", "--omni-home", str(tmp_path)])
-    assert reached == []
+    async def signal(*args: object, **kwargs: object) -> str:
+        reached.append("signal")
+        return "started"
+
+    monkeypatch.setattr(
+        runtime_sprint_closer, "live_sources", lambda _root: _Unlisting(reached)
+    )
+    monkeypatch.setattr(runtime_sprint_closer, "create_schedule", schedule)
+    monkeypatch.setattr(runtime_sprint_closer, "start_seen_running", signal)
+    monkeypatch.setenv(str(load_config()["owner_assignees_env"]), owners)
+    command, accepted = COMMANDS[verb]
+    argv = [*command, "--omni-home", str(tmp_path), *(["--live"] if live else [])]
+    if why is None:
+        assert runtime_sprint_closer.main(argv) == 0
+        assert reached == accepted
+    else:
+        with pytest.raises(ValidationError, match=why):
+            runtime_sprint_closer.main(argv)
+        assert reached == []

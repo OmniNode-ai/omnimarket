@@ -19,6 +19,7 @@ from typing import Any, cast
 import pytest
 from temporalio.api.enums.v1 import EventType
 from temporalio.client import Client, WorkflowFailureError
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
@@ -322,10 +323,15 @@ def test_tests_dir_is_a_package() -> None:
     ],
     ids=["empty", "id"],
 )
+@pytest.mark.parametrize(
+    "trigger",
+    ["manual", "schedule", "seen_running:omnimarket#1"],
+    ids=["manual", "schedule", "seen-running"],
+)
 async def test_owner_list_that_matches_nobody_ends_a_scheduled_run_unlisted(
-    env: WorkflowEnvironment, owners: list[str], why: str
+    env: WorkflowEnvironment, owners: list[str], why: str, trigger: str
 ) -> None:
-    """A schedule stored before the refusal existed still starts: the run ends with the reason and lists nothing."""
+    """A plan stored before the refusal existed still starts: the run ends with the reason and lists nothing."""
     listed: list[str] = []
 
     class Listing(FakeLinear):
@@ -339,8 +345,14 @@ async def test_owner_list_that_matches_nobody_ends_a_scheduled_run_unlisted(
         dod=cast(Any, FakeDod({"OMN-1": PASS})),
         closeout=AllowingCloseout(),
     )
-    stored = json.loads(_plan())
+    stored = json.loads(_plan(trigger=trigger))
     stored["owner_assignees"] = owners
+    mark = trigger.removeprefix("seen_running:")
+    signalled: dict[str, Any] = (
+        {"start_signal": SEEN_RUNNING_SIGNAL, "start_signal_args": [mark]}
+        if mark != trigger
+        else {}
+    )
     with ThreadPoolExecutor(max_workers=2) as pool:
         async with _worker(env.client, sources, pool):
             with pytest.raises(WorkflowFailureError) as ended:
@@ -350,8 +362,12 @@ async def test_owner_list_that_matches_nobody_ends_a_scheduled_run_unlisted(
                         json.dumps(stored),
                         id=f"closer-{uuid.uuid4()}",
                         task_queue=QUEUE,
+                        **signalled,
                     ),
                     timeout=30,
                 )
-    assert why in str(ended.value.cause)
+    cause = ended.value.cause
+    assert isinstance(cause, ApplicationError)
+    assert cause.type == "SprintCloserPlanRefused"
+    assert why in cause.message
     assert listed == []
