@@ -125,6 +125,10 @@ lane_queue:
   # flight: about 220 MiB of resident memory (the runner process about 110, its child about 40, its node call about 80),
   # over a pass process of about 200.
   limits_overlay: lane_queue_limits
+  # OMN-27720: tickets kept for one driver, each with the line-name prefix that may carry it, its reason and end condition.
+  # queue-load and the lab fill's backfill write no other line of them. No record holds nothing. Set it with:
+  # onex settings set lane_queue_hold_list document '{"holds": [{"ticket": ..., "lane_prefix": ..., "reason": ..., "end_condition": ...}]}'.
+  hold_list_overlay: lane_queue_hold_list
   # The settings store record of the rule that sends no third job after empty endings (OMN-28209), and its only holder:
   # key endings_in_a_row, a count of jobs, integer of 2 or more, and key lookback_seconds, how far back an ending is
   # looked for, in seconds. No value is written here. While the record does not hold both, the rule is off and every line

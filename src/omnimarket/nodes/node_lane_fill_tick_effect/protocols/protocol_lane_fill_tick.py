@@ -116,11 +116,12 @@ class ProtocolUnworkedRepairDecision(Protocol):
 
 
 class ProtocolOpenChangeStep(Protocol):
-    """Stores a line per open change with no worker; answers the lanes stored, the skips and the unread sources."""
+    """Stores a line per open change with no worker; answers the lanes stored, the skips, the unread sources and the
+    lines left out by name."""
 
     def __call__(
         self, claimed_tickets: tuple[str, ...], until: datetime, floor: int, /
-    ) -> tuple[tuple[str, ...], dict[str, int], tuple[str, ...]]: ...
+    ) -> tuple[tuple[str, ...], dict[str, int], tuple[str, ...], tuple[str, ...]]: ...
 
 
 class ProtocolHostIdleDecision(Protocol):
