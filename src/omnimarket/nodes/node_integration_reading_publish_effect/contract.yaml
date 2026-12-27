@@ -22,6 +22,8 @@ description: >
   Incremental passes retain previous readings from the integration snapshot before publishing.
   Between full copies, the command line's pass publishes only the rows that changed or were removed since what the
   snapshot topic holds, and refuses a pass older than that; a demand on the command topic publishes a full copy.
+  The interval between full copies is the settings store's integration_publish_limits record; without it every pass
+  publishes a full copy.
 
 handler:
   module: omnimarket.nodes.node_integration_reading_publish_effect.handlers.handler_integration_reading_publish_requested
@@ -133,8 +135,9 @@ runtime:
   # headroom covers the record key, the headers the bus adds and the protocol framing.
   envelope_headroom_bytes: 65536
   # OMN-26167: between full copies a pass publishes only its changed and removed rows. A reader that restarts reads
-  # nothing new until the next full copy; the settings store's integration_publish_limits record bounds that wait
-  # (full_copy_interval_s, OMN-28340). Unread, every pass publishes a full copy.
+  # nothing new until the next full copy, so the interval between them bounds that wait. The interval is the settings
+  # store's record named here (OMN-28340); while it is unread every pass publishes a full copy and names the record.
+  limits_record: integration_publish_limits
   journal_relpath: .onex_state/floor-simple/emissions.jsonl
   piece: 17
   chain: node_integration_reading_publish_effect:publish_floor_integration

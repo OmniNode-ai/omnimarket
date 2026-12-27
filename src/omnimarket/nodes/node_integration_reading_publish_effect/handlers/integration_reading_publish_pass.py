@@ -9,8 +9,6 @@ projection's own ``as_of`` (the time the pass stood by its readings), and decide
 
 from __future__ import annotations
 
-import asyncio
-import logging
 from importlib import resources
 
 import yaml
@@ -22,7 +20,6 @@ from omnimarket.handlers.floor_projection import (
     max_record_bytes,
     split_envelope,
 )
-from omnimarket.handlers.operating_limits import LimitsUnreadError, read_limits
 from omnimarket.models.floor_projection import (
     ModelFloorProjectionEnvelope,
     ModelFloorProjectionPublishResult,
@@ -32,8 +29,6 @@ from omnimarket.models.model_operating_limits import ModelIntegrationPublishLimi
 from omnimarket.nodes.node_floor_owner_map_publish_effect.handlers import (
     ProtocolEnvelopePublisher,
 )
-
-logger = logging.getLogger(__name__)
 
 
 def _runtime_int(name: str) -> int:
@@ -45,28 +40,13 @@ def _runtime_int(name: str) -> int:
     return int(yaml.safe_load(text)["runtime"][name])
 
 
-async def _full_copy_interval_s() -> int | None:
-    """The stored interval between full copies; None when it is not read, and the pass then sends a full copy."""
-    try:
-        limits = await asyncio.to_thread(
-            read_limits,
-            "integration_publish_limits",
-            ModelIntegrationPublishLimits,
-            host_files=True,
-        )
-    except LimitsUnreadError as exc:
-        logger.warning("%s; publishing a full copy", exc)
-        return None
-    return limits.full_copy_interval_s
-
-
 class IntegrationReadingPublishPass:
     """One publication of the projection it is handed, through the injected publisher.
 
     A projection over the bus's request limit goes out as parts (OMN-26167); the limit is the bus config's and the
-    headroom under it is the contract's. Given what the topic holds, it sends only the changed and removed rows until
-    the stored full-copy interval has passed; given nothing, or no stored interval, a full copy. A pass older than what the topic holds
-    is refused and nothing is published.
+    headroom under it is the contract's. Given what the topic holds and the stored limits, it sends only the changed and
+    removed rows until the record's full-copy interval has passed; given either one not, a full copy. A pass older
+    than what the topic holds is refused and nothing is published.
     """
 
     def __init__(
@@ -76,8 +56,10 @@ class IntegrationReadingPublishPass:
         producer: str,
         event_publisher: ProtocolEnvelopePublisher | None = None,
         held: FoldedPublication | None = None,
+        limits: ModelIntegrationPublishLimits | None = None,
     ) -> None:
         self._held = held
+        self._limits = limits
         self._publisher = publisher
         self._producer = producer
         # OMN-25103: the same envelope on the pass event topic, for the projection writer.
@@ -102,14 +84,13 @@ class IntegrationReadingPublishPass:
                 f"as of {newest.as_of.isoformat()}; nothing is published"
             )
         max_bytes = max_record_bytes(_runtime_int("envelope_headroom_bytes"))
-        interval_s = None if self._held is None else await _full_copy_interval_s()
         change = (
             None
-            if self._held is None or interval_s is None
+            if self._held is None or self._limits is None
             else change_publication(
                 envelope,
                 self._held,
-                full_copy_interval_s=interval_s,
+                full_copy_interval_s=self._limits.full_copy_interval_s,
                 max_bytes=max_bytes,
             )
         )
