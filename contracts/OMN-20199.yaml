@@ -28,7 +28,7 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-omn20199-lane-memory-record
-  description: The lane memory record tests pass.
+  description: 'The lane memory record tests pass: per-host values, refusal by name, no number in the guard program.'
   source: manual
   execution_scope: hosted_and_local
   binds_ac:
@@ -36,6 +36,14 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_lane_guard_unit_effect/test_memory_limit_setting_omn20199.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn20199-deploy-head-content
+  description: 'Deploy-gate evidence, read from the pushed head on GitHub: the guard program takes the ceiling as an argument.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lane_guard_unit_effect/runtime_lane_guard_host.py?ref=$(git
+      rev-parse HEAD) --jq .content | base64 -d | grep -e '--mem-ceiling-bytes' > /dev/null
     cwd: .
 - id: dod-omn20199-integration-proof
   description: Run the lane guard tests, which start real guarded processes, at the pushed revision on a lab worker.
