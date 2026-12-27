@@ -63,7 +63,7 @@ dod_evidence:
         check_value: uv run pytest tests/unit/nodes/node_pr_landing_orchestrator tests/unit/nodes/node_pr_landing_github_effect -q --no-cov -k only_draft_or_grant_holds
         cwd: .
   - id: dod-omn28628-ac4
-    description: "AC4 test selection over both landing nodes."
+    description: "AC4 test selection over both landing nodes, and the refusal right before the write reads no hold words."
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC4]
@@ -71,13 +71,16 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/nodes/node_pr_landing_orchestrator tests/unit/nodes/node_pr_landing_github_effect -q --no-cov -k marker_stops_no_merge
         cwd: .
+      - check_type: command
+        check_value: "awk '/^def _arm_refusal/,/^__all__/' src/omnimarket/nodes/node_pr_landing_github_effect/handlers/handler_pr_landing_github.py | awk '/^def _arm_refusal/{seen=1} /evaluate_merge_hold/{hold=1} END{print (seen && !hold) ? \"absent\" : \"present\"}' | grep -x absent"
+        cwd: .
   - id: dod-omn28628-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head: the landing effect's refusal no longer reads the hold words.
     source: manual
     checks:
       - check_type: command
-        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_pr_landing_github_effect/handlers/handler_pr_landing_github.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | awk '/^def _arm_refusal/,/^__all__/' | grep -c 'evaluate_merge_hold' | grep -x 0"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_pr_landing_github_effect/handlers/handler_pr_landing_github.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | awk '/^def _arm_refusal/,/^__all__/' | awk '/^def _arm_refusal/{seen=1} /evaluate_merge_hold/{hold=1} END{print (seen && !hold) ? \"absent\" : \"present\"}' | grep -x absent"
         cwd: .
   - id: dod-omn28628-integration-proof
     description: Run both landing nodes' tests at the pushed revision on a lab worker. It binds no criterion.
