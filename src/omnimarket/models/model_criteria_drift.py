@@ -49,8 +49,8 @@ class ModelCriterionDrift(BaseModel):
             )
         if self.kind is EnumCriteriaDriftKind.RESTATED:
             return (
-                f"{self.label} statement restated (the acceptance statement this change "
-                f"adds or edits does not hold the ticket's {self.label} text; write that "
+                f"{self.label} statement restated (the contract's acceptance statement "
+                f"does not hold the ticket's {self.label} text; write that "
                 "text, or use a label the ticket does not have)"
             )
         if self.kind is EnumCriteriaDriftKind.ADDED:

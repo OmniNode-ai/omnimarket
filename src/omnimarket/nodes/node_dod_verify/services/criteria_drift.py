@@ -38,7 +38,8 @@ The rules reproduce the change-control gate's, and name where they diverge:
   a label the ticket carries must hold the ticket's text for it (``restated``): the text
   without its label and its falsifier clause, markdown marks, line breaks and letter case
   aside. A statement the base already wrote, and one under a label the ticket lacks, are not
-  judged. The falsifier clause itself is not compared.
+  judged. The falsifier clause itself is not compared. The local Done gate holds no base
+  contract and judges a merged one, so it judges every statement the contract writes (OMN-28633).
 * A label the contract claims and the ticket lacks is deleted; a labelled criterion the
   ticket carries and the contract never claimed is added. Both are reported, never
   silently ignored.
@@ -514,8 +515,8 @@ def compare_criteria(
     """Every drift between the pins and the live description, and the amendment for it.
 
     ``base_statements`` are the base contract's acceptance statements, empty when the
-    change brings the contract. None says the caller does not hold the base contract, and
-    no statement is judged.
+    change brings the contract, or when every statement is to be judged. None says the
+    caller does not hold the base contract, and no statement is judged.
     """
     description = _without_prose_label_lines(description)
     resolved = criteria_by_label(description)

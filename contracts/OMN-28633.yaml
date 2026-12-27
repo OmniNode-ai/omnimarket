@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28633
+title: "The local Done gate compares the words of a criterion, not only its label"
+summary: >-
+  On a local Done gate run the verifier judges every acceptance statement the contract writes against the ticket's
+  text under the same label. AC2, the live run over a merged ticket, is not delivered here.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28633-criterion-words
+    statement: The local Done gate compares a criterion's words as well as its label.
+    acceptance:
+      - id: AC1
+        statement: "AC1: isolated: a contract criterion whose statement differs from the ticket's statement under the same label is reported as not proven -- falsifier: uv run pytest tests/ci/test_done_gate_compares_criterion_words.py -q fails at the merge base"
+evidence_requirements:
+  - kind: tests
+    description: Run the criterion words tests.
+    command: uv run --frozen pytest tests/ci/test_done_gate_compares_criterion_words.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28633-criterion-words
+    description: A differing statement under the same label is reported as not proven.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    ac_bindings:
+      - label: AC1
+        criterion_hash: "99ff927f358ba05423e16be524194361a557cab5ccc7826db24cee90fe385aca"
+        proposed_by: "lane=q-label28633-1401"
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_done_gate_compares_criterion_words.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28633-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      comparison.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py?ref=$(git rev-parse HEAD) -H 'Accept: application/vnd.github.raw' | grep 'base_statements=() if self._judge_statements' > /dev/null"
+        cwd: .
+  - id: dod-omn28633-integration-proof
+    description: Run the criterion words tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28633 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_done_gate_compares_criterion_words.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
