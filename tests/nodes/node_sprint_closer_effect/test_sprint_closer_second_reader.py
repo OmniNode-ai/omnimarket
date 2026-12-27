@@ -34,6 +34,7 @@ from tests.nodes.node_sprint_closer_effect.closeout_seam import (
     _git,
     assert_done,
     assert_held,
+    declare_authorship,
     needs_lab,
     stored_rows,
     unit,
@@ -144,6 +145,7 @@ def run(
     if readings is not None or broken:
         sources.criterion_readings = read
     sources.work_record = work_record
+    declare_authorship(world, sources)
     plan = ModelSprintCloserPlan(
         project_id="p",
         owner_assignees=("Owner",),
@@ -259,6 +261,7 @@ def test_second_reader_held_contract_change_time_unread(world: World) -> None:
     rows = stored_rows([reading(world, UNREADABLE)])
     sources.criterion_readings = lambda: rows
     sources.work_record = work_record
+    declare_authorship(world, sources)
     plan = ModelSprintCloserPlan(
         project_id="p", owner_assignees=("Owner",), actor="t", dry_run=False
     )

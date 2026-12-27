@@ -11,8 +11,9 @@ description: >-
   every acceptance criterion is met by a passing dod_verify check of the kind its falsifier asks for: a behaviour
   check that ran the tests the falsifier names; a draft binding binds nothing. A criterion whose falsifier the checks cannot be told to answer stays
   open unless a second worker's met reading of its current text names a passing behaviour check bound to it. A reading
-  counts only when the work record shows, by run, that its reader is another worker than every author and session of
-  the change, its control fails the expectation its line satisfies, the revision it read is merged and no other run's
+  counts only when every record of who authored the change was read for this ticket and these merged changes within
+  the stored age limit, the reader's own closing row shows it only read and the work record shows, by run, that it is
+  another worker than every author and session, its control fails the expectation its line satisfies, the revision it read is merged and no other run's
   reading of that revision says not met; readings are ordered as they were stored. A ticket that passes this rule is set Done only when node_dod_closeout_sweep_compute, asked with facts read
   live (ticket children, attachments and history, pull request state, merges, runtime receipts, the exclusion list and
   the verdict a reopened Done rested on), answers that it may close; a refusal, an error, no answer or an unread fact
@@ -158,7 +159,9 @@ env_dependencies:
       whole seconds) is the store's sprint_closer_recorded_run record; unread, every lab check is held. With none declared, the host's copy of the record under
       sprint_closer.store_snapshot_root is read; no copy, a damaged copy, a copy the host's keep list gives no bound, or
       one last refreshed longer ago than that bound is unread. An unread list holds every Done. The stored_limits
-      record is read the same way, and unread it refuses the run.
+      record is read the same way, and unread it refuses the run. The greatest age of a read of who authored a change
+      (authorship_read_max_age_s, whole seconds) is the store's sprint_closer_authorship_read record; unread, every
+      lab reading is held.
   DOD_VERIFY_CHECK_TIMEOUT_S:
     required: false
     default: "240"

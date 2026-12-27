@@ -70,6 +70,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_reading_proof.py -q -k reader_is_not_the_author
         cwd: .
+  - id: dod-omn28563-sources-read
+    description: >-
+      A read of who authored that is missing, stale, from the future or made for another ticket or other merged changes
+      holds the ticket.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_reading_proof.py -q -k reader_is_not_the_author_source
+        cwd: .
   - id: dod-omn28563-control-fails
     description: A reading with no control, or one that also satisfies the expectation, holds the ticket.
     source: manual

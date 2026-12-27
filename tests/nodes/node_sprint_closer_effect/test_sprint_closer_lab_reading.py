@@ -24,6 +24,7 @@ from tests.nodes.node_sprint_closer_effect.closeout_seam import (
     _git,
     assert_done,
     assert_held,
+    declare_authorship,
     stored_rows,
     watcher_pr,
     work_record,
@@ -93,6 +94,7 @@ def run(
     if publications is not None or broken:
         sources.criterion_readings = read
     sources.work_record = work_record
+    declare_authorship(world, sources)
     from omnimarket.nodes.node_sprint_closer_effect.models import (
         ModelSprintCloserPlan,
     )

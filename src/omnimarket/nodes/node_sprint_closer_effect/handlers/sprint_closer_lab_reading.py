@@ -19,7 +19,7 @@ import logging
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import yaml
@@ -84,6 +84,7 @@ _NOT_OWED = frozenset(
         EnumLabReadingHold.NO_MERGED_CHANGE,
         EnumLabReadingHold.WORK_RECORD_UNREAD,
         EnumLabReadingHold.AUTHOR_UNKNOWN,
+        EnumLabReadingHold.AUTHORSHIP_UNREAD,
         EnumLabReadingHold.CHECK_RUN_UNKNOWN,
         EnumLabReadingHold.CHECK_REVISION_UNKNOWN,
         EnumLabReadingHold.CHECK_DIGEST_UNKNOWN,
@@ -158,6 +159,11 @@ def _newest(ev: ModelTicketEvidence, label: str) -> ModelCriterionReading | None
     return found[-1] if found else None
 
 
+def change_revision(changes: Sequence[ModelMergedChange]) -> str:
+    """The merged changes a read of who authored is made for, in one fixed wording; empty for none."""
+    return ",".join(sorted(f"{c.repository}@{c.commit or c.name}" for c in changes))
+
+
 def _identity_hold(
     ev: ModelTicketEvidence, reading: ModelCriterionReading
 ) -> tuple[EnumLabReadingHold, str] | None:
@@ -196,11 +202,24 @@ def _author_hold(
     record = ev.authorship
     reader_runs = {c.run for c in readers}
     reader_lanes = {c.lane for c in readers}
+    unread = unread_authorship(
+        record,
+        ticket_id=ev.ticket_id,
+        revision=change_revision(ev.merged_changes or ()),
+        last_merge=last,
+        decided_at=ev.decided_at,
+        max_age_s=ev.authorship_read_max_age_s,
+    )
     reading_only: set[str] = set()
-    committers = _read_of(record, EnumAuthorshipSource.CHANGE_COMMITTERS, last)
-    if record is not None and committers is not None:
+    if record is not None and not unread:
         # A claim is no authorship only when it closed on a reading and the change holds no commit of its run.
-        reading_only = set(record.reading_only_runs) - set(committers)
+        reading_only = (
+            set(record.reading_only_runs)
+            - _names_of(record, EnumAuthorshipSource.CHANGE_COMMITTERS)
+            - _names_of(record, EnumAuthorshipSource.READER_CLOSING_ROW)
+            # The reader's own claim from before the merge stays an author's, whatever its closing row says.
+            - reader_runs
+        )
 
     # Every claim of the ticket is an author's, whenever it was made, except the claim the reading's own run opened
     # after the last merge: that is the reading job itself.
@@ -238,6 +257,7 @@ def _author_hold(
     if reader_names & (
         _names_of(record, EnumAuthorshipSource.CHANGE_COMMITTERS)
         | _names_of(record, EnumAuthorshipSource.VERDICT_COMMENTERS)
+        | _names_of(record, EnumAuthorshipSource.READER_CLOSING_ROW)
     ):
         return is_author
 
@@ -260,13 +280,22 @@ def _author_hold(
     if reader_parents & named:
         parent = ", ".join(sorted(reader_parents & named))
         return shares, f"{words}: its parent {parent} is named as an author"
-    # A shared parent alone does not hold, when every authorship read answered and named it nowhere.
-    if reader_parents & author_parents and any(
-        _read_of(record, source, last) is None for source in EnumAuthorshipSource
-    ):
+    # A shared parent alone makes nobody an author. Nothing is waived: what was not read holds, and the reader
+    # needs its own closing row showing that it only read.
+    if unread:
+        limit = (
+            f" ({ev.authorship_read_limit_error})"
+            if ev.authorship_read_limit_error
+            else ""
+        )
         return (
-            shares,
-            f"{words}: the parent is shared and not every authorship read is complete",
+            EnumLabReadingHold.AUTHORSHIP_UNREAD,
+            f"who authored is not all read, not read: {', '.join(unread)}{limit}",
+        )
+    if record is None or reader_runs - set(record.reading_only_runs):
+        return (
+            EnumLabReadingHold.READER_UNKNOWN,
+            "no closing row of the reader for this ticket shows that it only read",
         )
     return None
 
@@ -280,18 +309,37 @@ def _names_of(
     return {n for r in record.reads if r.source is source for n in r.names}
 
 
-def _read_of(
+def unread_authorship(
     record: ModelAuthorshipRecord | None,
-    source: EnumAuthorshipSource,
-    last: datetime,
-) -> set[str] | None:
-    """Whom one source names, when it was read completely, to a revision and after the last merge; else None."""
-    found = [r for r in (record.reads if record else ()) if r.source is source]
-    if not found or any(
-        not r.complete or not r.revision or r.read_at < last for r in found
-    ):
-        return None
-    return _names_of(record, source)
+    *,
+    ticket_id: str,
+    revision: str,
+    last_merge: datetime,
+    decided_at: datetime | None,
+    max_age_s: int | None,
+) -> tuple[str, ...]:
+    """The sources not read for this ticket and these merged changes, by name (OMN-28563).
+
+    A source is read only when it has a read and each of its reads is complete, for this ticket, at this revision,
+    no later than the decision and no earlier than the later of the last merge and the stored limit before the
+    decision. With no decision time, limit or revision nothing is read.
+    """
+    all_sources = tuple(source.value for source in EnumAuthorshipSource)
+    if record is None or decided_at is None or max_age_s is None or revision == "":
+        return all_sources
+    floor = max(last_merge, decided_at - timedelta(seconds=max_age_s))
+    unread: list[str] = []
+    for source in EnumAuthorshipSource:
+        reads = [read for read in record.reads if read.source == source]
+        if not reads or not all(
+            read.complete
+            and read.ticket_id == ticket_id
+            and read.revision == revision
+            and floor <= read.read_at <= decided_at
+            for read in reads
+        ):
+            unread.append(source.value)
+    return tuple(unread)
 
 
 def _control_hold(
@@ -999,11 +1047,11 @@ def contract_proposers(
     home: Path | None,
     overlay: ModelCloseoutScopeOverlay | None,
     now: datetime,
+    revision: str,
 ) -> ModelAuthorshipRead:
     """The lanes the ticket's contracts name as proposer of a binding; incomplete when one could not be read."""
     files = _contract_files(ticket_id, contract_ref, check_ids, home, overlay)
     names: set[str] = set()
-    heads: list[str] = []
     complete = files is not None
     for clone, branch, file in files or ():
         try:
@@ -1015,7 +1063,6 @@ def contract_proposers(
                 names.update(
                     str(b["proposed_by"]).removeprefix("lane=") for b in bindings
                 )
-            heads.append(head)
         except Exception as exc:
             logger.warning(
                 "%s: contract proposers unread: %s", ticket_id, type(exc).__name__
@@ -1025,7 +1072,8 @@ def contract_proposers(
         source=EnumAuthorshipSource.CONTRACT_PROPOSERS,
         complete=complete,
         read_at=now,
-        revision=",".join(heads),
+        ticket_id=ticket_id,
+        revision=revision,
         names=tuple(sorted(names)),
     )
 
@@ -1144,6 +1192,7 @@ def read_containments(
 __all__ = [
     "LabJudgment",
     "ProtocolWorkRecord",
+    "change_revision",
     "check_words_digest",
     "containments_of",
     "contract_changed_at",
@@ -1160,6 +1209,7 @@ __all__ = [
     "readings_owed",
     "repository_origins",
     "second_reading_checks",
+    "unread_authorship",
     "with_recorded_runs",
     "work_claims_of",
 ]

@@ -1265,6 +1265,15 @@ settable_settings:
     document_model: "omnimarket.models.criterion_reading.model_recorded_check_run:ModelRecordedRunSettings"
     first_document: {}
     whole_document: true
+  # OMN-28563: how old a read of who authored a ticket's change may be. Every reading is held while the store has no
+  # record. No file holds a value.
+  - overlay_id: sprint_closer_authorship_read
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer:ModelAuthorshipReadSettings"
+    first_document: {}
+    whole_document: true
   # OMN-28343: the bar a judgement trial is read against. The set value replaces the record whole, and the model needs all
   # its keys, so a record that lacks one is refused. No file and no code holds a value.
   - overlay_id: judgement_trial_bar

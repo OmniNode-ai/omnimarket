@@ -44,6 +44,9 @@ from omnimarket.handlers.floor_projection.snapshot_source import (
     ProtocolTopicEndReader,
 )
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
 from omnimarket.handlers.process_environment import process_environment
 from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
 from omnimarket.models.criterion_reading import ModelCriterionReading
@@ -88,6 +91,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_falsifier
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_reading import (
     ProtocolWorkRecord,
+    change_revision,
     check_words_digest,
     containments_of,
     contract_changed_at,
@@ -124,6 +128,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     EnumCheckStatus,
     EnumCloserAction,
     EnumCloserVerdict,
+    ModelAuthorshipReadSettings,
     ModelAuthorshipRecord,
     ModelChangeContainment,
     ModelCheckResult,
@@ -380,6 +385,27 @@ def _error_name(exc: BaseException) -> str:
         root = root.__cause__
     name = type(exc).__name__
     return name if root is exc else f"{name}: {type(root).__name__}"
+
+
+# The settings store record holding the greatest age of a read of who authored.
+AUTHORSHIP_READ_SETTING_ID = "sprint_closer_authorship_read"
+
+
+def read_authorship_read_limit() -> tuple[int | None, str | None]:
+    """The stored limit, or why it was not read. No file and no code holds a value."""
+    try:
+        stored = load_store_setting(
+            AUTHORSHIP_READ_SETTING_ID, ModelAuthorshipReadSettings
+        )
+    except Exception as exc:
+        return None, (
+            f"authorship_read_max_age_s of {AUTHORSHIP_READ_SETTING_ID} not read: {_error_name(exc)}"
+        )
+    return stored.authorship_read_max_age_s, None
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 class ProtocolSprintCloserSources(Protocol):
@@ -752,8 +778,11 @@ class LiveSprintCloserSources:
     recorded_runs: Callable[[], tuple[Sequence[bytes], Sequence[bytes]]] | None = None
     # Reads the stored lab readings; None: no source of readings is declared.
     criterion_readings: ProtocolCriterionReadings | None = None
-    # Reads who else authored a ticket's change; None: not declared, so a shared parent session holds.
+    # Reads who authored a ticket's change; None: not declared, so only the contracts' proposers are read and every
+    # reading stays held.
     authorship_record: Callable[[str], ModelAuthorshipRecord] | None = None
+    # The decision time, read once per decision, after the reads of who authored.
+    clock: Callable[[], datetime] = _utc_now
     # Reads the CLAIM rows that say who read and who wrote; None: no work record is declared, so no reading counts.
     work_record: ProtocolWorkRecord | None = None
     # The current PR watcher state, None when it cannot be read as current; None reader: the PR facts stay unread.
@@ -870,24 +899,30 @@ class LiveSprintCloserSources:
             return None, f"the work record could not be read ({_error_name(exc)})"
 
     def _authorship(
-        self, ticket_id: str, contract_ref: str | None, check_ids: Sequence[str]
-    ) -> ModelAuthorshipRecord | None:
-        """Who else authored; a source that is undeclared or unread exempts no shared parent.
+        self,
+        ticket_id: str,
+        contract_ref: str | None,
+        check_ids: Sequence[str],
+        revision: str,
+    ) -> tuple[ModelAuthorshipRecord | None, datetime]:
+        """Who authored, and the decision time; a source that is undeclared or unread holds the reading.
 
         With no record declared only the contracts' proposers are read.
         """
         if self.authorship_record is None:
+            decided_at = self.clock()
             proposers = contract_proposers(
                 ticket_id,
                 contract_ref,
                 check_ids,
                 cast("Path | None", getattr(self.closeout, "home_root", None)),
                 self.overlay,
-                datetime.now(UTC),
+                decided_at,
+                revision,
             )
-            return ModelAuthorshipRecord(reads=(proposers,))
+            return ModelAuthorshipRecord(reads=(proposers,)), decided_at
         try:
-            return self.authorship_record(ticket_id)
+            record = self.authorship_record(ticket_id)
         except Exception as exc:
             logger.warning(
                 "%s: authorship unreadable: %s: %s",
@@ -895,7 +930,8 @@ class LiveSprintCloserSources:
                 type(exc).__name__,
                 exc,
             )
-            return None
+            record = None
+        return record, self.clock()
 
     def _recorded_facts(
         self,
@@ -1187,21 +1223,26 @@ class LiveSprintCloserSources:
                 "work_claims": claims,
                 "work_claims_error": claims_error,
                 "contract_changed_at": changed_at,
-                "authorship": self._authorship(
-                    ticket_id, contract_ref, [c.evidence_id for c in checks]
-                ),
                 "repository_origins": repository_origins(
                     cast("Path | None", getattr(self.closeout, "home_root", None)),
                     self.overlay,
                 ),
             }
             evidence = evidence.model_copy(update=update)
-        if lab_reading_labels(falsifiers) and evidence.authorship is None:
+        if lab_reading_labels(falsifiers) or second_reading_checks(evidence):
+            max_age, limit_error = read_authorship_read_limit()
+            authorship, decided_at = self._authorship(
+                ticket_id,
+                contract_ref,
+                [c.evidence_id for c in checks],
+                change_revision(evidence.merged_changes or ()),
+            )
             evidence = evidence.model_copy(
                 update={
-                    "authorship": self._authorship(
-                        ticket_id, contract_ref, [c.evidence_id for c in checks]
-                    )
+                    "authorship": authorship,
+                    "decided_at": decided_at,
+                    "authorship_read_max_age_s": max_age,
+                    "authorship_read_limit_error": limit_error,
                 }
             )
         decide = SprintCloserDecision(plan.actor, last_fingerprint(bodies))

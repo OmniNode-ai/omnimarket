@@ -47,12 +47,20 @@ from omnimarket.nodes.node_linear_ticket_write_effect.handlers.handler_linear_ti
     HandlerLinearTicketWriteEffect,
 )
 from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
+from omnimarket.nodes.node_sprint_closer_effect.handlers import sprint_closer_sources
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_reading import (
+    change_revision,
+    merged_changes_of,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     LiveSprintCloserSources,
     live_sources_from_env,
     map_dod_checks,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models import (
+    EnumAuthorshipSource,
+    ModelAuthorshipRead,
+    ModelAuthorshipRecord,
     ModelSprintCloserPlan,
     ModelTicketOutcome,
     ModelWorkClaim,
@@ -292,6 +300,7 @@ class World:
     """A registry root with one repository, one merged pull request naming the ticket and every stored source."""
 
     def __init__(self, root: Path, environment: pytest.MonkeyPatch) -> None:
+        self.environment = environment
         self.home = root / "home"
         self.state_dir = root / "state"
         self.store = InMemoryOverlayStore()
@@ -428,6 +437,37 @@ def work_record(ticket_id: str, runs: Sequence[str]) -> list[ModelWorkClaim]:
             ("reader-lane", "run-reader", "session-b", 1),
         )
     ]
+
+
+def declare_authorship(world: World, sources: LiveSprintCloserSources) -> None:
+    """Every read of who authored, complete and naming nobody, and the reader's closing row showing it only read."""
+    world.environment.setattr(
+        sprint_closer_sources,
+        "load_store_setting",
+        lambda _id, model: model(authorship_read_max_age_s=86400),
+    )
+
+    def read(ticket_id: str) -> ModelAuthorshipRecord:
+        merged, _ = sources._pr_facts(ticket_id, sources.pr_state())
+        changes = merged_changes_of(
+            ticket_id, merged, sources.closeout.home_root, sources.overlay
+        )
+        now = datetime.now(UTC)
+        return ModelAuthorshipRecord(
+            reads=tuple(
+                ModelAuthorshipRead(
+                    source=source,
+                    ticket_id=ticket_id,
+                    complete=True,
+                    read_at=now,
+                    revision=change_revision(changes or ()),
+                )
+                for source in EnumAuthorshipSource
+            ),
+            reading_only_runs=("run-reader",),
+        )
+
+    sources.authorship_record = read
 
 
 def stored_rows(readings: Sequence[dict[str, Any]]) -> list[bytes]:

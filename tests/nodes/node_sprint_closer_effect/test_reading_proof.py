@@ -24,6 +24,12 @@ from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_locat
 from omnimarket.nodes.node_sprint_closer_effect.handlers import (
     sprint_closer_recorded_run as recorded,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers import (
+    sprint_closer_sources,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_reading import (
+    merged_changes_of,
+)
 from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserPlan,
     ModelTicketOutcome,
@@ -57,6 +63,27 @@ def stored_run_limit(monkeypatch: pytest.MonkeyPatch) -> None:
         "load_store_setting",
         lambda _id, model: model(recorded_run_max_age_s=86400),
     )
+    store_authorship_limit(monkeypatch, 86400)
+
+
+def store_authorship_limit(monkeypatch: pytest.MonkeyPatch, seconds: int) -> None:
+    """The stored limit on the age of a read of who authored."""
+    monkeypatch.setattr(
+        sprint_closer_sources,
+        "load_store_setting",
+        lambda _id, model: model(authorship_read_max_age_s=seconds),
+        raising=False,
+    )
+
+
+def expected_revision(sources: Any) -> str:
+    """The merged changes a read of who authored has to have been made for."""
+    merged, _ = sources._pr_facts(TICKET, sources.pr_state())
+    changes = merged_changes_of(
+        TICKET, merged, sources.closeout.home_root, sources.overlay
+    )
+    assert changes is not None
+    return ",".join(sorted(f"{c.repository}@{c.commit or c.name}" for c in changes))
 
 
 @dataclass(frozen=True)
@@ -178,7 +205,8 @@ def run(
     closer_run: bool = False,
     runs: Sequence[tuple[bytes, bytes]] | None = None,
     lab_commands: Sequence[str] = (COMMAND,),
-    authorship: Any = None,
+    authorship: Any = "complete",
+    clock: Any = None,
 ) -> tuple[ModelTicketOutcome, Linear]:
     linear = Linear(kind.description)
     dod = Dod(world.sha)
@@ -197,8 +225,14 @@ def run(
     sources.criterion_readings = lambda: list(publications)
     units = [unit(checked_at or world.sha)] if runs is None else list(runs)
     sources.recorded_runs = lambda: ([u[0] for u in units], [u[1] for u in units])
+    if authorship == "complete":
+        authorship = full_authorship()
     if authorship is not None:
-        sources.authorship_record = lambda _ticket: authorship
+        sources.authorship_record = lambda _ticket: authorship(
+            expected_revision(sources)
+        )
+    if clock is not None:
+        sources.clock = clock
 
     def work_record(ticket_id: str, runs: Sequence[str]) -> list[Any]:
         if record_broken:
@@ -262,13 +296,6 @@ def test_reader_is_not_the_author_full_reading_answers(
         ),
         (
             lambda: [
-                claim(*AUTHOR, hours=-1),
-                claim("second-job", "run-reader", "session-a", 1),
-            ],
-            "shares the session of an author",
-        ),
-        (
-            lambda: [
                 claim("session-a", "run-author", "", -1),
                 claim("second-job", "run-reader", "session-a", 1),
             ],
@@ -309,7 +336,6 @@ def test_reader_is_not_the_author_full_reading_answers(
     ids=[
         "author-run",
         "author-lane",
-        "sibling-job",
         "job-of-the-author-session-lane",
         "the-author-session-lane",
         "no-claim",
@@ -354,33 +380,55 @@ def test_reader_is_not_the_author_claims_come_from_claim_rows() -> None:
     assert found[0].opened_at == datetime(2026, 12, 1, 10, tzinfo=UTC)
 
 
-def authorship(*sources_named: tuple[str, str], **changed: Any) -> Any:
-    """The reads of who authored: every one complete and naming nobody, but for what a case names."""
+SOURCES = (
+    "contract_proposers",
+    "change_committers",
+    "verdict_commenters",
+    "reader_closing_row",
+)
+
+
+def full_authorship(*sources_named: tuple[str, str], **changed: Any) -> Any:
+    """The reads of who authored: every one complete and naming nobody, but for what a case names.
+
+    The reader's closing row shows that it only read. A field the models of an older revision lack is left out, so
+    that a case run there fails on the verdict and not on its own input.
+    """
     from omnimarket.nodes.node_sprint_closer_effect.models import (
+        EnumAuthorshipSource,
+        ModelAuthorshipRead,
         ModelAuthorshipRecord,
     )
 
     named = dict(sources_named)
-    return ModelAuthorshipRecord.model_validate(
-        {
-            "reads": [
-                {
-                    "source": source,
-                    "complete": changed.get("complete", {}).get(source, True),
-                    "read_at": at(4),
-                    "revision": "d" * 40,
-                    "names": [named[source]] if source in named else [],
-                }
-                for source in (
-                    "contract_proposers",
-                    "change_committers",
-                    "verdict_commenters",
-                )
-                if source not in changed.get("left_out", ())
-            ],
-            "reading_only_runs": changed.get("reading_only_runs", ()),
-        }
-    )
+    known = {source.value for source in EnumAuthorshipSource}
+
+    def build(revision: str) -> Any:
+        reads = []
+        for source in SOURCES:
+            if source not in known or source in changed.get("left_out", ()):
+                continue
+            row = {
+                "source": source,
+                "ticket_id": TICKET,
+                "complete": changed.get("complete", {}).get(source, True),
+                "read_at": changed.get("read_at") or at(0),
+                "revision": changed.get("revision", revision),
+                "names": [named[source]] if source in named else [],
+            }
+            if source == changed.get("only"):
+                row.update(changed["row"])
+            reads.append(
+                {k: v for k, v in row.items() if k in ModelAuthorshipRead.model_fields}
+            )
+        return ModelAuthorshipRecord.model_validate(
+            {
+                "reads": reads,
+                "reading_only_runs": changed.get("reading_only_runs", ("run-reader",)),
+            }
+        )
+
+    return build
 
 
 def shared_parent() -> list[Any]:
@@ -399,7 +447,7 @@ def test_reader_is_not_the_author_a_shared_parent_read_everywhere_answers(
         kind,
         second_job(world, kind),
         claims=shared_parent(),
-        authorship=authorship(),
+        authorship=full_authorship(),
     )
     assert_done(outcome, linear)
 
@@ -407,23 +455,23 @@ def test_reader_is_not_the_author_a_shared_parent_read_everywhere_answers(
 @pytest.mark.parametrize(
     ("record_of", "named"),
     [
-        (lambda: authorship(("change_committers", "session-a")), "session-a"),
-        (lambda: authorship(("contract_proposers", "session-a")), "session-a"),
-        (lambda: authorship(("verdict_commenters", "session-a")), "session-a"),
+        (lambda: full_authorship(("change_committers", "session-a")), "session-a"),
+        (lambda: full_authorship(("contract_proposers", "session-a")), "session-a"),
+        (lambda: full_authorship(("verdict_commenters", "session-a")), "session-a"),
         (
-            lambda: authorship(complete={"change_committers": False}),
-            "shares the session of an author",
+            lambda: full_authorship(complete={"change_committers": False}),
+            "change_committers",
         ),
         (
-            lambda: authorship(left_out=("verdict_commenters",)),
-            "shares the session of an author",
+            lambda: full_authorship(left_out=("verdict_commenters",)),
+            "verdict_commenters",
         ),
         (
-            lambda: authorship(("contract_proposers", "second-job")),
+            lambda: full_authorship(("contract_proposers", "second-job")),
             "proposed the binding",
         ),
         (
-            lambda: authorship(("change_committers", "run-reader")),
+            lambda: full_authorship(("change_committers", "run-reader")),
             "the reader is an author",
         ),
     ],
@@ -465,7 +513,7 @@ def test_reader_is_not_the_author_a_proposer_in_the_contract_is_held(
     head = _git(world.clone, "rev-parse", "HEAD")
     _git(world.clone, "update-ref", "refs/remotes/origin/dev", head)
     row = reading(world, kind, revisions=revisions(head))
-    outcome, linear = run(world, kind, [stored(row)], checked_at=head)
+    outcome, linear = run(world, kind, [stored(row)], checked_at=head, authorship=None)
     held(outcome, linear, kind, "proposed the binding")
 
 
@@ -479,7 +527,7 @@ def test_reader_is_not_the_author_two_lanes_of_one_worker_session(
         kind,
         [stored(reading(world, kind))],
         claims=claims,
-        authorship=authorship(),
+        authorship=full_authorship(),
     )
     held(outcome, linear, kind, "shares the session of an author")
 
@@ -495,12 +543,150 @@ def test_reader_is_not_the_author_a_claim_that_only_read(
         kind,
         [stored(reading(world, kind))],
         claims=[*claims],
-        authorship=authorship(*named, reading_only_runs=("run-first",)),
+        authorship=full_authorship(
+            *named, reading_only_runs=("run-first", "run-reader")
+        ),
     )
     if committed:
         held(outcome, linear, kind, "the reader is an author of the change")
     else:
         assert_done(outcome, linear)
+
+
+# A source counts as read only for this ticket, its merged changes and a time within the stored limit.
+
+
+def decided(hours: float) -> Any:
+    """A clock that reads one decision time, this many hours from now."""
+    return lambda: datetime.now(UTC) + timedelta(hours=hours)
+
+
+@pytest.mark.parametrize(
+    ("changed", "source"),
+    [
+        ({"read_at": "+2400"}, "change_committers"),
+        ({"read_at": "-1"}, "change_committers"),
+        ({"revision": "d" * 40}, "change_committers"),
+        ({"revision": ""}, "change_committers"),
+        ({"ticket_id": "OMN-2"}, "change_committers"),
+        ({"complete": False}, "reader_closing_row"),
+        ({"read_at": "+2400"}, "contract_proposers"),
+    ],
+    ids=[
+        "future-date",
+        "before-the-last-merge",
+        "wrong-revision",
+        "empty-revision",
+        "another-ticket",
+        "incomplete",
+        "future-proposers",
+    ],
+)
+def test_reader_is_not_the_author_source_not_read(
+    world: World, kind: Kind, changed: dict[str, Any], source: str
+) -> None:
+    row = dict(changed)
+    if "read_at" in row:
+        row["read_at"] = at(float(row["read_at"]))
+    outcome, linear = run(
+        world,
+        kind,
+        [stored(reading(world, kind))],
+        authorship=full_authorship(only=source, row=row),
+    )
+    held(outcome, linear, kind, f"not read: {source}")
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_reader_is_not_the_author_source_missing_alone(
+    world: World, kind: Kind, source: str
+) -> None:
+    outcome, linear = run(
+        world,
+        kind,
+        [stored(reading(world, kind))],
+        authorship=full_authorship(left_out=(source,)),
+    )
+    held(outcome, linear, kind, f"not read: {source}")
+
+
+def test_reader_is_not_the_author_source_older_than_the_stored_limit(
+    world: World, kind: Kind
+) -> None:
+    outcome, linear = run(
+        world, kind, [stored(reading(world, kind))], clock=decided(48)
+    )
+    held(outcome, linear, kind, "not read: contract_proposers")
+
+
+def test_reader_is_not_the_author_source_within_the_stored_limit_answers(
+    world: World, kind: Kind
+) -> None:
+    outcome, linear = run(world, kind, [stored(reading(world, kind))], clock=decided(1))
+    assert_done(outcome, linear)
+
+
+def test_reader_is_not_the_author_source_limit_not_stored_is_not_read(
+    world: World, kind: Kind, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unstored(_id: str, _model: type) -> Any:
+        raise LookupError("no record")
+
+    monkeypatch.setattr(
+        sprint_closer_sources, "load_store_setting", unstored, raising=False
+    )
+    outcome, linear = run(world, kind, [stored(reading(world, kind))])
+    held(outcome, linear, kind, "authorship_read_max_age_s")
+
+
+@pytest.mark.parametrize("parent", ["session-a", "session-b"])
+def test_reader_is_not_the_author_no_closing_row_is_held(
+    world: World, kind: Kind, parent: str
+) -> None:
+    claims = [claim(*AUTHOR, hours=-1), claim("second-job", "run-reader", parent, 1)]
+    outcome, linear = run(
+        world,
+        kind,
+        second_job(world, kind),
+        claims=claims,
+        authorship=full_authorship(reading_only_runs=()),
+    )
+    held(outcome, linear, kind, "no closing row of the reader")
+
+
+@pytest.mark.parametrize("parent", ["session-a", "session-b"])
+def test_reader_is_not_the_author_a_closing_row_that_only_read_answers(
+    world: World, kind: Kind, parent: str
+) -> None:
+    claims = [claim(*AUTHOR, hours=-1), claim("second-job", "run-reader", parent, 1)]
+    outcome, linear = run(world, kind, second_job(world, kind), claims=claims)
+    assert_done(outcome, linear)
+
+
+def test_reader_is_not_the_author_a_closing_row_with_a_commit_is_held(
+    world: World, kind: Kind
+) -> None:
+    outcome, linear = run(
+        world,
+        kind,
+        [stored(reading(world, kind))],
+        authorship=full_authorship(("reader_closing_row", "run-reader")),
+    )
+    held(outcome, linear, kind, "the reader is an author of the change")
+
+
+def test_reader_is_not_the_author_the_clock_is_read_once_per_decision(
+    world: World, kind: Kind
+) -> None:
+    calls: list[int] = []
+
+    def clock() -> datetime:
+        calls.append(1)
+        return datetime.now(UTC)
+
+    outcome, linear = run(world, kind, [stored(reading(world, kind))], clock=clock)
+    assert_done(outcome, linear)
+    assert len(calls) == 1
 
 
 # --- AC2 -------------------------------------------------------------------------------------------------------------

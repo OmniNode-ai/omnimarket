@@ -77,6 +77,7 @@ class EnumLabReadingHold(StrEnum):
     CONTRACT_TIME_UNREAD = "contract_time_unread"
     READER_STARTED_BEFORE_CONTRACT_CHANGE = "reader_started_before_contract_change"
     # Who read it, from the work record (OMN-28563).
+    AUTHORSHIP_UNREAD = "authorship_unread"
     WORK_RECORD_UNREAD = "work_record_unread"
     READER_UNKNOWN = "reader_unknown"
     AUTHOR_UNKNOWN = "author_unknown"
@@ -131,6 +132,8 @@ class EnumAuthorshipSource(StrEnum):
     CONTRACT_PROPOSERS = "contract_proposers"
     CHANGE_COMMITTERS = "change_committers"
     VERDICT_COMMENTERS = "verdict_commenters"
+    # The reader's own closing row for the ticket; its names are the runs whose closing row shows a pushed commit.
+    READER_CLOSING_ROW = "reader_closing_row"
 
 
 class ModelAuthorshipRead(BaseModel):
@@ -141,7 +144,11 @@ class ModelAuthorshipRead(BaseModel):
     source: EnumAuthorshipSource
     complete: bool
     read_at: datetime
-    revision: str = ""
+    ticket_id: str = Field(default="", description="The ticket it was read for.")
+    revision: str = Field(
+        default="",
+        description="The merged changes it was read for, as change_revision words them.",
+    )
     # Lanes, runs or sessions the source names as an author.
     names: tuple[str, ...] = ()
 
@@ -330,6 +337,16 @@ class ModelCheckResult(BaseModel):
         return self.record_labels or self.binds or (UNBOUND_LABEL,)
 
 
+class ModelAuthorshipReadSettings(BaseModel):
+    """How old a read of who authored a change may be, from the settings store."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    authorship_read_max_age_s: int = Field(
+        gt=0, description="Greatest age of a read at the decision, in seconds."
+    )
+
+
 class ModelTicketEvidence(BaseModel):
     """Everything the eligibility rule reads about one ticket."""
 
@@ -353,6 +370,11 @@ class ModelTicketEvidence(BaseModel):
         default=(),
         description="Each requirement number the closer cannot judge, with the reason.",
     )
+    decided_at: datetime | None = Field(
+        default=None, description="The decision time, read from the clock once."
+    )
+    authorship_read_max_age_s: int | None = None
+    authorship_read_limit_error: str | None = None
     authorship: ModelAuthorshipRecord | None = Field(
         default=None,
         description="Who authored besides the claimants; None when that was not read.",
