@@ -330,13 +330,16 @@ def with_store_limits(
 ) -> dict[str, Any]:
     """``config`` with the operating limits of a pass that places, read from the settings store.
 
-    ``max_parallel`` goes into its bounds; the floor and ceiling on running lanes, held or not, go beside them.
+    ``max_parallel`` goes into its bounds; the floor and ceiling on running lanes and the queue's warning time, held or
+    not, go beside them.
     """
     limits = read_queue_limits(str(config["limits_overlay"]), environ, store=store)
     return {
         **config,
         "bounds": {**config["bounds"], "max_parallel": limits.max_parallel},
-        "lane_bounds": limits.model_dump(include={"min_lanes", "max_lanes"}),
+        "lane_bounds": limits.model_dump(
+            include={"min_lanes", "max_lanes", "queue_low_seconds"}
+        ),
     }
 
 
