@@ -8,6 +8,9 @@ from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
+from omnimarket.models.work_ledger_query.model_work_ledger_query import (
+    ModelWorkLedgerLateWriter,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_chain_canary import (
     ModelCanaryRun,
 )
@@ -277,10 +280,16 @@ class InMemoryProjectionNewest:
     """The projection's newest row_ts, None for a window that holds none, or a refusal."""
 
     def __init__(
-        self, newest: datetime | None = None, error: str | None = None
+        self,
+        newest: datetime | None = None,
+        error: str | None = None,
+        rows: tuple[tuple[str, datetime, datetime], ...] = (),
     ) -> None:
         self.newest_row = newest
         self.error = error
+        #: (writer, the row's own stamp, the stored time).
+        self.rows = rows
+        self.late_error: str | None = None
         self.since_calls: list[datetime] = []
 
     def newest(self, since: datetime) -> datetime | None:
@@ -288,6 +297,25 @@ class InMemoryProjectionNewest:
         if self.error is not None:
             raise ProjectionUnreadableError(self.error)
         return self.newest_row
+
+    def late_writers(
+        self, since: datetime, over_seconds: float
+    ) -> tuple[ModelWorkLedgerLateWriter, ...]:
+        if self.late_error is not None:
+            raise ProjectionUnreadableError(self.late_error)
+        delays: dict[str, list[float]] = {}
+        for writer, row_ts, stored in self.rows:
+            delay = (stored - row_ts).total_seconds()
+            if stored >= since and delay > over_seconds:
+                delays.setdefault(writer, []).append(delay)
+        return tuple(
+            ModelWorkLedgerLateWriter(
+                writer=writer, rows=len(found), max_delay_seconds=max(found)
+            )
+            for writer, found in sorted(
+                delays.items(), key=lambda item: (-len(item[1]), item[0])
+            )
+        )
 
 
 __all__ = [
