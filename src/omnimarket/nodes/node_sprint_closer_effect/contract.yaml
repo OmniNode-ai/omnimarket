@@ -67,7 +67,7 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 # The list of owed readings is put on the bus by the run itself (topic in sprint_closer.readings_owed_topic). This is a
-# local invocation, so the event_bus lists stay empty and the publication is declared here.
+# local invocation, so the event_bus lists stay empty and the publication is declared here. A dry run publishes none.
 published_events:
   - topic: onex.evt.omnimarket.sprint-closer-readings-owed.v1
     event_type: ModelReadingsOwedList
@@ -130,7 +130,7 @@ sprint_closer:
   # closer answers a lab check from the newest run whose repository and command words are the check's own.
   recorded_runs_topic: onex.evt.omnimarket.lab-work-unit-completed.v1
   recorded_run_requests_topic: onex.cmd.omnimarket.lab-work-unit-requested.v1
-  # Each finished run puts its list of owed lab readings here once, keyed by one constant, with the run's finish time; the
+  # Each finished run that is not dry puts its list of owed lab readings here once, keyed by one constant, with the run's finish time; the
   # lane queue fill reads the newest (OMN-28330). The bus call is given this long.
   readings_owed_topic: onex.evt.omnimarket.sprint-closer-readings-owed.v1
   readings_owed_publish_timeout_seconds: 60

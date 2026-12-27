@@ -374,6 +374,7 @@ CLOSED_STATES = frozenset({"Done", "Canceled", "Cancelled", "Duplicate"})
 STATE_FILE = "closer-comments.json"
 # One key, so a reader of the topic's newest record per key holds the newest run's list.
 READINGS_OWED_KEY = b"sprint-closer-readings-owed"
+READINGS_OWED_HELD_BY_DRY_RUN = "a dry run sends no list of owed readings"
 READ_ORDER_FILE = "closer-read-order.json"
 UNREAD_FILE = "closer-read-unread.json"
 
@@ -1171,6 +1172,15 @@ class LiveSprintCloserSources:
             write_refusal=None if refused is None else refused.refusal,
             write_refusal_detail=None if refused is None else refused.detail,
         )
+
+
+def readings_owed_held_reason(dry_run: bool) -> str | None:
+    """Why a run with this plan sends no list of owed readings, or None when it sends one.
+
+    The run by hand and the workflow both ask here. The reader of the topic loads work from the newest list, so a dry
+    run puts none there.
+    """
+    return READINGS_OWED_HELD_BY_DRY_RUN if dry_run else None
 
 
 def readings_owed_publication_error(
