@@ -197,6 +197,26 @@ async def test_ledgermsg_alarm_receiver_name_is_whole(name: str) -> None:
     assert f" | to={name} | " in sent.rows
 
 
+async def test_ledgermsg_alarm_receiver_name_from_the_request_is_whole() -> None:
+    node, ledger, _ = _node()
+    await node.handle(
+        _request(
+            orchestrator_lane="orchestrator-31d9-swarm",
+            escalations=(
+                ModelRelayEscalation(
+                    stage="report",
+                    short="omnimarket#1",
+                    pr="omnimarket#1",
+                    head=HEAD,
+                    reason="stuck",
+                ),
+            ),
+        )
+    )
+    (sent,) = ledger.requests
+    assert " | to=orchestrator-31d9-swarm | " in sent.rows
+
+
 async def test_ledgermsg_parent_note_is_written_once_per_pr_head_and_gate() -> None:
     log = InMemoryTopicLog()
     tick = {"tick": 16465, "kind": "parent_msg"}
