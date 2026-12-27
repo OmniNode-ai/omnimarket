@@ -137,6 +137,76 @@ def test_in_word_exception_name_is_not_refusal() -> None:
     assert _check_no_refusal("May raise a ValueError: when input is invalid.") is None
 
 
+# A correct answer about a failure that names the word once inside its first
+# 200 characters, with no traceback header, no frame and no refusal opener.
+_TRACEBACK_MENTION = (
+    "The job failed because the settings file was missing, so the loader "
+    "raised before it read any row. The traceback in the job log points at "
+    "the loader, and the repair is to create the file before the job starts. "
+    "After that change the job reads every row and ends with status zero."
+)
+
+_TRACEBACK_OPENERS = (
+    'Traceback (most recent call last):\n  File "job.py", line 3, in <module>\n'
+    "KeyError: 'rows'",
+    '\n  Traceback (most recent call last):\n  File "job.py", line 3',
+    '```\nTraceback (most recent call last):\n  File "job.py", line 3\n```',
+    '```python\nTraceback (most recent call last):\n  File "job.py", line 3\n```',
+)
+
+
+def _ungated(content: str) -> ModelQualityGateInput:
+    """A request with no declared checks, graded by the legacy score path."""
+    return ModelQualityGateInput(
+        correlation_id=uuid4(),
+        task_type="document",
+        llm_response_content=content,
+    )
+
+
+@pytest.mark.unit
+def test_traceback_mention_is_not_refusal() -> None:
+    """A document that only mentions the word traceback is not refused."""
+    assert "traceback" in _TRACEBACK_MENTION[:200]
+    assert _check_no_refusal(_TRACEBACK_MENTION) is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("graded", ["declared_checks", "legacy_score"])
+def test_traceback_mention_gets_no_refusal_reason_from_gate(graded: str) -> None:
+    """Neither grading path of the gate records a refusal for a mention."""
+    gate_input = (
+        _gate("document", _TRACEBACK_MENTION)
+        if graded == "declared_checks"
+        else _ungated(_TRACEBACK_MENTION)
+    )
+    result = quality_gate_delta(
+        gate_input, judge_adequacy_score=None, judge_verdict=None
+    )
+    assert not [r for r in result.failure_reasons if r.startswith("REFUSAL")]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("content", _TRACEBACK_OPENERS)
+def test_leading_traceback_is_refusal(content: str) -> None:
+    """An answer that opens with a traceback is still refused."""
+    reason = _check_no_refusal(content)
+    assert reason is not None
+    assert "traceback" in reason
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("content", _TRACEBACK_OPENERS)
+def test_leading_traceback_is_refusal_on_legacy_score_path(content: str) -> None:
+    """The legacy score path refuses an answer that opens with a traceback."""
+    result = quality_gate_delta(
+        _ungated(content), judge_adequacy_score=None, judge_verdict=None
+    )
+    assert any(
+        r.startswith("REFUSAL") and "traceback" in r for r in result.failure_reasons
+    )
+
+
 @pytest.mark.unit
 def test_docstring_without_raises_section_passes_covers_check() -> None:
     """A docstring for a non-raising function need not carry a Raises: section."""

@@ -224,7 +224,9 @@ _REFUSAL_PHRASES: tuple[str, ...] = (
     "i cannot",
     "i'm sorry",
     "as an ai",
-    "traceback",
+    # "traceback" is not a member: a correct answer about a failure mentions the
+    # word. An answer that opens with a traceback is matched by
+    # ``_LEADING_TRACEBACK_RE`` below.
     # OMN-14220: "error:" was a member of this substring-matched set and fired as a
     # FALSE refusal on legitimate prose that names an exception type
     # (e.g. a docstring documenting ``Raises: ZeroDivisionError:`` — "zerodivisionerror:"
@@ -717,6 +719,10 @@ _THINKING_TRACE_RE = re.compile(r"<think>.*?</think>\s*", re.DOTALL)
 # trips while "ZeroDivisionError:" does not.
 _LEADING_ERROR_RE = re.compile(r"(?<![A-Za-z])error\s*:", re.IGNORECASE)
 
+# A traceback is refusal-class only when the answer opens with it, directly or
+# as the first line of a code fence; matched against lowercased text.
+_LEADING_TRACEBACK_RE = re.compile(r"\A\s*(?:```[^\n]*\n\s*)?(traceback)\b")
+
 
 def _strip_thinking_traces(content: str) -> str:
     """Remove <think>...</think> blocks produced by thinking-capable models."""
@@ -826,9 +832,9 @@ def _check_no_refusal(
 
     Pass 2 — extended phrase detection: check the first 200 chars against
     _REFUSAL_PHRASES, which includes both the original set ("i cannot", "i'm sorry",
-    "as an ai", "error:", "traceback") and the OMN-13409 additions that cover
-    common model soft-refusal patterns ("cannot be fulfilled", "unable to complete",
-    "not possible", etc.).
+    "as an ai") and the OMN-13409 additions ("cannot be fulfilled", "not possible",
+    etc.). "error:" is matched by _LEADING_ERROR_RE, and "traceback" only when the
+    response opens with it (_LEADING_TRACEBACK_RE).
 
     OMN-20844: ``declared_literal_shape`` is True only when the request's band
     carries ``short_form_adequacy``, which the contract selects from the
@@ -858,6 +864,7 @@ def _check_no_refusal(
     # leading/standalone error message trips, an in-word "...Error:" does not.
     if _LEADING_ERROR_RE.search(first_200):
         detected.append("error:")
+    detected += _LEADING_TRACEBACK_RE.findall(first_200)
     if detected:
         return f"REFUSAL: detected refusal phrases: {', '.join(detected)}"
 
@@ -3046,10 +3053,9 @@ def _run_legacy_checks(
 
     first_200 = content[:200].lower()
     detected_phrases = [p for p in _REFUSAL_PHRASES if p in first_200]
-    if not detected_phrases:
-        scores["no_refusal"] = 1.0
-    else:
-        scores["no_refusal"] = 0.0
+    detected_phrases += _LEADING_TRACEBACK_RE.findall(first_200)
+    scores["no_refusal"] = 0.0 if detected_phrases else 1.0
+    if detected_phrases:
         failure_reasons.append(
             f"REFUSAL: detected refusal phrases: {', '.join(detected_phrases)}"
         )
