@@ -14,7 +14,9 @@ import asyncpg
 import pytest
 
 from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
-from omnimarket.nodes.node_projection_criterion_reading import writer_criterion_reading
+from omnimarket.nodes.node_projection_criterion_reading.handlers import (
+    handler_criterion_reading_writer,
+)
 from omnimarket.projection.runner import MessageMeta
 
 pytestmark = pytest.mark.integration
@@ -82,7 +84,7 @@ async def dsn() -> AsyncIterator[str]:
 async def test_a_redelivery_keeps_one_row_and_publishes_it_again(
     dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    module = writer_criterion_reading
+    module = handler_criterion_reading_writer
     for name in ("_INSERT", "_SELECT"):
         monkeypatch.setattr(
             module, name, getattr(module, name).replace("omninode_internal", _SCHEMA)

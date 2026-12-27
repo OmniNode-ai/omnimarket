@@ -5,6 +5,7 @@ the runtime that hosts the node: no GraphQL, no Linear client, no key read and n
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 from typing import cast
 from uuid import uuid4
@@ -238,3 +239,95 @@ def test_run_once_exits_nonzero_when_a_ticket_left_open_by_a_failed_close(
     assert "OMN-2" in captured.out  # the other ticket still ran
     assert "done_write_refused" in captured.err  # the failure is named
     assert rc != 0, "a run that left a ticket open must not report success"
+
+
+NODE = "LinearTicketNode"
+BUS_CALL = "BusTicketCall"
+BUS_CALL_SETTINGS = {"bus_lane", "timeout_seconds"}
+
+
+def _last_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    return node.attr if isinstance(node, ast.Attribute) else ""
+
+
+def _over_the_bus_call(call: ast.Call) -> bool:
+    """The first argument is built on the spot from the bus call itself, with no stand-in passed to it."""
+    runner = call.args[0] if call.args else None
+    return (
+        isinstance(runner, ast.Call)
+        and _last_name(runner.func) == BUS_CALL
+        and not runner.args
+        and {k.arg for k in runner.keywords} <= BUS_CALL_SETTINGS
+    )
+
+
+def _uses_past_the_bus_call(source: str) -> list[int]:
+    """Lines that build the ticket node over anything but the bus call, or hand its class on under another name."""
+    tree = ast.parse(source)
+    allowed: set[int] = set()
+    found: list[int] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AnnAssign | ast.arg) and node.annotation:
+            allowed.update(id(part) for part in ast.walk(node.annotation))
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.returns:
+            allowed.update(id(part) for part in ast.walk(node.returns))
+        elif isinstance(node, ast.Call) and _last_name(node.func) == NODE:
+            if _over_the_bus_call(node):
+                allowed.add(id(node.func))
+        elif isinstance(node, ast.ImportFrom | ast.Import):
+            found += [
+                node.lineno
+                for name in node.names
+                if name.name in (NODE, BUS_CALL) and name.asname
+            ]
+    for node in ast.walk(tree):
+        named = _last_name(node) == NODE or (
+            isinstance(node, ast.Constant) and node.value == NODE
+        )
+        if named and id(node) not in allowed:
+            found.append(cast("ast.expr", node).lineno)
+    return found
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "LinearTicketNode(runner, d)",
+        "LinearTicketNode(run=runner, state_dir=d)",
+        "LinearTicketNode(run=BusTicketCall(), state_dir=d)",
+        "LinearTicketNode(BusTicketCall(call=fake), d)",
+        "LinearTicketNode(BusTicketCall(lane, 1.0, fake), d)",
+        "LinearTicketNode(BusTicketCall(**given), d)",
+        "LinearTicketNode(lambda p: BusTicketCall()(p), d)",
+        "sources.LinearTicketNode(runner, d)",
+        "build = LinearTicketNode",
+        "class Quiet(LinearTicketNode): pass",
+        "from m import LinearTicketNode as Tickets",
+        "from m import BusTicketCall as B",
+        "getattr(sources, 'LinearTicketNode')(runner, d)",
+    ],
+)
+def test_a_ticket_node_past_the_bus_call_is_found(source: str) -> None:
+    assert _uses_past_the_bus_call(source)
+
+
+def test_production_builds_the_ticket_node_over_the_bus_call_only() -> None:
+    """The stored approval of a live Done is asked in BusTicketCall: a node over another runner would write unasked."""
+    root = CLOSER_ROOT.parents[1]
+    texts = {p: p.read_text(encoding="utf-8") for p in root.rglob("*.py")}
+    naming = {p: t for p, t in texts.items() if NODE in t}
+    built = [
+        call
+        for text in naming.values()
+        for call in ast.walk(ast.parse(text))
+        if isinstance(call, ast.Call) and _last_name(call.func) == NODE
+    ]
+    assert built, "no production constructor was read, so nothing was judged"
+    found = {
+        str(p.relative_to(root)): lines
+        for p, t in naming.items()
+        if (lines := _uses_past_the_bus_call(t))
+    }
+    assert not found

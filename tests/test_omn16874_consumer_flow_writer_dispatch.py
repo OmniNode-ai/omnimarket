@@ -466,7 +466,11 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
     # only DB writer, dispatched once per consumed agent message by runtime
     # auto-wiring through the shared RuntimeProjectionWriter base; its pure fold,
     # HandlerProjectionAgentMessage, does NOT declare the capability.
+    # CriterionReadingProjectionWriter (OMN-28328) is the only writer of
+    # criterion_readings, dispatched once per consumed reading by runtime
+    # auto-wiring, with no dedicated writer deployment.
     assert declared == {
+        "CriterionReadingProjectionWriter",
         "RequiredContextsProjectionWriter",
         "AgentActionsProjectionWriter",
         "AgentMessageProjectionWriter",

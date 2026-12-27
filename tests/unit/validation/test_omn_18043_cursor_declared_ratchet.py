@@ -472,6 +472,9 @@ _AC3_DECLARABLE_EXPOSURES = frozenset(
         # projection_cursor`, a BIGSERIAL on its create migration, from its
         # first commit.
         "node_projection_agent_message::agent_message_board#0",
+        # OMN-28328: criterion_readings declares `cursor_column: correlation_id`,
+        # a member column, from its first commit.
+        "node_projection_criterion_reading::criterion_readings#0",
     }
 )
 # 65 as of OMN-18769: runner_fleet_liveness (OMN-18768) and lab_lane_health
@@ -524,7 +527,9 @@ _AC3_DECLARABLE_EXPOSURES = frozenset(
 # and never enters the baseline; the measured gap is unchanged at 54.
 # 91 as of OMN-26677: agent_message_board declares its BIGSERIAL cursor in the
 # same change as the exposure, so the measured backlog is unmoved.
-_AC3_TOTAL_EXPOSURES = 91
+# 92 as of OMN-28328: criterion_readings declares its cursor in the same change
+# as the exposure, so the measured backlog is unmoved.
+_AC3_TOTAL_EXPOSURES = 92
 _AC3_MEASURED_GAP = 54
 
 
