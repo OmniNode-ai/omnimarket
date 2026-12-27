@@ -67,6 +67,8 @@ class ModelHostCapacityBars(ModelHostCapacityLimits):
 
     max_cpu_psi: float = Field(gt=0, le=100)
     max_io_psi: float = Field(gt=0, le=100)
+    #: None when the settings store declares none; then the I/O ``full`` figure is not judged.
+    max_io_full_psi: float | None = Field(default=None, gt=0, le=100)
 
 
 class ModelHostCapacityReading(BaseModel):
@@ -90,6 +92,8 @@ class ModelHostCapacityReading(BaseModel):
     #: then load per core judges the host.
     cpu_psi_avg60: float | None = Field(default=None, ge=0)
     io_psi_avg60: float | None = Field(default=None, ge=0)
+    #: PSI ``full`` avg60 percent of I/O (OMN-28225); None when unread.
+    io_full_psi_avg60: float | None = Field(default=None, ge=0)
 
 
 class ModelHostCapacityRequest(BaseModel):

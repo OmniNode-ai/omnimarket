@@ -24,6 +24,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader impo
     disk_watermark_reason,
     draining_until_from_tools,
     environment_reading_from_tools,
+    io_full_psi_from_tools,
     run_root_writable_from_tools,
 )
 from omnimarket.nodes.node_lane_guard_unit_effect.runtime_lane_guard_host import (
@@ -65,14 +66,15 @@ _GIB = 1024**3
 def _shared_load_refusal(
     ad: ModelHostCapacityAdvertisement, bars: ModelAdmitBars
 ) -> str:
-    """The shared load rule: a CPU or I/O pressure over its bar refuses; load per core judges only a reading that lacks one of them."""
+    """The shared load rule: a CPU or I/O pressure over its bar refuses; load per core judges only a reading that lacks a CPU or I/O ``some`` figure."""
     over = [
         f"{name} pressure {have:.1f}% > {bar:g}%"
         for name, have, bar in (
             ("CPU", ad.cpu_psi_avg60, bars.max_cpu_psi),
             ("IO", ad.io_psi_avg60, bars.max_io_psi),
+            ("IO full", io_full_psi_from_tools(ad.tools), bars.max_io_full_psi),
         )
-        if have is not None and have > bar
+        if have is not None and bar is not None and have > bar
     ]
     if over:
         return f"PRESSURE-OVER-BAR: {', '.join(over)}"

@@ -33,5 +33,6 @@ def load_host_capacity_limits(
             **document.model_dump(),
             "max_cpu_psi": bars.max_cpu_psi,
             "max_io_psi": bars.max_io_psi,
+            "max_io_full_psi": bars.max_io_full_psi,
         }
     )

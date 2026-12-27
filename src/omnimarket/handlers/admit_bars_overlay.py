@@ -37,7 +37,13 @@ _READ_WORKERS = int(
 )
 
 OVERLAY_ID = "node_host_capability_compute"
+#: The settings a store must hold; an optional one is named only when its stored value is invalid.
 ADMIT_KEYS: tuple[str, ...] = tuple(
+    f"admit.{name}"
+    for name, field in ModelAdmitBars.model_fields.items()
+    if field.is_required()
+)
+_ALL_KEYS: tuple[str, ...] = tuple(
     f"admit.{name}" for name in ModelAdmitBars.model_fields
 )
 
@@ -92,10 +98,12 @@ def load_admit_bars(
         unread: set[str] = set()
         for error in exc.errors(include_input=False, include_context=False):
             path = ".".join(str(part) for part in error["loc"])
-            unread.update(key for key in ADMIT_KEYS if f"{key}.".startswith(f"{path}."))
+            # An error on a key names that key; one on a parent names the required keys under it.
+            unread.update(key for key in _ALL_KEYS if key == path)
+            unread.update(key for key in ADMIT_KEYS if key.startswith(f"{path}."))
         raise AdmitLimitsUnreadError(
             "the stored record lacks a value or holds an invalid one",
-            tuple(key for key in ADMIT_KEYS if key in unread) or ADMIT_KEYS,
+            tuple(key for key in _ALL_KEYS if key in unread) or ADMIT_KEYS,
         ) from None
 
 

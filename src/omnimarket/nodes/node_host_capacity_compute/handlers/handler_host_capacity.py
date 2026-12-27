@@ -54,6 +54,14 @@ class HandlerHostCapacity:
                 f"load1 {r.load_one_minute:.1f} on {r.logical_cores} cores is "
                 f"{load_per_core:.2f} per core > {lim.max_load_per_core}"
             )
+        if (
+            r.io_full_psi_avg60 is not None
+            and lim.max_io_full_psi is not None
+            and r.io_full_psi_avg60 > lim.max_io_full_psi
+        ):
+            reasons.append(
+                f"IO full pressure {r.io_full_psi_avg60:.1f}% > {lim.max_io_full_psi:g}%"
+            )
         if free_ratio < lim.min_free_memory_ratio:
             reasons.append(
                 f"free memory {r.mem_avail_gb:.1f}G of {r.mem_total_gb:.1f}G is "
