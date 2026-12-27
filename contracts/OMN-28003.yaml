@@ -32,6 +32,8 @@ context:
     - label: AC15
       criterion_hash: "sha256:1ed1d133c6ad21798f73df04ccb0c8f9ba0e4c8a044db99499f9d226399a0b98"
       proposed_by: lane=q-fw-queuelow-2245
+      accepted_by: lane=reader-0518
+      accepted_at: '2026-12-27T07:33:27Z'
     dod-omn28003-ac14-queued-tickets-bulk:
     - label: AC14
       criterion_hash: "sha256:64e919cab6047d37700cce4ef7d771773dfeb16a063674fa73b991b5b990f791"
