@@ -159,12 +159,17 @@ _NAMES_A_FIELD = re.compile(
 )
 #: Text that only stands for a value. A word like "secret" counts only when it is
 #: all there is, and "your"/"example" only without a digit: people do choose such passwords.
-_STANDS_FOR = re.compile(
-    r"(?:(.)\1*|.*(?:\.{3}|\u2026|\*{3,}|x{4,})|none|null|true|false|password|passwd|pass"
-    r"|secret|token|string|same-origin|include|omit"
-    r"|[^\d]*(?:your|example|placeholder|dummy|redacted|change_?me)[^\d]*)",
+#: Asked in separate steps (see ``_stands_for``): as one pattern it backtracked through
+#: every value, which made a long run of assignments slow.
+_ONLY_THAT = re.compile(
+    r"(?:(.)\1*|none|null|true|false|password|passwd|pass"
+    r"|secret|token|string|same-origin|include|omit)",
     re.I,
 )
+_FILLER = re.compile(r"your|example|placeholder|dummy|redacted|change_?me", re.I)
+_DIGIT = re.compile(r"\d")
+#: What a shortened or masked value ends with.
+_CUT_OFF = ("...", "\u2026", "***")
 _SHORTEST = 6
 _LONG = 16
 #: Texts about a password that stand where its value would: rules for a form, the kind of
@@ -189,17 +194,28 @@ _SOMETHING_TO_DO = re.compile(
 )
 
 
+def _stands_for(text: str) -> bool:
+    if _ONLY_THAT.fullmatch(text):
+        return True
+    if "\n" not in text and (text.endswith(_CUT_OFF) or text[-4:].lower() == "xxxx"):
+        return True
+    return bool(_FILLER.search(text)) and not _DIGIT.search(text)
+
+
 def _is_value(text: str, shortest: int = _SHORTEST) -> bool:
     return (
         len(text) >= shortest
         and not _REFERENCE.match(text)
-        and not _STANDS_FOR.fullmatch(text)
+        and not _stands_for(text)
         and not _PATH.fullmatch(text)
     )
 
 
 def _mixed(text: str) -> bool:
-    return any(c.isdigit() for c in text) and any(c.isalpha() for c in text)
+    # Each distinct character once: a long run of assignments asks this thousands of
+    # times, and a scan of every character cost more than the patterns did.
+    seen = set(text)
+    return any(c.isdigit() for c in seen) and any(c.isalpha() for c in seen)
 
 
 @lru_cache(maxsize=256)
