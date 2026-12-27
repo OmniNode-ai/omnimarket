@@ -28,7 +28,19 @@ from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_s
 from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
     ModelOverlaySettingSetRequest,
 )
+from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
 from omnimarket.nodes.node_sprint_closer_effect.handlers import sprint_closer_sources
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
+    RunningImageLabels,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer import (
+    SprintCloserActivities,
+)
+from omnimarket.nodes.node_sprint_closer_effect.models import (
+    ModelSprintCloserPlan,
+    ModelTicketOutcome,
+)
+from tests.nodes.node_sprint_closer_effect import closeout_seam, closer_seam
 from tests.unit.nodes.node_overlay_setting_set.support import ACTOR, build
 
 pytestmark = pytest.mark.unit
@@ -82,12 +94,17 @@ class _Store:
 
 
 class _Seam:
-    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The settings store, the cluster command and the registry, replaced under the closer."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.store = _Store()
         self.commands: list[list[str]] = []
         self.registries: list[str] = []
         self.asked: list[tuple[str, str]] = []
+        self.cluster_answers = True
+        self.registry_answers = True
         seam = self
+        real_run = subprocess.run
 
         async def read(_reader: object, folder: str, name: str) -> SecretStr | None:
             seam.asked.append((folder, name))
@@ -96,10 +113,16 @@ class _Seam:
 
         def image_labels(source: Any, repository: str, digest: str) -> dict[str, str]:
             seam.registries.append(source._base)
+            if not seam.registry_answers:
+                raise OSError("no answer")
             return dict(LABELS)
 
-        def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        def run(argv: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+            if argv[1:3] != ["get", "pods"]:  # the closer's git reads are real
+                return real_run(argv, **options)
             seam.commands.append(list(argv))
+            if not seam.cluster_answers:
+                raise subprocess.TimeoutExpired(argv, 1)
             pod = {
                 "metadata": {"ownerReferences": [{"name": "omninode-runtime-abc123"}]},
                 "status": {
@@ -127,6 +150,15 @@ class _Seam:
             lab_dev_build_reads.HttpImageTagSource, "image_labels", image_labels
         )
         monkeypatch.setattr(subprocess, "run", run)
+        for name in RETIRED_NAMES:
+            monkeypatch.delenv(name, raising=False)
+
+
+class _Reader(_Seam):
+    """The running-build reader of ``live_sources_from_env``, with no lab-pass receipt."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        super().__init__(monkeypatch)
         monkeypatch.setattr(
             sprint_closer_sources,
             "build_runtime_receipts",
@@ -134,8 +166,6 @@ class _Seam:
         )
         monkeypatch.setenv("OMNI_HOME", str(tmp_path))
         monkeypatch.setenv("ONEX_SPRINT_CLOSER_STATE_DIR", str(tmp_path / "state"))
-        for name in RETIRED_NAMES:
-            monkeypatch.delenv(name, raising=False)
         live = sprint_closer_sources.live_sources_from_env(
             tmp_path,
             closeout_node=object(),
@@ -151,12 +181,12 @@ class _NoLabReceipts:
 
 
 @pytest.fixture
-def seam(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Seam:
-    return _Seam(tmp_path, monkeypatch)
+def seam(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Reader:
+    return _Reader(tmp_path, monkeypatch)
 
 
 def test_running_image_settings_from_store_are_what_the_cluster_read_uses(
-    seam: _Seam, monkeypatch: pytest.MonkeyPatch
+    seam: _Reader, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for name in RETIRED_NAMES:
         monkeypatch.setenv(name, "http://environment.invented.test")
@@ -169,7 +199,7 @@ def test_running_image_settings_from_store_are_what_the_cluster_read_uses(
 
 
 def test_running_image_settings_from_store_are_read_again_each_time(
-    seam: _Seam,
+    seam: _Reader,
 ) -> None:
     assert seam.running.image_labels() == LABELS
     seam.store.broken = True
@@ -179,7 +209,7 @@ def test_running_image_settings_from_store_are_read_again_each_time(
     assert reading.receipts == ()
 
 
-def _assert_not_read(seam: _Seam, *named: str) -> None:
+def _assert_not_read(seam: _Reader, *named: str) -> None:
     reading = seam.running.read()
     assert reading.receipts == ()
     assert seam.commands == []
@@ -195,7 +225,7 @@ def _assert_not_read(seam: _Seam, *named: str) -> None:
     "field", ["namespace", "cluster_command", "expected_workloads"]
 )
 def test_running_image_settings_from_store_missing_field_is_not_read(
-    seam: _Seam, field: str
+    seam: _Reader, field: str
 ) -> None:
     document = _record()
     del document[field]
@@ -204,21 +234,21 @@ def test_running_image_settings_from_store_missing_field_is_not_read(
 
 
 def test_running_image_settings_from_store_missing_record_is_not_read(
-    seam: _Seam,
+    seam: _Reader,
 ) -> None:
     seam.store.documents.clear()
     _assert_not_read(seam, RECORD, "namespace")
 
 
 def test_running_image_settings_from_store_silent_store_is_not_read(
-    seam: _Seam,
+    seam: _Reader,
 ) -> None:
     seam.store.broken = True
     _assert_not_read(seam, RECORD)
 
 
 def test_running_image_settings_from_store_no_declared_store_is_not_read(
-    seam: _Seam, monkeypatch: pytest.MonkeyPatch
+    seam: _Reader, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
         declared_source, "resolve_declared_overlay_store", lambda *_a, **_k: None
@@ -267,7 +297,7 @@ MALFORMED = {
 
 @pytest.mark.parametrize("case", sorted(MALFORMED))
 def test_running_image_settings_from_store_malformed_record_is_not_read(
-    seam: _Seam, case: str
+    seam: _Reader, case: str
 ) -> None:
     field, document = MALFORMED[case]
     seam.store.documents[RECORD] = document
@@ -275,7 +305,7 @@ def test_running_image_settings_from_store_malformed_record_is_not_read(
 
 
 def test_running_image_settings_from_store_same_container_in_two_deployments(
-    seam: _Seam,
+    seam: _Reader,
 ) -> None:
     seam.store.documents[RECORD] = _record(
         expected_workloads=_workloads(
@@ -306,7 +336,7 @@ def test_running_image_settings_from_store_same_container_in_two_deployments(
     ],
 )
 def test_running_image_settings_from_store_bad_address_is_not_read(
-    seam: _Seam, address: str | None
+    seam: _Reader, address: str | None
 ) -> None:
     seam.store.address = address
     _assert_not_read(seam, ADDRESS_NAME, "registry_url")
@@ -317,7 +347,7 @@ def test_running_image_settings_from_store_bad_address_is_not_read(
     ["https://registry.invented.test", "http://registry-two:5000", ADDRESS + "/"],
 )
 def test_running_image_settings_from_store_good_address_is_read(
-    seam: _Seam, address: str
+    seam: _Reader, address: str
 ) -> None:
     seam.store.address = address
     assert seam.running.image_labels() == LABELS
@@ -339,7 +369,7 @@ def test_running_image_settings_from_store_contract_holds_no_value() -> None:
 
 
 async def test_running_image_settings_from_store_are_read_inside_an_event_loop(
-    seam: _Seam,
+    seam: _Reader,
 ) -> None:
     assert seam.running.image_labels() == LABELS
     assert seam.registries == [ADDRESS]
@@ -381,3 +411,218 @@ async def test_running_image_settings_from_store_setting_command_refuses(
     with pytest.raises(SettingValueInvalidError):
         await handler.handle(_set(RECORD, "document", MALFORMED[case][1]))
     assert bus.published == []
+
+
+# Through run_ticket, with a passing lab-pass receipt that covers the merge.
+
+PATHS = ("run_ticket", "scheduled_activity", "run_once")
+
+UNREAD_RECORD = {
+    "no_record": lambda seam: seam.store.documents.clear(),
+    "store_silent": lambda seam: setattr(seam.store, "broken", True),
+    "no_document": lambda seam: seam.store.documents.update({RECORD: None}),
+    "no_declared_store": lambda seam: setattr(seam, "store", None),
+    **{
+        f"missing_{field}": lambda seam, field=field: seam.store.documents[RECORD].pop(
+            field
+        )
+        for field in ("namespace", "cluster_command", "expected_workloads")
+    },
+    **{
+        f"malformed_{case}": lambda seam, document=document: (
+            seam.store.documents.update({RECORD: document})
+        )
+        for case, (_field, document) in MALFORMED.items()
+    },
+}
+UNREAD_ADDRESS = {
+    "address_missing": None,
+    "address_empty": "",
+    "address_no_scheme": "registry.invented.test:5000",
+    "address_with_path": "http://registry.invented.test/v2",
+}
+SITUATIONS = sorted((*UNREAD_RECORD, *UNREAD_ADDRESS))
+
+
+def _plan() -> ModelSprintCloserPlan:
+    return ModelSprintCloserPlan(
+        project_id="p",
+        owner_assignees=(closer_seam.OWNER,),
+        actor="test (none)",
+        dry_run=False,
+    )
+
+
+def _decide(
+    path: str,
+    world: closeout_seam.World,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    lab_sha: str | None = None,
+) -> tuple[ModelTicketOutcome, closeout_seam.Linear]:
+    """One ticket decided by the closer's own wiring, entered the way ``path`` names."""
+    linear = closeout_seam.Linear()
+    sources = world.sources(linear, live_image=True)
+    assert sources.closeout is not None
+    assert isinstance(sources.closeout.running.image_labels, RunningImageLabels)
+    if lab_sha is not None:
+        sources.closeout.running.lab_pass = closeout_seam.LabPass(lab_sha)
+    ticket = closeout_seam.TICKET
+    if path == "run_ticket":
+        return sources.run_ticket(_plan(), ticket), linear
+    if path == "scheduled_activity":
+        activities = SprintCloserActivities(sources, object())
+        raw = activities.run_ticket(_plan().model_dump_json(), ticket)
+        return ModelTicketOutcome.model_validate_json(raw), linear
+    sources.list_ticket_ids = lambda _plan: [ticket]
+    sources.publish_readings_owed = lambda _owed: None
+    monkeypatch.setattr(runtime_sprint_closer, "live_sources", lambda _home: sources)
+    monkeypatch.setenv(
+        str(runtime_sprint_closer.load_config()["owner_assignees_env"]),
+        closer_seam.OWNER,
+    )
+    capsys.readouterr()
+    runtime_sprint_closer.main(
+        ["run-once", "--live", "--ticket", ticket, "--omni-home", str(world.home)]
+    )
+    line = capsys.readouterr().out.strip().splitlines()[0]
+    return ModelTicketOutcome.model_validate_json(line), linear
+
+
+@pytest.fixture
+def closer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[closeout_seam.World, _Seam]:
+    world = closeout_seam.World(tmp_path, monkeypatch)
+    return world, _Seam(monkeypatch)
+
+
+@pytest.mark.parametrize("path", PATHS)
+@pytest.mark.parametrize("situation", SITUATIONS)
+def test_running_image_settings_from_store_unread_holds_beside_a_lab_receipt(
+    closer: tuple[closeout_seam.World, _Seam],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    situation: str,
+    path: str,
+) -> None:
+    world, seam = closer
+    if situation in UNREAD_ADDRESS:
+        seam.store.address = UNREAD_ADDRESS[situation]
+        named = ADDRESS_NAME
+    else:
+        UNREAD_RECORD[situation](seam)
+        named = RECORD
+    outcome, linear = _decide(path, world, monkeypatch, capsys)
+    closeout_seam.assert_held(outcome, linear, named, "not read")
+    assert seam.commands == []
+
+
+# Settings read, but the image was not: decided as before. Holding these is AC5.
+@pytest.mark.parametrize("path", PATHS)
+@pytest.mark.parametrize("silent", ["cluster_answers", "registry_answers"])
+def test_running_image_settings_from_store_unanswered_image_read_is_as_before(
+    closer: tuple[closeout_seam.World, _Seam],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    silent: str,
+    path: str,
+) -> None:
+    world, seam = closer
+    setattr(seam, silent, False)
+    outcome, linear = _decide(path, world, monkeypatch, capsys)
+    closeout_seam.assert_done(outcome, linear)
+    assert seam.commands != []
+
+
+# The closer always binds an image reader; with none bound no setting is read and the lab pass counts as before.
+def test_running_image_settings_from_store_no_bound_image_reader_is_as_before(
+    closer: tuple[closeout_seam.World, _Seam],
+) -> None:
+    world, seam = closer
+    seam.store.documents.clear()
+    linear = closeout_seam.Linear()
+    sources = world.sources(linear, live_image=True)
+    assert sources.closeout is not None
+    sources.closeout.running.image_labels = None
+    outcome = sources.run_ticket(_plan(), closeout_seam.TICKET)
+    closeout_seam.assert_done(outcome, linear)
+
+
+# Each retired environment name, holding a plausible value while the stored settings lack it.
+RETIRED_VALUES = {
+    "ONEX_SPRINT_CLOSER_RUNTIME_NAMESPACE": ("namespace", "invented-space"),
+    "ONEX_SPRINT_CLOSER_KUBECTL": ("cluster_command", "invented-cluster-read"),
+    "ONEX_SPRINT_CLOSER_REGISTRY_URL": ("address", ADDRESS),
+}
+
+
+@pytest.mark.parametrize("name", sorted(RETIRED_VALUES))
+def test_running_image_settings_from_store_never_from_the_environment(
+    closer: tuple[closeout_seam.World, _Seam],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+) -> None:
+    world, seam = closer
+    lacking, value = RETIRED_VALUES[name]
+    if lacking == "address":
+        seam.store.address = None
+        named = ADDRESS_NAME
+    else:
+        del seam.store.documents[RECORD][lacking]
+        named = lacking
+    monkeypatch.setenv(name, value)
+    outcome, linear = _decide("run_ticket", world, monkeypatch, capsys)
+    closeout_seam.assert_held(outcome, linear, named, "not read")
+    assert seam.commands == []
+    assert seam.registries == []
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_running_image_settings_from_store_read_and_covering_receipt_closes(
+    closer: tuple[closeout_seam.World, _Seam],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    path: str,
+) -> None:
+    world, seam = closer
+    outcome, linear = _decide(path, world, monkeypatch, capsys)
+    closeout_seam.assert_done(outcome, linear)
+    assert seam.commands != []
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_running_image_settings_from_store_read_and_lacking_receipt_holds(
+    closer: tuple[closeout_seam.World, _Seam],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    path: str,
+) -> None:
+    world, _seam = closer
+    tree = closeout_seam._git(world.clone, "rev-parse", "HEAD^{tree}")
+    unrelated = closeout_seam._git(world.clone, "commit-tree", tree, "-m", "unrelated")
+    outcome, linear = _decide(path, world, monkeypatch, capsys, lab_sha=unrelated)
+    closeout_seam.assert_held(outcome, linear, "lacks merge")
+
+
+# Repositories the running image does not speak for: unread settings change nothing.
+@pytest.mark.parametrize("path", PATHS)
+@pytest.mark.parametrize(
+    ("repository", "running_receipt"),
+    [("omnimarket", "excused"), ("invented_repo", "lab_pass")],
+)
+def test_running_image_settings_from_store_other_proof_is_decided_as_before(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    repository: str,
+    running_receipt: str,
+    path: str,
+) -> None:
+    world = closeout_seam.World(tmp_path, monkeypatch, repository, running_receipt)
+    seam = _Seam(monkeypatch)
+    seam.store.documents.clear()
+    seam.store.address = None
+    outcome, linear = _decide(path, world, monkeypatch, capsys)
+    closeout_seam.assert_done(outcome, linear)

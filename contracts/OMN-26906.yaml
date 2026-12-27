@@ -164,6 +164,16 @@ dod_evidence:
     reason: The label AC4 now names the running-image settings criterion on the live ticket (read 2026-12-27T04:50:27Z); that item's GitHub usage-row tests prove none of it and keep running unchanged
     retired_by: q-rsd-runsettings-0445
     retired_at: '2026-12-27T05:16:00Z'
+- id: dod-omn26906-unread-holds-beside-lab-pass
+  description: With a passing lab-pass receipt that covers the merge, an unread or malformed running-image setting writes no Done and names the setting, entered by run_ticket, the scheduled activity and run-once.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_sprint_closer_effect -q -k running_image_settings_from_store_unread_holds_beside_a_lab_receipt
+    cwd: .
 - id: dod-omn26906-running-image-integration-proof
   description: 'The pushed head ran the running-image settings tests on a lab host through the lab work runner and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.'
   source: manual
