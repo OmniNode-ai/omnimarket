@@ -2082,11 +2082,18 @@ def queue_second_reader_lines(
     lanes_since, until = lanes_window
     since = until - timedelta(seconds=int(declared["lookback_seconds"]))
     phrase = str(declared["phrase"])
+    watcher = env.get(WATCHER_STATE_ENV, "").strip() or str(state["watcher_state"])
+    prs = json.loads(Path(watcher).read_text(encoding="utf-8"))["prs"]
+    drafts = {
+        pr: ModelSecondReaderDraft.model_validate(record.get("facts") or {})
+        for pr, record in prs.items()
+    }
+    # No open draft, no one can be waiting: the ledger is not read.
+    if not any(d.draft and d.state.upper() == "OPEN" for d in drafts.values()):
+        return ()
     asking = _status_rows(
         rows_config, argv, since, until, ("MSG", "TERMINAL"), str(declared["term"])
     )
-    watcher = env.get(WATCHER_STATE_ENV, "").strip() or str(state["watcher_state"])
-    prs = json.loads(Path(watcher).read_text(encoding="utf-8"))["prs"]
 
     @functools.cache
     def claims() -> tuple[tuple[str, str, datetime], ...]:
@@ -2119,10 +2126,7 @@ def queue_second_reader_lines(
     result = second_reader_lines(
         ModelSecondReaderRequest(
             rows=tuple(ModelSecondReaderRow.model_validate(row) for row in asking),
-            drafts={
-                pr: ModelSecondReaderDraft.model_validate(record.get("facts") or {})
-                for pr, record in prs.items()
-            },
+            drafts=drafts,
             read_at=now(),
             max_lines=int(declared["max_lines_per_pass"]),
             phrase=phrase,
