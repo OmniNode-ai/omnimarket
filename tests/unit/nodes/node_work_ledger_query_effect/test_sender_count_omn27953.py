@@ -11,11 +11,13 @@ from __future__ import annotations
 import importlib
 import json
 import logging
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 import yaml
+from pydantic import ValidationError
 
 from omnimarket.models.work_ledger_query import EnumWorkLedgerQueryKind
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query_expiry import (
@@ -57,10 +59,26 @@ def _fresh_member_counts() -> None:
     work_ledger_sender_counts.member_sender_counts.cache_clear()
 
 
-def _member(clock: Clock) -> HandlerWorkLedgerQueryExpiry:
+def _member(
+    clock: Clock, contract_path: Path | None = None
+) -> HandlerWorkLedgerQueryExpiry:
     return HandlerWorkLedgerQueryExpiry(
-        now=clock, reader=FakeStateReader((claim_entity(),))
+        contract_path=contract_path,
+        now=clock,
+        reader=FakeStateReader((claim_entity(),)),
     )
+
+
+def _contract(tmp_path: Path, section: object) -> Path:
+    """The node's contract with ``section`` as its ``sender_counts`` (None drops it)."""
+    document = yaml.safe_load(CONTRACT.read_text())
+    if section is None:
+        del document["work_ledger_query"]["sender_counts"]
+    else:
+        document["work_ledger_query"]["sender_counts"] = section
+    path = tmp_path / "contract.yaml"
+    path.write_text(yaml.safe_dump(document))
+    return path
 
 
 def _ask(member: HandlerWorkLedgerQueryExpiry, **fields: object) -> object:
@@ -207,3 +225,137 @@ def test_sender_count_holds_the_requests_of_every_route_the_contract_declares(
     assert [s["counts"] for s in _summaries(caplog)] == [
         {route["operation"]: 1 for route in routes}
     ]
+
+
+def test_sender_count_line_says_which_window_it_covers_in_the_nodes_own_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """``since`` is the window's first request, ``until`` the request that closed it."""
+    window = load_sender_count_settings(CONTRACT).window_seconds
+    clock = Clock()
+    member = _member(clock)
+    closed = (NOW + timedelta(seconds=window + 7), NOW + timedelta(seconds=3 * window))
+    with caplog.at_level(logging.INFO):
+        _ask(member, sender="once")
+        _ask(member, sender="busiest")
+        _ask(member, sender="busiest")
+        clock.now = closed[0]
+        _ask(member, sender="second")
+        clock.now = closed[1]
+        _ask(member, sender="third")
+    lines = [r for r in caplog.records if r.getMessage().startswith(PREFIX)]
+    assert [r.getMessage() for r in lines] == [
+        f"{PREFIX}since={NOW.isoformat()} until={closed[0].isoformat()} total=3 "
+        'counts={"busiest": 2, "once": 1}',
+        f"{PREFIX}since={closed[0].isoformat()} until={closed[1].isoformat()} total=1 "
+        'counts={"second": 1}',
+    ]
+    assert {(r.name, r.levelno) for r in lines} == {
+        ("omnimarket.nodes.node_work_ledger_query_effect", logging.INFO)
+    }
+
+
+def test_sender_count_window_and_bound_are_the_ones_the_contract_declares(
+    caplog: pytest.LogCaptureFixture, tmp_path: Path
+) -> None:
+    contract = _contract(tmp_path, {"window_seconds": 5, "max_senders": 2})
+    clock = Clock()
+    member = _member(clock, contract)
+    with caplog.at_level(logging.INFO):
+        for sender in ("a", "b", "c", "d", "a"):
+            _ask(member, sender=sender)
+        clock.now = NOW + timedelta(seconds=4.9)
+        _ask(member, sender="b")
+        assert _summaries(caplog) == []
+        clock.now = NOW + timedelta(seconds=5)
+        _ask(member, sender="next")
+    assert _summaries(caplog) == [{"total": 6, "counts": {"a": 2, "b": 2, "other": 2}}]
+
+
+def test_sender_count_of_a_sender_named_other_takes_no_named_place(
+    caplog: pytest.LogCaptureFixture, tmp_path: Path
+) -> None:
+    contract = _contract(tmp_path, {"window_seconds": 5, "max_senders": 2})
+    clock = Clock()
+    member = _member(clock, contract)
+    with caplog.at_level(logging.INFO):
+        for sender in ("other", "a", "b", "c"):
+            _ask(member, sender=sender)
+        clock.now = NOW + timedelta(seconds=5)
+        _ask(member, sender="next")
+    assert _summaries(caplog) == [{"total": 4, "counts": {"other": 2, "a": 1, "b": 1}}]
+
+
+def test_sender_count_of_requests_served_at_once_loses_and_repeats_none(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A request that arrives while the line is written waits: one line, counted after it."""
+    window = load_sender_count_settings(CONTRACT).window_seconds
+    clock = Clock()
+    member = _member(clock)
+    threads: list[threading.Thread] = []
+
+    class AskWhileTheLineIsWritten(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            if threads or not record.getMessage().startswith(PREFIX):
+                return
+            threads.append(
+                threading.Thread(target=_ask, args=(member,), kwargs={"sender": "late"})
+            )
+            threads[0].start()
+            # Long enough to be counted when nothing holds it back.
+            threads[0].join(timeout=1.0)
+
+    during = AskWhileTheLineIsWritten()
+    logger = logging.getLogger("omnimarket.nodes.node_work_ledger_query_effect")
+    logger.addHandler(during)
+    try:
+        with caplog.at_level(logging.INFO):
+            _ask(member, sender="first")
+            clock.now = NOW + timedelta(seconds=window)
+            _ask(member, sender="second")
+            threads[0].join(timeout=30)
+            clock.now = NOW + timedelta(seconds=2 * window)
+            _ask(member, sender="third")
+    finally:
+        logger.removeHandler(during)
+    assert [s["counts"] for s in _summaries(caplog)] == [
+        {"first": 1},
+        {"second": 1, "late": 1},
+    ]
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        None,
+        {"window_seconds": 600},
+        {"max_senders": 256},
+        {"window_seconds": 0, "max_senders": 256},
+        {"window_seconds": float("inf"), "max_senders": 256},
+        {"window_seconds": 600, "max_senders": 0},
+        {"window_seconds": 600, "max_senders": 256, "window_minutes": 10},
+    ],
+)
+def test_sender_count_settings_that_are_missing_or_unusable_are_refused(
+    tmp_path: Path, section: object
+) -> None:
+    with pytest.raises(ValidationError):
+        load_sender_count_settings(_contract(tmp_path, section))
+
+
+def test_sender_count_settings_of_a_contract_with_no_query_section_are_refused(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "contract.yaml"
+    path.write_text("name: other\n")
+    with pytest.raises(ValidationError):
+        load_sender_count_settings(path)
+
+
+def test_sender_count_settings_take_the_smallest_window_and_bound(
+    tmp_path: Path,
+) -> None:
+    section = {"window_seconds": 0.5, "max_senders": 1}
+    settings = load_sender_count_settings(_contract(tmp_path, section))
+    assert settings.model_dump() == section
