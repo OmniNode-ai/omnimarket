@@ -143,7 +143,7 @@ dod_evidence:
     source: "manual"
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest src/omnimarket/nodes/node_delegation_escalation_decision_compute/tests/test_handler_escalation_decision.py -q --refuse-skips"
+        check_value: "uv run pytest src/omnimarket/nodes/node_delegation_escalation_decision_compute/tests/test_handler_escalation_decision.py -q -p tests.refuse_skips --refuse-skips"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC6"]
   - id: "dod-omn18831-integration-proof-decision-tests"
