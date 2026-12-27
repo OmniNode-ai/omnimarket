@@ -353,6 +353,7 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelLaneCensusSettings,
     ModelNodeUnreachableSettings,
     ModelOnexDevImageStaleSettings,
+    ModelPodRestartSettings,
     ModelStaleIndeterminateSettings,
 )
 from omnimarket.nodes.node_lab_alarm.protocols import (
@@ -731,15 +732,33 @@ def build_container_restarts_handler(
     )
 
 
+def _inmemory_pod_restart_reader(
+    settings: ModelPodRestartSettings,
+) -> ProtocolPodRestartReader:
+    return InMemoryPodRestartReader()
+
+
+def _runtime_pod_restart_reader(
+    settings: ModelPodRestartSettings,
+) -> ProtocolPodRestartReader:
+    return KubectlPodRestartReader(settings.kubectl_command)
+
+
+_POD_RESTART_READERS: dict[
+    str, Callable[[ModelPodRestartSettings], ProtocolPodRestartReader]
+] = {
+    "inmemory": _inmemory_pod_restart_reader,
+    "runtime": _runtime_pod_restart_reader,
+}
+
+
 def _pod_restart_reader(
     overlay: ModelLabAlarmOverlay, settings: ModelContainerRestartsSettings
 ) -> ProtocolPodRestartReader | None:
     """None when the settings declare no cluster; else the reader of the overlay's backend."""
     if settings.kubernetes is None:
         return None
-    if overlay.bus.backend == "inmemory":
-        return InMemoryPodRestartReader()
-    return KubectlPodRestartReader(settings.kubernetes.kubectl_command)
+    return _POD_RESTART_READERS[overlay.bus.backend](settings.kubernetes)
 
 
 def _inmemory_job_reader(settings: ModelFailedJobsSettings) -> ProtocolJobReader:
