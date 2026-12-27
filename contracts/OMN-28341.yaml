@@ -50,3 +50,11 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28341 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen python -m omnimarket.nodes.node_shape_ratchet_effect.runtime_shape_ratchet check --root .
     cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn28341-scenario-debt-new-node:
+    - label: AC1
+      criterion_hash: bb113b0f704f0dd4f1e1377711e49c6b639a9f24ec09e19732d0591acfcd11f0
+      proposed_by: lane=q-fw3028341-1611
+      accepted_by: lane=q-fwread9283-2354
+      accepted_at: '2026-12-27T00:33:54Z'
