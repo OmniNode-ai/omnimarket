@@ -473,3 +473,43 @@ def test_lab_host_reading_sender_reaches_the_declared_lane(
     # No host advertises on this bus, so the sender places nothing and says so.
     assert BusLabHostReader(contract).dispatch(job) is None
     assert connected == ["broker.example:9092"]
+
+
+@pytest.mark.parametrize(
+    ("edit_tracked_file", "verdict", "code"),
+    [(False, "VERIFIED", 0), (True, "SKIPPED", 1)],
+)
+def test_lab_host_reading_job_runs_a_detached_checkout_at_the_revision(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    edit_tracked_file: bool,
+    verdict: str,
+    code: int,
+) -> None:
+    """A lab job's tree has no upstream branch; a modified one is still refused."""
+    contract = committed_contract(tmp_path, "true")
+    loaded = json.loads(contract.read_text())
+    loaded["dod_evidence"][0]["checks"][0]["cwd"] = "."
+    contract.write_text(json.dumps(loaded))
+    repo = contract.parents[1]
+    (repo / "tracked.txt").write_text("a\n")
+    for args in (("add", "-A"), ("commit", "-q", "-m", "d"), ("checkout", "--detach")):
+        subprocess.run(
+            ["git", "-C", str(repo), *args],
+            check=True,
+            capture_output=True,
+            env=scrub_git_location_env(os.environ),
+        )
+    sha = resolve_contract_subject(contract).commit_sha
+    assert sha is not None
+    if edit_tracked_file:
+        (repo / "tracked.txt").write_text("b\n")
+    monkeypatch.chdir(repo)
+    argv = ["--ticket-id", TICKET, "--item-id", ITEM, "--contract-sha", sha]
+    argv += ["--contract-path", "contracts/OMN-28460.yaml"]
+
+    assert lab_item_main(argv) == code
+
+    reading = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert reading["verdict"] == verdict

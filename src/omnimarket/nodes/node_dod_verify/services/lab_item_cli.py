@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 """``lab-item``: the job a lab host runs to read one evidence item (OMN-28460).
 
-Run at the root of a checkout of the contract's revision. It executes the one
+Run at the root of a checkout of the contract's revision, which may be detached:
+that revision is what the checkout is compared against. It executes the one
 named item as a hosted verification does, sends nothing further, prints the
 reading as its last line and exits 0 only when the item read VERIFIED.
 """
@@ -39,6 +40,7 @@ def lab_item_main(argv: list[str]) -> int:
         return 2
     collector = EvidenceCollector()
     collector.only_item = args.item_id
+    collector.pin_checkout(Path.cwd(), args.contract_sha)
     try:
         results = collector.collect(args.ticket_id, args.contract_path)
     finally:

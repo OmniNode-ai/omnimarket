@@ -6652,6 +6652,18 @@ class EvidenceCollector:
         self._product_clone_pins = pins
         return pins
 
+    def pin_checkout(self, repo_root: Path, revision: str) -> None:
+        """Compare this checkout against ``revision``, the one a lab-item job was asked to read (OMN-28460).
+
+        A lab job's tree is detached, with no upstream to compare against. A tree that
+        lacks the revision, is behind it or has modified tracked files is still refused.
+        """
+        root = os.path.realpath(repo_root)
+        self._product_clone_pins = {
+            **self._load_product_clone_pins(),
+            root: ModelProductClonePin(repo_root=root, pinned_sha=revision),
+        }
+
     def _pinned_product_clone_resolution(
         self,
         cwd_path: Path,
