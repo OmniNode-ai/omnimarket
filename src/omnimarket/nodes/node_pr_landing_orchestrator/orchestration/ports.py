@@ -108,6 +108,13 @@ async def call_reducer(
     return result
 
 
+@runtime_checkable
+class ProtocolPrLandingGoalBindingSwitch(Protocol):
+    """Whether the stored setting lets a dispatch write its goal binding (OMN-28612)."""
+
+    def writes_goal_binding(self) -> bool: ...
+
+
 class LazyPrLandingReducer:
     """Use an explicitly injected reducer port; refuse an unwired default."""
 
@@ -132,6 +139,7 @@ __all__: list[str] = [
     "PrLandingPortUnavailableError",
     "ProtocolPrLandingArmGate",
     "ProtocolPrLandingGateFacts",
+    "ProtocolPrLandingGoalBindingSwitch",
     "ProtocolPrLandingHeadCheckClassifier",
     "ProtocolPrLandingReducer",
     "call_reducer",

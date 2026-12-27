@@ -42,6 +42,7 @@ from omnimarket.nodes.node_pr_arm_gate_compute.handlers.handler_arm_gate import 
     HandlerPrArmGate,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.container.container_inmemory import (
+    STORED_GOAL_BINDING_SWITCH,
     bind_reducer,
     bind_row_store,
 )
@@ -72,6 +73,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.outbox import (
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.ports import (
     ProtocolPrLandingArmGate,
     ProtocolPrLandingGateFacts,
+    ProtocolPrLandingGoalBindingSwitch,
     ProtocolPrLandingHeadCheckClassifier,
     ProtocolPrLandingReducer,
 )
@@ -99,6 +101,9 @@ class HandlerPrLandingOrchestrator:
         config: PrLandingOrchestratorConfig | None = None,
         store: ProtocolPrLandingRowStore | None = None,
         gate_facts: ProtocolPrLandingGateFacts | None = None,
+        goal_binding_switch: ProtocolPrLandingGoalBindingSwitch = (
+            STORED_GOAL_BINDING_SWITCH
+        ),
     ) -> None:
         # OMN-20866: the contract's landing_config, not a code default, decides
         # each repository's mode; an explicit config is for tests only.
@@ -113,6 +118,7 @@ class HandlerPrLandingOrchestrator:
             if classifier is not None
             else TriageHeadCheckClassifier(),
             gate_facts=gate_facts,
+            goal_binding=goal_binding_switch,
         )
         self._local_store: ProtocolPrLandingRowStore = (
             store if store is not None else bind_row_store()

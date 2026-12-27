@@ -92,6 +92,10 @@ from omnimarket.models.pr_landing_github.model_landing_frozen_triple import (
 )
 from omnimarket.models.pr_landing_github_failure_reason_rules import NO_REQUEST_REASONS
 from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
+from omnimarket.models.pr_landing_goal.model_pr_landing_goal_binding import (
+    ModelPrLandingGoalBinding,
+    judgment_identity,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_arm_method import (
     EnumPrLandingArmMethod,
 )
@@ -173,6 +177,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.outbox import (
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.ports import (
     ProtocolPrLandingArmGate,
     ProtocolPrLandingGateFacts,
+    ProtocolPrLandingGoalBindingSwitch,
     ProtocolPrLandingHeadCheckClassifier,
     ProtocolPrLandingReducer,
     call_reducer,
@@ -351,6 +356,8 @@ class PrLandingOrchestratorPorts:
     # The read of the ledger gate facts; None withholds every green head of a
     # config that declares the gate (fail closed).
     gate_facts: ProtocolPrLandingGateFacts | None = None
+    # The stored switch of the goal binding; None writes none (OMN-28612).
+    goal_binding: ProtocolPrLandingGoalBindingSwitch | None = None
 
 
 @dataclass(frozen=True)
@@ -875,6 +882,30 @@ class _Leg:
         self.row = self.row.model_copy(update={"write_refusal": refusal})
         return True
 
+    def _goal_binding(
+        self, intent: ModelPrLandingIntent, generation: int
+    ) -> ModelPrLandingGoalBinding | None:
+        """The binding of this dispatch: only an arm or enqueue the goal admitted."""
+        judged = self.row.goal
+        switch = self.ports.goal_binding
+        if (
+            switch is None
+            or self.config.goal_fact_max_age is None
+            or intent.kind not in _LANDING_WRITE_KINDS
+            or intent.target_pr is not None
+            or judged is None
+            or judged.head_sha != intent.head_sha
+            or not switch.writes_goal_binding()
+        ):
+            return None
+        return ModelPrLandingGoalBinding(
+            generation=generation,
+            judgment_id=judgment_identity(judged),
+            repository=judged.repository,
+            pr_number=judged.pr_number,
+            head_sha=judged.head_sha,
+        )
+
     def _send(self, intent: ModelPrLandingIntent, *, read_id: int | None) -> None:
         if self.refuse_moved(intent):
             # Never sent; like a failed arm, the row is left to its bound.
@@ -882,7 +913,7 @@ class _Leg:
         row = self.row
         number = row.dispatches + 1
         correlation = effect_correlation_id(row.landing_key, number, intent)
-        request = self._request(intent, correlation)
+        request = self._request(intent, correlation, generation=number)
         self.row = row.model_copy(
             update={
                 "dispatches": number,
@@ -891,6 +922,8 @@ class _Leg:
                     intent=intent,
                     read_id=read_id,
                     sent_at=self.now,
+                    # One object in one write: the flight holds what was sent.
+                    goal_binding=request.goal_binding if request else None,
                 ),
             }
         )
@@ -902,7 +935,7 @@ class _Leg:
             self.row = self.row.model_copy(update={"effect_in_flight": None})
 
     def _request(
-        self, intent: ModelPrLandingIntent, correlation: UUID
+        self, intent: ModelPrLandingIntent, correlation: UUID, *, generation: int
     ) -> ModelPrLandingGithubRequest | None:
         row = self.row
         landing = row.landing
@@ -963,6 +996,9 @@ class _Leg:
             and operation is not EnumPrLandingGithubOperation.READ_PR_STATE
         ):
             return None
+        binding = self._goal_binding(intent, generation)
+        if binding is not None:
+            fields["goal_binding"] = binding
         return ModelPrLandingGithubRequest.model_validate(fields)
 
     # ------------------------------------------------------------------- bound
@@ -1283,6 +1319,13 @@ def match_in_flight(
         or message.pr_number != row.pr_number
         or message.operation is not _OPERATION_BY_KIND.get(intent.kind)
         or message.head_sha != head
+    ):
+        return None
+    # A command must be the one this dispatch bound, or unbound like it. A
+    # reply carries no binding and is never asked for one (OMN-28612).
+    if (
+        isinstance(message, ModelPrLandingGithubRequest)
+        and message.goal_binding != in_flight.goal_binding
     ):
         return None
     if (
