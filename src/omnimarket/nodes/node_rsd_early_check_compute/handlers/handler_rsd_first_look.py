@@ -51,8 +51,8 @@ def _has_doubled_id(text: str | None) -> bool:
         return False
     try:
         parsed = yaml.safe_load(text)
-    except yaml.YAMLError:
-        return False
+    except (yaml.YAMLError, ValueError, TypeError, RecursionError):
+        return False  # the rule meets the same text and its failure is the fault
     if not isinstance(parsed, dict):
         return False
     evidence = parsed.get("dod_evidence")

@@ -414,3 +414,10 @@ def test_not_judged_changes_nothing_of_the_hand_over(tmp_path, capsys):
     assert (binds_command(argv), capsys.readouterr().out) == before
     assert before[0] == 1
     assert (root / "contracts" / "OMN-999.yaml").read_text() == bad
+
+
+def test_not_judged_a_value_the_yaml_reader_cannot_build_is_still_stored(tmp_path):
+    record = _call(tmp_path, head_text="d: 2026-13-45\n")
+    assert record["outcome"] == "not_judged"
+    assert record["reason"].startswith("observer fault: ")
+    assert _stored(tmp_path) == [record]
