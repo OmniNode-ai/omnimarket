@@ -337,7 +337,7 @@ class TestDelegationHandler:
         write_calls = _delegation_write_calls(mock_db)
         assert len(write_calls) == 2
         args = write_calls[-1].args
-        assert "ON CONFLICT (correlation_id) DO UPDATE SET" in args[0]
+        assert "ON CONFLICT (tenant_id, correlation_id) DO UPDATE SET" in args[0]
         assert "c65f5188-4250-4b42-8a45-b9e355b207ee" in args
         assert "Qwen3.6-27B-MTP-IQ4_XS.gguf" in args
         assert "Write focused pytest coverage for the projection reducer." in args
@@ -532,7 +532,7 @@ class TestDelegationHandler:
         assert "tokens_input" in args[0]
         assert "quality_gates_checked_jsonb" in args[0]
         assert "quality_gates_failed_jsonb" in args[0]
-        assert "ON CONFLICT (correlation_id) DO UPDATE SET" in args[0]
+        assert "ON CONFLICT (tenant_id, correlation_id) DO UPDATE SET" in args[0]
         assert "4ae8556b-af7c-4e85-a7f5-9388d60cebb5" in args
         assert "19ee51d6-d275-4642-8cb5-19cdce2af447" in args
         assert _DELEGATE_SKILL_TEST_MODEL in args

@@ -428,10 +428,11 @@ class TestQualityGateResultWriterParity:
         insert_call = _last_delegation_write(mock_db)
         sql = str(insert_call.args[0])
         insert_columns, update_clause = sql.split("ON CONFLICT", 1)
+        # OMN-28615: the conflict target names tenant_id; only SET rewrites.
+        update_clause = update_clause.split(" DO UPDATE SET ", 1)[1]
         update_clause = update_clause.split(" RETURNING ", 1)[0]
         updated_columns = {
-            part.split("=", 1)[0].strip()
-            for part in update_clause.split("DO UPDATE SET", 1)[1].split(",")
+            part.split("=", 1)[0].strip() for part in update_clause.split(",")
         }
         assert updated_columns == {"score_source", "writer_identity", "written_at"}
         for column in ("tenant_id", "timestamp", "task_type", "delegated_to"):
