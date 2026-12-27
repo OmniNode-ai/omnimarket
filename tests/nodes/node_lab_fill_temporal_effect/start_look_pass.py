@@ -10,6 +10,7 @@ import io
 import json
 import shutil
 import sys
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_start_look import (
+    HandlerStartLook,
+)
 
 NOW = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
 ON: dict[str, object] = {
@@ -56,11 +60,11 @@ BRIEFS = {
 }
 
 
-def line(lane: str, brief: str, ticket: str) -> str:
+def line(lane: str, brief: str, ticket: str, pr: str = "-") -> str:
     quoted = "".join(f"> - [ ] AC{n}: invented -- falsifier: `t`\n" for n in (1, 2, 3))
     brief = f"## Task\nfix a\nticket-criteria: {ticket}\n{quoted}{brief}"
     return lane_queue.ModelLaneQueueLine(
-        lane=lane, ticket=ticket, repo="omnimarket", host="lab", pr="-", brief=brief
+        lane=lane, ticket=ticket, repo="omnimarket", host="lab", pr=pr, brief=brief
     ).raw
 
 
@@ -74,6 +78,7 @@ class Pass:
         *,
         setting: dict[str, object] | None = ON,
         briefs: dict[str, str] | None = None,
+        prs: dict[str, str] | None = None,
     ) -> None:
         shutil.rmtree(root, ignore_errors=True)
         root.mkdir(parents=True)
@@ -88,7 +93,7 @@ class Pass:
         )
         self.queue.enqueue_documents(
             {
-                lane: line(lane, brief, f"OMN-{index}")
+                lane: line(lane, brief, f"OMN-{index}", (prs or {}).get(lane, "-"))
                 for index, (lane, brief) in enumerate(briefs.items(), start=1)
             }
         )
@@ -203,3 +208,29 @@ class Pass:
         path = Path(self.config["task_dir"]) / "start-look.jsonl"
         lines = path.read_text().splitlines() if path.is_file() else []
         return sorted(lines, key=lambda each: str(json.loads(each)["lane"]))
+
+
+def place_with_a_look_that_never_returns(root: Path) -> None:
+    """Run as its own process: place every job while each look hangs for good, then let the process end."""
+    monkeypatch = pytest.MonkeyPatch()
+    entered = threading.Semaphore(0)
+
+    def hang(*_: object) -> None:
+        entered.release()
+        threading.Event().wait()
+
+    monkeypatch.setattr(HandlerStartLook, "handle", hang)
+    run = Pass(monkeypatch, root)
+    run.place()
+    for _ in run.sends:
+        assert entered.acquire(timeout=30)
+    print(
+        json.dumps(
+            [send["argv"][send["argv"].index("--lane") + 1] for send in run.sends]
+        ),
+        flush=True,
+    )
+
+
+if __name__ == "__main__":
+    place_with_a_look_that_never_returns(Path(sys.argv[1]))

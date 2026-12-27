@@ -206,3 +206,29 @@ def test_start_look_exact_inputs_the_reader_counts_from_the_rows_file(
     count = json.loads(capsys.readouterr().out)
     assert (count["starts"], count["not_judged"]) == (2, 1)
     assert [each["lane"] for each in count["unknown"]] == ["q-z"]
+
+
+def test_start_look_exact_inputs_continued_follows_the_line_pull_request(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    run = Pass(monkeypatch, tmp_path / "root", prs={"q-b": "omnimarket#9001"})
+    captured: dict[str, bool] = {}
+
+    def wrapper(self: HandlerStartLook, request: ModelStartLookInput) -> object:
+        captured[request.lane] = request.continued
+        return _HANDLE(self, request)
+
+    monkeypatch.setattr(HandlerStartLook, "handle", wrapper)
+    run.seen()
+    rows = rows_of(run)
+    assert captured == {"q-a": False, "q-b": True, "q-c": False}
+    expected = {"q-a": "agrees", "q-b": "not_judged", "q-c": "agrees"}
+    for row in rows:
+        findings = row["findings"]
+        assert isinstance(findings, list)
+        difference = next(
+            finding
+            for finding in findings
+            if isinstance(finding, dict) and finding.get("question") == "difference"
+        )
+        assert difference["verdict"] == expected[row["lane"]]

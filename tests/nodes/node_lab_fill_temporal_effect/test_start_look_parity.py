@@ -7,7 +7,9 @@ from __future__ import annotations
 import errno
 import hashlib
 import importlib.abc
+import json
 import os
+import subprocess
 import sys
 from collections.abc import Sequence
 from importlib.machinery import ModuleSpec
@@ -30,6 +32,9 @@ from .start_look_pass import ON, Pass
 pytestmark = pytest.mark.unit
 
 MODULE = look_module.__name__
+
+#: The time limit of the whole child process, its imports included.
+PASS_MUST_END_SECONDS = 120
 
 
 def without_look(monkeypatch: pytest.MonkeyPatch, root: Path) -> dict[str, Any]:
@@ -196,3 +201,29 @@ def test_start_look_changes_nothing_when_the_text_changes_after_the_look(
         rows = run.row_lines()
     assert hashlib.sha256(before).hexdigest() in rows[0]
     assert len(rows) == 3
+
+
+def test_start_look_changes_nothing_when_a_look_never_returns_and_the_pass_still_ends(
+    tmp_path: Path,
+) -> None:
+    try:
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "tests.nodes.node_lab_fill_temporal_effect.start_look_pass",
+                str(tmp_path / "root"),
+            ],
+            cwd=Path(__file__).parents[3],
+            capture_output=True,
+            text=True,
+            timeout=PASS_MUST_END_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        pytest.fail(
+            f"pass did not end within {PASS_MUST_END_SECONDS} seconds "
+            "when a look never returns"
+        )
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout.splitlines()[-1]) == ["q-a", "q-b", "q-c"]
