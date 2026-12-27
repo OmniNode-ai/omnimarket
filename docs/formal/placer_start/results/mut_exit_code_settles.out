@@ -1,0 +1,350 @@
+Parsing file PlacerStart.tla
+Parsing file Integers.tla (Integers.tla)
+Parsing file FiniteSets.tla (FiniteSets.tla)
+Parsing file Naturals.tla (Naturals.tla)
+Parsing file Sequences.tla (Sequences.tla)
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module PlacerStart
+Linting of module PlacerStart
+Computing initial states...
+Error: Invariant OnlyReceiptSettles is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ line = [ att |-> 1,
+  gen |-> 0,
+  dig |-> [text |-> "a", rev |-> 1],
+  owner |-> "none",
+  lapsed |-> FALSE,
+  mark |-> [att |-> 0, gen |-> 0, dig |-> [text |-> "a", rev |-> 1]],
+  reads |-> 0,
+  state |-> "open" ]
+/\ g = {}
+/\ pl = [ p1 |->
+      [ gen |-> 0,
+        pc |-> "idle",
+        read |->
+            [gen |-> 0, dig |-> [text |-> "a", rev |-> 1], same |-> FALSE] ],
+  p2 |->
+      [ gen |-> 0,
+        pc |-> "idle",
+        read |->
+            [gen |-> 0, dig |-> [text |-> "a", rev |-> 1], same |-> FALSE] ] ]
+/\ copy = "none"
+/\ crashes = 0
+/\ sends = << [ att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     by |-> "none",
+     st |-> "none",
+     rcpt |-> "none",
+     ans |-> "none" ],
+   [ att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     by |-> "none",
+     st |-> "none",
+     rcpt |-> "none",
+     ans |-> "none" ] >>
+
+State 2: <Lease("p1") line 84, col 3 to line 90, col 39 of module PlacerStart>
+/\ line = [ att |-> 1,
+  gen |-> 1,
+  dig |-> [text |-> "a", rev |-> 1],
+  owner |-> "p1",
+  lapsed |-> FALSE,
+  mark |-> [att |-> 0, gen |-> 0, dig |-> [text |-> "a", rev |-> 1]],
+  reads |-> 0,
+  state |-> "open" ]
+/\ g = {}
+/\ pl = [ p1 |->
+      [ gen |-> 1,
+        pc |-> "leased",
+        read |->
+            [gen |-> 0, dig |-> [text |-> "a", rev |-> 1], same |-> FALSE] ],
+  p2 |->
+      [ gen |-> 0,
+        pc |-> "idle",
+        read |->
+            [gen |-> 0, dig |-> [text |-> "a", rev |-> 1], same |-> FALSE] ] ]
+/\ copy = "none"
+/\ crashes = 0
+/\ sends = << [ att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     by |-> "none",
+     st |-> "none",
+     rcpt |-> "none",
+     ans |-> "none" ],
+   [ att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     by |-> "none",
+     st |-> "none",
+     rcpt |-> "none",
+     ans |-> "none" ] >>
+
+State 3: <Read("p1") line 106, col 3 to line 109, col 48 of module PlacerStart>
+/\ line = [ att |-> 1,
+  gen |-> 1,
+  dig |-> [text |-> "a", rev |-> 1],
+  owner |-> "p1",
+  lapsed |-> FALSE,
+  mark |-> [att |-> 0, gen |-> 0, dig |-> [text |-> "a", rev |-> 1]],
+  reads |-> 0,
+  state |-> "open" ]
+/\ g = {}
+/\ pl = [ p1 |->
+      [ gen |-> 1,
+        pc |-> "read",
+        read |->
+            [gen |-> 1, dig |-> [text |-> "a", rev |-> 1], same |-> TRUE] ],
+  p2 |->
+      [ gen |-> 0,
+        pc |-> "idle",
+        read |->
+            [gen |-> 0, dig |-> [text |-> "a", rev |-> 1], same |-> FALSE] ] ]
+/\ copy = "none"
+/\ crashes = 0
+/\ sends = << [ att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     by |-> "none",
+     st |-> "none",
+     rcpt |-> "none",
+     ans |-> "none" ],
+   [ att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     by |-> "none",
+     st |-> "none",
+     rcpt |-> "none",
+     ans |-> "none" ] >>
+
+State 4: <Mark("p1") line 112, col 3 to line 124, col 39 of module PlacerStart>
+/\ line = [ att |-> 1,
+  gen |-> 1,
+  dig |-> [text |-> "a", rev |-> 1],
+  owner |-> "p1",
+  lapsed |-> FALSE,
+  mark |-> [att |-> 1, gen |-> 1, dig |-> [text |-> "a", rev |-> 1]],
+  reads |-> 0,
+  state |-> "open" ]
+/\ g = {}
+/\ pl = [ p1 |->
+      [ gen |-> 1,
+        pc |-> "marked",
+        read |->
+            [gen |-> 1, dig |-> [text |-> "a", rev |-> 1], same |-> FALSE] ],
+  p2 |->
+      [ gen |-> 0,
+        pc |-> "idle",
+        read |->
+            [gen |-> 0, dig |-> [text |-> "a", rev |-> 1], same |-> FALSE] ] ]
+/\ copy = "none"
+/\ crashes = 0
+/\ sends = << [ att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     by |-> "none",
+     st |-> "none",
+     rcpt |-> "none",
+     ans |-> "none" ],
+   [ att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     by |-> "none",
+     st |-> "none",
+     rcpt |-> "none",
+     ans |-> "none" ] >>
+
+State 5: <Send("p1",1) line 145, col 3 to line 148, col 38 of module PlacerStart>
+/\ line = [ att |-> 1,
+  gen |-> 1,
+  dig |-> [text |-> "a", rev |-> 1],
+  owner |-> "p1",
+  lapsed |-> FALSE,
+  mark |-> [att |-> 1, gen |-> 1, dig |-> [text |-> "a", rev |-> 1]],
+  reads |-> 0,
+  state |-> "open" ]
+/\ g = {}
+/\ pl = [ p1 |->
+      [ gen |-> 1,
+        pc |-> "sent",
+        read |->
+            [gen |-> 1, dig |-> [text |-> "a", rev |-> 1], same |-> FALSE] ],
+  p2 |->
+      [ gen |-> 0,
+        pc |-> "idle",
+        read |->
+            [gen |-> 0, dig |-> [text |-> "a", rev |-> 1], same |-> FALSE] ] ]
+/\ copy = "none"
+/\ crashes = 0
+/\ sends = << [ att |-> 1,
+     gen |-> 1,
+     dig |-> [text |-> "a", rev |-> 1],
+     by |-> "p1",
+     st |-> "inflight",
+     rcpt |-> "none",
+     ans |-> "none" ],
+   [ att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     by |-> "none",
+     st |-> "none",
+     rcpt |-> "none",
+     ans |-> "none" ] >>
+
+State 6: <Claim(1) line 236, col 3 to line 238, col 45 of module PlacerStart>
+/\ line = [ att |-> 1,
+  gen |-> 1,
+  dig |-> [text |-> "a", rev |-> 1],
+  owner |-> "p1",
+  lapsed |-> FALSE,
+  mark |-> [att |-> 1, gen |-> 1, dig |-> [text |-> "a", rev |-> 1]],
+  reads |-> 0,
+  state |-> "open" ]
+/\ g = {}
+/\ pl = [ p1 |->
+      [ gen |-> 1,
+        pc |-> "sent",
+        read |->
+            [gen |-> 1, dig |-> [text |-> "a", rev |-> 1], same |-> FALSE] ],
+  p2 |->
+      [ gen |-> 0,
+        pc |-> "idle",
+        read |->
+            [gen |-> 0, dig |-> [text |-> "a", rev |-> 1], same |-> FALSE] ] ]
+/\ copy = "none"
+/\ crashes = 0
+/\ sends = << [ att |-> 1,
+     gen |-> 1,
+     dig |-> [text |-> "a", rev |-> 1],
+     by |-> "p1",
+     st |-> "claimed",
+     rcpt |-> "none",
+     ans |-> "none" ],
+   [ att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     by |-> "none",
+     st |-> "none",
+     rcpt |-> "none",
+     ans |-> "none" ] >>
+
+State 7: <Start(1) line 246, col 3 to line 248, col 45 of module PlacerStart>
+/\ line = [ att |-> 1,
+  gen |-> 1,
+  dig |-> [text |-> "a", rev |-> 1],
+  owner |-> "p1",
+  lapsed |-> FALSE,
+  mark |-> [att |-> 1, gen |-> 1, dig |-> [text |-> "a", rev |-> 1]],
+  reads |-> 0,
+  state |-> "open" ]
+/\ g = {}
+/\ pl = [ p1 |->
+      [ gen |-> 1,
+        pc |-> "sent",
+        read |->
+            [gen |-> 1, dig |-> [text |-> "a", rev |-> 1], same |-> FALSE] ],
+  p2 |->
+      [ gen |-> 0,
+        pc |-> "idle",
+        read |->
+            [gen |-> 0, dig |-> [text |-> "a", rev |-> 1], same |-> FALSE] ] ]
+/\ copy = "none"
+/\ crashes = 0
+/\ sends = << [ att |-> 1,
+     gen |-> 1,
+     dig |-> [text |-> "a", rev |-> 1],
+     by |-> "p1",
+     st |-> "running",
+     rcpt |-> "none",
+     ans |-> "none" ],
+   [ att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     by |-> "none",
+     st |-> "none",
+     rcpt |-> "none",
+     ans |-> "none" ] >>
+
+State 8: <Answer(1) line 263, col 3 to line 266, col 42 of module PlacerStart>
+/\ line = [ att |-> 1,
+  gen |-> 1,
+  dig |-> [text |-> "a", rev |-> 1],
+  owner |-> "p1",
+  lapsed |-> FALSE,
+  mark |-> [att |-> 1, gen |-> 1, dig |-> [text |-> "a", rev |-> 1]],
+  reads |-> 0,
+  state |-> "open" ]
+/\ g = {}
+/\ pl = [ p1 |->
+      [ gen |-> 1,
+        pc |-> "sent",
+        read |->
+            [gen |-> 1, dig |-> [text |-> "a", rev |-> 1], same |-> FALSE] ],
+  p2 |->
+      [ gen |-> 0,
+        pc |-> "idle",
+        read |->
+            [gen |-> 0, dig |-> [text |-> "a", rev |-> 1], same |-> FALSE] ] ]
+/\ copy = "none"
+/\ crashes = 0
+/\ sends = << [ att |-> 1,
+     gen |-> 1,
+     dig |-> [text |-> "a", rev |-> 1],
+     by |-> "p1",
+     st |-> "running",
+     rcpt |-> "none",
+     ans |-> "got" ],
+   [ att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     by |-> "none",
+     st |-> "none",
+     rcpt |-> "none",
+     ans |-> "none" ] >>
+
+State 9: <SettleOnExit("p1",1) line 216, col 3 to line 221, col 39 of module PlacerStart>
+/\ line = [ att |-> 1,
+  gen |-> 1,
+  dig |-> [text |-> "a", rev |-> 1],
+  owner |-> "p1",
+  lapsed |-> FALSE,
+  mark |-> [att |-> 1, gen |-> 1, dig |-> [text |-> "a", rev |-> 1]],
+  reads |-> 0,
+  state |-> "done" ]
+/\ g = {"noReceipt"}
+/\ pl = [ p1 |->
+      [ gen |-> 1,
+        pc |-> "sent",
+        read |->
+            [gen |-> 1, dig |-> [text |-> "a", rev |-> 1], same |-> FALSE] ],
+  p2 |->
+      [ gen |-> 0,
+        pc |-> "idle",
+        read |->
+            [gen |-> 0, dig |-> [text |-> "a", rev |-> 1], same |-> FALSE] ] ]
+/\ copy = "none"
+/\ crashes = 0
+/\ sends = << [ att |-> 1,
+     gen |-> 1,
+     dig |-> [text |-> "a", rev |-> 1],
+     by |-> "p1",
+     st |-> "running",
+     rcpt |-> "none",
+     ans |-> "got" ],
+   [ att |-> 0,
+     gen |-> 0,
+     dig |-> [text |-> "a", rev |-> 1],
+     by |-> "none",
+     st |-> "none",
+     rcpt |-> "none",
+     ans |-> "none" ] >>
+
+10349 states generated, 4265 distinct states found, 2406 states left on queue.
+The depth of the complete state graph search is 9.
+exit=12
