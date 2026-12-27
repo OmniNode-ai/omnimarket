@@ -17,12 +17,25 @@ from typing import Any
 import pytest
 
 from omnimarket.models.lane_settlement import ModelOpenClaim
+from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    HandlerFloorFillWorkQueue,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect import runtime_lane_queue_fill
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
     ModelLaneQueueLimits,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     ModelLaneRows,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect import runtime_fill_tick
+from tests.nodes.node_lane_fill_tick_effect.test_floor_backfill import (
+    T0 as FLOOR_T0,
+)
+from tests.nodes.node_lane_fill_tick_effect.test_floor_backfill import (
+    _issue,
+)
+from tests.nodes.node_lane_fill_tick_effect.test_floor_backfill import (
+    _Lab as _FloorLab,
 )
 from tests.nodes.node_lane_fill_tick_effect.test_lane_fill_tick import (
     T0,
@@ -55,6 +68,20 @@ class _Claimed(_Lab):
 
     def _read_lanes(self, since: datetime, until: datetime, /) -> ModelLaneRows:
         return super()._read_lanes(since, until)._replace(remote_claims=self._claims)
+
+
+class _ClaimedUnderFloor(_FloorLab):
+    """A pass under the floor with nothing queued, one remote CLAIM five minutes old and a snapshot to derive from."""
+
+    def _read_lanes(self, since: datetime, until: datetime, /) -> ModelLaneRows:
+        claim = ModelOpenClaim(
+            lane="sent-0",
+            at=FLOOR_T0 - timedelta(minutes=5),
+            host="h",
+            run="rlane-sent-0",
+            ticket="OMN-9",
+        )
+        return super()._read_lanes(since, until)._replace(remote_claims=(claim,))
 
 
 def _limits(monkeypatch: pytest.MonkeyPatch, queue_low_seconds: int | None) -> None:
@@ -119,3 +146,61 @@ def test_queue_low_is_off_while_the_store_holds_no_warning_time(
     lab = _Claimed(tmp_path, (1, 10, 20, 30, 50), running=30)
     assert lab.run() == 0
     assert "QUEUE-LOW" not in capsys.readouterr().out
+
+
+def test_queue_low_counts_the_lines_the_floor_step_stores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Nothing is stored against 1 placement until the floor step stores 2 lines, which cover it."""
+    _limits(monkeypatch, 3600)
+    lab = _ClaimedUnderFloor(tmp_path, [_issue(9001), _issue(9002)])
+    assert lab.run() == 0
+    out = capsys.readouterr().out
+    assert "BACKFILL stored=2" in out
+    assert "QUEUE-LOW" not in out
+    assert lab.kept()["queue_low"] is None
+
+
+def test_queue_low_cuts_the_warning_time_to_the_lane_rows_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The lane rows reach 10800 s back, so a stored warning time of a day is printed as that."""
+    _limits(monkeypatch, 86400)
+    lab = _Claimed(tmp_path, (1, 10, 20, 30, 50), running=30)
+    assert lab.run() == 0
+    assert "QUEUE-LOW stored=3 placements=5 seconds=10800" in capsys.readouterr().out
+
+
+def test_queue_low_is_silent_when_the_stored_lines_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The store fails the one read after the floor step: the pass still prints FILL, and no warning."""
+    _limits(monkeypatch, 3600)
+    failing: list[bool] = []
+    pending = HandlerFloorFillWorkQueue.pending
+    stage_writer = runtime_fill_tick.stage_writer
+
+    def arming_stage_writer(*args: Any) -> Any:
+        write = stage_writer(*args)
+
+        def stage(text: str) -> None:
+            write(text)
+            if text.startswith("backfill-done"):
+                failing.append(True)
+
+        return stage
+
+    def read(queue: HandlerFloorFillWorkQueue, *rows: Any) -> Any:
+        if failing:
+            failing.clear()
+            raise RuntimeError("store read refused")
+        return pending(queue, *rows)
+
+    monkeypatch.setattr(runtime_fill_tick, "stage_writer", arming_stage_writer)
+    monkeypatch.setattr(HandlerFloorFillWorkQueue, "pending", read)
+    lab = _Claimed(tmp_path, (1, 10, 20, 30, 50), running=30)
+    assert lab.run() == 0
+    captured = capsys.readouterr()
+    assert captured.out.startswith("FILL running=30")
+    assert "QUEUE-LOW" not in captured.out
+    assert "STORED-UNREAD RuntimeError: store read refused" in captured.err
