@@ -56,7 +56,7 @@ dod_evidence:
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
-        check_value: 'uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-22403 -- uv run --frozen pytest tests/ci/test_repo_evidence_caller_workflow.py -q --no-cov -k "local_done_gate or every_repo_contract_binds"'
+        check_value: 'uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-22403 --bus-lane dev -- uv run --frozen pytest tests/ci/test_repo_evidence_caller_workflow.py -q --no-cov -k "local_done_gate or every_repo_contract_binds"'
         cwd: "."
   - id: "dod-omn22403-ac1-accepted-20261124t0345z"
     description: "AC1: contract_binds_violations on the #4918 OMN-22159 shape with binds_ac [AC3] on the local_done_gate item returns exactly the recorded refusal violation."

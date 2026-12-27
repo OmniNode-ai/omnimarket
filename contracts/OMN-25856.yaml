@@ -350,6 +350,15 @@ dod_evidence:
     reason: The ticket now carries six criteria, AC1 to AC6, and AC13 is not among them; the criterion is gone from the ticket and no criterion replaces it.
     retired_by: q-auto7157-0626
     retired_at: '2026-12-04T06:40:00Z'
+- id: dod-omn25856-three-more-lab-work-checks
+  description: The integration proofs of OMN-22164, OMN-22403 and OMN-26887 name the dev bus lane and pass a direct executable the lab worker supports. At the merge base the first two named no bus lane and the third ran sh, so the local Done gate failed all three. It does not show that any of them reached Done.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn25856_lab_work_checks_bus_lane.py -q --no-cov -n 0 -p no:randomly -k "22164 or 22403 or 26887"
+    cwd: .
 - id: dod-omn25856-closer-lab-work-checks-bus-lane
   description: The closer's integration proofs name the dev bus lane in the onex options and pass a direct executable the lab worker supports. The test checks ten contracts and rejects a missing or misplaced lane, an env wrapper, and an unsupported executable.
   source: manual

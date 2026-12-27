@@ -25,6 +25,8 @@ pytestmark = pytest.mark.unit
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
 TICKETS = (
+    "OMN-22164",
+    "OMN-22403",
     "OMN-25827",
     "OMN-25856",
     "OMN-25912",
@@ -35,6 +37,7 @@ TICKETS = (
     "OMN-26534",
     "OMN-26678",
     "OMN-26726",
+    "OMN-26887",
 )
 
 
