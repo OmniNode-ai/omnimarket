@@ -1,0 +1,314 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""A draft whose lane asked for a second reader gets one stored reading line from the plan step (OMN-27838)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
+
+from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    HandlerFloorFillWorkQueue,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
+    InMemoryFloorStateStore,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect import (
+    runtime_lane_queue_fill as fill,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+
+pytestmark = pytest.mark.unit
+
+PR = "omnimarket#7"
+LANE_STEM = "reading2-omnimarket-7-"
+ASK = "wants a second reader from another lane"
+REMOTE = "actor=script:onex-remote-lane | host=h1 | run=r1"
+
+_READER = """
+import json, sys
+rows = json.load(open(sys.argv[1]))
+query = json.loads(sys.stdin.read())
+kept = [
+    r for r in rows
+    if r["row_type"] in query["kinds"] and query.get("term", "") in r["raw_row"]
+]
+print(json.dumps({"status": "ok", "truncated": False, "rows": kept}))
+"""
+
+
+def _git(clone: Path, *args: str) -> str:
+    return subprocess.run(
+        [
+            "git",
+            "-C",
+            str(clone),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "core.hooksPath=/dev/null",
+            *args,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=scrub_git_location_env(os.environ),
+    ).stdout.strip()
+
+
+def _binding(accepted_by: str | None) -> dict[str, str]:
+    record = {"label": "AC1", "criterion_hash": "a" * 64, "proposed_by": "lane=q-built"}
+    if accepted_by:
+        record |= {"accepted_by": accepted_by, "accepted_at": "2026-01-01T00:00:00Z"}
+    return record
+
+
+class _Draft:
+    """A registry root with one clone, one open draft at a head, and a ledger."""
+
+    def __init__(self, root: Path, contract: dict[str, Any] | None = None) -> None:
+        self.root = root
+        clone = root / "omnimarket"
+        clone.mkdir()
+        _git(clone, "init", "-q", "-b", "dev")
+        _git(clone, "commit", "-q", "--allow-empty", "-m", "base")
+        _git(clone, "update-ref", "refs/remotes/origin/dev", "HEAD")
+        document = contract or {
+            "delivers": ["AC1"],
+            "dod_evidence": [{"id": "d", "ac_bindings": [_binding(None)]}],
+        }
+        (clone / "contracts").mkdir()
+        (clone / "contracts" / "OMN-1.yaml").write_text(yaml.safe_dump(document))
+        _git(clone, "add", "-A")
+        _git(clone, "commit", "-q", "-m", "change")
+        self.head = _git(clone, "rev-parse", "HEAD")
+        self.facts = {
+            "state": "OPEN",
+            "draft": True,
+            "head_sha": self.head,
+            "base": "dev",
+            "title": "feat(OMN-1): change",
+        }
+        self.rows: list[dict[str, str]] = [self.ask()]
+        self.store = InMemoryFloorStateStore()
+
+    def row(
+        self, kind: str, lane: str, cells: str, text: str = "", hours: int = 1
+    ) -> dict[str, str]:
+        stamp = f"{datetime.now(UTC) - timedelta(hours=hours):%Y-%m-%dT%H:%M:%SZ}"
+        return {
+            "row_type": kind,
+            "row_lane": lane,
+            "raw_row": f"{stamp} | {kind} | lane={lane} | {cells} | {text}",
+        }
+
+    def ask(
+        self, kind: str = "MSG", lane: str = "q-built", text: str = ""
+    ) -> dict[str, str]:
+        said = text or f"OmniNode-ai/{PR} (draft) head {self.head} {ASK}."
+        return self.row(kind, lane, "ticket=OMN-1", said)
+
+    def plan(self, **env: str) -> list[str]:
+        """Run the real queue-plan verb; answer the stored reading lines' names."""
+        watcher = self.root / ".claude_scratch" / "pr-watcher" / "state.json"
+        watcher.parent.mkdir(parents=True, exist_ok=True)
+        watcher.write_text(
+            json.dumps({"prs": {PR: {"facts": self.facts}}, "last_tick": "now"})
+        )
+        ledger = self.root / "rows.json"
+        ledger.write_text(json.dumps(self.rows))
+        reader = self.root / "reader.py"
+        reader.write_text(_READER)
+        cfg = fill.load_queue_config(str(self.root))["lane_rows"]
+        settings = self.root / "settings.json"
+        settings.write_text(
+            lane_queue.ModelLaneQueueSettings(
+                max_running_lanes=6,
+                runner="/runner.py",
+                place_flags=("--parent", "p"),
+                secret_folder="/folder",
+                secret_names=(),
+            ).model_dump_json()
+        )
+        root = ["--registry-root", str(self.root)]
+        assert self._run(["queue-settings", "--file", str(settings), *root], {}) == 0
+        environ = {
+            cfg["command_env"]: f"{sys.executable} {reader} {ledger}",
+            fill.ENV_STEP_KEY: "run-1/plan",
+            **env,
+        }
+        assert self._run(["queue-plan", *root], environ) == 0
+        return sorted(n for n in self.queue().rows() if n.startswith(LANE_STEM))
+
+    def _run(self, argv: list[str], environ: dict[str, str]) -> int:
+        parser = argparse.ArgumentParser()
+        sub = parser.add_subparsers(dest="verb", required=True)
+        for verb in fill.VERBS:
+            fill.add_arguments(sub.add_parser(verb), verb)
+        return fill.run_verb(parser.parse_args(argv), store=self.store, environ=environ)
+
+    def queue(self) -> HandlerFloorFillWorkQueue:
+        return HandlerFloorFillWorkQueue(
+            store=self.store, now=lambda: datetime.now(UTC), lease_ttl_seconds=600
+        )
+
+    def cells(self, lane: str) -> list[str]:
+        return (self.queue().document(lane) or "").split("\t")
+
+
+def test_a_request_gets_one_stored_line_per_head(tmp_path: Path) -> None:
+    draft = _Draft(tmp_path)
+    name = f"{LANE_STEM}{draft.head[:8]}-v"
+    assert draft.plan() == [name]
+    cells = draft.cells(name)
+    brief = cells[5].replace("\\n", "\n")
+    assert (cells[1], cells[2], cells[4]) == ("OMN-1", "omnimarket", PR)
+    for wanted in (
+        f"continues-pr={PR}",
+        "Lane kind: review-readiness",
+        "Exclusion:",
+        "proves: AC1",
+        draft.head,
+    ):
+        assert wanted in brief
+    # Below P0 while the lab is full.
+    assert not draft.queue().is_p0(name)
+    stored = draft.queue().document(name)
+    draft.rows.append(draft.ask(lane="q-again"))
+    assert draft.plan() == [name]
+    assert draft.queue().document(name) == stored
+
+
+@pytest.mark.parametrize(
+    "shape",
+    ["terminal_cells", "head_equals", "no_ticket_cell"],
+)
+def test_the_shapes_a_request_is_written_in(tmp_path: Path, shape: str) -> None:
+    draft = _Draft(tmp_path)
+    if shape == "terminal_cells":
+        draft.rows = [
+            draft.row(
+                "TERMINAL",
+                "q-built",
+                f"ticket=OMN-1 | pr={PR} | head={draft.head}",
+                f"Draft, {ASK}.",
+            )
+        ]
+    elif shape == "head_equals":
+        draft.rows = [draft.ask(text=f"{PR} head={draft.head[:12]} {ASK}")]
+    else:
+        draft.rows = [
+            draft.row("MSG", "q-built", "to=x", f"{PR} (draft) head {draft.head} {ASK}")
+        ]
+    assert draft.plan() == [f"{LANE_STEM}{draft.head[:8]}-v"]
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["quoted_words", "no_request", "ready", "merged", "head_moved", "no_head"],
+)
+def test_no_line_when_nothing_waits(tmp_path: Path, case: str) -> None:
+    draft = _Draft(tmp_path)
+    if case == "quoted_words":
+        draft.rows = [
+            draft.ask(text=f"{PR} head {draft.head}: no program turns '{ASK}' on")
+        ]
+    elif case == "no_request":
+        draft.rows = [draft.ask(text=f"{PR} head {draft.head} is green")]
+    elif case == "ready":
+        draft.facts["draft"] = False
+    elif case == "merged":
+        draft.facts["state"] = "MERGED"
+    elif case == "head_moved":
+        draft.rows = [draft.ask(text=f"{PR} head {'0' * 40} {ASK}")]
+    else:
+        draft.rows = [draft.ask(text=f"{PR} {ASK}")]
+    assert draft.plan() == []
+
+
+def test_the_newest_request_of_a_change_decides_the_head(tmp_path: Path) -> None:
+    draft = _Draft(tmp_path)
+    draft.rows = [
+        draft.row("MSG", "q-built", "ticket=OMN-1", f"{PR} head {draft.head} {ASK}", 5),
+        draft.row("MSG", "q-built", "ticket=OMN-1", f"{PR} head {'0' * 40} {ASK}", 1),
+    ]
+    assert draft.plan() == []
+
+
+@pytest.mark.parametrize("holder", ["asker", "claim", "queued_line"])
+def test_no_line_while_a_lane_holds_the_change_then_one(
+    tmp_path: Path, holder: str
+) -> None:
+    draft = _Draft(tmp_path)
+    if holder == "asker":
+        draft.rows.append(draft.row("CLAIM", "q-built", REMOTE, "building", 2))
+    elif holder == "claim":
+        draft.rows.append(draft.row("CLAIM", "reader-1", f"pr={PR}", "reading", 2))
+    else:
+        draft.queue().enqueue_documents(
+            {
+                "q-held": f"q-held\tOMN-9\tomnimarket\tlab\t{PR}\tkind: analysis\\nRead at: 2026-01-01T00:00:00Z\tsonnet"
+            }
+        )
+    assert draft.plan() == []
+    if holder == "queued_line":
+        # The pass above leased the held line; its end is what lets the reading line be loaded.
+        assert draft.queue().complete("q-held", "run-1")
+    else:
+        ended = "q-built" if holder == "asker" else "reader-1"
+        draft.rows.append(draft.row("TERMINAL", ended, "outcome=done", "", 0))
+    assert draft.plan() == [f"{LANE_STEM}{draft.head[:8]}-v"]
+
+
+@pytest.mark.parametrize("where", ["ac_bindings", "provenance"])
+def test_no_line_when_the_head_carries_the_acceptance(
+    tmp_path: Path, where: str
+) -> None:
+    record = _binding("lane=q-read")
+    contract: dict[str, Any] = {"delivers": ["AC1"]}
+    if where == "ac_bindings":
+        contract["dod_evidence"] = [{"id": "d", "ac_bindings": [record]}]
+    else:
+        contract["context"] = {"ac_binding_provenance": {"d": [record]}}
+    assert _Draft(tmp_path, contract).plan() == []
+
+
+def test_a_self_acceptance_is_not_the_acceptance(tmp_path: Path) -> None:
+    contract = {
+        "delivers": ["AC1"],
+        "dod_evidence": [{"id": "d", "ac_bindings": [_binding("lane=q-built")]}],
+    }
+    assert len(_Draft(tmp_path, contract).plan()) == 1
+
+
+def test_a_head_with_no_delivers_list_is_named_and_loads_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _Draft(tmp_path, {"dod_evidence": []}).plan() == []
+    assert "SECOND-READER-UNREAD" in capsys.readouterr().err
+
+
+def test_a_pass_loads_no_more_than_the_contract_allows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = fill.load_queue_config
+
+    def none_allowed(root: str) -> dict[str, Any]:
+        config = real(root)
+        config["second_reader_lines"]["max_lines_per_pass"] = 0
+        return config
+
+    monkeypatch.setattr(fill, "load_queue_config", none_allowed)
+    assert _Draft(tmp_path).plan() == []
