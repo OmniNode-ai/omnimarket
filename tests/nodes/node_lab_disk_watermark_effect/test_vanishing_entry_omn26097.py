@@ -8,7 +8,6 @@ the cache is rewritten by other lanes while the scan walks it, and the owner rea
 
 from __future__ import annotations
 
-import itertools
 import json
 import shutil
 import subprocess
@@ -233,29 +232,19 @@ def test_a_stopped_scan_keeps_the_walks_of_the_entries_it_did_not_reach(
     kept = json.loads(cache_file.read_text())
     assert len(kept) == 5
 
-    # The entry listed first changes, so the next run walks it and stops there.
-    first_listed = next((paths["uv"] / "archive-v0").iterdir())
-    (first_listed / "new-file").write_bytes(b"n")
-    clock = itertools.count()
-    refs = ProcessReferences(directories=[], blobs=[], commands=[])
-    stopped = HandlerLabDiskWatermark(
-        usage=lambda _path: Usage(100 * GIB, 50 * GIB, 50 * GIB),
-        now=lambda: NOW,
-        home=tmp_path,
-        classes=HostDiskClassReader(
-            now=NOW.timestamp,
-            process_references=lambda: refs,
-            run_docker=fake_docker,
-            monotonic=lambda: next(clock),
-        ),
-        publisher=InMemoryHostDiskPublisher(),
-        new_id=lambda: "corr-2",
-    ).handle(_request(overlay, 0.5))
+    # The entries listed second and third change. The next run takes the first one's kept walk, walks the second and
+    # stops at the third.
+    listed = [entry.name for entry in (paths["uv"] / "archive-v0").iterdir()]
+    for name in listed[1:3]:
+        (paths["uv"] / "archive-v0" / name / "new-file").write_bytes(b"n")
+    stopped = _budgeted_handler(tmp_path, walks).handle(_request(overlay, 1.0))
 
     assert isinstance(stopped.host_disk, ModelHostDiskRead)
     cache = next(c for c in stopped.host_disk.classes if c.class_name == "uv_cache")
-    assert cache.unread_reason.startswith("scan budget spent after 0 of 5 entries")
-    assert json.loads(cache_file.read_text()) == kept
+    assert cache.unread_reason.startswith("scan budget spent after 2 of 5 entries")
+    after = json.loads(cache_file.read_text())
+    assert after.pop(listed[1]) != kept.pop(listed[1])
+    assert after == kept
 
 
 def test_an_unchanged_uv_entry_is_not_walked_again_and_a_changed_one_is(
