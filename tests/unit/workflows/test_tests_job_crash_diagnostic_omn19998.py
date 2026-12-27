@@ -306,7 +306,12 @@ exit "$rc"
 
 
 def _run_pytest_step(
-    step_name: str, tmp_path: Path, *, alone_rc: int, together_rc: int
+    step_name: str,
+    tmp_path: Path,
+    *,
+    alone_rc: int,
+    together_rc: int,
+    every_file_timed: bool = False,
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     runner_temp = tmp_path / "runner-temp"
     bin_dir = tmp_path / "stub-bin"
@@ -314,7 +319,9 @@ def _run_pytest_step(
     bin_dir.mkdir()
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_clock.py").write_text("# perf_counter()\n")
-    (tmp_path / "tests" / "test_plain.py").write_text("# nothing timed\n")
+    (tmp_path / "tests" / "test_plain.py").write_text(
+        "# monotonic()\n" if every_file_timed else "# nothing timed\n"
+    )
     (tmp_path / ".shard_test_files").write_text(
         "tests/test_clock.py\ntests/test_plain.py\n"
     )
@@ -323,11 +330,18 @@ def _run_pytest_step(
     stub.chmod(0o755)
     python = bin_dir / "python"
     python.symlink_to(sys.executable)
+    # A directory always stays in the smart step's second pass, so it has no
+    # second pass only when the selection names files and every one is timed.
+    selected = (
+        '["tests/test_clock.py","tests/test_plain.py"]'
+        if every_file_timed
+        else '["tests"]'
+    )
     script = (
         _step_run(step_name)
         .replace("${{ matrix.split }}", "3")
         .replace("${{ needs.detect-changes.outputs.split_count }}", "12")
-        .replace("${{ needs.detect-changes.outputs.selected_paths }}", '["tests"]')
+        .replace("${{ needs.detect-changes.outputs.selected_paths }}", selected)
     )
     env = dict(os.environ)
     env["RUNNER_TEMP"] = str(runner_temp)
@@ -393,3 +407,47 @@ def test_a_crash_of_the_alone_pass_leaves_its_log_for_the_diagnostic(
     assert "tests/ALONE.py::test_dies" in log
     assert "TOGETHER" not in log
     assert (runner_temp / "pytest-3.rc").read_text().strip() == "139"
+
+
+@pytest.mark.parametrize("step_name", PYTEST_STEPS)
+@pytest.mark.parametrize(("alone_rc", "expected"), [(0, 0), (1, 1), (5, 0)])
+def test_with_every_file_timed_the_alone_pass_is_the_step_status_and_log(
+    step_name: str, alone_rc: int, expected: int, tmp_path: Path
+) -> None:
+    proc, runner_temp = _run_pytest_step(
+        step_name,
+        tmp_path,
+        alone_rc=alone_rc,
+        together_rc=139,
+        every_file_timed=True,
+    )
+    assert proc.returncode == expected, proc.stderr
+    assert (runner_temp / "pytest-3.rc").read_text().strip() == str(expected)
+    log = (runner_temp / "pytest-3.log").read_text()
+    assert log == (runner_temp / "pytest-3-alone.log").read_text()
+    if alone_rc == 1:
+        assert "tests/ALONE.py::test_bad" in log
+    assert "TOGETHER" not in proc.stdout
+
+
+@pytest.mark.parametrize(
+    ("step_name", "condition"),
+    [
+        (
+            SMART,
+            "vars.ENABLE_SMART_TESTS == 'true' "
+            "&& needs.detect-changes.outputs.is_full_suite == 'false'",
+        ),
+        (
+            FULL,
+            "vars.ENABLE_SMART_TESTS != 'true' "
+            "|| needs.detect-changes.outputs.is_full_suite == 'true'",
+        ),
+    ],
+)
+def test_the_alone_pass_runs_and_its_failure_fails_the_job(
+    step_name: str, condition: str
+) -> None:
+    step = _step(step_name)
+    assert step["if"] == condition
+    assert "continue-on-error" not in step
