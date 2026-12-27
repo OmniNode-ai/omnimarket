@@ -190,3 +190,65 @@ def test_reason_cells_escape_delimiters_and_keep_returned_attempt_evidence() -> 
     )
     assert len(row.splitlines()) == 1
     assert " | outcome=completed" not in row
+
+
+TENANT = "0b6f9a52-6b1e-4f0e-9a3c-2d7c5e1f8a11"
+
+
+def _cells(**fields: object) -> list[str]:
+    terminal = ModelDelegateSkillTerminalProjection.from_payload(
+        {"correlation_id": RUN, "task_type": "document", **fields}
+    )
+    return HandlerWorkLedgerDelegationMirror().handle(terminal).rows.split(" | ")
+
+
+def _named(cells: list[str], name: str) -> list[str]:
+    return [cell for cell in cells if cell.startswith(f"{name}=")]
+
+
+@pytest.mark.parametrize("status", ["completed", "failed"])
+@pytest.mark.parametrize("traffic_class", ["organic", "synthetic", "unclassified"])
+def test_delegation_terminal_maps_to_status_with_run_dimensions(
+    status: str, traffic_class: str
+) -> None:
+    cells = _cells(
+        status=status,
+        task_type="code_generation",
+        tenant_id=TENANT.upper(),
+        provenance={
+            "source": "claude-code",
+            "traffic_class": traffic_class,
+            "source_surface": "surface-name",
+            "requested_by": "requester-name",
+        },
+    )
+    assert _named(cells, "task_type") == ["task_type=code_generation"]
+    assert _named(cells, "traffic_class") == [f"traffic_class={traffic_class}"]
+    assert _named(cells, "tenant_id") == [f"tenant_id={TENANT}"]
+    assert "surface-name" not in " | ".join(cells)
+    assert "requester-name" not in " | ".join(cells)
+
+
+def test_delegation_terminal_maps_to_status_without_values_it_does_not_hold() -> None:
+    cells = _cells(status="failed")
+    assert _named(cells, "task_type") == ["task_type=document"]
+    assert _named(cells, "traffic_class") == []
+    assert _named(cells, "tenant_id") == []
+
+
+@pytest.mark.parametrize(
+    "tenant", ["acme-corp", "someone@example.com", "Jane Doe", "   "]
+)
+def test_delegation_terminal_maps_to_status_without_a_tenant_name(tenant: str) -> None:
+    cells = _cells(status="completed", tenant_id=tenant)
+    assert _named(cells, "tenant_id") == []
+    if tenant.strip():
+        assert tenant not in " | ".join(cells)
+
+
+def test_delegation_terminal_maps_to_status_with_an_escaped_task_type() -> None:
+    cells = _cells(status="failed", task_type="document | outcome=completed")
+    assert _named(cells, "task_type") == [
+        "task_type=document%20%7C%20outcome%3Dcompleted"
+    ]
+    assert _named(cells, "outcome") == ["outcome=failed"]

@@ -29,6 +29,9 @@ from omnimarket.models.delegation.prompt_text_block import (
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_anthropic_messages_reading import (
     ModelAnthropicMessagesReading,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.models.model_reply_charge_evidence import (
+    ModelReplyChargeEvidence,
+)
 
 ANTHROPIC_VERSION = "2023-06-01"
 #: The credential header of the native API. The key is attached at the effect
@@ -134,8 +137,60 @@ def native_headers(
     return headers
 
 
+def token_count(value: object) -> int | None:
+    """``value`` when it is a whole number of tokens, else None: unknown, not zero."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
 def _int(value: object) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+    return token_count(value) or 0
+
+
+def counts_are_measured(usage: object) -> bool:
+    """Whether every count of a native reply's ``usage`` can be used as measured.
+
+    Both token counts must be there. A cache count may be absent or null, which is how
+    the provider says there was none; one that is there and malformed is unknown.
+    """
+    if not isinstance(usage, Mapping):
+        return False
+    split = usage.get("cache_creation")
+    optional = [
+        usage.get("cache_creation_input_tokens"),
+        usage.get("cache_read_input_tokens"),
+    ]
+    if isinstance(split, Mapping):
+        optional += [
+            split.get("ephemeral_5m_input_tokens"),
+            split.get("ephemeral_1h_input_tokens"),
+        ]
+    elif split is not None:
+        return False
+    return all(
+        token_count(usage.get(name)) is not None
+        for name in ("input_tokens", "output_tokens")
+    ) and all(value is None or token_count(value) is not None for value in optional)
+
+
+def charge_evidence(body: Mapping[str, Any]) -> ModelReplyChargeEvidence:
+    """What the reply says of its charge beside the token counts (OMN-27099)."""
+    usage_raw = body.get("usage")
+    usage: Mapping[str, Any] = usage_raw if isinstance(usage_raw, Mapping) else {}
+    split_raw = usage.get("cache_creation")
+    split: Mapping[str, Any] = split_raw if isinstance(split_raw, Mapping) else {}
+    model, geo = body.get("model"), usage.get("inference_geo")
+    return ModelReplyChargeEvidence(
+        model=model if isinstance(model, str) else None,
+        inference_geo=None if geo is None else str(geo),
+        unsplit_cache_write_tokens=max(
+            0,
+            _int(usage.get("cache_creation_input_tokens"))
+            - _int(split.get("ephemeral_5m_input_tokens"))
+            - _int(split.get("ephemeral_1h_input_tokens")),
+        ),
+    )
 
 
 def _cache_creation(usage: Mapping[str, Any]) -> tuple[int, int, int]:
@@ -202,6 +257,9 @@ __all__ = [
     "VERSION_HEADER",
     "ModelAnthropicMessagesReading",
     "build_messages_payload",
+    "charge_evidence",
+    "counts_are_measured",
     "native_headers",
     "parse_messages_response",
+    "token_count",
 ]
