@@ -35,7 +35,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid5
 
@@ -357,6 +357,15 @@ def _is_companion_entry(entry: ModelPrLandingIntent) -> bool:
     return entry.kind in _COMPANION_INTENT_KINDS or entry.target_pr is not None
 
 
+def _held(row: ModelPrLandingWorkflowRow | None) -> bool:
+    """Whether a stored row is in a wait of the removed companion step."""
+    return (
+        row is not None
+        and row.landing is not None
+        and row.landing.state in _OLD_COMPANION_WAITS
+    )
+
+
 def _retire_work(
     row: ModelPrLandingWorkflowRow, landing: ModelPrLandingState
 ) -> ModelPrLandingWorkflowRow:
@@ -411,10 +420,6 @@ class _Leg:
             ModelPrLandingReduceInput(state=before, observation=observation),
         )
         if output.trigger is None:
-            if before is not None and before.state in _OLD_COMPANION_WAITS:
-                _log.info(
-                    "pr-landing %s %s", self.row.landing_key, output.dropped_reason
-                )
             return False
         after = output.state
         self.row = self.row.model_copy(update={"landing": after})
@@ -973,7 +978,24 @@ async def run_leg(
     config: PrLandingOrchestratorConfig,
     ports: PrLandingOrchestratorPorts,
 ) -> PrLandingStepResult:
-    """Apply one consumed message to the stored row."""
+    """Apply one consumed message to the stored row.
+
+    A decision that leaves a row in an old companion wait names that wait.
+    """
+    result = await _route_leg(row, message, config=config, ports=ports)
+    if _held(row) and _held(result.row or row):
+        return replace(result, dropped_reason=_OLD_COMPANION_WAIT_REASON)
+    return result
+
+
+async def _route_leg(
+    row: ModelPrLandingWorkflowRow | None,
+    message: PrLandingOrchestratorInput,
+    *,
+    config: PrLandingOrchestratorConfig,
+    ports: PrLandingOrchestratorPorts,
+) -> PrLandingStepResult:
+    """The leg of the message's kind."""
     if row and row.landing and row.landing.state in _TERMINAL:
         # Older persisted rows can still hold work from the previous episode.
         clean = _retire_work(row, row.landing)
@@ -997,7 +1019,7 @@ async def run_leg(
     if isinstance(message, ModelPrLandingMergedIngress):
         return await _on_merged(row, message, config=config, ports=ports)
     if isinstance(message, ModelPrLandingCompanionOutcomeIngress):
-        return _drop_companion_outcome(row)
+        return _drop_companion_outcome()
     if isinstance(message, ModelPrLandingGithubCompletedIngress):
         return await _on_github_completed(row, message, config=config, ports=ports)
     return await _on_github_failed(row, message, config=config, ports=ports)
@@ -1139,14 +1161,10 @@ async def _on_merged(
     return _finish(leg, row)
 
 
-def _drop_companion_outcome(row: ModelPrLandingWorkflowRow) -> PrLandingStepResult:
+def _drop_companion_outcome() -> PrLandingStepResult:
     """No companion is asked for, so no answer moves or writes a row (OMN-28627)."""
-    state = row.landing.state if row.landing is not None else None
     return PrLandingStepResult(
-        row=None,
-        dropped_reason=_OLD_COMPANION_WAIT_REASON
-        if state is not None and state in _OLD_COMPANION_WAITS
-        else "companion outcomes are not supported any more",
+        row=None, dropped_reason="companion outcomes are not supported any more"
     )
 
 

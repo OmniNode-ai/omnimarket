@@ -7,7 +7,7 @@ Three behaviours, each on the handler as the runtime builds it:
 * ``no_companion_is_asked_for``: a green pull request of a repository the old
   settings did not exempt goes from its evaluation to its checks and reaches the
   arm request, with no companion command.
-* ``old_companion_wait_is_held``: a row stored in a companion wait by the old
+* ``old_companion_state_is_held_by_name``: a row stored in a companion wait by the old
   code writes nothing, and leaves only by a new head, a close or a merge.
 * ``without_companion_every_other_stop_holds``: each other stop refuses alone.
 """
@@ -375,7 +375,7 @@ _WAYS_OUT: dict[str, tuple[dict[str, Any], EnumPrLandingState]] = {
 
 @pytest.mark.parametrize("state", _OLD_STATES)
 @pytest.mark.parametrize("kind", ["MINTED", "DECLINED", "ERROR"])
-async def test_old_companion_wait_is_held_against_a_late_outcome(
+async def test_old_companion_state_is_held_by_name_against_a_late_outcome(
     state: EnumPrLandingState, kind: str
 ) -> None:
     store = _seed(_old_row(state))
@@ -404,7 +404,7 @@ async def test_old_companion_wait_is_held_against_a_late_outcome(
 
 
 @pytest.mark.parametrize("state", _OLD_STATES)
-async def test_old_companion_wait_is_held_past_its_bound_and_a_restart(
+async def test_old_companion_state_is_held_by_name_past_its_bound_and_a_restart(
     state: EnumPrLandingState,
 ) -> None:
     store = _seed(_old_row(state))
@@ -431,7 +431,7 @@ async def test_old_companion_wait_is_held_past_its_bound_and_a_restart(
 
 @pytest.mark.parametrize("state", _OLD_STATES)
 @pytest.mark.parametrize("change", [{"labels": ("do-not-merge",)}, {"draft": True}])
-async def test_old_companion_wait_is_held_against_a_new_hold_or_draft(
+async def test_old_companion_state_is_held_by_name_against_a_new_hold_or_draft(
     state: EnumPrLandingState, change: dict[str, Any]
 ) -> None:
     store = _seed(_old_row(state))
@@ -446,7 +446,7 @@ async def test_old_companion_wait_is_held_against_a_new_hold_or_draft(
 
 
 @pytest.mark.parametrize("state", _OLD_STATES)
-async def test_old_companion_wait_is_held_until_a_new_head_which_goes_to_checks(
+async def test_old_companion_state_is_held_by_name_until_a_new_head_which_goes_to_checks(
     state: EnumPrLandingState,
 ) -> None:
     """The companion record is still on the row; the evaluation does not read it."""
@@ -473,7 +473,7 @@ async def test_old_companion_wait_is_held_until_a_new_head_which_goes_to_checks(
 @pytest.mark.parametrize("state", _OLD_STATES)
 @pytest.mark.parametrize("way_out", list(_WAYS_OUT))
 @pytest.mark.parametrize("late", ["success", "failure"])
-async def test_old_companion_wait_is_held_but_a_late_answer_frees_the_slot(
+async def test_old_companion_state_is_held_by_name_but_a_late_answer_frees_the_slot(
     state: EnumPrLandingState, way_out: str, late: str
 ) -> None:
     change, expected = _WAYS_OUT[way_out]
@@ -496,7 +496,7 @@ async def test_old_companion_wait_is_held_but_a_late_answer_frees_the_slot(
 
 @pytest.mark.parametrize("state", _OLD_STATES)
 @pytest.mark.parametrize("way_out", list(_WAYS_OUT))
-async def test_old_companion_wait_is_held_and_a_discarded_read_leaves_no_mark(
+async def test_old_companion_state_is_held_by_name_and_a_discarded_read_leaves_no_mark(
     state: EnumPrLandingState, way_out: str
 ) -> None:
     """A read already answered is discarded; its ETag must not hide the way out."""
@@ -529,7 +529,7 @@ async def test_old_companion_wait_is_held_and_a_discarded_read_leaves_no_mark(
 
 
 @pytest.mark.parametrize("state", _OLD_STATES)
-async def test_old_companion_wait_is_held_on_a_304_and_the_next_read_is_full(
+async def test_old_companion_state_is_held_by_name_on_a_304_and_the_next_read_is_full(
     state: EnumPrLandingState,
 ) -> None:
     server = _Server(_fact(head=HEAD_2))
@@ -544,7 +544,7 @@ async def test_old_companion_wait_is_held_on_a_304_and_the_next_read_is_full(
 
 
 @pytest.mark.parametrize("state", _OLD_STATES)
-async def test_old_companion_wait_is_held_and_sends_no_stored_write(
+async def test_old_companion_state_is_held_by_name_and_sends_no_stored_write(
     state: EnumPrLandingState,
 ) -> None:
     """An arm or a companion command left in a stored outbox is never sent."""
@@ -861,3 +861,37 @@ def test_without_companion_every_other_stop_holds_the_declared_modes() -> None:
         EnumPrLandingGithubOperation.UPDATE_BRANCH,
         EnumPrLandingGithubOperation.DISARM,
     }
+
+
+@pytest.mark.parametrize("state", _OLD_STATES)
+async def test_old_companion_state_is_held_by_name_in_every_decision(
+    state: EnumPrLandingState, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A tick, a late outcome, a late read and a late failure each say why."""
+    store = _seed(_old_row(state))
+    handler, _ = _handler(_enforcing(), store=store)
+    outcome = ModelPrLandingCompanionOutcomeIngress.model_validate(
+        ModelPrLandingCompanionOutcome(
+            kind="ERROR",
+            op="derive",
+            error_reason="no",
+            repository=OTHER,
+            pr_number=PR,
+            head_sha=HEAD_1,
+            correlation_id=companion_command_id(f"{OTHER}#{PR}", _COMMAND_ID),
+        ).model_dump()
+    )
+
+    async def decision(message: Any) -> list[BaseModel]:
+        caplog.clear()
+        with caplog.at_level("INFO"):
+            emitted = await handler.handle(message)
+        assert _OLD_PHRASE in caplog.text, type(message).__name__
+        return emitted
+
+    read = only_request(await decision(_tick(later(1))))
+    await decision(_tick(later(2)))
+    await decision(outcome)
+    # The second tick queued a read; the late answer to the first one sends it.
+    queued = only_request(await decision(answer(read, pr_state=_fact())))
+    await decision(_failed(queued))

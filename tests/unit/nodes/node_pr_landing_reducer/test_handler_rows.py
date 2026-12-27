@@ -147,7 +147,7 @@ class TestNoCompanion:
         ],
         ids=lambda spec: f"{spec['kind']}-{spec.get('outcome', '')}",
     )
-    def test_old_companion_wait_is_held_also_after_a_restart(
+    def test_old_companion_state_is_held_by_name_also_after_a_restart(
         self, state: str, spec: dict[str, Any]
     ) -> None:
         row = _old(state)
@@ -158,7 +158,9 @@ class TestNoCompanion:
             assert out.intents == ()
 
     @pytest.mark.parametrize("state", _OLD_STATES)
-    def test_old_companion_wait_is_held_until_a_new_head(self, state: str) -> None:
+    def test_old_companion_state_is_held_by_name_until_a_new_head(
+        self, state: str
+    ) -> None:
         row = _restarted(_old(state))
         pushed = _step(row, {"kind": "pushed", "head": "h2", "seq": 2})
         assert pushed.state.state is _S.OBSERVED
@@ -175,7 +177,7 @@ class TestNoCompanion:
             ({"kind": "merged"}, _S.MERGED),
         ],
     )
-    def test_old_companion_wait_is_held_until_closed_or_merged(
+    def test_old_companion_state_is_held_by_name_until_closed_or_merged(
         self, state: str, spec: dict[str, Any], target: EnumPrLandingState
     ) -> None:
         assert _step(_old(state), spec).state.state is target
