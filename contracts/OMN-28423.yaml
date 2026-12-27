@@ -29,7 +29,28 @@ context:
   # below. AC16 is not: a frame signature with a type parameter list is not refused.
   # Then three faults found at b0ea32caa4e2d851f0918ccb54347ca02e0e74ce were repaired (AC3, AC16). No existing test
   # was changed; new tests run under the AC3 and AC16 checks, so those two need a new reading.
+  # Read at 638096ee04078559036fb8481f1d7251c5f642fb: AC3 and AC16 are accepted below. Follow-ups, not refusals:
+  # no test fails when the frame check skips a builtin name that only the contract's imports bind, or when the digest
+  # guard of a passing close is removed.
   ac_binding_provenance:
+    dod-omn28423-refusals-close:
+      - label: AC3
+        criterion_hash: "5074d440414ca610195a595390a85adb6545bc5856c62d3f93a4ce96e4d46f3a"
+        proposed_by: "lane=q-rsd-loopfix6-1500"
+        accepted_by: "lane=q-rsd-loopreader2-1655"
+        accepted_at: "2026-12-27T18:04:43Z"
+    dod-omn28423-types:
+      - label: AC16
+        criterion_hash: "0ff9fb21a40a7e88c5d84a9a4638188e9165a898c78d533feb6d16693b7105f8"
+        proposed_by: "lane=q-rsd-looptypes-0540"
+        accepted_by: "lane=q-rsd-loopreader2-1655"
+        accepted_at: "2026-12-27T18:04:43Z"
+    dod-omn28423-frame-forms:
+      - label: AC16
+        criterion_hash: "0ff9fb21a40a7e88c5d84a9a4638188e9165a898c78d533feb6d16693b7105f8"
+        proposed_by: "lane=q-rsd-loopfix6-1500"
+        accepted_by: "lane=q-rsd-loopreader2-1655"
+        accepted_at: "2026-12-27T18:04:43Z"
     dod-omn28423-levels:
       - label: AC6
         criterion_hash: "52dcb6ba1cf754a458160679e96e95965bd3d81e994f2e48406e4068dc4cad91"
@@ -82,8 +103,8 @@ context:
       - label: AC3
         criterion_hash: "5074d440414ca610195a595390a85adb6545bc5856c62d3f93a4ce96e4d46f3a"
         proposed_by: "lane=q-rsd-funcloop-0225"
-        accepted_by: "lane=q-rsd-loopreader-1615"
-        accepted_at: "2026-12-26T17:42:00Z"
+        accepted_by: "lane=q-rsd-loopreader2-1655"
+        accepted_at: "2026-12-27T18:04:43Z"
     dod-omn28423-flow:
       - label: AC4
         criterion_hash: "1cd862b482e056631449b73c04c13fe2b4b8036af1dbfa0a196d32e22105e2e3"
