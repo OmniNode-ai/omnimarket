@@ -7,6 +7,14 @@ delivers: ["AC10"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-why-one-line-ac10:
+    - label: AC10
+      criterion_hash: 13d81e5c9d186c7eddf8fb3b191afdff6c37acf9f3a79486d595ff8bb79da873
+      proposed_by: lane=q-narrow9222-1950
+      accepted_by: lane=q-fwread9290g-0038
+      accepted_at: '2026-12-27T01:31:57Z'
 requirements:
   - id: "req-facts-first-prompt"
     statement: |-
