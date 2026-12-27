@@ -166,6 +166,24 @@ def test_the_runtime_role_can_read_which_database_it_is_on() -> None:
         connection.close()
 
 
+def test_the_identifier_is_the_servers_own_and_this_databases_name() -> None:
+    """Both halves come from the connection: a fixed word in either one would let
+    two databases pass as one. ``template1`` is on every server."""
+    import psycopg2
+
+    connection = psycopg2.connect(
+        os.environ[DSN_ENV], dbname="template1", connect_timeout=5
+    )
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT system_identifier FROM pg_control_system()")
+            server = cursor.fetchone()[0]
+            cursor.execute(DATABASE_ID_SQL)
+            assert cursor.fetchone()[0] == f"{server}/template1"
+    finally:
+        connection.close()
+
+
 def test_a_missing_row_refuses() -> None:
     connection = _connect()
     try:
