@@ -9,6 +9,7 @@ the refusal; each positive control proves the check sees a read at all, so a pas
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -531,3 +532,53 @@ def test_setter_declares_count_is_held_by_a_ceiling_that_only_falls(
     tmp_path: Path, ceiling: int, base: int | None, expected: int
 ) -> None:
     assert _setter_run(tmp_path, ceiling, base) == expected
+
+
+@pytest.mark.parametrize(
+    ("family", "expected"),
+    [(True, []), (False, ["connection_limit", "declared", "inherited"])],
+    ids=["family-row", "same-row-without-family"],
+)
+def test_setter_declares_a_family_row_covers_each_id_under_its_prefix(
+    family: bool, expected: list[str]
+) -> None:
+    row = {**SETTER_ROW, "overlay_id": "node_", "family": family}
+    row["whole_document"] = True
+    assert [key for _, key in setter_judge([row])] == expected
+
+
+def test_setter_declares_ci_step_passes_the_base_ceiling(tmp_path: Path) -> None:
+    """The workflow step is run as written, with ``uv`` replaced by a recorder, on a base that holds the ceiling."""
+    root = Path(__file__).resolve().parents[1]
+    workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
+    (script,) = [
+        step["run"]
+        for step in workflow["jobs"]["undeclared-read-check"]["steps"]
+        if "--setter-ceiling" in step.get("run", "")
+    ]
+    ratchet = tmp_path / ".onex_ratchets/undeclared_read_ceiling.yaml"
+    ratchet.parent.mkdir()
+    ratchet.write_text("ceiling:\n  setter_undeclared_keys: 7\n")
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    # ``git show`` answers with the base copy; ``uv`` prints what it was given.
+    (stubs / "git").write_text(f'#!/bin/sh\ncat "{ratchet}"\n')
+    (stubs / "uv").write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    for stub in stubs.iterdir():
+        stub.chmod(0o755)
+    ran = subprocess.run(
+        ["bash", "-c", script],
+        cwd=tmp_path,
+        env={
+            "PATH": f"{stubs}:/usr/bin:/bin",
+            "RUNNER_TEMP": str(tmp_path),
+            "BASE_SHA": "base",
+        },
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    args = ran.stdout.splitlines()
+    assert args[args.index("--setter-base-ceiling") + 1] == str(
+        tmp_path / "base-ceiling.yaml"
+    )

@@ -23,11 +23,14 @@ hold and a live record too old to trust are each refused with a typed error befo
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib
+import json
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, Protocol
 
 from pydantic import BaseModel, JsonValue, ValidationError
@@ -77,6 +80,10 @@ class SettingValueInvalidError(OverlaySettingSetRefusedError):
 
 class OverlayNotInStoreError(OverlaySettingSetRefusedError):
     """The store holds no record of the overlay, so there is no live document to set a key of."""
+
+
+class SettingSourceUnreadError(OverlaySettingSetRefusedError):
+    """The source file a generated record is written from is absent, unreadable or malformed."""
 
 
 class SettingParentMissingError(OverlaySettingSetRefusedError):
@@ -157,6 +164,34 @@ def _document_model(spec: ModelSettableSetting) -> type[BaseModel]:
             f"{spec.overlay_id}: {spec.document_model} is not a model"
         )
     return model
+
+
+def record_from_source_file(
+    spec: ModelSettableSetting, source: Path
+) -> dict[str, JsonValue]:
+    """The record the contract declares for ``source``: its declared keys and the hash of its bytes.
+
+    A file that is absent, unreadable, not a JSON mapping or missing a declared key is refused, never read as empty.
+    """
+    try:
+        content = source.read_bytes()
+        document = json.loads(content)
+    except (OSError, ValueError) as exc:
+        raise SettingSourceUnreadError(
+            f"{spec.overlay_id}: the source file is unreadable ({type(exc).__name__}); nothing was written"
+        ) from None
+    if not isinstance(document, dict):
+        raise SettingSourceUnreadError(
+            f"{spec.overlay_id}: the source file is not a mapping; nothing was written"
+        )
+    missing = [key for key in spec.source_file_keys if key not in document]
+    if missing or spec.source_digest_key is None:
+        raise SettingSourceUnreadError(
+            f"{spec.overlay_id}: the source file holds no {missing}; nothing was written"
+        )
+    record: dict[str, JsonValue] = {k: document[k] for k in spec.source_file_keys}
+    record[spec.source_digest_key] = hashlib.sha256(content).hexdigest()
+    return record
 
 
 def _utc_now() -> datetime:
@@ -442,7 +477,9 @@ __all__ = [
     "SettingNotDeclaredError",
     "SettingParentMissingError",
     "SettingReplyTimeoutError",
+    "SettingSourceUnreadError",
     "SettingValueInvalidError",
     "SettingWriteConflictError",
     "load_settable_settings",
+    "record_from_source_file",
 ]

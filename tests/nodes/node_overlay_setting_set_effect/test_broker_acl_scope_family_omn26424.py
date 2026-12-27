@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 import pytest
 import yaml
+from click.testing import CliRunner
 from pydantic import JsonValue
 
 from omnimarket.handlers.overlay_store.age_exempt import (
@@ -18,8 +19,13 @@ from omnimarket.handlers.overlay_store.age_exempt import (
     with_declared_age_exemption,
 )
 from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
-from omnimarket.handlers.settings.settings_cli import _resolve
+from omnimarket.handlers.overlay_store.store_postgres import PostgresOverlayStore
+from omnimarket.handlers.settings import settings_cli
+from omnimarket.handlers.settings.settings_cli import _resolve, settings_group
 from omnimarket.models.overlay_store import ModelOverlayReadPolicy, document_digest
+from omnimarket.nodes.node_overlay_drift_effect.adapters.store_documents import (
+    declared_document_models,
+)
 from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
     SettingNotDeclaredError,
     SettingValueInvalidError,
@@ -216,3 +222,82 @@ async def test_the_store_writer_renews_the_family_members_the_table_holds() -> N
     assert PREFIX not in declared_overlay_ids()
     assert await writer.assert_held() == 1
     assert json.loads(published[0])["overlay_id"] == scope
+
+
+def test_the_settings_list_shows_a_named_family_scope() -> None:
+    result = CliRunner().invoke(
+        settings_group,
+        ["list", "--overlay", SCOPES[0]],
+        obj={"table": InMemoryOverlayStore()},
+    )
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines() == [f"{SCOPES[0]}\tdocument\t<unset>"]
+
+
+def test_the_settings_list_shows_the_family_row_as_a_placeholder() -> None:
+    result = CliRunner().invoke(
+        settings_group, ["list"], obj={"table": InMemoryOverlayStore()}
+    )
+    assert result.exit_code == 0, result.output
+    assert f"{PREFIX}{{name}}\tdocument\t<unset>" in result.output.splitlines()
+
+
+@pytest.mark.parametrize("overlay", [SCOPES[0], None], ids=["named", "every"])
+def test_the_settings_seed_takes_a_family_scope_only_when_it_is_named(
+    overlay: str | None, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[str] = []
+
+    def defaults(ids: list[str], environ: Mapping[str, str]) -> dict[str, Any]:
+        asked.extend(ids)
+        return {}
+
+    async def seeded(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("the ids are read; the seed is not under test")
+
+    bootstrap = tmp_path / "bootstrap"
+    bootstrap.write_text("")
+    monkeypatch.setattr(settings_cli, "parse_bootstrap_file", lambda _text: None)
+    monkeypatch.setattr(settings_cli, "_overlay_defaults", defaults)
+    monkeypatch.setattr(settings_cli, "_live_seed_write", lambda *_args: None)
+    monkeypatch.setattr(settings_cli, "seed_defaults", seeded)
+    args = ["seed", "--bootstrap-file", str(bootstrap)]
+    CliRunner().invoke(
+        settings_group,
+        args if overlay is None else [*args, "--overlay", overlay],
+        obj={"table": InMemoryOverlayStore()},
+    )
+    if overlay is None:
+        assert asked
+        assert not [i for i in asked if i.startswith(PREFIX)]
+    else:
+        assert asked == [overlay]
+
+
+async def test_the_postgres_store_lists_the_ids_under_a_family_prefix() -> None:
+    calls: list[tuple[str, tuple[object, ...]]] = []
+
+    class Connection:
+        async def fetch(self, query: str, *args: object) -> list[dict[str, str]]:
+            calls.append((query, args))
+            return [{"overlay_id": scope} for scope in SCOPES]
+
+    class Acquire:
+        async def __aenter__(self) -> Connection:
+            return Connection()
+
+        async def __aexit__(self, *exc: object) -> None:
+            return None
+
+    store = PostgresOverlayStore(types.SimpleNamespace(acquire=Acquire))
+    assert await store.read_ids_under(PREFIX) == list(SCOPES)
+    ((query, args),) = calls
+    assert args == (PREFIX,)
+    assert "starts_with(overlay_id, $1)" in query
+    assert "overlay_id <> $1" in query
+
+
+def test_the_drift_read_takes_no_family_prefix_as_a_record() -> None:
+    models = declared_document_models()
+    assert models
+    assert PREFIX not in models

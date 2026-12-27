@@ -197,6 +197,7 @@ _REQUESTS: tuple[tuple[EnumWorkLedgerQueryKind, dict[str, object]], ...] = (
     (_KIND.OPEN_RULINGS, {"ticket": "OMN-1"}),
     (_KIND.WINDOW_DIGEST, {"since": _EARLIER}),
     (_KIND.REPO_ROWS, {"since": _EARLIER, "repo": "omnimarket"}),
+    (_KIND.LATE_ROWS, {"since": _EARLIER, "stored_delay_over_seconds": 1}),
     (_KIND.LATEST_STATE, {"subject_kind": "ticket"}),
     (_KIND.LATEST_STATE, {"tickets": ("OMN-1",)}),
     (_KIND.ROWS, {"since": _EARLIER}),
