@@ -11,8 +11,8 @@ one queue repository, replays a recorded green head of its own through the real
 classifier and arm gate to READY then an enqueue, dry_run as the contract
 declares it and enforce once its mode is flipped; a held PR and a DIRTY PR are
 not enqueued; reruns, update-branch and disarm stay dry_run. The three
-repositories whose change-control cut-over has not landed keep the companion
-step and stay in dry_run. Every handler here reads the contract's ledger gate
+repositories whose change-control cut-over has not landed are asked for no
+companion (OMN-28627) and stay in dry_run. Every handler here reads the contract's ledger gate
 facts through a fixed reader: no hold in force and a PASS lab proof for every
 head (test_pr_landing_gate_facts_omn_20866 withholds on them).
 """
@@ -218,14 +218,10 @@ async def _infra_to_head_check_read(
 def test_config_each_m4_repository_carries_its_own_facts() -> None:
     config = load_contract_config()
     # Mode: only the canary enforces; omnibase_infra waits on the lab gate and
-    # the three repositories that are not cut over keep the companion step.
+    # the three repositories that are not cut over stay in dry_run.
     assert config.github_mode_for(CANARY) is EnumPrLandingGithubMode.ENFORCE
     for repository in (INFRA, *NOT_CUT_OVER):
         assert config.github_mode_for(repository) is EnumPrLandingGithubMode.DRY_RUN
-    # omnibase_infra removed every change-control caller; the other three did not.
-    assert not config.companion_required(INFRA)
-    for repository in NOT_CUT_OVER:
-        assert config.companion_required(repository)
     # omnibase_infra's dev branch has a merge-queue rule; no other M4 dev does.
     assert config.queue_repos == {INFRA}
     assert config.arm_method(INFRA) is EnumPrLandingArmMethod.QUEUE
@@ -242,24 +238,25 @@ def test_config_each_m4_repository_carries_its_own_facts() -> None:
 
 
 @pytest.mark.parametrize("repository", NOT_CUT_OVER)
-async def test_config_a_repository_not_cut_over_sends_its_companion_dry_run(
+async def test_config_a_repository_not_cut_over_keeps_its_arm_dry_run(
     repository: str,
 ) -> None:
-    """Its push prompt still starts the companion step, and it stays a dry run."""
+    """Its push prompt goes to the checks, and its arm stays a dry run."""
     handler = _handler()
+    checks = _recorded("omnibase_infra_4807")
+    recorded = {**checks, "pr_number": 4242, "head_sha": "1" * 40}
     read = only_request(await handler.handle(prompt(repo=repository)))
-    recorded = {
-        "pr_number": 4242,
-        "head_sha": "1" * 40,
-        "base_ref": "dev",
-        "merge_state_status": "CLEAN",
-    }
+    await admit_goal(handler, repository, 4242, "1" * 40)
     emitted = await handler.handle(answer(read, pr_state=_pr_state(recorded)))
-    assert _states(emitted)[-1] is EnumPrLandingState.COMPANION_PENDING
-    (command,) = [e for e in emitted if isinstance(e, ModelPrLifecycleFixCommand)]
-    assert command.repo == repository
-    assert command.dry_run is True
-    assert requests_in(emitted) == []
+    assert [e for e in emitted if isinstance(e, ModelPrLifecycleFixCommand)] == []
+    head_read = only_request(emitted)
+    assert head_read.operation is EnumPrLandingGithubOperation.READ_HEAD_CHECKS
+    emitted = await handler.handle(_head_checks_answer(head_read, recorded))
+    assert _states(emitted) == [EnumPrLandingState.READY]
+    arm = only_request(emitted)
+    assert arm.operation is EnumPrLandingGithubOperation.ARM_AUTO_MERGE
+    assert arm.repository == repository
+    assert arm.mode is EnumPrLandingGithubMode.DRY_RUN
 
 
 @pytest.mark.parametrize("repository", NOT_CUT_OVER)
