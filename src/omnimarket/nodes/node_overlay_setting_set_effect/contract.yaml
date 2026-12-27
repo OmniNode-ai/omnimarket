@@ -165,6 +165,15 @@ settable_settings:
     path: drain_seconds
     document_model: "omnimarket.models.overlay_documents.model_runtime_shutdown_drain_overlay:ModelRuntimeShutdownDrainOverlay"
     first_document: {}
+  # OMN-19355: how long a listener with nothing in dispatch may go without a poll before the runtime restarts it. The event
+  # bus reads the record once per bus at boot, so a set holds from the next start of a runtime; with no record the listener
+  # keeps the poll-interval bound and the bus logs consumer_idle_bound_unread.
+  - overlay_id: runtime_consumer_idle_bound
+    loader_asserted: false
+    key: idle_seconds
+    path: idle_seconds
+    document_model: "omnimarket.models.overlay_documents.model_runtime_consumer_idle_bound_overlay:ModelRuntimeConsumerIdleBoundOverlay"
+    first_document: {}
   # OMN-19415: the connection limit of each pool that opens the shared database, one entry per service. A pool reads the
   # record when it opens and refuses with none. The first record is set as the whole ``document``, which is also how a new
   # service is added; after that one limit of a service the record holds is set on its own. No check here sums the limits
