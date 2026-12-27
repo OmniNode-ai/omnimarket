@@ -11,7 +11,9 @@ persistence bound; before that the run is OK with a waiting reason. It measures 
 liveness of the emit path or of the projection writer by themselves.
 
 With the overlay's store delay set, a second subject counts the rows stored in the same window more than that
-long after their own stamp, per writer: rows that arrive late while others flow leave the newest row fresh.
+long after their own stamp, per writer: rows that arrive late while others flow leave the newest row fresh. Each
+subject opens and ends its own delivery episode: a run ends only the episodes of the subjects it read inside their
+bound, whatever the other subject reads.
 """
 
 from __future__ import annotations
@@ -114,11 +116,13 @@ class HandlerWorkLedgerProjectionStale:
         alarms: list[str] = []
         reasons: list[str] = []
         details: list[str] = []
+        healthy: list[str] = []
         for name, found, breach_detail, failed in checks:
             readings.append(found)
             reasons.extend(failed)
             if breach_detail is None:
                 stored.pop(name, None)
+                healthy.append(name)
                 continue
             details.append(breach_detail)
             stored[name] = stored.get(name, 0) + 1
@@ -138,6 +142,8 @@ class HandlerWorkLedgerProjectionStale:
             tuple(alarms),
             tuple(reasons),
             "; ".join(details) or evidence,
+            healthy=tuple(healthy),
+            unconfirmed=len(healthy) < len(checks),
         )
 
     def _newest_row(
@@ -226,6 +232,9 @@ class HandlerWorkLedgerProjectionStale:
         alarms: tuple[str, ...],
         reasons: tuple[str, ...],
         evidence: str,
+        *,
+        healthy: tuple[str, ...] = (),
+        unconfirmed: bool = False,
     ) -> ModelWorkLedgerProjectionStaleResult:
         failure = ""
         if outcome is EnumWorkLedgerProjectionStaleOutcome.ALARM:
@@ -243,17 +252,21 @@ class HandlerWorkLedgerProjectionStale:
             evidence=evidence,
             failure=failure,
         )
-        return self._deliver(request, result)
+        return self._deliver(request, result, healthy, unconfirmed)
 
     def _deliver(
         self,
         request: ModelWorkLedgerProjectionStaleCommand,
         result: ModelWorkLedgerProjectionStaleResult,
+        healthy: tuple[str, ...],
+        unconfirmed: bool,
     ) -> ModelWorkLedgerProjectionStaleResult:
         """Hand the verdict to the alarm delivery; a probe and a drill never deliver.
 
         An INDETERMINATE or OK verdict is handed over too, as HandlerBrokerLag does: an OK is what
-        clears an episode that an alarm opened. A delivery that fails or cannot run is named in the
+        clears an episode that an alarm opened. An OK clears every subject's episode, so a run with a
+        breaching subject still waiting for its streak is handed over as INDETERMINATE, and ``healthy``
+        names the subjects whose episodes end. A delivery that fails or cannot run is named in the
         result's failure, so the run ends as an alarm meanwhile.
         """
         if (
@@ -271,13 +284,17 @@ class HandlerWorkLedgerProjectionStale:
                         f"alarm line {line!r} names no subject before ': '"
                     )
                 typed.append(ModelLabAlarm(condition=CONDITION, subject=s, detail=d))
+            verdict = EnumDeliveryCondition(result.outcome.value)
+            if verdict is EnumDeliveryCondition.OK and unconfirmed:
+                verdict = EnumDeliveryCondition.INDETERMINATE
             reply = self._delivery.handle(
                 ModelLabAlarmDeliveryRequest(
                     correlation_id=request.correlation_id,
                     condition=CONDITION,
-                    outcome=EnumDeliveryCondition(result.outcome.value),
+                    outcome=verdict,
                     alarms=tuple(typed),
                     evidence=result.evidence,
+                    cleared_subjects=healthy,
                 )
             )
         except (ValueError, OSError) as exc:

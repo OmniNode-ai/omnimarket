@@ -523,3 +523,34 @@ def test_work_ledger_projection_stale_seam_an_older_query_node_is_sent_no_new_ke
         reader=InMemoryWorkLedgerQueryReader(), now=lambda: _CLOCK
     ).handle(rows)
     assert "late_writers" not in result.model_dump(mode="json")
+
+
+def test_work_ledger_projection_stale_a_second_stop_under_a_late_row_posts_again() -> (
+    None
+):
+    """A late-row episode stays open while the newest row stops and recovers, so the second stop posts again."""
+    rig = _Rig(projection=_late_source(3600), store_delay=_DELAY)
+    rig.handler.handle(_command())
+    rig.projection.newest_row = _CLOCK - timedelta(seconds=_BOUND + 1)
+    rig.handler.handle(_command())
+    rig.projection.newest_row = _CLOCK
+    rig.handler.handle(_command())
+    rig.projection.newest_row = _CLOCK - timedelta(seconds=_BOUND + 1)
+    rig.handler.handle(_command())
+    assert sum(1 for _, text in rig.channel.posts if _SUBJECT in text) == 2
+    assert sum(1 for _, text in rig.channel.posts if _LATE_SUBJECT in text) == 1
+
+
+def test_work_ledger_projection_stale_an_unreadable_newest_read_keeps_the_late_episode_open() -> (
+    None
+):
+    """An unreadable newest read under the streak bound does not close the late-row episode."""
+    rig = _Rig(projection=_late_source(3600), store_delay=_DELAY, persist_runs=2)
+    rig.handler.handle(_command())
+    rig.handler.handle(_command())
+    original_error = rig.projection.error
+    rig.projection.error = "no answer"
+    rig.handler.handle(_command())
+    rig.projection.error = original_error
+    rig.handler.handle(_command())
+    assert sum(1 for _, text in rig.channel.posts if _LATE_SUBJECT in text) == 1
