@@ -13,6 +13,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +27,7 @@ from omnimarket.nodes.node_landing_proof_gate_compute.adapters.policy import (
 from omnimarket.nodes.node_landing_proof_gate_compute.adapters.readers import (
     DeadlinePatchIdReader,
     FileProofReader,
+    GitPatchIdReader,
     LedgerFileReader,
 )
 from omnimarket.nodes.node_landing_proof_gate_compute.handlers.handler_landing_proof_gate import (
@@ -98,6 +100,9 @@ class PatchIds:
 
     def patch_id(self, repo: str, base: str, sha: str) -> str | None:
         return self.ids.get(sha)
+
+    def commit_patches(self, after: str, head: str) -> tuple[str, ...] | None:
+        return None
 
 
 REPLAY_IDS: dict[str, str | None] = {LAB_HEAD: LAB_PATCH, MERGED_HEAD: MERGED_PATCH}
@@ -632,3 +637,121 @@ def test_ac7_a_result_written_under_the_lab_line_counts() -> None:
         request(head=LAB_HEAD)
     )
     assert r.answer is EnumProofAnswer.PROVEN
+
+
+# OMN-27903 AC7: a commit that only records an acceptance keeps the lab proof -------------------------------------
+CONTRACT = "contracts/OMN-1.yaml"
+UNACCEPTED = "ac_bindings:\n  - criterion: AC1\n    proposed_by: author-lane\n"
+ACCEPTED = (
+    UNACCEPTED
+    + "    accepted_by: lane=reader-1\n    accepted_at: '2026-12-27T01:00:00Z'\n"
+)
+
+
+def _git(repo: Path, *args: str) -> str:
+    # a whole replacement environment: no inherited GIT_DIR, and no config of the user or the host
+    ident = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+    done = subprocess.run(
+        ["git", "-C", str(repo), *ident, *args],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={"PATH": "/usr/bin:/bin", "HOME": str(repo), "GIT_CONFIG_NOSYSTEM": "1"},
+    )
+    return done.stdout.strip()
+
+
+def _commit(repo: Path, files: dict[str, str]) -> str:
+    for name, body in files.items():
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "c")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _proven_repo(tmp_path: Path) -> tuple[Path, str]:
+    """A clone whose second commit, on top of origin/dev, is the head the lab proved."""
+    repo = tmp_path / "clone"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "work")
+    base = _commit(repo, {"src/a.py": "a = 1\n"})
+    _git(repo, "update-ref", "refs/remotes/origin/dev", base)
+    proven = _commit(repo, {"src/a.py": "a = 2\n", CONTRACT: UNACCEPTED})
+    return repo, proven
+
+
+def _judge(repo: Path, proven: str) -> ModelProofGateResult:
+    text = ModelProofText(
+        body=f"Lab: head={proven} exit 0, 5 passed",
+        files=("src/a.py", CONTRACT),
+    )
+    return HandlerLandingProofGate(
+        POLICY,
+        Proof(text),
+        Ledger(),
+        GitPatchIdReader(str(repo), time.monotonic() + 60),
+    ).handle(request(head=_git(repo, "rev-parse", "HEAD")))
+
+
+def test_lab_proof_record_only_commit_keeps_the_proof(tmp_path: Path) -> None:
+    repo, proven = _proven_repo(tmp_path)
+    _commit(repo, {CONTRACT: ACCEPTED})
+    _commit(repo, {CONTRACT: ACCEPTED.replace("reader-1", "other-2")})
+    r = _judge(repo, proven)
+    assert (r.answer, r.proof) == (EnumProofAnswer.PROVEN, "record_only")
+
+
+@pytest.mark.parametrize(
+    "commits",
+    [
+        # one source line beside the record
+        [{CONTRACT: ACCEPTED, "src/a.py": "a = 3\n"}],
+        # a later commit undoes the source line: every commit is judged, not the sum
+        [{CONTRACT: ACCEPTED, "src/a.py": "a = 3\n"}, {"src/a.py": "a = 2\n"}],
+        # a source commit before the record commit
+        [{"src/a.py": "a = 3\n"}, {CONTRACT: ACCEPTED}],
+        # another line of the contract changes
+        [{CONTRACT: ACCEPTED.replace("author-lane", "someone")}],
+        # an acceptance line in a file that is not a ticket contract
+        [{"src/a.py": "a = 2\n    accepted_by: reader-lane\n"}],
+        [{"contracts/other.yaml": "x:\n  accepted_by: reader-lane\n"}],
+        # a second value smuggled onto the record's line
+        [{CONTRACT: UNACCEPTED + "    accepted_by: x\u2028    waived: true\n"}],
+    ],
+)
+def test_lab_proof_record_only_commit_refuses_any_other_change(
+    tmp_path: Path, commits: list[dict[str, str]]
+) -> None:
+    repo, proven = _proven_repo(tmp_path)
+    for files in commits:
+        _commit(repo, files)
+    r = _judge(repo, proven)
+    assert codes(r) == [EnumProofCode.LAB_PROOF_OTHER_CHANGE]
+
+
+def test_lab_proof_record_only_commit_refuses_a_mode_change(tmp_path: Path) -> None:
+    repo, proven = _proven_repo(tmp_path)
+    (repo / CONTRACT).chmod(0o755)
+    _commit(repo, {CONTRACT: ACCEPTED})
+    assert codes(_judge(repo, proven)) == [EnumProofCode.LAB_PROOF_OTHER_CHANGE]
+
+
+def test_lab_proof_record_only_commit_refuses_a_merge_commit(tmp_path: Path) -> None:
+    repo, proven = _proven_repo(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "side", "refs/remotes/origin/dev")
+    _commit(repo, {"src/b.py": "b = 1\n"})
+    _git(repo, "checkout", "-q", "work")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "m", "side")
+    _commit(repo, {CONTRACT: ACCEPTED})
+    assert codes(_judge(repo, proven)) == [EnumProofCode.LAB_PROOF_OTHER_CHANGE]
+
+
+def test_lab_proof_record_only_commit_refuses_a_proven_commit_off_the_head(
+    tmp_path: Path,
+) -> None:
+    repo, proven = _proven_repo(tmp_path)
+    _git(repo, "reset", "-q", "--hard", "refs/remotes/origin/dev")
+    _commit(repo, {CONTRACT: ACCEPTED})
+    assert codes(_judge(repo, proven)) == [EnumProofCode.LAB_PROOF_OTHER_CHANGE]

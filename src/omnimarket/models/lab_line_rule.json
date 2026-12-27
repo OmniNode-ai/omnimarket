@@ -7,5 +7,7 @@
   "lab_clause_split": ";|,|\\(|\\)|\\.(?:\\s|$)|\\n",
   "lab_known_bad": "(?i)\\bknown[- ]bad\\b",
   "lab_known_good": "(?i)\\bknown[- ]good\\b",
-  "lab_baseline": "(?i)\\b(?:merge base|base|before|baseline|red first)\\b"
+  "lab_baseline": "(?i)\\b(?:merge base|base|before|baseline|red first)\\b",
+  "lab_record_path": "contracts/OMN-[0-9]+\\.yaml",
+  "lab_record_line": "[ ]+(?:- )?accepted_(?:by|at):(?:[ ]+(?:\"[A-Za-z0-9._:/+@= -]*\"|'[A-Za-z0-9._:/+@= -]*'|[A-Za-z0-9._:/+@=~-]+))?"
 }

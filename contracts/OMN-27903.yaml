@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-27903
+title: A commit that only records an acceptance keeps the lab proof
+summary: The landing proof gate keeps a Lab line's proof when every later commit changes only the acceptance record
+  of a ticket contract. The watcher facts reader and the landing controller, which compare exact heads, are not
+  changed or proven here.
+delivers:
+- AC7
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27903-ac7-record-only:
+    - label: AC7
+      criterion_hash: 86456372d4dfe06210e81108691e7ef938fae7c3913183016df806a4ae62c61c
+      proposed_by: lane=q-fwg27903b-0008
+requirements:
+- id: req-omn27903-record-only-keeps-proof
+  statement: A commit that only records an acceptance does not void a lab proof.
+  acceptance:
+  - id: AC7
+    statement: 'AC7: isolated: a lab proof line keeps its value when every commit after the proven head changes
+      nothing but the acceptance record of a ticket contract (accepted_by and accepted_at on a binding), judged
+      by the file list and the changed lines; the same head move with one source line changed too is refused --
+      falsifier: uv run pytest tests/ -q -k lab_proof_record_only_commit passes a record-only head move and refuses
+      a planted case that also changes a source line'
+evidence_requirements:
+- kind: tests
+  description: Run the record-only commit tests.
+  command: uv run --frozen pytest tests/test_landing_proof_gate.py -q --no-cov -n 0 -p no:randomly -k lab_proof_record_only_commit
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27903-ac7-record-only
+  description: A record-only head move is proven; a source line, a merge or a mode change is refused.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_landing_proof_gate.py -q --no-cov -n 0 -p no:randomly -k lab_proof_record_only_commit
+    cwd: .
+- id: dod-omn27903-deploy-head-content
+  description: 'Deploy-gate evidence read from the pushed head: the shared rule carries the record path pattern.'
+  source: manual
+  checks:
+  - check_type: command
+    cwd: .
+    check_value: gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/models/lab_line_rule.json?ref=$(git
+      rev-parse HEAD) --jq .content | base64 -d | grep -F 'lab_record_path' > /dev/null
+- id: dod-omn27903-integration-proof
+  description: Run the record-only commit tests at the pushed revision on a lab worker. It binds no criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    cwd: .
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha
+      "$(git rev-parse HEAD)" --lane dod-integration-proof-27903 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv
+      run --frozen pytest tests/test_landing_proof_gate.py -q --no-cov -n 0 -p no:randomly -k lab_proof_record_only_commit
