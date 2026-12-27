@@ -8,6 +8,8 @@ The live runs are the control: they show the recorder sees each command, so an e
 
 from __future__ import annotations
 
+import os
+import stat
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -50,12 +52,35 @@ class _Runner:
         return subprocess.CompletedProcess(list(command), 0, "", "")
 
 
-def _snapshot(root: Path) -> dict[str, bytes | None]:
-    """Every path under the scratch root: a file's bytes, or None for a directory."""
-    return {
-        str(path): path.read_bytes() if path.is_file() else None
-        for path in sorted(root.rglob("*"))
-    }
+#: The year 2000: far enough back that any write moves a modification time off it.
+_OLD_NS = 946_684_800 * 1_000_000_000
+
+
+def _tree(root: Path) -> list[Path]:
+    return [root, *sorted(root.rglob("*"))]
+
+
+def _age(root: Path) -> None:
+    """Give the root and every path under it an old modification time, so a same-bytes write shows."""
+    for path in _tree(root):
+        os.utime(path, ns=(_OLD_NS, _OLD_NS), follow_symlinks=False)
+
+
+def _snapshot(root: Path) -> dict[str, tuple[int, int, str | None, bytes | None]]:
+    """The root and every path under it: mode, modification time, link target and a file's bytes.
+
+    A directory's time moves when an entry is made or removed in it, even one that is gone again.
+    """
+    state: dict[str, tuple[int, int, str | None, bytes | None]] = {}
+    for path in _tree(root):
+        info = path.lstat()
+        state[str(path)] = (
+            info.st_mode,
+            info.st_mtime_ns,
+            os.readlink(path) if path.is_symlink() else None,
+            path.read_bytes() if stat.S_ISREG(info.st_mode) else None,
+        )
+    return state
 
 
 def _argv(
@@ -111,6 +136,7 @@ def test_schedule_dry_run_acts_on_nothing(
         assert _main(tmp_path, "install", host, condition, dry_run=False) == 0
     recorder.commands.clear()
     capsys.readouterr()
+    _age(tmp_path)
     before = _snapshot(tmp_path)
 
     assert _main(tmp_path, action, host, condition, dry_run=True) == 0
@@ -145,31 +171,45 @@ def test_schedule_dry_run_acts_on_nothing_and_names_no_absent_file_on_uninstall(
     assert not (tmp_path / "home").exists()
 
 
+@pytest.mark.parametrize("content", ["differs", "equal"])
 @pytest.mark.parametrize("host", _HOSTS)
+@pytest.mark.parametrize("action", ["install", "uninstall", "run-now"])
 def test_schedule_dry_run_acts_on_nothing_over_an_installed_unit(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     recorder: _Runner,
+    action: str,
     host: str,
+    content: str,
 ) -> None:
+    """``equal`` leaves what install wrote, so a rewrite of the same bytes is in reach."""
     assert _main(tmp_path, "install", host, None, dry_run=False) == 0
 
     unit_files = _unit_files(tmp_path)
     assert unit_files
-    for path in unit_files:
-        Path(path).write_text("older unit\n", encoding="utf-8")
+    if content == "differs":
+        for path in unit_files:
+            Path(path).write_text("older unit\n", encoding="utf-8")
 
     recorder.commands.clear()
     capsys.readouterr()
+    _age(tmp_path)
     before = _snapshot(tmp_path)
 
-    assert _main(tmp_path, "install", host, None, dry_run=True) == 0
+    assert _main(tmp_path, action, host, None, dry_run=True) == 0
 
     assert recorder.commands == []
     assert _snapshot(tmp_path) == before
     out = capsys.readouterr().out
+    assert "would run: " in out
     for path in unit_files:
-        assert f"would write: {path}\n" in out
+        if action == "uninstall":
+            assert f"would remove: {path}\n" in out
+        elif action == "install" and content == "differs":
+            assert f"would write: {path}\n" in out
+        elif action == "install":
+            assert f"{Path(path).name} unchanged\n" in out
+            assert f"would write: {path}\n" not in out
 
 
 @pytest.mark.parametrize("action", ["install", "uninstall", "run-now"])
