@@ -7,12 +7,17 @@ from __future__ import annotations
 import copy
 import re
 import textwrap
+from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
+from omnibase_infra.runtime.state_io.state_store_adapter import (
+    CONTEXTVAR_STATE_IO_ROWS,
+)
 from pydantic import TypeAdapter, ValidationError
 
 from omnimarket.models.delegation.wire.model_delegation_request import (
@@ -21,10 +26,14 @@ from omnimarket.models.delegation.wire.model_delegation_request import (
 from omnimarket.models.function_generation import (
     EnumGenerationLevel,
     EnumRunOutcome,
+    ModelGenerationAnswered,
+    ModelGenerationCheckDue,
     ModelGenerationContract,
     ModelGenerationEnded,
     ModelGenerationReduceInput,
     ModelGenerationReduceOutput,
+    ModelGenerationRow,
+    ModelGenerationRunAdmitted,
     ModelGenerationState,
     ModelGenerationTaskRequested,
     ModelGenerationVerdict,
@@ -56,6 +65,7 @@ from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import
     reaching,
     sent_code,
 )
+from omnimarket.nodes.node_function_generation_reducer.state_codec import StateIoCodec
 from omnimarket.nodes.node_function_generation_test_effect.handlers import (
     HandlerFunctionGenerationTest,
 )
@@ -1343,10 +1353,8 @@ def test_repair_order_a_b_a_asks_once_for_the_whole_part_and_green_is_accepted()
         whole
     ]
     queue = run.tests(run.feed(answer(whole.correlation_id, _WHOLE)))
-    assert {t.level for t in queue} == {
-        EnumGenerationLevel.FUNCTION,
-        EnumGenerationLevel.PART,
-    }
+    # Bottom up: the part is tested only once every function of the answer has passed.
+    assert {t.level for t in queue} == {EnumGenerationLevel.FUNCTION}
     more: dict[str, ModelDelegationRequest] = {}
     while queue and "printing" not in str(more):
         out = run.feed(run_tests(queue.pop(0)))
@@ -1545,6 +1553,8 @@ def test_repair_order_a_level_at_the_limit_is_stuck_and_asks_no_whole_part() -> 
             "passing": frozenset({"part_two"}),
             "seen": frozenset({frozenset({"part_two"})}),
             "history": (f"{ids}#part_ten", f"{ids}#part_two"),
+            # The blame belongs to the body kept with this state; a rejected verdict restores both.
+            "blames": {"part_ten": '["caller","cart_total",0,"",{}]'},
         }
     )
     run.state = run.state.model_copy(
@@ -1881,8 +1891,7 @@ def test_repair_order_a_declared_error_for_a_refused_input_is_the_callers_fault(
 ):
     right = "if amount < 0:\n    raise ValueError(amount)\n" + RIGHT["discounted"]
     caller = (
-        "if prices == [1, 2]:\n    return discounted(-1, percent)\n"
-        + RIGHT["cart_total"]
+        "if prices == [1, 2]:\n    return discounted(-5, 10)\n" + RIGHT["cart_total"]
     )
     run, tasks = start(data=_refusing_data())
     judged(run, tasks["line_total"], RIGHT["line_total"])
@@ -2261,3 +2270,361 @@ def test_ready_before_first_call_keeps_the_error_after_a_refused_form() -> None:
     shown = prompt.split("Its error: ")[1].split("\nAn answer that")[0]
     assert "forbidden" not in shown
     assert "It led to: Import statements are forbidden." in prompt
+
+
+# What the loop may trust: a stored state, a test answer, a blame, a closed list, and the order of a
+# whole-part answer. Each runs the real reducer; the stored ones also the real state codec and test effect.
+
+
+_OLD_ROW = Path(__file__).with_name("stored_row_566ce584.json")
+
+
+def _fold(payload: str, message: Any) -> tuple[Any, ModelGenerationRow | None]:
+    """One dispatch as the runtime makes it: bind the row, handle, flush through the codec."""
+    codec = StateIoCodec()
+    key = codec.decode(payload).job_key
+    token = CONTEXTVAR_STATE_IO_ROWS.set({key: (payload, 1)})
+    try:
+        reduced = HandlerFunctionGenerationReducer().handle(message)
+        staged = codec.flush(key)
+    finally:
+        CONTEXTVAR_STATE_IO_ROWS.reset(token)
+    return reduced, None if staged is None else codec.decode(staged)
+
+
+def _old_message(kind: str, run: ModelGenerationState) -> Any:
+    """Every way into a stored run: a test result, a model answer, a tick and the run command again."""
+    calls = run.pending.items()
+    if kind == "test_result":
+        test = next(c.test_run for _, c in calls if c.test_run is not None)
+        return _effect(test)
+    if kind == "answer":
+        key = next(k for k, c in calls if c.delegation is not None)
+        return ModelGenerationAnswered(
+            correlation_id=UUID(key),
+            tenant_id="t",
+            task_type="code_generation",
+            model_used="recorded",
+            endpoint_url="recorded",
+            content=RIGHT["discounted"],
+            quality_passed=True,
+            quality_score=1.0,
+            latency_ms=1,
+            fallback_to_claude=False,
+        )
+    if kind == "tick":
+        return ModelGenerationCheckDue(
+            run_id=run.run_id, now=run.emitted_at + timedelta(seconds=10_000)
+        )
+    return ModelGenerationRunAdmitted(request=run_request(), limits=Run().limits)
+
+
+def _effect(test_run: ModelTestRunRequest) -> Any:
+    return HandlerFunctionGenerationTest(
+        time_limit=lambda: ModelFunctionGenerationTestOverlay(test_timeout_seconds=60)
+    ).handle(test_run)
+
+
+def _stamped(payload: str) -> str:
+    """The stored row with every pending call already seen by a tick, so a later one expires it."""
+    row = StateIoCodec().decode(payload)
+    assert row.run is not None
+    pending = {
+        k: c.model_copy(update={"waiting_since": row.run.emitted_at})
+        for k, c in row.run.pending.items()
+    }
+    run = row.run.model_copy(update={"pending": pending})
+    return row.model_copy(update={"run": run}).model_dump_json()
+
+
+@pytest.mark.parametrize("kind", ["test_result", "answer", "tick", "start"])
+def test_one_task_per_function_nothing_is_sent_for_a_stored_state_of_the_older_rule(
+    kind: str,
+) -> None:
+    payload = _stamped(_OLD_ROW.read_text(encoding="utf-8"))
+    old = StateIoCodec().decode(payload).run
+    assert old is not None
+    assert getattr(old, "state_version", None) is None
+    message = _old_message(kind, old)
+    reduced, row = _fold(payload, message)
+    assert row is not None
+    assert row.run is not None
+    (end,) = reduced.emissions
+    assert end.outcome is EnumRunOutcome.REFUSED
+    assert "no version" in end.error
+    assert all(call in end.error for call in old.pending)
+    assert not reduced.open
+    assert row.run.pending == old.pending
+    again, unchanged = _fold(row.model_dump_json(), message)
+    # A closed run sends nothing again; a tick only takes it off the list of open runs.
+    assert again is None or not again.emissions
+    assert unchanged is None
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "said"),
+    [
+        ("state_version", None, "carries no version"),
+        ("state_version", 2, "has version 2"),
+        ("contract_hash", "0" * 64, "contract digest"),
+        ("phase", None, "phase"),
+        ("phase", "closed", "phase"),
+    ],
+)
+def test_one_task_per_function_a_state_that_does_not_fit_ends_with_no_request(
+    field: str, value: object, said: str
+) -> None:
+    run, tasks = start()
+    assert run.state is not None
+    assert (run.state.state_version, run.state.phase) == (1, "building")
+    data = run.state.model_dump(mode="json") | {field: value}
+    run.state = ModelGenerationState.model_validate(data)
+    out = run.answer(tasks["line_total"], RIGHT["line_total"])
+    (end,) = out.emissions
+    assert end.outcome is EnumRunOutcome.REFUSED
+    assert said in end.error
+
+
+@pytest.mark.parametrize(
+    "changed", ["module_source", "joined_source", "test_source", "check_ids"]
+)
+def test_one_task_per_function_a_test_answer_of_another_source_is_not_consumed(
+    changed: str,
+) -> None:
+    run, tasks = start()
+    (sent,) = run.tests(run.answer(tasks["line_total"], RIGHT["line_total"]))
+    other = (
+        tuple(reversed(sent.check_ids))
+        if changed == "check_ids"
+        else getattr(sent, changed) + "\n# another\n"
+    )
+    before = run.state
+    for late in (
+        _effect(sent.model_copy(update={changed: other})),
+        _effect(sent).model_copy(update={"request_digest": ""}),
+    ):
+        out = run.feed(late)
+        assert out.dropped
+        assert not out.emissions
+        assert run.state == before
+    right = _effect(sent)
+    assert run.feed(right).emissions
+    assert run.feed(right).dropped
+
+
+_NEGATIVE = "if amount < 0:\n    raise ValueError(amount)\n"
+
+
+@pytest.mark.parametrize(
+    ("data", "discounted"),
+    [
+        # An unrelated negative case of the same error class: the helper raises it for 200.
+        ("refusing", _NEGATIVE + "if amount == 200:\n    raise ValueError(amount)\n"),
+        # A right helper that refuses, by its declared error, a valid input no check holds.
+        ("declared", _NEGATIVE + "if amount > 180:\n    raise ValueError(amount)\n"),
+    ],
+)
+def test_repair_order_a_declared_error_on_an_unheld_input_is_nobodys(
+    data: str, discounted: str
+) -> None:
+    contract_ = _refusing_data()
+    if data == "declared":
+        contract_["parts"][0]["functions"][1]["errors"] = ["ValueError"]
+    run, tasks = start(data=contract_)
+    judged(run, tasks["line_total"], RIGHT["line_total"])
+    judged(run, tasks["discounted"], discounted + RIGHT["discounted"])
+    out = judged(run, tasks["cart_total"], RIGHT["cart_total"])
+    (part,) = run.tests(out)
+    out = run.feed(run_tests(part))
+    assert not run.tasks(out)
+    assert not run.tests(out)
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.UNASSIGNED
+
+
+@pytest.mark.parametrize(
+    "discounted",
+    [
+        "if amount == 200:\n    raise ValueError(amount)\n" + RIGHT["discounted"],
+        "if amount == 200:\n    return str(amount)\n" + RIGHT["discounted"],
+    ],
+)
+def test_repair_order_a_helper_that_breaks_its_own_contract_is_repaired(
+    discounted: str,
+) -> None:
+    # No check of this helper expects the error, so raising it is a crash; a wrong type is its own.
+    _run, out = _to_the_part({"discounted": discounted})
+    assert _repaired(_run, out) == "discounted"
+
+
+def _partly(run: Run, tasks: dict[str, ModelDelegationRequest]) -> Any:
+    """discounted passes one of its two checks, then line_total goes in circles."""
+    judged(run, tasks["cart_total"], RIGHT["cart_total"])
+    judged(run, tasks["discounted"], "return 150")
+    return _turns(run, tasks["line_total"], _A, _B, _A)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "no code at all",
+        _WHOLE.replace(RIGHT["line_total"], "return 0"),
+        _WHOLE.split("def cart_total")[0] + "```",
+    ],
+)
+def test_repair_order_a_rejected_whole_part_forgets_no_function(content: str) -> None:
+    run, tasks = start(8)
+    _partly(run, tasks)
+    assert run.state is not None
+    bodies = dict(run.state.bodies)
+    (whole,) = _wholes(run)
+    queue = run.tests(run.feed(answer(whole.correlation_id, content)))
+    sent: dict[str, ModelDelegationRequest] = {}
+    while queue:
+        out = run.feed(run_tests(queue.pop(0)))
+        queue.extend(run.tests(out))
+        sent.update(run.tasks(out))
+    assert run.state.whole_attempt == "rejected"
+    assert run.state.bodies == bodies
+    assert not run.ended()
+    asked = {c.function for c in run.state.pending.values() if c.delegation is not None}
+    assert asked == {"line_total", "discounted"}
+
+
+def test_repair_order_a_rejected_level_verdict_restores_the_blame_with_the_body() -> (
+    None
+):
+    run, out = _to_the_part({"cart_total": _CALLER_WRONG})
+    assert run.state is not None
+    kept = dict(run.state.gates["part:pricing"].blames)
+    asked = run.feed(run_tests(run.tests(out)[0]))
+    out = judged(run, run.tasks(asked)["cart_total"], RIGHT["cart_total"])
+    (part,) = run.tests(out)
+    result = verdict(part, ("part_ten", "part_two"))
+    result = result.model_copy(
+        update={
+            "results": tuple(
+                r.model_copy(update={"detail": '["helper","line_total",1,"",{}]'})
+                for r in result.results
+            )
+        }
+    )
+    run.feed(result)
+    assert run.state.bodies["cart_total"] == _CALLER_WRONG
+    assert run.state.gates["part:pricing"].blames == kept
+
+
+@pytest.mark.parametrize("level", ["part", "workflow"])
+def test_no_level_is_skipped_a_whole_answer_is_tested_bottom_up(level: str) -> None:
+    run, tasks = start(8)
+    _partly(run, tasks)
+    (whole,) = _wholes(run)
+    queue = run.tests(run.feed(answer(whole.correlation_id, _WHOLE)))
+    functions = len(queue)
+    seen: list[EnumGenerationLevel] = []
+    while queue:
+        test_run = queue.pop(0)
+        seen.append(test_run.level)
+        out = run.feed(run_tests(test_run))
+        more = run.tests(out)
+        if len(seen) < functions:
+            assert not more, "no level above before every function passed"
+        queue.extend(more)
+    assert seen[:functions] == [EnumGenerationLevel.FUNCTION] * functions
+    assert seen[functions] is EnumGenerationLevel.PART
+
+
+def test_no_level_is_skipped_a_part_is_not_joined_with_a_function_not_ready() -> None:
+    run, tasks = start()
+    judged(run, tasks["line_total"], RIGHT["line_total"])
+    out = judged(run, tasks["discounted"], "return 150")
+    repair = run.tasks(out)["discounted"]
+    out = judged(run, tasks["cart_total"], RIGHT["cart_total"])
+    assert not run.tests(out)
+    assert run.state is not None
+    assert run.state.ready == {"line_total", "cart_total"}
+    out = judged(run, repair, RIGHT["discounted"])
+    (part,) = run.tests(out)
+    assert part.level is EnumGenerationLevel.PART
+
+
+def test_ready_before_first_call_names_the_checks_left_open_and_proves_what_can_run() -> (
+    None
+):
+    run, tasks = start()
+    assert run.state is not None
+    assert "run_one" in run.state.open_obligations()
+    _complete(run, tasks)
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.TESTS_PASSED
+    assert end.unproven_checks == ("run_one",)
+    assert run.state.open_obligations() == ("run_one",)
+
+
+def test_ready_before_first_call_defers_no_check_that_can_run() -> None:
+    run, _steps = _ran(_shelf_data())
+    assert run.state is not None
+    assert run.state.unproven_joined == ()
+    assert {"level_one", "flow_one", "run_one"} <= run.state.refuted
+
+
+@pytest.mark.parametrize("where", ["rule", "task"])
+def test_ready_before_first_call_finds_a_closed_list_by_its_type(where: str) -> None:
+    data = _shelf_data()
+    if where == "task":
+        data["task"] = "Audit a shelf and answer with a Kind."
+    else:
+        data = _shelf_data("Return one finding; its Kind is not asked.")
+    run, _steps = _ran(data)
+    (end,) = run.ended()
+    assert end.outcome is EnumRunOutcome.REFUSED
+    assert "Kind" in end.error
+    assert not [e for e in run.sent if isinstance(e, ModelDelegationRequest)]
+
+
+def test_ready_before_first_call_the_whole_part_question_names_what_is_refused() -> (
+    None
+):
+    run, tasks = start(8)
+    _partly(run, tasks)
+    (whole,) = _wholes(run)
+    for name in ("line_total", "discounted", "cart_total"):
+        assert f"A body of {name} with one of these is refused" in whole.prompt
+    assert "Import statements are forbidden." in whole.prompt
+
+
+@dataclass(frozen=True)
+class _Pair:
+    count: object
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        (_Pair(1), _Pair(True)),
+        (_Pair((1,)), _Pair((1.0,))),
+        ({1}, {True}),
+        ({1: "a"}, {1: "a", 2: "b"}),
+    ],
+)
+def test_record_types_a_nested_field_is_compared_by_its_type(
+    left: object, right: object
+) -> None:
+    scope: dict[str, Any] = {}
+    exec(render._SAME, scope)
+    assert not scope["_same"](left, right)
+    assert scope["_same"](left, left)
+
+
+def test_no_level_is_skipped_the_join_itself_asks_that_every_function_is_ready() -> (
+    None
+):
+    # Nothing is waited for and one function is not ready: only the join's own check holds the part back.
+    run, tasks = start()
+    judged(run, tasks["line_total"], RIGHT["line_total"])
+    judged(run, tasks["discounted"], RIGHT["discounted"])
+    (lone,) = run.tests(run.answer(tasks["cart_total"], RIGHT["cart_total"]))
+    assert run.state is not None
+    run.state = run.state.model_copy(update={"ready": frozenset({"line_total"})})
+    out = confirmed(run, run.feed(run_tests(lone)))
+    assert not [t for t in run.tests(out) if t.level is EnumGenerationLevel.PART]

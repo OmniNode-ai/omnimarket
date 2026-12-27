@@ -10,6 +10,12 @@ summary: >-
   keeps the run in a table row, so a restart does not lose it. The integrated runtime proof (AC5) is not
   bound here: it is a lab run read back from a bus that no hosted check can reach.
 context:
+  # Older bound tests changed here; an acceptance of one no longer stands. All three are bound for AC14:
+  # test_repair_order_a_level_at_the_limit_is_stuck_and_asks_no_whole_part (the stored blame now matches its state),
+  # test_repair_order_a_declared_error_for_a_refused_input_is_the_callers_fault (the caller now passes the very
+  # input a check of the helper refuses), and
+  # test_repair_order_a_b_a_asks_once_for_the_whole_part_and_green_is_accepted (the part is tested after the functions).
+  # The recorded verdicts the tests replay now also carry the digest of the request that was run.
   ac_binding_provenance:
     dod-omn28423-one-task:
       - label: AC1
@@ -166,6 +172,17 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k 'marker_of_another_check or deepest_failing_helper or rejected_whole or boundary_check or shown_test'
+        cwd: .
+  - id: dod-omn28423-trusted-evidence
+    description: >-
+      A repair is sent only for a violation shown on the inputs that reached the function, a rejected whole answer
+      forgets no function, and a rejected level verdict restores the body and its blame together.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC14]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q --no-cov -n 0 -p no:randomly -k 'nobodys or forgets_no_function or restores_the_blame or breaks_its_own_contract'
         cwd: .
   - id: dod-omn28423-one-task
     description: One command per function; a second or late answer changes nothing.

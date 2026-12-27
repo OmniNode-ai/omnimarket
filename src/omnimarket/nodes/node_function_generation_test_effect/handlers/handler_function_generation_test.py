@@ -192,6 +192,7 @@ class HandlerFunctionGenerationTest:
                 contract_hash=request.contract_hash,
                 results=results,
                 unrun=unrun,
+                request_digest=request.digest(),
             )
 
         limit = self._time_limit()

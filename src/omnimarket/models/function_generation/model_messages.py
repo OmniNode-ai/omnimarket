@@ -8,6 +8,7 @@ merged. Every event names the contract by its hash, so an answer to an older con
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
@@ -38,6 +39,9 @@ from omnimarket.models.overlay_documents.model_function_generation_overlay impor
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 
+#: The form of the stored run state this code writes and trusts. A row without it is never read as current.
+STATE_VERSION = 1
+
 
 #: The hex digits of a run id that key its row. Every call id of the run starts with them,
 #: so a model's reply, which carries only its own call id, names the row of its run.
@@ -66,6 +70,14 @@ class EnumRunOutcome(StrEnum):
     UNASSIGNED = "unassigned"
     UNSERVED = "unserved"
     REFUSED = "refused"
+
+
+class EnumRunPhase(StrEnum):
+    """Where a stored run stands; written out, and checked before anything is sent."""
+
+    CHECKING = "checking"
+    BUILDING = "building"
+    CLOSED = "closed"
 
 
 class EnumWholeAttempt(StrEnum):
@@ -145,6 +157,10 @@ class ModelTestRunRequest(BaseModel):
         description="The joined present code, for tests sent down from a higher level.",
     )
 
+    def digest(self) -> str:
+        """Over the whole request: ids, level, module, sources, tests and ordered obligations."""
+        return hashlib.sha256(self.model_dump_json().encode("utf-8")).hexdigest()
+
 
 class ModelTestRunCompleted(BaseModel):
     """The runner's verdict; ``unrun`` says the tests never ran."""
@@ -156,6 +172,10 @@ class ModelTestRunCompleted(BaseModel):
     contract_hash: str
     results: tuple[ModelCheckResult, ...] = ()
     unrun: str = ""
+    request_digest: str = Field(
+        default="",
+        description="The digest of the request the runner executed, computed by the runner.",
+    )
 
     @property
     def job_key(self) -> str:
@@ -208,6 +228,10 @@ class ModelGenerationEnded(BaseModel):
     artifact_digest: str = ""
     check_revision: str = ""
     child_obligations: tuple[str, ...] = ()
+    unproven_checks: tuple[str, ...] = Field(
+        default=(),
+        description="Checks no wrong version was put to; each is judged by its own verdict.",
+    )
     tries: int = Field(default=0, description="Model answers received in the run.")
     tokens_in: int = 0
     tokens_out: int = 0
@@ -318,6 +342,8 @@ class ModelGenerationState(BaseModel):
 
     model_config = _FROZEN
 
+    state_version: int | None = None
+    phase: EnumRunPhase | None = None
     run_id: UUID
     contract: ModelGenerationContract
     contract_hash: str
@@ -344,6 +370,11 @@ class ModelGenerationState(BaseModel):
         default=(),
         description="Joined checks no wrong version can be put to before the parts exist.",
     )
+
+    def open_obligations(self) -> tuple[str, ...]:
+        """The deferred checks not proven since."""
+        return tuple(c for c in self.unproven_joined if c not in self.proven)
+
     added_checks: dict[str, tuple[ModelDoneCheck, ...]] = Field(default_factory=dict)
     origins: dict[str, ModelRepairOrigin] = Field(default_factory=dict)
     gates: dict[str, ModelGateState] = Field(default_factory=dict)
@@ -362,6 +393,20 @@ class ModelGenerationState(BaseModel):
     def _old_rows(cls, value: object) -> object:
         # A row stored before "works" needed a runtime verdict closed on tests alone.
         return EnumRunOutcome.TESTS_PASSED if value == "works" else value
+
+    def distrust(self) -> str:
+        """Why this stored state is not to be acted on, or an empty text."""
+        if self.state_version is None:
+            return "the stored state carries no version"
+        if self.state_version != STATE_VERSION:
+            return f"the stored state has version {self.state_version}, not {STATE_VERSION}"
+        if self.contract_hash != self.contract.digest():
+            return "the stored contract digest is not the digest of the stored contract"
+        if self.phase is None or (self.phase is EnumRunPhase.CLOSED) != (
+            self.outcome is not None
+        ):
+            return "the stored phase does not fit the stored outcome"
+        return ""
 
 
 #: The key of the one row that lists the open runs, for the runtime tick to reach them.
@@ -487,10 +532,12 @@ class ModelGenerationRow(BaseModel):
 
 __all__ = [
     "OPEN_RUNS_KEY",
+    "STATE_VERSION",
     "EnumCheckFailure",
     "EnumGateStatus",
     "EnumGenerationLevel",
     "EnumRunOutcome",
+    "EnumRunPhase",
     "EnumWholeAttempt",
     "ModelCheckResult",
     "ModelFailedAnswer",

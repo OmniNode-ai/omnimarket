@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import ast
+import builtins
 import textwrap
 from collections.abc import Mapping, Sequence
 
@@ -21,6 +22,11 @@ from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import
     sent_code,
 )
 
+_BUILTIN_ERRORS = frozenset(
+    n
+    for n, v in vars(builtins).items()
+    if isinstance(v, type) and issubclass(v, Exception)
+)
 _HEADER = "from __future__ import annotations\n\n"
 _ADAPTER = "from pydantic import TypeAdapter as _TypeAdapter"
 # What the stand-ins of a lone module share: the calls the running check states and the others seen.
@@ -33,7 +39,10 @@ _SAME = """def _same(left, right):
         return len(left) == len(right) and all(map(_same, left, right))
     if isinstance(left, dict):
         return left.keys() == right.keys() and all(_same(left[k], right[k]) for k in left)
-    fields = getattr(type(left), "model_fields", None)
+    if isinstance(left, (set, frozenset)):
+        key = lambda item: (type(item).__name__, repr(item))
+        return left == right and all(map(_same, sorted(left, key=key), sorted(right, key=key)))
+    fields = getattr(type(left), "model_fields", None) or getattr(type(left), "__dataclass_fields__", None)
     if fields is not None:
         return all(_same(getattr(left, k), getattr(right, k)) for k in fields) and left == right
     return left == right"""
@@ -118,7 +127,10 @@ _TRACE = """def _judged(name, seen):
         if values == args:
             return "ok" if matches(result, error) else "fails"
     if error is not None:
-        return "unknown" if isinstance(error, (ImportError, OSError)) else "fails"
+        # A declared error for inputs no check holds shows no violation: the input may be the fault.
+        if isinstance(error, (ImportError, OSError)) or type(error) in typed.refusals:
+            return "unknown"
+        return "fails"
     return "unknown" if typed(result) else "fails"
 
 
@@ -139,9 +151,6 @@ def _gather(calls, depth, parent):
                 except ValueError:
                     misused = True
                     break
-        if not misused and error is not None and type(error) in typed.refusals:
-            if not any(values == args for values, _matches in held):
-                misused = True
         if misused:
             callers.append((depth - 1, parent or "", ("caller", parent or "", depth - 1, "", ())))
             continue
@@ -243,8 +252,9 @@ def _traced_specs(contract: ModelGenerationContract) -> str:
                 )
             held.append(f"(({args}), {matches})")
         types = ", ".join(f"{p.name!r}: {p.type}" for p in spec.parameters)
+        declared = (*(c.expected_error for c in spec.done), *spec.errors)
         refused = "".join(
-            f"{c.expected_error}, " for c in spec.done if c.expected_error
+            f"{name}, " for name in dict.fromkeys(declared) if name in _BUILTIN_ERRORS
         )
         rows.append(
             f"    {spec.name!r}: ([{', '.join(held)}], "
@@ -298,6 +308,18 @@ def header(contract: ModelGenerationContract) -> str:
     return _HEADER + (f"{lines}\n\n" if lines else "")
 
 
+def _imported_modules(contract: ModelGenerationContract) -> list[str]:
+    """Every module an import line reads from."""
+    found: list[str] = []
+    for line in contract.imports:
+        for node in ast.parse(line).body:
+            if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                found.append(node.module)
+            elif isinstance(node, ast.Import):
+                found.extend(alias.name for alias in node.names)
+    return list(dict.fromkeys(found))
+
+
 def import_checks(contract: ModelGenerationContract) -> dict[str, tuple[str, str]]:
     """What runs before any model call: check id to the words that name it and its test."""
     checks: dict[str, tuple[str, str]] = {}
@@ -324,6 +346,19 @@ def import_checks(contract: ModelGenerationContract) -> dict[str, tuple[str, str
             f"{name} cannot be read as a type",
             f"def test_imported_{index}(record_property) -> None:\n{body}"
             f"    record_property('fields', _describe({name}, False))\n",
+        )
+    for index, module in enumerate(_imported_modules(contract)):
+        checks[f"lists_{index}"] = (
+            f"the closed lists of {module} cannot be read",
+            f"def test_lists_{index}(record_property) -> None:\n"
+            "    import enum\n    import importlib\n\n"
+            f"    found = vars(importlib.import_module({module!r})).values()\n"
+            "    names = [\n"
+            "        kind.__name__\n"
+            "        for kind in found\n"
+            "        if isinstance(kind, type) and issubclass(kind, enum.Enum) and list(kind)\n"
+            "    ]\n"
+            "    record_property('fields', '\\n'.join(f'closed-list: {n}' for n in sorted(names)))\n",
         )
     seen: set[tuple[str, str]] = set()
     for check in contract.checks():

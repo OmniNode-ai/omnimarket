@@ -347,6 +347,7 @@ def verdict(
         correlation_id=run.correlation_id,
         run_id=run.run_id,
         contract_hash=run.contract_hash,
+        request_digest=run.digest(),
         results=tuple(
             ModelCheckResult(
                 check_id=c,
@@ -403,5 +404,6 @@ def run_tests(run: ModelTestRunRequest) -> ModelTestRunCompleted:
         correlation_id=run.correlation_id,
         run_id=run.run_id,
         contract_hash=run.contract_hash,
+        request_digest=run.digest(),
         results=tuple(results),
     )

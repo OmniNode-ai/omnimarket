@@ -20,10 +20,12 @@ from omnimarket.models.function_generation.model_contract import (
 )
 from omnimarket.models.function_generation.model_messages import (
     OPEN_RUNS_KEY,
+    STATE_VERSION,
     EnumCheckFailure,
     EnumGateStatus,
     EnumGenerationLevel,
     EnumRunOutcome,
+    EnumRunPhase,
     EnumWholeAttempt,
     ModelCheckResult,
     ModelGateState,
@@ -53,11 +55,13 @@ from omnimarket.models.function_generation.model_messages import (
 
 __all__ = [
     "OPEN_RUNS_KEY",
+    "STATE_VERSION",
     "EnumCheckFailure",
     "EnumCheckSource",
     "EnumGateStatus",
     "EnumGenerationLevel",
     "EnumRunOutcome",
+    "EnumRunPhase",
     "EnumValueType",
     "EnumWholeAttempt",
     "ModelArgument",
