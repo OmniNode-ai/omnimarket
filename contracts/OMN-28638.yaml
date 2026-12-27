@@ -4,8 +4,8 @@ schema_version: "1.0.0"
 ticket_id: OMN-28638
 title: "The lab proof is read together with its author"
 summary: >-
-  One function answers, for one full head, whether the newest eligible lab line that names it records a pass, reading
-  each text together with its author. The landing proof gate answers through it, and the auto-merge workflow hands it
+  One function in the landing proof gate's handler answers, for one full head, whether the newest eligible lab line
+  with a result on it records a pass, reading each text together with its author. The landing proof gate answers through it, and the auto-merge workflow hands it
   the author, the fork state and each comment's author, then arms only the head that was proved. The integrated
   reading over recorded pull requests stays open.
 delivers: [AC1, AC2, AC3]
@@ -72,6 +72,15 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_auto_merge_proof_gate.py -q --no-cov -n 0 -p no:randomly -k present_head_is_not_a_patch_twin
         cwd: .
+  - id: dod-omn28638-newest-result
+    description: The equal-patch way takes neither the present head nor a failed line at another commit.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_auto_merge_proof_gate.py -q --no-cov -n 0 -p no:randomly -k "failed_line_one or present_head_is_not_a_patch_twin"
+        cwd: .
   - id: dod-omn28638-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
@@ -79,7 +88,7 @@ dod_evidence:
     source: manual
     checks:
       - check_type: command
-        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/models/lab_line_proof.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def read_lab_proof(' > /dev/null"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_landing_proof_gate_compute/handlers/handler_landing_proof_gate.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def read_lab_proof(' > /dev/null"
         cwd: .
   - id: dod-omn28638-integration-proof
     description: Run the gate and function tests at the pushed revision on a lab worker. It binds no criterion.

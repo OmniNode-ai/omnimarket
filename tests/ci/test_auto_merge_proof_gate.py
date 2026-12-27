@@ -533,6 +533,12 @@ def test_control_the_present_head_is_not_a_patch_twin_of_other_commits() -> None
     assert got.proof == "patch_id"
 
 
+def test_the_present_head_is_not_a_patch_twin_nor_is_a_failed_line_one() -> None:
+    got = _gate_over([f"Lab: head={OTHER} exit 1"])
+    assert got.answer is EnumProofAnswer.DRAFT
+    assert got.proof == ""
+
+
 def test_a_known_answer_supplied_by_another_author_does_not_count() -> None:
     got = _gate(
         _proof_text(

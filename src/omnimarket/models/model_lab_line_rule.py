@@ -34,6 +34,11 @@ class ModelLabLineRule(BaseModel):
     lab_baseline: (
         str  # a regex; a failed clause about the base or the state before the change
     )
+    lab_nonzero_exit: str  # a regex for an exit code other than zero
+    lab_zero_counts: str  # a regex for a count of no failures, removed before a failure is looked for
+    lab_failure_trace: (
+        str  # a regex; with lab_failed, the words that are a trace of a failure
+    )
 
     def records(self, lines: Sequence[str], at: int) -> str:
         """The Lab line at ``lines[at]`` with the lines that continue it."""
