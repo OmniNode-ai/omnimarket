@@ -121,6 +121,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     launch_tick,
     place_argv,
     plan_tick,
+    reads_only,
     refusal_status_row,
     retire_gone_pr,
     retire_line,
@@ -862,12 +863,12 @@ _SAVED_PATCH = re.compile(
     r"\.patch\b|\bpatch\b[^|;]{0,40}\b(?:saved|under|beside|at|on)\b|\b(?:saved|staged)\b[^|;]{0,20}\bpatch\b",
     re.IGNORECASE,
 )
-#: The layout of a kept hour; a hour kept in another layout is read again.
 #: The cells of a finished draft's TERMINAL: its ticket, its pull request and its head.
 _TICKET_CELL = re.compile(r"[A-Z]+-\d+")
 _PR_NUMBER = re.compile(r"[\w.-]+#\d+")
 _COMMIT_ID = re.compile(r"[0-9a-f]{12,40}")
-_DIGEST_SHAPE = 12
+#: The layout of a kept hour; a hour kept in another layout is read again.
+_DIGEST_SHAPE = 13
 
 
 class ModelLaneRows(NamedTuple):
@@ -1143,8 +1144,14 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
 
 
 def _finished_draft(cells: Mapping[str, str]) -> tuple[str, str, str] | None:
-    """The ticket, pull request and head of a TERMINAL that ends ``arm=rsd`` work ``rsd-handover=READY``; None otherwise."""
-    if cells.get("arm") != "rsd" or cells.get("rsd-handover") != "READY":
+    """The ticket, pull request and head of a TERMINAL with ``outcome=done``, whatever its arm; None otherwise.
+
+    A ``rsd-handover`` cell whose value is not ``READY`` excludes the row.
+    """
+    if cells.get("outcome", "").lower() != "done":
+        return None
+    handover = cells.get("rsd-handover")
+    if handover is not None and handover != "READY":
         return None
     ticket = cells.get("ticket", "")
     pr = cells.get("pr", "").rpartition("/")[2]
@@ -2118,6 +2125,9 @@ def queue_reader_lines(
             line_host=str(config["reader_lines"]["line_host"]),
         ),
         is_draft=is_draft,
+        is_reader=lambda lane: (
+            (text := queue.document(lane)) is not None and reads_only(text)
+        ),
         settled=lambda key: queue.document(READER_LINE_PREFIX + key) is not None,
     )
     if not result.lines:

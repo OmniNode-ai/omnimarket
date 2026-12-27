@@ -778,6 +778,12 @@ def _reading_lines(queue: HandlerFloorFillWorkQueue) -> frozenset[str]:
     )
 
 
+def reads_only(line_text: str) -> bool:
+    """Whether a stored queue line is a reading: read-only, or naming a second-lane pull request."""
+    brief = parse_line(line_text).brief.partition("\n\n" + END_MARK)[0]
+    return is_read_only(brief) or bool(second_lane_prs(brief))
+
+
 def plan_tick(
     queue: HandlerFloorFillWorkQueue,
     *,

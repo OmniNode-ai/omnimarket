@@ -4,8 +4,10 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -26,6 +28,11 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_reader_lines im
     ModelFinishedDraft,
     ModelReaderLinesRequest,
 )
+from tests.nodes.node_lab_fill_temporal_effect.test_lane_queue_fill import (
+    _reader,
+    _row,
+    _run,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -45,9 +52,15 @@ BOUNDS = lane_queue.ModelLaneQueueBounds(
 )
 
 
-def _draft(head: str = HEAD, pr: str = "omnimarket#7") -> ModelFinishedDraft:
+def _draft(
+    head: str = HEAD,
+    pr: str = "omnimarket#7",
+    *,
+    lane: str = "q-writer",
+    ended_at: datetime = T0,
+) -> ModelFinishedDraft:
     return ModelFinishedDraft(
-        lane="q-writer", ended_at=T0, ticket="OMN-7", pr=pr, head=head
+        lane=lane, ended_at=ended_at, ticket="OMN-7", pr=pr, head=head
     )
 
 
@@ -137,37 +150,108 @@ def test_a_change_not_yet_seen_as_a_draft_is_asked_again(
     assert run(_draft())["stored_names"] == ["reader-omnimarket-7-aaaaaaaa"]
 
 
-def _terminal(cells: str) -> dict[str, str]:
+def test_a_reader_s_own_close_out_queues_no_further_reader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    queue = _queue()
+    queue.enqueue_documents(
+        lane_queue.read_lines(
+            _line("q-rd", 7, kind="analysis")
+            + _line(
+                "q-rd2", 7, pr="omnimarket#7", mark="\\nsecond-lane-pr=omnimarket#7"
+            )
+        )
+    )
+    run = _load(monkeypatch, queue)
+    assert run(_draft(lane="q-rd"), _draft(lane="q-rd2"))["stored_names"] == []
+    # A writer's draft is not lost behind a newer reader close-out of the same pull request.
+    assert run(
+        _draft(lane="q-writer", ended_at=T0 - timedelta(minutes=1)),
+        _draft(lane="q-rd"),
+    )["stored_names"] == ["reader-omnimarket-7-aaaaaaaa"]
+
+
+def _terminal(cells: str, *, lane: str = "q-writer") -> dict[str, str]:
     return {
         "row_type": "TERMINAL",
-        "row_lane": "q-writer",
-        "raw_row": f"2026-12-27T15:00:00Z | TERMINAL | lane=q-writer | {cells}",
+        "row_lane": lane,
+        "raw_row": f"2026-12-27T15:00:00Z | TERMINAL | lane={lane} | {cells}",
     }
 
 
-def test_only_a_ready_rsd_close_out_is_a_finished_draft() -> None:
-    ready = (
-        "ticket=OMN-7 | arm=rsd | rsd-handover=READY | "
+def test_a_done_terminal_is_a_finished_draft_whatever_its_arm() -> None:
+    done = (
+        "ticket=OMN-7 | arm=control | outcome=done | "
         f"pr=OmniNode-ai/omnimarket#7 | head={HEAD}"
     )
     rows = [
-        _terminal(ready),
-        _terminal(ready.replace("arm=rsd", "arm=control")),
-        _terminal(ready.replace("READY", "NOT-READY")),
-        _terminal(ready.replace(f"head={HEAD}", "head=-")),
+        _terminal(done, lane="q-control"),
+        _terminal(
+            done.replace("arm=control", "arm=rsd | rsd-handover=READY"), lane="q-rsd"
+        ),
+        _terminal(
+            done.replace("outcome=done", "outcome=done | rsd-handover=NOT-READY")
+        ),
+        _terminal(done.replace("outcome=done", "outcome=blocked")),
+        _terminal(done.replace(f"head={HEAD}", "head=-")),
     ]
     digest = runtime_lane_queue_fill._digest(rows, "remote")
     assert digest["finished_drafts"] == [
-        ["q-writer", "2026-12-27T15:00:00Z", "OMN-7", "omnimarket#7", HEAD]
+        ["q-control", "2026-12-27T15:00:00Z", "OMN-7", "omnimarket#7", HEAD],
+        ["q-rsd", "2026-12-27T15:00:00Z", "OMN-7", "omnimarket#7", HEAD],
     ]
 
 
-def _line(lane: str, ticket: int, kind: str = "code", mark: str = "") -> str:
+def test_the_plan_pass_queues_a_reader_for_a_finished_draft(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = runtime_lane_queue_fill.load_queue_config(str(tmp_path))["lane_rows"]
+    rows = [
+        _row(
+            "TERMINAL",
+            "q-writer",
+            "ticket=OMN-7 | outcome=done | arm=control | "
+            f"pr=OmniNode-ai/omnimarket#7 | head={HEAD}",
+        )
+    ]
+    environ = {
+        cfg["command_env"]: _reader(tmp_path, rows, truncated=False),
+        runtime_lane_queue_fill.ENV_STEP_KEY: "run-1/plan",
+    }
+    store = InMemoryFloorStateStore()
+    settings = tmp_path / "settings.json"
+    settings.write_text(
+        lane_queue.ModelLaneQueueSettings(
+            max_running_lanes=2,
+            runner="/runner.py",
+            place_flags=("--parent", "p"),
+            secret_folder="/folder",
+            secret_names=(),
+        ).model_dump_json()
+    )
+    root = ["--registry-root", str(tmp_path)]
+    assert _run(["queue-settings", "--file", str(settings), *root], store, {}) == 0
+    monkeypatch.setattr(
+        runtime_lane_queue_fill,
+        "drafts_from_config",
+        lambda _config: lambda _pr: True,
+    )
+    capsys.readouterr()
+    assert _run(["queue-plan", *root], store, environ) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert "reader-omnimarket-7-aaaaaaaa" in plan["take"]
+
+
+def _line(
+    lane: str, ticket: int, kind: str = "code", mark: str = "", *, pr: str = "-"
+) -> str:
     brief = (
         f"kind: {kind}{mark}\\nticket-criteria: OMN-{ticket}\\n"
         "> AC1: c -- falsifier: pytest tests/x.py\\nproves: AC1"
     )
-    return f"{lane}\tOMN-{ticket}\tomnimarket\tlab\t-\t{brief}\tsonnet\n"
+    return f"{lane}\tOMN-{ticket}\tomnimarket\tlab\t{pr}\t{brief}\tsonnet\n"
 
 
 def _take(text: str, room: int) -> tuple[str, ...]:
@@ -194,3 +278,15 @@ def test_a_reading_line_goes_before_writer_lines_of_the_same_priority() -> None:
         "q-write-2",
     )
     assert _take(text, room=3) == ("q-read-p0", "q-write-p0", "q-read")
+
+
+def test_a_reading_goes_before_a_writer_line_whose_lease_the_placer_holds() -> None:
+    queue = _queue()
+    queue.enqueue_documents(
+        lane_queue.read_lines(_line("q-write", 1) + _line("q-read", 2, kind="analysis"))
+    )
+    assert queue.lease("q-write", "run-1")
+    plan = lane_queue.plan_tick(
+        queue, placer="run-1", room=5, claimed=set(), now=T0, bounds=BOUNDS
+    )
+    assert plan.take == ("q-read", "q-write")

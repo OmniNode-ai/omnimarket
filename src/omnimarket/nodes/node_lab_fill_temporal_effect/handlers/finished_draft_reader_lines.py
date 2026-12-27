@@ -5,7 +5,8 @@
 The close-out of a worker is its TERMINAL row. A row that ends a change ready for a second reader names its pull request
 and head; this read answers the line to load for it. The caller loads it through ``queue-load``'s own load and records the
 change and head as settled, so one head is queued once. A change that is not an open draft answers no line and is not
-settled: the watcher may not have read it yet, so a later pass asks again.
+settled: the watcher may not have read it yet, so a later pass asks again. A draft whose lane is itself a reader
+answers no line, so a second reader's close-out queues no further reader.
 """
 
 from __future__ import annotations
@@ -78,12 +79,16 @@ def finished_draft_reader_lines(
     request: ModelReaderLinesRequest,
     *,
     is_draft: Callable[[str], bool],
+    is_reader: Callable[[str], bool] = lambda _lane: False,
     settled: Callable[[str], bool] = lambda _key: False,
 ) -> ModelReaderLinesResult:
     """The lines of each pull request's newest finished head that is an open draft and has no line yet."""
     newest = {
         draft.pr: draft
-        for draft in sorted(request.drafts, key=lambda each: each.ended_at)
+        for draft in sorted(
+            (draft for draft in request.drafts if not is_reader(draft.lane)),
+            key=lambda each: each.ended_at,
+        )
     }
     read_at = request.read_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     lines: list[ModelReaderLine] = []
@@ -95,4 +100,8 @@ def finished_draft_reader_lines(
     return ModelReaderLinesResult(lines=tuple(lines))
 
 
-__all__ = ["finished_draft_reader_lines", "reader_key", "reader_line"]
+__all__ = [
+    "finished_draft_reader_lines",
+    "reader_key",
+    "reader_line",
+]
