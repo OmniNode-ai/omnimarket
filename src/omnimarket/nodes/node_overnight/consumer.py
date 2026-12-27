@@ -6,7 +6,8 @@ Subscribes to ``onex.cmd.omnimarket.overnight-start.v1`` and runs the
 overnight session pipeline. On completion emits
 ``onex.evt.omnimarket.overnight-session-completed.v1``. On failure emits
 ``onex.evt.omnimarket.overnight-session-failed.v1`` with correlation_id
-and error.
+and error. A dry command gets neither event: its result, or its failure, is
+written to the log only, and its read position is committed.
 
 Environment:
     KAFKA_BOOTSTRAP_SERVERS   Redpanda/Kafka bootstrap (required)
@@ -209,23 +210,34 @@ async def _run_consumer(broker: str, group_id: str) -> None:
 
             try:
                 payload = await asyncio.to_thread(_invoke_overnight, cmd)
-                await producer.send_and_wait(
-                    apply_topic_namespace(TOPIC_OVERNIGHT_COMPLETED), payload
-                )
+                if not cmd["dry_run"]:
+                    await producer.send_and_wait(
+                        apply_topic_namespace(TOPIC_OVERNIGHT_COMPLETED), payload
+                    )
                 await consumer.commit()
-                logger.info(
-                    "overnight-session-completed emitted correlation_id=%s "
-                    "session_status=%s phases_run=%d phases_failed=%d",
-                    correlation_id,
-                    payload["session_status"],
-                    len(payload["phases_run"]),
-                    len(payload["phases_failed"]),
-                )
+                if cmd["dry_run"]:
+                    logger.info(
+                        "dry run, overnight-session-completed not sent: %s", payload
+                    )
+                else:
+                    logger.info(
+                        "overnight-session-completed emitted correlation_id=%s "
+                        "session_status=%s phases_run=%d phases_failed=%d",
+                        correlation_id,
+                        payload["session_status"],
+                        len(payload["phases_run"]),
+                        len(payload["phases_failed"]),
+                    )
             except Exception as exc:
                 failure = _build_failure_payload(correlation_id, exc)
-                await producer.send_and_wait(
-                    apply_topic_namespace(TOPIC_OVERNIGHT_FAILED), failure
-                )
+                if cmd["dry_run"]:
+                    logger.warning(
+                        "dry run, overnight-session-failed not sent: %s", failure
+                    )
+                else:
+                    await producer.send_and_wait(
+                        apply_topic_namespace(TOPIC_OVERNIGHT_FAILED), failure
+                    )
                 await consumer.commit()
                 logger.error(
                     "overnight failed correlation_id=%s: %s",

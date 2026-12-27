@@ -6,7 +6,7 @@ title: "A dry run of the overnight session publishes, dispatches and writes noth
 summary: >-
   The overnight handler chooses once, at the start of a run, whether the run acts. A dry command publishes nothing,
   dispatches no phase, sends no next start and neither writes nor removes the overseer flag or tick log. The command
-  line and the consumer build no publisher for a dry command. AC4 of the ticket stays open.
+  line and the consumer build no publisher for a dry command, and the consumer sends no end or failure event for one. AC4 of the ticket stays open.
 delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false

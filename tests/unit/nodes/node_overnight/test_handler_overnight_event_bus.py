@@ -8,12 +8,15 @@ fires at end of run. Skipped phases must not emit phase-start/end events.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
+import aiokafka
 import pytest
 import yaml
 
@@ -30,8 +33,10 @@ from omnimarket.nodes.node_overnight.models.model_overnight_contract import (
     ModelOvernightHaltCondition,
     ModelOvernightPhaseSpec,
 )
+from omnimarket.topic_namespace import apply_topic_namespace
 
 TOPIC_OVERNIGHT_COMPLETE = "onex.evt.omnimarket.overnight-session-completed.v1"
+TOPIC_OVERNIGHT_FAILED = "onex.evt.omnimarket.overnight-session-failed.v1"
 TOPIC_OVERNIGHT_PHASE_END = "onex.evt.omnimarket.overnight-phase-completed.v1"
 TOPIC_OVERNIGHT_PHASE_START = "onex.evt.omnimarket.overnight-phase-start.v1"
 TOPIC_OVERNIGHT_START = "onex.cmd.omnimarket.overnight-start.v1"
@@ -522,3 +527,170 @@ def test_live_run_keeps_its_messages_from_the_consumer(
     assert built == ["publisher"]
     assert len(bus.calls) == 12
     assert recorders.dispatched == list(EnumPhase)
+
+
+class _StandInConsumer:
+    """Yields the given command values once and records every commit."""
+
+    def __init__(self, values: list[dict[str, Any]]) -> None:
+        self.values = values
+        self.read = 0
+        self.committed: list[int] = []
+
+    async def start(self) -> None:
+        return None
+
+    async def stop(self) -> None:
+        return None
+
+    async def commit(self) -> None:
+        self.committed.append(self.read)
+
+    async def __aiter__(self) -> Any:
+        for value in self.values:
+            self.read += 1
+            yield SimpleNamespace(value=value)
+
+
+class _StandInProducer:
+    """Records what the consumer loop itself sends."""
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, dict[str, Any]]] = []
+
+    async def start(self) -> None:
+        return None
+
+    async def stop(self) -> None:
+        return None
+
+    async def send_and_wait(self, topic: str, value: dict[str, Any]) -> None:
+        self.sent.append((topic, value))
+
+
+async def _drive_consumer_loop(
+    monkeypatch: pytest.MonkeyPatch,
+    values: list[dict[str, Any]],
+    *,
+    failing: set[str] | None = None,
+    halting: set[str] | None = None,
+) -> tuple[_StandInConsumer, _StandInProducer]:
+    """Run the real consumer loop against stand-ins, with no broker."""
+    consumer = _StandInConsumer(values)
+    producer = _StandInProducer()
+    monkeypatch.setattr(aiokafka, "AIOKafkaConsumer", lambda *_a, **_k: consumer)
+    monkeypatch.setattr(aiokafka, "AIOKafkaProducer", lambda *_a, **_k: producer)
+    monkeypatch.setattr(consumer_mod, "build_aiokafka_auth_kwargs_from_env", dict)
+    monkeypatch.setattr(consumer_mod.signal, "signal", lambda *_args: None)
+    monkeypatch.setattr(consumer_mod, "_build_event_publisher", _ClosingBus)
+    for phase, dispatcher in _Recorders().dispatchers().items():
+        monkeypatch.setitem(handler_mod._DEFAULT_PHASE_DISPATCHERS, phase, dispatcher)
+    real_handle = HandlerOvernight.handle
+
+    def _handle(
+        self: HandlerOvernight, command: ModelOvernightCommand, **kwargs: Any
+    ) -> Any:
+        if command.correlation_id in (failing or set()):
+            raise RuntimeError(f"invented failure of {command.correlation_id}")
+        if command.correlation_id in (halting or set()):
+            command = command.model_copy(
+                update={"overnight_contract": _contract(halt_met=True)}
+            )
+        return real_handle(self, command, **kwargs)
+
+    monkeypatch.setattr(HandlerOvernight, "handle", _handle)
+    await consumer_mod._run_consumer("stand-in:0", "stand-in-group")
+    return consumer, producer
+
+
+def _command_value(correlation_id: str, **fields: Any) -> dict[str, Any]:
+    return {"correlation_id": correlation_id, "enable_self_loop": False, **fields}
+
+
+def _sent(producer: _StandInProducer) -> list[tuple[str, str]]:
+    return [(topic, value["correlation_id"]) for topic, value in producer.sent]
+
+
+def _dry_run_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if "dry run" in record.getMessage()
+    ]
+
+
+async def test_live_run_keeps_its_messages_at_the_end_of_the_consumer_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Control: the stand-ins see the end and the failure message of live commands."""
+    _scratch_home(tmp_path, monkeypatch)
+
+    consumer, producer = await _drive_consumer_loop(
+        monkeypatch,
+        [_command_value("live-ok"), _command_value("live-bad", dry_run=False)],
+        failing={"live-bad"},
+    )
+
+    assert _sent(producer) == [
+        (apply_topic_namespace(TOPIC_OVERNIGHT_COMPLETE), "live-ok"),
+        (apply_topic_namespace(TOPIC_OVERNIGHT_FAILED), "live-bad"),
+    ]
+    assert consumer.committed == [1, 2]
+
+
+@pytest.mark.parametrize("case", ["ends_well", "fails", "halts"])
+async def test_dry_run_acts_on_nothing_at_the_end_of_the_consumer_loop(
+    case: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    home = _scratch_home(tmp_path, monkeypatch)
+    before = _snapshot(home)
+    caplog.set_level(logging.INFO, logger=consumer_mod.__name__)
+
+    consumer, producer = await _drive_consumer_loop(
+        monkeypatch,
+        [_command_value("dry-one", dry_run=True)],
+        failing={"dry-one"} if case == "fails" else None,
+        halting={"dry-one"} if case == "halts" else None,
+    )
+
+    assert producer.sent == []
+    assert consumer.committed == [1]
+    assert _snapshot(home) == before
+    [line] = _dry_run_lines(caplog)
+    assert "dry-one" in line
+    if case == "fails":
+        assert "invented failure of dry-one" in line
+        assert "failed_at" in line
+    else:
+        status = "failed" if case == "halts" else "completed"
+        assert f"'session_status': '{status}'" in line
+        assert "'phases_run'" in line
+        assert "'phases_failed'" in line
+        assert "'completed_at'" in line
+
+
+@pytest.mark.parametrize("failing", [False, True], ids=["ends_well", "all_fail"])
+async def test_dry_run_acts_on_nothing_between_two_live_commands(
+    failing: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _scratch_home(tmp_path, monkeypatch)
+    ids = ["live-before", "dry-between", "live-after"]
+
+    consumer, producer = await _drive_consumer_loop(
+        monkeypatch,
+        [
+            _command_value("live-before"),
+            _command_value("dry-between", dry_run=True),
+            _command_value("live-after"),
+        ],
+        failing=set(ids) if failing else None,
+    )
+
+    topic = apply_topic_namespace(
+        TOPIC_OVERNIGHT_FAILED if failing else TOPIC_OVERNIGHT_COMPLETE
+    )
+    assert _sent(producer) == [(topic, "live-before"), (topic, "live-after")]
+    assert consumer.committed == [1, 2, 3]
