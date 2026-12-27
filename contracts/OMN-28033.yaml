@@ -14,6 +14,13 @@ delivers: ["AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28033-cleared-episode-tests:
+      - label: AC6
+        criterion_hash: 'sha256:a83d319a1eec48cc4f18e1b0968c902ace3a28e110ec861fb787b7285c039ce6'
+        accepted_by: 'lane=q-rd9197c-1955'
+        accepted_at: '2026-12-27T21:23:33Z'
 requirements:
   - id: "req-omn28033-ac1"
     statement: "a failed Job of a watched namespace is an alarm naming its CronJob and its failure reason"
