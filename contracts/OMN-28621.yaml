@@ -11,10 +11,22 @@ delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-# Second-worker reading of the acceptance records, at head 24dbc46042873722b49bc65c141ddd828590c83e. AC1 and AC2 are
-# not accepted at that head and have no record.
+# Second-worker readings of the acceptance records: AC3 at head 24dbc46042873722b49bc65c141ddd828590c83e, AC1 and AC2
+# at head 05a93ca5a8e72b57cc7f918d66c2d8402185eb0c. AC4 is not read.
 context:
   ac_binding_provenance:
+    dod-omn28621-exact-inputs:
+      - label: AC1
+        criterion_hash: "e61bdce832b3e6540c26f692c87721cb3a1854555b41a8a534987a0403e7ce7b"
+        proposed_by: "lane=q-rsd-startseen-1225"
+        accepted_by: "lane=q-rsd-startreader2-1710"
+        accepted_at: "2026-12-27T18:20:00Z"
+    dod-omn28621-changes-nothing:
+      - label: AC2
+        criterion_hash: "a226b8a4f74a07db97f84d1f619e8a09c430e2512d612f713f5ab208bb049799"
+        proposed_by: "lane=q-rsd-startseen-1225"
+        accepted_by: "lane=q-rsd-startreader2-1710"
+        accepted_at: "2026-12-27T18:20:00Z"
     dod-omn28621-names-the-difference:
       - label: AC3
         criterion_hash: "b553532c1e993056d5235df3987d6e21cf9e8943bd924ecf069d92747fe832bb"
