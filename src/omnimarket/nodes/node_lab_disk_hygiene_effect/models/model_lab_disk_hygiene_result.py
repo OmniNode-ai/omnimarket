@@ -28,6 +28,9 @@ class ModelLabDiskHygieneResult:
     removed_containers: tuple[str, ...] = ()
     kept_containers: tuple[str, ...] = ()
     ghost_containers: tuple[str, ...] = ()
+    removed_volumes: tuple[str, ...] = ()
+    kept_volumes: tuple[str, ...] = ()
+    removed_images: tuple[str, ...] = ()
     removed_tmp: tuple[str, ...] = ()
     removed_tmp_bytes: int = 0
     steps: tuple[ModelLabDiskHygieneStep, ...] = ()
@@ -45,6 +48,10 @@ class ModelLabDiskHygieneResult:
             f"containers_removed={len(self.removed_containers)}",
             f"tmp_removed={len(self.removed_tmp)}",
         ]
+        if self.removed_volumes:
+            parts.append(f"volumes_removed={len(self.removed_volumes)}")
+        if self.removed_images:
+            parts.append(f"registry_held_images_removed={len(self.removed_images)}")
         if self.ghost_containers:
             parts.append(f"ghost_containers={len(self.ghost_containers)}")
         if self.errors:

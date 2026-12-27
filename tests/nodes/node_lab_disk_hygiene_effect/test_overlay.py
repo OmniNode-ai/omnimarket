@@ -145,6 +145,27 @@ def test_no_overlay_resolves_none() -> None:
     assert load_deployment_overlay() is None
 
 
+def test_the_retired_volumes_the_held_image_age_and_the_cache_size_are_loaded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write(
+        tmp_path / "overlay.yaml",
+        {
+            **FIRST,
+            "retired_volumes": ["old-toolcache"],
+            "registry_held_image_unused_hours": 12,
+            "build_cache_max_gb": 7,
+        },
+    )
+    monkeypatch.setenv(OVERLAY_ENV, str(path))
+    assert load_deployment_overlay() == ModelLabDiskHygieneDeployment(
+        "first.yaml",
+        retired_volumes=("old-toolcache",),
+        registry_held_image_unused_hours=12,
+        build_cache_max_gb=7,
+    )
+
+
 def _first() -> ModelLabDiskHygieneDeployment:
     return ModelLabDiskHygieneDeployment("first.yaml")
 
