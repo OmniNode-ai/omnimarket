@@ -25,6 +25,8 @@ import pytest
 import yaml
 from pydantic import BaseModel, ValidationError
 
+from omnimarket.handlers.operating_limits import read_limits
+from omnimarket.models.model_operating_limits import ModelLabChecksRolloutLimits
 from omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units import (
     load_units,
 )
@@ -36,7 +38,11 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_checks_
     ModelLabChecksRolloutReceipt,
     ModelLabChecksRolloutRequest,
 )
+from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
+    ModelOverlaySettingSetRequest,
+)
 from tests.helpers.operating_limits import LimitsStore
+from tests.unit.nodes.node_overlay_setting_set.support import ACTOR, build
 
 pytestmark = pytest.mark.unit
 
@@ -610,6 +616,23 @@ def test_an_apply_command_without_a_flag_ends_unreadable(
     assert code == 3
     assert record["detail"] == f"the apply command names no {flag}"
     assert cluster.calls == []
+
+
+async def test_the_run_limit_is_a_settable_setting_the_run_reads() -> None:
+    handler, _bus, loop = build({})
+    await handler.handle(
+        ModelOverlaySettingSetRequest.model_validate(
+            {
+                "overlay_id": LIMITS_RECORD,
+                "key": "document",
+                "value": {"run_seconds": 517},
+                "actor": ACTOR,
+            }
+        )
+    )
+    assert (
+        read_limits(LIMITS_RECORD, ModelLabChecksRolloutLimits, loop).run_seconds == 517
+    )
 
 
 class _Clock:
