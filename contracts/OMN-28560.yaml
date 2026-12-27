@@ -12,6 +12,42 @@ delivers: [AC1, AC2, AC3, AC4, AC5, AC6]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28560-first-caller:
+      - label: AC3
+        criterion_hash: "e21f026540775c29025ada1e649036c1f66c5a707b881804f3974b5b0e8d0aa1"
+        proposed_by: "lane=q-rsd-unitonce-1915"
+        accepted_by: "lane=q-rsd-unitoncereader2-0115"
+        accepted_at: "2026-12-27T01:47:00Z"
+    dod-omn28560-first-assignment:
+      - label: AC4
+        criterion_hash: "96aadc82b4d24a4946821269c2473c68546748b4cb62106bcba3586f532be4b8"
+        proposed_by: "lane=q-rsd-unitonce-1915"
+        accepted_by: "lane=q-rsd-unitoncereader2-0115"
+        accepted_at: "2026-12-27T01:47:00Z"
+    dod-omn28560-unknown-outcome:
+      - label: AC5
+        criterion_hash: "793056b164fce28c952f1e10f4211349043280334a9126ed0072e063057bc7f4"
+        proposed_by: "lane=q-rsd-unitonce-1915"
+        accepted_by: "lane=q-rsd-unitoncereader2-0115"
+        accepted_at: "2026-12-27T01:47:00Z"
+    dod-omn28560-bound-answers:
+      - label: AC3
+        criterion_hash: "e21f026540775c29025ada1e649036c1f66c5a707b881804f3974b5b0e8d0aa1"
+        proposed_by: "lane=q-rsd-unitoncefix-2125"
+        accepted_by: "lane=q-rsd-unitoncereader2-0115"
+        accepted_at: "2026-12-27T01:47:00Z"
+      - label: AC4
+        criterion_hash: "96aadc82b4d24a4946821269c2473c68546748b4cb62106bcba3586f532be4b8"
+        proposed_by: "lane=q-rsd-unitoncefix-2125"
+        accepted_by: "lane=q-rsd-unitoncereader2-0115"
+        accepted_at: "2026-12-27T01:47:00Z"
+      - label: AC5
+        criterion_hash: "793056b164fce28c952f1e10f4211349043280334a9126ed0072e063057bc7f4"
+        proposed_by: "lane=q-rsd-unitoncefix-2125"
+        accepted_by: "lane=q-rsd-unitoncereader2-0115"
+        accepted_at: "2026-12-27T01:47:00Z"
 requirements:
   - id: req-omn28560-host-claim
     statement: A serving host takes one unit id once.
