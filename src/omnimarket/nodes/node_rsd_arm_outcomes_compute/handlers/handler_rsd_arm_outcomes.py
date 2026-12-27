@@ -51,8 +51,8 @@ PRIMARY_OUTCOME = (
     "(clean tickets / lane-hours of tickets first claimed at least 14 days ago, with n, the clean count and the lane-hours beside it)"
 )
 _UNREAD = "unread"
-# The two spellings a closing row names its start with.
-_CLAIM_NAME_CELLS = ("closes-CLAIM", "closes-claim")
+# The spellings a closing row names its start with.
+_CLAIM_NAME_CELLS = ("closes-CLAIM", "closes-claim", "closes")
 _RSD_CELLS = ("rsd-check", "rsd-build", "rsd-measure")
 _ROW_RE = re.compile(
     r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z) \| ([A-Z][A-Z-]*) \| (.*)$"

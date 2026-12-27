@@ -277,7 +277,7 @@ class ModelClaimStart(BaseModel):
 
 
 class ModelClosingFacts(BaseModel):
-    """One TERMINAL, as the binding sees it. ``names`` are its closes-CLAIM= and closes-claim= values in row order."""
+    """One TERMINAL, as the binding sees it. ``names`` are its closes-CLAIM=, closes-claim= and closes= values in row order."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 

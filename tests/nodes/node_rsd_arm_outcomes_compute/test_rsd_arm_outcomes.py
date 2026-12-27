@@ -353,6 +353,18 @@ def test_a_terminal_with_no_closes_claim_cell_ends_the_newest_open_claim_of_its_
     assert (rsd.open_lanes, rsd.lane_hours) == (0, 2.0)
 
 
+def test_an_unstamped_end_credits_the_ticket_of_its_start_not_its_own_first() -> None:
+    rows = [
+        _claim(D1, "lane-28006", "OMN-28006", "rsd"),
+        f"{_t(D1 + timedelta(hours=2))} | TERMINAL | lane=lane-28006 | tickets=OMN-28010,OMN-28006 | outcome=blocked | rsd-check=NOT-READY | text",
+    ]
+    result = _handler().handle(_request(rows, [], []))
+    rsd = _arm(result, EnumRsdArm.RSD)
+    assert (rsd.n_tickets, rsd.lane_hours) == (1, 2.0)
+    assert [blocked.ticket for blocked in rsd.blocked] == ["OMN-28006"]
+    assert _arm(result, EnumRsdArm.CONTROL).lane_hours == 0.0
+
+
 def test_the_pr_source_states_the_earliest_merge_it_holds() -> None:
     rows, prs, reopens = _scenario()
     source = ModelPrSource(

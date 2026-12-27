@@ -503,6 +503,10 @@ def test_a_stale_reference_delivered_twice_counts_once() -> None:
         ((f"closes-CLAIM={_at(90)}",), "future-claim"),
         (("closes-CLAIM=2026-09-01T00:00:00Z",), "not-observed"),
         ((f"closes-CLAIM={_at(0)} lane=another",), "unknown-claim"),
+        (("closes=latest",), "unknown-claim"),
+        (("closes=",), "blank-name"),
+        ((f"closes={_at(0)}", f"closes-CLAIM={_at(10)}"), "two-names"),
+        ((f"closes={_at(0)}", f"closes-claim={_at(10)}"), "two-names"),
     ],
 )
 def test_an_unknown_reference_closes_nothing_and_is_counted(
@@ -551,6 +555,40 @@ def test_the_exact_claim_a_name_points_at_closes_and_the_newer_stays_open() -> N
     assert (result.closed_by_name, result.closed_unnamed) == (1, 0)
 
 
+def test_the_exact_claim_a_bare_closes_cell_names_closes_and_the_newer_stays_open() -> (
+    None
+):
+    rows = [_start(0), _start(10), _close(20, _named(0, "closes"))]
+    result = _run(rows, [])
+    assert "jobs=2 open_jobs=1 " in _two_two(result)
+    assert "job_min=20.0 " in _two_two(result)
+    assert (result.closed_by_name, result.closed_unnamed) == (1, 0)
+
+
+@pytest.mark.parametrize("key", ["closes-CLAIM", "closes-claim"])
+def test_the_exact_claim_named_by_two_spellings_closes_once(key: str) -> None:
+    rows = [_start(0), _start(10), _close(20, _named(0, "closes"), _named(0, key))]
+    result = _run(rows, [])
+    assert "jobs=2 open_jobs=1 " in _two_two(result)
+    assert "job_min=20.0 " in _two_two(result)
+    assert _refusals(result) == {}
+    assert result.closed_by_name == 1
+
+
+def test_a_stale_reference_in_a_bare_closes_cell_leaves_the_other_open_start_alone() -> (
+    None
+):
+    named = _named(0, "closes")
+    late = ("pr=omnimarket#9", "rsd-check=READY")
+    rows = [_start(0), _start(10), _close(20, named), _close(60, named, *late)]
+    result = _run(rows, [])
+    line = _two_two(result)
+    assert "jobs=2 open_jobs=1 " in line
+    assert "ready_prs=0 " in line
+    assert "job_min=20.0 " in line
+    assert _refusals(result) == {"already-closed": 1}
+
+
 def test_the_exact_claim_supplies_the_ticket_a_named_end_lacks() -> None:
     result = _run([_start(0), _start(10), _close(20, _named(0), ticket="")], [])
     assert "job_min=20.0 " in _two_two(result)
@@ -563,6 +601,16 @@ def test_an_unstamped_end_takes_the_newest_open_start_of_its_lane_and_ticket() -
     assert "jobs=3 open_jobs=2 " in _two_two(result)
     assert "job_min=15.0 " in _two_two(result)
     assert (result.closed_by_name, result.closed_unnamed) == (0, 1)
+
+
+def test_an_unstamped_end_with_every_start_closed_closes_nothing() -> None:
+    late = ("pr=omnimarket#9", "rsd-check=READY")
+    result = _run([_start(0), _close(20), _close(60, *late)], [])
+    line = _two_two(result)
+    assert "jobs=1 open_jobs=0 " in line
+    assert "ready_prs=0 " in line
+    assert "job_min=20.0 " in line
+    assert _refusals(result) == {"no-open-claim": 1}
 
 
 def test_an_unstamped_end_takes_the_later_row_of_two_starts_at_one_instant() -> None:
