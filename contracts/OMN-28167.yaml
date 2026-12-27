@@ -4,9 +4,8 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC32: a host on battery stops itself by its own declared charge and runtime limits, read from the
-  settings store, and not by the low-battery flag of its UPS. It also delivers AC34: the net unit installer takes a GPU
-  power limit from the settings store over any number the units file carries.
+  This change delivers AC63: a delegation that runs in its caller's own process reads the customer-slot reserve from the
+  lane's snapshot store and names a slot outside it.
 delivers: ["AC63"]
 is_seam_ticket: false
 interface_change: false

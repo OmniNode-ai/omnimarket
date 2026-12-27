@@ -86,12 +86,14 @@ def _store_reserve(monkeypatch: pytest.MonkeyPatch, value: int) -> None:
         "load_own_machine_settings",
         lambda _path, **_read: ModelOwnMachineSettings(customer_reserved_slots=value),
     )
+    # Neither a declared store nor a lane store: a host that has one must not be read.
+    _process_without_a_declared_store(monkeypatch, lambda *_a, **_k: None)
 
 
 class _SnapshotStore:
     """A lane's snapshot store holding one record of the node's settings, none, or a read that gets no answer."""
 
-    def __init__(self, reserved: int | None, *, answers: bool = True) -> None:
+    def __init__(self, reserved: object, *, answers: bool = True) -> None:
         self.reserved = reserved
         self.answers = answers
 
@@ -325,6 +327,40 @@ def test_a_reserve_the_store_does_not_answer_for_keeps_a_slot(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     _lane_of(monkeypatch, _SnapshotStore(1, answers=False))
+    with caplog.at_level(logging.WARNING, logger=reserve.__name__):
+        assert _call_body(monkeypatch)["id_slot"] == 1
+    assert any("could not be read" in r.getMessage() for r in caplog.records)
+
+
+def test_an_unread_reserve_keeps_the_number_the_node_contract_states(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The contract states 2 here, so a number written into the code would not pass."""
+    stated = reserve.packaged_contract_value
+
+    def contract_value(package: str, block: str, name: str) -> object:
+        if name == "reserved_slots_when_unread":
+            return 2
+        return stated(package, block, name)
+
+    monkeypatch.setattr(reserve, "packaged_contract_value", contract_value)
+    monkeypatch.setattr(
+        reserve, "read_responder_json", _Server((False, False, False)).read
+    )
+    _lane_of(monkeypatch, _SnapshotStore(1, answers=False))
+    assert _call_body(monkeypatch)["id_slot"] == 2
+    assert reserve.house_places(_URL) == 1
+
+
+@pytest.mark.parametrize("stored", [-1, "one"])
+def test_a_stored_record_that_is_invalid_keeps_a_slot(
+    monkeypatch: pytest.MonkeyPatch,
+    server: _Server,
+    caplog: pytest.LogCaptureFixture,
+    stored: object,
+) -> None:
+    """The store answers, but with a count the node cannot use: the reserve is unread, not none."""
+    _lane_of(monkeypatch, _SnapshotStore(stored))
     with caplog.at_level(logging.WARNING, logger=reserve.__name__):
         assert _call_body(monkeypatch)["id_slot"] == 1
     assert any("could not be read" in r.getMessage() for r in caplog.records)
