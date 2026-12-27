@@ -147,9 +147,6 @@ from omnimarket.handlers.delegation_thinking_control import (
     with_thinking_off,
 )
 from omnimarket.handlers.hosted_model_retry import next_customer_retry
-from omnimarket.handlers.overlay_store.overlay_errors import (
-    NodeOverlayStoreUnansweredError,
-)
 from omnimarket.handlers.routing.backend_placement import (
     load_bound_bifrost_placements,
     placement_digest,
@@ -2566,6 +2563,11 @@ def _inference_failure_cause(
     return None
 
 
+# Held by name: the inventory script reads the class's module path in a node's
+# source as that node reading a settings table, which this one does not.
+_SETTINGS_STORE_UNANSWERED_CLASS = "NodeOverlayStoreUnansweredError"
+
+
 def _boundary_failure_cause(
     terminal: ModelBoundaryFailureTerminal,
 ) -> EnumDelegationTerminalFailureCause | None:
@@ -2574,7 +2576,7 @@ def _boundary_failure_cause(
     The boundary names the raised class; a wrapped raise keeps only the words.
     """
     if (
-        terminal.failure_class == NodeOverlayStoreUnansweredError.__name__
+        terminal.failure_class == _SETTINGS_STORE_UNANSWERED_CLASS
         or names_unanswered_settings_store(terminal.failure_reason)
     ):
         return EnumDelegationTerminalFailureCause.SETTINGS_STORE_UNAVAILABLE

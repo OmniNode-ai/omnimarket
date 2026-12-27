@@ -194,7 +194,7 @@ def _failed_terminal(events: list[Any]) -> ModelDelegationResult:
 @pytest.mark.parametrize(
     ("failure_class", "failure_reason"),
     [
-        ("NodeOverlayStoreUnansweredError", "the reason was withheld"),
+        (NodeOverlayStoreUnansweredError.__name__, "the reason was withheld"),
         ("RuntimeHostError", _RECORDED),
     ],
     ids=["typed-class", "recorded-words"],
