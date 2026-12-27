@@ -6,6 +6,13 @@ summary: "A pure mapper node turns each delegate-skill terminal into one canonic
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn20279-run-dimensions:
+      - label: "AC1"
+        criterion_hash: "sha256:7e129f74ff635ca636538b6414712d150abe8c16249318f4d79b75f0328e0fa9"
+        accepted_by: "lane=q-rd9380-1050"
+        accepted_at: "2026-12-27T11:20:03Z"
 requirements:
   - id: "req-delegation-terminal-ledger-mirror"
     statement: |-
