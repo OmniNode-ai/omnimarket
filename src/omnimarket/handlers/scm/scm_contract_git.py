@@ -124,6 +124,19 @@ class LocalCloneContractGit:
             for path in dict.fromkeys(paths)
         ]
 
+    def base_touches(
+        self, subject: str, old_base: str, new_base: str, head: str
+    ) -> bool | None:
+        """Whether ``old_base..new_base`` changed a file ``head`` changes; None when git cannot read one side."""
+        try:
+            clone = self._clone(subject)
+            fork = self._git(clone, "merge-base", new_base, head).stdout.strip()
+            advanced = self._git(clone, "diff", "--name-only", old_base, new_base)
+            changed = self._git(clone, "diff", "--name-only", fork, head)
+        except RuntimeError:
+            return None
+        return bool(set(advanced.stdout.split()) & set(changed.stdout.split()))
+
     def _show(self, clone: Path, rev: str, path: str) -> str:
         """The file at ``rev``, empty when that side has none."""
         res = self._git(clone, "show", f"{rev}:{path}", ok=(0, 128))

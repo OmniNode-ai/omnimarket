@@ -122,6 +122,21 @@ def test_cheal_real_git_heal_pushes_the_union_to_the_pr_branch(
     assert git(root / "repo", "worktree", "list").count("\n") == 0
 
 
+def test_portheal_real_git_reads_whether_the_base_advance_changed_the_heads_files(
+    repo: tuple[Path, Path, str],
+) -> None:
+    root, work, head = repo
+    old = git(work, "rev-parse", "dev")
+    other = commit(work, "docs/other.md", "x\n")
+    touching = commit(work, CONTRACT, side(("dev", "AC4")))
+    git(work, "push", "--quiet", "origin", "dev")
+    git(root / "repo", "fetch", "--quiet", "origin")
+    port = union_port(root)
+    assert port.base_touches("repo#1", old, other, head) is False
+    assert port.base_touches("repo#1", old, touching, head) is True
+    assert port.base_touches("repo#1", "0" * 40, touching, head) is None
+
+
 def test_cheal_real_git_heal_refuses_a_head_that_moved(
     repo: tuple[Path, Path, str],
 ) -> None:

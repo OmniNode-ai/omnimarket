@@ -130,7 +130,19 @@ steps:
   - id: contract_heal
     node: node_pr_landing_heal_effect
     command_topic: onex.cmd.omnimarket.pr-landing-heal-requested.v1
-    role: replaces the controller's contract_heals step (port unit cheal, OMN-27684) - a product PR whose only conflicts are its ticket contracts is union-healed over node_ticket_contract_merge_compute before the decision, with a backoff per head, a heal budget and a suspension per repository; the window, merge-conflict and change-control re-drives are added by the portheal unit
+    role: replaces the controller's contract_heals step (port unit cheal, OMN-27684) - a product PR whose only conflicts are its ticket contracts is union-healed over node_ticket_contract_merge_compute before the decision, with a backoff per head, a heal budget and a suspension per repository
+  - id: window_heal
+    node: node_pr_landing_heal_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-heal-requested.v1
+    role: replaces the controller's window_heals step (port unit portheal, OMN-27685), after the decision - a conflicting batch window is union-healed, a refused one retried when its head moves, its backoff passes or the base advance changed its files; observed beside the controller, no cutover
+  - id: merge_conflict_heal
+    node: node_pr_landing_heal_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-heal-requested.v1
+    role: replaces the controller's merge_conflict_heals step (OMN-27685), after the tick's merges - a PR whose merge was refused for conflicts a sibling's merge made is healed in the same tick, inside the tick budget; observed beside the controller, no cutover
+  - id: autobind_redrive
+    node: node_pr_landing_heal_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-heal-requested.v1
+    role: replaces the controller's autobind_redrives step (OMN-27685) - a PR a batch window declined is re-driven once the window merged or closed, once per head and window; no dispatch adapter is registered yet, so a due re-drive ends on the failure terminal
   - id: class_writes
     node: node_pr_landing_github_effect
     command_topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
