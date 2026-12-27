@@ -346,6 +346,11 @@ dod_evidence:
     description: "A given-back run's mirror row and gate log line name the failed checks without answer text, and a timeout row names its limit."
     source: "manual"
     binds_ac: ["AC14"]
+    ac_bindings:
+      - label: AC14
+        criterion_hash: 'sha256:66552b213b51715442c3ee4fd233d257ec8c08f0f31995b198d02fe42326676c'
+        accepted_by: 'lane=reader-0215'
+        accepted_at: '2026-12-27T04:24:58Z'
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
@@ -355,6 +360,11 @@ dod_evidence:
     description: "Deploy-gate evidence: the gate intent handler the runtime builds, run at the checked-out head, logs the failed check names. No topic, migration or image is added."
     source: "manual"
     binds_ac: ["AC14"]
+    ac_bindings:
+      - label: AC14
+        criterion_hash: 'sha256:66552b213b51715442c3ee4fd233d257ec8c08f0f31995b198d02fe42326676c'
+        accepted_by: 'lane=reader-0215'
+        accepted_at: '2026-12-27T04:24:58Z'
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
