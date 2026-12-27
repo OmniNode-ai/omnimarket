@@ -7,6 +7,7 @@ tickets and a collaborator's ticket commented with its state left."""
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 import uuid
 from collections import Counter
@@ -17,7 +18,7 @@ from typing import Any, cast
 
 import pytest
 from temporalio.api.enums.v1 import EventType
-from temporalio.client import Client
+from temporalio.client import Client, WorkflowFailureError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
@@ -311,3 +312,46 @@ async def test_seen_running_signal_start_records_the_mark(
 
 def test_tests_dir_is_a_package() -> None:
     assert Path(__file__).with_name("__init__.py").is_file()
+
+
+@pytest.mark.parametrize(
+    ("owners", "why"),
+    [
+        ([], "empty in a live run"),
+        (["0f8fad5b-d9cb-469f-a165-70867728950e"], "id-shaped"),
+    ],
+    ids=["empty", "id"],
+)
+async def test_owner_list_that_matches_nobody_ends_a_scheduled_run_unlisted(
+    env: WorkflowEnvironment, owners: list[str], why: str
+) -> None:
+    """A schedule stored before the refusal existed still starts: the run ends with the reason and lists nothing."""
+    listed: list[str] = []
+
+    class Listing(FakeLinear):
+        def open_issue_ids(self, project_id: str) -> list[str]:
+            listed.append(project_id)
+            return super().open_issue_ids(project_id)
+
+    sources = LiveSprintCloserSources(
+        ticket_read_limits=stored_limits(),
+        linear=cast(Any, Listing({"OMN-1": "Owner"})),
+        dod=cast(Any, FakeDod({"OMN-1": PASS})),
+        closeout=AllowingCloseout(),
+    )
+    stored = json.loads(_plan())
+    stored["owner_assignees"] = owners
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        async with _worker(env.client, sources, pool):
+            with pytest.raises(WorkflowFailureError) as ended:
+                await asyncio.wait_for(
+                    env.client.execute_workflow(
+                        WORKFLOW_NAME,
+                        json.dumps(stored),
+                        id=f"closer-{uuid.uuid4()}",
+                        task_queue=QUEUE,
+                    ),
+                    timeout=30,
+                )
+    assert why in str(ended.value.cause)
+    assert listed == []

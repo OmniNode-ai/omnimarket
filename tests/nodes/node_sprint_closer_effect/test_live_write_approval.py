@@ -9,14 +9,17 @@ without it the cases fail on the writes themselves.
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from pydantic import ValidationError
 
 from omnimarket.handlers.overlay_store import customer_path_settings
 from omnimarket.models.scm import ModelScmTerminal
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
+from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     BusTicketCall,
     LiveSprintCloserSources,
@@ -24,6 +27,10 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources i
 from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserPlan,
     ModelTicketOutcome,
+)
+from omnimarket.nodes.node_sprint_closer_effect.runtime_sprint_closer import (
+    build_plan,
+    load_config,
 )
 from tests.nodes.node_sprint_closer_effect.closer_seam import (
     OWNER,
@@ -33,6 +40,11 @@ from tests.nodes.node_sprint_closer_effect.closer_seam import (
     linear_client,
     one_criterion,
     passing,
+)
+from tests.nodes.node_sprint_closer_effect.test_exclusions_from_host_copy_omn28320 import (
+    _host_root,
+    _write_keep_list,
+    _write_record,
 )
 
 pytestmark = pytest.mark.unit
@@ -308,3 +320,148 @@ def test_approval_is_read_at_the_write_so_a_dry_run_reads_none_and_writes_nothin
     assert outcome.dry_run
     assert getattr(outcome, "write_refusal", None) is None
     assert store.reads == []
+
+
+def _approval_on_disk(home: Path, *, ahead: timedelta = timedelta()) -> None:
+    """The host's own fresh copy names the ticket and the keep list allows reading it."""
+    now = datetime.now(UTC)
+    root = _host_root(home)
+    _write_keep_list(
+        root,
+        kept={RECORD: {"stale_after_s": 3600, "on_stale": "read"}},
+        loaded_at=now,
+        written_at=now,
+    )
+    _write_record(
+        root,
+        RECORD,
+        {"approved_ticket_ids": [TICKET]},
+        loaded_at=now + ahead,
+        written_at=now,
+    )
+
+
+@pytest.mark.parametrize(
+    ("store", "ahead", "why"),
+    [
+        (None, timedelta(), "approval_unread"),
+        (Store(), timedelta(), "no_approval"),
+        (approving(), timedelta(minutes=5), "approval_empty"),
+        (approving("OMN-2"), timedelta(minutes=5), "approval_names_another_ticket"),
+    ],
+    ids=["no-store", "store-without-record", "store-emptied", "store-names-another"],
+)
+def test_host_copy_is_no_approval(
+    store: Store | None,
+    ahead: timedelta,
+    why: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _approval_on_disk(tmp_path, ahead=ahead)
+    declare(monkeypatch, store)
+    tracker = Linear(one_criterion())
+    outcome = run(tracker, tmp_path)
+    assert_untouched(tracker, outcome, why)
+
+
+def test_host_copy_is_no_approval_when_the_store_gives_no_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _approval_on_disk(tmp_path)
+    store = approving(TICKET)
+    store.answers = False
+    declare(monkeypatch, store)
+    tracker = Linear(one_criterion())
+    assert_untouched(tracker, run(tracker, tmp_path), "approval_unread")
+
+
+AN_ID = "0f8fad5b-d9cb-469f-a165-70867728950e"
+
+
+@pytest.mark.parametrize(
+    ("owners", "dry_run", "why"),
+    [
+        ("", False, "empty in a live run"),
+        (" , ,", False, "empty in a live run"),
+        (AN_ID, False, "id-shaped"),
+        (AN_ID, True, "id-shaped"),
+        (AN_ID.upper(), True, "id-shaped"),
+        (AN_ID.replace("-", ""), True, "id-shaped"),
+        (f"{OWNER}, {AN_ID}", True, "id-shaped"),
+    ],
+    ids=[
+        "empty-live",
+        "blank-live",
+        "id-live",
+        "id-dry",
+        "id-capitals",
+        "id-without-dashes",
+        "id-beside-a-name",
+    ],
+)
+def test_owner_list_that_matches_nobody_is_refused(
+    owners: str, dry_run: bool, why: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = load_config()
+    monkeypatch.setenv(str(config["owner_assignees_env"]), owners)
+    with pytest.raises(ValidationError, match=why) as refused:
+        build_plan(
+            config, dry_run=dry_run, trigger="manual", actor="test", tickets=None
+        )
+    assert "owner_assignees" in str(refused.value)
+    # Neither the names nor the rest of the input may reach a log.
+    assert OWNER not in str(refused.value)
+    assert "input_value" not in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("owners", "dry_run", "read"),
+    [("", True, ()), (OWNER, False, (OWNER,)), (OWNER, True, (OWNER,))],
+    ids=["empty-dry", "name-live", "name-dry"],
+)
+def test_owner_list_that_matches_nobody_is_the_only_one_refused(
+    owners: str, dry_run: bool, read: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = load_config()
+    monkeypatch.setenv(str(config["owner_assignees_env"]), owners)
+    plan = build_plan(
+        config, dry_run=dry_run, trigger="manual", actor="test", tickets=None
+    )
+    assert plan.owner_assignees == read
+
+
+def test_owner_list_that_matches_nobody_is_refused_from_a_stored_schedule() -> None:
+    """A schedule keeps its plan as text, so the refusal has to hold where that text is read back."""
+    stored = ModelSprintCloserPlan(
+        project_id="p", owner_assignees=(OWNER,), actor="test", dry_run=False
+    ).model_dump_json()
+    with pytest.raises(ValidationError, match="id-shaped"):
+        ModelSprintCloserPlan.model_validate_json(stored.replace(OWNER, AN_ID))
+    with pytest.raises(ValidationError, match="empty in a live run"):
+        ModelSprintCloserPlan.model_validate_json(stored.replace(f'"{OWNER}"', ""))
+    # Stored text is not trimmed the way a freshly read list is.
+    with pytest.raises(ValidationError, match="id-shaped"):
+        ModelSprintCloserPlan.model_validate_json(stored.replace(OWNER, f" {AN_ID} "))
+    with pytest.raises(ValidationError, match="empty in a live run"):
+        ModelSprintCloserPlan.model_validate_json(stored.replace(OWNER, " "))
+
+
+@pytest.mark.parametrize("verb", ["run-once", "schedule"])
+def test_owner_list_that_matches_nobody_is_refused_from_the_command_line(
+    verb: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Neither caller of the command line reaches a source or the schedule server with such a list."""
+    reached: list[str] = []
+
+    def record(*args: object, **kwargs: object) -> None:
+        reached.append(verb)
+
+    monkeypatch.setattr(runtime_sprint_closer, "live_sources", record)
+    monkeypatch.setattr(runtime_sprint_closer, "create_schedule", record)
+    monkeypatch.setenv(str(load_config()["owner_assignees_env"]), "")
+    with pytest.raises(ValidationError, match="empty in a live run"):
+        runtime_sprint_closer.main([verb, "--live", "--omni-home", str(tmp_path)])
+    assert reached == []

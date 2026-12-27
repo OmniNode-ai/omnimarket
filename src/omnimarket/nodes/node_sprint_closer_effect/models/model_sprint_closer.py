@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -438,10 +439,19 @@ class ModelTicketOutcome(BaseModel):
     )
 
 
+def _is_id_shaped(entry: str) -> bool:
+    try:
+        UUID(entry)
+    except ValueError:
+        return False
+    return True
+
+
 class ModelSprintCloserPlan(BaseModel):
     """The declared settings one workflow run uses (from contract.yaml plus the trigger)."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    # The refusal below is logged, and the input holds assignee names.
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
     project_id: str
     owner_assignees: tuple[str, ...]
@@ -454,6 +464,21 @@ class ModelSprintCloserPlan(BaseModel):
     activity_timeout_seconds: int = 1200
     activity_max_attempts: int = 3
     retry_initial_seconds: int = 10
+
+    @model_validator(mode="after")
+    def _owner_list_can_match(self) -> ModelSprintCloserPlan:
+        """Owners are compared with the name the ticket read answers, so a list that can match nobody is refused."""
+        ids = sum(_is_id_shaped(entry.strip()) for entry in self.owner_assignees)
+        if ids:
+            raise ValueError(
+                f"owner_assignees holds {ids} id-shaped entries; it is compared with assignee names, so an id "
+                "matches nobody"
+            )
+        if not self.dry_run and not any(o.strip() for o in self.owner_assignees):
+            raise ValueError(
+                "owner_assignees is empty in a live run; every ticket would read as a collaborator's"
+            )
+        return self
 
 
 class ModelSprintCloserTicketList(BaseModel):

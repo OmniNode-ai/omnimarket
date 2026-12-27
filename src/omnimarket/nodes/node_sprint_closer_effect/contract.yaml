@@ -111,6 +111,7 @@ sprint_closer:
   # Tickets assigned to anyone else are collaborators' tickets: evidence comment, state left to them.
   # The owner's assignee names come from this environment variable (comma separated); unset means every
   # ticket is a collaborator's ticket, so the closer comments and never changes a state.
+  # They are the names the ticket read answers: an id is refused in every run, an empty list in a live run.
   owner_assignees_env: ONEX_SPRINT_OWNER_ASSIGNEES
   actor: "sprint-closer-workflow (no model)"
   activity_timeout_seconds: 1200
