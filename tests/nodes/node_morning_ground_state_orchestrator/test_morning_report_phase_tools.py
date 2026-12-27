@@ -35,6 +35,7 @@ from omnimarket.nodes.node_morning_ground_state_orchestrator.tools.phases import
     phase_note,
     phase_tools_contract,
 )
+from tests.helpers.file_rows_reader import FileRowsReader
 
 REPORT_PHASES = (
     "ground-state",
@@ -205,6 +206,7 @@ def _ctx(
         publish=publish,
         root=root,
         ledger_path=ledger,
+        rows_reader=FileRowsReader(ledger),
         kb_clone=tmp_path / "kb",
         kb_worktree=tmp_path / "worktree",
         kb_branch="automation/demo-2026-10-22",

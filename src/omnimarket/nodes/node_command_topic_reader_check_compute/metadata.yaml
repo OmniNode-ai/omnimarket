@@ -1,0 +1,20 @@
+name: node_command_topic_reader_check_compute
+version: "1.0.0"
+description: "Pure check: command topics that no contract reads"
+omnibase_core_compat: ">=0.42.0,<0.43.0"
+entry_points:
+  onex.nodes:
+    node_command_topic_reader_check_compute: "omnimarket.nodes.node_command_topic_reader_check_compute"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+dependencies:
+  - "omnibase_core>=0.42.0,<0.43.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "contract-graph", "deterministic"]
+pack: "seams"
+display_name: "Command Topic Reader Check Compute"
+node_role: "compute"
+ticket: "OMN-28278"

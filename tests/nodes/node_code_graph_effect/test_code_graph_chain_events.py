@@ -191,6 +191,7 @@ def test_error_chain_unreadable_repository(repos: ProtocolRepoSource) -> None:
     assert row is not None
     assert row.cells["verdict"] == "NOT_WORKING"
     assert row.cells["outcome"] == "source-unreadable"
+    assert row.cells["correlation"] == CORRELATION
     assert row.cells["drill"] == "yes"
 
 
@@ -205,7 +206,12 @@ def test_error_chain_bad_payload_is_a_typed_failure(repos: ProtocolRepoSource) -
 def test_break_dropped_contract_links_turns_the_golden_chain_red(
     repos: ProtocolRepoSource,
 ) -> None:
-    """The named break: the contract links dropped. The golden assertions must fail on it."""
+    """The named break: the contract links dropped. The golden assertions must fail on it.
+
+    The unbroken run passes first, and the broken run names the handler control the contract
+    roots reach, so the red is the dropped links and no other failure.
+    """
+    assert_golden_chain(asyncio.run(_publish(repos, InMemoryLedger(), _payload())))
     ledger = InMemoryLedger()
     events = asyncio.run(
         _publish(repos, ledger, _payload(EnumGraphFault.DROP_CONTRACT_LINKS))
@@ -213,6 +219,12 @@ def test_break_dropped_contract_links_turns_the_golden_chain_red(
     with pytest.raises(AssertionError):
         assert_golden_chain(events)
     assert events[-1][1]["verdict"] == "NOT_WORKING"
+    reasons = events[-1][1]["reasons"]
+    assert isinstance(reasons, list)
+    assert (
+        "control-unreached-example-app-src-example-app-nodes-node-a-handler-py"
+        in reasons
+    ), reasons
 
 
 def test_break_unreadable_repository_turns_the_golden_chain_red(

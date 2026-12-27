@@ -13,7 +13,11 @@ import os
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
+from omnimarket.models.work_ledger_history import (
+    ModelHistoryImportPlan,
+)
 from omnimarket.nodes.node_projection_work_ledger.handlers.handler_work_ledger_write_guard import (
     HandlerWorkLedgerWriteGuard,
 )
@@ -21,6 +25,8 @@ from omnimarket.nodes.node_projection_work_ledger.handlers.work_ledger_history_f
     read_ledger_history,
 )
 from omnimarket.nodes.node_projection_work_ledger.handlers.work_ledger_history_import import (
+    chunk_plan,
+    file_parity_digest,
     plan_history_import,
     slice_plan,
 )
@@ -41,8 +47,12 @@ def _result(
     inserted: int = 0,
     exact: bool | None = None,
     error: str = "",
+    file_sha256: str = "",
+    database_rows: int | None = None,
+    database_sha256: str = "",
+    requests_written: int = 0,
 ) -> ModelHistoryImportResult:
-    ok = state in ("PLANNED", "APPLIED")
+    ok = state in ("PLANNED", "SPLIT", "APPLIED")
     line = f"history import: {state} planned_rows={planned}"
     if state == "APPLIED":
         line += f" inserted_rows={inserted} parity_exact={exact}"
@@ -56,10 +66,36 @@ def _result(
             "planned_rows": planned,
             "inserted_rows": inserted,
             "parity_exact": exact,
+            "file_sha256": file_sha256,
+            "database_rows": database_rows,
+            "database_sha256": database_sha256,
+            "requests_written": requests_written,
             "log_line": line,
             "error_message": error,
         }
     )
+
+
+def _split(
+    plan: ModelHistoryImportPlan, request: ModelHistoryImportRequest, into: Path
+) -> int:
+    """One request file per window of the plan, to be sent on the command topic by the
+    host that holds the files; the runtime that reads one needs no file of its own."""
+    into.mkdir(parents=True, exist_ok=True)
+    parts = chunk_plan(plan, request.rows_per_request) if plan.rows else ()
+    for number, part in enumerate(parts, start=1):
+        carried = ModelHistoryImportRequest(
+            plan=part,
+            ledger_id=request.ledger_id,
+            commit_every=request.commit_every,
+            apply=request.apply,
+            dsn_env=request.dsn_env,
+            target_host=request.target_host,
+        )
+        (into / f"request-{number:04d}.json").write_text(
+            carried.model_dump_json(), encoding="utf-8"
+        )
+    return len(parts)
 
 
 class HandlerHistoryImport:
@@ -77,33 +113,52 @@ class HandlerHistoryImport:
             environ if environ is not None else os.environ
         )
 
-    def handle(self, request: ModelHistoryImportRequest) -> ModelHistoryImportResult:
+    def plan(self, request: ModelHistoryImportRequest) -> ModelHistoryImportPlan:
+        """The plan the request carries, else the one planned from the files it names."""
+        if request.plan is not None:
+            return request.plan
         ledger = Path(request.ledger_path)
         archive = (
             Path(request.archive_dir)
             if request.archive_dir
             else ledger.parent / "archive"
         )
-        try:
-            plan = plan_history_import(
-                read_ledger_history(ledger, archive),
-                request.ledger_id,
-                infer_shifts=True,
+        plan = plan_history_import(
+            read_ledger_history(ledger, archive),
+            request.ledger_id,
+            infer_shifts=True,
+        )
+        if request.since:
+            first = date.fromisoformat(request.since)
+            start = datetime(first.year, first.month, first.day, tzinfo=UTC)
+            stop = (
+                start + timedelta(days=request.days)
+                if request.days
+                else datetime(9999, 12, 31, tzinfo=UTC)
             )
-            if request.since:
-                first = date.fromisoformat(request.since)
-                start = datetime(first.year, first.month, first.day, tzinfo=UTC)
-                stop = (
-                    start + timedelta(days=request.days)
-                    if request.days
-                    else datetime(9999, 12, 31, tzinfo=UTC)
-                )
-                plan = slice_plan(plan, start, stop)
+            plan = slice_plan(plan, start, stop)
+        return plan
+
+    def handle(self, request: ModelHistoryImportRequest) -> ModelHistoryImportResult:
+        try:
+            plan = self.plan(request)
         except (OSError, ValueError, KeyError) as exc:
             return _result("FAILED", error=f"cannot plan the import: {exc!r}")
         planned = len(plan.rows)
+        file_sha = file_parity_digest(plan).sha256
+        if request.split_into:
+            try:
+                written = _split(plan, request, Path(request.split_into))
+            except OSError as exc:
+                return _result("FAILED", error=f"cannot write the requests: {exc!r}")
+            return _result(
+                "SPLIT",
+                planned=planned,
+                file_sha256=file_sha,
+                requests_written=written,
+            )
         if not request.apply:
-            return _result("PLANNED", planned=planned)
+            return _result("PLANNED", planned=planned, file_sha256=file_sha)
         dsn = self._environ.get(request.dsn_env, "") if request.dsn_env else ""
         if not dsn:
             return _result(
@@ -127,6 +182,11 @@ class HandlerHistoryImport:
             return _result("FAILED", planned=planned, error=f"database write: {exc!r}")
         inserted = int(answer["inserted_rows"])
         exact = bool(answer["parity_exact"])
+        digests: dict[str, Any] = {
+            "file_sha256": file_sha,
+            "database_rows": answer.get("database_rows"),
+            "database_sha256": str(answer.get("database_sha256", "")),
+        }
         if not exact:
             return _result(
                 "FAILED",
@@ -134,5 +194,8 @@ class HandlerHistoryImport:
                 inserted=inserted,
                 exact=False,
                 error="the database does not match the file after the import",
+                **digests,
             )
-        return _result("APPLIED", planned=planned, inserted=inserted, exact=True)
+        return _result(
+            "APPLIED", planned=planned, inserted=inserted, exact=True, **digests
+        )

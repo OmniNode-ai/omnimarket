@@ -4,7 +4,7 @@ contract_version: {major: 1, minor: 0, patch: 0}
 node_type: orchestrator
 node_version: {major: 1, minor: 0, patch: 0}
 
-input_model: omnimarket.codegen.models.ModelCodegenSpec
+input_model: omnimarket.models.model_codegen_spec.ModelCodegenSpec
 
 description: >
   Codegen factory engine (tier-4a). A canonical ORCHESTRATOR that composes the
@@ -21,7 +21,7 @@ description: >
 handler:
   module: omnimarket.nodes.node_hybrid_codegen_orchestrator.handlers.handler_hybrid_codegen_orchestrator
   class: HandlerHybridCodegenOrchestrator
-  input_model: omnimarket.codegen.models.ModelCodegenSpec
+  input_model: omnimarket.models.model_codegen_spec.ModelCodegenSpec
 
 # def-B (OMN-14355) topic_match: one entry per subscribe topic, each with the
 # per-topic event_model the runtime validates the wire shape into before calling
@@ -40,7 +40,7 @@ handler_routing:
       message_category: command
       event_model:
         name: ModelCodegenSpec
-        module: omnimarket.codegen.models
+        module: omnimarket.models.model_codegen_spec
       handler:
         name: HandlerHybridCodegenOrchestrator
         module: omnimarket.nodes.node_hybrid_codegen_orchestrator.handlers.handler_hybrid_codegen_orchestrator
@@ -106,6 +106,7 @@ handler_routing:
 published_events:
   - event_type: LlmGenerateCommand
     topic: onex.cmd.omnimarket.codegen-llm-generate.v1
+    # Starts node_llm_codegen_effect.
   - event_type: ValidatorRequestSeam
     topic: onex.cmd.omnimarket.generated-code-validation-requested.v1
   - event_type: MypyRequestSeam
@@ -114,6 +115,7 @@ published_events:
     topic: onex.cmd.omnimarket.contract-serialize-requested.v1
   - event_type: CodegenHandlerTestCommand
     topic: onex.cmd.omnimarket.codegen-handler-test-requested.v1
+    # Starts node_codegen_handler_test_effect.
   - event_type: FileWriteCommand
     topic: onex.cmd.omnimarket.codegen-file-write.v1
   - event_type: CodegenCompleted
@@ -161,3 +163,11 @@ metadata:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.hybrid-codegen-start.v1
+  # A person runs it with a spec file; no publisher of the command topic was found.
+  on_demand:
+    command: uv run onex node node_hybrid_codegen_orchestrator --input <spec.json> --output receipt
+    owner: OmniNode Platform Team
+
+caller_owed:
+  ticket: OMN-28363
+  criterion: AC1

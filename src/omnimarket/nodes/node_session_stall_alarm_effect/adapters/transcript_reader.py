@@ -4,8 +4,9 @@
 
 A transcript is JSON lines. A ``queue-operation`` row carries ``operation`` (enqueue, dequeue or remove) and
 ``timestamp``; an enqueue's ``content`` holds the queued input. The content is matched against the overlay's task
-markers and then dropped: it is never kept, logged or printed. Only the tail of the file is read, and the line the
-cut falls inside is discarded.
+markers and then dropped: it is never kept, logged or printed. A ``system`` row with subtype ``scheduled_task_fire``
+is a scheduled task firing at its ``timestamp``; its content is not read. Only the tail of the file is read, and the
+line the cut falls inside is discarded.
 """
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ from omnimarket.nodes.node_session_stall_alarm_effect.protocols import (
 )
 
 _QUEUE_ROW = "queue-operation"
+_SYSTEM_ROW = "system"
+_FIRED_SUBTYPE = "scheduled_task_fire"
 _OPERATIONS = {
     "enqueue": EnumQueueOperation.ENQUEUE,
     "dequeue": EnumQueueOperation.DEQUEUE,
@@ -78,13 +81,25 @@ class FileTranscriptReader:
         floor = now - self._window
         rows: list[ModelQueueRow] = []
         for raw in self._lines(self._newest()):
-            if _QUEUE_ROW.encode() not in raw:
+            if _QUEUE_ROW.encode() not in raw and _FIRED_SUBTYPE.encode() not in raw:
                 continue
             try:
                 document = json.loads(raw)
             except ValueError:
                 continue
-            if not isinstance(document, dict) or document.get("type") != _QUEUE_ROW:
+            if not isinstance(document, dict):
+                continue
+            if document.get("type") == _SYSTEM_ROW:
+                if document.get("subtype") != _FIRED_SUBTYPE:
+                    continue
+                moment = _parse_time(str(document.get("timestamp", "")))
+                if moment is None or moment < floor:
+                    continue
+                rows.append(
+                    ModelQueueRow(at=moment, operation=EnumQueueOperation.TASK_FIRED)
+                )
+                continue
+            if document.get("type") != _QUEUE_ROW:
                 continue
             operation = _OPERATIONS.get(str(document.get("operation")))
             moment = _parse_time(str(document.get("timestamp", "")))

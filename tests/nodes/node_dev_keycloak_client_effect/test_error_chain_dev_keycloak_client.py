@@ -25,7 +25,6 @@ from omnimarket.nodes.node_dev_keycloak_client_effect.overlay import (
 )
 
 from .fakes import (
-    FakeCredentialSource,
     FakeKeycloak,
     FakeKeyGenerator,
     FakeSettingStore,
@@ -40,6 +39,7 @@ CONTRACT_PATH = (
 
 _ADMIN_USERNAME = "bootstrap-admin"
 _ADMIN_PASSWORD = "bootstrap-password-value"
+_ADMIN_REF = ("/example/keycloak", "KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD")
 _SECRET = "Gk7!dev-client-secret"
 _ADMIN_TOKEN = "admin-access-token"
 _CLIENT_TOKEN = "client-access-token"
@@ -64,9 +64,9 @@ def _overlay() -> ModelDevKeycloakClientOverlay:
             "client_protocol_mapper_path_template": "/admin/realms/{realm}/clients/{client_uuid}/protocol-mappers/models/{mapper_id}",
         },
         bootstrap={
-            "env_file": ".example/.env",
-            "username_name": "ADMIN_USERNAME",
-            "password_name": "ADMIN_PASSWORD",
+            "username": _ADMIN_USERNAME,
+            "secret_folder": _ADMIN_REF[0],
+            "secret_key": _ADMIN_REF[1],
             "admin_client_id": "admin-cli",
         },
         client={
@@ -114,26 +114,19 @@ def _build(
     transport: FakeKeycloak,
     store: FakeSettingStore,
     gen: FakeKeyGenerator,
-    credentials: FakeCredentialSource,
 ) -> HandlerDevKeycloakClient:
     return HandlerDevKeycloakClient(
         overlay=_overlay(),
         transport=transport,
         settings_store=store,
         key_generator=gen,
-        credential_source=credentials,
         contract_path=CONTRACT_PATH,
     )
 
 
 def _seed(store: FakeSettingStore) -> None:
     store.set("/shared/env", "KEYCLOAK_DEV_CLIENT_SECRET", _SECRET)
-
-
-def _credentials() -> FakeCredentialSource:
-    return FakeCredentialSource(
-        {"ADMIN_USERNAME": _ADMIN_USERNAME, "ADMIN_PASSWORD": _ADMIN_PASSWORD}
-    )
+    store.set(*_ADMIN_REF, _ADMIN_PASSWORD)
 
 
 def _assert_no_secret(result: object) -> None:
@@ -149,12 +142,11 @@ def _assert_no_secret(result: object) -> None:
             assert secret not in text
 
 
-def test_bootstrap_credential_missing_names_the_env_file_and_both_names() -> None:
+def test_bootstrap_password_missing_names_the_store_reference() -> None:
     transport = FakeKeycloak()
-    store = FakeSettingStore()
+    store = FakeSettingStore()  # the store does not hold the admin password
     gen = FakeKeyGenerator()
-    credentials = FakeCredentialSource()  # the env file holds neither name
-    handler = _build(transport, store, gen, credentials)
+    handler = _build(transport, store, gen)
 
     result = asyncio.run(
         handler.handle(ModelDevKeycloakClientCommand(lane="dev", write=True))
@@ -162,16 +154,15 @@ def test_bootstrap_credential_missing_names_the_env_file_and_both_names() -> Non
 
     assert result.ok is False
     assert result.outcome.value == "bootstrap_credential_missing"
-    # The detail and expected_location name the env file and the variable NAMES the node wanted.
-    assert result.expected_location == ".example/.env:ADMIN_USERNAME,ADMIN_PASSWORD"
-    assert ".example/.env" in result.detail
-    assert "ADMIN_USERNAME" in result.detail
-    assert "ADMIN_PASSWORD" in result.detail
+    # The detail and expected_location name the folder and key the node wanted.
+    location = f"{_ADMIN_REF[0]}/{_ADMIN_REF[1]}"
+    assert result.expected_location == location
+    assert location in result.detail
     # Zero HTTP calls: the refusal came before any call.
     assert transport.call_log == []
     assert transport.sent == []
     assert gen.calls == []
-    assert store.calls == []
+    assert store.calls == [_ADMIN_REF]
     _assert_no_secret(result)
 
 
@@ -180,7 +171,7 @@ def test_admin_token_refused() -> None:
     store = FakeSettingStore()
     _seed(store)
     gen = FakeKeyGenerator(outcome="created", value=_SECRET)
-    handler = _build(transport, store, gen, _credentials())
+    handler = _build(transport, store, gen)
 
     result = asyncio.run(
         handler.handle(ModelDevKeycloakClientCommand(lane="dev", write=True))
@@ -190,7 +181,7 @@ def test_admin_token_refused() -> None:
     assert result.outcome.value == "admin_token_refused"
     # Nothing was generated or stored past a refused admin token.
     assert gen.calls == []
-    assert store.calls == []
+    assert store.calls == [_ADMIN_REF]  # the admin login only
     # Only the token call happened.
     assert len(transport.call_log) == 1
     _assert_no_secret(result)
@@ -201,7 +192,7 @@ def test_keycloak_unreachable() -> None:
     store = FakeSettingStore()
     _seed(store)
     gen = FakeKeyGenerator(outcome="created", value=_SECRET)
-    handler = _build(transport, store, gen, _credentials())
+    handler = _build(transport, store, gen)
 
     result = asyncio.run(
         handler.handle(ModelDevKeycloakClientCommand(lane="dev", write=True))
@@ -219,7 +210,7 @@ def test_client_secret_generator_failure_is_client_secret_unavailable() -> None:
     store = FakeSettingStore()
     _seed(store)
     gen = FakeKeyGenerator(outcome="failed")
-    handler = _build(transport, store, gen, _credentials())
+    handler = _build(transport, store, gen)
 
     result = asyncio.run(
         handler.handle(ModelDevKeycloakClientCommand(lane="dev", write=True))
@@ -230,15 +221,16 @@ def test_client_secret_generator_failure_is_client_secret_unavailable() -> None:
     assert "dev_keycloak_client_secret" in result.detail
     # Only the admin token call happened; the store was never asked.
     assert len(transport.call_log) == 1
-    assert store.calls == []
+    assert store.calls == [_ADMIN_REF]  # the admin login only
     _assert_no_secret(result)
 
 
 def test_client_secret_read_none_is_client_secret_unavailable() -> None:
     transport = FakeKeycloak()
-    store = FakeSettingStore()  # the generator ran, the store holds no secret
+    store = FakeSettingStore()  # holds the admin login, not the client secret
+    store.set(*_ADMIN_REF, _ADMIN_PASSWORD)
     gen = FakeKeyGenerator(outcome="created", value=_SECRET)
-    handler = _build(transport, store, gen, _credentials())
+    handler = _build(transport, store, gen)
 
     result = asyncio.run(
         handler.handle(ModelDevKeycloakClientCommand(lane="dev", write=True))
@@ -260,7 +252,7 @@ def test_client_write_failed() -> None:
     store = FakeSettingStore()
     _seed(store)
     gen = FakeKeyGenerator(outcome="created", value=_SECRET)
-    handler = _build(transport, store, gen, _credentials())
+    handler = _build(transport, store, gen)
 
     result = asyncio.run(
         handler.handle(ModelDevKeycloakClientCommand(lane="dev", write=True))
@@ -277,7 +269,7 @@ def test_role_grant_failed() -> None:
     store = FakeSettingStore()
     _seed(store)
     gen = FakeKeyGenerator(outcome="created", value=_SECRET)
-    handler = _build(transport, store, gen, _credentials())
+    handler = _build(transport, store, gen)
 
     result = asyncio.run(
         handler.handle(ModelDevKeycloakClientCommand(lane="dev", write=True))
@@ -294,7 +286,7 @@ def test_client_token_refused() -> None:
     store = FakeSettingStore()
     _seed(store)
     gen = FakeKeyGenerator(outcome="created", value=_SECRET)
-    handler = _build(transport, store, gen, _credentials())
+    handler = _build(transport, store, gen)
 
     result = asyncio.run(
         handler.handle(ModelDevKeycloakClientCommand(lane="dev", write=True))

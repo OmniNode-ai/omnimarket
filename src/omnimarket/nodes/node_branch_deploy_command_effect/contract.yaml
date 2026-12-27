@@ -69,6 +69,8 @@ terminal_event: onex.evt.omnimarket.branch-deploy-command-completed.v1
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.branch-deploy-command-requested.v1
+  callers:
+    - path: src/omnimarket/nodes/node_branch_deploy_orchestrator/contract.yaml
 
 broker_acl_grants:
   - principal: "${ONEX_ACL_BRANCH_DEPLOY_PRINCIPAL}"
@@ -106,3 +108,9 @@ metadata:
   related_tickets:
     - "OMN-24027"
     - "OMN-24611"
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run publishes a second signed deploy command."

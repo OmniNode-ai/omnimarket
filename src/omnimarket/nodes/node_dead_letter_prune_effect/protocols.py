@@ -42,7 +42,9 @@ class ProtocolDeadLetterStore(Protocol):
         """The offsets that day holds between the two bounds, inclusive, sorted."""
         ...
 
-    def delete_offsets(self, *, topic: str, partition: int, offsets: list[int]) -> int:
-        """Delete exactly these (topic, partition, offset) keys in one committed
+    def delete_offsets(
+        self, *, topic: str, partition: int, day: dt.date, offsets: list[int]
+    ) -> int:
+        """Delete that day's rows at exactly these offsets in one committed
         transaction; return how many rows were deleted."""
         ...

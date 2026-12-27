@@ -52,7 +52,7 @@ def render_facts_first_prompt(prompt: str, policy: ModelFactsFirstPromptPolicy) 
     )
 
 
-def _policy():
+def _policy() -> ModelFactsFirstPromptPolicy:
     policy = resolve_facts_first_prompt_policy()
     assert policy is not None
     return policy
@@ -198,9 +198,7 @@ def test_counts_are_exact() -> None:
 
 
 @pytest.mark.unit
-def test_identifiers_are_listed_once_in_order_and_the_rest_are_declared_absent() -> (
-    None
-):
+def test_recognized_identifiers_are_listed_once_in_order() -> None:
     prompt = (
         "Explain `retry_delay` and HandlerRetry.run in src/pkg/retry.py, "
         "ticket OMN-1234, then retry_delay again. You must call compute(x)."
@@ -210,7 +208,7 @@ def test_identifiers_are_listed_once_in_order_and_the_rest_are_declared_absent()
     line = next(
         ln for ln in stated.split("\n") if ln.startswith("Identifiers that appear")
     )
-    listed = line.split("): ", 1)[1].split(". An identifier")[0].split(", ")
+    listed = line.split("): ", 1)[1].split(". Check the full task")[0].split(", ")
     assert listed == [
         "retry_delay",
         "HandlerRetry.run",
@@ -219,7 +217,18 @@ def test_identifiers_are_listed_once_in_order_and_the_rest_are_declared_absent()
         "compute",
     ]
     assert "(5, in order of first appearance)" in line
-    assert "does not appear in the input: do not cite or invent one." in line
+    assert "Check the full task for other names." in line
+
+
+@pytest.mark.unit
+def test_single_word_field_survives_the_identifier_summary() -> None:
+    prompt = "Use target_run, isolated and customer_key. All three fields are required."
+    stated = render_facts_first_prompt(prompt, _policy())
+
+    assert stated.endswith(TASK_HEADER + "\n" + prompt)
+    assert "target_run, customer_key" in stated
+    assert "does not appear in the input" not in stated
+    assert "Check the full task for other names." in stated
 
 
 @pytest.mark.unit

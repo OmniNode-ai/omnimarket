@@ -21,6 +21,10 @@ class ModelLabRolloutSettings(ModelScheduleDeclaration):
     pin_namespaces: tuple[str, ...] = ()
     pin_alarm_repeat_seconds: int = Field(default=3600, ge=1)
     merged_not_running_max_age_hours: int = Field(default=6, ge=1)
+    runtime_merged_not_running_max_age_hours: int | None = Field(default=None, ge=1)
+    """Unbound leaves the runtime Deployment unwatched; the contract's config binds it."""
+    runtime_deployment: str = ""
+    runtime_paths: tuple[str, ...] = ()
 
 
 __all__: list[str] = ["ModelLabRolloutSettings"]

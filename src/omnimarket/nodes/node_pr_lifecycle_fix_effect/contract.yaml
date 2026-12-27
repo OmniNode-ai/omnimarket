@@ -156,3 +156,9 @@ runtime_dispatch:
   # OMN-26490: the merge sweep also runs this node's handler in its own process.
   callers:
     - path: src/omnimarket/nodes/node_pr_lifecycle_orchestrator/handlers/handler_pr_lifecycle_orchestrator.py
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run reruns the failed checks and starts the review fix again."

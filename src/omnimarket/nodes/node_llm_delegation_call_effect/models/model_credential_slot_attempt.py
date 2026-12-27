@@ -18,3 +18,6 @@ class ModelCredentialSlotAttempt(BaseModel):
     slot: int = Field(..., ge=1, description="1-based position in the ordered list.")
     outcome: Literal["answered", "refused", "rate_limited", "absent", "failed"]
     http_status: int | None = None
+    key_ref: str | None = Field(
+        default=None, description="The store name of the key that was tried."
+    )

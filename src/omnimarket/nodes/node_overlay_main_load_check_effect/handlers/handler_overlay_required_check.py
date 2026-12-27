@@ -47,6 +47,7 @@ from omnimarket.nodes.node_overlay_main_load_check_effect.handlers.adapter_git_o
     NODES_DIR,
 )
 from omnimarket.nodes.node_overlay_main_load_check_effect.models.model_overlay_required_check import (
+    ModelGainedOverlayRead,
     ModelOverlayRequiredCommand,
     ModelOverlayRequiredFinding,
     ModelOverlayRequiredResult,
@@ -54,6 +55,7 @@ from omnimarket.nodes.node_overlay_main_load_check_effect.models.model_overlay_r
 )
 
 EXAMPLE_FILE_NAME = "overlay.example.yaml"
+SETTER_NODE = "node_overlay_setting_set_effect"
 UNOWNED = "unowned"
 _OVERLAYS_PR = re.compile(
     r"(?:\bOmniNode-ai/overlays#|(?<![\w/-])overlays#|github\.com/OmniNode-ai/overlays/pull/)(\d+)"
@@ -206,6 +208,67 @@ def missing_overlays(
     return tuple(missing)
 
 
+def consumes_topics(node_dir: Path) -> bool:
+    """True when the node's contract subscribes to a topic: a runtime hosts it, in a pod that reads the settings store."""
+    contract = node_dir / "contract.yaml"
+    if not contract.is_file():
+        return False
+    try:
+        raw = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    except (UnicodeError, yaml.YAMLError) as exc:
+        raise OverlayContractUnreadableError(
+            f"{contract} is unreadable ({type(exc).__name__})"
+        ) from None
+    bus = raw.get("event_bus") if isinstance(raw, dict) else None
+    return isinstance(bus, dict) and bool(bus.get("subscribe_topics"))
+
+
+def settable_overlay_ids(repo_root: Path) -> frozenset[str]:
+    """The overlay ids the settings setter of this tree declares; only these can be written to the store."""
+    contract = repo_root / NODES_DIR / SETTER_NODE / "contract.yaml"
+    raw = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    rows = raw.get("settable_settings") if isinstance(raw, dict) else None
+    return frozenset(
+        str(row["overlay_id"]) for row in rows or () if isinstance(row, dict)
+    )
+
+
+def unsettable_reads(
+    repo_root: Path, gained: tuple[ModelGainedOverlayRead, ...]
+) -> tuple[ModelOverlayRequiredFinding, ...]:
+    """One finding per gained read of a required overlay that no declared setting can write (OMN-28242).
+
+    A file on the overlay repository's main branch does not satisfy this one: a pod that starts reading another node's overlay holds no such file, so the
+    store is its source, and an overlay the setter does not declare can never be there.
+    """
+    if not gained:
+        return ()
+    settable = settable_overlay_ids(repo_root)
+    findings: list[ModelOverlayRequiredFinding] = []
+    for read in gained:
+        requirement = overlay_requirement(repo_root / NODES_DIR / read.reads)
+        if (
+            requirement is None
+            or not requirement.required
+            or requirement.overlay_id in settable
+        ):
+            continue
+        findings.append(
+            ModelOverlayRequiredFinding(
+                node=read.node,
+                overlay_id=requirement.overlay_id,
+                looked_for=f"{SETTER_NODE} settable_settings",
+                detail=(
+                    f"{requirement.overlay_id}: {read.node} starts reading this overlay and consumes a topic, so it runs in a "
+                    f"pod that reads the settings store; {SETTER_NODE} declares no settable_settings row for it, so no record "
+                    "can be written. Declare the row, and set the record on the lab before the roll "
+                    f"(onex settings set {requirement.overlay_id} <key> <json>); this check does not read the store"
+                ),
+            )
+        )
+    return tuple(findings)
+
+
 def named_overlay_prs(body: str) -> tuple[int, ...]:
     """The overlays pull request numbers a body names: ``overlays#n``, ``OmniNode-ai/overlays#n`` or the pull request URL."""
     return tuple(int(n) for n in _OVERLAYS_PR.findall(body))
@@ -236,7 +299,7 @@ def _uncovered_phrase(requirement: ModelOverlayRequirement) -> str:
 
 
 class HandlerOverlayRequiredCheck:
-    """Judges the nodes a pull request adds against the overlays tree."""
+    """Judges the nodes a pull request adds, and the other nodes' documents its consumer nodes start reading."""
 
     def __init__(
         self,
@@ -315,6 +378,7 @@ class HandlerOverlayRequiredCheck:
                 )
             )
             missing = ()
+        findings.extend(unsettable_reads(Path(command.repo_root), command.gained_reads))
         paired: list[str] = []
         for requirement in missing:
             if self._named_pr_adds(command, requirement.overlay_id):

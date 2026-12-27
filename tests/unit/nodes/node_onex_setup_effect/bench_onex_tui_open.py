@@ -23,6 +23,7 @@ from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_timing_omn26611 impor
     _TABS,
     _Counting,
 )
+from tests.unit.nodes.node_onex_setup_effect.tui_parts import in_every_part
 
 
 async def open_after_start_up(name: str) -> tuple[float, float]:
@@ -52,8 +53,9 @@ async def open_after_start_up(name: str) -> tuple[float, float]:
 def main() -> None:
     with pytest.MonkeyPatch.context() as patch, tempfile.TemporaryDirectory() as home:
         patch.setenv("HOME", home)
-        patch.setattr(cli_tui, "_default_index", _index)
-        patch.setattr(cli_tui, "_default_read_server", lambda _base, _models: {})
+        replace = in_every_part(patch.setattr)
+        replace(cli_tui, "_default_index", _index)
+        replace(cli_tui, "_default_read_server", lambda _base, _models: {})
         for name in _TABS:
             shown, settled = asyncio.run(open_after_start_up(name))
             print(f"/{name:<10} shown {shown:5.2f}s  settled {settled:5.2f}s")

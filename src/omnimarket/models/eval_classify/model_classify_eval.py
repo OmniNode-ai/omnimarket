@@ -12,6 +12,12 @@ from omnimarket.models.eval_classify.enum_classify import (
     EnumIntegrationClass,
 )
 from omnimarket.models.eval_classify.model_classify_task import ModelClassifyEvalTask
+from omnimarket.models.eval_classify.model_judgement_eval import (
+    ModelJudgementArms,
+    ModelJudgementCall,
+    ModelJudgementRow,
+    ModelJudgementScore,
+)
 
 
 class ModelClassifyAnswer(BaseModel):
@@ -27,7 +33,8 @@ class ModelClassifyAnswer(BaseModel):
 
 
 class ModelClassifyEvalRequest(BaseModel):
-    """``build_set`` carries ``ledger_text``; ``score_answers`` carries ``tasks`` and ``answers``."""
+    """``build_set`` carries ``ledger_text``; ``score_answers`` carries ``tasks`` and ``answers``;
+    ``score_judgements`` carries ``rows``, ``calls`` and ``arms``."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -36,6 +43,9 @@ class ModelClassifyEvalRequest(BaseModel):
     ledger_text: str | None = None
     tasks: tuple[ModelClassifyEvalTask, ...] = ()
     answers: tuple[ModelClassifyAnswer, ...] = ()
+    rows: tuple[ModelJudgementRow, ...] = ()
+    calls: tuple[ModelJudgementCall, ...] = ()
+    arms: ModelJudgementArms | None = None
 
     @model_validator(mode="after")
     def _payload_matches_operation(self) -> ModelClassifyEvalRequest:
@@ -105,6 +115,7 @@ class ModelClassifyEvalResult(BaseModel):
     ambiguous_excluded: int = Field(default=0, ge=0)
     masked_cells: int = Field(default=0, ge=0)
     scores: tuple[ModelClassifyEngineScore, ...] = ()
+    judgement: ModelJudgementScore | None = None
 
 
 __all__ = [

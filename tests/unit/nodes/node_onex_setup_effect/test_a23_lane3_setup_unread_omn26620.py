@@ -103,7 +103,9 @@ def _app(backend: Backend, load_status: Any) -> OnexTui:
     )
 
 
-@pytest.mark.parametrize("size", [(80, 24), (120, 34), (200, 50)])
+# Amended 2026-12-24 (OMN-26620 AC217): from 60x24 the big logo stands until the first task, so the
+# two-line summary is read one row below that.
+@pytest.mark.parametrize("size", [(80, 23), (80, 24), (120, 34), (200, 50)])
 async def test_home_says_the_setup_could_not_be_read_and_keeps_no_count(
     size: tuple[int, int],
 ) -> None:
@@ -119,7 +121,7 @@ async def test_home_says_the_setup_could_not_be_read_and_keeps_no_count(
         assert "model ready" not in text, text
         assert "models ready" not in text, text
         assert "1 model" not in text, text
-        if size == (80, 24):  # the two-line summary shows at this height
+        if size == (80, 23):  # the two-line summary shows at this height
             assert UNREAD in text, text
 
 
@@ -138,7 +140,7 @@ async def test_a_good_read_still_shows_its_count() -> None:
         )
 
     the_app = _app(Backend(), good)
-    async with the_app.run_test(size=(80, 24)) as pilot:
+    async with the_app.run_test(size=(80, 23)) as pilot:
         await start(pilot)
         await settle(pilot, 12)
         text = _flat(the_app)

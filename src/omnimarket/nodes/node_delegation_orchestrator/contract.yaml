@@ -564,6 +564,13 @@ externally_consumed_topics:
   # Runtime profile: runtime (A2A delegation bridge effect node)
   # OMN-11058: verified subscriber exists; classified intentionally_external
 
+# OMN-18925: what a re-ask states to the model after an earlier attempt failed the
+# named blocking rule. Rule text only; nothing from the refused answer is added.
+reask_directives:
+  final_artifact_only: >-
+    Reply with the final artifact only. Put nothing outside the code block: no
+    introduction before it and no explanation after it.
+
 escalation:
   max_attempts: 10
   # OMN-13215: the shelled ``cli_agents`` tier was removed. Every tier — including
@@ -613,3 +620,8 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omniintelligence.llm-call-completed.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-run-step.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-run-step.v1, operation: DESCRIBE}
+
+# OMN-19260: a failed record is delivered again. The reason names what removes the double.
+failed_delivery:
+  redeliver: true
+  reason: "A second run finds the workflow row of the run's correlation id (state_io) already past that step, so it sends no second model call and no second answer."

@@ -4,9 +4,46 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
+from collections.abc import Iterable
+from itertools import takewhile
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+_QUOTE_MARK = re.compile(r"^[>\s]*(?:-\s*\[[ xX]?\]\s*)?")
+
+
+def criteria_fingerprint(criteria: Iterable[str]) -> str:
+    """A digest of quoted criterion lines, blind to quote marks, checkboxes and white space; empty for none."""
+    lines = [" ".join(_QUOTE_MARK.sub("", line).split()) for line in criteria]
+    text = "\n".join(line for line in lines if line)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest() if text else ""
+
+
+def quoted_criteria(ticket: str, brief: str) -> list[str]:
+    """The quoted lines under ``ticket-criteria: <ticket>`` in a brief."""
+    lines = [line.strip() for line in brief.splitlines()]
+    head = f"ticket-criteria: {ticket}"
+    if head not in lines:
+        return []
+    return list(
+        takewhile(lambda line: line.startswith(">"), lines[lines.index(head) + 1 :])
+    )
+
+
+class ModelEndedJob(BaseModel):
+    """How one ended job under a line name ended, and the criterion text it read (OMN-28285)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lane: str
+    ended_at: str
+    #: Its rows carry ``rsd-check=NO-CHANGE`` or name no pr, head or hand-off.
+    changed_nothing: bool
+    #: ``criteria_fingerprint`` of the text it read; empty when that is not known.
+    criteria_fingerprint: str = ""
 
 
 class ModelTicketFact(BaseModel):
@@ -24,6 +61,8 @@ class ModelTicketFact(BaseModel):
     unprovable: list[str] = Field(default_factory=list)
     # A merged change already cites the ticket, so its line acknowledges it (OMN-28116).
     merged_change: bool = False
+    # Ended jobs under this ticket's line names; none means no history was read.
+    ended_jobs: list[ModelEndedJob] = Field(default_factory=list)
 
 
 class ModelUnreadSource(BaseModel):

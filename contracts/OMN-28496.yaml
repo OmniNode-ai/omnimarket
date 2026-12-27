@@ -1,0 +1,117 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-28496
+title: A live run of the ticket closer writes only for a ticket that a stored approval names
+summary: A live run reads the stored approval before every write to the ticket system, the Done change, the comment
+  and the resend of an unanswered Done alike, and writes only for a ticket the approval names in full. AC4 stays
+  open.
+delivers:
+- AC1
+- AC2
+- AC3
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28496-named-approval:
+    - label: AC1
+      criterion_hash: 49bd3c021224e08433394b309ebce7a0baca1cef65c1150fe02919af76f87c78
+      proposed_by: lane=q-rsd-liveapproval-1115
+      accepted_by: lane=closeraccept-1735
+      accepted_at: '2026-12-26T17:38:47Z'
+    dod-omn28496-unread-approval:
+    - label: AC2
+      criterion_hash: aaa10440dda81e2f401ebbd729e76b58ad579360d25964c70ec7a5659603585c
+      proposed_by: lane=q-rsd-liveapproval-1115
+      accepted_by: lane=closeraccept-1735
+      accepted_at: '2026-12-26T17:38:47Z'
+    dod-omn28496-read-at-write:
+    - label: AC3
+      criterion_hash: 76729752e8b07d2343f419d6e36c3b3bcad4c631b11b50670baf69ca7f02a6f3
+      proposed_by: lane=q-rsd-liveapproval-1115
+      accepted_by: lane=closeraccept-1735
+      accepted_at: '2026-12-26T17:38:47Z'
+requirements:
+- id: req-omn28496-named-approval
+  statement: A live run of the closer writes only for a ticket a stored approval names.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a live run writes nothing for a ticket unless the stored approval names exactly that ticket:
+      no approval, an empty one, one that names another ticket and one whose text only contains the ticket''s number
+      each leave state and comments untouched, and the outcome says which of them it was -- falsifier: `uv run pytest
+      tests/nodes/node_sprint_closer_effect/test_live_write_approval.py -q -k live_write_needs_named_approval` fails
+      at the merge base'
+  - id: AC2
+    statement: 'AC2: an approval that cannot be read refuses the write and names the settings record, and is never
+      taken for an absent one or for a yes -- falsifier: `uv run pytest tests/nodes/node_sprint_closer_effect/test_live_write_approval.py
+      -q -k unread_approval_refuses` fails at the merge base'
+  - id: AC3
+    statement: 'AC3: the approval is read again immediately before the write, so one that is withdrawn while the
+      ticket is being judged stops it, and a dry run never needs an approval and still writes nothing with one --
+      falsifier: `uv run pytest tests/nodes/node_sprint_closer_effect/test_live_write_approval.py -q -k approval_is_read_at_the_write`
+      fails at the merge base'
+evidence_requirements:
+- kind: tests
+  description: Run the approval tests.
+  command: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_live_write_approval.py -q --no-cov
+    -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28496-named-approval
+  description: Only a ticket the stored approval names in full is written for.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_live_write_approval.py -q --no-cov
+      -n 0 -p no:randomly -k live_write_needs_named_approval
+    cwd: .
+- id: dod-omn28496-unread-approval
+  description: An unread approval refuses and names the record.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_live_write_approval.py -q --no-cov
+      -n 0 -p no:randomly -k unread_approval_refuses
+    cwd: .
+- id: dod-omn28496-read-at-write
+  description: The approval is read at each write; a dry run reads none.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_live_write_approval.py -q --no-cov
+      -n 0 -p no:randomly -k approval_is_read_at_the_write
+    cwd: .
+- id: dod-omn28496-deploy-head-content
+  description: 'Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the
+    head carries the approval read before each write.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/sprint_closer_sources.py?ref=$(git
+      rev-parse HEAD) --jq .content | base64 -d | grep 'def _write_decision(' > /dev/null
+    cwd: .
+- id: dod-omn28496-integration-proof
+  description: Run the approval tests at the pushed revision on a lab worker. It binds no criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha
+      "$(git rev-parse HEAD)" --lane dod-integration-proof-28496 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv
+      run --frozen pytest tests/nodes/node_sprint_closer_effect/test_live_write_approval.py -q --no-cov -n 0 -p
+      no:randomly
+    cwd: .

@@ -19,32 +19,61 @@ requirements:
     statement: 'AC4: integrated: on a lab host the census node run with --packaged-overlay --record reads back a lower omnimarket count after the pull request than before -- falsifier: the recorded run prints an omnimarket count equal to or above the count recorded before the change'
 evidence_requirements:
 - kind: tests
-  description: The moved test files (the work-state context source, the dropped-work audit tick and the relay golden chain) pass on the in-memory ledger.
-  command: uv run pytest tests/unit/nodes/node_context_source_work_state_effect tests/unit/nodes/node_dropped_work_audit_scheduled_effect tests/test_golden_chain_relay_effect.py -q --no-cov -n 0 -p no:randomly
+  description: The three moved test files pass on the in-memory reader and bus rows.
+  command: uv run pytest tests/unit/nodes/node_context_source_ledger_effect/test_ledger_fold_memo_omn21099.py tests/nodes/node_context_pack_orchestrator/test_session_source_projection_pack.py tests/nodes/node_ledger_reconcile_orchestrator/test_bus_cycle.py -q --no-cov -n 0 -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+delivers:
+- AC1
+- AC2
 dod_evidence:
 - id: dod-omn26625-census-count
-  description: The census over this tree passes against the lowered ratchet, with state ok and the omnimarket count equal to its ratchet row (104, below the 105 recorded before this batch and the 106 before the first). This is the hosted reading of AC4; the lab-host reading is the unbound local_done_gate item below and the PR's Lab line.
+  description: The census over this tree passes against the lowered ratchet, with state ok and the omnimarket count equal to its ratchet row (76, below the 79 on dev before this batch). The same check runs the three moved test files. This is the hosted reading of AC4; the lab-host reading is the PR's Lab line.
   source: manual
+  # Second-lane acceptance: AC1 proposed by lane=q-sprint-omn-26625, accepted by
+  # lane=q-pr-omnimarket-8788-b2cf913b at 2026-12-24T19:36:52Z.
   binds_ac:
   - AC1
-  - AC2
   - AC4
   checks:
   - check_type: command
-    check_value: ONEX_LEDGER_CENSUS_ROOT="$(dirname "$PWD")" uv run python -m omnimarket.nodes.node_work_ledger_file_census_effect --packaged-overlay --repos omnimarket --directory "omnimarket=$PWD" --per-file | grep -q 'CENSUS omnimarket counted state=ok files=104 ' && uv run pytest tests/unit/nodes/node_work_ledger_file_census_effect/test_all_repositories_census.py -q --no-cov -n 0 -p no:randomly
+    check_value: ONEX_LEDGER_CENSUS_ROOT="$(dirname "$PWD")" uv run python -m omnimarket.nodes.node_work_ledger_file_census_effect --packaged-overlay --repos omnimarket --directory "omnimarket=$PWD" --per-file | grep -q 'CENSUS omnimarket counted state=ok files=76 ' && uv run pytest tests/unit/nodes/node_work_ledger_file_census_effect/test_all_repositories_census.py tests/unit/nodes/node_context_source_ledger_effect/test_ledger_fold_memo_omn21099.py tests/nodes/node_context_pack_orchestrator/test_session_source_projection_pack.py tests/nodes/node_ledger_reconcile_orchestrator/test_bus_cycle.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26625-ratchet-only-lowers
+  description: Against the ratchet at this pull request's merge base, no count row and no per-file row is raised or added, the omnimarket count row is lower, and the census passes on this tree. A census run alone compares the tree only with its own ratchet, so it passes with a raised row.
+  source: manual
+  # Second-lane acceptance: AC2 proposed by lane=q-pr-omnimarket-8788-b2cf913b,
+  # accepted by landing-L70201 at 2026-12-24T21:20:06Z.
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: command
+    check_value: >-
+      uv run python -c 'import subprocess, yaml;
+      p = "src/omnimarket/nodes/node_work_ledger_file_census_effect/ratchet.yaml";
+      b = yaml.safe_load(subprocess.check_output(["git", "show", "3231b9d600651e0705aacb1028a853b8fb63d3dc:" + p]));
+      h = yaml.safe_load(open(p));
+      bad = [("count", r, n) for r, n in h["ratchet"].items() if r not in b["ratchet"] or n > b["ratchet"][r]];
+      bad += [("file", r, f, n) for r, m in h["files"].items() for f, n in (m or {}).items() if f not in (b["files"].get(r) or {}) or n > b["files"][r][f]];
+      assert not bad, bad;
+      assert h["ratchet"]["omnimarket"] < b["ratchet"]["omnimarket"]'
+      && ONEX_LEDGER_CENSUS_ROOT="$(dirname "$PWD")" uv run python -m omnimarket.nodes.node_work_ledger_file_census_effect --packaged-overlay --repos omnimarket --directory "omnimarket=$PWD" --per-file
+      && uv run pytest tests/unit/nodes/node_work_ledger_file_census_effect/test_all_repositories_census.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26625-moved-tests-green
-  description: The moved test files (the work-state context source, the dropped-work audit tick and the relay golden chain) pass on the in-memory ledger.
+  description: This pull request changes at most 25 files under tests/, the omnimarket ratchet row reads 76, and the three moved test files pass on the in-memory reader and bus rows.
   source: manual
   binds_ac:
   - AC3
   checks:
   - check_type: command
-    check_value: "grep -qE '^  omnimarket: 104$' src/omnimarket/nodes/node_work_ledger_file_census_effect/ratchet.yaml && uv run pytest tests/unit/nodes/node_context_source_work_state_effect tests/unit/nodes/node_dropped_work_audit_scheduled_effect tests/test_golden_chain_relay_effect.py -q --no-cov -n 0 -p no:randomly"
+    check_value: >-
+      grep -qE '^  omnimarket: 76$' src/omnimarket/nodes/node_work_ledger_file_census_effect/ratchet.yaml
+      && changed="$(git diff --name-only origin/dev...HEAD -- tests)"
+      && test "$(printf '%s\n' "$changed" | grep -c .)" -le 25
+      && uv run pytest tests/unit/nodes/node_context_source_ledger_effect/test_ledger_fold_memo_omn21099.py tests/nodes/node_context_pack_orchestrator/test_session_source_projection_pack.py tests/nodes/node_ledger_reconcile_orchestrator/test_bus_cycle.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26625-hosted-deploy-check
   description: 'Deploy check the hosted runner can run: the census node module is packaged and the ratchet file is present. This binds no criterion by itself.'
@@ -54,10 +83,10 @@ dod_evidence:
     check_value: test -f src/omnimarket/nodes/node_work_ledger_file_census_effect/ratchet.yaml
     cwd: .
 - id: dod-omn26625-integration-proof
-  description: On a lab host the census node run with --packaged-overlay --record over this branch reads back an omnimarket count below the count recorded before the change. Hosted CI holds no lab host, so only the local Done gate runs this unbound check.
+  description: On a lab host the moved test files run at this head. Hosted CI holds no lab host, so only the local Done gate runs this unbound check.
   source: manual
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26625 --kind test -- uv run --frozen pytest tests/unit/nodes/node_context_source_work_state_effect tests/unit/nodes/node_dropped_work_audit_scheduled_effect tests/test_golden_chain_relay_effect.py -q --no-cov -n 0 -p no:randomly
+    check_value: onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26625 --kind test -- uv run --frozen pytest tests/unit/nodes/node_context_source_ledger_effect/test_ledger_fold_memo_omn21099.py tests/nodes/node_context_pack_orchestrator/test_session_source_projection_pack.py tests/nodes/node_ledger_reconcile_orchestrator/test_bus_cycle.py -q --no-cov -n 0 -p no:randomly
     cwd: .

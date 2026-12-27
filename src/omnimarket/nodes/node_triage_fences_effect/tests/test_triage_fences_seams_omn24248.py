@@ -155,8 +155,20 @@ def test_the_lab_fill_reads_the_fenced_tickets_the_node_prints(tmp_path: Path) -
         "2026-11-13T09:00:00Z | CLAIM | lane=dead-lane | ticket=OMN-90002 | actor=script:t | x\n",
         encoding="utf-8",
     )
-    argv = (sys.executable, "-m", CLI, str(ledger), "--now", "2026-11-13T15:00:00Z")
-    env = {"ONEX_SKILL_OVERLAY_ROOTS": str(root)}
+    argv = (
+        sys.executable,
+        "-m",
+        "tests.helpers.run_with_file_rows",
+        CLI,
+        str(ledger),
+        str(ledger),
+        "--now",
+        "2026-11-13T15:00:00Z",
+    )
+    env = {
+        "ONEX_SKILL_OVERLAY_ROOTS": str(root),
+        "PYTHONPATH": os.pathsep.join(sys.path),
+    }
     fenced = FencesTool(argv=argv, env=env)(60.0)
     printed = subprocess.run(
         argv,

@@ -3,13 +3,11 @@
 """Delegation review: the operator needs a usable model before enabling the hook.
 
 Regressions include stale or incomplete selections, removing the wrong connection,
-losing measured task outcomes, and a keyboard hint that changes the hook.
+and a keyboard hint that changes the hook.
 The two target sizes must also preserve model names and shared panel spacing.
 """
 
 import json
-import sqlite3
-from datetime import UTC, datetime
 
 import pytest
 
@@ -17,7 +15,6 @@ from omnimarket.nodes.node_model_setup_effect.models.model_endpoint_connection i
     ModelEndpointConnection,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui
-from omnimarket.nodes.node_onex_setup_effect.cli_usage import _recent, _today
 from omnimarket.nodes.node_onex_setup_effect.model_readiness import models_that_can_run
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
@@ -29,7 +26,6 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     screen_text,
     settle,
     start,
-    text_in,
     usage,
 )
 from tests.unit.nodes.node_onex_setup_effect.test_delegation_guard_omn26620 import (
@@ -191,78 +187,6 @@ async def test_named_connection_removal_targets_owner():
         assert ("delegation", "off", "--json") in backend.calls
 
 
-def _history(tmp_path):
-    path = tmp_path / "events.db"
-    with sqlite3.connect(path) as db:
-        db.execute(
-            "create table delegation_events(created_at,prompt_text,response_text,model_name,terminal_failure_cause,modelled_savings_usd,savings_measurement,cost_usd,delegated_by)"
-        )
-        db.executemany(
-            "insert into delegation_events values ('2026-12-04', ?, '', 'local', ?, 0.4, 'measured', ?, ?)",
-            [
-                ("paid", None, 0.08, None),
-                ("free", None, 0, None),
-                ("missing", None, None, None),
-                ("handoff", "returned_to_caller", None, "claude-code"),
-                ("other", "returned_to_caller", None, "another-client"),
-            ],
-        )
-    return usage().model_copy(update={"recent": _recent(path)})
-
-
-async def _task_words(pilot, made, index):
-    rows = made.screen.query_one("#recent")
-    rows.focus()
-    rows.highlighted = index
-    await settle(pilot)
-    return text_in(made, rows)
-
-
-async def test_cost_is_measured_and_zero_is_distinct(tmp_path):
-    shown = _history(tmp_path)
-    made = app(reading=lambda: shown)
-    async with made.run_test(size=(120, 34)) as pilot:
-        await start(pilot)
-        await command(pilot, "delegation")
-        words = await _task_words(pilot, made, 0)
-        assert any("paid" in line and "$0.08" in line for line in words.splitlines())
-        assert any("free" in line and "$0.00" in line for line in words.splitlines())
-        assert any("missing" in line and "$" not in line for line in words.splitlines())
-
-
-@pytest.mark.parametrize("size", [(80, 24), (120, 34)])
-async def test_claude_handoff_uses_recorded_caller(tmp_path, size):
-    shown = _history(tmp_path)
-    made = app(reading=lambda: shown)
-    async with made.run_test(size=size) as pilot:
-        await start(pilot)
-        await command(pilot, "delegation")
-        words = await _task_words(pilot, made, 3)
-        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 7): ↩ has a colour-emoji form; the hand-back mark is now ←.
-        assert any(
-            "handoff" in line and "← Claude" in line for line in words.splitlines()
-        )
-        assert all(
-            "Claude" not in line for line in words.splitlines() if "other" in line
-        )
-
-
-def test_today_counts_only_returns_to_claude(tmp_path):
-    _history(tmp_path)
-    # One handoff to Claude and one return to a different, identified client.
-    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 31): "today" starts at the
-    # person's local midnight, and a task that failed and did not go back to
-    # Claude is counted as failed: the third number.
-    # Amended 2026-12-23 (OMN-26620 AC188): the fourth number is how many of the
-    # handoffs no model was asked; none here.
-    assert _today(tmp_path / "events.db", datetime(2026, 12, 4, tzinfo=UTC)) == (
-        3,
-        1,
-        1,
-        0,
-    )
-
-
 async def test_namespaced_first_model_can_be_distinguished():
     shown = usage().model_copy(update={"order": ("team-b/instruct", "team-a/instruct")})
     made = app(reading=lambda: shown)
@@ -270,18 +194,6 @@ async def test_namespaced_first_model_can_be_distinguished():
         await start(pilot)
         await command(pilot, "delegation")
         assert "team-b/instruct" in screen_text(made)
-
-
-async def test_open_task_enter_never_changes_hook():
-    store = _Store([model_entry("a")], enabled=True)
-    made = store.make_app()
-    async with made.run_test(size=(120, 34)) as pilot:
-        await start(pilot)
-        await command(pilot, "delegation")
-        await pilot.press("enter")
-        await settle(pilot)
-        assert store.writes() == []
-        assert made.screen.TAB == "resume"
 
 
 async def test_models_link_opens_from_keyboard():
@@ -302,29 +214,9 @@ def test_claude_loading_uses_plain_words():
     assert "check" not in tui_design().words["claude_checking"].lower()
 
 
-@pytest.mark.parametrize("size", [(80, 24), (120, 34)])
-async def test_whole_model_name_fits_short_task(size):
-    name = "DeepSeek-R1-Distill-Qwen-32B"
-    shown = usage()
-    shown = shown.model_copy(
-        update={
-            "recent": (
-                shown.recent[0].model_copy(
-                    update={"title": "Hi", "model": "deepseek-ai/" + name}
-                ),
-            )
-        }
-    )
-    made = app(reading=lambda: shown)
-    async with made.run_test(size=size) as pilot:
-        await start(pilot)
-        await command(pilot, "delegation")
-        assert name in screen_text(made)
-
-
-async def test_panel_gaps_and_padding_follow_shared_design(monkeypatch):
+async def test_panel_padding_follows_the_shared_design(monkeypatch):
     design = tui_design()
-    spacing = design.spacing.model_copy(update={"panel_horizontal": 3, "column_gap": 2})
+    spacing = design.spacing.model_copy(update={"panel_horizontal": 3})
     monkeypatch.setattr(
         "omnimarket.nodes.node_onex_setup_effect.cli_tui.tui_design",
         lambda: design.model_copy(update={"spacing": spacing}),
@@ -335,7 +227,6 @@ async def test_panel_gaps_and_padding_follow_shared_design(monkeypatch):
         await command(pilot, "delegation")
         panel = made.screen.query_one("#claude-panel")
         assert panel.styles.padding.left == 3
-        assert made.screen.query_one("#today-panel").region.x - panel.region.right == 2
 
 
 async def test_older_named_proof_without_backend_id():
@@ -365,22 +256,6 @@ async def test_named_provider_removal_uses_connection_store():
         assert not any(
             connection[:2] == ("models", "remove") for connection in backend.calls
         )
-
-
-def test_legacy_handoff_with_no_caller_matches_today(tmp_path):
-    path = tmp_path / "legacy.db"
-    with sqlite3.connect(path) as db:
-        db.execute(
-            "create table delegation_events(created_at,prompt_text,response_text,model_name,terminal_failure_cause,modelled_savings_usd,savings_measurement)"
-        )
-        db.execute(
-            "insert into delegation_events values ('2026-12-04','legacy task','','m','returned_to_caller',0,'measured')"
-        )
-    assert _recent(path)[0].returned_to_claude
-    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 31): the day starts at a
-    # local midnight (here UTC) and the count has a third number, the failures.
-    # Amended 2026-12-23 (OMN-26620 AC188): and a fourth, the never-sent ones.
-    assert _today(path, datetime(2026, 12, 4, tzinfo=UTC)) == (0, 1, 0, 0)
 
 
 def test_named_model_removal_preserves_failed_sibling(tmp_path, monkeypatch):

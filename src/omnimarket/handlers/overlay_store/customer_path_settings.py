@@ -66,15 +66,24 @@ def document_from_store(store: ProtocolOverlayStore, overlay_id: str) -> object 
 
 
 def declared_store_from_inputs(
-    overlay_id: str, environ: Mapping[str, str]
+    overlay_id: str,
+    environ: Mapping[str, str] | None = None,
+    *,
+    bootstrap_overlay: bool = False,
 ) -> ProtocolOverlayStore | None:
-    """The store the process's own inputs declare, or ``None`` when they declare none; no bootstrap file is read."""
+    """The store the process's own inputs declare, or ``None`` when they declare none.
+
+    No bootstrap file is read unless ``bootstrap_overlay`` asks for it, as a lab node does.
+    """
     from omnimarket.handlers.overlay_store.declared_source import (
         resolve_declared_overlay_store,
     )
 
     try:
-        return resolve_declared_overlay_store(environ, bootstrap_overlay=False)
+        return resolve_declared_overlay_store(
+            os.environ if environ is None else environ,
+            bootstrap_overlay=bootstrap_overlay,
+        )
     except (
         Exception
     ) as exc:  # any wiring failure is one fact: the declared store did not answer

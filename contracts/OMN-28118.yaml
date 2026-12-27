@@ -79,6 +79,24 @@ dod_evidence:
           tests/unit/nodes/node_lab_proof_judge_compute/test_contract_surface_wiring.py::test_caller_and_contract_use_the_same_snapshot
           -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn28118-merge-scope
+    description: During a merge the hook judges only the nodes the merge commit authored, not those the merged branch brought in.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_lab_proof_judge_compute/test_contract_surface_wiring.py::test_merge_commit_judges_only_what_the_merge_authored -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28118-registered-callers
+    description: The public gate recognizes the registered CLI and skill dispatch without executing either caller.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_lab_proof_judge_compute/test_contract_surface_ticket_callers.py::test_registered_ticket_caller -q --no-cov -n 0 -p no:randomly --refuse-skips
+        cwd: .
   - id: dod-omn28118-integration-proof
     description: Runs the judge node's tests at the pushed head on a lab host through the lab work runner; hosted CI cannot reach the lab runner, so only the local Done gate runs this check. It binds no acceptance criterion; the lab reading is in the pull request body.
     source: manual

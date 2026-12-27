@@ -4,9 +4,9 @@
 
 A projection writer that republishes whole-table views after each write holds
 every offset commit behind that read. This coalescer marks a tenant dirty per
-write and publishes each dirty tenant once per contract-declared window, off the
-commit path. The snapshot is latest-wins, so a reader loses at most one window
-of freshness.
+write and publishes each dirty tenant at most once per interval, off the
+commit path. The interval comes from the settings store (OMN-23369). The
+snapshot is latest-wins, so a reader loses at most one interval of freshness.
 """
 
 from __future__ import annotations
@@ -14,44 +14,30 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Awaitable, Callable, Mapping
-from typing import Any
+from collections.abc import Awaitable, Callable
 
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.model_message_meta import MessageMeta
+from omnimarket.nodes.node_projection_delegation.handlers.delegation_republish_interval import (
+    load_republish_interval_s,
+)
 
 logger = logging.getLogger(__name__)
 
 PublishFn = Callable[..., Awaitable[None]]
 
 
-def window_s_from_contract(contract: Mapping[str, Any]) -> float | None:
-    """The ``aggregate_republish.coalesce_window_ms`` window in seconds.
-
-    A contract with no ``aggregate_republish`` block gets ``None`` (inline
-    republish). A declared window that is not a positive number is a contract
-    error, refused rather than read as "no window".
-    """
-    block = contract.get("aggregate_republish")
-    if block is None:
-        return None
-    window_ms = block.get("coalesce_window_ms") if isinstance(block, Mapping) else None
-    if isinstance(window_ms, bool) or not isinstance(window_ms, int | float):
-        raise ValueError(
-            "aggregate_republish.coalesce_window_ms must be a number of "
-            f"milliseconds, got {window_ms!r}"
-        )
-    if window_ms <= 0:
-        raise ValueError(
-            f"aggregate_republish.coalesce_window_ms must be positive, got {window_ms!r}"
-        )
-    return float(window_ms) / 1000.0
-
-
 class AggregateCoalescer:
-    """Marks tenants dirty and flushes them once per window."""
+    """Marks tenants dirty and flushes them once per interval."""
 
-    def __init__(self, window_s: float | None, publish: PublishFn) -> None:
-        self.window_s = window_s
+    def __init__(
+        self,
+        publish: PublishFn,
+        read_window_s: Callable[[], float] = load_republish_interval_s,
+    ) -> None:
+        #: Seconds between publishes of one tenant; None until first read.
+        self.window_s: float | None = None
+        self._read_window_s = read_window_s
         self.enabled = False
         self._publish = publish
         self._dirty: dict[str, MessageMeta] = {}
@@ -60,13 +46,27 @@ class AggregateCoalescer:
         self._draining = False
 
     def enable(self) -> None:
-        """Defer the republish; refused when the contract declares no window."""
-        if self.window_s is None:
-            raise RuntimeError(
-                "aggregate coalescing needs aggregate_republish.coalesce_window_ms "
-                "declared in the node contract"
-            )
+        """Defer the republish off the commit path."""
         self.enabled = True
+
+    async def _interval_s(self) -> float:
+        """The stored interval, read off the commit path and off the loop.
+
+        Only a stored interval is kept. With no record, or a read that fails,
+        this pass publishes without waiting and the next one asks again, so a
+        record written later needs no restart and a store outage never fails a
+        delivery.
+        """
+        if self.window_s is not None:
+            return self.window_s
+        try:
+            interval_s = await asyncio.to_thread(self._read_window_s)
+        except NodeOverlayError as err:
+            logger.error("OMN-23369: republish interval unread: %s", err)
+            return 0.0
+        if interval_s > 0:
+            self.window_s = interval_s
+        return interval_s
 
     def mark_dirty(self, meta: MessageMeta, *, tenant: str) -> None:
         """Newest ``meta`` per tenant wins; schedule the one flush."""
@@ -76,11 +76,10 @@ class AggregateCoalescer:
 
     async def _flush_loop(self) -> None:
         while self._dirty:
+            interval_s = await self._interval_s()
             if not self._draining:
                 with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(
-                        self._flush_now.wait(), timeout=self.window_s
-                    )
+                    await asyncio.wait_for(self._flush_now.wait(), timeout=interval_s)
             await self._flush_once()
             if self._draining:
                 return

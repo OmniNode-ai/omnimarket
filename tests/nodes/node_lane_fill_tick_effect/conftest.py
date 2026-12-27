@@ -4,7 +4,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 import pytest
+
+from omnimarket.nodes.node_lab_fill_temporal_effect import runtime_lane_queue_fill
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
+    ModelLaneQueueLimits,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -12,3 +20,18 @@ def _umbrella_tickets(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(
         "ONEX_UMBRELLA_TICKETS", "OMN-17427,OMN-19998,OMN-20655,OMN-22478"
     )
+
+
+@pytest.fixture(autouse=True)
+def _queue_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test that gives no settings store gets a stored limit; one that gives a store reads it."""
+    real = runtime_lane_queue_fill.read_queue_limits
+
+    def read(
+        overlay_id: str, environ: Mapping[str, str], store: Any = None
+    ) -> ModelLaneQueueLimits:
+        if store is None:
+            return ModelLaneQueueLimits(max_parallel=20)
+        return real(overlay_id, environ, store=store)
+
+    monkeypatch.setattr(runtime_lane_queue_fill, "read_queue_limits", read)

@@ -183,11 +183,15 @@ def test_spool_unreachable_twice_keeps_one_request(
 ) -> None:
     """The same append retried while the broker is still away is one spooled request, not two."""
     _unreachable_broker(monkeypatch)
-    first_code, first = _append_cli(workspace, uuid.uuid4())
-    second_code, second = _append_cli(workspace, uuid.uuid4())
+    first_id, second_id = uuid.uuid4(), uuid.uuid4()
+    first_code, first = _append_cli(workspace, first_id)
+    second_code, second = _append_cli(workspace, second_id)
     assert (first_code, second_code) == (0, 0)
-    assert first["request_id"] == second["request_id"]
-    assert len(outbox.pending(tmp_path / "state")) == 1
+    # OMN-20275: each call is answered under its own id; the retry names the one it was queued under.
+    assert first["request_id"] == str(first_id)
+    assert second["request_id"] == str(second_id)
+    assert second["reused_request_id"] == str(first_id)
+    assert [r.request_id for _, r in outbox.pending(tmp_path / "state")] == [first_id]
 
 
 @pytest.mark.asyncio

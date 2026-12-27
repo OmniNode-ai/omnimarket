@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-21344"
 title: "The delegation time limit is set per work class in the contract overlay instead of a fixed 240 seconds"
 summary: "Every task class's execution ceiling was validated against a fixed 240 s cap in code, so neither the contract nor a site could give a large delegation more time. The task-class contract's execution_budgets entry is now the base, and a site overlay at <root>/delegation_budgets/overlay.yaml under ONEX_SKILL_OVERLAY_ROOTS can override any field of a class's entry. The merged entry is validated as a whole, with a 900 s bound. An overlay that is unreadable, malformed, or names a class with no contract budget is refused. The runtime port's wait and the handler's own bound treat their contract values as floors and rise with the largest declared class, so a raised class is not cut off at 300 s. The terminal accepted a budget_source key consumer-first. Now that omniclaude's pin carries that consumer, the terminal declares budget_source and the delegate-skill handler stamps it on every terminal it builds, naming the contract entry or overlay file the run's budget came from. omnibase_infra copies it into receipt.json (OMN-21604)."
-delivers: ["AC2"]
+delivers: ["AC1", "AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -97,3 +97,19 @@ dod_evidence:
         reason: "The live ticket no longer carries AC3 and nothing on it replaces it; the item stays and still runs."
         retired_by: "q-gp7683-1215c"
         retired_at: "2026-12-12T12:18:42Z"
+  - id: "dod-omn21344-ac2-restart-terminal-budget"
+    description: "A run whose waiter is gone records its limit and where it came from. Under a site overlay, the terminal the delegation reaper builds and the terminal recovery builds both carry budget_evidence with the overlay ceiling and budget_source naming the overlay file, and the evidence names the ceiling as an overlay one. At the merge base the stored reap context holds neither field, so the tests fail."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_recovered_terminal_budget_omn21344.py -q -n 0 --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn21344-integration-proof-restart-terminal"
+    description: "Run the restart-terminal budget checks on a lab host at the PR head, with the real claim port over SQLite, the real overlay resolver and the wire models. The provider port is a stub and no runtime restart or model inference is claimed. Hosted CI cannot reach the lab, so this unbound check runs only at the local Done gate."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane \"${ONEX_LAB_BUS_LANE:?set the lab bus lane}\" --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-21344-restart --kind test -- uv run --frozen pytest tests/unit/delegation/test_recovered_terminal_budget_omn21344.py -q -n 0 --no-cov"
+        cwd: "."

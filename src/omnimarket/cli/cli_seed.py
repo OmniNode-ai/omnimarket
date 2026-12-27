@@ -7,8 +7,8 @@ A shim over ``node_dev_seed_effect``; it holds no logic of its own.
 * ``--bus inmemory`` (the default) seeds this install's local store through the
   same projection entry point ``onex delegate`` uses.
 * ``--bus kafka --lane <lane>`` (or ``--kafka-bootstrap``) publishes the same
-  terminals on the delegate-skill completed topic, with the fixture tag on each
-  envelope, for that lane's projection runner to write.
+  terminals on the delegate-skill completed or failed topic, as each run's
+  status names, with the fixture tag on each envelope, for that lane's projection runner to write.
 
 Every seeded row is labelled ``data_source=fixture`` and excluded from measured
 sums by default. Seeding twice writes the same rows.
@@ -22,7 +22,6 @@ from pathlib import Path
 import click
 
 from omnimarket.delegated_test_loop.lane_bus import LabRunBusError, open_lab_run_bus
-from omnimarket.events.topics import DELEGATE_SKILL_COMPLETED_TOPIC_V1
 from omnimarket.nodes.node_dev_seed_effect.handlers.handler_dev_seed import (
     HandlerDevSeed,
 )
@@ -32,7 +31,7 @@ from omnimarket.nodes.node_dev_seed_effect.models.model_dev_seed_request import 
 
 
 async def _publish(
-    messages: list[tuple[bytes, bytes]],
+    messages: list[tuple[str, bytes, bytes]],
     *,
     lane: str | None,
     kafka_bootstrap: str | None,
@@ -41,8 +40,8 @@ async def _publish(
     async with open_lab_run_bus(
         bus="kafka", lane=lane, kafka_bootstrap=kafka_bootstrap, omni_home=omni_home
     ) as bus:
-        for key, value in messages:
-            await bus.publish(DELEGATE_SKILL_COMPLETED_TOPIC_V1, key, value)
+        for topic, key, value in messages:
+            await bus.publish(topic, key, value)
     return len(messages)
 
 
@@ -120,6 +119,7 @@ def seed_command(
     except LabRunBusError as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(
-        f"published {sent} fixture delegations to {DELEGATE_SKILL_COMPLETED_TOPIC_V1} "
+        f"published {sent} fixture delegations to "
+        f"{', '.join(sorted({topic for topic, _key, _value in messages}))} "
         "(data_source=fixture on each envelope)"
     )

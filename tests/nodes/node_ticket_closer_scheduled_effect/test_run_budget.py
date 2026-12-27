@@ -27,6 +27,9 @@ from omnimarket.models.ticket_closer import (
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.handler_ticket_closer_scheduled import (
     HandlerTicketCloserScheduled,
 )
+from tests.nodes.node_dod_closeout_sweep_compute.clear_guard_facts import (
+    CLEAR_GUARD_FACTS,
+)
 from tests.nodes.node_ticket_closer_scheduled_effect.test_golden_chain_ticket_closer import (
     schedule as fixture_schedule,
 )
@@ -106,7 +109,10 @@ async def test_a_run_starts_no_candidate_whose_worst_case_ends_past_the_budget()
     verifier = _SlowVerifier(clock, cost=60.0)
     tickets = [
         ModelCloserCandidate(
-            ticket_id=f"OMN-{n}", criteria=("AC1",), all_prs_merged=True
+            guard_facts=CLEAR_GUARD_FACTS,
+            ticket_id=f"OMN-{n}",
+            criteria=("AC1",),
+            all_prs_merged=True,
         )
         for n in range(1, 21)
     ]
@@ -136,7 +142,10 @@ async def test_a_run_inside_the_budget_examines_every_candidate() -> None:
     verifier = _SlowVerifier(clock, cost=1.0)
     tickets = [
         ModelCloserCandidate(
-            ticket_id=f"OMN-{n}", criteria=("AC1",), all_prs_merged=True
+            guard_facts=CLEAR_GUARD_FACTS,
+            ticket_id=f"OMN-{n}",
+            criteria=("AC1",),
+            all_prs_merged=True,
         )
         for n in range(1, 4)
     ]

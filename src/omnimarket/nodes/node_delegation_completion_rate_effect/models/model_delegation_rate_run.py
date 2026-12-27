@@ -38,3 +38,7 @@ class ModelDelegationRateRunResult(BaseModel):
     failure: str | None
     #: ``(topic, payload)`` pairs the run emitted, in order: a start, then one terminal.
     events: tuple[tuple[str, str], ...]
+    #: The day window's numbers; ``None`` when the rows were not read or the overlay sets no day.
+    unfinished_share: float | None = None
+    failures_without_reason: int | None = None
+    failures_without_reason_ids: tuple[str, ...] = ()

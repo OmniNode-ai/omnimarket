@@ -27,6 +27,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
     BYOK_MODEL_UNRESOLVED,
     resolve_byok_provider_backend,
 )
+from omnimarket.handlers.tenant_model_candidates import selected_key_models
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     handler_llm_delegation_call as effect,
 )
@@ -77,6 +78,17 @@ def _overlay(db: Any) -> dict[str, Any]:
     rows = db.query(OVERLAY_TABLE, {"tenant_id": TENANT, "task_type": "*"})
     assert len(rows) == 1
     return rows[0]
+
+
+def _route(db: Any, selector_key: str) -> Any:
+    route = resolve_tenant_overlay(
+        db,
+        tenant_id=TENANT,
+        task_type="code_generation",
+        selector_key=selector_key,
+    )
+    assert route is not None
+    return route
 
 
 def _selected(db: Any) -> dict[str, Any]:
@@ -241,9 +253,21 @@ def test_real_sqlite_legacy_backfill_recovers_only_exact_unambiguous_owner(
         None if ambiguous else ["a-first", "a-next"]
     )
     assert _catalogue(db, B).get("models") is None
-    routes = _selected(db)
-    assert routes[B].model_name == BYOK_MODEL_UNRESOLVED
-    assert routes[A].model_name == (BYOK_MODEL_UNRESOLVED if ambiguous else "a-first")
+    assert selected_key_models(
+        db,
+        tenant_id=TENANT,
+        provider="openrouter",
+        secret_ref=B,
+        overlay_model="a-first",
+    ) == (BYOK_MODEL_UNRESOLVED,)
+    if ambiguous:
+        # Neither key has a list, so both stay pooled and both refuse.
+        routes = _selected(db)
+        assert {r.model_name for r in routes.values()} == {BYOK_MODEL_UNRESOLVED}
+    else:
+        for number in range(64):
+            route = _route(db, f"two-key-{number}")
+            assert (route.secret_ref, route.model_name) == (A, "a-first")
 
 
 def test_real_sqlite_error_between_writes_rolls_back_route_and_choices(
@@ -291,10 +315,14 @@ def test_unknown_or_malformed_selected_key_choices_fail_closed(
     store.upsert_returning(
         CREDENTIALS_TABLE, "api_key_ref", {**_catalogue(store, A), "models": bad}
     )
-    routes = _selected(store)
-    assert routes[B].model_name == "b-original"  # healthy control keeps pool enabled
-    assert routes[A].secret_ref == A
-    assert routes[A].model_name == BYOK_MODEL_UNRESOLVED
+    # OMN-28362: beside a key with a model, the key with none is never picked.
+    for number in range(64):
+        route = _route(store, f"two-key-{number}")
+        assert (route.secret_ref, route.model_name) == (B, "b-original")
+    # Alone it is still picked, borrows nothing and fails closed.
+    apply_credential_revoked({"tenant_id": TENANT, "api_key_ref": B}, store)
+    route = _route(store, "alone")
+    assert (route.secret_ref, route.model_name) == (A, BYOK_MODEL_UNRESOLVED)
 
 
 @pytest.mark.parametrize(

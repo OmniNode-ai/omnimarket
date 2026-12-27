@@ -28,16 +28,18 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     settle,
     start,
 )
+from tests.unit.nodes.node_onex_setup_effect.tui_parts import modules
 
 __all__ = ["offline"]  # the shared autouse fixture: no network, a sample sign-in
 
 
 def _windows() -> list[type[ModalScreen[object]]]:
-    """Every window cli_tui defines that is opened as itself (not only a base)."""
+    """Every window the onex TUI defines that is opened as itself (not only a base)."""
     found = [
         cls
-        for _, cls in inspect.getmembers(cli_tui, inspect.isclass)
-        if issubclass(cls, ModalScreen) and cls.__module__ == cli_tui.__name__
+        for part in modules()
+        for _, cls in inspect.getmembers(part, inspect.isclass)
+        if issubclass(cls, ModalScreen) and cls.__module__ == part.__name__
     ]
     return [
         cls

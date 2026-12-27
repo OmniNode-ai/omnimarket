@@ -29,6 +29,15 @@ on:
       - packages/omninode-onex/**
       - src/omnimarket/nodes/node_onex_installer_render_compute/**
       - src/omnimarket/nodes/node_onex_update_effect/**
+      # The modules that the installer carries.
+      - src/omnimarket/handlers/added_completion.py
+      - src/omnimarket/handlers/atomic_exchange.py
+      - src/omnimarket/handlers/exact_environment.py
+      - src/omnimarket/handlers/exact_parts.py
+      - src/omnimarket/handlers/onex_install_program.py
+      - src/omnimarket/handlers/tool_environment_swap.py
+      - src/omnimarket/handlers/venv_build_aside.py
+      - src/omnimarket/nodes/node_onex_sign_in_effect/cli_completion.py
       - tests/ci/test_omninode_onex_install_sh_omn25070.py
       - tests/e2e/test_setup_packaged_journey.py
       - .github/workflows/onex-installer.yml
@@ -208,6 +217,14 @@ jobs:
             uvx --python 3.12 --find-links "$RUNNER_TEMP/onex-wheel" --with "$market" --with pytest \
             pytest -o addopts="" --noconftest -p no:cacheprovider -q -rs \
             tests/e2e/test_setup_packaged_journey.py -k "one_package_uv_and_pipx"
+      - name: Tab finishes onex commands in the zsh that macOS brings (OMN-26620 AC225)
+        shell: bash
+        run: |
+          market="$(ls "$RUNNER_TEMP"/onex-wheel/omnimarket-*.whl)"
+          PYTHONPATH="$PWD" ONEX_E2E_REQUIRE_COMPLETE=1 \
+            uvx --python 3.12 --find-links "$RUNNER_TEMP/onex-wheel" --with "$market" --with pytest \
+            pytest -o addopts="" --noconftest -p no:cacheprovider -q -rs \
+            tests/unit/cli/test_completion_omn26620_a32.py -m release_proof
 
   macos-intel:
     runs-on: macos-15-intel

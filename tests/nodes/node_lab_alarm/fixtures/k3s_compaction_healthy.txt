@@ -1,0 +1,5 @@
+time="2026-12-18T12:06:54-05:00" level=info msg="COMPACT compacted from 9364277 to 9364523 in 1 transactions over 77ms"
+time="2026-12-18T12:11:54-05:00" level=info msg="COMPACT compacted from 9364523 to 9365023 in 1 transactions over 688ms"
+time="2026-12-18T12:16:54-05:00" level=info msg="COMPACT compacted from 9365023 to 9365264 in 1 transactions over 128ms"
+time="2026-12-18T12:21:54-05:00" level=info msg="COMPACT compacted from 9365264 to 9366264 in 1 transactions over 349ms"
+time="2026-12-18T12:26:54-05:00" level=info msg="COMPACT compacted from 9366264 to 9366702 in 1 transactions over 115ms"

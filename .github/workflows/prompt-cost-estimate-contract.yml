@@ -11,6 +11,7 @@
 name: Prompt Cost Estimate Contract
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   merge_group:
 permissions:
   contents: read
@@ -23,6 +24,7 @@ env:
 
 jobs:
   prompt-cost-estimate-contract:
+    if: ${{ !github.event.pull_request.draft }}
     name: prompt-cost-estimate-contract
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -182,7 +182,7 @@ class HandlerMacStepSurface:
                     "MSG",
                     f"from={request.surfacing_lane}",
                     f"to={request.orchestrator_lane}",
-                    f"id={now}-{request.surfacing_lane}-{step.step_id}",
+                    f"id={now}-{request.surfacing_lane}",
                     f"ticket={step.ticket}" if step.ticket else "ticket=none",
                     f"kind={_SURFACE_KIND}",
                     f"step={step.step_id}",
@@ -208,7 +208,9 @@ class HandlerMacStepSurface:
                 sent.append(plain)
                 ids.append(step.step_id)
             elif receipt.status != EnumWorkLedgerAppendStatus.DUPLICATE:
-                failures.append(f"{step.step_id}: {receipt.status.value}")
+                failures.append(
+                    f"{step.step_id}: {receipt.status.value}: {receipt.message}"
+                )
         return ModelMacStepSurfaceResult(
             outcome="error"
             if failures and not sent

@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from omnimarket.models.pr_landing_github.model_landing_frozen_triple import (
     ModelLandingFrozenTriple,
 )
+from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
 from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_agent_reason import (
     EnumPrLandingAgentReason,
 )
@@ -67,6 +68,12 @@ class ModelPrLandingInFlight(BaseModel):
         description="Set on a read_pr_state: the read sequence number it carries.",
     )
     sent_at: datetime = Field(..., description="When the dispatcher sent it.")
+    recovery_uncertain: bool = Field(
+        default=False,
+        strict=True,
+        exclude_if=lambda value: not value,
+        description="Keep this dispatch pending but withhold writes after unknown recovery.",
+    )
 
 
 class ModelPrLandingAgentNeededKey(BaseModel):
@@ -141,6 +148,15 @@ class ModelPrLandingWorkflowRow(BaseModel):
         description="Episodes a merged or closed terminal was already emitted for.",
     )
     pr_state_etag: str | None = Field(default=None, min_length=1)
+    observed_ticket_ids: tuple[str, ...] | None = Field(
+        default=None,
+        description="Ordered tickets on the latest full PR read. Empty means removed, None means unknown.",
+    )
+    head_checks_head_sha: str | None = Field(
+        default=None,
+        pattern=HEAD_SHA_PATTERN,
+        description="Head owning the check ETag, poll time and run IDs. Absent on legacy rows.",
+    )
     head_checks_etag: str | None = Field(default=None, min_length=1)
     head_checks_read_at: datetime | None = Field(default=None)
     pr_node_id: str | None = Field(default=None, min_length=1)
@@ -170,7 +186,11 @@ class ModelPrLandingWorkflowRow(BaseModel):
     )
     write_refusal: str | None = Field(
         default=None,
-        description="Why the newest arm or enqueue was not sent, naming the moved member.",
+        description="Why the newest arm or enqueue was not sent: a moved member or the goal.",
+    )
+    goal: ModelPrLandingGoalJudged | None = Field(
+        default=None,
+        description="The newest goal-scope judgment of this PR; None refuses an arm.",
     )
     github_armed: bool = Field(
         default=False,
@@ -190,6 +210,15 @@ class ModelPrLandingWorkflowRow(BaseModel):
     updated_at: datetime = Field(..., description="Time of the input last applied.")
     # Well-known top-level columns omnibase_infra's state_io wiring denormalizes
     # (tenant_id, state, in_flight) are added by the codec at encode time.
+
+    @property
+    def tickets_match_admission(self) -> bool:
+        """A newer title cannot transfer this generation's authorization."""
+        return (
+            self.landing is not None
+            and bool(self.landing.ticket_ids)
+            and self.observed_ticket_ids == self.landing.ticket_ids
+        )
 
     @model_validator(mode="before")
     @classmethod

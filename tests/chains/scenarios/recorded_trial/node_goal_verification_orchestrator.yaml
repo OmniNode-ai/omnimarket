@@ -1,0 +1,216 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Sources: the contract description and the goal verification ticket contract.
+---
+node: node_goal_verification_orchestrator
+scenario:
+  schema_version: 1
+  success_topic: onex.evt.omnimarket.goal-verification-decided.v1
+  failures: []
+  bindings:
+  - name: engine
+    target: CONSTRUCTOR_KWARG
+    attribute: engine
+    in_memory_factory: tests.chains.scenarios.recorded_trial_doubles:goal_engine
+    role: REDUCER_STATE
+  cases:
+  - case_name: g1_closing_a_goal_starts_one_run
+    kind: GOLDEN
+    input:
+      topic: onex.evt.omniclaude.work-result-recorded.v1
+      payload:
+        kind: work.result.recorded
+        event_id: 00000000-0000-4000-9200-000000000001
+        emitted_at: '2026-12-20T12:00:00Z'
+        actor:
+          kind: session
+          session_handle: lane-a
+          agent_kind: build-lane
+        summary: closed the goal
+        outcome: terminal
+        closes_claims:
+        - 00000000-0000-4000-9000-000000000001
+        contract_revision: 00000000-0000-4000-9100-000000000001
+        friction_none: true
+    expected_events:
+    - topic: onex.evt.omnimarket.goal-verification-decided.v1
+      fields: {}
+    oracle:
+      basis: CONTRACT_RULE
+      statement: 'build proof: a result event that closes a goal publishes one verifier start command
+        with no manual command'
+    breaks:
+    - DROP_TERMINAL_PUBLISH
+    - WRONG_CORRELATION_ID
+    - SKIPPED_REDUCER_UPDATE
+    state_updates:
+    - binding: engine
+      target: verifier_start
+      key: 00000000-0000-4000-9000-000000000001
+    - binding: engine
+      target: attempt
+      key: 00000000-0000-4000-9000-000000000001
+  - case_name: g2_redelivered_close_starts_no_second_run
+    kind: GOLDEN
+    input:
+      topic: onex.evt.omniclaude.work-result-recorded.v1
+      payload:
+        kind: work.result.recorded
+        event_id: 00000000-0000-4000-9200-000000000002
+        emitted_at: '2026-12-20T12:00:00Z'
+        actor:
+          kind: session
+          session_handle: lane-a
+          agent_kind: build-lane
+        summary: closed the goal
+        outcome: terminal
+        closes_claims:
+        - 00000000-0000-4000-9000-000000000002
+        contract_revision: 00000000-0000-4000-9100-000000000002
+        friction_none: true
+    expected_events:
+    - topic: onex.evt.omnimarket.goal-verification-decided.v1
+      fields: {}
+    oracle:
+      basis: CONTRACT_RULE
+      statement: 'description: a redelivered close starts no second run (engine preloaded with a started
+        run; tripwire publisher for goal 2)'
+    breaks:
+    - DROP_TERMINAL_PUBLISH
+    - WRONG_CORRELATION_ID
+  - case_name: g3_unreadable_contract_stays_listed
+    kind: GOLDEN
+    input:
+      topic: onex.evt.omniclaude.work-result-recorded.v1
+      payload:
+        kind: work.result.recorded
+        event_id: 00000000-0000-4000-9200-000000000003
+        emitted_at: '2026-12-20T12:00:00Z'
+        actor:
+          kind: session
+          session_handle: lane-a
+          agent_kind: build-lane
+        summary: closed the goal
+        outcome: terminal
+        closes_claims:
+        - 00000000-0000-4000-9000-000000000003
+        contract_revision: 00000000-0000-4000-9100-000000000003
+        friction_none: true
+    expected_events:
+    - topic: onex.evt.omnimarket.goal-verification-decided.v1
+      fields: {}
+    oracle:
+      basis: CONTRACT_RULE
+      statement: 'description: every delivered close without a verdict is listed from the moment it is
+        delivered (no contract for goal 3; tripwire publisher)'
+    breaks:
+    - DROP_TERMINAL_PUBLISH
+    - WRONG_CORRELATION_ID
+    - SKIPPED_REDUCER_UPDATE
+    state_updates:
+    - binding: engine
+      target: close_recorded
+      key: 00000000-0000-4000-9000-000000000003
+  - case_name: g4_result_closing_no_goal_starts_nothing
+    kind: GOLDEN
+    input:
+      topic: onex.evt.omniclaude.work-result-recorded.v1
+      payload:
+        kind: work.result.recorded
+        event_id: 00000000-0000-4000-9200-000000000004
+        emitted_at: '2026-12-20T12:00:00Z'
+        actor:
+          kind: session
+          session_handle: lane-a
+          agent_kind: build-lane
+        summary: closed the goal
+        outcome: terminal
+        closes_claims: []
+        contract_revision: 00000000-0000-4000-9100-000000000004
+        friction_none: true
+    expected_events:
+    - topic: onex.evt.omnimarket.goal-verification-decided.v1
+      fields: {}
+    oracle:
+      basis: CONTRACT_RULE
+      statement: 'description: a result event that names goals in closes_claims starts a run; this one
+        names none'
+    breaks:
+    - DROP_TERMINAL_PUBLISH
+    - WRONG_CORRELATION_ID
+  - case_name: g5_disposition_starts_nothing
+    kind: GOLDEN
+    input:
+      topic: onex.evt.omnimarket.goal-disposition-recorded.v1
+      payload:
+        event_id: 00000000-0000-4000-9200-000000000005
+        goal_id: 00000000-0000-4000-9000-000000000005
+        contract_revision: 00000000-0000-4000-9100-000000000005
+        disposition: accepted
+        emitted_at: '2026-12-20T12:00:00Z'
+    expected_events:
+    - topic: onex.evt.omnimarket.goal-verification-decided.v1
+      fields: {}
+    oracle:
+      basis: CONTRACT_RULE
+      statement: 'description: a disposition is recorded and starts nothing (tripwire publisher)'
+    breaks:
+    - DROP_TERMINAL_PUBLISH
+    - WRONG_CORRELATION_ID
+    - SKIPPED_REDUCER_UPDATE
+    state_updates:
+    - binding: engine
+      target: disposition_recorded
+      key: 00000000-0000-4000-9000-000000000005
+  - case_name: g6_late_verdict_clears_obligation
+    kind: GOLDEN
+    input:
+      topic: onex.evt.omnimarket.dod-verify-completed.v1
+      payload:
+        correlation_id: 00000000-0000-4000-9300-000000000006
+        ticket_id: OMN-20033
+        status: verified
+        goal_id: 00000000-0000-4000-9000-000000000006
+        contract_revision: 00000000-0000-4000-9100-000000000006
+        started_at: '2026-12-20T12:00:00Z'
+        completed_at: '2026-12-20T12:00:00Z'
+      correlation_field: correlation_id
+    expected_events:
+    - topic: onex.evt.omnimarket.goal-verification-decided.v1
+      fields: {}
+    oracle:
+      basis: CONTRACT_RULE
+      statement: 'description: a late verdict clears the obligation (run preloaded as exhausted)'
+    breaks:
+    - DROP_TERMINAL_PUBLISH
+    - WRONG_CORRELATION_ID
+    - SKIPPED_REDUCER_UPDATE
+    state_updates:
+    - binding: engine
+      target: verdict_recorded
+      key: 00000000-0000-4000-9000-000000000006
+  - case_name: g7_quiet_run_is_retried_after_timeout
+    kind: GOLDEN
+    input:
+      topic: onex.cmd.omnimarket.goal-verification-sweep.v1
+      payload:
+        now: '2026-12-20T12:00:00Z'
+    expected_events:
+    - topic: onex.evt.omnimarket.goal-verification-decided.v1
+      fields: {}
+    oracle:
+      basis: CONTRACT_RULE
+      statement: 'description and verification_rules: a quiet run is retried up to retry_bound 3 after
+        attempt_timeout_s 900, then written as a missing-verdict obligation'
+    breaks:
+    - DROP_TERMINAL_PUBLISH
+    - WRONG_CORRELATION_ID
+    - SKIPPED_REDUCER_UPDATE
+    state_updates:
+    - binding: engine
+      target: verifier_start
+      key: 00000000-0000-4000-9000-000000000007
+    - binding: engine
+      target: exhausted
+      key: 00000000-0000-4000-9000-000000000008
+  refusals: []

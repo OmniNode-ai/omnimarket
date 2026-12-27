@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28380
+title: "The terminal app ends with an error when it is closed while the feedback page is opening"
+summary: >-
+  A browser answer that comes after onex was closed is dropped: the screens are gone, so there is nowhere to write it.
+  The ticket's second criterion, twenty runs on a lab host at the merged commit, stays open and is not listed here.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28380-late-browser-answer
+    statement: Closing onex while the feedback page is opening ends without an error.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a browser answer that arrives after onex was closed changes nothing and raises nothing, whether the browser opened or not"
+evidence_requirements:
+  - kind: tests
+    description: Run the feedback tests of the terminal app.
+    command: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28380-late-browser-answer
+    description: The answer of a browser that comes after the app closed is dropped, for an opened and an unopened page.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py -q -k after_onex_closed
+        cwd: .
+  - id: dod-omn28380-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head's terminal
+      app carries the guard.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api -H 'Accept: application/vnd.github.raw' repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py?ref=$(git rev-parse HEAD) | grep 'it was closed while the browser was opening' > /dev/null"
+        cwd: .
+  - id: dod-omn28380-integration-proof
+    description: Run the feedback tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28380 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_feedback_omn26620_a32.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

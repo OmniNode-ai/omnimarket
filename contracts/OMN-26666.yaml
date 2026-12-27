@@ -5,6 +5,8 @@ summary: A lane hands repository, branch, expected remote head and commits to no
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers:
+- AC5
 requirements:
 - id: req-omn26666-lane-push-node
   statement: A lane hands its commits to one node, which applies every push check and answers pushed, refused or moved.
@@ -13,6 +15,11 @@ requirements:
     statement: 'AC1: a lane hands repository, branch, expected remote head and commits (a bundle or a ref it stored) to one node over the bus and gets back pushed, refused with the reason, or moved; it never holds a push credential -- falsifier: a lane pushes with a credential of its own'
   - id: AC2
     statement: 'AC2: the node applies every check the push has today (the ruling guard read from the bus for that lane''s claim, the pre-push hooks, the contract check) and none is skipped -- falsifier: a commit one of them refuses today is pushed'
+- id: req-omn26666-branch-claim-red-cause
+  statement: Each red of the branch-claim check has a measured reason, and a defect of the check is fixed in the node.
+  acceptance:
+  - id: AC5
+    statement: 'AC5: each red of branch-claim / work-ledger on the three omniclaude changes has a measured reason, and where it is a defect of the check the node is fixed -- falsifier: uv run pytest tests/nodes/node_branch_claim_check_effect -q -k branch_claim_red_cause'
 evidence_requirements:
 - kind: tests
   description: The push node's focused tests, each failing before the change and passing on it.
@@ -69,6 +76,15 @@ dod_evidence:
     cwd: .
   - check_type: command
     check_value: "! grep -n 'read_text\\|iterdir\\|os.environ\\|ledger_path_env' src/omnimarket/nodes/node_branch_claim_check_effect/handlers/ledger_witness_reader.py"
+    cwd: .
+- id: dod-omn26666-branch-claim-red-cause
+  description: 'Measured from the check''s own completed events: the reds on omniclaude 3454 at 65a5b636345b, 3456 at 707d34c8410b and 3460 at 45af54234b42 were each did-not-run, because the rows loader found no overlay file (NodeOverlayNotFoundError for node_ledger_rows_loader_effect). The overlay record was written under OMN-28242. The defect fixed here is in the report: the check title was cut before the exception name. The rows-loader call the check makes now leads its error with that exception; the verdict stays failure.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_branch_claim_check_effect -q --no-cov -n 0 -p no:randomly -k branch_claim_red_cause
     cwd: .
 - id: dod-omn26666-census-runtime-reader-cleared
   description: 'The ledger file census holds the omnimarket ratchet at 102 files with the branch-claim check contract and its handler test no longer counted.'

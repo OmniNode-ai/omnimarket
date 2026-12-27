@@ -92,6 +92,7 @@ def _open(case: str, folder: Path) -> None:
     from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command import (
         HandlerOnexCommand,
     )
+    from tests.unit.nodes.node_onex_setup_effect.tui_parts import modules
 
     async def status() -> cli_tui.ModelTuiStatus:
         return cli_tui.ModelTuiStatus(
@@ -112,7 +113,9 @@ def _open(case: str, folder: Path) -> None:
         if case == "onex is busy":
             time.sleep(60)
 
-    cli_tui.signed_in_account = lambda: "a@b.test"
+    for part in modules():  # each looks it up where it is itself
+        if "signed_in_account" in vars(part):
+            part.signed_in_account = lambda: "a@b.test"
     runner = HandlerOnexCommand()
     runner._onex = [str(folder / "onex")]
     app = cli_tui.OnexTui(root=click.Group(), runner=runner, load_status=status)
@@ -200,7 +203,12 @@ def test_ac186_closing_the_window_ends_onex_and_the_runs_it_started(
     try:
         done = subprocess.run(
             [sys.executable, __file__, str(tmp_path)],
-            env={**os.environ, **home, "TERM": "xterm-256color"},
+            env={
+                **os.environ,
+                **home,
+                "TERM": "xterm-256color",
+                "PYTHONPATH": os.pathsep.join(sys.path),
+            },
             capture_output=True,
             text=True,
             check=False,

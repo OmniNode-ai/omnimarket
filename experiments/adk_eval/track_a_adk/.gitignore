@@ -198,3 +198,6 @@ my_env.tfvars
 
 # A2A Inspector
 tools/a2a-inspector/
+
+# Rendered from app/contract.yaml
+app/agent.json

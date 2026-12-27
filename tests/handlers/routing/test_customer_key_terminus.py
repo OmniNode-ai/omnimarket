@@ -30,6 +30,7 @@ import yaml
 from click.testing import CliRunner
 from omnibase_infra.errors import ProtocolConfigurationError
 
+from omnimarket.adapters.llm.bifrost import config_loader_bifrost_delegation
 from omnimarket.cli.cli_secret import models_group
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
 from omnimarket.handlers.onex_launcher import onex_argv
@@ -148,6 +149,11 @@ def no_key_machine(monkeypatch: pytest.MonkeyPatch, state: Path) -> Iterator[Pat
     # The one seam the routing authority and the dispatch resolver both read.
     monkeypatch.delenv("BIFROST_OVERLAY_PATH", raising=False)
     monkeypatch.setattr(resolution_mod, "_OVERLAY_PATH", overlay)
+    # The config loader falls back to its import-time default when no overlay is
+    # bound, so redirect it too.
+    monkeypatch.setattr(
+        config_loader_bifrost_delegation, "_DEFAULT_OVERLAY_PATH", overlay
+    )
     monkeypatch.setattr(
         routing, "api_key_ref_available", lambda api_key_ref, **_k: not api_key_ref
     )

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""OMN-23212: `onex dashboard` serves OmniDash v1.1.20, pinned with its sha256.
+"""OMN-23212: `onex dashboard` serves OmniDash v1.1.21, pinned with its sha256.
 
 Amendment 1 (2026-11-17): the pin moved from v1.1.12 to omnidash v1.1.13 (OMN-24224),
 which carries a named failed read on Delegation Evidence ("Run steps is unavailable.")
@@ -34,6 +34,12 @@ run whose spend is unknown reads "Not measured", never "$0.00" (omnidash#573), h
 their steps and usage by model (omnidash#576), and a cloud run's Workflow and Runs pages say what the
 cloud records (omnidash#578). v1.1.19 was never pinned here; v1.1.20 carries its changes too.
 
+Amendment 8 (2026-12-24, OMN-27474): the pin moves to omnidash v1.1.21 (signed tag on omnidash#590's
+merge ceedb5d1), which carries the dashboard changes merged since v1.1.20 (omnidash#580 and #582 to
+#589): hosted Settings shows the ten providers, cloud Access and cloud System status (omnidash#584),
+cloud provider rows name no terminal command and the System status pills show their colour
+(omnidash#586), and Runs gains a new view (omnidash#580).
+
 Failure modes:
 
 * the pin names another release, or the right release with another digest;
@@ -56,13 +62,13 @@ from omnimarket.nodes.node_local_dashboard_serve_effect.bundle import (
     load_pin,
 )
 
-_RELEASE = "v1.1.20"
-_RELEASE_SHA256 = "60ba6b3850c8e4f53aa35c778d1f94ca60298a3942e17d49a87d66410f7a7635"
-_RELEASE_ASSET = "omnidash-bundle-v1.1.20.tar.gz"
+_RELEASE = "v1.1.21"
+_RELEASE_SHA256 = "4cc7ddef7878543f09572541ee132ead34b8f551c446066b31dbf761ed77a15e"
+_RELEASE_ASSET = "omnidash-bundle-v1.1.21.tar.gz"
 
 
 @pytest.mark.unit
-def test_the_pin_names_v1_1_20_with_its_published_digest() -> None:
+def test_the_pin_names_v1_1_21_with_its_published_digest() -> None:
     pin = load_pin()
     assert pin.version == _RELEASE
     assert pin.sha256 == _RELEASE_SHA256

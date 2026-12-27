@@ -13,11 +13,15 @@ no ``gh`` login can fetch public repositories only, which is why a caller
 placing a private-repository unit asks for the ``gh`` tool.
 
 Before it looks for the sha, the bare repository borrows the objects of the
-host's canonical clone under ``OMNI_HOME``, when there is one (OMN-28212).
+host's canonical clone under ``OMNI_HOME``, when there is one (OMN-28212). It
+then takes that clone's tags from its path, because the fetch from GitHub asks
+for none and a test may read a release tag (OMN-28415).
 """
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
 import shutil
@@ -25,6 +29,7 @@ import signal
 import subprocess
 import time
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Protocol
 
@@ -132,6 +137,19 @@ class LocalShellLabWorkExecutor:
             return f"git remote add origin failed: {added.stderr.strip()[:500]}"
         return ""
 
+    @contextlib.contextmanager
+    def _cache_setup_lock(self, bare: Path) -> Iterator[None]:
+        """Hold one repository's cache while a unit sets it up (OMN-28415).
+
+        Units started together share the cache, and ``git init``, ``remote add``,
+        the alternates file and a ref update each fail or tear when two run at
+        once. The lock file sits beside the cache, which may not exist yet.
+        """
+        bare.parent.mkdir(parents=True, exist_ok=True)
+        with bare.with_suffix(".lock").open("a", encoding="utf-8") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            yield
+
     def _borrow_canonical_objects(
         self, bare: Path, name: str, env: dict[str, str]
     ) -> None:
@@ -167,6 +185,74 @@ class LocalShellLabWorkExecutor:
         alternates.write_text(
             "".join(f"{line}\n" for line in [*listed, str(objects)]), encoding="utf-8"
         )
+
+    def _borrow_canonical_tags(self, bare: Path, name: str, env: dict[str, str]) -> str:
+        """Give the bare cache every tag of ``$OMNI_HOME/<name>`` (OMN-28415).
+
+        The fetch names the clone's path, so GitHub is never asked, and forces
+        each ref, so a tag moved in the clone moves in the cache. It runs on
+        every unit: the alternates line says nothing about the tags. Returns why
+        the tags were not read, empty on success.
+        """
+        registry_root = env.get("OMNI_HOME")
+        if not registry_root:
+            return "canonical clone tags not read: OMNI_HOME is not set"
+        git_dir = Path(registry_root).resolve() / name / ".git"
+        if not git_dir.is_dir():
+            return f"canonical clone tags not read: {git_dir} is missing"
+        before, failure = self._tag_listing(git_dir, env)
+        if failure:
+            return failure
+        fetch_env = dict(env)
+        fetch_env["GIT_NO_LAZY_FETCH"] = "1"
+        fetched = self._git(
+            "-C",
+            str(bare),
+            "fetch",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "-q",
+            str(git_dir),
+            "+refs/tags/*:refs/tags/*",
+            env=fetch_env,
+        )
+        if fetched.returncode != 0:
+            return f"canonical clone tags not read: {fetched.stderr.strip()[:500]}"
+        after, failure = self._tag_listing(git_dir, env)
+        if failure:
+            return failure
+        bare_tags, failure = self._tag_listing(bare, env)
+        if failure:
+            return failure
+        common = before & after
+        missing = common - bare_tags
+        if not missing:
+            return ""
+        examples = sorted(
+            line.split(" ", 1)[1].removeprefix("refs/tags/")
+            for line in missing
+            if " " in line
+        )[:3]
+        return (
+            f"canonical clone tags not read: the copy lacks {len(missing)} "
+            f"of {len(common)} tags (e.g. {', '.join(examples)})"
+        )
+
+    def _tag_listing(self, path: Path, env: dict[str, str]) -> tuple[set[str], str]:
+        """Tag lines ``<objectname> <refname>`` at ``path``, or a failure."""
+        listed = self._git(
+            "-C",
+            str(path),
+            "for-each-ref",
+            "--format=%(objectname) %(refname)",
+            "refs/tags",
+            env=env,
+        )
+        if listed.returncode != 0:
+            return set(), (
+                f"canonical clone tags not read: {listed.stderr.strip()[:500]}"
+            )
+        return {line for line in listed.stdout.splitlines() if line.strip()}, ""
 
     def _staged_diff(
         self,
@@ -243,6 +329,7 @@ class LocalShellLabWorkExecutor:
                 else EnumDelegationTrafficClass.UNCLASSIFIED
             ),
             source_surface=draft.source_surface,
+            code_interface=draft.code_interface,
         )
         request_file = self._root / "requests" / f"{request.work_unit_id}.json"
         request_file.parent.mkdir(parents=True, exist_ok=True)
@@ -271,6 +358,7 @@ class LocalShellLabWorkExecutor:
         state_dir = self._root / "state" / request.work_unit_id
         log.parent.mkdir(parents=True, exist_ok=True)
         tree.parent.mkdir(parents=True, exist_ok=True)
+        canonical_tags_failure = ""
 
         def receipt(
             status: EnumLabWorkUnitStatus,
@@ -307,23 +395,29 @@ class LocalShellLabWorkExecutor:
                 log_path=str(log) if log.exists() else "",
                 output_tail=_tail(log),
                 duration_seconds=round(duration, 1),
-                detail=detail[:2000],
+                detail="; ".join(
+                    part for part in (detail, canonical_tags_failure) if part
+                )[:2000],
             )
 
         try:
-            if not bare.is_dir():
-                made = self._git("init", "--bare", "-q", str(bare), env=env)
-                if made.returncode != 0:
+            with self._cache_setup_lock(bare):
+                if not bare.is_dir():
+                    made = self._git("init", "--bare", "-q", str(bare), env=env)
+                    if made.returncode != 0:
+                        return receipt(
+                            EnumLabWorkUnitStatus.INFRA_ERROR,
+                            detail=f"git init --bare failed: {made.stderr.strip()}",
+                        )
+                origin_failure = self._ensure_origin(
+                    bare, f"{self._url_base}/{request.repo}.git", env
+                )
+                if origin_failure:
                     return receipt(
-                        EnumLabWorkUnitStatus.INFRA_ERROR,
-                        detail=f"git init --bare failed: {made.stderr.strip()}",
+                        EnumLabWorkUnitStatus.INFRA_ERROR, detail=origin_failure
                     )
-            origin_failure = self._ensure_origin(
-                bare, f"{self._url_base}/{request.repo}.git", env
-            )
-            if origin_failure:
-                return receipt(EnumLabWorkUnitStatus.INFRA_ERROR, detail=origin_failure)
-            self._borrow_canonical_objects(bare, name, env)
+                self._borrow_canonical_objects(bare, name, env)
+                canonical_tags_failure = self._borrow_canonical_tags(bare, name, env)
             has = self._git(
                 "-C",
                 str(bare),

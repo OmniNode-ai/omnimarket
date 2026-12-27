@@ -1,10 +1,12 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The delegation routing overlay is read from the overlay store root first (OMN-23826).
+"""The order of the delegation routing overlay's sources (OMN-23826).
 
-Order: the explicit path, the ``delegation_routing`` document under the first
+The explicit path, the ``delegation_routing`` document under the first
 ``ONEX_SKILL_OVERLAY_ROOTS`` root that holds one, the file
-``DELEGATION_ROUTING_OVERLAY_PATH`` names, then the empty overlay.
+``DELEGATION_ROUTING_OVERLAY_PATH`` names, then the empty overlay. The
+machine's kept copy of the store record is covered in
+``test_routing_kept_copy.py``.
 """
 
 from __future__ import annotations
@@ -253,16 +255,25 @@ def test_a_declared_store_that_does_not_answer_refuses(
         load_delegation_routing_overlay()
 
 
-def test_a_mirrored_store_document_or_an_explicit_path_is_read_alone(
+def test_an_explicit_path_is_read_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     down = _Store(None, down=True)
     _declare_store(monkeypatch, down, pinned=tmp_path / "pinned.yaml")
     explicit = _pinned(tmp_path / "explicit.yaml", "explicit_class")
     assert load_delegation_routing_overlay(explicit).chain_for("explicit_class")
+
+
+def test_a_root_document_asks_a_declared_store_for_the_local_endpoints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A document under a named root is a file, not the store's mirror, so a silent store refuses (OMN-28334)."""
+    down = _Store(None, down=True)
+    _declare_store(monkeypatch, down, pinned=tmp_path / "pinned.yaml")
     _store_root(tmp_path / "store", "store_class")
     monkeypatch.setenv(OVERLAY_ROOTS_ENV, str(tmp_path / "store"))
-    assert load_delegation_routing_overlay().chain_for("store_class") is not None
+    with pytest.raises(ProtocolConfigurationError, match="settings store"):
+        load_delegation_routing_overlay()
 
 
 def test_golden_chain_resolves_from_the_store_document(

@@ -47,6 +47,15 @@ from omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_store imp
     HandlerSecretStore,
 )
 
+#: Outcomes that are an answer from the store (or from a machine with none); any other one drops a held client.
+_ANSWERED = frozenset(
+    {
+        EnumSecretStoreOutcome.RESOLVED,
+        EnumSecretStoreOutcome.NOT_FOUND,
+        EnumSecretStoreOutcome.NOT_CONFIGURED,
+    }
+)
+
 
 class ProtocolSettingStore(Protocol):
     """The store seam the tick asks its settings of: one name at a time, in process."""
@@ -64,6 +73,9 @@ class SecretStoreSettingsReader:
         overlay: The store block to resolve through, instead of the machine's own config.
         onex_home: The ONEX home holding ``config.yaml``; defaults to the standard one.
         home: The user's home holding ``.omnibase/.env``; defaults to ``Path.home()``.
+        reuse_login: Keep the store client, and so its login, from one read to the next. Without it every read logs
+            in again, which costs a caller that reads many names most of its time. A read the store does not answer
+            drops the client, so the next one logs in afresh.
     """
 
     def __init__(
@@ -72,10 +84,40 @@ class SecretStoreSettingsReader:
         overlay: ModelSecretStoreOverlay | None = None,
         onex_home: Path | None = None,
         home: Path | None = None,
+        reuse_login: bool = False,
     ) -> None:
         self._overlay = overlay
         self._onex_home = onex_home
         self._home = home
+        self._reuse_login = reuse_login
+        self._configured: HandlerSecretStore | None = None
+        self._host_env: HandlerSecretStore | None = None
+
+    def _configured_handler(self) -> HandlerSecretStore:
+        handler = self._configured
+        if handler is None:
+            handler = HandlerSecretStore(
+                overlay=self._overlay, onex_home=self._onex_home
+            )
+            if self._reuse_login:
+                self._configured = handler
+        return handler
+
+    def _host_env_handler(self) -> HandlerSecretStore | None:
+        handler = self._host_env
+        if handler is None:
+            home = self._home or Path.home()
+            overlay = host_env_overlay(home)
+            if overlay is None:
+                return None
+            handler = HandlerSecretStore(
+                overlay=overlay,
+                onex_home=self._onex_home,
+                bootstrap_store=IdentityFileStore(home / HOST_ENV_FILE),
+            )
+            if self._reuse_login:
+                self._host_env = handler
+        return handler
 
     async def read(self, folder: str, name: str) -> SecretStr | None:
         request = ModelSecretStoreRequest(
@@ -83,22 +125,17 @@ class SecretStoreSettingsReader:
             folder=folder,
             key=name,
         )
-        if self._overlay is not None:
-            result = await HandlerSecretStore(
-                overlay=self._overlay, onex_home=self._onex_home
-            ).handle(request)
-        else:
-            result = await HandlerSecretStore(onex_home=self._onex_home).handle(request)
-            if result.outcome is EnumSecretStoreOutcome.NOT_CONFIGURED:
-                home = self._home or Path.home()
-                overlay = host_env_overlay(home)
-                if overlay is None:
-                    return None
-                result = await HandlerSecretStore(
-                    overlay=overlay,
-                    onex_home=self._onex_home,
-                    bootstrap_store=IdentityFileStore(home / HOST_ENV_FILE),
-                ).handle(request)
+        result = await self._configured_handler().handle(request)
+        if (
+            self._overlay is None
+            and result.outcome is EnumSecretStoreOutcome.NOT_CONFIGURED
+        ):
+            host_env = self._host_env_handler()
+            if host_env is None:
+                return None
+            result = await host_env.handle(request)
+        if result.outcome not in _ANSWERED:
+            self._configured = self._host_env = None
         if result.outcome is not EnumSecretStoreOutcome.RESOLVED:
             return None
         value = result.value

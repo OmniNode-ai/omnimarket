@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28327
+title: "The ticket closer accepts a second worker's lab reading as the answer to an integrated requirement"
+summary: >-
+  An "integrated:" requirement is answered only by a second worker's lab reading of its current text whose verdict is
+  met, whose revisions contain every merged change of the ticket and whose reader started after each merge. Each other
+  case leaves the ticket open with its own typed reason, and a run lists the readings owed. AC4 stays open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28327-lab-reading
+    statement: The closer answers an integrated requirement from a lab reading alone and lists the readings owed.
+    acceptance:
+      - id: AC1
+        statement: "AC1: an integrated requirement is answered only by a met reading of its current text whose revisions contain every merged change"
+      - id: AC2
+        statement: "AC2: every other case leaves the ticket open with its own typed reason, and unread is never reported as absent"
+      - id: AC3
+        statement: "AC3: one run lists every ticket stopped by lab readings alone, with label, text hash and repositories"
+evidence_requirements:
+  - kind: tests
+    description: Run the closer tests.
+    command: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28327-answers
+    description: A met reading of the current text answers the requirement and a passing test check does not.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect -q -k lab_reading_answers
+        cwd: .
+  - id: dod-omn28327-held
+    description: Each case that does not answer leaves the ticket open with its own typed reason.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect -q -k lab_reading_held
+        cwd: .
+  - id: dod-omn28327-owed
+    description: A run lists the readings owed, sorted.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect -q -k readings_owed
+        cwd: .
+  - id: dod-omn28327-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      closer's lab reading rule.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/sprint_closer_lab_reading.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def judge_lab_readings(' > /dev/null"
+        cwd: .
+  - id: dod-omn28327-integration-proof
+    description: Run the closer tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28327 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

@@ -160,7 +160,9 @@ def test_the_pass_reads_claims_and_appends_its_rows_over_the_bus(
     result = _pass(tmp_path, docker, monkeypatch)
     assert result.ok, result.line()
     assert docker.downs == 1
-    (read,) = bus.reads
+    control, read = bus.reads
+    assert [control[i + 1] for i, a in enumerate(control) if a == "--kind"] == ["CLAIM"]
+    assert [read[i + 1] for i, a in enumerate(read) if a == "--lane"] == ["worker"]
     assert read[read.index("--reader") + 1] == "lab-stack-reaper"
     since = datetime.fromisoformat(read[read.index("--since") + 1])
     assert abs(datetime.now(UTC) - since - timedelta(hours=336)) < timedelta(minutes=5)

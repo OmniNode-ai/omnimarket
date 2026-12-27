@@ -25,7 +25,7 @@ from __future__ import annotations
 import sqlite3
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 from uuid import uuid4
 
 import httpx
@@ -55,6 +55,7 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_onex_setup import (
     ModelOnexSetupRequest,
 )
 from omnimarket.nodes.node_onex_update_effect import cli as update_cli
+from omnimarket.nodes.node_onex_update_effect.handlers import handler_onex_update
 from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
     HandlerOnexUpdate,
 )
@@ -430,56 +431,54 @@ def _applying(handler: HandlerOnexUpdate, monkeypatch: Any, **patched: Any) -> N
     monkeypatch.setattr(handler, "_uv", lambda: "/usr/bin/uv")
     monkeypatch.setattr(handler, "_added_requirements", lambda: [])
     monkeypatch.setattr(handler, "_dashboard_running", lambda: False)
-    monkeypatch.setattr(handler, "_uv_dirs", lambda: {"UV_TOOL_DIR": "/srv/tools"})
     monkeypatch.setattr(
         subprocess,
         "run",
         lambda *a, **_k: subprocess.CompletedProcess(a, 0, "", ""),
     )
-    # uv itself runs through _run_logged (Popen, for the update bar); here it succeeds.
-    monkeypatch.setattr(handler, "_run_logged", lambda *_a, **_k: 0)
+    # uv itself, and the check of what it made, run through _run; here both succeed.
+    monkeypatch.setattr(handler, "_run", lambda *_a, **_k: 0)
     for name, value in patched.items():
         monkeypatch.setattr(handler, name, value)
 
 
-def test_an_install_in_another_place_shows_no_tool_folder(
+def test_an_install_that_made_nothing_shows_no_tool_folder(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     handler = _handler(home)
-    _applying(
-        handler, monkeypatch, _installed_versions=lambda: {"omninode-onex": "0.0.3"}
-    )
+    _applying(handler, monkeypatch)
     result = _update(handler, home, monkeypatch)
     assert result.exit_code != 0
     _assert_plain(result.output, home, "tools", "omninode-onex/")
-    assert "still 0.0.3" in result.output
-    assert str(home / "tools") in _log(home)
+    assert "onex 0.0.3 is still installed" in " ".join(result.output.split())
+    assert str(home) in _log(home)
 
 
 def test_a_broken_new_install_shows_no_stderr_and_no_uv_folders(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     handler = _handler(home)
-    _applying(
-        handler,
-        monkeypatch,
-        _installed_versions=lambda: {"omninode-onex": "0.0.4"},
-        _broken_command=lambda: (
-            "ImportError: cannot import name 'x' from '/srv/tools/lib/x.py'"
-        ),
+
+    def cannot_load(command: list[str], output: IO[str], *_a: Any, **_k: Any) -> int:
+        if command[0] == "/usr/bin/uv":
+            return 0
+        output.write("Traceback\nImportError: no name 'x' in '/srv/tools/lib/x.py'\n")
+        return 1
+
+    _applying(handler, monkeypatch, _run=cannot_load)
+    monkeypatch.setattr(
+        handler_onex_update,
+        "installed_versions",
+        lambda env: {"omninode-onex": "0.0.3" if env == handler._env else "0.0.4"},
     )
     result = _update(handler, home, monkeypatch)
     assert result.exit_code != 0
     _assert_plain(result.output, home, "ImportError", "/srv/tools", "UV_TOOL_DIR")
     assert (
-        cli_failure.say(
-            "update_new_install_broken", target="0.0.4", line=update_cli_install_line()
-        )
+        cli_failure.say("update_new_cannot_start", target="0.0.4", now="0.0.3")
         in result.output
     )
-    log = _log(home)
-    assert "ImportError" in log
-    assert "UV_TOOL_DIR" in log, "the way back was not kept for support"
+    assert "ImportError" in _log(home)
 
 
 def test_an_index_that_will_not_answer_shows_no_url(
@@ -492,10 +491,10 @@ def test_an_index_that_will_not_answer_shows_no_url(
         handler, "_installed_versions", lambda: {"omninode-onex": "0.0.3"}
     )
 
-    def down(_url: str) -> dict[str, object]:
+    def down(_url: str, **_: object) -> dict[str, object]:
         raise httpx.ConnectError("connection refused")
 
-    monkeypatch.setattr(handler, "_get", down)
+    monkeypatch.setattr(httpx, "get", down)
     monkeypatch.setattr(update_cli, "HandlerOnexUpdate", lambda: handler)
     result = CliRunner().invoke(
         update_cli.update_command,
@@ -504,7 +503,8 @@ def test_an_index_that_will_not_answer_shows_no_url(
     )
     assert result.exit_code != 0
     _assert_plain(result.output, home, "hunter2", "pypi.example.test", "http")
-    assert cli_failure.say("update_latest_unread") in result.output
+    assert cli_failure.say("update_page_offline", now="0.0.3") in result.output
+    assert "onex 0.0.3 still works." in result.output
 
 
 def test_a_version_the_index_cannot_give_shows_no_url(
@@ -516,10 +516,10 @@ def test_a_version_the_index_cannot_give_shows_no_url(
         handler, "_installed_versions", lambda: {"omninode-onex": "0.0.3"}
     )
 
-    def down(_url: str) -> dict[str, object]:
+    def down(_url: str, **_: object) -> dict[str, object]:
         raise httpx.ConnectError("connection refused")
 
-    monkeypatch.setattr(handler, "_get", down)
+    monkeypatch.setattr(httpx, "get", down)
     monkeypatch.setattr(update_cli, "HandlerOnexUpdate", lambda: handler)
     result = CliRunner().invoke(
         update_cli.update_command,
@@ -528,7 +528,9 @@ def test_a_version_the_index_cannot_give_shows_no_url(
     )
     assert result.exit_code != 0
     _assert_plain(result.output, home, "hunter2", "pypi.example.test", "http")
-    assert cli_failure.say("update_target_unread", target="0.0.9") in result.output
+    said = cli_failure.say("update_page_offline", now="0.0.3")
+    assert said in result.output
+    assert "onex 0.0.3 still works." in result.output
 
 
 def test_a_version_that_is_not_a_release_is_not_echoed(
@@ -547,7 +549,7 @@ def test_a_version_that_is_not_a_release_is_not_echoed(
     )
     assert result.exit_code != 0
     _assert_plain(result.output, home, "banana", "/srv/x")
-    assert cli_failure.say("update_not_a_release") in result.output
+    assert cli_failure.say("update_not_a_release", now="0.0.3") in result.output
 
 
 def test_an_error_that_is_not_the_updates_own_shows_the_generic_sentence(
@@ -564,11 +566,3 @@ def test_an_error_that_is_not_the_updates_own_shows_the_generic_sentence(
     _assert_plain(result.output, home, "/srv/someone")
     assert cli_failure.say("cli_failed_try_doctor") in result.output
     assert "/srv/someone" in _log(home)
-
-
-def update_cli_install_line() -> str:
-    from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
-        INSTALL_LINE,
-    )
-
-    return INSTALL_LINE

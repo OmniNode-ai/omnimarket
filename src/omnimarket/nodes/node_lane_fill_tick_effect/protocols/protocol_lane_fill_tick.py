@@ -15,6 +15,10 @@ from omnimarket.models.queue_backfill import (
     ModelQueueBackfillRequest,
     ModelQueueBackfillResult,
 )
+from omnimarket.models.unworked_repair import (
+    ModelUnworkedRepairPlan,
+    ModelUnworkedRepairPlanRequest,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueueLaunch,
     ModelLaneQueueLine,
@@ -33,6 +37,10 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill imp
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_host_idle import (
     ModelHostIdlePlan,
     ModelHostIdleRequest,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.models.model_open_change_backfill import (
+    ModelOpenChangePlan,
+    ModelOpenChangePlanRequest,
 )
 
 #: Places one line and answers the runner's exit code and output; None when it gave no answer in its time.
@@ -71,10 +79,11 @@ class ProtocolLanePlanner(Protocol):
 
 
 class ProtocolLaneLauncher(Protocol):
-    """Places the leased lines and settles each, until ``fill`` are placed or the pass's last start time."""
+    """Places the leased lines and settles each, until ``fill`` are placed or the pass's last start time, never with more
+    than ``limit`` placed or being placed."""
 
     def __call__(
-        self, plan: ModelLaneQueuePlan, place: Placer, fill: int, /
+        self, plan: ModelLaneQueuePlan, place: Placer, fill: int, limit: int, /
     ) -> ModelLaneQueueLaunch: ...
 
 
@@ -90,6 +99,28 @@ class ProtocolFloorDecision(Protocol):
     """Decides what the floor step does from what was read."""
 
     def handle(self, request: ModelFloorPlanRequest) -> ModelFloorPlan: ...
+
+
+class ProtocolOpenChangeDecision(Protocol):
+    """Chooses the open pull requests that need a line, in the order of work."""
+
+    def handle(self, request: ModelOpenChangePlanRequest) -> ModelOpenChangePlan: ...
+
+
+class ProtocolUnworkedRepairDecision(Protocol):
+    """Chooses the noticed, unworked changes that need a repair line."""
+
+    def handle(
+        self, request: ModelUnworkedRepairPlanRequest
+    ) -> ModelUnworkedRepairPlan: ...
+
+
+class ProtocolOpenChangeStep(Protocol):
+    """Stores a line per open change with no worker; answers the lanes stored, the skips and the unread sources."""
+
+    def __call__(
+        self, claimed_tickets: tuple[str, ...], until: datetime, floor: int, /
+    ) -> tuple[tuple[str, ...], dict[str, int], tuple[str, ...]]: ...
 
 
 class ProtocolHostIdleDecision(Protocol):

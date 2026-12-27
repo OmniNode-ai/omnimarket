@@ -3,6 +3,9 @@ ticket_id: OMN-24623
 title: GitHub write node sets allowlisted org Actions secrets from the secret store (dev redeploy trigger SASL)
 summary: 'The dev redeploy trigger authenticates with the organization Actions secrets KAFKA_SASL_USERNAME and KAFKA_SASL_PASSWORD, and no node could set them: node_github_repo_write_effect wrote repository variables only and refused secrets. It gains one narrow operation, org_secret_set (verb onex scm org-secret-set --secret), that sets an organization secret only for a name its overlay org_secret_sets lists. The value is read from the secret store by the entry''s declared reference, sealed with a libsodium sealed box to the organization public key and sent in one PUT /orgs/{org}/actions/secrets/{name} with the key id and the declared visibility. The value is on no request, result, event or log, and the repository variable path still refuses a secret. The dependency pynacl is added for the sealed box.'
 is_seam_ticket: true
+delivers:
+- AC5
+- AC6
 interface_change: true
 interfaces_touched:
 - events
@@ -19,6 +22,10 @@ requirements:
     statement: 'AC3: the secret value never appears in argv, any log record, any bus event or any error text, on success, on refusal and on a failed GitHub call -- falsifier: uv run pytest tests/unit/nodes/node_github_repo_write_effect/test_handler_org_secret.py -q'
   - id: AC4
     statement: 'AC4: the repository-variable and the other write operations still refuse a secret-shaped name or value, and the golden chain and scm seam-shape tests pass with the new operation -- falsifier: uv run pytest tests/test_golden_chain_github_repo_write_effect.py tests/unit/handlers/scm/test_scm_write_seam_shapes.py -q'
+  - id: AC5
+    statement: 'AC5: isolated: onex scm sets an Actions secret for one repository by reference, from an allow list in the settings store of the same form as org-secret-set but under its own key, so that an entry names one repository, one secret and one store entry and allows no organization write; the value is read from the store entry by name and is never in an argument, a log or the answer -- falsifier: uv run pytest tests/ -q -k repo_secret_set refuses a repository not on the list and a missing entry, refuses the organization write for an entry of this list, and fails when the value appears in a log or the answer'
+  - id: AC6
+    statement: 'AC6: isolated: a dry run of the repository secret write reads no store value, sends nothing and names only the repository, the secret and the store entry; a real write is read back by name and fails unless GitHub answers the name and its update time; a skipped allow list, another repository, the organization path, or the value in an answer or error text each turn a test red -- falsifier: uv run pytest tests/ -q -k repo_secret_set goes red with each of those faults planted in the caller'
 evidence_requirements:
 - kind: tests
   description: The org secret tests, the write node tests, the chain and seam tests, the operation table and the gh shim coverage table at the pushed head; they fail at origin/dev where the operation does not exist.
@@ -27,6 +34,20 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+context:
+  ac_binding_provenance:
+    dod-omn24623-ac5-repo-secret-list:
+    - label: AC5
+      criterion_hash: e94dce5c45d5d2bc054be7c8f7dbbdd8accd6fb92bce02b01d465237baae0be3
+      proposed_by: lane=q-fwgreposecret-0031
+      accepted_by: lane=accept10-0322
+      accepted_at: '2026-12-27T04:40:00Z'
+    dod-omn24623-ac6-dry-run-read-back:
+    - label: AC6
+      criterion_hash: 792081a89cf8207d9a332ddce4e9ce0562831841210f9ce20601dae0b5d0d5ac
+      proposed_by: lane=q-fwgreposecret-0031
+      accepted_by: lane=accept10-0322
+      accepted_at: '2026-12-27T04:40:00Z'
 dod_evidence:
 - id: dod-omn24623-ac1-seal-and-put
   description: 'The org secret handler test: an allowlisted name reads the store by its declared reference, seals the value to the organization key (decrypting the captured encrypted_value with the test key pair returns the sentinel) and sends one PUT with the key id, the selected visibility and the repository ids; private visibility sends no ids; a retry with the same key is replayed.'
@@ -63,6 +84,24 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_golden_chain_github_repo_write_effect.py tests/unit/handlers/scm tests/unit/nodes/node_github_repo_write_effect tests/ci/test_scm_operation_table_omn20912.py tests/ci/test_gh_shim_coverage_table_omn20914.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24623-ac5-repo-secret-list
+  description: 'repo_secret_set tests: a repo_secret_sets entry sets one repository secret by store reference; a repository or name not on the list and a missing store entry are refused before any call; an entry of the list refuses the organization write; the value is in no log, result or error text.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_github_repo_write_effect/test_handler_org_secret.py tests/unit/handlers/scm/test_onex_scm_command.py -q --no-cov -n 0 -p no:randomly -k repo_secret_set
+    cwd: .
+- id: dod-omn24623-ac6-dry-run-read-back
+  description: 'repo_secret_set tests: a dry run reads no value, sends nothing and names the repository, secret and store entry; a real write is read back by name and fails without name and update time.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_github_repo_write_effect/test_handler_org_secret.py -q --no-cov -n 0 -p no:randomly -k "repo_secret_set and (dry_run or read_back or seals_the_store_value)"
     cwd: .
 - id: dod-omn24623-integration-proof
   description: 'The pushed head ran the org secret and seam tests on a lab host through the lab work runner and exited 0. It binds no acceptance criterion: the live set of the two organization secrets is the orchestrator''s step after review, and no test here makes a real call.'

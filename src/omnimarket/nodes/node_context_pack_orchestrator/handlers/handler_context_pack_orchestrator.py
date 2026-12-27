@@ -145,6 +145,13 @@ _PROVENANCE = {
 # A ledger row opens "<timestamp> | <TYPE> | ... lane=<lane> ...".
 _ROW_HEAD = re.compile(r"^(?P<ts>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z) \|")
 _ROW_LANE = re.compile(r"\| lane=(?P<lane>[^|\s]+)")
+# A factor with no bound source reads as unavailable, with nothing read or timed.
+_NO_SOURCE = ModelContextSourceResult(
+    status=EnumContextSourceStatus.UNAVAILABLE,
+    has_more=False,
+    entry_counts={},
+    leg_timings_ms={},
+)
 
 
 def _canonical(payload: object) -> str:
@@ -338,15 +345,7 @@ class HandlerContextPackOrchestrator:
         for factor in _selected_factors(profile, admitted):
             source = self._sources.get(factor)
             if source is None:
-                reads.append(
-                    (
-                        factor,
-                        ModelContextSourceResult(
-                            status=EnumContextSourceStatus.UNAVAILABLE
-                        ),
-                        None,
-                    )
-                )
+                reads.append((factor, _NO_SOURCE, None))
                 continue
             source_request = ModelContextSourceRequest(
                 factor=factor,

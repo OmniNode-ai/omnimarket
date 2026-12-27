@@ -1,0 +1,399 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""node_enola_graph_effect: the pins, the closed network, and every claim it makes.
+
+``tests/fixtures/enola_graph`` holds a small public repository and the facts the pinned
+release (0.5.10, extractor v966) wrote for it on a lab host. The cases feed the node those
+recorded facts through its real copy, read and settle path; only the process is replaced.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import shutil
+import subprocess
+import zipfile
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
+from pydantic import ValidationError
+
+from omnimarket.nodes.node_enola_graph_effect.adapters.enola_process import (
+    EnolaFailedError,
+    EnolaRefusedError,
+    binary_path,
+    execute,
+    install_binary,
+    sandbox_argv,
+)
+from omnimarket.nodes.node_enola_graph_effect.container.container_enola_graph import (
+    handler_for,
+    read_settings,
+)
+from omnimarket.nodes.node_enola_graph_effect.models.model_enola_graph import (
+    ModelEnolaFinding,
+    ModelEnolaGraphRequest,
+    ModelEnolaGraphResult,
+    ModelEnolaSettings,
+)
+
+pytestmark = pytest.mark.unit
+
+FIXTURES = Path(__file__).parent / "fixtures" / "enola_graph"
+PACKAGE = (
+    Path(__file__).parents[1]
+    / "src"
+    / "omnimarket"
+    / "nodes"
+    / "node_enola_graph_effect"
+)
+BINARY = b"the pinned binary"
+
+
+def _git(repo: Path, *arguments: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
+         *arguments],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=scrub_git_location_env(),
+    ).stdout.strip()  # fmt: skip
+
+
+def _commit(repo: Path, files: dict[str, str], ref: str) -> None:
+    for path, text in files.items():
+        target = repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    if not (repo / ".git").is_dir():
+        _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", ref)
+    _git(repo, "tag", ref)
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> ModelEnolaSettings:
+    shop = yaml.safe_load((FIXTURES / "shop.yaml").read_text(encoding="utf-8"))
+    clone, other = tmp_path / "clones" / "shop", tmp_path / "clones" / "till"
+    clone.mkdir(parents=True)
+    other.mkdir()
+    _commit(clone, {**shop["head"], **shop["base"]}, "base")
+    _commit(clone, shop["head"], "head")
+    _commit(other, {"src/till/a.py": "x = 1\n"}, "head")
+    raw = read_settings(PACKAGE / "settings.example.yaml").model_dump()
+    raw["release"]["binary_sha256"] = hashlib.sha256(BINARY).hexdigest()
+    raw["tool_dir"], raw["work_dir"] = str(tmp_path / "tools"), str(tmp_path / "work")
+    shared = {"source_prefix": "src/", "omit_paths": [], "ref": "head"}
+    raw["repos"] = [
+        {"name": "shop", "clone": str(clone), "root_package": "shop",
+         "used_by": ["till"], **shared},
+        {"name": "till", "clone": str(other), "root_package": "till",
+         "used_by": [], **shared},
+    ]  # fmt: skip
+    built = ModelEnolaSettings.model_validate(raw)
+    binary_path(built).parent.mkdir()
+    binary_path(built).write_bytes(BINARY)
+    return built
+
+
+def _tree_of(argv: Sequence[str]) -> Path:
+    return next(
+        Path(argv[at + 1])
+        for at, word in enumerate(argv)
+        if word == "--bind" and argv[at + 2].startswith("/read/")
+    )
+
+
+def _recorded(
+    seen: list[list[str]] | None = None, facts: Callable[[str], str] = lambda t: t
+) -> Callable[[Sequence[str], int], tuple[int, str]]:
+    """Stands in for the process: writes the facts recorded for that version."""
+
+    def run(argv: Sequence[str], timeout: int) -> tuple[int, str]:
+        tree = _tree_of(argv)
+        if seen is not None:
+            seen.append(list(argv))
+        changed = "rate" in (tree / "src/shop/prices.py").read_text(encoding="utf-8")
+        side = "head" if changed else "base"
+        output = tree / ".enola"
+        output.mkdir()
+        text = (FIXTURES / f"{side}.facts.jsonl").read_text(encoding="utf-8")
+        (output / "facts.jsonl").write_text(facts(text), encoding="utf-8")
+        shutil.copy(FIXTURES / "receipt.json", output / "receipt.json")
+        return 0, ""
+
+    return run
+
+
+class _Ports:
+    def __init__(self, settings: ModelEnolaSettings, run: Any) -> None:
+        self._settings = settings
+        self.run = run
+
+    def settings(self) -> ModelEnolaSettings:
+        return self._settings
+
+
+def _read(
+    settings: ModelEnolaSettings, run: Any = None, **request: Any
+) -> ModelEnolaGraphResult:
+    handler = handler_for(_Ports(settings, run or _recorded()))
+    return handler.handle(
+        ModelEnolaGraphRequest.model_validate(
+            {"correlation_id": "c-1", "repo": "shop", "ref": "head", **request}
+        )
+    )
+
+
+def _named(
+    claims: Sequence[ModelEnolaFinding], kind: str
+) -> dict[str, ModelEnolaFinding]:
+    return {c.symbol: c for c in claims if c.finding_type == kind}
+
+
+def test_the_contract_pins_the_published_release() -> None:
+    built = read_settings(PACKAGE / "settings.example.yaml")
+    assert (built.release.version, built.release.extractor_version) == (
+        "0.5.10",
+        "v966",
+    )
+    assert built.wheel_url.endswith(".whl")
+
+
+def test_every_claim_on_the_recorded_example(settings: ModelEnolaSettings) -> None:
+    result = _read(settings)
+    assert result.status == "completed", result.reason
+    assert result.totals == {
+        "CODE_TESTS_ONLY": 1,
+        "CODE_UNREACHED": 1,
+        "CONTRACT_HANDLER_GONE": 1,
+        "HANDLER_WITHOUT_CONTRACT": 1,
+        "HANDLER_WITHOUT_TEST": 1,
+    }
+    assert set(_named(result.findings, "CONTRACT_HANDLER_GONE")) == {"HandlerGone"}
+    assert set(_named(result.findings, "HANDLER_WITHOUT_CONTRACT")) == {"HandlerLost"}
+    assert set(_named(result.findings, "HANDLER_WITHOUT_TEST")) == {"HandlerQuiet"}
+    assert set(_named(result.findings, "CODE_UNREACHED")) == {"forgotten"}
+    assert set(_named(result.findings, "CODE_TESTS_ONLY")) == {"helper"}
+    gone = _named(result.findings, "CONTRACT_HANDLER_GONE")["HandlerGone"]
+    assert (gone.file_path, gone.line) == (
+        "src/shop/nodes/node_gone_effect/contract.yaml",
+        9,
+    )
+
+
+def test_what_the_graph_cannot_settle_is_unknown_with_the_reason(
+    settings: ModelEnolaSettings,
+) -> None:
+    result = _read(settings)
+    # The tool does not follow a handler re-exported by the module the contract names.
+    writer = _named(result.unknowns, "CONTRACT_HANDLER_GONE")["RowWriter"]
+    assert "re-export" in (writer.unknown_reason or "")
+    assert writer.evidence[0].path.endswith("handlers/handler_writer.py")
+    # It has no edge for a function used as the value of a conditional expression.
+    read = _named(result.unknowns, "CODE_UNREACHED")["default_read"]
+    assert read.evidence[0].note == (
+        "chosen = source if source is not None else default_read"
+    )
+    # A node package's own class is found by its place, and a tested module is not untested.
+    assert "NodeWriterEffect" in _named(result.unknowns, "CODE_UNREACHED")
+    half = _named(result.unknowns, "HANDLER_WITHOUT_TEST")["HandlerHalf"]
+    assert half.evidence[0].path == "tests/test_shop.py"
+    # A lambda in a dispatch table has no known target.
+    table = _named(result.unknowns, "DISPATCH_TARGET_UNKNOWN")["TABLE"]
+    assert 'key "other"' in table.detail
+    assert all(c.unknown_reason for c in result.unknowns)
+    assert not any(c.unknown_reason for c in result.findings)
+
+
+def test_coverage_says_what_was_read(settings: ModelEnolaSettings) -> None:
+    result = _read(settings)
+    covered = result.coverage
+    assert (covered.contracts_with_handlers, covered.handler_references) == (5, 5)
+    assert covered.handler_references_resolved == 3
+    assert covered.dispatch_tables == 1
+    assert covered.facts == 51
+    assert len(result.sha) == 40
+
+
+def test_a_changed_signature_names_the_call_that_no_longer_fits(
+    settings: ModelEnolaSettings,
+) -> None:
+    result = _read(settings, base="base")
+    assert result.status == "completed", result.reason
+    broken = [c for c in result.findings if c.finding_type == "SIGNATURE_BREAKS_CALLER"]
+    assert [(c.file_path, c.line, c.symbol) for c in broken] == [
+        ("src/shop/bill.py", 5, "total")
+    ]
+    assert "does not pass rate" in broken[0].detail
+    hidden = [c for c in result.unknowns if c.finding_type == "SIGNATURE_BREAKS_CALLER"]
+    assert [(c.line, c.unknown_reason) for c in hidden] == [
+        (9, "a star argument hides what the call passes")
+    ]
+
+
+def test_a_use_in_another_repository_makes_the_claim_unknown(
+    settings: ModelEnolaSettings,
+) -> None:
+    till = Path(settings.repos[1].clone)
+    (till / "src/till/a.py").write_text(
+        "from shop.tools import forgotten\n", encoding="utf-8"
+    )
+    _git(till, "commit", "-qam", "use it")
+    _git(till, "tag", "-f", "head")
+    result = _read(settings)
+    assert "CODE_UNREACHED" not in result.totals
+    moved = _named(result.unknowns, "CODE_UNREACHED")["forgotten"]
+    assert moved.unknown_reason == "another repository mentions the name"
+    assert moved.evidence[0].path == "till:src/till/a.py"
+
+
+def test_the_tool_runs_with_no_network_and_an_empty_home(
+    settings: ModelEnolaSettings,
+) -> None:
+    seen: list[list[str]] = []
+    assert _read(settings, _recorded(seen)).status == "completed"
+    argv = seen[0]
+    assert "--unshare-net" in argv
+    assert "--clearenv" in argv
+    assert not {"--share-net", "install", "mcp", "serve", "upgrade"} & set(argv)
+    assert argv[argv.index("ENOLA_NO_UPDATE_CHECK") + 1] == "1"
+    assert {"CPUQuota=400%", "MemoryMax=3072M"} <= set(argv)
+    written = {argv[at + 1] for at, word in enumerate(argv) if word == "--bind"}
+    assert all(path.startswith(settings.work_dir) for path in written)
+    # Nothing of the reading stays behind.
+    assert list(Path(settings.work_dir).iterdir()) == []
+
+
+def test_the_clone_is_never_written(settings: ModelEnolaSettings) -> None:
+    clone = Path(settings.repos[0].clone)
+    assert _read(settings).status == "completed"
+    assert _git(clone, "status", "--porcelain", "--ignored") == ""
+
+
+def test_a_binary_that_is_not_the_pinned_one_is_refused(
+    settings: ModelEnolaSettings,
+) -> None:
+    binary_path(settings).write_bytes(b"another build")
+    seen: list[list[str]] = []
+    result = _read(settings, _recorded(seen))
+    assert result.status == "refused"
+    assert "the pin is" in result.reason
+    assert seen == []
+
+
+def test_a_graph_made_by_another_extractor_is_refused(
+    settings: ModelEnolaSettings,
+) -> None:
+    release = settings.release.model_copy(update={"extractor_version": "v967"})
+    result = _read(settings.model_copy(update={"release": release}))
+    assert result.status == "refused"
+    assert "v966" in result.reason
+
+
+@pytest.mark.parametrize(
+    ("request_fields", "said"),
+    [
+        ({"repo": "elsewhere"}, "not a declared repository"),
+        ({"ref": "no-such-ref"}, "has no commit"),
+    ],
+)
+def test_an_input_outside_the_settings_is_refused(
+    settings: ModelEnolaSettings, request_fields: dict[str, str], said: str
+) -> None:
+    result = _read(settings, **request_fields)
+    assert result.status == "refused"
+    assert said in result.reason
+
+
+def test_a_run_that_gives_no_graph_failed_and_is_never_an_empty_list(
+    settings: ModelEnolaSettings,
+) -> None:
+    result = _read(settings, lambda _argv, _timeout: (137, "Killed"))
+    assert (result.status, result.findings) == ("failed", ())
+    assert "exit 137" in result.reason
+    empty = _read(settings, _recorded(facts=lambda _text: ""))
+    assert empty.status == "failed"
+    assert "no symbol" in empty.reason
+
+
+def test_a_run_past_its_time_is_stopped() -> None:
+    with pytest.raises(EnolaFailedError, match="stopped after 1 seconds"):
+        execute(["sleep", "30"], 1)
+    with pytest.raises(EnolaRefusedError, match="no-such-tool"):
+        execute(["no-such-tool"], 1)
+
+
+def test_limits_cap_the_lists_and_the_totals_still_count(
+    settings: ModelEnolaSettings,
+) -> None:
+    limits = settings.limits.model_copy(update={"max_unknowns": 0})
+    result = _read(settings.model_copy(update={"limits": limits}))
+    assert result.unknowns == ()
+    assert result.unknown_totals["CONTRACT_HANDLER_GONE"] == 1
+
+
+def _wheel(member: str, payload: bytes) -> bytes:
+    held = io.BytesIO()
+    with zipfile.ZipFile(held, "w") as archive:
+        archive.writestr(member, payload)
+    return held.getvalue()
+
+
+def test_install_takes_one_file_and_checks_both_digests(
+    settings: ModelEnolaSettings,
+) -> None:
+    wheel = _wheel(settings.release.wheel_member, BINARY)
+    release = settings.release.model_copy(
+        update={"wheel_sha256": hashlib.sha256(wheel).hexdigest()}
+    )
+    pinned = settings.model_copy(update={"release": release})
+    binary_path(pinned).unlink()
+    path = install_binary(pinned, lambda _url, _timeout: wheel)
+    assert path.read_bytes() == BINARY
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
+    with pytest.raises(EnolaRefusedError, match="published value"):
+        install_binary(settings, lambda _url, _timeout: wheel)
+    other = _wheel(settings.release.wheel_member, b"changed")
+    changed = release.model_copy(
+        update={"wheel_sha256": hashlib.sha256(other).hexdigest()}
+    )
+    with pytest.raises(EnolaRefusedError, match="the binary hashes to"):
+        install_binary(
+            settings.model_copy(update={"release": changed}),
+            lambda _url, _timeout: other,
+        )
+
+
+def test_the_command_is_built_from_the_settings_only(
+    settings: ModelEnolaSettings, tmp_path: Path
+) -> None:
+    argv = sandbox_argv(settings, Path("/t/enola"), tmp_path / "shop", tmp_path / "h")
+    assert argv[-3:] == ["/opt/enola", "--generate", "/read/shop"]
+    assert argv[0] == "systemd-run"
+
+
+def test_a_repository_used_by_an_undeclared_one_is_refused(
+    settings: ModelEnolaSettings,
+) -> None:
+    raw = json.loads(settings.model_dump_json())
+    raw["repos"][0]["used_by"] = ["nobody"]
+    with pytest.raises(ValidationError, match="undeclared"):
+        ModelEnolaSettings.model_validate(raw)
+
+
+def test_the_answer_is_read_by_the_existing_sweep_shape(
+    settings: ModelEnolaSettings,
+) -> None:
+    """A code finding round reads ``findings`` by these four keys and needs no new parser."""
+    document = json.loads(_read(settings).model_dump_json())
+    for item in document["findings"]:
+        assert {"finding_type", "file_path", "symbol", "detail"} <= set(item)

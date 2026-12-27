@@ -15,21 +15,19 @@ Failure mode:
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
+from tests.unit.nodes.node_onex_setup_effect import tui_parts
 
 pytestmark = pytest.mark.unit
 
 #: A word that is not in the design file; planted in code, the scan must flag it.
 _PLANTED = "OMN26620PLANTEDTOKEN"
-_NODE = Path(cli_tui.__file__).parent
 
 
 def _cli_tui_source() -> str:
-    return (_NODE / "cli_tui.py").read_text()
+    return tui_parts.source()
 
 
 def test_literal_scan_positive_control() -> None:

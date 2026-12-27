@@ -77,6 +77,11 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 
+# The query node's point lane this node publishes its point reads to. The reader takes the lanes from that node's
+# contract at run time; the name is repeated here so the caller check (OMN-28118) finds the publisher.
+calls:
+  point_command_topic: onex.cmd.omnimarket.work-ledger-point-query-requested.v1
+
 externally_consumed_topics:
   - onex.evt.omnimarket.work-ledger-reader-answered.v1
   - onex.evt.omnimarket.work-ledger-reader-refused.v1

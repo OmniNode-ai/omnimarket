@@ -1,0 +1,26 @@
+name: node_concord_bridge_effect
+version: "1.0.0"
+description: >
+  Writes the files that run a Concord store in a cluster pod and use it from a
+  session machine: confirmed delivery, an MCP connection that returns by itself,
+  an account that can only exec in that pod, and database backups.
+omnibase_core_compat: ">=0.47.28,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_concord_bridge_effect: omnimarket.nodes.node_concord_bridge_effect
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_secrets: false
+  side_effect_class: write_local
+dependencies:
+  - "pydantic>=2.11.0"
+  - "pyyaml>=6.0"
+  - "omnibase-spi>=0.20.0"
+authors: [OmniNode Team]
+license: MIT
+tags: [effect, coordination, concord, deployment]
+pack: "coordination"
+display_name: "Effect: Concord Bridge"
+node_role: "effect"

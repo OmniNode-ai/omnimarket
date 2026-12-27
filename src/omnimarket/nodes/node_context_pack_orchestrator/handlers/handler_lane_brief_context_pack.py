@@ -3,7 +3,8 @@
 """Build the lane-brief context pack: seven tiers, each inside its own budget, one hash, every rung recorded.
 
 Six tiers are read by code and never call a model: graph answers and tests and required CI contexts through
-injected readers (the graph query nodes, the repository), review findings from the posted review text (whole,
+injected readers (the graph query nodes, the repository; the graph answers also carry the request's Enola part
+reading as file and line ranges), review findings from the posted review text (whole,
 never cut: one that outgrows its budget refuses the pack), the files to touch, the lane history from the
 ledger rows that name the ticket or a file, and the risks from ``lane_brief_risks.yaml``. The exemplar is
 model-selected: the rungs run local first, then GLM, then Sonnet, and each fallback is recorded on the pack
@@ -130,6 +131,55 @@ def _lane_history(request: ModelLaneBriefContextRequest) -> str:
     )
 
 
+def _contract_ranges(request: ModelLaneBriefContextRequest) -> str:
+    """The contracts of the parts the named files work with, as ranges to read, never copied text.
+
+    A name the graph did not link and a named file it did not read are marked, so the worker
+    still reads them.
+    """
+    reading = request.contract_reading
+    if reading is None:
+        return (
+            "contracts of the parts: no Enola reading was supplied; "
+            "read what the named files import"
+        )
+    if reading.repo != request.repository:
+        raise LaneBriefContextRefusedError(
+            f"contract reading of {reading.repo}, the brief's files are in "
+            f"{request.repository}"
+        )
+    named = {
+        f.removeprefix("./").removeprefix(f"{request.repository}/"): None
+        for f in request.files_to_touch
+    }
+    ranges: dict[str, None] = {}
+    unlinked: dict[str, list[str]] = {}
+    for part in reading.parts:
+        if part.imported_by not in named:
+            continue
+        if part.linked:
+            # The path already says the module, so only the name itself is added.
+            symbol = part.name.rpartition(".")[2]
+            ranges[f"- {part.path}:{part.line}-{part.end_line} {symbol}"] = None
+        else:
+            unlinked.setdefault(part.name, []).append(part.imported_by)
+    lines = [
+        f"contracts of the parts the named files work with (Enola reading of "
+        f"{reading.repo} at {reading.sha}; read these ranges):",
+        *ranges,
+        *(
+            f"- NOT LINKED {name}, imported by {', '.join(files)}: read it"
+            for name, files in unlinked.items()
+        ),
+        *(
+            f"- NOT READ {path}: read what it imports"
+            for path in named
+            if path not in reading.files_read
+        ),
+    ]
+    return "\n".join(lines)
+
+
 def _fit(text: str, budget: int, what: str) -> str:
     if (tokens := _tokens(text)) > budget:
         raise ValueError(f"{what} needs {tokens} tokens, over its budget {budget}")
@@ -239,7 +289,10 @@ class HandlerLaneBriefContextPack:
             raise LaneBriefContextRefusedError(
                 f"no reader is bound for tier {tier.value}"
             )
-        return reader.read(request)
+        text = reader.read(request)
+        if tier is EnumLaneBriefTier.GRAPH_ANSWERS:
+            return "\n".join(filter(None, (text.strip(), _contract_ranges(request))))
+        return text
 
     def _select_exemplar(
         self, request: ModelLaneBriefContextRequest, budget: int

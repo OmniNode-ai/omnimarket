@@ -443,7 +443,7 @@ class _Rows(SelectTable):
             self.cursor_coordinate = Coordinate(row, column)
 
 
-def _cut_middle(name: Text, room: int) -> Text:
+def cut_middle(name: Text, room: int) -> Text:
     """``name`` in ``room`` cells with "…" in the middle: the start names the
     model and the end its server, so two servers' copies stay apart."""
     plain = name.plain
@@ -482,7 +482,7 @@ class ModelTable(Widget):
         background: $background; color: $text-muted; text-style: bold;
     }
     ModelTable DataTable:ansi > .datatable--header {
-        background: ansi_default; color: ansi_bright_black; text-style: bold;
+        background: ansi_default; color: TERMINAL_MUTED; text-style: bold;
     }
     ModelTable DataTable > .datatable--header-hover { background: $background; }
     ModelTable DataTable:ansi > .datatable--header-hover { background: ansi_default; }
@@ -491,7 +491,7 @@ class ModelTable(Widget):
     /* A ruled layout's column names: above a line, as /config's (OMN-26688). */
     ModelTable #mt-head { display: none; height: 2; border-bottom: solid $border; }
     ModelTable #mt-head Static { width: auto; height: 1; color: $text-muted; text-style: bold; }
-    """
+    """.replace("TERMINAL_MUTED", str(tui_design().terminal_tokens["muted"]))
     BINDINGS = [
         Binding("space", "tick", "Tick", show=False),
         Binding("d,i", "details", tui_design().words["config_details"], show=False),
@@ -838,7 +838,7 @@ class ModelTable(Widget):
                 cells[column] = Text("\n").join(_fold(line, room) for line in lines)
             else:
                 cells[column] = Text("\n").join(
-                    _cut_middle(line, room) if line.cell_len > room else line
+                    cut_middle(line, room) if line.cell_len > room else line
                     for line in lines
                 )
 

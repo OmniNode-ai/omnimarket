@@ -10,10 +10,17 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from hashlib import sha256
+from unittest.mock import patch
 from uuid import UUID
 
 import pytest
+from omnibase_core.enums.enum_tier_cost_type import EnumTierCostType
 
+from omnimarket.models.delegation.wire import (
+    ModelDelegationConfig,
+    ModelRoutingTier,
+    ModelTierCost,
+)
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.workflow_receipt_render import (
     WorkflowReceiptNotTerminalError,
     decode_rule_evaluations,
@@ -181,3 +188,81 @@ def test_cost_does_not_move_the_pinned_hashes() -> None:
     )
     without = render_workflow_receipt(_row(terminal_route=None), "a")
     assert with_route.terminal_event_hash == without.terminal_event_hash
+
+
+@pytest.mark.parametrize(
+    ("route", "cost_usd", "source"),
+    [
+        pytest.param("local-coder", 0.0, "free_local", id="one-local-tier"),
+        pytest.param("local-heavy-reasoning", 0.0, "free_local", id="local-tier"),
+        pytest.param("cloud-gemini-flash", 0.000024, "metered", id="one-metered-tier"),
+    ],
+)
+def test_receipt_prices_a_backend_id_route_at_its_declaring_tiers_cost(
+    route: str, cost_usd: float, source: str
+) -> None:
+    receipt = render_workflow_receipt(
+        _row(terminal_route=route, terminal_provider="p"), "ci-run-1"
+    )
+    assert receipt.cost_measurement_source == source
+    assert receipt.cost_usd == pytest.approx(cost_usd)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        pytest.param({"terminal_route": "not-declared"}, id="no-tier-declares-it"),
+        pytest.param({"terminal_route": "own-machine"}, id="own-machine"),
+        pytest.param(
+            {
+                "terminal_route": "cloud-gemini-flash",
+                "terminal_credential_source": "customer_key",
+            },
+            id="tenant-key",
+        ),
+    ],
+)
+def test_receipt_leaves_a_route_with_no_platform_price_unpriced(
+    changes: dict[str, object],
+) -> None:
+    receipt = render_workflow_receipt(
+        _row(terminal_provider="p", **changes), "ci-run-1"
+    )
+    assert receipt.cost_usd is None
+    assert receipt.cost_measurement_source == "no_cost_model"
+
+
+def _tier(name: str, cost: ModelTierCost | None) -> ModelRoutingTier:
+    # No models: a rung with no declared window is left out of the parsed ladder.
+    return ModelRoutingTier(name=name, models=(), cost=cost)
+
+
+_FREE = ModelTierCost(cost_type=EnumTierCostType.FREE_LOCAL)
+_METERED = ModelTierCost(cost_type=EnumTierCostType.METERED, rate_per_1k_usd=1.0)
+
+
+@pytest.mark.parametrize(
+    ("second", "source"),
+    [
+        pytest.param(_FREE, "free_local", id="agree"),
+        pytest.param(_METERED, "no_cost_model", id="disagree"),
+        pytest.param(None, "no_cost_model", id="one-tier-unpriced"),
+    ],
+)
+def test_receipt_cost_of_a_backend_two_tiers_declare(
+    second: ModelTierCost | None, source: str
+) -> None:
+    registry = ModelDelegationConfig(tiers=(_tier("a", _FREE), _tier("b", second)))
+    with (
+        patch("omnimarket.pricing._load_routing_config", return_value=registry),
+        patch(
+            "omnimarket.nodes.node_workflow_gateway_effect.handlers."
+            "workflow_receipt_render._load_backend_tiers",
+            return_value={"shared": ("a", "b")},
+        ),
+    ):
+        receipt = render_workflow_receipt(
+            _row(terminal_route="shared", terminal_provider="p"), "ci-run-1"
+        )
+    assert receipt.cost_measurement_source == source
+    assert (receipt.cost_usd is None) == (source == "no_cost_model")

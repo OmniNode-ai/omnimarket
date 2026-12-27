@@ -62,6 +62,9 @@ class ModelLabFillTickOverlay(BaseModel):
     # OMN-27371: repo -> destination for repositories ruled no-new-work; absent in an older overlay, then empty.
     frozen_repos: Mapping[str, str] = Field(default_factory=dict)
     ledger_path: str
+    # The operator as the ticket read answers an assignee (the settings store's operator_id): a ticket assigned to anyone else is
+    # never placed. Empty, every assigned ticket is another principal's (OMN-19998).
+    operator_id: str = ""
     # Where the fill's work is read from, in goal order; replaces the retired approved-work list file. Transitional: an overlay
     # written before this key (the one on the overlays repository's main branch until its change merges) still loads, with the
     # key absent, and the pass refuses naming it; once that overlay has the key, this becomes a required key.
@@ -119,6 +122,7 @@ class ModelLabFillTickOverlay(BaseModel):
             ledger_path=ledger_path,
             approved_work_path=LIVE_WORK_LOCATOR,
             brief_dir=brief_dir,
+            operator_id=self.operator_id,
             parent=self.parent,
             parent_ticket=self.parent_ticket,
             authority_ruling=self.authority_ruling,

@@ -34,6 +34,7 @@ from omnimarket.nodes.node_board_truth_reconcile_effect.models.model_board_recon
 from omnimarket.nodes.node_board_truth_reconcile_effect.models.model_board_reconcile_output import (
     ModelBoardReconcileOutput,
 )
+from tests.helpers.file_rows_reader import FileRowsReader
 
 _INSTANT = datetime(2026, 8, 27, 11, 30, 0, tzinfo=UTC)
 _CORRELATION = UUID("00000000-0000-4000-8000-000000016732")
@@ -77,13 +78,19 @@ _TICKETS = (
 )
 
 
+def _handler_over(ledger: Path | None) -> HandlerBoardTruthReconcile:
+    handler = HandlerBoardTruthReconcile()
+    handler.rows_reader = FileRowsReader(ledger)
+    return handler
+
+
 def _reconcile(ledger_path: Path | None) -> ModelBoardReconcileOutput:
-    return HandlerBoardTruthReconcile().handle(
+    return _handler_over(ledger_path).handle(
         ModelBoardReconcileInput(
             correlation_id=_CORRELATION,
             evaluated_at=_INSTANT,
             staleness_days=3,
-            ledger_path=ledger_path,
+            ledger_window_hours=None if ledger_path is None else 720,
             tickets=_TICKETS,
         )
     )

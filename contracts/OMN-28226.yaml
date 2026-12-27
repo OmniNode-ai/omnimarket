@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28226"
+title: "A scheduled node with a refused declaration reads the settings once a minute, not every tick"
+summary: >-
+  A scheduled node is asked for its declaration on every runtime tick. When the read was refused the schedule gate read
+  the settings again on the next tick, and each read builds a settings store, an event loop and a connection. The gate now
+  holds a refused read for 60 seconds, raises the same refusal meanwhile and reads again after it, so a corrected setting
+  is picked up within 60 seconds plus one tick, without a restart. A declaration that loaded is read once, as before.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28226-refused-read-held"
+    statement: "A refused declaration is not read again on each tick, and a corrected one is picked up within a minute."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a scheduled node whose declaration is refused reads the settings once in a 60 second window and raises the same refusal on each tick in between -- falsifier: uv run pytest tests/handlers/test_schedule_gate.py -k \"not_read_again or reads_once_across_ticks\" -q in omnimarket fails at the merge base"
+      - id: "AC2"
+        statement: "AC2: a setting corrected after a refusal is picked up by the first tick 60 seconds or more after the refused read, without a restart -- falsifier: uv run pytest tests/handlers/test_schedule_gate.py -k corrected_setting -q in omnimarket fails when the refusal is held for longer than 60 seconds or for good"
+      - id: "AC3"
+        statement: "AC3: integrated: on a lab host at the pushed head, a real scheduled handler ticked once a second on the real clock over an overlay file runs within 61 seconds of the file being corrected -- falsifier: the pickup time read back from the running handler on a lab host at the pushed sha is above 61 seconds, or the handler runs before the file is corrected"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28226-held-refusal"
+    description: >-
+      Five reads of a refused gate and five ticks of a handler with no declaration read the settings once each; both fail
+      at the merge base, which reads five times.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/handlers/test_schedule_gate.py -q -n 0 --no-cov -p no:randomly -k 'not_read_again or reads_once_across_ticks'"
+        cwd: "."
+  - id: "dod-omn28226-corrected-setting"
+    description: >-
+      An overlay file missing a field is refused, corrected, still refused 59 seconds after the read and loaded at 60.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/handlers/test_schedule_gate.py -q -n 0 --no-cov -p no:randomly -k corrected_setting"
+        cwd: "."
+  - id: "dod-omn28226-real-clock-proxy"
+    description: >-
+      Hosted proxy for AC3: the real handler over a real overlay file on the real clock at a 2 second window; the lab
+      read at the shipped window is the unbound integration proof item below.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/handlers/test_schedule_gate.py -q -n 0 --no-cov -p no:randomly -k real_clock"
+        cwd: "."
+  - id: "dod-omn28226-integration-proof"
+    description: >-
+      Hosted CI runs the real-clock test with a 2 second window only, so only the local Done gate runs this unbound check:
+      the real C32 handler is ticked once a second on a lab host at the shipped 60 second window over an overlay file
+      corrected after the refused read, and the pickup time is read back.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
+          --lane omn-28226-proof -- env SCHEDULE_PICKUP_PROOF_SECONDS=60 uv run --frozen pytest
+          tests/handlers/test_schedule_gate.py -q -s --no-cov -n 0 -k real_clock
+        cwd: "."

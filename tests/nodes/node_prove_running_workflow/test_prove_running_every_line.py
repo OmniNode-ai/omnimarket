@@ -224,6 +224,11 @@ KEYS = [f"omnimarket#{7000 + i}" for i in range(LINES)]
 
 
 def _rows(many_lines: dict[str, Path]) -> list[str]:
+    """The line rows: every row but the pass summaries."""
+    return [r for r in _all_rows(many_lines) if " | case=pass-summary | " not in r]
+
+
+def _all_rows(many_lines: dict[str, Path]) -> list[str]:
     return many_lines["ledger"].read_text(encoding="utf-8").splitlines()
 
 
@@ -265,7 +270,7 @@ async def test_a_change_that_never_runs_is_blocked_with_its_owner_or_one_next_st
             assert result.results[key] == "next-step"
 
 
-async def test_a_second_batch_answers_each_started_line_from_the_earlier_workflow(
+async def test_a_second_batch_counts_each_started_line_in_its_summary_row(
     env: WorkflowEnvironment,
     many_lines: dict[str, Path],
     monkeypatch: pytest.MonkeyPatch,
@@ -275,15 +280,14 @@ async def test_a_second_batch_answers_each_started_line_from_the_earlier_workflo
         await _run_batch(env.client, "batch-first")
         second = await _run_batch(env.client, "batch-second")
     assert second.started == ()
-    assert second.lines_read == second.results_written == LINES
-    rows = [r for r in _rows(many_lines) if "batch=batch-second" in r]
-    assert_one_row_each(rows, KEYS)
-    for row in rows:
-        assert " | case=already-started | " in row
-        assert " | earlier_status=COMPLETED | earlier_outcome=alarm | " in row
+    assert second.lines_read == LINES
+    assert second.results_written == 0
+    (summary,) = [r for r in _all_rows(many_lines) if "batch=batch-second" in r]
+    assert " | case=pass-summary | " in summary
+    assert f" | already_ended={LINES} | " in summary
 
 
-async def test_a_line_whose_merge_sha_is_unread_still_gets_its_row(
+async def test_a_line_whose_merge_sha_is_unread_is_counted_in_the_summary_row(
     env: WorkflowEnvironment, many_lines: dict[str, Path], tmp_path: Path
 ) -> None:
     unread = (
@@ -321,23 +325,11 @@ async def test_a_line_whose_merge_sha_is_unread_still_gets_its_row(
     )
     async with _worker(env.client):
         result = await _run_batch(env.client, "batch-unread")
-    assert result.lines_read == result.results_written == 4
-    assert result.read_changes == 2
-    rows = _rows(many_lines)
-    keys = [
-        "omnimarket#7000",
-        "omnimarket#7001",
-        "omnibase_infra#5990",
-        "omnibase_infra#5991",
-    ]
-    assert_one_row_each(rows, keys)
-    (blocked,) = [r for r in rows if "pr=omnibase_infra#5990 " in r]
-    assert " | result=blocked | " in blocked
-    assert " | owner=infra-owner | " in blocked
-    assert " | case=merge-sha-unread | " in blocked
-    (step,) = [r for r in rows if "pr=omnibase_infra#5991 " in r]
-    assert " | result=next-step | " in step
-    assert " | next_step=install-the-unit | " in step
+    assert result.lines_read == 4
+    assert result.read_changes == result.results_written == 2
+    assert_one_row_each(_rows(many_lines), ["omnimarket#7000", "omnimarket#7001"])
+    (summary,) = [r for r in _all_rows(many_lines) if " | case=pass-summary | " in r]
+    assert " | unresolved=2 | " in summary
 
 
 def _answer(running: bool) -> ModelProveRunningAnswer:
@@ -513,7 +505,9 @@ async def test_the_workflow_starts_no_claude_agent_for_any_change(
     async with _worker(env.client):
         await _run_batch(env.client, "batch-no-agent-1")
         result = await _run_batch(env.client, "batch-no-agent-2")
-    assert result.lines_read == result.results_written == LINES
+    assert result.lines_read == LINES
+    assert result.summary is not None
+    assert result.summary.already_ended == LINES
     processes = [s for s in spawns if s and s[0] != "agent-calls"]
     assert (
         len(processes) > LINES

@@ -12,6 +12,7 @@ nothing.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import subprocess
 import uuid
@@ -47,6 +48,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LOADED_AT_PREFIX,
+    LaneQueueInputError,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
     ModelFloorBackfillRequest,
@@ -60,8 +62,16 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill imp
 from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_tick import (
     ProtocolFloorDecision,
     ProtocolFloorKeeper,
+    ProtocolOpenChangeStep,
     ProtocolQueueBackfill,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_history import (
+    JobHistoryReader,
+    ended_jobs,
+    record_read,
+)
+
+_LOG = logging.getLogger(__name__)
 
 ALARM_CONDITION = "lane_fill_under_floor"
 ALARM_SUBJECT = "lab-fill"
@@ -69,6 +79,8 @@ STATE_FILE = "under-floor.json"
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 #: The registry root that holds the clones a site is derived from.
 CLONES_ENV = "OMNI_HOME"
+#: The backfill's skips that the pass names line by line (OMN-28285).
+_NAMED_SKIPS = frozenset({"two-unchanged-jobs", "no-criteria"})
 _TICKET = re.compile(r"(?<![\w-])OMN-\d+")
 _SNAPSHOT_NAME = re.compile(r"linear-\d{4}-\d{2}-\d{2}\.json")
 
@@ -83,7 +95,7 @@ class SnapshotUnreadError(Exception):
     """The ticket snapshot could not be read; the text is the reason."""
 
 
-def _newest_snapshot(
+def newest_snapshot(
     directories: tuple[Path, ...], now: datetime, max_age_s: int
 ) -> Path:
     """The newest ``linear-<date>.json`` of the declared directories, readable and fresh."""
@@ -111,7 +123,7 @@ def _newest_snapshot(
     return newest
 
 
-def _read_snapshot(path: Path) -> ModelFloorSnapshot:
+def read_ticket_snapshot(path: Path) -> ModelFloorSnapshot:
     try:
         read = json.loads(path.read_text(encoding="utf-8"))
         written = datetime.fromtimestamp(path.stat().st_mtime, UTC)
@@ -140,7 +152,12 @@ def _watcher_unread(env: Mapping[str, str]) -> str:
 Bound = Callable[[], float]
 
 
-def _git(clone: Path, bound: Bound, *args: str) -> str:
+def log_step(name: str) -> None:
+    """A step run in the pass's own process has no one to tell but the debug log."""
+    _LOG.debug("floor step part %s", name)
+
+
+def read_clone(clone: Path, bound: Bound, *args: str) -> str:
     """One read of a clone. The pod's clones belong to the host's user, so the clone is named safe for this call."""
     done = subprocess.run(
         ["git", "-C", str(clone), "-c", f"safe.directory={clone}", *args],
@@ -159,14 +176,14 @@ def _git(clone: Path, bound: Bound, *args: str) -> str:
 def _base_ref(clone: Path, bound: Bound) -> str:
     """The clone's default branch as ``origin/<branch>``."""
     try:
-        return _git(
+        return read_clone(
             clone, bound, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"
         ).strip()
     except OSError:
         pass
     for ref in ("origin/dev", "origin/main"):
         try:
-            _git(clone, bound, "rev-parse", "-q", "--verify", ref)
+            read_clone(clone, bound, "rev-parse", "-q", "--verify", ref)
         except OSError:
             continue
         return ref
@@ -178,13 +195,13 @@ def _read_repo(
 ) -> ModelSiteRepo:
     ref = _base_ref(clone, bound)
     tree = frozenset(
-        _git(clone, bound, "ls-tree", "-r", "-z", "--name-only", ref).split("\0")
+        read_clone(clone, bound, "ls-tree", "-r", "-z", "--name-only", ref).split("\0")
     ) - {""}
     baseline: set[str] = set()
     for name in settings.shrink_only_baselines:
         if name in tree:
-            baseline |= load_baseline(_git(clone, bound, "show", f"{ref}:{name}"))
-    log = _git(
+            baseline |= load_baseline(read_clone(clone, bound, "show", f"{ref}:{name}"))
+    log = read_clone(
         clone,
         bound,
         "-c",
@@ -272,8 +289,8 @@ def _site_repos(
 def _queued_tickets(queue: HandlerFloorFillWorkQueue) -> tuple[str, ...]:
     """The ticket cell of every line the queue holds, in any state."""
     named: set[str] = set()
-    for name in queue.rows():
-        cells = (queue.document(name) or "").split("\t")
+    for document in queue.documents().values():
+        cells = document.split("\t")
         if len(cells) > 1:
             named.add(cells[1])
     return tuple(sorted(named))
@@ -341,14 +358,32 @@ def floor_keeper(
     backfill: ProtocolQueueBackfill,
     *,
     ends: datetime,
+    open_changes_step: ProtocolOpenChangeStep | None = None,
+    job_history: JobHistoryReader | None = None,
+    step: Callable[[str], None] = log_step,
 ) -> ProtocolFloorKeeper:
-    """The floor step of one pass, which has until ``ends``."""
+    """The floor step of one pass, which has until ``ends``.
+
+    ``open_changes_step`` stores the lines of open red or conflicting pull requests first, at or over the floor too
+    (OMN-28003 AC10). ``step`` is told the name of each part (``FLOOR_STEPS``) as it starts.
+    """
     settings = ModelFloorBackfillSettings.model_validate(
         load_packaged_contract_section("node_lane_fill_tick_effect", "floor_backfill")
     )
     state_file = state_dir / STATE_FILE
 
     def keep(reading: ModelFloorBackfillRequest, /) -> ModelFloorBackfillResult:
+        opened: tuple[str, ...] = ()
+        open_skipped: dict[str, int] = {}
+        open_unread: tuple[str, ...] = ()
+        if open_changes_step is not None and not reading.refusal:
+            step("open-changes")
+            until = ends - timedelta(seconds=settings.store_reserve_s)
+            if (until - now()).total_seconds() >= settings.derive_min_s:
+                opened, skipped_open, open_unread = open_changes_step(
+                    reading.claimed_tickets, until, reading.floor
+                )
+                open_skipped = {f"open-{k}": v for k, v in skipped_open.items()}
         state = _load_state(state_file)
         attempted = bool(state.get("attempted"))
         delivered = bool(state.get("delivered"))
@@ -363,7 +398,12 @@ def floor_keeper(
             elif state:
                 _save_state(state_file, 0, attempted=False, delivered=False)
             return ModelFloorBackfillResult(
-                count=reading.count, floor=reading.floor, passes_under=0
+                count=reading.count,
+                floor=reading.floor,
+                passes_under=0,
+                stored=opened,
+                skipped=open_skipped,
+                unread=open_unread,
             )
 
         unread: list[str] = []
@@ -379,10 +419,11 @@ def floor_keeper(
                 f"skipped: {max(0, left)}s left, under the {settings.derive_min_s}s "
                 "the derivation needs"
             )
+        step("snapshot")
         try:
-            path = _newest_snapshot(snapshot_dirs, now(), settings.snapshot_max_age_s)
+            path = newest_snapshot(snapshot_dirs, now(), settings.snapshot_max_age_s)
             if derive:
-                snapshot = _read_snapshot(path)
+                snapshot = read_ticket_snapshot(path)
         except SnapshotUnreadError as exc:
             unread.append(f"linear-snapshot: {exc}")
         if watcher := _watcher_unread(env):
@@ -390,6 +431,7 @@ def floor_keeper(
         if reading.refusal:
             unread.append(f"fill-pass: refused {reading.refusal}")
         if snapshot is not None:
+            step("queued-tickets")
             try:
                 queued = _queued_tickets(queue)
             except (OSError, ValueError, RuntimeError) as exc:
@@ -397,6 +439,7 @@ def floor_keeper(
                 snapshot = None
         repos: tuple[ModelSiteRepo, ...] = ()
         if snapshot is not None:
+            step("clone-reads")
             repos, unread_repos, cut_at = _site_repos(
                 env, settings, lambda: (derive_until - now()).total_seconds()
             )
@@ -405,6 +448,28 @@ def floor_keeper(
                 snapshot = None
                 deadline = f"skipped: the clone reads ran out of time at {cut_at}"
 
+        jobs: dict[str, Any] = {}
+        if snapshot is not None and job_history is not None:
+            step("job-history")
+            try:
+                jobs = ended_jobs(
+                    job_history(
+                        now() - timedelta(seconds=settings.history_lookback_s),
+                        # The derivation keeps the time it needs, however slow the ledger is.
+                        min(
+                            settings.history_read_max_s,
+                            (derive_until - now()).total_seconds()
+                            - settings.derive_min_s,
+                        ),
+                    ),
+                    queue,
+                    settings.history_one_job_s,
+                )
+            except (LaneQueueInputError, OSError, ValueError, RuntimeError) as exc:
+                # With no history every line is derived, and the pass says why.
+                unread.append(f"job-history: {exc}"[:200])
+
+        step("derive")
         plan = decision.handle(
             ModelFloorPlanRequest(
                 reading=reading,
@@ -415,6 +480,7 @@ def floor_keeper(
                 queued_tickets=queued,
                 unread=tuple(unread),
                 repos=repos,
+                ended_jobs=jobs,
                 out_of_time=lambda: now() >= derive_until,
             )
         )
@@ -423,18 +489,29 @@ def floor_keeper(
 
         skipped: Counter[str] = Counter(plan.skipped)
         accepted: dict[str, str] = {}
+        named: list[str] = []
         open_changes = watcher_open_changes_reader(env)
         try:
             candidates: list[str] = []
             if plan.facts is not None:
                 derived = backfill.handle(plan.facts)
                 skipped.update(each.reason for each in derived.skipped)
+                named = [
+                    f"ticket={each.ticket} reason={each.reason}"
+                    + (f" line={each.row_id}" if each.row_id else "")
+                    for each in derived.skipped
+                    if each.reason in _NAMED_SKIPS
+                ]
                 candidates = [line.tsv for line in derived.lines]
+            step("store")
             for line in candidates:
                 if len(accepted) >= reading.floor - reading.count:
                     break
                 taken, refused = split_lines(
-                    line, require_read_at=True, open_changes=open_changes
+                    line,
+                    require_read_at=True,
+                    open_changes=open_changes,
+                    umbrella_tickets=queue.umbrella_tickets,
                 )
                 if refused:
                     skipped["intake-refused"] += 1
@@ -444,10 +521,19 @@ def floor_keeper(
                 loaded = now().astimezone(UTC).strftime(_STAMP)
                 for lane in accepted:
                     queue.put_document(LOADED_AT_PREFIX + lane, loaded)
+                    cells = accepted[lane].split("\t")
+                    record_read(
+                        queue,
+                        lane,
+                        cells[1],
+                        cells[5].replace("\\n", "\n"),
+                        loaded,
+                    )
         except (OSError, ValueError, RuntimeError, NodeOverlayError) as exc:
             accepted = {}
             unread.append(f"lane-queue: {type(exc).__name__}: {exc}"[:200])
 
+        step("alarm")
         alarm, failure = "", ""
         if plan.alarm_detail:
             attempted = True
@@ -463,15 +549,27 @@ def floor_keeper(
             count=reading.count,
             floor=reading.floor,
             passes_under=plan.passes_under,
-            stored=tuple(accepted),
-            skipped=dict(skipped),
-            unread=tuple(unread),
+            stored=(*opened, *accepted),
+            skipped={**open_skipped, **skipped},
+            unread=(*open_unread, *unread),
             alarm=alarm,
             alarm_failure=failure,
             deadline=deadline,
+            skipped_lines=tuple(named),
         )
 
     return keep
 
 
-__all__ = ["ALARM_CONDITION", "STATE_FILE", "Deliver", "floor_keeper", "send_alarm"]
+__all__ = [
+    "ALARM_CONDITION",
+    "CLONES_ENV",
+    "STATE_FILE",
+    "Deliver",
+    "SnapshotUnreadError",
+    "floor_keeper",
+    "newest_snapshot",
+    "read_clone",
+    "read_ticket_snapshot",
+    "send_alarm",
+]

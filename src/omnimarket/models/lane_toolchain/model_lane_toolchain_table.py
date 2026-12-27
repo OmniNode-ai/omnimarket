@@ -69,6 +69,8 @@ class ModelLaneToolchainTable(BaseModel):
     tools: dict[str, ModelToolchainTool]
     # Host name -> the tools its lanes need, in install order.
     hosts: dict[str, tuple[str, ...]]
+    # Tools every host row needs; each is appended to the rows that do not list it.
+    every_host: tuple[str, ...] = ()
     # The tools every host's capacity advertisement probes whatever the host overlay's own probe list names, so a unit that
     # needs one (the lab hosts table's ``repo_tools``) finds it advertised where the host has it.
     advertised: tuple[str, ...] = ()
@@ -79,6 +81,17 @@ class ModelLaneToolchainTable(BaseModel):
         if unknown:
             raise ValueError(f"advertised names undeclared tools: {unknown}")
         return self
+
+    @model_validator(mode="before")
+    @classmethod
+    def _rows_carry_every_host_tools(cls, data: object) -> object:
+        if not isinstance(data, dict) or not data.get("every_host"):
+            return data
+        rows = {
+            host: (*names, *(t for t in data["every_host"] if t not in names))
+            for host, names in (data.get("hosts") or {}).items()
+        }
+        return {**data, "hosts": rows}
 
     @model_validator(mode="after")
     def _hosts_name_declared_tools(self) -> Self:

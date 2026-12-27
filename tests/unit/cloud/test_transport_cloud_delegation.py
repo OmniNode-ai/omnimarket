@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Callable
 
 import httpx
 import pytest
@@ -246,6 +247,147 @@ def test_a_429_on_submit_is_surfaced_immediately_and_never_retried() -> None:
 
     assert excinfo.value.error_code == EnumCoreErrorCode.QUOTA_EXCEEDED
     assert len(calls) == 1
+
+
+def _rate_window_body(limit: int = 30, window: str = "minute") -> dict[str, object]:
+    """The gateway's per-tenant request-rate refusal, which sends no Retry-After."""
+    return {
+        "detail": "rate limit exceeded",
+        "metric": "api_requests",
+        "window": window,
+        "limit": limit,
+        "used": limit,
+    }
+
+
+def _submit_handler(
+    refusals: list[httpx.Response], calls: list[int]
+) -> Callable[[httpx.Request], httpx.Response]:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/workflows/contracts":
+            return httpx.Response(404, json={"detail": "Not Found"})
+        calls.append(1)
+        if refusals:
+            return refusals.pop(0)
+        return httpx.Response(202, json=_ack_body())
+
+    return handler
+
+
+def test_a_per_minute_429_on_submit_is_followed_by_the_accepted_resend() -> None:
+    """No seam injected: the call a customer's command makes gets the 202."""
+    calls: list[int] = []
+    refusals = [
+        httpx.Response(429, headers={"Retry-After": "0"}, json=_rate_window_body())
+    ]
+
+    ack = _client(_submit_handler(refusals, calls)).submit(
+        prompt="p", task_type="summarization", max_tokens=None
+    )
+
+    assert str(ack.workflow_id) == _WORKFLOW_ID
+    assert len(calls) == 2
+
+
+def test_a_per_minute_429_on_submit_is_waited_out_and_sent_again() -> None:
+    """OMN-27346: a submission refused by the rate window was never accepted."""
+    calls: list[int] = []
+    clock = _FakeClock()
+    refusals = [httpx.Response(429, json=_rate_window_body())]
+
+    ack = _client(_submit_handler(refusals, calls)).submit(
+        prompt="p",
+        task_type="summarization",
+        max_tokens=None,
+        sleep_fn=clock.sleep,
+        monotonic_fn=clock.monotonic,
+        jitter_fn=lambda: 0.0,
+    )
+
+    assert str(ack.workflow_id) == _WORKFLOW_ID
+    assert len(calls) == 2
+    assert clock.slept == [1.5]
+
+
+def test_a_per_minute_429_past_the_submit_budget_says_how_long_it_waited() -> None:
+    calls: list[int] = []
+    clock = _FakeClock()
+    refusals = [httpx.Response(429, json=_rate_window_body()) for _ in range(20)]
+
+    with pytest.raises(CloudDelegationThrottledError) as excinfo:
+        _client(_submit_handler(refusals, calls)).submit(
+            prompt="p",
+            task_type="summarization",
+            max_tokens=None,
+            budget_seconds=10.0,
+            sleep_fn=clock.sleep,
+            monotonic_fn=clock.monotonic,
+            jitter_fn=lambda: 0.0,
+        )
+
+    assert excinfo.value.error_code == EnumCoreErrorCode.QUOTA_EXCEEDED
+    assert clock.now == 10.0
+    assert "per-minute request limit" in str(excinfo.value)
+    assert "waited 10s" in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _rate_window_body(limit=0),
+        _rate_window_body(window="month"),
+        {"detail": "rate limit exceeded", "limit": 30},
+    ],
+)
+def test_a_429_that_no_wait_can_clear_is_not_retried(
+    body: dict[str, object],
+) -> None:
+    calls: list[int] = []
+    clock = _FakeClock()
+
+    with pytest.raises(CloudDelegationThrottledError):
+        _client(_submit_handler([httpx.Response(429, json=body)], calls)).submit(
+            prompt="p",
+            task_type="summarization",
+            max_tokens=None,
+            sleep_fn=clock.sleep,
+            monotonic_fn=clock.monotonic,
+        )
+
+    assert len(calls) == 1
+    assert clock.slept == []
+
+
+def test_the_poll_budget_is_spent_by_what_the_submit_waited() -> None:
+    """One delegation has one budget, not one for the submit and one for the poll."""
+    clock = _FakeClock()
+    refusals = [
+        httpx.Response(429, headers={"Retry-After": "12"}, json=_rate_window_body())
+    ]
+    submit = _submit_handler(refusals, [])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/status"):
+            return httpx.Response(200, json=_status_body("running"))
+        return submit(request)
+
+    client = _client(handler)
+    client.submit(
+        prompt="p",
+        task_type="summarization",
+        max_tokens=None,
+        sleep_fn=clock.sleep,
+        monotonic_fn=clock.monotonic,
+    )
+    with pytest.raises(ModelOnexError):
+        client.poll_until_terminal(
+            _WORKFLOW_ID,
+            deadline_seconds=20.0,
+            sleep_fn=clock.sleep,
+            monotonic_fn=clock.monotonic,
+        )
+
+    assert clock.now == 20.0
 
 
 def test_a_429_on_receipt_retrieval_past_its_budget_is_a_refusal() -> None:

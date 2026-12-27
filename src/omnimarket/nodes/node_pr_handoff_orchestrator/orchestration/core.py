@@ -36,6 +36,7 @@ from omnimarket.models.pr_handoff import (
     ModelPrHandoffDecisionRequest,
     ModelPrHandoffFailed,
     ModelPrHandoffHandedOff,
+    ModelPrHandoffLandingScopeOverlay,
     ModelPrHandoffLedgerAppendCommand,
     ModelPrHandoffLedgerAppended,
     ModelPrHandoffRequested,
@@ -152,7 +153,7 @@ class PrHandoffPorts:
     review_status: ProtocolPrHandoffReviewStatusReader = field(
         default_factory=NoReviewStatus
     )
-    landing_scope: tuple[str, ...] | None = None
+    landing_scope: ModelPrHandoffLandingScopeOverlay | None = None
     landing_scope_problem: str | None = None
 
 

@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28148"
+title: "A delegation run a runtime stop interrupts is taken up again, not ended as failed"
+summary: >-
+  This change delivers AC7 in the delegate-skill handler. AC1 to AC6, the declared question set, are delivered by
+  the contract of the same ticket in the infrastructure repository and are not touched here. It takes effect where
+  the claim store outlives the pod and the bus delivers a cancelled record again.
+delivers: ["AC7"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28148-hand-back"
+    statement: "a run a runtime stop interrupts is handed back and ends once, with one answer"
+    acceptance:
+      - id: "AC7"
+        statement: "AC7: a delegation run a runtime stop interrupts is not ended as failed; the next runtime takes it up under the same run id and it ends once, with one answer, and no finished inference runs again -- falsifier: uv run pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_hand_back_omn28148.py -q fails at the merge base"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28148-hand-back"
+    description: >-
+      Runs in flight are cancelled as a stopping bus cancels them, then delivered again to a second handler instance
+      over one claim store. Each ends once with one answer and one model call. Five of the six cases fail at the
+      merge base.
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_hand_back_omn28148.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28148-hand-back-needs-a-redelivering-bus"
+    description: >-
+      On a bus without the module that delivers a cancelled delivery again, an interrupted run keeps the typed
+      runtime_shutdown ending and nothing is handed back, so no run is left without a terminal.
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_hand_back_omn28148.py -q --no-cov -p no:randomly -k a_bus_that_drops"
+        cwd: "."
+  - id: "dod-omn28148-losing-claim-waits"
+    description: >-
+      The next runtime gets the command while the first one still runs it. The delivery that lost the claim keeps
+      the record until the first answers or hands the run back, then takes it up: one answer and one model call.
+      The take-up case fails without the change.
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegate_skill_orchestrator/test_losing_claim_waits_omn27775.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28148-hand-back-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the delegate-skill node's tests run through the lab work unit. It binds no
+      acceptance criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28148 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator -q --no-cov -p no:randomly"
+        cwd: "."

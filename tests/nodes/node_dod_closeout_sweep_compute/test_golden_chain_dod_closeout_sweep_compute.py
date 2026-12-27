@@ -37,6 +37,9 @@ from omnimarket.models.dod_closeout_sweep import (
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
     HandlerDodCloseoutSweep,
 )
+from tests.nodes.node_dod_closeout_sweep_compute.clear_guard_facts import (
+    with_clear_facts,
+)
 from tests.runtime_local_compat import RuntimeLocal
 
 pytestmark = pytest.mark.unit
@@ -73,7 +76,9 @@ TERMINAL_OK = (
 
 
 def decide(**fields: Any) -> ModelDodCloseoutDecisionResult:
-    return HANDLER.handle(ModelDodCloseoutDecisionRequest.model_validate(fields))
+    return HANDLER.handle(
+        ModelDodCloseoutDecisionRequest.model_validate(with_clear_facts(fields))
+    )
 
 
 def precheck(rows: list[str], **fields: Any) -> ModelDodCloseoutDecisionResult:
@@ -622,7 +627,7 @@ def test_error_chain_refuses_before_the_handler_runs(
     payload: dict[str, Any], message: str
 ) -> None:
     with pytest.raises(ValidationError, match=message):
-        ModelDodCloseoutDecisionRequest.model_validate(payload)
+        ModelDodCloseoutDecisionRequest.model_validate(with_clear_facts(payload))
 
 
 # --- golden chain over the in-memory bus ----------------------------------------
@@ -631,7 +636,7 @@ def test_error_chain_refuses_before_the_handler_runs(
 async def _run(tmp_path: Path, payload: dict[str, Any]) -> RuntimeLocal:
     tmp_path.mkdir(parents=True, exist_ok=True)
     input_path = tmp_path / "request.json"
-    input_path.write_text(json.dumps(payload))
+    input_path.write_text(json.dumps(with_clear_facts(payload)))
     runtime = RuntimeLocal(
         workflow_path=NODE_DIR / "contract.yaml",
         input_path=input_path,
@@ -707,7 +712,7 @@ async def test_error_chain_over_the_bus_fails_without_a_result(tmp_path: Path) -
         "tickets": [_ticket("OMN-1", state_type="completed")],
     }
     input_path = refused_dir / "request.json"
-    input_path.write_text(json.dumps(payload))
+    input_path.write_text(json.dumps(with_clear_facts(payload)))
     refused = RuntimeLocal(
         workflow_path=NODE_DIR / "contract.yaml",
         input_path=input_path,
@@ -1195,14 +1200,16 @@ def test_report_refuses_a_friction_that_would_break_the_ledger_row() -> None:
     for bad in ("a | b", "a\nb"):
         with pytest.raises(ValidationError, match="friction is one ledger cell"):
             ModelDodCloseoutDecisionRequest.model_validate(
-                {
-                    "kind": "report",
-                    "date": DATE,
-                    "project_id": UUID_A,
-                    "scope_counts": SCOPE_COUNTS,
-                    "chunk_results": [],
-                    "friction": bad,
-                }
+                with_clear_facts(
+                    {
+                        "kind": "report",
+                        "date": DATE,
+                        "project_id": UUID_A,
+                        "scope_counts": SCOPE_COUNTS,
+                        "chunk_results": [],
+                        "friction": bad,
+                    }
+                )
             )
 
 
@@ -1246,13 +1253,15 @@ def test_report_refuses_inconsistent_chunk_results(
 ) -> None:
     with pytest.raises(ValidationError, match=message):
         ModelDodCloseoutDecisionRequest.model_validate(
-            {
-                "kind": "report",
-                "date": DATE,
-                "project_id": UUID_A,
-                "scope_counts": SCOPE_COUNTS,
-                "chunk_results": chunks,
-            }
+            with_clear_facts(
+                {
+                    "kind": "report",
+                    "date": DATE,
+                    "project_id": UUID_A,
+                    "scope_counts": SCOPE_COUNTS,
+                    "chunk_results": chunks,
+                }
+            )
         )
 
 
@@ -1347,7 +1356,7 @@ def test_error_chain_refuses_flip_and_report_requests(
     payload: dict[str, Any], message: str
 ) -> None:
     with pytest.raises(ValidationError, match=message):
-        ModelDodCloseoutDecisionRequest.model_validate(payload)
+        ModelDodCloseoutDecisionRequest.model_validate(with_clear_facts(payload))
 
 
 @pytest.mark.asyncio

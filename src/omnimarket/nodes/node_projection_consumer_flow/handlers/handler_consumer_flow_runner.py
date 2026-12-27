@@ -27,6 +27,10 @@ from uuid import UUID
 
 import yaml
 
+from omnimarket.enums.enum_projection_noop_reason import (
+    NOOP_REASON_KEY,
+    EnumProjectionNoopReason,
+)
 from omnimarket.models.model_projection_request import ModelProjectionRequest
 from omnimarket.nodes.node_projection_consumer_flow.dispatch_session import (
     DispatchSession,
@@ -369,11 +373,22 @@ class ConsumerFlowProjectionWriter(BaseProjectionRunner):
         """
         await self._ensure_connected()
         written, refused = await self._project_window_with_refusals(topic, data, meta)
-        return {
+        result: dict[str, Any] = {
             "rows_upserted": len(written),
             "flow_rows": written,
             "rows_refused_by_ordering_guard": refused,
         }
+        # A runtime with no attached consumer sends such a window, no flow row
+        # is owed, and any produce_deltas were still written (OMN-19812).
+        flow_window = data.get("flow_window")
+        if (
+            flow_window is not None
+            and not flow_window.get("consumer_deltas")
+            and not written
+            and refused == 0
+        ):
+            result[NOOP_REASON_KEY] = EnumProjectionNoopReason.SKIPPED.value
+        return result
 
     async def project_event(
         self, topic: str, data: dict[str, Any], meta: MessageMeta

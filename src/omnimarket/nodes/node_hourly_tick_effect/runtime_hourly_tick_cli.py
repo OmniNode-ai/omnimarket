@@ -74,6 +74,24 @@ def build_record_from_files(
     return build_record_request(prepared, sweep_file.read_text(), fire_id)
 
 
+def dry_run_contradiction(
+    flag: bool, raw: str | None, request: ModelHourlyTickRequest
+) -> str | None:
+    """Why the flag and the typed request disagree; the flag neither wins nor vanishes."""
+    if not flag or not raw or request.dry_run:
+        return None
+    written = json.loads(raw)
+    named = [
+        f'"{key}": {json.dumps(written[key])}'
+        for key in ("dry_run", "dryRun")
+        if key in written
+    ]
+    said = (
+        f"has {named[0]}" if named else "leaves out dry_run (dryRun), which means false"
+    )
+    return f"hourly-tick: --dry-run is true but the request {said}"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -102,7 +120,20 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="With --record: print the request, dispatch none",
     )
+    parser.add_argument(
+        "--state-store",
+        choices=("ledger", "files"),
+        default="ledger",
+        help="Where prepare keeps the tick's state",
+    )
+    parser.add_argument(
+        "--then",
+        nargs=argparse.REMAINDER,
+        help="The model command, run in place of this process only when prepare asks for a sweep",
+    )
     args = parser.parse_args(argv)
+    if args.then is not None and (not args.then or args.record or not args.fire_id):
+        parser.error("--then needs a command and --fire-id, and is prepare only")
     if args.input and args.request_json:
         parser.error("choose --input or --request-json")
     if args.record and (
@@ -132,9 +163,15 @@ def main(argv: list[str] | None = None) -> int:
             ModelHourlyTickRequest.model_validate_json(raw)
             if raw
             else ModelHourlyTickRequest(
-                fire_id=args.fire_id, dry_run=args.dry_run, skip_sweep=args.skip_sweep
+                fire_id=args.fire_id,
+                dry_run=args.dry_run,
+                skip_sweep=args.skip_sweep,
+                state_store=args.state_store,
             )
         )
+        contradiction = dry_run_contradiction(args.dry_run, raw, request)
+        if contradiction:
+            parser.error(contradiction)
     root = request.registry_root or (Path(root_value) if root_value else None)
     if root is None:
         raise ValueError("hourly-tick: set OMNI_HOME")
@@ -148,11 +185,33 @@ def main(argv: list[str] | None = None) -> int:
     result = dispatch(request, evidence)
     if request.operation == "prepare" and request.fire_id and not request.dry_run:
         keep_prepared_result(root, request.fire_id, result)
+    if args.then:
+        if request.dry_run:
+            sys.stdout.write("hourly-tick: dry run: no model started\n")
+            return 0
+        return start_model(result, args.then)
     sys.stdout.write(
         json.dumps(result.model_dump(mode="json", by_alias=True), separators=(",", ":"))
         + "\n"
     )
     return 0
+
+
+def start_model(result: ModelHourlyTickResult, command: list[str]) -> int:
+    """Become the model command when a sweep is asked for; otherwise start nothing."""
+    found = result.new_comments
+    counts = (
+        "comments not read"
+        if found is None
+        else f"new comments {found.total}, without actor line {found.unattributed}"
+    )
+    if result.sweep_request is None:
+        sys.stdout.write(f"hourly-tick: no model started; {counts}\n")
+        return 0
+    sys.stdout.write(f"hourly-tick: starting the model; {counts}\n")
+    sys.stdout.flush()
+    os.execvp(command[0], command)
+    return 0  # reached only when a test replaces execvp
 
 
 if __name__ == "__main__":

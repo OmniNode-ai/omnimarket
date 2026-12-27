@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: MIT
 # ONEX Node Contract - onex Update Effect (OMN-25070)
 #
-# `onex update`: updates the uv-installed customer package omninode-onex in place. It reads the installed version from
-# the tool environment and the latest release from the package index, shows what changes, runs uv tool install with
-# --no-build, checks the new onex starts and restarts a dashboard that was running. In ~/.onex it writes only install.log
-# (uv's lines and the package changes), never settings or login.
+# `onex update`: updates the uv-installed customer package omninode-onex. It reads the installed version from the tool
+# environment and the latest release from the package index, shows what changes, and lets uv tool install with --no-build
+# prepare the new onex in a folder of its own. Only when that one starts it takes the place of the installed onex, in a
+# single step (OMN-26620 AC228). It restarts a dashboard that was running. In ~/.onex it writes only install.log (uv's
+# lines and the package changes), never settings or login.
 name: node_onex_update_effect
 contract_name: node_onex_update_effect
 node_name: node_onex_update_effect
@@ -16,8 +17,9 @@ lifecycle: experimental
 runtime_profiles: []
 
 description: >
-  Updates the customer's uv-installed omninode-onex in place: plans from the installed version and the package index,
-  installs the target with uv, verifies it, keeps packages the person added, and restarts a running dashboard. An onex
+  Updates the customer's uv-installed omninode-onex: plans from the installed version and the package index, lets uv
+  prepare the target beside the installed onex, verifies it, puts it in place in a single step, keeps packages the person
+  added, and restarts a running dashboard. An update that is stopped or fails leaves the installed onex as it was. An onex
   installed any other way is refused and left as it is, and a version is never moved backwards.
 
 handler:
@@ -46,6 +48,23 @@ runtime_dispatch:
     command: onex update
     owner: OmniNode Platform Team
 
+# Bounds of an update, in seconds (OMN-26620 AC228): when it says why it takes so long, what a stopped program gets to end
+# by itself before it is ended by force, how often a running program is looked at, and how long an update that has every
+# file waits for another installation to end. How long the steps after the last byte take, as the time left counts them, and
+# how many bytes a second onex loads at most while it loads a new version ahead (AC231, AC234).
+update_bounds:
+  explain_after_seconds: 60
+  end_seconds: 5
+  look_every_seconds: 0.2
+  wait_for_another_seconds: 60
+  finish_seconds: 6
+  # What the new onex gets to write the commands for Tab, for each shell that has them.
+  completion_seconds: 15
+  quiet_bytes_a_second: 1000000
+  # A speed is measured over so many seconds, and said after so many.
+  speed_over_seconds: 5
+  speed_after_seconds: 1
+
 descriptor:
   node_archetype: effect
   purity: effectful
@@ -71,10 +90,18 @@ env_dependencies:
     required: false
     default: ""
     description: "Set by continuous-integration runners. When set, onex update shows no live progress line. Unset: live progress when stdout is a terminal."
+  SUDO_USER:
+    required: false
+    default: ""
+    description: "Who started a program with sudo; sudo sets it. onex update refuses to run as root for somebody else: the files of their onex would belong to root. Unset: nobody used sudo, and root may update its own onex, as in a container."
   NO_COLOR:
     required: false
     default: ""
     description: "The no-colour convention. When set, onex update writes no colour. Unset: colour when the progress line is live."
+  XDG_CONFIG_HOME:
+    required: false
+    default: "~/.config"
+    description: "The folder of fish's settings, where onex update renews the file that finishes onex's commands with Tab. Unset or empty: ~/.config."
 
 metadata:
   transport_type: http

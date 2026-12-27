@@ -4,8 +4,10 @@
 
 One persistent unit serves every task queue the ``worker`` block of this node's contract declares: workflow 1 (the
 primary, ``worker.module``) and each ``worker.also_serves`` entry (the reader, the closer and the prune workflow). Each is
-started as a child, ``python -m <module> <args>`` run in the environment of the checkout the unit names in
-``$<worker.project_environment>`` (``uv run --frozen --project``), against the address in the contract
+started as a child, ``python -m <module> <args>`` run with the interpreter at the real path of the environment of the
+checkout the unit names in ``$<worker.project_environment>`` (``<checkout>/.venv``, resolved once at start, never
+``uv run``), after building and switching to the environment of the present lock (the former one is kept when that
+build fails), so a switch of ``.venv`` while the worker runs changes nothing for its children; against the address in the contract
 (``ONEX_TEMPORAL_ADDRESS`` and ``ONEX_TEMPORAL_NAMESPACE`` override it). When any child ends, the others are ended and
 this process exits non-zero, so the unit's ``Restart=on-failure`` starts every queue again; a worker that cannot reach the
 server ends the same way. One exit is not a failure of the unit: a child that ends with ``EXIT_UNCONFIGURED`` (78, its
@@ -21,6 +23,11 @@ connection.
 A child that stays unconfigured for longer than ``worker.unconfigured_alarm_after_s`` raises one alarm row
 (``HandlerTemporalUnconfiguredWorker``), and one recovery row once a child has stayed up for
 ``worker.unconfigured_served_after_s``. The age is read at each exit 78, so the row lands within one retry of the bound.
+
+A child holds the code of the minute it started. The revision of the checkout is recorded at start and read again every
+``worker.revision_poll_s``; when it has moved in a file a served worker module imports
+(``HandlerTemporalWorkerRevision``), the children are ended and this process exits ``EXIT_REVISION_ADVANCED``, so the
+restart policy starts them on the new code. A running activity is not waited for.
 """
 
 from __future__ import annotations
@@ -28,24 +35,31 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import signal
 import socket
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from omnimarket.handlers.process_environment import process_environment
 from omnimarket.nodes.node_temporal_health_alarm_effect.handlers.handler_temporal_unconfigured_worker import (
     HandlerTemporalUnconfiguredWorker,
 )
+from omnimarket.nodes.node_temporal_health_alarm_effect.handlers.handler_temporal_worker_revision import (
+    HandlerTemporalWorkerRevision,
+)
 from omnimarket.nodes.node_temporal_health_alarm_effect.models.model_temporal_unconfigured_worker import (
     ModelTemporalUnconfiguredWorkerRequest,
+)
+from omnimarket.nodes.node_temporal_health_alarm_effect.models.model_temporal_worker_revision import (
+    ModelTemporalWorkerRevisionRequest,
 )
 from omnimarket.nodes.node_temporal_health_alarm_effect.runtime_temporal_health_alarm import (
     ledger_appender,
@@ -57,6 +71,8 @@ EXIT_UNKNOWN_QUEUE = 64
 """The exit when a requested queue is not declared (sysexits EX_USAGE); no child has started."""
 EXIT_UNCONFIGURED = 78
 """A worker's exit when its setting is not declared on this host (sysexits EX_CONFIG, as the lab fill tick uses it)."""
+EXIT_REVISION_ADVANCED = 75
+"""The exit when the served code moved, so the restart policy loads it (sysexits EX_TEMPFAIL)."""
 
 
 class UnknownQueueError(ValueError):
@@ -105,6 +121,9 @@ def worker_settings() -> dict[str, Any]:
         "unconfigured_retry_s",
         "unconfigured_alarm_after_s",
         "unconfigured_served_after_s",
+        "revision_poll_s",
+        "revision_git_timeout_s",
+        "environment_build_timeout_s",
     ):
         if not str(settings.get(key, "")).strip():
             raise ValueError(f"the worker block of {CONTRACT.name} lacks {key}")
@@ -141,16 +160,58 @@ def module_present(project: Path, module: str) -> bool:
     return path.is_dir() or path.with_suffix(".py").is_file()
 
 
-def worker_argv(
-    project: Path, uv: str, module: str, args: list[str], values: dict[str, str]
-) -> list[str]:
-    return [
-        uv,
-        "run",
-        "--frozen",
+def environment_root(project: Path) -> Path:
+    """The real folder of the checkout's environment; refused when it holds no interpreter."""
+    root = (project / ".venv").resolve()
+    if not (root / "bin" / "python").exists():
+        raise ValueError(f"{project} has no environment: {root}/bin/python is missing")
+    return root
+
+
+BUILDER = "omnimarket.nodes.node_host_installer_registry_units.runtime_environment_before_start"
+
+
+def environment_before_start(project: Path, timeout_s: float) -> None:
+    """Build and switch to the environment of the present lock; on any failure the former one stays and is named.
+
+    The builder runs as its own process, so this node imports nothing of the installer's. A project with no lock has
+    nothing to build.
+    """
+    if not (project / "uv.lock").is_file():
+        return
+    command = [
+        sys.executable,
+        "-m",
+        BUILDER,
         "--project",
         str(project),
-        "python",
+        "--python",
+        str(getattr(sys, "_base_executable", sys.executable)),
+    ]
+    try:
+        done = subprocess.run(
+            command, capture_output=True, text=True, check=False, timeout=timeout_s
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        _say({"environment_kept": f"{type(error).__name__}: {error}"})
+        return
+    if done.returncode:
+        _say({"environment_kept": (done.stdout + done.stderr).strip()[-3000:]})
+
+
+def child_environment(environment: Path, environ: dict[str, str]) -> dict[str, str]:
+    """The children's environment: the pinned environment's programs first on PATH, as ``uv run`` put them."""
+    path = str(environment / "bin")
+    if environ.get("PATH"):
+        path = f"{path}{os.pathsep}{environ['PATH']}"
+    return {**environ, "PATH": path, "VIRTUAL_ENV": str(environment)}
+
+
+def worker_argv(
+    environment: Path, module: str, args: list[str], values: dict[str, str]
+) -> list[str]:
+    return [
+        str(environment / "bin" / "python"),
         "-m",
         module,
         *[str(arg).format(**values) for arg in args],
@@ -160,7 +221,7 @@ def worker_argv(
 def worker_commands(
     settings: dict[str, Any],
     project: Path,
-    uv: str,
+    environment: Path,
     registry_root: str,
     queues: list[str] | None = None,
 ) -> tuple[list[list[str]], list[str]]:
@@ -191,7 +252,7 @@ def worker_commands(
         pass
     elif module_present(project, str(settings["module"])):
         commands.append(
-            worker_argv(project, uv, str(settings["module"]), primary_args, values)
+            worker_argv(environment, str(settings["module"]), primary_args, values)
         )
     else:
         skipped.append(str(settings["module"]))
@@ -201,7 +262,7 @@ def worker_commands(
             continue
         if module_present(project, module):
             commands.append(
-                worker_argv(project, uv, module, list(entry.get("args") or []), values)
+                worker_argv(environment, module, list(entry.get("args") or []), values)
             )
         else:
             skipped.append(module)
@@ -244,6 +305,63 @@ def _report(report: Reporter | None, module: str, serving: bool) -> bool:
         return False
 
 
+def _say(line: dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(line) + "\n")
+    sys.stdout.flush()
+
+
+@dataclass(frozen=True)
+class RevisionWatch:
+    """The start record of the served checkout and how often to read it again."""
+
+    handler: HandlerTemporalWorkerRevision
+    request: ModelTemporalWorkerRevisionRequest
+    poll_s: float
+
+    @property
+    def loaded_files(self) -> frozenset[str]:
+        return self.request.loaded_files
+
+    def changed(self) -> list[str]:
+        """The imported files that moved since the start; an unreadable checkout names none."""
+        if not self.request.loaded_revision:
+            return []
+        result = self.handler.handle(self.request)
+        if result.error:
+            _say({"revision_unread": result.error})
+        return list(result.changed_files)
+
+
+def revision_watch(
+    handler: HandlerTemporalWorkerRevision,
+    project: Path,
+    modules: Sequence[str],
+    *,
+    poll_s: float,
+    git_timeout_s: float,
+) -> RevisionWatch:
+    """Record the revision the checkout serves and the files the modules import, before a child starts."""
+    request = ModelTemporalWorkerRevisionRequest(
+        project=project, modules=tuple(modules), git_timeout_s=git_timeout_s
+    )
+    start = handler.handle(request)
+    if start.error:
+        _say({"revision_unread": start.error})
+    else:
+        _say({"revision": start.revision, "watched_files": len(start.loaded_files)})
+    return RevisionWatch(
+        handler,
+        request.model_copy(
+            update={
+                "loaded_revision": start.revision,
+                # A move of the lock alone imports no changed file; the restart is what builds its environment.
+                "loaded_files": start.loaded_files | {"uv.lock", "pyproject.toml"},
+            }
+        ),
+        poll_s,
+    )
+
+
 def supervise(
     commands: list[list[str]],
     environ: dict[str, str],
@@ -253,13 +371,15 @@ def supervise(
     grace: float = 15.0,
     served_after_s: float = 120.0,
     report: Reporter | None = None,
+    watch: RevisionWatch | None = None,
 ) -> int:
     """Run every command as a child until any one ends; end the rest and return that one's code (never 0).
 
     A worker is never meant to end, so a clean exit is a failure too: ``Restart=on-failure`` then starts the unit again.
     A child that ends with ``EXIT_UNCONFIGURED`` is named, left out and started again after ``unconfigured_retry_s``; the
     others keep running. With no child left running the unit ends with that code. A SIGTERM (the unit's stop) ends every
-    child and returns 0.
+    child and returns 0. With a ``watch``, a served file that moved ends every child and returns
+    ``EXIT_REVISION_ADVANCED``.
     """
     running = {
         index: subprocess.Popen(command, env=environ)
@@ -268,6 +388,7 @@ def supervise(
     retry_at: dict[int, float] = {}
     served_due = {index: time.monotonic() + served_after_s for index in running}
     stopped: list[bool] = []
+    read_due = time.monotonic() + (watch.poll_s if watch else 0.0)
 
     def on_term(_signum: int, _frame: object) -> None:
         stopped.append(True)
@@ -305,6 +426,12 @@ def supervise(
                     served_due[index] = time.monotonic() + unconfigured_retry_s
             if not running:
                 return EXIT_UNCONFIGURED
+            if watch is not None and time.monotonic() >= read_due:
+                changed = watch.changed()
+                if changed:
+                    _say({"revision_advanced": True, "changed": changed})
+                    return EXIT_REVISION_ADVANCED
+                read_due = time.monotonic() + watch.poll_s
             for index, due in list(retry_at.items()):
                 if time.monotonic() >= due:
                     del retry_at[index]
@@ -380,11 +507,15 @@ def main(argv: list[str] | None = None) -> int:
             )
             return EXIT_UNKNOWN_QUEUE
     project = worker_project(settings)
-    uv = shutil.which("uv")
-    if uv is None:
-        raise ValueError("uv is not on PATH")
+    if args.probe:
+        environment = (project / ".venv").resolve()
+    else:
+        environment_before_start(
+            project, float(settings["environment_build_timeout_s"])
+        )
+        environment = environment_root(project)
     commands, skipped = worker_commands(
-        settings, project, uv, args.registry_root, selected
+        settings, project, environment, args.registry_root, selected
     )
     served = [command[command.index("-m") + 1] for command in commands]
     subset: dict[str, Any] = {}
@@ -408,14 +539,23 @@ def main(argv: list[str] | None = None) -> int:
             + "\n"
         )
         return 0
-    environ = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+    environ = child_environment(environment, dict(process_environment()))
     sys.stdout.write(
         json.dumps({"start": commands, "skipped": skipped, **subset}) + "\n"
     )
     sys.stdout.flush()
+    revisions = HandlerTemporalWorkerRevision()
+    watch = revision_watch(
+        revisions,
+        project,
+        served,
+        poll_s=float(settings["revision_poll_s"]),
+        git_timeout_s=float(settings["revision_git_timeout_s"]),
+    )
     return supervise(
         commands,
         environ,
+        watch=watch,
         unconfigured_retry_s=float(settings["unconfigured_retry_s"]),
         served_after_s=float(settings["unconfigured_served_after_s"]),
         report=unconfigured_reporter(

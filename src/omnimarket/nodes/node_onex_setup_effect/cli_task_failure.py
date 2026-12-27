@@ -14,14 +14,17 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
+from omnimarket.handlers.task_context import STAYS
 from omnimarket.nodes.node_onex_setup_effect.cli_config_page import _cause
 
-__all__ = ["task_failure"]
+__all__ = ["task_failure", "task_too_long"]
 
 Say = Callable[..., str]
 
 # The onex CLI's own words for the same causes (delegate_plain_failure.py).
 _NO_MODEL = re.compile(r"no local model is declared|no_provider_key|no model is")
+#: The person's rule left no model, "local" or "free" (OMN-26620 AC220).
+_RULE = re.compile(r"model_scope_leaves_no_model: your rule is (local|free)")
 _EMPTY = re.compile(r"^empty_response|returned no answer")
 _QUALITY = re.compile(r"quality")
 _UNREACHED = re.compile(
@@ -48,6 +51,20 @@ _BY_CAUSE = {
 }
 
 
+def no_model_set_up(raw: str) -> bool:
+    """Whether the CLI refused the task because there is no model to send it to."""
+    return _NO_MODEL.search(" ".join(raw.split()).lower()) is not None
+
+
+def task_too_long(say: Say, *, follows: bool) -> str:
+    """The one sentence for a task that every model's own limit kept back."""
+    if follows:
+        why, fix = say("task_why_too_long_along"), say("task_fix_too_long_along")
+    else:
+        why, fix = say("task_why_too_long"), say("task_fix_too_long")
+    return say("task_failed", why=why, fix=fix)
+
+
 def task_failure(raw: str, model: str, say: Say) -> str:
     """The one sentence for a failed task, from the CLI's failure text ``raw``.
 
@@ -55,8 +72,16 @@ def task_failure(raw: str, model: str, say: Say) -> str:
     """
     text = " ".join(raw.split())
     low = text.lower()
+    if STAYS in text:
+        why, fix = say("task_why_follow_up"), say("task_fix_follow_up")
+        return say("task_failed", why=why, fix=fix)
     if not text or _EMPTY.search(low):
         return say("task_no_answer", model=model or say("task_the_model"))
+    if rule := _RULE.search(low):
+        only = "own_only" if rule[1] == "local" else "free_only"
+        return say(
+            "task_failed", why=say(f"task_why_{only}"), fix=say(f"task_fix_{only}")
+        )
     if _NO_MODEL.search(low):
         return say(
             "task_failed", why=say("task_why_no_model"), fix=say("task_fix_no_model")

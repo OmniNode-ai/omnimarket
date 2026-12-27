@@ -7,7 +7,7 @@ Frozen dataclasses, not pydantic: the request carries callables and the tick pas
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -25,6 +25,7 @@ from omnimarket.models.model_backlog_item import (
 from omnimarket.models.model_backlog_item import (
     backlog_item_refusal as backlog_item_refusal,
 )
+from omnimarket.models.model_priority_rules import ModelRedCheckReading
 from omnimarket.models.stop_gate import ModelStopGateFacts
 
 from .model_idle_slot_fill_overlay import ModelFillPriorityOverlay
@@ -103,6 +104,9 @@ class ModelIdleSlotFillRequest:
     priority: ModelFillPriorityOverlay | None = None
     ticket_held: Mapping[str, str] = field(default_factory=dict)
     ticket_held_unread: str = ""
+    # OMN-26624: what the caller read of the delegation check results (``read_red_checks``). An item naming a red
+    # declared check is sent first under the contract's class; None means nothing was read.
+    red_check_reading: ModelRedCheckReading | None = None
 
 
 @dataclass(frozen=True)
@@ -119,6 +123,9 @@ class ModelIdleSlotFillResult:
     backlog_mismatched: int = 0
     # ``stop_gate``'s line for each lane sent into a scope an observed stop names (it refuses nothing).
     stop_observed: list[dict[str, str]] = field(default_factory=list)
+    # OMN-26624: red declared checks no item names and no lane was sent for, and why a result could not be read.
+    red_check_unplaced: tuple[str, ...] = ()
+    red_check_report: str | None = None
 
 
 @dataclass(frozen=True)
@@ -163,6 +170,10 @@ class ModelLabFillRequest:
     record: Callable[[str, str, str], str | None] | None = None
     sources: ModelBacklogSources | None = None
     out_of_scope: Mapping[str, str] | str | None = None
+    # OMN-26624: the delegation check readers by the contract's source name; a source with no reader is unreadable.
+    red_check_readers: Mapping[str, Callable[[], Iterable[str]]] = field(
+        default_factory=dict
+    )
     queue_reserved: Mapping[str, int] = field(
         default_factory=dict
     )  # reserved against this tick's lab_headroom snapshot

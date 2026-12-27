@@ -35,6 +35,7 @@ from omnimarket.inference.provider_quota_state import (
     ModelProviderQuotaSnapshot,
     ModelProviderQuotaUsage,
     StaticProviderQuotaReader,
+    quota_block_for_backend,
     read_provider_quota_snapshot,
 )
 from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
@@ -253,7 +254,7 @@ class TestRoutingReadsTheProjectionAndFailsClosed:
         blocked = routing.quota_blocked_backend_refs(snapshot)
         backends = routing._load_bifrost_endpoints()
         for ref, backend in backends.items():
-            metered = routing.quota_block_for_backend(
+            metered = quota_block_for_backend(
                 ModelProviderQuotaSnapshot.unknown(as_of=snapshot.as_of, reason="x"),
                 endpoint_url=backend.endpoint_url,
                 api_key_ref=backend.api_key_ref,

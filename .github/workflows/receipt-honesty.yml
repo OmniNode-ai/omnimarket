@@ -4,7 +4,7 @@
 # Receipt-Honesty Gate (OMN-12791 validator; wired by OMN-12825).
 #
 # Runs the omnibase_core receipt-honesty validator
-# (`python -m omnibase_core.validation.validator_receipt_honesty`) against any
+# (`runtime_receipt_honesty_check` of node_receipt_honesty_check_compute) against any
 # ModelDodReceipt YAML files changed in the PR. The validator fails on gamed
 # probes (no-op echo marked PASS), deferred evidence (PENDING/TBD/TODO in PASS
 # receipts), self-attestation (verifier==runner), fake human verifiers, and
@@ -24,7 +24,7 @@ on:
     # OMN-19512: ready_for_review re-runs this on the draft flip, so a draft-era
     # change-control red (the companion is declined while the PR is a draft)
     # does not outlive its cause. reopened is GitHub's default, kept explicit.
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, dev]
   merge_group:
 
@@ -40,6 +40,7 @@ env:
 
 jobs:
   receipt-honesty:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -99,4 +100,4 @@ jobs:
           # Pass explicit changed receipt paths; validator exits non-zero on any
           # honesty violation.
           # shellcheck disable=SC2086
-          .honesty-venv/bin/python -m omnibase_core.validation.validator_receipt_honesty $files
+          .honesty-venv/bin/python -m omnibase_core.nodes.node_receipt_honesty_check_compute.runtime_receipt_honesty_check $files

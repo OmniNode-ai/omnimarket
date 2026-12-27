@@ -25,6 +25,10 @@ event_bus:
   subscribe_topics: []
   publish_topics:
     - "onex.evt.omnimarket.pr-lifecycle-triage-completed.v1"
+# How long a required context may still be running before it stops holding a red
+# head off the worker queue.
+pending_required:
+  bound_minutes: 30
 input_model:
   name: "ModelPrTriageInput"
   module: "omnimarket.nodes.node_pr_lifecycle_triage_compute.models.model_pr_triage_input"
@@ -198,7 +202,8 @@ operations:
       module: "omnimarket.nodes.node_pr_lifecycle_triage_compute.handlers.handler_next_stale_step"
   - name: "list_pending_required"
     description: >-
-      The required contexts still running on a head; a context pending longer than two hours holds nothing. Pure, no I/O.
+      The required contexts still running on a head; a context pending longer than the bound declared in
+      pending_required.bound_minutes holds nothing. Pure, no I/O.
     input_model:
       name: "ModelPendingRequiredFacts"
       module: "omnimarket.nodes.node_pr_lifecycle_triage_compute.models.model_pending_required_facts"

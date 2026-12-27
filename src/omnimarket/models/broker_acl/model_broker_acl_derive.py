@@ -107,6 +107,15 @@ class ModelNodeRole(BaseModel):
         return self
 
 
+class ModelBrokerKubernetesTarget(BaseModel):
+    """Where the broker runs on Kubernetes."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    namespace: str = Field(min_length=1)
+    deployment: str = Field(min_length=1)
+    container: str = Field(min_length=1)
+
+
 class ModelBrokerAclPrincipalsOverlay(BaseModel):
     """The declared principals: which login runs which nodes, one login per node (principals) or one role of many logins (roles)."""
 
@@ -118,6 +127,8 @@ class ModelBrokerAclPrincipalsOverlay(BaseModel):
     roles: tuple[ModelNodeRole, ...] = ()
     # Values for ${NAME} cells that no role holds (a consumer group package name, a login of another broker): names no role fills.
     placeholder_values: dict[str, str] = Field(default_factory=dict)
+    # Replaces the reconcile contract's declared broker target for a deployment whose broker runs elsewhere.
+    broker_kubernetes: ModelBrokerKubernetesTarget | None = None
 
     @model_validator(mode="after")
     def _names_something(self) -> ModelBrokerAclPrincipalsOverlay:

@@ -21,6 +21,7 @@ on:
       - 'tests/test_plugin_compat_handshake.py'
       - '.github/workflows/plugin-compat-gate.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, dev, develop]
     paths:
       - 'src/omnimarket/runtime/**'
@@ -40,6 +41,7 @@ env:
 
 jobs:
   occ-preflight:
+    if: ${{ !github.event.pull_request.draft }}
     name: Repo Evidence Dependency
     runs-on: ubuntu-latest
     permissions:

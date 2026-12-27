@@ -48,6 +48,17 @@ descriptor:
   - effects
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.seam-field-diff-check-requested.v1
+  # OMN-26490: nothing schedules the check; CI and the pre-commit hook run its module.
+  on_demand:
+    command: python -m omnimarket.nodes.node_seam_field_diff_check_effect.runtime_seam_field_diff_check --base-ref origin/dev
+    owner: OmniNode Platform Team
+# OMN-28118: the CI step and the pre-commit hook run the module; the node subscribes to no topic.
+lab_proof_surface:
+  runs_by: command
+  reason: "A CI step and a pre-commit hook run the check module; the node subscribes to no topic and no runtime attaches it."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host: the handler over real temporary git repositories, including a base branch that moved after the fork"
+    host_classes: [lab]
 config:
   # package name -> repo-relative source directory; the base revision's copy is extracted from here
   repo_packages:

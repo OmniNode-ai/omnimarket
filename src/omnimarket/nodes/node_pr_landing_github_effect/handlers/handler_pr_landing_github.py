@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from omnimarket.events.pr_landing_github.model_github_check_run_fact import (
@@ -80,9 +80,12 @@ from omnimarket.models.model_github_pr_merge_state_fact import (
 from omnimarket.models.pr_landing_github.model_landing_frozen_triple import (
     ModelLandingFrozenTriple,
 )
-from omnimarket.nodes.contract_topics import contract_secret_ref
+from omnimarket.nodes.contract_topics import contract_secret_ref, contract_section
 from omnimarket.nodes.node_pr_landing_github_effect.handlers.landing_app_transport_source import (
     LandingAppTransportSource,
+)
+from omnimarket.nodes.node_pr_landing_github_effect.handlers.pending_command import (
+    is_command_pending,
 )
 from omnimarket.nodes.node_pr_landing_github_effect.models import (
     EnumPrLandingGithubFailureReason,
@@ -107,6 +110,13 @@ from omnimarket.nodes.node_pr_landing_github_effect.protocols import (
     LandingIdentityRefusedError,
     ProtocolLandingMutationTransportSource,
     ProtocolPrLandingGithubTransport,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.gate_facts_reader import (
+    ProjectionGateFactsReader,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.mutation_gate import (
+    GateFactsFactory,
+    mutation_refusal,
 )
 
 _log = logging.getLogger(__name__)
@@ -285,6 +295,10 @@ class HandlerPrLandingGithubEffect:
         clock: Callable[[], float] = time.time,
         quota_readings: GithubQuotaReadings | None = None,
         mutation_transport_source: ProtocolLandingMutationTransportSource | None = None,
+        gate_facts_factory: GateFactsFactory = ProjectionGateFactsReader,
+        command_pending: Callable[
+            [ModelPrLandingGithubRequest, ModelGithubPrStateFact], Awaitable[bool]
+        ] = is_command_pending,
     ) -> None:
         self._transport = transport
         # Mutations go out as the writer App (OMN-23777). With no source given
@@ -297,7 +311,13 @@ class HandlerPrLandingGithubEffect:
             else (LandingAppTransportSource() if transport is None else None)
         )
         self._floor = quota_floor or ModelGithubQuotaFloor.from_contract(_CONTRACT_PATH)
+        self._publish_check_start = (
+            contract_section(_CONTRACT_PATH, "check_run_evidence", "publish_started_at")
+            is True
+        )
         self._clock = clock
+        self._gate_facts_factory = gate_facts_factory
+        self._command_pending = command_pending
         self.identity = contract_secret_ref(_CONTRACT_PATH, _SECRET_NAME)
         self.quota_readings = (
             GithubQuotaReadings() if quota_readings is None else quota_readings
@@ -497,6 +517,13 @@ class HandlerPrLandingGithubEffect:
         required: tuple[str, ...] | None = None
         if command.base_ref is not None:
             required = await self._required_contexts(exchange, command.base_ref)
+        if not self._publish_check_start:
+            with_attempts = tuple(
+                fact.model_copy(update={"started_at": None})
+                if fact.started_at is not None
+                else fact
+                for fact in with_attempts
+            )
         return exchange.completed(
             etag=etag, check_runs=with_attempts, required_contexts=required
         )
@@ -621,6 +648,24 @@ class HandlerPrLandingGithubEffect:
             mutation = merge_at_head_request(
                 state.pr_node_id, command.merge_method, command.required_head_sha()
             )
+        # A recovered command can predate a HOLD. Reconcile already-applied
+        # operations above, then authorize the exact head immediately before I/O.
+        refusal_code = await mutation_refusal(
+            command.repository,
+            command.pr_number,
+            command.required_head_sha(),
+            clock=self._clock,
+            operation=command.operation,
+            base_ref=state.base_ref,
+            reader_factory=self._gate_facts_factory,
+            command_pending=lambda: self._command_pending(command, state),
+        )
+        if refusal_code is not None:
+            raise exchange.failed(
+                EnumPrLandingGithubFailureReason.GATE_WITHHELD,
+                refusal_code,
+                pr_state=state,
+            )
         await exchange.send(mutation)
         return exchange.completed(pr_state=state)
 
@@ -630,6 +675,8 @@ def _arm_refusal(
 ) -> tuple[EnumPrLandingGithubFailureReason, str] | None:
     """Why an arm or enqueue must not be sent, judged on its own read, or None."""
     reasons = EnumPrLandingGithubFailureReason
+    if state.pr_number != command.pr_number:
+        return reasons.VALIDATION_FAILED, "policy read returned a different PR"
     if state.merged or state.state != "open":
         merged = "merged" if state.merged else "closed"
         return reasons.PR_NOT_OPEN, f"the PR is {merged}"

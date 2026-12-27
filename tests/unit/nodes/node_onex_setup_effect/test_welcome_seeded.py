@@ -33,8 +33,10 @@ async def test_a_saved_setup_fills_the_welcome_at_once() -> None:
     """W1."""
     StatusStore.save(ModelTuiStatus(model=None, delegation="off", models=3))
     app = OnexTui(root=_root, runner=_Runner([]), load_status=_never)
-    async with app.run_test(size=(80, 24)) as pilot:
+    # Amended 2026-12-24 (OMN-26620 AC217): 80x24 has the big logo and no summary.
+    async with app.run_test(size=(80, 23)) as pilot:
         await pilot.pause()
+        assert app.query_one("#summary").display
         summary = str(app.query_one("#summary", Static).render())
         assert tui_design().words["status_reading"] not in summary, summary
         assert "3 models" in summary, summary

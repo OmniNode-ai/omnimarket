@@ -12,6 +12,8 @@ from typing import Protocol
 from urllib.parse import urlsplit
 
 import click
+from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
+from omnibase_core.errors.model_onex_error import ModelOnexError
 
 from omnimarket.cloud.model_cloud_delegation import (
     ModelCloudDelegationAck,
@@ -222,9 +224,30 @@ def _sign_in_first(environment: _Environment, onex_home: Path) -> str:
     return f"{line} {KEY_NOT_CLOUD}" if api_key_sign_in_present(onex_home) else line
 
 
+def _account_still_needed(environment: _Environment) -> str:
+    """Said at `onex cloud login`, when the saved key alone cannot run cloud work (OMN-27813)."""
+    flag = "" if not badge_for(environment.name) else f" --{environment.name}"
+    return (
+        f"Not ready for cloud work yet: onex{flag} cloud delegate also needs your "
+        f"{_where(environment)} account sign-in. Run: {_sign_in_command(environment)}"
+    )
+
+
 def _login_command(environment: _Environment) -> str:
     flag = "" if not badge_for(environment.name) else f" --{environment.name}"
     return f"onex{flag} cloud login --api-key-stdin"
+
+
+def _refusal_line(exc: ModelOnexError, environment: _Environment | None) -> str:
+    """The line for a failed cloud call. A key the gateway refuses is one plain
+    sentence naming the environment and the fix, never the gateway's error code or
+    its own text; anything else keeps its message."""
+    if exc.error_code != EnumCoreErrorCode.AUTHENTICATION_ERROR or environment is None:
+        return str(exc)
+    return (
+        f"{_where(environment)} did not accept your cloud key: run "
+        f"{_login_command(environment)} and paste a new one from your OmniNode dashboard."
+    )
 
 
 def _needs_a_key(environment: _Environment) -> str:

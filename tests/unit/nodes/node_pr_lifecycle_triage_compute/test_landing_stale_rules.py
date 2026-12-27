@@ -10,10 +10,13 @@ was still running. A real red beside the summary still goes to a worker (the neg
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
+import omnimarket.nodes.node_pr_lifecycle_triage_compute as node_pkg
 from omnimarket.nodes.node_pr_lifecycle_triage_compute.handlers.handler_classify_stale_summary import (
     INCIDENT_MIN_RUNS,
 )
@@ -25,6 +28,8 @@ from tests.unit.nodes.node_pr_lifecycle_triage_compute import (
 )
 
 pytestmark = pytest.mark.unit
+
+NODE_DIR = Path(node_pkg.__file__).parent
 
 HEAD = "a" * 40
 T = "2026-10-05T15:00:00Z"
@@ -284,3 +289,41 @@ def test_a_stuck_pending_context_stops_holding_the_worker() -> None:
     assert (
         lf.pending_required_of(ci, "b" * 40, ["CI Summary"], now=T) == []
     )  # another head: unknown
+
+
+def _stampless(since: str, rows: list[list[str]] | None = None) -> dict[str, Any]:
+    """A red head with one failed context and one queued context that has no start stamp."""
+    queued = [_row("CI Summary", "", status="queued", at="")] if rows is None else rows
+    ci = _ci(["Lint"], [_row("Lint", "failure"), *queued], pending=["CI Summary"])
+    ci["last_red_completed_at"] = since
+    return ci
+
+
+def test_a_queued_context_with_no_stamp_is_aged_from_the_failed_run() -> None:
+    required = ["Lint", "CI Summary"]
+    ci = _stampless("2026-10-05T14:29:00Z")
+    assert lf.pending_required_of(ci, HEAD, required, now=T) == []
+    assert lf.pending_required_of(ci, HEAD, None, now=T) == []
+    ci = _stampless("2026-10-05T14:31:00Z")
+    assert lf.pending_required_of(ci, HEAD, required, now=T) == ["CI Summary"]
+
+
+def test_a_context_named_pending_with_no_run_row_is_aged_from_the_failed_run() -> None:
+    ci = _stampless("2026-10-05T14:29:00Z", rows=[])
+    assert lf.pending_required_of(ci, HEAD, ["CI Summary"], now=T) == []
+
+
+def test_a_stamped_context_past_the_bound_holds_nothing() -> None:
+    row = _row("CI Summary", "", status="queued", at="2026-10-05T14:29:00Z")
+    ci = _ci([], [row], pending=["CI Summary"])
+    assert lf.pending_required_of(ci, HEAD, None, now=T) == []
+
+
+def test_a_stampless_context_with_no_failed_run_time_still_holds() -> None:
+    ci = _stampless("")
+    assert lf.pending_required_of(ci, HEAD, ["CI Summary"], now=T) == ["CI Summary"]
+
+
+def test_the_bound_is_the_contracts_pending_required_setting() -> None:
+    contract = yaml.safe_load((NODE_DIR / "contract.yaml").read_text())
+    assert contract["pending_required"] == {"bound_minutes": 30}

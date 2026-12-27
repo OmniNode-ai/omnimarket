@@ -110,3 +110,17 @@ def test_the_version_two_launch_lines_carry_the_two_commands_for_a_code_job() ->
     assert "node_rsd_read_first_effect --ticket OMN-1001 " in text
     assert "node_rsd_handover_check_effect --ticket OMN-1001 " in text
     assert read_only.launch_lines == ("rsd-version: 2",)
+
+
+def test_the_version_two_launch_lines_tell_a_job_to_act_on_a_disproved_falsifier() -> (
+    None
+):
+    settings = load_rsd_settings({}, store=_store({"split_enabled": True}))
+    text = "\n".join(
+        HandlerRsdVersion()
+        .handle(ModelRsdVersionRequest(ticket="OMN-1001", settings=settings))
+        .launch_lines
+    )
+    assert (
+        "disproves a falsifier, add the stronger failing test and do the work" in text
+    )

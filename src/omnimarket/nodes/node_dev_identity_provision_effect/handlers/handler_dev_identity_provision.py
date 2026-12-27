@@ -39,6 +39,9 @@ from omnimarket.models.model_dev_identity_http import (
 from omnimarket.models.secret_store.model_secret_store_result import (
     EnumSecretStoreOutcome,
 )
+from omnimarket.nodes.node_auth_provision_effect.handlers.keycloak_user_patcher import (
+    derive_principal_id,
+)
 from omnimarket.nodes.node_dev_identity_provision_effect.handlers.token_claims import (
     read_token_claims,
 )
@@ -596,6 +599,7 @@ class HandlerDevIdentityProvision:
         attributes = {
             binding.tenant_id_attribute: [str(tenant.tenant_id)],
             binding.tenant_slug_attribute: [tenant.tenant_slug],
+            binding.principal_id_attribute: [derive_principal_id(tenant.tenant_id)],
         }
         if not await self._set_user_attributes(admin_token, user_id, attributes):
             return self._result(
@@ -607,13 +611,18 @@ class HandlerDevIdentityProvision:
         if isinstance(user_token, ModelDevIdentityProvisionResult):
             return user_token
         claims = read_token_claims(user_token.get_secret_value())
-        verified = ["aud", binding.tenant_id_claim, binding.tenant_slug_claim]
+        verified = [
+            "aud",
+            binding.tenant_id_claim,
+            binding.tenant_slug_claim,
+            binding.principal_id_claim,
+        ]
         failing = _failing_claims(claims, binding, tenant)
         if failing:
             return self._result(
                 EnumDevIdentityOutcome.TOKEN_CLAIMS_MISMATCH,
                 detail=(
-                    "the signed-in token does not carry what the inference-credentials route checks; "
+                    "the signed-in token does not carry what the signed-in routes check; "
                     f"missing or different: {', '.join(failing)}"
                 ),
                 user_name=user.username,
@@ -622,7 +631,7 @@ class HandlerDevIdentityProvision:
             EnumDevIdentityOutcome.BOUND,
             detail=(
                 "the dev user is bound to the existing tenant; its token carries the declared audience and "
-                "both tenant claims"
+                "all three tenant claims"
             ),
             user_name=user.username,
             tenant_id=str(tenant.tenant_id),
@@ -1016,9 +1025,14 @@ class HandlerDevIdentityProvision:
 def _failing_claims(
     claims: dict[str, Any] | None, binding: ModelTenantBinding, tenant: _BoundTenant
 ) -> list[str]:
-    """The names of the claims the route would reject: the audience and the two tenant claims, by name only."""
+    """The names of the claims a route would reject: the audience and the three tenant claims, by name only."""
     if claims is None:
-        return ["aud", binding.tenant_id_claim, binding.tenant_slug_claim]
+        return [
+            "aud",
+            binding.tenant_id_claim,
+            binding.tenant_slug_claim,
+            binding.principal_id_claim,
+        ]
     failing: list[str] = []
     audience = claims.get("aud")
     held = [audience] if isinstance(audience, str) else audience
@@ -1028,6 +1042,8 @@ def _failing_claims(
         failing.append(binding.tenant_id_claim)
     if claims.get(binding.tenant_slug_claim) != tenant.tenant_slug:
         failing.append(binding.tenant_slug_claim)
+    if claims.get(binding.principal_id_claim) != derive_principal_id(tenant.tenant_id):
+        failing.append(binding.principal_id_claim)
     return failing
 
 

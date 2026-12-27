@@ -20,8 +20,10 @@ description: >
   reported as SKIPPED with a reason, never a crash. plan_path may reference a
   single file or a directory of plan files; a run that audits zero files is
   an error, never a vacuous pass. Produces a per-file PASS/WARN/FAIL/SKIPPED
-  verdict plus an aggregate verdict. Pure deterministic transform — no LLM
-  calls.
+  verdict plus an aggregate verdict. Given code_facts (graph facts at the
+  plan's read commit and at the tip), a cited symbol that changed or is gone
+  is a FAIL and a cited place with no symbol is listed as unknown (WARN). Pure
+  deterministic transform — no LLM calls, no git, no clock.
 
 # Contract-declared plan rules (OMN-21632). The handler reads this block; the
 # rule's numbers live here, not in code. Plans whose state_as_of is before
@@ -59,6 +61,12 @@ inputs:
       Absolute path to the plan file (YAML or Markdown) to audit, or to a
       directory of plan files (each *.md/*.yaml/*.yml audited; other files
       reported as SKIPPED)
+  code_facts:
+    type: object
+    required: false
+    description: >-
+      {read_commit: [...], tip: [...]}: code graph fact records of one
+      repository at the plan's read commit and at the tip. One plan file only.
 
 outputs:
   passed:
@@ -98,6 +106,10 @@ metadata:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.plan-audit-start.v1
+  # OMN-26490: nothing schedules this audit; whoever audits a plan runs it.
+  on_demand:
+    command: uv run onex node node_plan_audit_compute --input <request.json>
+    owner: OmniNode Platform Team
 
 # OMN-18013 -- explicit SINK declaration (contract topic graph closure).
 # No node contract subscribes to these; they leave the ONEX node graph here.

@@ -220,3 +220,60 @@ def test_caller_and_contract_use_the_same_snapshot(
     assert judge.main(["contract-surface", str(node)]) == 0
     git("add", "--", str(caller))
     assert judge.main(staged) == 0
+
+
+def test_merge_commit_judges_only_what_the_merge_authored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A node the merged branch brought in is not judged; one edited in the merge is."""
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args: str) -> None:
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "core.hooksPath=/dev/null",
+                *args,
+            ],
+            check=True,
+            env=scrub_git_location_env(os.environ),
+        )
+
+    def add_node(name: str) -> Path:
+        contract = Path("src/omnimarket/nodes") / name / "contract.yaml"
+        contract.parent.mkdir(parents=True)
+        contract.write_text("runtime_profiles: [effects]\n")
+        git("add", "--", str(contract))
+        return contract
+
+    git("init", "-q", "-b", "topic")
+    git("commit", "-qm", "root", "--allow-empty")
+    git("branch", "base")
+    git("commit", "-qm", "topic", "--allow-empty")
+    git("switch", "-q", "base")
+    brought_in = add_node("node_brought_in_effect")
+    git("commit", "-qm", "base node")
+    git("switch", "-q", "topic")
+    git("merge", "-q", "--no-commit", "--no-ff", "base")
+
+    command = ["contract-surface", *_hook_flags()]
+    assert judge.main(command) == 0
+    assert judge.main([*command, str(brought_in)]) == 0
+
+    add_node("node_added_in_merge_effect")
+    assert judge.main(command) == 1
+    err = capsys.readouterr().err
+    assert "REFUSED node_added_in_merge_effect" in err
+    assert "node_brought_in_effect" not in err
+
+    brought_in.write_text("runtime_profiles: [effects]\n# edited in the merge\n")
+    git("add", "--", str(brought_in))
+    assert judge.main(command) == 1
+    assert "REFUSED node_brought_in_effect" in capsys.readouterr().err

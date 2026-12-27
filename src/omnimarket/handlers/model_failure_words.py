@@ -12,16 +12,6 @@ from __future__ import annotations
 
 import re
 
-#: How a try says that it ended before its model was asked (OMN-26620 AC188).
-NOT_ASKED = (
-    "failed health probe",  # its server did not answer
-    "credential_absent",  # the key it needs is missing
-    "model_attribution_mismatch",  # its server does not have the model
-    "BYOK_MODEL_NOT_CHOSEN",  # its key has no model
-    "BYOK_NO_PREFERRED_MODEL",  # its key has no model that onex uses
-    "no request was sent",  # its key's models could not be read
-    "declared grounding budget",  # the task is larger than it may take
-)
 #: Words only delegation's internals use. A reason carrying one is translated.
 _INTERNAL = re.compile(
     r"returned_to_caller|do the task in this session|backend|tenant|\brung\b"
@@ -83,7 +73,7 @@ def plain_failure(
 
     ``headline`` says a silent model in AC51's sentence, "No model answered:
     ... Check ..., then ``then``." ``app`` words the fix without a terminal
-    command or flag, for the onex app's pages.
+    command or flag, for the onex TUI's pages.
     """
     raw = " ".join((reason or "").split())
     if not _INTERNAL.search(raw):

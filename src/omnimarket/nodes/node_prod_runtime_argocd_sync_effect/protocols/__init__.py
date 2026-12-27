@@ -15,6 +15,7 @@ from omnimarket.nodes.node_prod_runtime_argocd_sync_effect.models import (
     ModelCheckoutFacts,
     ModelMainMergeReceipt,
     ModelStagingGreenReport,
+    ModelSyncWait,
 )
 
 
@@ -77,7 +78,7 @@ class ProtocolArgoApplication(Protocol):
 
     def start_sync(self, revision: str, initiated_by: str) -> bool: ...
 
-    def wait_synced(self, revision: str, timeout_seconds: int) -> bool: ...
+    def wait_synced(self, revision: str, timeout_seconds: int) -> ModelSyncWait: ...
 
 
 __all__ = [

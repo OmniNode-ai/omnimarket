@@ -49,6 +49,7 @@ _RESOLUTION_HELPERS = frozenset(
         "resolve_required_path_config",
         "resolve_optional_path_config",
         "find_node_overlay",
+        "find_process_declared_overlay",
         "resolve_overlay_file",
         "load_node_overlay",
         "resolve_setting",

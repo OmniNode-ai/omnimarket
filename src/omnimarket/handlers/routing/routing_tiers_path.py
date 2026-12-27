@@ -3,17 +3,32 @@
 
 """Shared routing tiers path authority and private harness overlay loader.
 
-The delegation routing overlay resolves store-first (OMN-23826): the explicit
+The delegation routing overlay resolves in this order: the explicit
 ``overlay_path`` argument, then the ``delegation_routing`` document
 (``<root>/delegation_routing/overlay.yaml``) under the first root in
-``ONEX_SKILL_OVERLAY_ROOTS`` that holds one, then the file
+``ONEX_SKILL_OVERLAY_ROOTS`` that holds one (OMN-23826), then the file
 ``DELEGATION_ROUTING_OVERLAY_PATH`` names; nothing bound supplies the empty
-overlay, with no packaged or home-directory file. A store document that fails
-to load refuses rather than falling through to a lower source.
+overlay, with no packaged or home-directory file. A document that fails to
+load refuses rather than falling through to a lower source.
 
-A runtime that declares a settings store and mirrors none of it to files takes
-its local model endpoints from the store's own ``delegation_routing`` record
-(OMN-28167), whatever its pinned file names.
+A document under a named root is a file, not the settings store: the root may
+be a checkout or a plugin that ships the file. So when a root holds one and the
+process declares no settings store, the machine's kept copy of the store's
+``delegation_routing`` record is read in its place, whole (OMN-28334). The
+folder of kept copies is ``delegation_routing.store_snapshot_root`` of the
+routing node's contract. A kept copy that is damaged, has no bound in the
+machine's keep list or is older than its bound refuses, and no file answers. A
+machine that keeps no copy reads the file. A process that names no root and no
+file never reads the kept copy.
+
+Only a root the process's own ``ONEX_SKILL_OVERLAY_ROOTS`` names is read here
+(OMN-27465): a customer's machine holds no overlay clone, so no root the
+overlay resolver would add is searched.
+
+A runtime that declares a settings store takes its local model endpoints from
+the store's own ``delegation_routing`` record (OMN-28167), whatever the file
+under a named root or its pinned file names. A store that does not answer
+refuses.
 
 The ONE derivation of where the delegation routing tier ladder lives. Both the
 routing authority (``node_delegation_routing_reducer``, which parses the file
@@ -32,6 +47,9 @@ is the defect; this module is the single derivation that replaces them.
 
 from __future__ import annotations
 
+import os
+from datetime import UTC, datetime
+from importlib import resources
 from pathlib import Path
 
 import yaml
@@ -40,10 +58,16 @@ from pydantic import ValidationError
 
 from omnimarket.handlers.node_overlay_reader import (
     OVERLAY_ROOTS_ENV,
-    find_node_overlay,
+    find_process_declared_overlay,
     load_structured_overlay,
 )
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
+from omnimarket.handlers.overlay_store.snapshot_document import (
+    StoreSnapshotUnusableError,
+    read_fresh_snapshot_overlay,
+)
+from omnimarket.handlers.overlay_store.snapshot_root import FileOverlaySnapshot
+from omnimarket.handlers.overlay_store.store_wiring import KIND_INPUT
 from omnimarket.inference.delegation_config_provenance import (
     DELEGATION_ROUTING_OVERLAY_CONFIG_KEY,
     resolve_optional_path_config,
@@ -54,6 +78,10 @@ from omnimarket.models.delegation.model_delegation_routing_overlay import (
     ModelDelegationRoutingOverlay,
 )
 from omnimarket.models.delegation.model_harness_tier import ModelHarnessTier
+from omnimarket.models.overlay_documents.model_claude_api_credits_overlay import (
+    OVERLAY_ID,
+    ModelClaudeApiCreditsOverlay,
+)
 
 #: Env key a contract overlay / deployment MUST bind to pin the tiers file.
 ROUTING_TIERS_PATH_ENV_KEY = "DELEGATION_ROUTING_TIERS_PATH"
@@ -63,10 +91,13 @@ DELEGATION_ROUTING_OVERLAY_PATH_ENV_KEY = DELEGATION_ROUTING_OVERLAY_CONFIG_KEY
 #: ``ONEX_SKILL_OVERLAY_ROOTS``) is a deployment's complete tier ladder (OMN-20935).
 ROUTING_TIERS_OVERLAY_NODE = "node_delegation_routing_reducer"
 
-#: The overlay store document (``<root>/delegation_routing/overlay.yaml`` under
-#: ``ONEX_SKILL_OVERLAY_ROOTS``) the harness routing overlay is read from before
-#: the ``DELEGATION_ROUTING_OVERLAY_PATH`` pin (OMN-23826).
+#: The store record of the harness routing overlay, and the document
+#: (``<root>/delegation_routing/overlay.yaml`` under ``ONEX_SKILL_OVERLAY_ROOTS``)
+#: read before the ``DELEGATION_ROUTING_OVERLAY_PATH`` pin (OMN-23826).
 ROUTING_OVERLAY_STORE_ID = "delegation_routing"
+
+#: What an error about the machine's kept copy of that record names (OMN-28334).
+_KEPT_COPY_SOURCE = "kept copy of the settings store"
 
 # OMN-15628: this is the single canonical routing_tiers.yaml location (the
 # diverged omnibase_infra copy was deleted; this repo's packaged copy is the
@@ -116,39 +147,87 @@ def resolve_routing_tiers_path() -> Path:
     config_path, _ = resolve_path_config(
         ROUTING_TIERS_PATH_ENV_KEY,
         ROUTING_TIERS_PACKAGED_DEFAULT_PATH,
-        node_overlay=find_node_overlay(ROUTING_TIERS_OVERLAY_NODE),
+        node_overlay=find_process_declared_overlay(
+            ROUTING_TIERS_OVERLAY_NODE, os.environ
+        ),
     )
     return config_path
 
 
+def _store_snapshot_root() -> Path:
+    """The folder of the machine's kept copies, as the routing node's contract declares it."""
+    text = (
+        resources.files(f"omnimarket.nodes.{ROUTING_TIERS_OVERLAY_NODE}")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    contract = yaml.safe_load(text)
+    return Path(contract["delegation_routing"]["store_snapshot_root"]).expanduser()
+
+
+def _kept_routing_copy(now: datetime | None) -> Path | None:
+    """The file of the machine's kept copy of the routing record, or ``None`` when it keeps none.
+
+    A kept copy that is present and cannot be used refuses (OMN-28334).
+    """
+    root = _store_snapshot_root()
+    try:
+        held = read_fresh_snapshot_overlay(
+            ROUTING_OVERLAY_STORE_ID,
+            ModelDelegationRoutingOverlay,
+            str(root),
+            now=datetime.now(UTC) if now is None else now,
+        )
+    except (StoreSnapshotUnusableError, OSError, UnicodeError) as exc:
+        msg = f"{_KEPT_COPY_SOURCE} under {root} is refused: {ROUTING_OVERLAY_STORE_ID}: {exc}"
+        raise ProtocolConfigurationError(msg) from exc
+    if held is None:
+        return None
+    return FileOverlaySnapshot(root).path_of(ROUTING_OVERLAY_STORE_ID)
+
+
 def _resolve_routing_overlay(
     overlay_path: Path | None,
+    now: datetime | None,
 ) -> tuple[Path | None, str]:
-    """The path of the delegation routing overlay and the key an error about it names."""
+    """The path of the delegation routing overlay and the source an error about it names."""
     if overlay_path is not None:
         return overlay_path, DELEGATION_ROUTING_OVERLAY_PATH_ENV_KEY
-    store_overlay = find_node_overlay(ROUTING_OVERLAY_STORE_ID)
-    if store_overlay is not None:
-        return store_overlay, OVERLAY_ROOTS_ENV
+    root_overlay = find_process_declared_overlay(ROUTING_OVERLAY_STORE_ID, os.environ)
+    if root_overlay is not None:
+        # Only a process that declares no settings store reads the kept copy: a declared one is asked itself.
+        if not os.environ.get(KIND_INPUT, "").strip():
+            kept = _kept_routing_copy(now)
+            if kept is not None:
+                return kept, _KEPT_COPY_SOURCE
+        return root_overlay, OVERLAY_ROOTS_ENV
     path, _ = resolve_optional_path_config(DELEGATION_ROUTING_OVERLAY_PATH_ENV_KEY)
     return path, DELEGATION_ROUTING_OVERLAY_PATH_ENV_KEY
 
 
 def resolve_delegation_routing_overlay_path(
     overlay_path: Path | None = None,
+    *,
+    now: datetime | None = None,
 ) -> Path | None:
-    """Resolve the delegation routing overlay path, store-first (OMN-23826).
+    """Resolve the path of the delegation routing overlay that the loader reads.
 
-    The ONE derivation of the order: the explicit ``overlay_path`` argument,
-    then the ``delegation_routing`` document under the first root in
-    ``ONEX_SKILL_OVERLAY_ROOTS`` that holds one, then the file
-    ``DELEGATION_ROUTING_OVERLAY_PATH`` names.
+    The ONE derivation of the order: the explicit ``overlay_path`` argument;
+    then, when the first root in ``ONEX_SKILL_OVERLAY_ROOTS`` that holds a
+    ``delegation_routing`` document exists, the machine's kept copy of the store
+    record if the process declares no settings store and the machine keeps one,
+    else that document; then the file ``DELEGATION_ROUTING_OVERLAY_PATH`` names.
+    ``now`` is the time the kept copy's age is judged at, the current time when
+    not given.
 
     Returns:
         The resolved :class:`Path`, or ``None`` when nothing is bound; the
         caller then supplies the empty overlay.
+
+    Raises:
+        ProtocolConfigurationError: the kept copy is present and cannot be used.
     """
-    return _resolve_routing_overlay(overlay_path)[0]
+    return _resolve_routing_overlay(overlay_path, now)[0]
 
 
 def _with_declared_local_endpoints(
@@ -176,8 +255,17 @@ def _with_declared_local_endpoints(
     return overlay.model_copy(update={"local_endpoints": stored.local_endpoints})
 
 
+def load_claude_api_credits() -> ModelClaudeApiCreditsOverlay:
+    """The ``claude_api_credits`` setting of the settings store (OMN-27099); raises when absent or unreadable."""
+    return load_structured_overlay(
+        OVERLAY_ID, ModelClaudeApiCreditsOverlay, files=False
+    )
+
+
 def load_delegation_routing_overlay(
     overlay_path: Path | None = None,
+    *,
+    now: datetime | None = None,
 ) -> ModelDelegationRoutingOverlay:
     """Load the delegation routing overlay (OMN-20287).
 
@@ -190,23 +278,23 @@ def load_delegation_routing_overlay(
     deliberately no home-directory fallback: a stray file must not route house
     traffic on a machine that never opted in.
 
-    The path resolves through :func:`resolve_delegation_routing_overlay_path`:
-    the explicit ``overlay_path``, then the ``delegation_routing`` document
-    under ``ONEX_SKILL_OVERLAY_ROOTS`` (OMN-23826), then
-    ``DELEGATION_ROUTING_OVERLAY_PATH``; nothing bound is the empty overlay. The
-    last two take their local endpoints from a declared settings store that names
-    some (:func:`_with_declared_local_endpoints`).
+    The path resolves through :func:`resolve_delegation_routing_overlay_path`.
+    The explicit path and the machine's kept copy of the store record are read
+    alone and whole. A document under a named root, the pinned file and the
+    empty overlay take their local endpoints from a declared settings store that
+    names some (:func:`_with_declared_local_endpoints`).
 
     A bound selector (or an explicit ``overlay_path``) naming a missing,
     unreadable, non-YAML or invalid file raises
     :class:`ProtocolConfigurationError` naming the key and the path, rather
     than degrading to the empty overlay (rule 8: no silent config fallback).
-    A broken store document refuses the same way, naming
+    A broken document under a named root refuses the same way, naming
     ``ONEX_SKILL_OVERLAY_ROOTS`` and the path, and never falls through to the
     pinned key: a deployment that ships a bad document must see it, not the
-    file the key names behind it.
+    file the key names behind it. A kept copy that cannot be used refuses too,
+    naming the record, its folder and the reason.
     """
-    path, source = _resolve_routing_overlay(overlay_path)
+    path, source = _resolve_routing_overlay(overlay_path, now)
     if path is None:
         return _with_declared_local_endpoints(EMPTY_DELEGATION_ROUTING_OVERLAY)
     try:
@@ -218,7 +306,7 @@ def load_delegation_routing_overlay(
     except (OSError, UnicodeError, yaml.YAMLError, ValidationError, ValueError) as exc:
         msg = f"{source} overlay at {path} is invalid: {exc}"
         raise ProtocolConfigurationError(msg) from exc
-    if overlay_path is not None or source == OVERLAY_ROOTS_ENV:
+    if overlay_path is not None or source == _KEPT_COPY_SOURCE:
         return overlay
     return _with_declared_local_endpoints(overlay)
 
@@ -242,6 +330,7 @@ __all__ = [
     "ROUTING_TIERS_OVERLAY_NODE",
     "ROUTING_TIERS_PACKAGED_DEFAULT_PATH",
     "ROUTING_TIERS_PATH_ENV_KEY",
+    "load_claude_api_credits",
     "load_delegation_routing_overlay",
     "load_harness_tiers",
     "resolve_delegation_routing_overlay_path",

@@ -57,6 +57,9 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_superse
     superseded_folders,
     superseded_refusals,
 )
+from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_trim import (
+    trim_runs,
+)
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_uv_cache_cap import (
     evict_for_free_disk,
     evict_over_cap,
@@ -75,6 +78,7 @@ from omnimarket.nodes.node_host_retention_effect.models.model_host_retention imp
     ModelRunnerGroup,
     ModelRunnerMount,
     ModelTerminalGuard,
+    ModelTrimRule,
     ModelUvBucketBound,
     ModelUvCache,
     ModelUvFreeDiskRule,
@@ -213,6 +217,35 @@ def _terminal_refusals(
     return refusals
 
 
+def _trim_refusals(
+    age: ModelAgeClass, trim: ModelTrimRule, bounds: ModelRetentionBounds
+) -> list[str]:
+    """Every refusal text for the trim rule of one age class (empty when valid)."""
+    if bounds.min_trim_keep_days is None or bounds.terminal_loader is None:
+        return [f"{age.name}: the contract allows no trim"]
+    refusals: list[str] = []
+    if age.keep_days < bounds.min_trim_keep_days:
+        refusals.append(
+            f"{age.name}: keep_days {age.keep_days} is below the trim minimum {bounds.min_trim_keep_days}"
+        )
+    extra = sorted(set(trim.context_drop_names) - set(bounds.trim_context_drop_names))
+    if extra:
+        refusals.append(
+            f"{age.name}: the contract does not allow a trim to drop {', '.join(extra)}"
+        )
+    allowed = bounds.terminal_loader
+    if tuple(trim.loader.argv[-2:]) != ("-m", allowed.module):
+        refusals.append(
+            f"{age.name}: the trim loader command must end with -m {allowed.module}"
+        )
+    if trim.loader.window_hours > allowed.max_window_hours:
+        refusals.append(
+            f"{age.name}: trim loader window_hours {trim.loader.window_hours} is above the "
+            f"contract maximum {allowed.max_window_hours}"
+        )
+    return refusals
+
+
 def consent_archive_roots() -> dict[str, str]:
     """The real path of every folder node_retention_cleanup's policy archives, with its entry as the label.
 
@@ -292,6 +325,8 @@ def validate_declarations(
         terminal = age.terminal
         if terminal is not None:
             refusals.extend(_terminal_refusals(age, terminal, bounds))
+        if age.trim is not None:
+            refusals.extend(_trim_refusals(age, age.trim, bounds))
         if (
             age.kind == "pre_commit_store"
             and age.index_db is not None
@@ -453,6 +488,14 @@ def _lost_inside(entry: Path, exc: OSError) -> bool:
             or str(exc.filename).startswith(f"{entry}{os.sep}")
         )
     )
+
+
+def _size_within_budget(path: Path, *, out: _Pass) -> int | None:
+    """The bytes under ``path``, or None when they were not read inside the entry's scan budget."""
+    try:
+        return tree_bytes(path, out.entry_spent(_ENTRY_SCAN_SECONDS))
+    except ScanBudgetSpentError:
+        return None
 
 
 def _remove_entry(entry: Path, uid: int) -> None:
@@ -1235,6 +1278,11 @@ class HandlerHostRetention:
         self.ports = ports
         self.uid = uid if uid is not None else os.getuid()
 
+    def _held_now(self, root: Path) -> set[str] | None:
+        """The names under ``root`` a live process names at this moment, or None when the table is unreadable."""
+        refs = self.references()
+        return None if refs is None else _held_names(root, refs)
+
     def _refused(
         self, request: ModelHostRetentionRequest, *texts: str
     ) -> ModelHostRetentionResult:
@@ -1327,7 +1375,7 @@ class HandlerHostRetention:
                         now_s = self.clock()
                         left = max(0.0, total_deadline - now_s)
                         out.deadline = now_s + left / (len(age_classes) - position)
-                    terminal = age.terminal
+                    terminal = age.terminal or age.trim
                     states: dict[str, LaneLedgerState] | None = None
                     if terminal is not None:
                         # One loader run per distinct loader; a class whose lane states are None
@@ -1344,6 +1392,28 @@ class HandlerHostRetention:
                         if not held:
                             out.begin(age.name)
                             out.keep(age.name, age.root, "class_held_elsewhere")
+                            continue
+                        if age.trim is not None:
+                            trim_root = Path(age.root)
+                            trim_runs(
+                                age,
+                                age.trim,
+                                now=now,
+                                uid=self.uid,
+                                dry_run=request.dry_run,
+                                held=_held_names(Path(age.root), refs)
+                                | _held_names(
+                                    Path(age.root), ProcessReferences(blobs=units)
+                                ),
+                                held_now=partial(self._held_now, trim_root),
+                                live=live,
+                                mounts=mounts,
+                                states=states or {},
+                                out=out,
+                                git_seconds=bounds.trim_git_timeout_seconds,
+                                size_of=partial(_size_within_budget, out=out),
+                                remove=_remove_entry,
+                            )
                             continue
                         _age_class(
                             age,
@@ -1443,6 +1513,8 @@ class HandlerHostRetention:
         # A tick with an uv cache OSError, or a real run that found a free-disk cache under its placement bar and freed 0 bytes there,
         # failed: it is never read as ok (h105, 2026-11-30: exit 3, 0 bytes freed, class status ok, nothing alarmed).
         failed = out.uv_failed or (out.under_bar and out.freed.get(UV_CACHE, 0) == 0)
+        # OMN-25931: a real run that kept over-age entries because it had no archive root is not ok either.
+        unarchived = any(k.reason == "archive_unavailable" for k in out.kept)
         stalled = () if request.dry_run or out.items else out.stalled_classes()
         if stalled and not failed:
             # A class whose budget ended with nothing removed and entries kept is a typed refusal that names the
@@ -1464,7 +1536,7 @@ class HandlerHostRetention:
         return ModelHostRetentionResult(
             host=request.host_name,
             dry_run=request.dry_run,
-            status="failed" if failed else "ok",
+            status="failed" if failed or unarchived else "ok",
             items=tuple(sorted(out.items, key=lambda i: (i.class_name, i.path))),
             kept=tuple(out.kept),
             totals=totals,

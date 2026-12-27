@@ -8,7 +8,7 @@ import logging
 import re
 import socket
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime
 from functools import partial
 from typing import Literal
@@ -36,8 +36,16 @@ from omnimarket.models.work_ledger_append import (
     ModelWorkLedgerJudgeAcceptance,
     ModelWorkLedgerTerminalRefused,
 )
+from omnimarket.nodes.node_work_ledger_append_effect.adapters.append_stage_times import (
+    count_reopen,
+    stage,
+)
 from omnimarket.nodes.node_work_ledger_append_effect.handlers.ledger_flip_fence import (
     LedgerFlipFence,
+)
+from omnimarket.nodes.node_work_ledger_append_effect.handlers.msg_recipient_check import (
+    RecipientReading,
+    check_recipients,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
     InMemoryLedgerAppendLock,
@@ -47,6 +55,7 @@ from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
     ProtocolLedgerReader,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store import (
+    LedgerStoreConnectionLostError,
     LedgerStoreUnavailableError,
     ProtocolBusAcceptedSink,
     ProtocolBusLedgerJudge,
@@ -439,7 +448,12 @@ class HandlerWorkLedgerAppendEffect:
             if mode is EnumLedgerAppendMode.BUS
             else self._append_locked
         )
-        try:
+
+        # OMN-21090: read before the locks, so a failed read spoils no transaction; the refusal is applied
+        # after the duplicate checks, so a redelivered request keeps its first answer.
+        recipients = check_recipients(request.rows, partial(self._recipient_rows, mode))
+
+        def step() -> ModelWorkLedgerAppendReceipt:
             # OMN-19609: another host may serve this ledger too. On the database the step is taken under the
             # database's lock as well, so the two never judge and append at the same time.
             ledger_held = (
@@ -448,7 +462,8 @@ class HandlerWorkLedgerAppendEffect:
                 else contextlib.nullcontext()
             )
             with self._append_lock.hold(), ledger_held:
-                answer = locked(
+                return locked(
+                    recipients,
                     request,
                     receipt,
                     rows,
@@ -457,8 +472,24 @@ class HandlerWorkLedgerAppendEffect:
                     stamped_rows,
                     (legacy_with_via, unstamped_rows, unstamped_legacy),
                 )
-            for held in held_rows:
-                self._hand_on(held)
+
+        try:
+            try:
+                answer = step()
+            except LedgerStoreConnectionLostError as exc:
+                # OMN-20275: the dropped connection took its transaction and the lock with it, so the step runs
+                # again from the lookup: rows whose commit did land answer duplicate, and none is written twice.
+                logger.warning(
+                    "work-ledger request %s: the database connection dropped (%s); opening it once more",
+                    request.request_id,
+                    exc,
+                )
+                count_reopen()
+                held_rows.clear()
+                answer = step()
+            with stage("hand_on"):
+                for held in held_rows:
+                    self._hand_on(held)
             return answer
         except LedgerLockTimeoutError as exc:
             return receipt(EnumWorkLedgerAppendStatus.ERROR, 75, str(exc))
@@ -471,8 +502,15 @@ class HandlerWorkLedgerAppendEffect:
                 f"the ledger database did not answer ({exc}); send the same command again",
             )
 
+    def _recipient_rows(self, mode: EnumLedgerAppendMode, lanes: Sequence[str]) -> str:
+        """The rows that say whether ``lanes`` have ended, from wherever this serve judges."""
+        if mode is EnumLedgerAppendMode.BUS:
+            return self._require_bus_store().lane_rows(lanes)
+        return self._require_reader().read_text()
+
     def _append_locked(
         self,
+        recipients: RecipientReading,
         request: ModelWorkLedgerAppendRequest,
         receipt: Callable[..., ModelWorkLedgerAppendReceipt],
         rows: list[str],
@@ -513,6 +551,8 @@ class HandlerWorkLedgerAppendEffect:
                     f"already present: a row carries {id_cell}",
                     present,
                 )
+        if recipients.refusal is not None:
+            return receipt(EnumWorkLedgerAppendStatus.REFUSED, 65, recipients.refusal)
         for attempt in range(3):
             result = self._require_runner().append(stamped_rows)
             if result.exit_code != 75 or attempt == 2:
@@ -524,7 +564,8 @@ class HandlerWorkLedgerAppendEffect:
             # A non-zero exit after the rows landed (the stranded-clone signal, 78)
             # still appended them: the receipt says accepted and carries the text.
             self._record_acceptance(request, stamped_rows, cell)
-            return receipt(EnumWorkLedgerAppendStatus.ACCEPTED, 0, tail, landed)
+            message = "\n".join(part for part in (tail, recipients.note) if part)
+            return receipt(EnumWorkLedgerAppendStatus.ACCEPTED, 0, message, landed)
         status = (
             EnumWorkLedgerAppendStatus.REFUSED
             if result.exit_code == 65
@@ -625,6 +666,7 @@ class HandlerWorkLedgerAppendEffect:
     def _append_bus_locked(
         self,
         held_rows: list[ModelBusAppend],
+        recipients: RecipientReading,
         request: ModelWorkLedgerAppendRequest,
         receipt: Callable[..., ModelWorkLedgerAppendReceipt],
         rows: list[str],
@@ -662,6 +704,8 @@ class HandlerWorkLedgerAppendEffect:
                     f"already present: a row carries {id_cell}",
                     present,
                 )
+        if recipients.refusal is not None:
+            return receipt(EnumWorkLedgerAppendStatus.REFUSED, 65, recipients.refusal)
         judge = self._bus_judge
         if judge is None:
             return receipt(
@@ -671,9 +715,12 @@ class HandlerWorkLedgerAppendEffect:
             )
         # OMN-20275: another host's worktree is not on this disk, so this host's cannot answer for it.
         with (
-            contextlib.nullcontext()
-            if request.requesting_host == self.host_name
-            else without_worktree_disk()
+            (
+                contextlib.nullcontext()
+                if request.requesting_host == self.host_name
+                else without_worktree_disk()
+            ),
+            stage("judge"),
         ):
             refusal = judge.refusal(stamped_rows)
         if refusal is not None:
@@ -684,7 +731,7 @@ class HandlerWorkLedgerAppendEffect:
         return receipt(
             EnumWorkLedgerAppendStatus.ACCEPTED,
             0,
-            "",
+            recipients.note,
             seq=landed.ledger_seqs[0],
         )
 

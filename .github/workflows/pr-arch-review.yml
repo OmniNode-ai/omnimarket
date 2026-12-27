@@ -40,7 +40,7 @@ name: PR Architectural Review
 on:
   pull_request:
     branches: [main, dev]
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
 # OMN-19643: cancel only superseded pull request runs.
 concurrency:
@@ -66,6 +66,15 @@ jobs:
       bot_login: ${{ steps.pick.outputs.bot_login }}
 
     steps:
+      # OMN-26815: a required context may not be skipped, so this job runs on a
+      # draft and stops here (tests/ci/test_draft_runs_nothing_omn26815.py).
+      - name: Refuse a draft
+        id: draft-refusal
+        if: github.event.pull_request.draft
+        run: |
+          echo "::error::This pull request is a draft. Mark it ready for review to run the tests."
+          exit 1
+
       - name: Detect onexbot app secrets
         id: app-secret-status
         shell: bash
@@ -116,11 +125,13 @@ jobs:
 
     steps:
       - name: Checkout PR branch
+        if: ${{ !github.event.pull_request.draft }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           fetch-depth: 0
 
       - name: Run architectural lint
+        if: ${{ !github.event.pull_request.draft }}
         id: lint
         shell: bash
         run: |
@@ -315,7 +326,7 @@ jobs:
       # result, not the result itself -- the job's pass/fail must bind to the
       # `lint` step's exit code alone.
       - name: Post architectural lint summary as PR comment
-        if: always()
+        if: ${{ !github.event.pull_request.draft && always() }}
         continue-on-error: true
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b  # v7
         env:
@@ -399,12 +410,31 @@ jobs:
   # same-file poller job failed, this whole job went `skipped`, which GitHub
   # branch protection treats as passing. See OMN-14668 for the precedent fix.)
   # ============================================================================
+
+      # OMN-26815: a draft stops here, with the steps above skipped. Last, not
+      # first: the advisory job gate keys the step above by its position.
+      - name: Refuse a draft
+        id: draft-refusal
+        if: github.event.pull_request.draft
+        run: |
+          echo "::error::This pull request is a draft. Mark it ready for review to run the tests."
+          exit 1
+
   pr-arch-review-gate:
     name: PR Arch Review Gate
     runs-on: ubuntu-latest
     needs: [arch-lint]
     if: always()
     steps:
+      # OMN-26815: a required context may not be skipped, so this job runs on a
+      # draft and stops here (tests/ci/test_draft_runs_nothing_omn26815.py).
+      - name: Refuse a draft
+        id: draft-refusal
+        if: github.event.pull_request.draft
+        run: |
+          echo "::error::This pull request is a draft. Mark it ready for review to run the tests."
+          exit 1
+
       - name: Evaluate gate
         run: |
           echo "=== PR Arch Review Gate ==="

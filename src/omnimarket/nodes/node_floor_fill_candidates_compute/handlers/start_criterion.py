@@ -10,6 +10,11 @@ a semicolon or ``&``:
 * ``<repo>#<n> merged`` or ``<ticket id> merged``: the reference is on the request's merged list;
 * ``M0 PASS``: the request carries the M0 verdict PASS.
 
+Three written forms of those prerequisites are read as the same prerequisite: ``on the floor`` after ``WORKING``; a
+markdown link, read as its text; and, after ``M0 reads PASS``, the status note ``(plan section N; NOT PASS in the plan at
+head <sha> and no PASS row on the ledger)``, which reports the reading at writing time. The prerequisite itself still
+has to read true.
+
 A parenthesised aside after a prerequisite is dropped, unless it holds a condition word (piece, merged, M0, PASS, WORKING, operator, go): the aside is then read as part of the line, so a condition kept in parentheses is evaluated or refused, never erased. Anything else, an operator go included, is unparseable: the task reads not ready with the cause named.
 """
 
@@ -39,7 +44,7 @@ _LABEL = re.compile(
 _NONE = re.compile(r"^none(?![\w-])", re.I)
 _SEPARATOR = re.compile(r"\s*(?:[,;&]|\band\b)*\s*", re.I)
 _PIECE = re.compile(
-    r"pieces?\s+(?P<nums>\d+(?:\s*(?:,|\band\b|&)\s*\d+)*)\s+(?:reads?\s+|is\s+|are\s+)?WORKING\b",
+    r"pieces?\s+(?P<nums>\d+(?:\s*(?:,|\band\b|&)\s*\d+)*)\s+(?:reads?\s+|is\s+|are\s+)?WORKING\b(?:\s+on\s+the\s+floor(?![\w-]))?",
     re.I,
 )
 _MERGED = re.compile(
@@ -48,6 +53,13 @@ _MERGED = re.compile(
 )
 _M0 = re.compile(
     r"M0\s+(?:reads?\s+|is\s+|has\s+a\s+)?PASS(?:ES)?(?:\s+verdict)?\b", re.I
+)
+_LINK = re.compile(r"\[(?P<text>[^\[\]]*)\]\([^()\s]*\)")
+# Only this exact note after an M0 phrase is dropped; any other aside holding a condition word is still read.
+_M0_STATUS_NOTE = re.compile(
+    r"(?P<m0>M0\s+reads?\s+PASS)\s*\(plan section \d+; NOT PASS in the plan at head [0-9a-f]{7,40}"
+    r" and no PASS row on the ledger\)",
+    re.I,
 )
 _ASIDE = re.compile(r"\s*\((?P<inner>[^()]*)\)")
 _CONDITION_WORD = re.compile(
@@ -89,6 +101,8 @@ def parse_start_when(text: str) -> ModelStartCriterionParse:
         return _unparseable("empty line")
     if _NONE.match(body):
         return ModelStartCriterionParse()
+    body = _LINK.sub(r"\g<text>", body)
+    body = _M0_STATUS_NOTE.sub(r"\g<m0>", body)
     body = _resolve_asides(body).strip()
     prerequisites: list[ModelStartPrerequisite] = []
     pos = 0

@@ -36,7 +36,12 @@ class LedgerReadTimeoutError(LedgerReadError):
 
 class ProtocolLedgerRowsReader(Protocol):
     def read_rows(
-        self, *, since: datetime, cursor: str | None, page_size: int
+        self,
+        *,
+        since: datetime,
+        cursor: str | None,
+        page_size: int,
+        timeout_seconds: float | None = None,
     ) -> ModelLedgerRowsPage:
         """One page of rows from ``since``, oldest first; raises LedgerReadError on any failure,
         LedgerReadTimeoutError when the read was not answered in time."""

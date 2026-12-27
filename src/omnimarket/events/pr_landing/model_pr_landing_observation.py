@@ -289,9 +289,8 @@ class ModelPrLandingObservation(BaseModel):
 
     @model_validator(mode="after")
     def _head_bound_kinds_carry_a_head(self) -> Self:
-        if self.kind is EnumPrLandingObservationKind.HEAD_CHECKS and not self.head_sha:
-            msg = "a head_checks observation must name the head it read"
-            raise ValueError(msg)
+        if self.kind in (_K.HEAD_CHECKS, _K.GATE_WITHHELD) and not self.head_sha:
+            raise ValueError(f"a {self.kind.value} observation must name its head")
         return self
 
     @model_validator(mode="after")

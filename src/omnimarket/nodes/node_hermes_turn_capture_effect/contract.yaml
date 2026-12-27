@@ -1,0 +1,90 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+# Host-local ingress on the agent's machine: invoked by python -m.
+name: hermes_turn_capture_effect
+lifecycle: experimental
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_type: effect
+node_version:
+  major: 1
+  minor: 0
+  patch: 0
+description: >
+  Reads new turns from a Hermes agent's own session store, read-only, and
+  publishes each finished turn once with prompt, reply, tool calls and model.
+input_model: omnimarket.nodes.node_hermes_turn_capture_effect.models.model_hermes_turn_capture.ModelHermesTurnCaptureCommand
+output_model: omnimarket.nodes.node_hermes_turn_capture_effect.models.model_hermes_turn_capture.ModelHermesTurnCaptureResult
+handler:
+  module: omnimarket.nodes.node_hermes_turn_capture_effect.handlers.handler_hermes_turn_capture
+  class: HandlerHermesTurnCapture
+  input_model: omnimarket.nodes.node_hermes_turn_capture_effect.models.model_hermes_turn_capture.ModelHermesTurnCaptureCommand
+descriptor:
+  node_archetype: effect
+  purity: side_effect
+  idempotent: true
+  timeout_ms: 120000
+  runtime_profiles:
+  - effects
+lab_proof_surface:
+  runs_by: command
+  reason: "The CLI runs on the agent machine against its local store; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests over the store fixture at the change's exact head on a lab host"
+    host_classes: [lab]
+
+event_bus:
+  subscribe_topics: []
+  publish_topics:
+  - onex.evt.omnimarket.hermes-turn-captured.v1
+runtime_dispatch:
+  external_trigger: true
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_hermes_turn_capture_effect.runtime_hermes_turn_capture --store-path <store> --state-path <state> --bus-lane dev
+    owner: OmniNode Platform Team
+externally_consumed_topics:
+- onex.evt.omnimarket.hermes-turn-captured.v1
+
+# The broker rows the login that runs this command needs (OMN-24005). The agent machine's login is not assigned yet.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_HERMES_CAPTURE_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.hermes-turn-captured.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.hermes-turn-captured.v1, operation: DESCRIBE}
+metadata:
+  transport_type: kafka
+  execution_locus: host-local
+  ticket: OMN-28251
+inputs:
+  store_path:
+    type: str
+    required: true
+    description: Host-local Hermes session store, opened read-only.
+  state_path:
+    type: str
+    required: true
+    description: Host-local read position file; holds message ids only.
+  host:
+    type: str
+    required: true
+    description: Host stamp of the agent machine.
+  dry_run:
+    type: bool
+    required: false
+    description: Assemble turns without publishing or moving the position.
+outputs:
+  event_ids:
+    type: list
+    description: Deterministic IDs of the finished turns found.
+  events_published:
+    type: int
+    description: Turns the broker acknowledged.
+  open_sessions:
+    type: int
+    description: Sessions holding a turn that is not finished.
+
+timeouts:
+  store_busy_seconds: 5  # Bounds the wait on the agent's own writer.

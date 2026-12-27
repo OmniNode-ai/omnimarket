@@ -13,6 +13,7 @@ nothing about the change and stops no hand-over.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import sys
@@ -23,11 +24,16 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
+import yaml
+
 from omnimarket.nodes.node_dod_evidence_binds_check_compute.adapters.readers import (
     git_show,
 )
 from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
     contract_prerequisite,
+)
+from omnimarket.nodes.node_dod_verify.services.criteria_ticket_read import (
+    BusTicketReader,
 )
 from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
     DispatchBudget,
@@ -46,6 +52,9 @@ from omnimarket.nodes.node_rsd_handover_check_effect.services.bounded_commands i
 from omnimarket.nodes.node_rsd_handover_check_effect.services.change_parts import (
     ChangeParts,
     Red,
+)
+from omnimarket.nodes.node_rsd_handover_check_effect.services.criteria_at_head import (
+    check_criteria_at_head,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.services.repository_tests import (
     plan_tests,
@@ -95,15 +104,29 @@ class HandlerRsdHandoverCheck:
         runner = BoundedCommands(root, budget, request.output_tail_lines)
         if runner.git("status", "--porcelain", "--untracked-files=normal"):
             raise CannotCheckError("worktree is not clean; commit and push first")
+        contract = f"contracts/{request.ticket}.yaml"
         if not runner.git("branch", "-r", "--contains", "HEAD"):
+            # Criteria drift needs no push, so it is named before one is asked for.
+            if (root / contract).is_file():
+                base = runner.git("merge-base", request.base, "HEAD")
+                # An unread ticket is not the answer here: the push is asked for first.
+                with contextlib.suppress(CannotCheckError):
+                    self._criteria_drift(request, root, contract, base)
             raise CannotCheckError("HEAD is on no remote branch; push it first")
         base = runner.git("merge-base", request.base, "HEAD")
-        contract = f"contracts/{request.ticket}.yaml"
         if not (root / contract).is_file():
             raise CannotCheckError(f"missing contract {contract}")
         # The static checks run first and alone: they take seconds and name a contract fault
         # whatever the time limit leaves for the rest.
         self._static_contract_checks(request.ticket, runner, contract, base)
+        # An unread ticket is answered last: it hides no red of the other parts. The ticket
+        # text is live, so this is read on every run and never taken over from an earlier one.
+        unread: CannotCheckError | None = None
+        try:
+            self._criteria_drift(request, root, contract, base)
+        except CannotCheckError as exc:
+            unread = exc
+            notes.append(f"criteria drift: did not finish: {exc}")
         if (root / "uv.lock").is_file():
             code, output = runner.run(
                 ["uv", "sync", "-q", "--frozen"], "environment sync"
@@ -130,6 +153,8 @@ class HandlerRsdHandoverCheck:
                 )
             finally:
                 parts.close()
+        if unread is not None:
+            raise unread
 
     def _parts(
         self,
@@ -209,6 +234,24 @@ class HandlerRsdHandoverCheck:
             raise NotReadyError(*reds[0])
         if refused:
             raise refused[0]
+
+    def _criteria_drift(
+        self, request: ModelRsdHandoverCheckRequest, root: Path, rel: str, base: str
+    ) -> None:
+        # ``base`` is the merge base, so the contract there is the one the change started from.
+        try:
+            check_criteria_at_head(
+                request.ticket,
+                (root / rel).read_text(encoding="utf-8"),
+                git_show(root, base, rel),
+                rel,
+                BusTicketReader(
+                    bus_lane=request.ticket_bus_lane,
+                    timeout_seconds=request.ticket_read_timeout_s,
+                ),
+            )
+        except yaml.YAMLError as exc:
+            raise CannotCheckError(f"{rel} is not valid YAML: {exc}") from exc
 
     def _static_contract_checks(
         self, ticket: str, runner: BoundedCommands, rel: str, base: str

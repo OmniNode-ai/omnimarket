@@ -21,7 +21,9 @@ from pathlib import Path
 
 from omnimarket.models.model_work_ledger_reader import (
     EnumReaderQuery,
+    EnumReaderStatus,
     ModelReaderRequest,
+    ModelReaderResult,
 )
 from omnimarket.nodes.node_ledger_rows_loader_effect.adapters import (
     FileRowsReader,
@@ -75,6 +77,25 @@ def exit_code(status: EnumRowsStatus, source: EnumRowsSource) -> int:
     return EXIT_NODE if source is EnumRowsSource.NODE else EXIT_FILE_FALLBACK
 
 
+def _read_each(
+    reader: HandlerWorkLedgerReader, requests: Sequence[ModelReaderRequest]
+) -> ModelReaderResult:
+    """The reads as one answer: the first that is not ok, else every row in read order.
+
+    A row an earlier read returned is not repeated; rows repeated within one read are kept.
+    """
+    lines: list[str] = []
+    seen: set[str] = set()
+    for request in requests:
+        answer = reader.handle(request)
+        if answer.status is not EnumReaderStatus.OK:
+            return answer
+        fresh = [line for line in answer.lines if line not in seen]
+        lines += fresh
+        seen.update(fresh)
+    return answer.model_copy(update={"lines": tuple(lines)})
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -102,6 +123,18 @@ def main(
         help="narrow a range read to this ledger row type (repeatable)",
     )
     parser.add_argument(
+        "--lane",
+        action="append",
+        default=[],
+        help="narrow a range read to this lane; each lane is its own read (repeatable)",
+    )
+    parser.add_argument(
+        "--term",
+        action="append",
+        default=[],
+        help="narrow a range read to rows holding this text; each is its own read (repeatable)",
+    )
+    parser.add_argument(
         "--file-ledger",
         help="the live ledger file; its rows (and its archive splits) are the fallback only",
     )
@@ -116,6 +149,8 @@ def main(
         parser.error("--until needs --since")
     if args.kind and args.since is None:
         parser.error("--kind is only for a --since range read")
+    if (args.lane or args.term) and args.since is None:
+        parser.error("--lane and --term are only for a --since range read")
     if args.until is not None and args.until < args.since:
         parser.error("--until is before --since")
     env = os.environ if environ is None else environ
@@ -129,15 +164,24 @@ def main(
         InMemoryEventSink(),
         clock=clock,
     )
-    answer = reader.handle(
-        ModelReaderRequest(
-            reader=args.reader,
-            query=EnumReaderQuery.ROWS,
-            window_hours=args.window_hours,
-            since=args.since,
-            until=args.until,
-            kinds=tuple(args.kind),
-        )
+    request = ModelReaderRequest(
+        reader=args.reader,
+        query=EnumReaderQuery.ROWS,
+        window_hours=args.window_hours,
+        since=args.since,
+        until=args.until,
+        kinds=tuple(args.kind),
+    )
+    # One read per lane and per term: the query node narrows its store read by one lane only.
+    narrowed = [{"lanes": (lane,)} for lane in args.lane]
+    narrowed += [{"term": term} for term in args.term]
+    answer = _read_each(
+        reader,
+        [
+            ModelReaderRequest.model_validate({**request.model_dump(), **narrow})
+            for narrow in narrowed
+        ]
+        or [request],
     )
     journal = env.get(overlay.journal_env, "").strip()
     sink: ProtocolRowsLoaderEventSink = (

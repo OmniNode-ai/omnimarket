@@ -3,7 +3,7 @@
 """The dev-only guard refuses any lane, realm or role the contract does not declare (OMN-24237).
 
 A non-dev lane in the command, a non-dev lane in the overlay, a realm the contract does not declare
-and a role outside the contract's allowed roles are each refused with zero calls to the credential
+and a role outside the contract's allowed roles are each refused with zero calls to the secret
 source, the transport, the store and the generator: ``refused_not_dev`` for a lane or a realm,
 ``refused_role_not_allowed`` for a role. The failing control writes a contract file that declares
 another lane, realm and role: the same handler then runs the whole flow, so the refusal is the
@@ -28,7 +28,6 @@ from omnimarket.nodes.node_dev_keycloak_client_effect.overlay import (
 )
 
 from .fakes import (
-    FakeCredentialSource,
     FakeKeycloak,
     FakeKeyGenerator,
     FakeSettingStore,
@@ -43,6 +42,7 @@ CONTRACT_PATH = (
 
 _ADMIN_USERNAME = "bootstrap-admin"
 _ADMIN_PASSWORD = "bootstrap-password-value"
+_ADMIN_REF = ("/example/keycloak", "KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD")
 _SECRET = "Gk7!dev-client-secret"
 
 
@@ -70,9 +70,9 @@ def _overlay(
             "client_protocol_mapper_path_template": "/admin/realms/{realm}/clients/{client_uuid}/protocol-mappers/models/{mapper_id}",
         },
         bootstrap={
-            "env_file": ".example/.env",
-            "username_name": "ADMIN_USERNAME",
-            "password_name": "ADMIN_PASSWORD",
+            "username": _ADMIN_USERNAME,
+            "secret_folder": _ADMIN_REF[0],
+            "secret_key": _ADMIN_REF[1],
             "admin_client_id": "admin-cli",
         },
         client={
@@ -122,7 +122,6 @@ class _Rig:
     transport: FakeKeycloak
     store: FakeSettingStore
     gen: FakeKeyGenerator
-    credentials: FakeCredentialSource
 
 
 def _build(
@@ -134,15 +133,12 @@ def _build(
     store = FakeSettingStore()
     store.set("/shared/env", "KEYCLOAK_DEV_CLIENT_SECRET", _SECRET)
     gen = FakeKeyGenerator(outcome="created")
-    credentials = FakeCredentialSource(
-        {"ADMIN_USERNAME": _ADMIN_USERNAME, "ADMIN_PASSWORD": _ADMIN_PASSWORD}
-    )
+    store.set(*_ADMIN_REF, _ADMIN_PASSWORD)
     handler = HandlerDevKeycloakClient(
         overlay=overlay,
         transport=transport,
         settings_store=store,
         key_generator=gen,
-        credential_source=credentials,
         contract_path=contract_path or CONTRACT_PATH,
     )
     return _Rig(
@@ -150,7 +146,6 @@ def _build(
         transport=transport,
         store=store,
         gen=gen,
-        credentials=credentials,
     )
 
 
@@ -159,7 +154,6 @@ def _assert_zero_calls(rig: _Rig) -> None:
     assert rig.transport.sent == []
     assert rig.store.calls == []
     assert rig.gen.calls == []
-    assert rig.credentials.calls == []
 
 
 def test_non_dev_lane_in_command_is_refused() -> None:

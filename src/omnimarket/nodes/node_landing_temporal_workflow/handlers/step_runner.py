@@ -3,7 +3,7 @@
 """Run one step as a plain process: no shell, the step key in the environment, the step input on stdin.
 
 The shape is the step runner of the other Temporal workflow nodes, which follows the stage A pilot's (run engine node): an
-argument vector, ``ONEX_RUN_STEP_KEY`` and ``ONEX_RUN_STEP_ATTEMPT`` in the environment, and the last line of standard output as the
+argument vector (``{python}`` is the serving worker's interpreter), ``ONEX_RUN_STEP_KEY`` and ``ONEX_RUN_STEP_ATTEMPT`` in the environment, and the last line of standard output as the
 step's answer. Temporal delivers an activity at least once, so the command owns making a repeat delivery a no-op.
 """
 
@@ -14,6 +14,10 @@ import contextlib
 from collections.abc import Callable, Mapping
 
 from pydantic import BaseModel, ConfigDict
+
+from omnimarket.nodes.node_prove_running_workflow.handlers.step_runner import (
+    resolve_interpreter,
+)
 
 ENV_STEP_KEY = "ONEX_RUN_STEP_KEY"
 ENV_STEP_NAME = "ONEX_RUN_STEP"
@@ -50,7 +54,7 @@ async def run_step_process(
         ENV_STEP_ATTEMPT: str(attempt),
     }
     proc = await asyncio.create_subprocess_exec(
-        *argv,
+        *resolve_interpreter(argv),
         env=env,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,

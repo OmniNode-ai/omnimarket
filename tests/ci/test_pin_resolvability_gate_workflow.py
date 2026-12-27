@@ -51,7 +51,9 @@ def _steps() -> list[dict[str, Any]]:
     jobs = _load(_GATE)["jobs"]
     assert len(jobs) == 1, "one job, one context"
     (job,) = jobs.values()
-    assert "if" not in job, "a job-level if: leaves the context unminted"
+    assert job.get("if") in (None, "${{ !github.event.pull_request.draft }}"), (
+        "a job-level if: leaves the context unminted"
+    )
     steps = job["steps"]
     assert isinstance(steps, list)
     return steps

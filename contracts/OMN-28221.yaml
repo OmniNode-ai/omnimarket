@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28221"
+title: "RSD read-first answers PROCEED when a passing falsifier ran a test's own handler in place of the real one"
+summary: >-
+  node_rsd_read_first_effect loads a stand-in watch into each falsifier run and answers PROCEED when a test's own
+  handle(self, request) was called by code outside the tests. Mock objects, lambdas, other method names and stand-ins
+  inside a subprocess are not seen; the version 2 launch text covers those by instruction. The ticket's AC5 is a
+  lab reading of the recorded case: no hosted test proves it, so this contract does not list or bind it.
+delivers: ["AC1", "AC2", "AC3", "AC4"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28221-stand-in"
+    statement: >-
+      A passing test that put its own handler in place of the real one does not end a job.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          AC1: when a passing falsifier ran a handle(request) method defined in a test file and called from code outside the tests, read-first answers PROCEED naming the criterion and the stand-in -- falsifier: uv run pytest tests/nodes/node_rsd_read_first_effect/test_read_first.py -q -k stand_in
+      - id: "AC2"
+        statement: >-
+          AC2: a falsifier that fakes only an outside service, calls its own fake, or serves a fake socket still answers NOTHING-CHANGED -- falsifier: uv run pytest tests/nodes/node_rsd_read_first_effect/test_read_first.py -q -k outside_fake
+      - id: "AC3"
+        statement: >-
+          AC3: the version 2 launch text tells a job that disproves a passing falsifier to add the stronger failing test and do the work, never to end NOTHING-CHANGED on it -- falsifier: uv run pytest tests/nodes/node_rsd_version_compute/test_rsd_version.py -q -k disproved
+      - id: "AC4"
+        statement: >-
+          AC4: a run in which the stand-in watch did not load answers PROCEED -- falsifier: uv run pytest tests/nodes/node_rsd_read_first_effect/test_read_first.py -q -k watch_not_loaded
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28221-stand-in"
+    description: >-
+      A passing falsifier that ran a test's own handler answers PROCEED naming it.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_rsd_read_first_effect/test_read_first.py -q --no-cov -p no:randomly -k stand_in"
+        cwd: "."
+  - id: "dod-omn28221-outside-fake"
+    description: >-
+      Fakes of outside services, self-called fakes and argument-less server handles stay NOTHING-CHANGED.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_rsd_read_first_effect/test_read_first.py -q --no-cov -p no:randomly -k outside_fake"
+        cwd: "."
+  - id: "dod-omn28221-disproved"
+    description: >-
+      The version 2 launch text tells the job to act on a disproved falsifier.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_rsd_version_compute/test_rsd_version.py -q --no-cov -p no:randomly -k disproved"
+        cwd: "."
+  - id: "dod-omn28221-watch-not-loaded"
+    description: >-
+      A run with no watch file answers PROCEED.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_rsd_read_first_effect/test_read_first.py -q --no-cov -p no:randomly -k watch_not_loaded"
+        cwd: "."
+  - id: "dod-omn28221-integration-proof"
+    description: >-
+      On a lab host, the node at this change run on omniclaude dev with the two quoted OMN-27707 criteria prints PROCEED
+      naming the test's stand-in handler. It needs the lab, so only the local Done gate runs it.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28221 --kind test -- bash -c 'set -e; d=$(mktemp -d); git clone -q --shared \"$OMNI_HOME/omniclaude\" \"$d/c\"; h=$(git -C \"$OMNI_HOME/omniclaude\" rev-parse origin/dev); git -C \"$d/c\" checkout -q --detach \"$h\"; git -C \"$d/c\" update-ref refs/remotes/origin/dev \"$h\"; git -C \"$d/c\" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/dev; f=tests/unit/hooks/test_hook_emit_drainer_persistent_bus.py; for k in AC1:timeout AC2:refused; do printf \"> - [ ] %s: x -- falsifier: \\140uv run pytest %s -q -k %s\\140\\n\" \"${k%:*}\" \"$f\" \"${k#*:}\"; done > \"$d/criteria.txt\"; uv run --frozen python -m omnimarket.nodes.node_rsd_read_first_effect --ticket OMN-27707 --labels AC1,AC2 --criteria-file \"$d/criteria.txt\" --worktree \"$d/c\" | grep \"PROCEED.*_ScriptedHandler\"'"
+        cwd: "."

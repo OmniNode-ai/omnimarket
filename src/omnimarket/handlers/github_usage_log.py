@@ -25,6 +25,7 @@ keeps fixture calls out of the real log.
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import hashlib
 import inspect
@@ -43,6 +44,7 @@ from typing import Any, Literal
 
 __all__: list[str] = [
     "call_attribution",
+    "caller_attribution",
     "endpoint_class",
     "graphql_label",
     "open_recorded",
@@ -106,6 +108,20 @@ def call_attribution(
         yield
     finally:
         _ATTRIBUTION.reset(token)
+
+
+def caller_attribution(
+    operation: str, correlation_id: str
+) -> contextlib.AbstractContextManager[None]:
+    """:func:`call_attribution` naming the node that is calling now (OMN-28211).
+
+    Read here, before the send: at send time the nearest node on the stack is the
+    one that owns the transport, not the one that asked.
+    """
+    node = _node_on_stack() or None
+    return call_attribution(
+        node=node, operation=operation, correlation_id=correlation_id
+    )
 
 
 def _clean(value: str) -> str:

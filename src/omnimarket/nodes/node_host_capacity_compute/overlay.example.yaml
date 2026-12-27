@@ -3,16 +3,14 @@
 # the real file in the overlays repository. No limit is written in code.
 #
 # Admission bars (per logical core, and per share of total memory):
-max_load_per_core: 0.25
+# max_load_per_core is required: the deployment owner writes it in the real overlay.
 min_free_memory_ratio: 0.10
 # The load per core the slot headroom is counted up to (the lane placement's lab load per core):
 slot_load_per_core: 1.0
 # Swap bars, in KB/s (the throughput tick's host-swapping bounds):
 max_swap_kb_s: 100000
 max_swap_in_kb_s: 20000
-# PSI some avg60 percent bars; judged when the reading carries both, else load per core above (OMN-24927):
-max_cpu_psi: 60.0
-max_io_psi: 40.0
+# The CPU and I/O pressure bars are not set here: they are the settings store's shared admission limits (OMN-28225).
 # What one further lane is charged:
 cores_per_slot: 2.0
 memory_per_slot_gb: 2.0

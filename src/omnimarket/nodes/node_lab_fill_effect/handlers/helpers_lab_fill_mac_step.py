@@ -17,6 +17,7 @@ from collections.abc import Awaitable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
+from omnimarket.handlers.bus_binding.outbox import CLASH_MARK
 from omnimarket.models.lab_fill_mac_step import (
     ModelLabFillMacStepRequest,
     ModelLabFillMacStepResult,
@@ -144,6 +145,12 @@ def record_mac_step(
             row=plain,
             message=f"no receipt within {timeout_s:.0f}s; resend under the same request id",
         )
+    outcome = _OUTCOMES[receipt.status]
+    # A resend carries a later timestamp, so the ledger refuses the step's request id as other rows: the step is there.
+    if receipt.status is EnumWorkLedgerAppendStatus.REFUSED and (
+        CLASH_MARK in receipt.message
+    ):
+        outcome = "duplicate"
     return ModelLabFillMacStepResult(
-        outcome=_OUTCOMES[receipt.status], row=plain, message=receipt.message
+        outcome=outcome, row=plain, message=receipt.message
     )

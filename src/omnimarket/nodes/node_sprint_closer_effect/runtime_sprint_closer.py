@@ -6,7 +6,7 @@ worker         run the Temporal worker for the closer's task queue on the shared
 schedule       create (or update) the every-2-hours schedule
 seen-running   start one closer run for a change the integration reader marked SEEN RUNNING (signal-with-start)
 run-once       run the closer in this process, ticket by ticket, with the same handler (the one-time triage)
-read           print a finished workflow run's per-ticket decision list
+read           print a finished workflow run's per-ticket decision list, also of a run that ended as failed
 """
 
 from __future__ import annotations
@@ -26,19 +26,62 @@ import yaml
 if TYPE_CHECKING:
     from temporalio.client import Client
 
+from omnimarket.handlers.operating_limits import LimitsUnreadError
+from omnimarket.models.readings_owed import ModelReadingsOwedList
+from omnimarket.models.runtime_proof.model_runtime_proof_close import (
+    ModelProofCloseRequest,
+)
 from omnimarket.models.temporal_run_bounds import (
     DEFAULT_EXECUTION_TIMEOUT,
     schedule_execution_timeout,
 )
+from omnimarket.models.ticket_closer import (
+    ModelCloserCandidate,
+    ModelCloserVerifyReading,
+)
+from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_run_verdict import (
+    CloserRunVerdict,
+)
+from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
+    HandlerDodCloseoutSweep,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
+    LiveSprintCloserSources,
     live_sources_from_env,
+    readings_owed_held_reason,
+    readings_owed_publication_error,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     ModelSprintCloserPlan,
     ModelSprintCloserRunResult,
+    readings_owed_of,
+)
+from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.handler_ticket_closer_scheduled import (
+    HandlerTicketCloserScheduled,
 )
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
+# The workflow task slots of the worker, the SDK's own default.
+WORKFLOW_SLOTS = 100
+
+
+class _ScheduledCloserProof(HandlerTicketCloserScheduled):
+    """The scheduled closer, asked only for the receipt a clean verifier pass adds to a proof request."""
+
+    def verifier_receipt(
+        self, candidate: ModelCloserCandidate, reading: ModelCloserVerifyReading
+    ) -> ModelProofCloseRequest | None:
+        return self._runtime_proof(candidate, reading)
+
+
+def live_sources(home_root: Path) -> LiveSprintCloserSources:
+    """The closer as it runs: its live readers, with the closeout decision node asked before every Done."""
+    decision_node = HandlerDodCloseoutSweep()
+    return live_sources_from_env(
+        home_root,
+        closeout_node=decision_node,
+        verifier_receipt=_ScheduledCloserProof().verifier_receipt,
+    )
 
 
 def load_config() -> dict[str, object]:
@@ -77,26 +120,52 @@ async def _client(target: str, namespace: str) -> Client:
 
 
 async def run_worker(target: str, namespace: str, queue: str, home_root: Path) -> None:
-    from temporalio.worker import Worker
+    from temporalio.worker import FixedSizeSlotSupplier, Worker, WorkerTuner
 
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_slots import (
+        BatchWidthSlots,
+    )
     from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer import (
         SprintCloserActivities,
         SprintCloserWorkflow,
     )
 
-    sources = live_sources_from_env(home_root)
-    acts = SprintCloserActivities(sources)
+    sources = live_sources(home_root)
+    acts = SprintCloserActivities(sources, CloserRunVerdict())
     client = await _client(target, namespace)
+    try:
+        sources.start_run()
+    except LimitsUnreadError as exc:
+        # The worker still serves: each run reads the record itself and ends naming the unread keys.
+        sys.stderr.write(f"{exc}\n")
+
+    def width() -> int:
+        # One slot until a run has read the record: the list activity needs one to read it.
+        return 1 if sources.limits is None else sources.limits.batch_width
+
     # One slot per ticket of a batch: a ticket waiting for a slot spends its schedule-to-start limit.
-    width = sources.batch_width
-    with ThreadPoolExecutor(max_workers=width) as pool:
+    tuner = WorkerTuner.create_composite(
+        workflow_supplier=FixedSizeSlotSupplier(WORKFLOW_SLOTS),
+        activity_supplier=BatchWidthSlots(
+            width, recheck_s=float(cast(float, load_config()["slot_recheck_seconds"]))
+        ),
+        local_activity_supplier=FixedSizeSlotSupplier(WORKFLOW_SLOTS),
+        nexus_supplier=FixedSizeSlotSupplier(WORKFLOW_SLOTS),
+    )
+    # Threads are started as they are needed; the slot supplier bounds how many run.
+    with ThreadPoolExecutor(max_workers=sys.maxsize) as pool:
         await Worker(
             client,
             task_queue=queue,
             workflows=[SprintCloserWorkflow],
-            activities=[acts.list_tickets, acts.run_ticket],
+            activities=[
+                acts.list_tickets,
+                acts.run_ticket,
+                acts.run_verdict,
+                acts.publish_readings_owed,
+            ],
             activity_executor=pool,
-            max_concurrent_activities=width,
+            tuner=tuner,
         ).run()
 
 
@@ -185,8 +254,21 @@ async def start_seen_running(
 
 
 async def read_run(target: str, namespace: str, workflow_id: str) -> str:
+    from temporalio.client import WorkflowFailureError
+    from temporalio.exceptions import ApplicationError
+
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer import (
+        RUN_FAILED_TYPE,
+    )
+
     client = await _client(target, namespace)
-    return cast(str, await client.get_workflow_handle(workflow_id).result())
+    try:
+        return cast(str, await client.get_workflow_handle(workflow_id).result())
+    except WorkflowFailureError as exc:
+        cause = exc.cause
+        if isinstance(cause, ApplicationError) and cause.type == RUN_FAILED_TYPE:
+            return str(cause.details[0])
+        raise
 
 
 def _home_root(ap: argparse.ArgumentParser, value: str | None) -> Path:
@@ -213,7 +295,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument(
             "--live",
             action="store_true",
-            help="write comments and states (default: dry run)",
+            help="write comments and states of the tickets the stored approval names (default: dry run)",
         )
         p.add_argument("--actor", default=None)
         p.add_argument("--ticket", action="append", default=None)
@@ -281,7 +363,13 @@ def main(argv: list[str] | None = None) -> int:
             + "\n"
         )
         return 0
-    sources = live_sources_from_env(_home_root(ap, args.home_root))
+    sources = live_sources(_home_root(ap, args.home_root))
+    try:
+        plan = plan.model_copy(update={"limits": sources.start_run()})
+    except LimitsUnreadError as exc:
+        # No ticket has been read, commented on or changed.
+        sys.stderr.write(f"{exc}\n")
+        return 1
     outcomes = []
     failed: list[str] = []
     for tid in sources.list_ticket_ids(plan):
@@ -302,11 +390,26 @@ def main(argv: list[str] | None = None) -> int:
         if args.journal:
             with open(args.journal, "a") as fh:
                 fh.write(line + "\n")
+    listing = ModelReadingsOwedList(
+        run_id="run-once",
+        finished_at=datetime.now(UTC),
+        trigger="manual",
+        readings_owed=readings_owed_of(outcomes),
+    )
+    not_sent = readings_owed_held_reason(plan.dry_run)
+    publish_error = (
+        None if not_sent else readings_owed_publication_error(sources, listing)
+    )
     sys.stderr.write(
         ModelSprintCloserRunResult(
-            workflow_id="run-once", trigger="manual", outcomes=tuple(outcomes)
+            workflow_id="run-once",
+            trigger="manual",
+            outcomes=tuple(outcomes),
+            readings_owed=listing.readings_owed,
+            readings_owed_publish_error=publish_error,
+            readings_owed_not_sent_reason=not_sent,
         ).model_dump_json()
         + "\n"
     )
-    # a ticket whose close attempt raised stays open: the run says so in its exit code
-    return 1 if failed else 0
+    # a ticket whose close attempt raised or that was not read stays open: the run says so in its exit code
+    return 1 if failed or any(o.unread_reason for o in outcomes) else 0

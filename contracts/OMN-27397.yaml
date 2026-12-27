@@ -6,7 +6,7 @@ title: "The dev deploy reading names a merge in a build whose ledger proof timed
 summary: >-
   A failed newest deploy job whose proof is ledger_unproven and whose applied revision is read leaves a merge in the running build
   unread with deploy-applied-proof-unproven; proof failed or a missing applied revision still reads deploy-failed.
-delivers: ["AC4"]
+delivers: ["AC4", "DoD5", "DoD6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,6 +17,20 @@ requirements:
     acceptance:
       - id: "AC4"
         statement: "AC4: a merge inside the running build, read against a failed newest deploy job with proof ledger_unproven and an applied revision, reads unread with deploy-applied-proof-unproven and no deploy-failed -- falsifier: the unproven-ledger tests in test_deploy_agent_source.py fail at the merge base"
+  - id: "req-omn27397-dev-admin-login-from-store"
+    statement: >-
+      The dev Keycloak client node reads the bootstrap admin password from the secret store by the overlay's folder and key,
+      and never from a host file.
+    acceptance:
+      - id: "DoD5"
+        statement: "DoD5: a run signs in with the password the store holds, and a run on the old host env file document reads and calls nothing -- falsifier: test_admin_login_store_reference.py does not exist at the merge base"
+  - id: "req-omn27397-bound-dev-user-carries-principal"
+    statement: >-
+      Binding a dev user to a tenant sets and reads back tenant_id, tenant_slug and principal_id, the three claims a
+      signed-in onex-api read requires.
+    acceptance:
+      - id: "DoD6"
+        statement: "DoD6: the bound user's token carries principal_id derived from the tenant id, and a client with no principal mapper fails the read-back -- falsifier: the two principal tests in test_bind_existing_tenant.py fail at the merge base"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -42,4 +56,23 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27397 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_dev_deploy_reading_compute/test_deploy_agent_source.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27397-dev-admin-login-from-store"
+    description: >-
+      The store-login tests pass, the transition document included. The file does not exist at the merge base.
+    source: "manual"
+    binds_ac: ["DoD5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_dev_keycloak_client_effect/test_admin_login_store_reference.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27397-bound-dev-user-carries-principal"
+    description: >-
+      The two principal tests pass. Neither exists at the merge base, and the first fails on a node that writes no
+      principal_id attribute.
+    source: "manual"
+    binds_ac: ["DoD6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_dev_identity_provision_effect/test_bind_existing_tenant.py -k 'signed_in_onex_api or principal_mapper' -q --no-cov -n 0 -p no:randomly"
         cwd: "."

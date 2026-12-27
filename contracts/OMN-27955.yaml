@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27955"
+title: "The customer-key readiness check's monthly spend limit is a declared setting"
+summary: >-
+  The settings store can hold the most the customer-key check (c29) may spend in one calendar month: overlay
+  c29_customer_byo_key_check, key monthly_spend_limit_usd, validated by ModelC29CustomerByoKeyCheckOverlay. Delivers the
+  store half of AC7; the check that reads it and refuses is in the private repository. No number is written in a file.
+delivers: ["AC7"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27955-c29-spend-limit-setting"
+    statement: "The c29 check's monthly spend limit is a declared setting."
+    acceptance:
+      - id: "AC7"
+        statement: "AC7 (store half; the check that reads it is in the private repository): the store accepts c29_customer_byo_key_check monthly_spend_limit_usd through its model and refuses a value the model refuses -- falsifier: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_c29_spend_limit_omn27955.py -q fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27955-c29-spend-limit-setting"
+    description: >-
+      The setting is declared in node_overlay_setting_set_effect; a set reads back through its model and a value the model
+      refuses writes nothing (the test file is new, so it fails at the merge base).
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_c29_spend_limit_omn27955.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27955-integration-proof"
+    description: >-
+      Hosted CI is not the lab, so only the local Done gate runs this unbound check: the live settings store is read
+      through the declared command and holds a value for the check's limit.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env ONEX_CLI_SHOW_ALL_COMMANDS=1 onex settings get c29_customer_byo_key_check monthly_spend_limit_usd"
+        cwd: "."

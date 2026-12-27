@@ -22,8 +22,8 @@ effects:
   local_state: writes the controller's own state, sidecar memory, lease or worker files
 counts:
   families: 42
-  ported: 36
-  partial: 2
+  ported: 37
+  partial: 1
   private_to_move: 0
   to_build: 4
 rows:
@@ -34,8 +34,9 @@ rows:
   status: partial
   nodes: [node_pr_landing_github_effect, node_pr_landing_strict_plan_compute]
   gap: >-
-    the effect arms auto-merge or enqueues at the head; the controller merges at the head directly and first applies the
-    memoized merge refusal, the lab-line hold, the criteria hold and the strict-base deferral, which no node does
+    the effect merges a mergeable PR at its head or enqueues it, and merge_row of its handlers/ghops_rows.py reads the
+    result as this row; the memoized merge refusal, the criteria hold and the strict-base deferral are not applied before
+    that write
 - kind: update_branch
   controller_step: perform (update_branch branch, strict-base slot, deferred update release), pipeline_merges
   effect: github_write
@@ -96,9 +97,9 @@ rows:
   controller_step: superseded_sweep_tick (one detached sweep per repository a tick, under a budget)
   effect: worker_process
   recorded: 11
-  status: partial
-  nodes: [node_superseded_run_cancel_effect]
-  gap: the cancel is a node; starting the sweeps under a budget and reading their liveness is the controller's
+  status: ported
+  nodes: [node_superseded_run_sweep_effect, node_superseded_run_cancel_effect]
+  gap: ''
 - kind: queue_jump
   controller_step: cause_fix_queue_jumps (a declared cause fix moves to the head of its merge queue)
   effect: github_write

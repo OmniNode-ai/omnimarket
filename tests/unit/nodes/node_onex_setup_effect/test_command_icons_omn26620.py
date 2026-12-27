@@ -39,9 +39,10 @@ _SET = {
     "dashboard": ("▦", "", "b"),
     "docker": ("◫", "", "k"),
     "doctor": ("✚", "", "+"),
-    # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
+    # AC48: /metering is no longer listed; it prints the numbers.
     "resume": ("↺", "\uf1da", "r"),  # AC32
     "settings": ("≣", "", "s"),
+    "privacy": ("▣", "\uf023", "p"),  # AC220
     "theme": ("◐", "", "t"),
     # Amended 2026-12-08 (OMN-25070 amendment 6, AC33): /update after /theme.
     "update": ("↓", "\uf019", "u"),
@@ -49,6 +50,7 @@ _SET = {
     "logout": ("←", "", "<"),
     "clear": ("⌫", "", "-"),
     "help": ("?", "", "?"),
+    "feedback": ("✎", "\uf075", "f"),  # AC226
     "quit": ("✕", "", "x"),
 }
 
@@ -70,9 +72,10 @@ def _icons(field: str) -> dict[str, str]:
 def test_every_customer_command_has_icon_in_each_mode(mode: str) -> None:
     """CI1."""
     names = _names()
-    # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
+    # AC48: /metering is no longer listed; it prints the numbers.
     # Amended 2026-12-08 (OMN-25070 amendment 6, AC33): /update after /theme.
-    assert len(names) == 15
+    # Amended 2026-12-24 (OMN-26620 AC220, AC226): /privacy after /settings, /feedback after /help.
+    assert len(names) == 17
     icons = _icons(_MODES[mode])
     assert set(icons) == set(names), set(names) - set(icons)
     column = list(_MODES).index(mode)
@@ -109,7 +112,7 @@ async def _ready() -> ModelTuiStatus:
 async def test_palette_names_aligned(
     mode: str, size: tuple[int, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """CI4: all 15 /names start in one cell column, each after its own icon."""
+    """CI4: all 17 /names start in one cell column, each after its own icon."""
     design = tui_design()
     switched = design.model_copy(
         update={"icons": design.icons.model_copy(update={"mode": mode})}
@@ -121,9 +124,10 @@ async def test_palette_names_aligned(
         await pilot.press("slash")
         await settle(pilot)
         palette = app.query_one("#palette", OptionList)
-        # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
+        # AC48: /metering is no longer listed; it prints the numbers.
         # Amended 2026-12-08 (OMN-25070 amendment 6, AC33): /update after /theme.
-        assert palette.option_count == 15
+        # Amended 2026-12-24 (OMN-26620 AC220, AC226): /privacy after /settings, /feedback after /help.
+        assert palette.option_count == 17
         columns: dict[str, int] = {}
         for at in range(palette.option_count):
             option = palette.get_option_at_index(at)

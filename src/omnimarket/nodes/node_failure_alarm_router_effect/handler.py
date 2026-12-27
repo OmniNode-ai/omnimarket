@@ -30,10 +30,12 @@ import socket
 import subprocess
 import sys
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 
+import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.ledger_row_grammar import Row, parse_row
@@ -72,6 +74,9 @@ from omnimarket.nodes.node_failure_alarm_router_effect.detectors import (
 from omnimarket.nodes.node_failure_alarm_router_effect.detectors import (
     resolution as extra_resolution,
 )
+from omnimarket.nodes.node_failure_alarm_router_effect.host_units import (
+    declared_host_units,
+)
 from omnimarket.nodes.node_failure_alarm_router_effect.job_failures import (
     DEFAULT_JOB_RUNS_COMMAND,
     JOB_CLASSES,
@@ -92,11 +97,13 @@ from omnimarket.nodes.node_failure_alarm_router_effect.models import (
 )
 from omnimarket.nodes.node_failure_alarm_router_effect.rules import (
     ModelFailureAlarmRules,
+    ModelJobFailureRules,
     load_rules,
 )
 
 TICKET = "OMN-26483"
 JOB_GAP = "job-failure"
+UNIT_GAP = "unit-restart-loop"
 NODE_NAME = "node_failure_alarm_router_effect"
 ACTOR = "node:node_failure_alarm_router_effect"
 COMMAND_TIMEOUT_S = 60
@@ -142,6 +149,15 @@ def _absent_host_venv_python(executable: str) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class HostJournal:
+    """The journal lines of one host's declared units, or why they could not be read."""
+
+    host: str
+    lines: list[str]
+    error: str = ""
+
+
 class FailureAlarmPorts(Protocol):
     def read_rows(self) -> list[str]: ...
     def read_ticks(self) -> list[str] | None:
@@ -152,6 +168,9 @@ class FailureAlarmPorts(Protocol):
 
     def read_unit_restarts(self) -> list[str] | None:
         """The worker unit's journal, one JSON object per line, or None when no source is configured."""
+
+    def read_host_units(self, rules: ModelJobFailureRules) -> list[HostJournal] | None:
+        """One journal read per host of the declared units, or None when no units document is configured."""
 
     def append(self, request_id: str, rows: list[str]) -> None: ...
     def push(self, text: str) -> None: ...
@@ -245,6 +264,35 @@ class CommandPorts:
     def read_unit_restarts(self) -> list[str] | None:
         return self._read_command(self._request.unit_journal_command, "unit journal")
 
+    def read_host_units(self, rules: ModelJobFailureRules) -> list[HostJournal] | None:
+        request = self._request
+        if not request.host_units_files:
+            return None
+        command = (
+            request.host_unit_journal_command.strip() or rules.host_unit_journal_command
+        )
+        # Twice the alarm window: a loop that stopped must still be seen, so its open cause can be resolved.
+        since = f"--since=-{2 * rules.restart_window_minutes}min"
+        found: list[HostJournal] = []
+        for host, units in declared_host_units(request.host_units_files).items():
+            argv = [part.replace("{host}", host) for part in self._argv(command)]
+            argv += [since, *(part for unit in units for part in ("-u", unit))]
+            try:
+                done = self._run(argv)
+            except (subprocess.TimeoutExpired, InterpreterMissingError) as exc:
+                found.append(HostJournal(host, [], cell(exc, 160)))
+                continue
+            # journalctl exits 0 and reads nothing for a user that may not read the system journal.
+            if done.returncode or "not seeing messages from other users" in done.stderr:
+                found.append(
+                    HostJournal(
+                        host, [], f"exit {done.returncode}: {cell(done.stderr, 160)}"
+                    )
+                )
+                continue
+            found.append(HostJournal(host, done.stdout.splitlines()))
+        return found
+
     def append(self, request_id: str, rows: list[str]) -> None:
         command = self._request.ledger_append_command
         if not command.strip():
@@ -294,6 +342,9 @@ class _MemoryPorts:
         return None
 
     def read_unit_restarts(self) -> list[str] | None:
+        return None
+
+    def read_host_units(self, rules: ModelJobFailureRules) -> list[HostJournal] | None:
         return None
 
     def append(self, request_id: str, rows: list[str]) -> None:
@@ -373,6 +424,29 @@ def _recovered_msg(
         f" | req={request_id} | {orchestrator}: RECOVERED {failure_class} on {cell(subject, 120)}"
         f" after {minutes} minutes"
     )
+
+
+def _read_host_units(
+    ports: FailureAlarmPorts, rules: ModelJobFailureRules
+) -> tuple[list[UnitEvent], list[ModelAlarmGap]]:
+    """Restarts of every declared host unit; an unconfigured, unreadable or partly unread source is a named gap."""
+    try:
+        journals = ports.read_host_units(rules)
+    except (OSError, RuntimeError, ValueError, yaml.YAMLError) as exc:
+        reason = f"declared host units unreadable: {cell(exc, 160)}"
+        return [], [ModelAlarmGap(failure_class=UNIT_GAP, reason=reason)]
+    if journals is None:
+        reason = "no declared host units document is configured, so a restarting host unit is not read"
+        return [], [ModelAlarmGap(failure_class=UNIT_GAP, reason=reason)]
+    events: list[UnitEvent] = []
+    gaps: list[ModelAlarmGap] = []
+    for journal in journals:
+        if journal.error:
+            reason = f"unit journal of host {journal.host} unreadable: {journal.error}"
+            gaps.append(ModelAlarmGap(failure_class=UNIT_GAP, reason=reason))
+        events.extend(parse_unit_events(journal.lines, journal.host))
+    events.sort(key=lambda event: event.at)
+    return events, gaps
 
 
 def _read_job_sources(
@@ -512,6 +586,9 @@ class HandlerFailureAlarmRouter:
 
         job_runs, unit_events, job_gaps = _read_job_sources(ports)
         gaps.extend(job_gaps)
+        host_events, host_gaps = _read_host_units(ports, self._rules.job_failure)
+        unit_events = [*unit_events, *host_events]
+        gaps.extend(host_gaps)
         open_causes, resolved_at = open_and_resolved(rows)
         since = now - timedelta(hours=request.lookback_hours)
         active = [

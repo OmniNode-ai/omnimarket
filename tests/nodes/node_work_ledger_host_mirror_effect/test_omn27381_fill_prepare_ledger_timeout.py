@@ -122,10 +122,10 @@ def test_fill_prepare_ledger_timeout_reread_is_not_given_to_other_refusals(
     assert len(calls.read_text()) == 1
 
 
-def test_fill_prepare_ledger_timeout_on_a_resumed_mirror_is_left_to_the_next_tick(
+def test_fill_prepare_ledger_timeout_on_a_resumed_mirror_is_asked_once_more(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A host's timer tick holds a watermark and runs again in 120 s; its run limit leaves no room to ask twice."""
+    """A resumed tick asks once more while its budget lasts (OMN-25537), never the two times of a first tick."""
     command, _ = _reader(tmp_path, failures=0, stderr="")
     monkeypatch.setenv(READ_COMMAND_ENV, command)
     assert _tick(tmp_path) == 0
@@ -140,4 +140,4 @@ def test_fill_prepare_ledger_timeout_on_a_resumed_mirror_is_left_to_the_next_tic
 
     assert _tick(tmp_path) == 1
 
-    assert len(calls.read_text()) == 1
+    assert len(calls.read_text()) == 2

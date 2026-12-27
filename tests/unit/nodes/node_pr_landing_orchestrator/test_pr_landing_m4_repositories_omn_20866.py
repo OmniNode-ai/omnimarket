@@ -74,6 +74,7 @@ from omnimarket.nodes.node_pr_lifecycle_fix_effect.models.model_fix_command impo
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     NODE_ID,
     T0,
+    admit_goal,
     answer,
     only_request,
     passing_gate_facts,
@@ -205,6 +206,7 @@ async def _infra_to_head_check_read(
     pr, head = recorded["pr_number"], recorded["head_sha"]
     read = only_request(await handler.handle(_observed(INFRA, pr, head)))
     assert read.operation is EnumPrLandingGithubOperation.READ_PR_STATE
+    await admit_goal(handler, INFRA, pr, head)
     return await handler.handle(
         answer(read, pr_state=_pr_state(recorded, labels=labels))
     )

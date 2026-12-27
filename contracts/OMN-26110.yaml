@@ -13,6 +13,13 @@ requirements:
         statement: 'AC1: the probe unit''s last-run.json reads ok true with heads greater than 0 after the ledger read no longer raises DelegateLaneSelectionError -- falsifier: cat \~/.local/state/omni/review-gate-context-probe/last-run.json'
       - id: AC2
         statement: 'AC2: a regression test built from the recorded read-command output fails on the broken read route and passes on the fix -- falsifier: uv run pytest tests -q -k review_gate_context_probe_read'
+  - id: req-omn26110-probe-on-state-writer
+    statement: Start the scheduled review-gate probe on the host that writes the PR state and skip it on a host that only copies it.
+    acceptance:
+      - id: AC3
+        statement: 'AC3: isolated: the review gate context probe unit starts on the host that writes the PR state and skips on a host that only copies it -- falsifier: uv run pytest tests/nodes/node_host_installer_registry_units/test_exec_condition_units.py -q fails at the merge base'
+delivers:
+  - AC3
 evidence_requirements:
   - kind: tests
     description: The incident replay covers the wrong and correct config roots, and the scheduled probe writes a receipt for a positive head count with zero posts.
@@ -37,6 +44,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_review_gate_context_orchestrator/test_review_gate_context_main.py -q --no-cov -p no:randomly -k review_gate_context_probe_read
+        cwd: .
+  - id: dod-omn26110-ac3-probe-starts-on-writer
+    description: The rendered start condition of the probe unit exits 0 on a writing host and skips on a copying host, and the probe tick then records a positive head count.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_exec_condition_units.py -q --no-cov -p no:randomly
         cwd: .
   - id: dod-omn26110-hosted-deploy-smoke
     description: Exercise the installed CLI with the incident query and a missing declaration, then require the launchd start check to reject that environment and accept a declared dev lane.

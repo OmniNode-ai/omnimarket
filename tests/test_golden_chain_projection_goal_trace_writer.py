@@ -608,6 +608,36 @@ def test_an_id_conflict_leaves_the_narrow_path_for_the_full_fold() -> None:
     assert all(r["id_conflict"] for r in pair)
 
 
+def test_a_redelivery_of_a_stored_hook_is_reported_as_a_refusal() -> None:
+    """OMN-18992: the runtime reads this count, so the duplicate is no zero write."""
+    db = _hot_session_shaped_db(10)
+    message = _hook("agent1", 500, session="hot")
+    first, second = _replay(db, [message, message])
+    assert "rows_refused_by_ordering_guard" not in first
+    assert second["rows_upserted"] == 0
+    assert second["rows_refused_by_ordering_guard"] == 1
+
+
+def test_a_redelivery_on_the_full_fold_that_writes_nothing_is_a_refusal() -> None:
+    db = _hot_session_shaped_db(5)
+    message = _hook("agent1", 600, session="hot")
+    other_digest = json.loads(json.dumps(message))
+    other_digest["lineage"]["tool_use_id"] = "a-different-body"
+    _replay(db, [message, other_digest])
+    (again,) = _replay(db, [message])
+    assert "scope_skipped" not in again
+    assert again["rows_upserted"] == 0
+    assert again["rows_refused_by_ordering_guard"] == 1
+
+
+def test_a_redelivery_that_writes_the_goal_row_again_is_not_a_refusal() -> None:
+    db = _FakeDb()
+    message = _hook("lane", 2, goal=GOAL)
+    _, second = _replay(db, [message, message])
+    assert second["rows_upserted"] >= 1
+    assert "rows_refused_by_ordering_guard" not in second
+
+
 def _failure_notice() -> dict[str, Any]:
     """The runtime's own boundary failure notice, as the kernel seam delivers it.
 

@@ -15,6 +15,10 @@ class ModelFailureAlarmRequest(BaseModel):
     ``unit_journal_command`` is an argv whose stdout is the worker unit's journal as JSON lines
     (``journalctl --output json``, or ``unit``/``at``/``message``). An empty command is a named gap, not a clean read.
 
+    ``host_units_files`` are ``host_net_units.v1`` documents; the journal of every unit they declare is read, one
+    command per host. ``host_unit_journal_command`` is that command, ``{host}`` standing for the host's name; empty
+    means the contract's default. The window and the units are appended to it.
+
     ``ledger_rows_file`` (or ``ledger_rows_command``, an argv whose stdout is the rows) is the ledger the
     failure classes are read from. ``controller_ticks_path`` is the landing controller's ticks.jsonl. The
     operator push channel is ``alert_command``, the command field the host reconcile alarm already uses:
@@ -31,6 +35,8 @@ class ModelFailureAlarmRequest(BaseModel):
     controller_ticks_path: str = ""
     job_runs_command: str = ""
     unit_journal_command: str = ""
+    host_units_files: tuple[str, ...] = ()
+    host_unit_journal_command: str = ""
     controller_tick_tail: int = Field(default=500, ge=3)
     controller_subject: str = "landing-controller"
     consecutive_refusals: int = Field(default=3, ge=2)

@@ -15,6 +15,13 @@ Failure modes, each with a test:
   R3  the fix measures a platform-tier run with no price (unchanged rule)
   R4  an own-key run with a zero cost and no cost source reads as a measured $0
       because the provider catalogue prices its model (review of #8398)
+  R5  (AC38, operator ruling 2026-12-24) a run on a model id ending ":free" with a
+      stored cost of exactly 0 and tokens reads unknown spend, so the Runs page
+      shows "Not measured" for its cost and saving (cloud dev 2026-12-24, run
+      4e6d5f76: cost_usd 0.0, tenant_overlay, metered), whatever its cost source
+  R6  the fix measures a ":free" run with no stored cost
+  R7  the fix measures a positive cost on a ":free" run
+  R8  the fix measures a stored zero on a model id not named ":free"
 """
 
 from __future__ import annotations
@@ -95,6 +102,58 @@ def test_r4_an_unpriced_zero_on_an_own_key_stays_unknown_spend(
         byok_provider_backends, "byok_model_price_with_source", _catalogue_prices_it
     )
     row = _RUN | {"cost_usd": "0", "cost_measurement_source": "no_cost_model"}
+    assert modelled_run_savings_columns(_as_written(row))["savings_measurement"] == (
+        "unknown_spend"
+    )
+
+
+_FREE_ID = "example-vendor/example-model:free"
+_FREE_RUN = _RUN | {
+    "model_name": _FREE_ID,
+    "delegated_to": _FREE_ID,
+    "routed_model": _FREE_ID,
+    "cost_usd": "0.0",
+    "tokens_input": 319,
+    "tokens_output": 276,
+}
+
+
+@pytest.mark.parametrize("source", ["metered", "no_cost_model"])
+def test_r5_a_free_model_with_a_stored_zero_is_measured(source: str) -> None:
+    """R5: a stored zero on a ":free" id is a measured $0 with its saving, whatever the cost source."""
+    derived = modelled_run_savings_columns(
+        _as_written(_FREE_RUN | {"cost_measurement_source": source})
+    )
+    assert derived["savings_measurement"] == "measured"
+    assert derived["modelled_savings_usd"] is not None
+    assert Decimal(str(derived["modelled_savings_usd"])) > 0
+
+
+def test_r6_a_free_model_with_no_stored_cost_stays_unknown_spend() -> None:
+    """R6: a missing cost never reads as free, even on a ":free" id."""
+    row = _FREE_RUN | {"cost_usd": None}
+    assert modelled_run_savings_columns(_as_written(row))["savings_measurement"] == (
+        "unknown_spend"
+    )
+
+
+def test_r7_a_positive_cost_on_a_free_model_stays_unknown_spend() -> None:
+    """R7: a positive cost on a ":free" id is not a price."""
+    row = _FREE_RUN | {"cost_usd": "0.0042", "cost_measurement_source": "no_cost_model"}
+    assert modelled_run_savings_columns(_as_written(row))["savings_measurement"] == (
+        "unknown_spend"
+    )
+
+
+def test_r8_a_zero_on_a_model_not_named_free_stays_unknown_spend() -> None:
+    """R8: only an id ending ":free" makes a stored zero a price; a paid model's zero stays unknown."""
+    paid = "example-vendor/example-model"
+    row = _FREE_RUN | {
+        "model_name": paid,
+        "delegated_to": paid,
+        "routed_model": paid,
+        "cost_measurement_source": "no_cost_model",
+    }
     assert modelled_run_savings_columns(_as_written(row))["savings_measurement"] == (
         "unknown_spend"
     )

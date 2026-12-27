@@ -11,7 +11,7 @@ Verbs:
 * ``schedule``: create or update the hourly batch schedule, with an optional immediate trigger.
 * ``read-not-running``, ``group-by-host`` and ``write-line-row``: batch step commands. The first reads the integration pass's typed batch
   from its snapshot topic (no ledger file) and selects every NOT RUNNING line; the second builds child plans per host; the third
-  writes the result row of a line that has no workflow of its own in this batch.
+  writes the row of a proof that failed and the pass's one summary row counting every other line.
 * ``read``: a step command. Reads the step input on stdin, reads the change through
   ``node_merged_change_reading_effect`` (its declared CLI) and answers one ``ModelProveRunningAnswer`` line.
 * ``install``: a step command. The declared installer of the change's target, from the contract's ``installers``.

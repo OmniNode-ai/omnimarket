@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# The bus surface of the runner's fan-out fixture node (OMN-28227).
+---
+name: node_fixture_fanout_orchestrator
+event_bus:
+  subscribe_topics:
+    - onex.cmd.fixture.open.v1
+  publish_topics:
+    - onex.evt.fixture.opened.v1
+    - onex.cmd.fixture.read.v1
+    - onex.evt.fixture.stamped.v1
+    - onex.cmd.fixture.send.v1
+published_events:
+  - event_type: FixtureOpened
+    topic: onex.evt.fixture.opened.v1
+  - event_type: FixtureRead
+    topic: onex.cmd.fixture.read.v1
+  - event_type: FixtureStamped
+    topic: onex.evt.fixture.stamped.v1
+  - event_type: FixtureSend
+    topic: onex.cmd.fixture.send.v1

@@ -12,11 +12,14 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Sequence
+from functools import partial
 from pathlib import Path
 from typing import cast
 
 from omnimarket.handlers.scm.handler_gateway_read_client import (
     GATEWAY_BUS_LANE_ENV,
+    GatewayRoute,
+    read_in_process,
     read_over_bus,
 )
 from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
@@ -186,4 +189,16 @@ class BusJobLogReader:
         return result
 
 
-__all__ = ["BusJobLogReader", "InMemoryJobLogReader"]
+def build_gateway_reader(*, lane: str | None, timeout_seconds: float) -> GatewayRoute:
+    """The gateway list reads: over the named bus lane, or in process when there is none."""
+    if lane is None:
+        return read_in_process
+    return partial(read_over_bus, timeout_s=timeout_seconds, lane=lane)
+
+
+__all__ = [
+    "BusJobLogReader",
+    "GatewayRoute",
+    "InMemoryJobLogReader",
+    "build_gateway_reader",
+]
