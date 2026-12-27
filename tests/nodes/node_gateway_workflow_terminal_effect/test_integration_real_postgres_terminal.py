@@ -21,9 +21,16 @@ import asyncpg
 import pytest
 from omnibase_spi.protocols.services import ProtocolSecretStore
 
+from omnimarket.nodes.node_gateway_workflow_terminal_effect.handlers.handler_gateway_workflow_terminal import (
+    HandlerGatewayWorkflowTerminal,
+    load_contract_routes,
+)
 from omnimarket.nodes.node_gateway_workflow_terminal_effect.handlers.store_postgres import (
     GatewayTerminalPostgresPool,
     PostgresGatewayTerminalStore,
+)
+from omnimarket.nodes.node_gateway_workflow_terminal_effect.models.model_delegation_terminal_envelope import (
+    ModelDelegationTerminalEnvelope,
 )
 from omnimarket.nodes.node_gateway_workflow_terminal_effect.models.model_gateway_terminal_applied import (
     EnumGatewayTerminalStoreOutcome as Store,
@@ -37,6 +44,7 @@ from omnimarket.nodes.node_workflow_gateway_effect.handlers.store_postgres impor
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.workflow_postgres_pool import (
     WorkflowPostgresPool,
 )
+from tests.nodes.node_gateway_workflow_terminal_effect.fakes import FakeDeadLetter
 
 _DDL = """
 CREATE TABLE public.gateway_workflows (
@@ -321,3 +329,32 @@ async def test_real_postgres_submit_published_does_not_overwrite_terminal(
         workflow_id=other, tenant_id=tenant, status="published"
     )
     assert (await _row(database, other))["status"] == "published"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("named_holds_the_run", [True, False])
+async def test_real_postgres_failed_event_ends_only_the_named_tenants_run(
+    database: str, named_holds_the_run: bool
+) -> None:
+    named, other, corr = uuid4(), uuid4(), uuid4()
+    named_id = await _insert(database, named, corr) if named_holds_the_run else None
+    other_id = await _insert(database, other, corr)
+    handler = HandlerGatewayWorkflowTerminal(
+        PostgresGatewayTerminalStore(_pool(database)), FakeDeadLetter()
+    )
+    topic = next(t for t, s in load_contract_routes()[0].items() if s == "failed")
+    result = await handler.handle(
+        ModelDelegationTerminalEnvelope(
+            topic=topic,
+            payload={
+                "correlation_id": str(corr),
+                "tenant_id": str(named),
+                "status": "failed",
+                "failure_class": "publisher_malformed",
+            },
+        )
+    )
+    assert result.workflow_id == named_id
+    assert (await _row(database, other_id))["status"] == "published"
+    if named_id is not None:
+        assert (await _row(database, named_id))["status"] == "failed"
