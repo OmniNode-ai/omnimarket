@@ -1264,6 +1264,7 @@ node_navigation_history_reducer = "omnimarket.nodes.node_navigation_history_redu
 node_network_graph_compute = "omnimarket.nodes.node_network_graph_compute"
 node_nightly_loop_controller = "omnimarket.nodes.node_nightly_loop_controller"
 node_nl_intent_pipeline = "omnimarket.nodes.node_nl_intent_pipeline"
+node_node_frame_compute = "omnimarket.nodes.node_node_frame_compute"
 node_observability_sink_effect = "omnimarket.nodes.node_observability_sink_effect"
 node_omniclaude_pin_bump_compute = "omnimarket.nodes.node_omniclaude_pin_bump_compute"
 node_omnidash_host_effect = "omnimarket.nodes.node_omnidash_host_effect"
