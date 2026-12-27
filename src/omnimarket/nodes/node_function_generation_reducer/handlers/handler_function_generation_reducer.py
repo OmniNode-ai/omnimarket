@@ -19,13 +19,20 @@ The same rule serves every level (the level is a field of a gate):
 6. tries without progress reaching the stored limit close the run as stuck;
 7. a call that ended without an answer, or whose answer was refused, is no try: it is asked again until the
    stored limit of such calls, then the run closes as unserved;
-8. time comes from the runtime tick alone: a call still unanswered the stored time after a tick first saw it
-   counts as a call that ended without an answer.
+8. every call has the stored time from the moment it left the loop: a tick that finds it past that, and a reply
+   that arrives past it, end it as a call without an answer. The reducer reads no clock: the send time and
+   the arrival time come with their events (OMN-28637). A call with no send time, stored before that or with
+   its receipt still on the way, has the stored time from the first tick that saw it.
 
 The reducer keeps one stored row per run: a bus message is applied to it by the rule above, the next
 row is staged, and the returned state event names what to send; the runtime writes both together, so a
 restart loses neither. A second row lists the open runs: a runtime tick names no run, so it is folded
 into that row, which answers with one check-due event per open run.
+
+The list is a shortcut and the stored run state the authority. Each tick also asks for one page of the stored
+runs after the position that row keeps, and an open run the page holds and the list does not is listed again
+(OMN-28637). A run id names one run with one contract: an admission that finds another under its key is
+refused by name.
 """
 
 from __future__ import annotations
@@ -61,10 +68,14 @@ from omnimarket.models.function_generation import (
     ModelDoneCheck,
     ModelGateState,
     ModelGenerationAnswered,
+    ModelGenerationCallSent,
     ModelGenerationCheckDue,
     ModelGenerationEnded,
+    ModelGenerationOpenRunsFound,
+    ModelGenerationPageDue,
     ModelGenerationReduceInput,
     ModelGenerationReduceOutput,
+    ModelGenerationReplyArrived,
     ModelGenerationRow,
     ModelGenerationRunAdmitted,
     ModelGenerationRunRequest,
@@ -99,7 +110,9 @@ from omnimarket.nodes.node_function_generation_reducer.handlers.decisions import
     oscillates,
     overdue_calls,
     proven_by,
+    ran_out,
     reaching,
+    waits_for,
 )
 
 from ..state_codec import stage_row
@@ -671,11 +684,15 @@ class _Run:
     def stated_callees(self, checks: tuple[ModelDoneCheck, ...]) -> set[str]:
         return {call.function for c in checks for call in c.stated_calls()}
 
+    def callees(self, function: str) -> set[str]:
+        """Every function of the contract this one calls: declared, whether or not a check does."""
+        spec = self.specs[function]
+        called = self.stated_callees(spec.done) | set(spec.calls)
+        return called & (self.specs.keys() - {function})
+
     def parts_reaching(self, function: str) -> list[str]:
-        """Every tested part whose stated calls reach the function."""
-        calls = {
-            name: self.stated_callees(spec.done) for name, spec in self.specs.items()
-        }
+        """Every tested part whose declared calls reach the function."""
+        calls = {name: self.callees(name) for name in self.specs}
         reach = reaching(function, calls)
         found = []
         for part in self.contract.parts:
@@ -683,7 +700,6 @@ class _Run:
                 continue
             names = {f.name for f in part.functions}
             names |= {c.function for c in part.level.done}
-            names |= self.stated_callees(part.level.done)
             if names & reach:
                 found.append(part.name)
         return found
@@ -1321,14 +1337,11 @@ class _Run:
                     )
                 )
                 return
+        # A part is joined only after every part it calls into holds, whatever the listed order.
+        holding = {part.name for part in parts if self.part_holds(part.name)}
+        waits = self.part_waits()
         for part in parts:
-            gate = self.gate(EnumGenerationLevel.PART, part.name)
-            checks = {c.id for c in self.level_checks(gate)}
-            if (
-                gate.status is not EnumGateStatus.PASSED
-                or not checks <= gate.passing
-                or self.unproven(gate)
-            ):
+            if part.name not in holding and waits[part.name] <= holding:
                 self.test_level(EnumGenerationLevel.PART, part.name)
                 return
         workflow = _gate_key(EnumGenerationLevel.WORKFLOW, _WORKFLOW)
@@ -1339,6 +1352,25 @@ class _Run:
             self.start_part()
             return
         self.test_level(EnumGenerationLevel.WORKFLOW)
+
+    def part_holds(self, part: str) -> bool:
+        gate = self.gate(EnumGenerationLevel.PART, part)
+        checks = {c.id for c in self.level_checks(gate)}
+        return (
+            gate.status is EnumGateStatus.PASSED
+            and checks <= gate.passing
+            and not self.unproven(gate)
+        )
+
+    def part_waits(self) -> dict[str, frozenset[str]]:
+        """The parts each part's functions and checks call into."""
+        calls: dict[str, set[str]] = {}
+        for part in self.contract.parts:
+            used = {c.function for c in part.level.done}
+            for function in part.functions:
+                used |= self.callees(function.name)
+            calls[part.name] = {self.part_of(name) for name in used} - {part.name}
+        return waits_for(calls)
 
     def unserved(self, call: ModelPendingCall, reason: str) -> None:
         level, item = call.gate.split(":", 1)
@@ -1363,7 +1395,9 @@ class _Run:
                 error=f"{reason}; calls cancelled: {others}" if others else reason,
             )
             return
-        again = call.model_copy(update={"unserved_calls": count, "waiting_since": None})
+        again = call.model_copy(
+            update={"unserved_calls": count, "waiting_since": None, "sent_at": None}
+        )
         if call.delegation is not None:
             self.send_delegation(call.function, call.delegation.prompt, again)
         elif call.test_run is not None:
@@ -1377,11 +1411,13 @@ class _Run:
             self.emissions.append(request)
 
     def on_tick(self, now: datetime) -> None:
-        """Stamp the calls a tick sees first; end the wait of those past the stored time."""
+        """End the wait of the calls past the stored time; stamp those with no send time."""
         self.now = now
         limit = self.base.limits.max_call_wait_seconds
         to_stamp, expired = overdue_calls(
-            {key: call.waiting_since for key, call in self.pending.items()}, now, limit
+            {key: c.sent_at or c.waiting_since for key, c in self.pending.items()},
+            now,
+            limit,
         )
         for key in to_stamp:
             self.pending[key] = self.pending[key].model_copy(
@@ -1397,6 +1433,12 @@ class _Run:
                 return
             call = self.pending.pop(key)
             self.unserved(call, f"no answer within {limit} seconds")
+
+    def missed(self, call: ModelPendingCall, arrived_at: datetime | None) -> bool:
+        """Whether a reply came after the deadline of its call, whatever any tick saw."""
+        since = call.sent_at or call.waiting_since
+        limit = self.base.limits.max_call_wait_seconds
+        return bool(since and arrived_at and ran_out(since, arrived_at, limit))
 
     def on_answer(self, call: ModelPendingCall, result: ModelDelegationResult) -> None:
         self.tokens_in += result.prompt_tokens or 0
@@ -1504,7 +1546,30 @@ _Message = (
     | ModelGenerationCheckDue
     | ModelGenerationTick
     | ModelGenerationStateReduced
+    | ModelGenerationOpenRunsFound
+    | ModelGenerationCallSent
+    | ModelGenerationReplyArrived
 )
+
+
+def _clash(run_id: UUID, contract_hash: str, asked: ModelGenerationRunRequest) -> str:
+    """Why this admission is not the run stored under its key, or an empty text for a repeat."""
+    if asked.correlation_id != run_id:
+        return f"the key of this run id is held by another run, {run_id}"
+    if contract_hash and asked.contract.digest() != contract_hash:
+        return (
+            f"run {run_id} is stored with another contract, of digest {contract_hash}"
+        )
+    return ""
+
+
+def _refusal(asked: ModelGenerationRunRequest, reason: str) -> ModelGenerationEnded:
+    return ModelGenerationEnded(
+        run_id=asked.correlation_id,
+        contract_hash=asked.contract.digest(),
+        outcome=EnumRunOutcome.REFUSED,
+        error=reason,
+    )
 
 
 class _Unread(NamedTuple):
@@ -1592,6 +1657,8 @@ class HandlerFunctionGenerationReducer:
             return ModelGenerationReduceOutput(
                 state=waiting.state(), emissions=tuple(waiting.emissions)
             )
+        if isinstance(message, ModelGenerationCallSent):
+            return self._sent(state, message)
         call = state.pending.get(str(message.correlation_id))
         if call is None:
             return ModelGenerationReduceOutput(state=state, dropped="not waited for")
@@ -1614,13 +1681,35 @@ class HandlerFunctionGenerationReducer:
             return ModelGenerationReduceOutput(state=state, dropped="not a model call")
         run = _Run(state)
         del run.pending[str(message.correlation_id)]
-        if isinstance(message, ModelDelegationResult):
+        if run.missed(call, request.arrived_at):
+            if isinstance(message, ModelDelegationResult):
+                run.tokens_in += message.prompt_tokens or 0
+                run.tokens_out += message.completion_tokens or 0
+            limit = state.limits.max_call_wait_seconds
+            run.unserved(call, f"no answer within {limit} seconds")
+        elif isinstance(message, ModelDelegationResult):
             run.on_answer(call, message)
         else:
             run.on_tests(call, message)
         run.refuse_silent_wait(call.gate)
         return ModelGenerationReduceOutput(
             state=run.state(), emissions=tuple(run.emissions)
+        )
+
+    def _sent(
+        self, state: ModelGenerationState, receipt: ModelGenerationCallSent
+    ) -> ModelGenerationReduceOutput:
+        """Keep the first send time of a call: a repeated receipt moves no deadline."""
+        key = str(receipt.call_id)
+        call = state.pending.get(key)
+        if receipt.run_id != state.run_id or call is None or call.sent_at:
+            return ModelGenerationReduceOutput(state=state, dropped="no call to time")
+        pending = {
+            **state.pending,
+            key: call.model_copy(update={"sent_at": receipt.sent_at}),
+        }
+        return ModelGenerationReduceOutput(
+            state=state.model_copy(update={"pending": pending})
         )
 
     def _refuse_stored(
@@ -1650,6 +1739,12 @@ class HandlerFunctionGenerationReducer:
         limits: ModelFunctionGenerationOverlay | None,
     ) -> ModelGenerationReduceOutput:
         if state is not None:
+            # The digest of a state this code does not trust is not comparable; its run id is.
+            stored = "" if state.distrust() else state.contract_hash
+            if reason := _clash(state.run_id, stored, message):
+                return ModelGenerationReduceOutput(
+                    state=state, emissions=(_refusal(message, reason),)
+                )
             return ModelGenerationReduceOutput(
                 state=state, dropped="run already started"
             )
@@ -1703,7 +1798,7 @@ class HandlerFunctionGenerationReducer:
     ) -> (
         ModelGenerationReduceOutput
         | ModelGenerationStateReduced
-        | list[ModelGenerationCheckDue]
+        | list[ModelGenerationCheckDue | ModelGenerationPageDue]
         | None
     ):
         """A state and message give the rule's output; a bus message is applied to its stored row."""
@@ -1714,29 +1809,57 @@ class HandlerFunctionGenerationReducer:
             return self._end_unread(row, request)
         if isinstance(request, ModelGenerationTick):
             return [
-                ModelGenerationCheckDue(run_id=run_id, now=request.now)
-                for run_id in (row.open_runs if row else ())
-            ] or None
+                *(
+                    ModelGenerationCheckDue(run_id=run_id, now=request.now)
+                    for run_id in (row.open_runs if row else ())
+                ),
+                ModelGenerationPageDue(after=row.page_after if row else ""),
+            ]
+        if isinstance(request, ModelGenerationOpenRunsFound):
+            self._list_found(row, request)
+            return None
         if isinstance(request, ModelGenerationStateReduced):
             self._list_run(row, request.run_id, request.open)
             return None
         if row and row.refused and isinstance(request, ModelGenerationRunAdmitted):
             # Its end is told: the same answer again, and nothing starts under this run id.
+            asked = request.request
+            reason = _clash(row.refused.run_id, row.refused.contract_hash, asked)
+            ended = _refusal(asked, reason) if reason else row.refused
             return ModelGenerationStateReduced(
-                run_id=row.refused.run_id, open=False, emissions=(row.refused,)
+                run_id=ended.run_id, open=False, emissions=(ended,)
             )
         if row is not None and row.unread_run:
             # Ended once already; a tick only takes it off the list of open runs.
             if isinstance(request, ModelGenerationCheckDue):
                 return ModelGenerationStateReduced(run_id=request.run_id, open=False)
+            if isinstance(request, ModelGenerationRunAdmitted):
+                return self._refuse_other(json.loads(row.unread_run), request)
             return None
         return self._fold(row, request)
+
+    def _refuse_other(
+        self, run: dict[str, object], request: ModelGenerationRunAdmitted
+    ) -> ModelGenerationStateReduced | None:
+        """Refuse an admission that is not the stored run; None for a repeat of it."""
+        # The digest of a run this code cannot read is not comparable; its id is.
+        reason = _clash(UUID(str(run["run_id"])), "", request.request)
+        if not reason:
+            return None
+        ended = _refusal(request.request, reason)
+        return ModelGenerationStateReduced(
+            run_id=ended.run_id, open=False, emissions=(ended,)
+        )
 
     def _end_unread(
         self, row: _Unread, request: _Message
     ) -> ModelGenerationStateReduced | None:
         """End a stored run that cannot be read, once: nothing is sent and nothing consumed."""
         run = row.run
+        if isinstance(request, ModelGenerationRunAdmitted) and (
+            other := self._refuse_other(run, request)
+        ):
+            return other
         run_id = UUID(str(run["run_id"]))
         if row.closed:
             if isinstance(request, ModelGenerationCheckDue):
@@ -1780,8 +1903,31 @@ class HandlerFunctionGenerationReducer:
                     job_key=OPEN_RUNS_KEY,
                     state=_CLOSED,
                     open_runs=tuple(sorted(wanted)),
+                    page_after=row.page_after if row else "",
                 )
             )
+
+    def _list_found(
+        self, row: ModelGenerationRow | None, found: ModelGenerationOpenRunsFound
+    ) -> None:
+        """List the open runs a page holds, and keep where the next page starts.
+
+        A run that ended since the page was read is listed for one more tick, whose check-due finds it
+        closed and takes it off; its state is not touched.
+        """
+        listed = set(row.open_runs) if row else set()
+        position = row.page_after if row else ""
+        wanted = listed | set(found.run_ids)
+        if found.unread or (wanted == listed and found.next_after == position):
+            return
+        stage_row(
+            ModelGenerationRow(
+                job_key=OPEN_RUNS_KEY,
+                state=_CLOSED,
+                open_runs=tuple(sorted(wanted)),
+                page_after=found.next_after,
+            )
+        )
 
     def _fold(
         self,
@@ -1790,18 +1936,29 @@ class HandlerFunctionGenerationReducer:
         | ModelGenerationAnswered
         | ModelGenerationUnanswered
         | ModelTestRunCompleted
-        | ModelGenerationCheckDue,
+        | ModelGenerationCheckDue
+        | ModelGenerationCallSent
+        | ModelGenerationReplyArrived,
     ) -> ModelGenerationStateReduced | None:
         before = row.run if row else None
+        limits = arrived_at = None
+        message: (
+            ModelGenerationRunRequest
+            | ModelGenerationAnswered
+            | ModelGenerationUnanswered
+            | ModelTestRunCompleted
+            | ModelGenerationCheckDue
+            | ModelGenerationCallSent
+        )
+        if isinstance(request, ModelGenerationRunAdmitted):
+            message, limits = request.request, request.limits
+        elif isinstance(request, ModelGenerationReplyArrived):
+            message, arrived_at = request.reply, request.arrived_at
+        else:
+            message = request
         out = self._transition(
             ModelGenerationReduceInput(
-                state=before,
-                message=request.request
-                if isinstance(request, ModelGenerationRunAdmitted)
-                else request,
-                limits=request.limits
-                if isinstance(request, ModelGenerationRunAdmitted)
-                else None,
+                state=before, message=message, limits=limits, arrived_at=arrived_at
             )
         )
         after = out.state
@@ -1831,16 +1988,16 @@ class HandlerFunctionGenerationReducer:
                     )
         if not out.emissions:
             return None
-        # Without a state the run was refused before it began, on the run command itself.
-        if after is not None:
-            run_id = after.run_id
-        elif isinstance(request, ModelGenerationRunAdmitted):
+        # An admission is answered under its own run id, which a refused one does not share with the row.
+        if isinstance(request, ModelGenerationRunAdmitted):
             run_id = request.request.correlation_id
+        elif after is not None:
+            run_id = after.run_id
         else:
             return None
         return ModelGenerationStateReduced(
             run_id=run_id,
-            open=after is not None and after.outcome is None,
+            open=after is not None and after.outcome is None and after.run_id == run_id,
             emissions=out.emissions,
         )
 

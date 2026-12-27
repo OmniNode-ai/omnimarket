@@ -13,7 +13,8 @@ node_type: "ORCHESTRATOR_GENERIC"
 lifecycle: experimental
 description: >
   Function generation orchestrator. Passes a run to the reducer, sends the delegation and test run commands
-  its state event names, and publishes one event per task, verdict and end. It holds no rule and no state.
+  its state event names, and publishes one event per task, verdict and end. It times each call's sending and
+  each reply's arrival for the reducer. It holds no rule and no state.
 input_model:
   name: "ModelGenerationRunRequest"
   module: "omnimarket.models.function_generation"
@@ -44,13 +45,18 @@ settings:
     - name: max_call_wait_seconds
       type: int
       unit: seconds
-      description: "Time a sent command may stay unanswered, counted from the first tick that saw it."
+      description: "Time a sent command may stay unanswered, counted from when it was sent."
 event_bus:
   version: {major: 1, minor: 0, patch: 0}
   subscribe_topics:
     - onex.cmd.omnimarket.function-generation-requested.v1
     - onex.evt.omnimarket.function-generation-state-reduced.v1
+    - onex.evt.omnibase-infra.delegation-completed.v1
+    - onex.evt.omnibase-infra.delegation-failed.v1
+    - onex.evt.omnimarket.function-generation-test-run-completed.v1
   publish_topics:
+    - onex.evt.omnimarket.function-generation-call-sent.v1
+    - onex.evt.omnimarket.function-generation-reply-arrived.v1
     - onex.evt.omnimarket.function-generation-admitted.v1
     - onex.cmd.omnibase-infra.delegation-request.v1
     - onex.cmd.omnimarket.function-generation-test-run-requested.v1
@@ -58,6 +64,12 @@ event_bus:
     - onex.evt.omnimarket.function-generation-verdict.v1
     - onex.evt.omnimarket.function-generation-ended.v1
 published_events:
+  - event_type: "GenerationCallSent"
+    topic: onex.evt.omnimarket.function-generation-call-sent.v1
+    description: "When one command left the loop."
+  - event_type: "GenerationReplyArrived"
+    topic: onex.evt.omnimarket.function-generation-reply-arrived.v1
+    description: "A reply as its sender wrote it, with its arrival time."
   - event_type: "GenerationRunAdmitted"
     topic: onex.evt.omnimarket.function-generation-admitted.v1
     description: "A run command with the stored limits read for it."
@@ -98,6 +110,16 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.function-generation-requested.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-state-reduced.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-state-reduced.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-call-sent.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-call-sent.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-reply-arrived.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-reply-arrived.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-completed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-failed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-failed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-test-run-completed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-test-run-completed.v1, operation: DESCRIBE}
 handler_routing:
   routing_strategy: "payload_type_match"
   handlers:
@@ -121,6 +143,36 @@ handler_routing:
         module: "omnimarket.models.function_generation"
       topic: onex.evt.omnimarket.function-generation-state-reduced.v1
       description: "The reducer's state event: the commands and events to publish."
+    - operation: "function_generation.answered"
+      message_category: "event"
+      handler:
+        name: "HandlerFunctionGenerationOrchestrator"
+        module: "omnimarket.nodes.node_function_generation_orchestrator.handlers.handler_function_generation_orchestrator"
+      event_model:
+        name: "ModelGenerationAnswered"
+        module: "omnimarket.models.function_generation"
+      topic: onex.evt.omnibase-infra.delegation-completed.v1
+      description: "A model's answer: passed on with its arrival time."
+    - operation: "function_generation.unanswered"
+      message_category: "event"
+      handler:
+        name: "HandlerFunctionGenerationOrchestrator"
+        module: "omnimarket.nodes.node_function_generation_orchestrator.handlers.handler_function_generation_orchestrator"
+      event_model:
+        name: "ModelGenerationUnanswered"
+        module: "omnimarket.models.function_generation"
+      topic: onex.evt.omnibase-infra.delegation-failed.v1
+      description: "A call that ended without an answer: passed on with its arrival time."
+    - operation: "function_generation.judged"
+      message_category: "event"
+      handler:
+        name: "HandlerFunctionGenerationOrchestrator"
+        module: "omnimarket.nodes.node_function_generation_orchestrator.handlers.handler_function_generation_orchestrator"
+      event_model:
+        name: "ModelTestRunCompleted"
+        module: "omnimarket.models.function_generation"
+      topic: onex.evt.omnimarket.function-generation-test-run-completed.v1
+      description: "A test verdict: passed on with its arrival time."
 metadata:
   description: "Function generation orchestrator."
   author: "OmniNode Team"

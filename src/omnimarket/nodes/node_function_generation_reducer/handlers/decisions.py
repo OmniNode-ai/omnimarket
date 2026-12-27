@@ -55,6 +55,27 @@ def reaching(target: str, calls: Mapping[str, Collection[str]]) -> frozenset[str
     return frozenset(visited)
 
 
+def waits_for(calls: Mapping[str, Collection[str]]) -> dict[str, frozenset[str]]:
+    """For each item, the items it calls, directly or through others, that do not call it back.
+
+    Those must hold before it is joined; items of one cycle wait for none of their own cycle.
+    """
+    reached_by = {item: reaching(item, calls) for item in calls}
+    return {
+        item: frozenset(
+            other
+            for other in calls
+            if item in reached_by[other] and other not in reached_by[item]
+        )
+        for item in calls
+    }
+
+
+def ran_out(since: datetime, at: datetime, limit_seconds: int) -> bool:
+    """Whether a call that started at ``since`` has no time left at ``at``."""
+    return (at - since).total_seconds() >= limit_seconds
+
+
 def overdue_calls(
     waiting: Mapping[str, datetime | None], now: datetime, limit_seconds: int
 ) -> tuple[list[str], list[str]]:
@@ -64,7 +85,7 @@ def overdue_calls(
     for call_id, value in waiting.items():
         if value is None:
             to_stamp.append(call_id)
-        elif (now - value).total_seconds() >= limit_seconds:
+        elif ran_out(value, now, limit_seconds):
             expired.append(call_id)
     return (to_stamp, expired)
 
@@ -203,8 +224,10 @@ __all__ = [
     "oscillates",
     "overdue_calls",
     "proven_by",
+    "ran_out",
     "reaching",
     "refused_calls",
     "restrictions",
     "sent_code",
+    "waits_for",
 ]

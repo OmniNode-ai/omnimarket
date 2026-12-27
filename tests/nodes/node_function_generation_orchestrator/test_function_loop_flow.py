@@ -18,6 +18,7 @@ from omnimarket.models.function_generation import (
     EnumGenerationLevel,
     EnumRunOutcome,
     ModelGenerationAnswered,
+    ModelGenerationCallSent,
     ModelGenerationEnded,
     ModelGenerationRunAdmitted,
     ModelGenerationStateReduced,
@@ -92,7 +93,9 @@ def test_next_part_starts_after_the_one_before_it_ended() -> None:
 def test_every_published_message_has_its_declared_topic() -> None:
     declared = {e["event_type"]: e["topic"] for e in _CONTRACT["published_events"]}
     produced = {type(m).__name__.removeprefix("Model"): m for m in _drive()}
-    assert set(produced) == set(declared) - {"GenerationRunAdmitted"}
+    # The receipts and the run's admission go back to the reducer and leave no trace here.
+    internal = {"GenerationRunAdmitted", "GenerationCallSent", "GenerationReplyArrived"}
+    assert set(produced) == set(declared) - internal
     assert (
         declared["GenerationRunAdmitted"]
         == "onex.evt.omnimarket.function-generation-admitted.v1"
@@ -115,6 +118,14 @@ def test_every_published_message_has_its_declared_topic() -> None:
     assert (
         declared["GenerationEnded"]
         == "onex.evt.omnimarket.function-generation-ended.v1"
+    )
+    assert (
+        declared["GenerationCallSent"]
+        == "onex.evt.omnimarket.function-generation-call-sent.v1"
+    )
+    assert (
+        declared["GenerationReplyArrived"]
+        == "onex.evt.omnimarket.function-generation-reply-arrived.v1"
     )
     assert sorted(declared.values()) == sorted(_CONTRACT["event_bus"]["publish_topics"])
 
@@ -160,9 +171,13 @@ def test_each_answer_route_accepts_what_delegation_publishes() -> None:
         "content_verdict": "usable",
         "quality_score": 0.9,
     }
-    for entry in _REDUCER["handler_routing"]["handlers"]:
-        if not entry["topic"].startswith("onex.evt.omnibase-infra.delegation-"):
-            continue
+    replies = [
+        entry
+        for entry in _CONTRACT["handler_routing"]["handlers"]
+        if entry["topic"].startswith("onex.evt.omnibase-infra.delegation-")
+    ]
+    assert len(replies) == 2
+    for entry in replies:
         named = entry["event_model"]
         model = getattr(importlib.import_module(named["module"]), named["name"])
         failed = entry["topic"].endswith("delegation-failed.v1")
@@ -175,7 +190,7 @@ def test_each_answer_route_accepts_what_delegation_publishes() -> None:
         model.model_validate({**published, **changed} if failed else published)
 
 
-def test_the_reducer_publishes_its_two_events_on_their_declared_topics() -> None:
+def test_the_reducer_publishes_its_three_events_on_their_declared_topics() -> None:
     declared = {e["event_type"]: e["topic"] for e in _REDUCER["published_events"]}
     assert (
         declared["GenerationStateReduced"]
@@ -184,6 +199,10 @@ def test_the_reducer_publishes_its_two_events_on_their_declared_topics() -> None
     assert (
         declared["GenerationCheckDue"]
         == "onex.evt.omnimarket.function-generation-check-due.v1"
+    )
+    assert (
+        declared["GenerationPageDue"]
+        == "onex.evt.omnimarket.function-generation-page-due.v1"
     )
     assert sorted(declared.values()) == sorted(_REDUCER["event_bus"]["publish_topics"])
 
@@ -215,5 +234,12 @@ def test_next_part_starts_only_by_passing_what_it_was_given() -> None:
         state = ModelGenerationStateReduced(
             run_id=request.correlation_id, open=open_, emissions=emissions
         )
-        assert orchestrator.handle(state) == list(emissions)
-        assert orchestrator.handle(state) == list(emissions)
+        for _ in range(2):
+            sent = orchestrator.handle(state)
+            receipts = [m for m in sent if isinstance(m, ModelGenerationCallSent)]
+            assert sent == [*receipts, *emissions]
+            assert [r.call_id for r in receipts] == [
+                e.correlation_id
+                for e in emissions
+                if isinstance(e, ModelDelegationRequest | ModelTestRunRequest)
+            ]

@@ -34,15 +34,16 @@ event_bus:
   version: {major: 1, minor: 0, patch: 0}
   subscribe_topics:
     - onex.evt.omnimarket.function-generation-admitted.v1
-    - onex.evt.omnibase-infra.delegation-completed.v1
-    - onex.evt.omnibase-infra.delegation-failed.v1
-    - onex.evt.omnimarket.function-generation-test-run-completed.v1
+    - onex.evt.omnimarket.function-generation-call-sent.v1
+    - onex.evt.omnimarket.function-generation-reply-arrived.v1
     - onex.intent.platform.runtime-tick.v1
     - onex.evt.omnimarket.function-generation-check-due.v1
     - onex.evt.omnimarket.function-generation-state-reduced.v1
+    - onex.evt.omnimarket.function-generation-open-runs-found.v1
   publish_topics:
     - onex.evt.omnimarket.function-generation-state-reduced.v1
     - onex.evt.omnimarket.function-generation-check-due.v1
+    - onex.evt.omnimarket.function-generation-page-due.v1
 terminal_event: onex.evt.omnimarket.function-generation-state-reduced.v1
 published_events:
   - event_type: "GenerationStateReduced"
@@ -51,17 +52,14 @@ published_events:
   - event_type: "GenerationCheckDue"
     topic: onex.evt.omnimarket.function-generation-check-due.v1
     description: "A tick's time for one open run."
+  - event_type: "GenerationPageDue"
+    topic: onex.evt.omnimarket.function-generation-page-due.v1
+    description: "A tick's request for the next page of stored runs."
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
     grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-admitted.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-admitted.v1, operation: DESCRIBE}
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-completed.v1, operation: READ}
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-completed.v1, operation: DESCRIBE}
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-failed.v1, operation: READ}
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-failed.v1, operation: DESCRIBE}
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-test-run-completed.v1, operation: READ}
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-test-run-completed.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-check-due.v1, operation: READ}
@@ -72,6 +70,14 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-check-due.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-state-reduced.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-state-reduced.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-open-runs-found.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-open-runs-found.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-page-due.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-page-due.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-call-sent.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-call-sent.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-reply-arrived.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-reply-arrived.v1, operation: DESCRIBE}
 handler_routing:
   routing_strategy: operation_match
   handlers:
@@ -85,36 +91,26 @@ handler_routing:
         name: "ModelGenerationRunAdmitted"
         module: "omnimarket.models.function_generation"
       description: "A run with its stored limits: the first row and tasks."
-    - operation: "function_generation.answered"
+    - operation: "function_generation.sent"
       message_category: event
-      topic: onex.evt.omnibase-infra.delegation-completed.v1
+      topic: onex.evt.omnimarket.function-generation-call-sent.v1
       handler:
         name: "HandlerFunctionGenerationReducer"
         module: "omnimarket.nodes.node_function_generation_reducer.handlers.handler_function_generation_reducer"
       event_model:
-        name: "ModelGenerationAnswered"
+        name: "ModelGenerationCallSent"
         module: "omnimarket.models.function_generation"
-      description: "A model's answer to one task."
-    - operation: "function_generation.unanswered"
+      description: "When a call left the loop: its deadline counts from here."
+    - operation: "function_generation.replied"
       message_category: event
-      topic: onex.evt.omnibase-infra.delegation-failed.v1
+      topic: onex.evt.omnimarket.function-generation-reply-arrived.v1
       handler:
         name: "HandlerFunctionGenerationReducer"
         module: "omnimarket.nodes.node_function_generation_reducer.handlers.handler_function_generation_reducer"
       event_model:
-        name: "ModelGenerationUnanswered"
+        name: "ModelGenerationReplyArrived"
         module: "omnimarket.models.function_generation"
-      description: "A call that ended without an answer."
-    - operation: "function_generation.judged"
-      message_category: event
-      topic: onex.evt.omnimarket.function-generation-test-run-completed.v1
-      handler:
-        name: "HandlerFunctionGenerationReducer"
-        module: "omnimarket.nodes.node_function_generation_reducer.handlers.handler_function_generation_reducer"
-      event_model:
-        name: "ModelTestRunCompleted"
-        module: "omnimarket.models.function_generation"
-      description: "A test verdict."
+      description: "A model answer, a call without one or a test verdict, with its arrival time."
     - operation: "function_generation.tick"
       topic: onex.intent.platform.runtime-tick.v1
       handler:
@@ -123,7 +119,7 @@ handler_routing:
       event_model:
         name: "ModelGenerationTick"
         module: "omnimarket.models.function_generation"
-      description: "The time: one check-due event per open run."
+      description: "The time: one check-due event per open run, and one request for a page of stored runs."
     - operation: "function_generation.check_due"
       message_category: event
       topic: onex.evt.omnimarket.function-generation-check-due.v1
@@ -144,6 +140,16 @@ handler_routing:
         name: "ModelGenerationStateReduced"
         module: "omnimarket.models.function_generation"
       description: "Keeps the row that lists the open runs."
+    - operation: "function_generation.found"
+      message_category: event
+      topic: onex.evt.omnimarket.function-generation-open-runs-found.v1
+      handler:
+        name: "HandlerFunctionGenerationReducer"
+        module: "omnimarket.nodes.node_function_generation_reducer.handlers.handler_function_generation_reducer"
+      event_model:
+        name: "ModelGenerationOpenRunsFound"
+        module: "omnimarket.models.function_generation"
+      description: "Lists the open runs a page of the stored state holds."
 metadata:
   description: "Pure transition function of a function generation run."
   author: "OmniNode Team"

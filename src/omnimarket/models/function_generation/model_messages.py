@@ -25,7 +25,7 @@ from omnibase_core.models.delegation.wire.model_delegation_result import (
     ModelDelegationResult,
 )
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from omnimarket.models.delegation.wire.model_delegation_request import (
     ModelDelegationRequest,
@@ -352,7 +352,12 @@ class ModelPendingCall(BaseModel):
     )
     whole: bool = Field(default=False, description="Part of the whole attempt.")
     waiting_since: datetime | None = Field(
-        default=None, description="The time of the first tick that saw the call."
+        default=None,
+        description="The time of the first tick that saw the call, for one with no send time.",
+    )
+    sent_at: datetime | None = Field(
+        default=None,
+        description="When the call left the loop; its deadline is counted from here.",
     )
 
 
@@ -501,6 +506,82 @@ class ModelGenerationCheckDue(BaseModel):
         return job_key_of(self.run_id)
 
 
+class ModelGenerationCallSent(BaseModel):
+    """Event: a call of a run was handed out, at the time it left."""
+
+    model_config = _FROZEN
+
+    run_id: UUID
+    call_id: UUID
+    sent_at: datetime
+
+    @property
+    def job_key(self) -> str:
+        return job_key_of(self.run_id)
+
+
+class ModelGenerationReplyArrived(BaseModel):
+    """Event: a reply to a call, at the time it entered the loop.
+
+    The reply is carried as its sender wrote it: no sender and no reader of a reply type changes.
+    """
+
+    model_config = _FROZEN
+
+    arrived_at: datetime
+    answered: ModelGenerationAnswered | None = None
+    unanswered: ModelGenerationUnanswered | None = None
+    tested: ModelTestRunCompleted | None = None
+
+    @model_validator(mode="after")
+    def _one_reply(self) -> ModelGenerationReplyArrived:
+        if (
+            sum(r is not None for r in (self.answered, self.unanswered, self.tested))
+            != 1
+        ):
+            raise ValueError("exactly one reply arrives")
+        return self
+
+    @property
+    def reply(
+        self,
+    ) -> ModelGenerationAnswered | ModelGenerationUnanswered | ModelTestRunCompleted:
+        reply = self.answered or self.unanswered or self.tested
+        assert reply is not None
+        return reply
+
+    @property
+    def job_key(self) -> str:
+        return self.reply.job_key
+
+
+class ModelGenerationPageDue(BaseModel):
+    """Event: a tick asks for the next page of stored runs."""
+
+    model_config = _FROZEN
+
+    after: str = Field(
+        default="", description="The row key the page starts after; empty at the start."
+    )
+
+
+class ModelGenerationOpenRunsFound(BaseModel):
+    """Event: the open runs one page of the stored run state holds."""
+
+    model_config = _FROZEN
+
+    after: str = ""
+    next_after: str = Field(
+        default="", description="Where the next page starts; empty to start again."
+    )
+    run_ids: tuple[UUID, ...] = ()
+    unread: str = Field(default="", description="Why no page was read.")
+
+    @property
+    def job_key(self) -> str:
+        return OPEN_RUNS_KEY
+
+
 class ModelGenerationReduceInput(BaseModel):
     """The stored state (None before the run request) and one message."""
 
@@ -513,8 +594,13 @@ class ModelGenerationReduceInput(BaseModel):
         | ModelTestRunCompleted
         | ModelRuntimeTick
         | ModelGenerationCheckDue
+        | ModelGenerationCallSent
     )
     limits: ModelFunctionGenerationOverlay | None = None
+    arrived_at: datetime | None = Field(
+        default=None,
+        description="When a reply entered the loop; past the call's deadline it is not taken.",
+    )
 
 
 class ModelGenerationReduceOutput(BaseModel):
@@ -566,6 +652,10 @@ class ModelGenerationRow(BaseModel):
     in_flight: bool = False
     run: ModelGenerationState | None = None
     open_runs: tuple[UUID, ...] = ()
+    page_after: str = Field(
+        default="",
+        description="Where the next search of the stored runs starts; kept on the row of open runs.",
+    )
     unread_run: str = Field(
         default="",
         description="The run of a row this code could not read, kept as it was; the run is ended.",
@@ -590,10 +680,14 @@ __all__ = [
     "ModelFailedAnswer",
     "ModelGateState",
     "ModelGenerationAnswered",
+    "ModelGenerationCallSent",
     "ModelGenerationCheckDue",
     "ModelGenerationEnded",
+    "ModelGenerationOpenRunsFound",
+    "ModelGenerationPageDue",
     "ModelGenerationReduceInput",
     "ModelGenerationReduceOutput",
+    "ModelGenerationReplyArrived",
     "ModelGenerationRow",
     "ModelGenerationRunAdmitted",
     "ModelGenerationRunRequest",

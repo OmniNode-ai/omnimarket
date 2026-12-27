@@ -5,20 +5,34 @@
 It holds no state and no rule. A run command is passed on with the stored limits read for it;
 the reducer's state event is turned into the commands and events it names. The run lives in the
 row of node_function_generation_reducer, so a restart of this node loses nothing.
+
+It is where calls leave the loop and replies enter it, so it is the one source of both times
+(OMN-28637): each command goes out behind a receipt of its sending time, and each reply goes to
+the reducer with its arrival time. The reducer reads no clock.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutput
 from pydantic import BaseModel
 
+from omnimarket.models.delegation.wire.model_delegation_request import (
+    ModelDelegationRequest,
+)
 from omnimarket.models.function_generation import (
+    ModelGenerationAnswered,
+    ModelGenerationCallSent,
+    ModelGenerationReplyArrived,
     ModelGenerationRunAdmitted,
     ModelGenerationRunRequest,
     ModelGenerationStateReduced,
+    ModelGenerationUnanswered,
+    ModelTestRunCompleted,
+    ModelTestRunRequest,
 )
 from omnimarket.models.overlay_documents.model_function_generation_overlay import (
     ModelFunctionGenerationOverlay,
@@ -26,6 +40,13 @@ from omnimarket.models.overlay_documents.model_function_generation_overlay impor
 from omnimarket.nodes.node_function_generation_orchestrator.overlay import (
     load_limits,
 )
+
+_Reply = ModelGenerationAnswered | ModelGenerationUnanswered | ModelTestRunCompleted
+_Request = ModelGenerationRunRequest | ModelGenerationStateReduced | _Reply
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
 
 
 class HandlerFunctionGenerationOrchestrator:
@@ -35,8 +56,10 @@ class HandlerFunctionGenerationOrchestrator:
         self,
         *,
         limits: Callable[[], ModelFunctionGenerationOverlay | None] = load_limits,
+        clock: Callable[[], datetime] = _now,
     ) -> None:
         self._limits = limits
+        self._clock = clock
 
     @property
     def handler_type(self) -> str:
@@ -46,22 +69,41 @@ class HandlerFunctionGenerationOrchestrator:
     def handler_category(self) -> str:
         return "ORCHESTRATOR"
 
-    def handle(
-        self, request: ModelGenerationRunRequest | ModelGenerationStateReduced
-    ) -> list[BaseModel]:
+    def handle(self, request: _Request) -> list[BaseModel]:
         if isinstance(request, ModelGenerationRunRequest):
             return [ModelGenerationRunAdmitted(request=request, limits=self._limits())]
-        return list(request.emissions)
+        if isinstance(request, ModelGenerationAnswered):
+            return [
+                ModelGenerationReplyArrived(arrived_at=self._clock(), answered=request)
+            ]
+        if isinstance(request, ModelGenerationUnanswered):
+            return [
+                ModelGenerationReplyArrived(
+                    arrived_at=self._clock(), unanswered=request
+                )
+            ]
+        if isinstance(request, ModelTestRunCompleted):
+            return [
+                ModelGenerationReplyArrived(arrived_at=self._clock(), tested=request)
+            ]
+        # The receipts go first, so a reply cannot reach the reducer ahead of its own.
+        sent_at = self._clock()
+        receipts = [
+            ModelGenerationCallSent(
+                run_id=request.run_id, call_id=e.correlation_id, sent_at=sent_at
+            )
+            for e in request.emissions
+            if isinstance(e, ModelDelegationRequest | ModelTestRunRequest)
+        ]
+        return [*receipts, *request.emissions]
 
-    async def handle_async(
-        self, request: ModelGenerationRunRequest | ModelGenerationStateReduced
-    ) -> ModelHandlerOutput[None]:
+    async def handle_async(self, request: _Request) -> ModelHandlerOutput[None]:
         """Runtime entrypoint: the emissions as publishable handler output."""
         return ModelHandlerOutput.for_orchestrator(
             input_envelope_id=uuid4(),
-            correlation_id=request.correlation_id
-            if isinstance(request, ModelGenerationRunRequest)
-            else request.run_id,
+            correlation_id=request.run_id
+            if isinstance(request, ModelGenerationStateReduced)
+            else request.correlation_id,
             handler_id="node_function_generation_orchestrator.run",
             events=tuple(self.handle(request)),
         )
