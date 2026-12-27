@@ -19,8 +19,9 @@ description: >
   it as last_attempt_failure_class, separately from the terminal's disposition.
   Completed runs do not inherit errors from earlier escalation attempts.
   A run given back by a quality check names the failed checks as failed_checks,
-  names and reason category codes only. A timeout with budget evidence names
-  its limit as time_limit_seconds.
+  names and reason category codes only. A run that ended on a time limit names
+  it: provider_time_limit_seconds when the last provider call reached its own
+  limit, else time_limit_seconds from the budget evidence.
   Prompt, response and raw error text are never copied into ledger cells.
 input_model:
   name: ModelDelegateSkillTerminalProjection

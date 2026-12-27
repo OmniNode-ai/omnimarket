@@ -562,6 +562,15 @@ def test_failed_jobs_required_success_is_cleared_only_when_it_was_read() -> None
     assert rig.handler.handle(_command(write=False)).cleared_subjects == ()
 
 
+def test_failed_jobs_required_success_of_an_unread_namespace_is_not_cleared() -> None:
+    rig = _required(_cronjob_document(last_success="2026-12-21T11:00:00Z"))
+    rig.reader.documents[_NAMESPACE] = "not json"
+    result = rig.handler.handle(_command(write=False))
+    assert result.outcome is EnumFailedJobsOutcome.INDETERMINATE
+    assert any(_BACKUP in line for line in result.readings), "the CronJob was read"
+    assert f"{_NAMESPACE}/{_BACKUP}" not in result.cleared_subjects
+
+
 def test_failed_jobs_real_adapter_reads_one_cronjob(tmp_path: Path) -> None:
     stub = tmp_path / "kubectl"
     stub.write_text(f"#!/bin/sh\necho \"$@\" >> {tmp_path}/argv\necho '{{}}'\n")

@@ -56,6 +56,10 @@ from uuid import NAMESPACE_URL, uuid5
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.floor_projection.integration_rows import (
+    read_integration_publications,
+)
+from omnimarket.handlers.overlay_store.bus_opener import workspace_root
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
 )
@@ -128,6 +132,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines
     merged_deliveries,
     owed_criteria_lines,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_reading_lines import (
+    owed_reading_lines,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     RESEND_REFUSED,
     ModelResendRuling,
@@ -136,6 +143,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict i
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     ConfigReader,
     HeadDeliversReader,
+    appended_labels,
     base_config_reader,
     base_file_reader,
     continues_change,
@@ -148,6 +156,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     open_labels,
     pass_umbrella_tickets,
     repo_checks_block,
+    saved_patch_refusals,
     watcher_open_changes_reader,
     with_head_delivers,
     without_head_delivers,
@@ -181,6 +190,10 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limi
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_criteria import (
     ModelOwedCriteriaRequest,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings import (
+    ModelOwedReadingsRequest,
+    ModelOwedReadingsSettings,
+)
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     CommandLedgerAppender,
 )
@@ -213,6 +226,7 @@ DELIVERS_PREFIX = "@delivers/"
 NEEDS_SPLIT = "needs-split"
 #: Key prefix of a merged change the owed-criteria read has answered.
 OWED_PREFIX = "@owed/"
+OWED_READING_PREFIX = "@owed-reading/"
 #: The holder ``queue-scope`` names for a label no job holds.
 UNHELD = "NONE"
 
@@ -316,13 +330,16 @@ def with_store_limits(
 ) -> dict[str, Any]:
     """``config`` with the operating limits of a pass that places, read from the settings store.
 
-    ``max_parallel`` goes into its bounds; the floor and ceiling on running lanes, held or not, go beside them.
+    ``max_parallel`` goes into its bounds; the floor and ceiling on running lanes and the queue's warning time, held or
+    not, go beside them.
     """
     limits = read_queue_limits(str(config["limits_overlay"]), environ, store=store)
     return {
         **config,
         "bounds": {**config["bounds"], "max_parallel": limits.max_parallel},
-        "lane_bounds": limits.model_dump(include={"min_lanes", "max_lanes"}),
+        "lane_bounds": limits.model_dump(
+            include={"min_lanes", "max_lanes", "queue_low_seconds"}
+        ),
     }
 
 
@@ -410,6 +427,17 @@ def running_tickets(lanes: ModelLaneRows) -> frozenset[str]:
         if claim.lane in lanes.running
         for ticket in (part.strip() for part in claim.ticket.split(","))
         if ticket not in ("", NO_TICKET)
+    )
+
+
+def running_prs(lanes: ModelLaneRows) -> frozenset[str]:
+    """The pull requests the running remote lanes claim, as ``<repo>#<n>``, by the ``pr=`` cells of their CLAIM rows."""
+    return frozenset(
+        pr.rpartition("/")[2]
+        for claim in lanes.open_claims
+        if claim.lane in lanes.running
+        for pr in (part.strip() for part in claim.pr.split(","))
+        if "#" in pr
     )
 
 
@@ -826,7 +854,7 @@ _SAVED_PATCH = re.compile(
     re.IGNORECASE,
 )
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 10
+_DIGEST_SHAPE = 11
 
 
 class ModelLaneRows(NamedTuple):
@@ -1034,7 +1062,7 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
                 str(r["row_lane"]),
                 _stamp_of(r),
                 marker in str(r["raw_row"]),
-                [cells.get(key, "") for key in ("host", "run", "ticket")],
+                [cells.get(key, "") for key in ("host", "run", "ticket", "pr")],
             ]
             for r in rows
             if r["row_type"] == "CLAIM"
@@ -1243,8 +1271,8 @@ def lane_rows(
     }
     claimed = frozenset(str(row["row_lane"]) for row in claims)
     newest_claim = {
-        lane: (at, host, run, ticket)
-        for at, lane, host, run, ticket in sorted(
+        lane: (at, host, run, ticket, pr)
+        for at, lane, host, run, ticket, pr in sorted(
             (_row_time({"row_timestamp": stamp}), lane, *place)
             for start in starts
             for lane, stamp, remote, place in digests[start]["claims"]
@@ -1278,13 +1306,13 @@ def lane_rows(
         host_state=host_state,
         runner_refused=runner_refused,
         open_claims=tuple(
-            ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket)
-            for lane, (at, host, run, ticket) in newest_claim.items()
+            ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket, pr=pr)
+            for lane, (at, host, run, ticket, pr) in newest_claim.items()
             if run and not terminal_at.get(lane, at) > at
         ),
         remote_claims=tuple(
-            ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket)
-            for lane, (at, host, run, ticket) in newest_claim.items()
+            ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket, pr=pr)
+            for lane, (at, host, run, ticket, pr) in newest_claim.items()
             if host
         ),
         claimed_tickets=claimed_tickets,
@@ -1724,6 +1752,23 @@ def _refuse_doubled_labels(
     return kept, refused, unread
 
 
+def _refuse_patch_delivers(
+    registry_root: Path, lines: Mapping[str, str]
+) -> tuple[dict[str, str], list[ModelLineRefusal]]:
+    """The lines to keep, and each line refused for a saved patch that delivers other labels than it proves."""
+    kept = dict(lines)
+    refused: list[ModelLineRefusal] = []
+    for lane, raw in lines.items():
+        cells = raw.split("\t")
+        ticket, brief = cells[1], cells[5].replace("\\n", "\n")
+        if reasons := saved_patch_refusals(ticket, brief, registry_root):
+            del kept[lane]
+            refused.append(
+                ModelLineRefusal(lane=lane, ticket=ticket, reason="; ".join(reasons))
+            )
+    return kept, refused
+
+
 def _load_settings(queue: HandlerFloorFillWorkQueue) -> dict[str, Any]:
     """What a load reads from the settings row; nothing when the store holds none, so a load still refuses."""
     try:
@@ -1759,19 +1804,26 @@ def _with_head_delivers(
         brief = without_head_delivers(written)
         if continues_change(pr, brief) and re.fullmatch(r"OMN-\d+", ticket):
             found = read(pr, ticket)
-            labels = found.labels
+            head = found.labels
+            labels = (
+                tuple(dict.fromkeys((*head, *appended_labels(brief)))) if head else ()
+            )
             held = _stored_delivers(queue, lane)
             if (
                 held is not None
                 and held != (labels or delivers_of(brief))
                 and _has_claimed(config, queue, lane, env, now())
             ):
-                labels = held if head_delivers_of(_brief_of(queue, lane)) else ()
-            elif found.unread:
-                unread.append({"lane": lane, "reason": found.unread})
+                head = head_delivers_of(_brief_of(queue, lane))
+                labels = held if head else ()
             if labels:
-                brief = with_head_delivers(brief, labels)
+                brief = with_head_delivers(brief, labels, head)
                 used[lane] = list(labels)
+            else:  # Every continuing line left as typed is printed with why.
+                why = found.unread or (
+                    "the job was claimed before any head was read and keeps that list"
+                )
+                unread.append({"lane": lane, "reason": why})
         if brief != written:
             cells[5] = brief.replace("\n", "\\n")
         out.append("\t".join(cells))
@@ -1803,7 +1855,7 @@ def load_text(
         env,
         now,
         text,
-        head_delivers_reader(env, *at_base),
+        head_delivers_reader(env, *at_base, str(clones["watcher_state"])),
     )
     lines, refused = split_lines(
         text,
@@ -1818,7 +1870,8 @@ def load_text(
     lines, doubled, labels_unread = _refuse_doubled_labels(
         read_ticket or _ticket_reader(config, env), lines
     )
-    refused = (*refused, *doubled)
+    lines, patched = _refuse_patch_delivers(at_base[0], lines)
+    refused = (*refused, *doubled, *patched)
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
     lines = _with_repo_checks(lines, base_config_reader(*at_base))
     added = queue.enqueue_documents(
@@ -1923,6 +1976,80 @@ def queue_owed_criteria(
     for ticket in result.unread:
         sys.stderr.write(f"lane-queue OWED-UNREAD {ticket}\n")
     return {**answer, "unread": list(result.unread)}
+
+
+def queue_owed_readings(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: Callable[[], datetime],
+    *,
+    read_list: Callable[[], Sequence[bytes]] | None = None,
+    limits_store: ProtocolOverlayStore | None = None,
+) -> dict[str, Any]:
+    """Load one read-only line for each requirement the newest closer run is missing a lab reading of (OMN-28330).
+
+    The stored limit is read first: with no limit or no age the topic is not read and no line is loaded.
+    """
+    declared = config["owed_readings"]
+    answer: dict[str, Any] = {"stored_names": [], "refused_names": [], "unread": []}
+    try:
+        settings = load_store_setting(
+            str(config["owed_readings"]["limits_overlay"]),
+            ModelOwedReadingsSettings,
+            env,
+            store=limits_store,
+        )
+    except Exception as exc:
+        answer["unread"] = [f"limit not read: {type(exc).__name__}: {exc}"]
+        return answer
+    if settings.max_lines_per_pass is None or settings.max_list_age_seconds is None:
+        answer["unread"] = [
+            f"limit not read: {declared['limits_overlay']} holds no max_lines_per_pass or max_list_age_seconds"
+        ]
+        return answer
+
+    def live_list() -> Sequence[bytes]:
+        return read_integration_publications(
+            topic=str(declared["topic"]),
+            bus_lane=str(declared["bus_lane"]),
+            kafka_bootstrap=None,
+            root=workspace_root(env),
+            window_s=float(declared["window_seconds"]),
+        )
+
+    try:
+        publications = tuple((read_list or live_list)())
+    except Exception as exc:
+        answer["unread"] = [f"list unreadable: {type(exc).__name__}: {exc}"]
+        return answer
+    result = owed_reading_lines(
+        ModelOwedReadingsRequest(
+            publications=publications,
+            read_at=now(),
+            max_lines=settings.max_lines_per_pass,
+            max_list_age_seconds=settings.max_list_age_seconds,
+            line_host=str(declared["line_host"]),
+            record_command=str(declared["record_command"]),
+        ),
+        settled=lambda key: queue.document(OWED_READING_PREFIX + key) is not None,
+    )
+    if result.lines:
+        loaded, refused = load_text(
+            config,
+            queue,
+            env,
+            now,
+            "".join(f"{each.raw}\n" for each in result.lines),
+        )
+        answer.update(loaded)
+        for each_refused in refused:
+            sys.stderr.write(f"lane-queue OWED-READING-REFUSED {each_refused.reason}\n")
+    # A refused line has its own ledger row; it is settled too, so a requirement is answered once.
+    for line in result.lines:
+        queue.put_document(OWED_READING_PREFIX + line.key, line.lane)
+    answer["unread"] = list(result.unread)
+    return answer
 
 
 def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
@@ -2047,6 +2174,22 @@ def _answer(
             ValueError,
         ) as exc:
             sys.stderr.write(f"lane-queue OWED-FAILED {type(exc).__name__}: {exc}\n")
+        try:
+            readings_unread = tuple(
+                queue_owed_readings(config, queue, env, now, limits_store=limits_store)[
+                    "unread"
+                ]
+            )
+        except (
+            LaneQueueError,
+            NodeOverlayError,
+            OSError,
+            RuntimeError,
+            ValueError,
+        ) as exc:
+            readings_unread = (f"pass failed: {type(exc).__name__}: {exc}",)
+        for why in readings_unread:
+            sys.stderr.write(f"lane-queue OWED-READING-UNREAD {why}\n")
         # A minute ahead, so a row stamped by a host whose clock runs fast is inside the last window.
         until = now() + timedelta(minutes=1)
         since = until - timedelta(seconds=bounds.claim_lookback_seconds)
@@ -2066,6 +2209,7 @@ def _answer(
             draft_pr=drafts_from_config(config["pr_state"]),
             on_refused=batch.refused(),
             busy_tickets=running_tickets(lanes),
+            busy_prs=running_prs(lanes),
             no_host=lanes.no_host,
             host_state=lanes.host_state,
             runner_refused=lanes.runner_refused,
@@ -2074,6 +2218,7 @@ def _answer(
         return plan.model_copy(
             update={
                 "status_rows": batch.drain(),
+                "owed_readings_unread": readings_unread,
                 "umbrella_tickets": queue.umbrella_tickets,
             }
         ).model_dump_json()

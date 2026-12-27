@@ -145,7 +145,12 @@ from omnimarket.models.model_delegation_split_recombine import EnumDelegationSiz
 # OMN-27977 declared ``inference_posts`` and ``file_tool_calls`` below (step 2 of
 # OMN-26043's two-PR delivery, after omniclaude's pin carried the consumer that
 # accepted them), so they are no longer listed here.
-_FORTHCOMING_ATTEMPT_KEYS: frozenset[str] = frozenset({"backend_pinned", "duration_ms"})
+#
+# OMN-21313 adds ``endpoint_source``, the declared source that supplied the rung's
+# endpoint, under the same consumer-first order.
+_FORTHCOMING_ATTEMPT_KEYS: frozenset[str] = frozenset(
+    {"backend_pinned", "duration_ms", "endpoint_source"}
+)
 # OMN-20274: the savings baseline keys omnimarket#3172 (OMN-19969) declares.
 _FORTHCOMING_BASELINE_RESPONSE_KEYS: frozenset[str] = frozenset(
     {"baseline_source", "baseline_state"}
@@ -1497,6 +1502,14 @@ _INFERENCE_TIMEOUT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# OMN-21370: the words every settings reader raises when its store is silent.
+_SETTINGS_STORE_UNANSWERED_PATTERN = re.compile(r"\bsettings store did not answer\b")
+
+
+def names_unanswered_settings_store(text: str) -> bool:
+    """Whether ``text`` reports that the settings store did not answer (OMN-21370)."""
+    return _SETTINGS_STORE_UNANSWERED_PATTERN.search(text) is not None
+
 
 # OMN-18696: the escalation taxonomy (``EnumDelegationFailureClass``) and the
 # terminal cause vocabulary (``EnumDelegationTerminalFailureCause``) are two
@@ -1622,6 +1635,8 @@ def resolve_terminal_failure_cause(
        3 and read as ``PROVIDER_ERROR``, and a real 429 on the last rung of a
        gate-refused ladder used to name the whole run quota-exhausted. That
        429 stays on its own rung's record.
+    0c. **The settings store was silent (OMN-21370).** The outer error or the
+        last rung says so: ``SETTINGS_STORE_UNAVAILABLE``, no provider failed.
     1. **Typed evidence.** An attempt whose ``failure_class`` equals a known
        enum value is authoritative, so a port that learns to classify its own
        failures takes precedence over text matching without a change here.
@@ -1653,6 +1668,11 @@ def resolve_terminal_failure_cause(
         return None
     if _gate_decided(attempts):
         return EnumDelegationTerminalFailureCause.QUALITY_GATE_REFUSED
+    # OMN-21370: the run's own report, or its last rung's, says the settings store
+    # was silent. That ended the run; an earlier rung's refusal did not.
+    last_error = attempts[-1].error_message if attempts else ""
+    if any(map(names_unanswered_settings_store, (error_message, last_error))):
+        return EnumDelegationTerminalFailureCause.SETTINGS_STORE_UNAVAILABLE
 
     observed = [
         text
@@ -1703,6 +1723,7 @@ NOT_AN_EXHAUSTED_LADDER = frozenset(
         EnumDelegationTerminalFailureCause.RUNTIME_SHUTDOWN,
         EnumDelegationTerminalFailureCause.NO_TERMINAL,
         EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH,
+        EnumDelegationTerminalFailureCause.SETTINGS_STORE_UNAVAILABLE,
     }
 )
 
@@ -1958,6 +1979,45 @@ def provider_failure_reason(
     return ""
 
 
+def _name_a_silent_failure(
+    response: ModelDelegateSkillResponse, data: dict[str, Any]
+) -> None:
+    """Give a failed terminal the cause and the words its producer left out.
+
+    OMN-18925: the caller reads these two fields to learn why the run ended. A
+    port that reports a failure and nothing else is named as exactly that; no
+    provider is blamed for a failure nobody described.
+    """
+    if data.get("terminal_failure_cause") is None:
+        data["terminal_failure_cause"] = (
+            EnumDelegationTerminalFailureCause.TIMEOUT
+            if response.status == "timeout"
+            else EnumDelegationTerminalFailureCause.QUALITY_GATE_REFUSED
+            if response.status == "completed" and not response.quality_gate_passed
+            else resolve_terminal_failure_cause(
+                response.attempts, error_message=str(data.get("error_message") or "")
+            )
+            or EnumDelegationTerminalFailureCause.NO_TERMINAL
+        )
+    if not str(data.get("error_message") or "").strip():
+        cause = EnumDelegationTerminalFailureCause(data["terminal_failure_cause"])
+        said = next(
+            (
+                words
+                for attempt in reversed(response.attempts)
+                if (words := attempt.error_message.strip())
+            ),
+            "",
+        )
+        data["error_message"] = (
+            f"delegation ended as {cause.value}; its last attempt reported: "
+            f"{scrub_secrets(said)[:_PROVIDER_REASON_MAX_CHARS]}"
+            if said
+            else f"delegation ended as {cause.value} and the dispatch gave no reason: "
+            f"{len(response.attempts)} attempt(s) are on its record"
+        )
+
+
 def delegate_skill_terminal_from_response(
     response: ModelDelegateSkillResponse,
 ) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
@@ -2034,6 +2094,8 @@ def delegate_skill_terminal_from_response(
                     )
                 )
             )
+    if not response.terminal_construction_failed:
+        _name_a_silent_failure(response, data)
     return ModelDelegateSkillFailed.model_validate(data)
 
 
@@ -2053,6 +2115,7 @@ __all__ = [
     "delegate_skill_terminal_from_response",
     "failed_acceptance_reason",
     "ladder_is_handed_back",
+    "names_unanswered_settings_store",
     "provider_failure_reason",
     "resolve_end_of_ladder_reason",
     "resolve_terminal_failure_cause",

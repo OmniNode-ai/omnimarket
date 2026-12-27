@@ -125,6 +125,7 @@ def read_variable_source_value(
     name: str,
     repository: str,
     max_chars: int,
+    allow_empty_list: bool = False,
 ) -> str:
     """Read the declared source under ``root`` and return the variable's value.
 
@@ -139,7 +140,8 @@ def read_variable_source_value(
     that is not a mapping, one declaring another ``variable`` or
     ``repository`` (case-insensitively), a ``select`` key the document does
     not carry or one holding None or an empty value, or a rendered value
-    longer than ``max_chars``.
+    longer than ``max_chars``. With ``allow_empty_list`` a selected empty list
+    is the value ``[]``.
     """
     text = _read_source_text(root, source, max_chars=max_chars)
     if fmt == "text":
@@ -162,7 +164,10 @@ def read_variable_source_value(
     if select is None or select not in document:
         raise ValueError("the select key is not in the source document")
     selected = document[select]
-    if selected is None or (isinstance(selected, str | list | dict) and not selected):
+    emptied = allow_empty_list and isinstance(selected, list) and not selected
+    if selected is None or (
+        isinstance(selected, str | list | dict) and not selected and not emptied
+    ):
         raise ValueError("the select key holds no value in the source document")
     if fmt == "scalar":
         if not isinstance(selected, str) or not selected.strip():

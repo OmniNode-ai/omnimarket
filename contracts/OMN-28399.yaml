@@ -7,8 +7,9 @@ summary: >-
   The four lint steps of the CI workflow that compare a pull request with its base now take the common commit of the
   loaded base branch and the checked-out tree, which is the commit the checked-out merge was made on. A step that gets no
   such commit from git fails and says so. The merge queue path is unchanged. AC3, the lab read of a pull request that waited,
-  stays open and is not listed under requirements.
-delivers: [AC1, AC2]
+  stays open and is not listed under requirements. A follow-up reads the added-node list of the overlay pair check against
+  the merge base of the head and its base branch, so a node the base removed after the fork is not listed (AC4).
+delivers: [AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -20,6 +21,11 @@ requirements:
         statement: "AC1: a step of the omnimarket checks that compares a pull request with its base takes as base the commit the checked-out merge was made on, so a change that merges to the base branch while the run waits adds nothing to the comparison"
       - id: AC2
         statement: "AC2: a topic use that the pull request itself adds without a declared grant is still refused with the new base"
+  - id: req-omn28399-added-node-merge-base
+    statement: The added-node list of the overlay pair check holds only the nodes the branch adds.
+    acceptance:
+      - id: AC4
+        statement: "AC4: isolated: the added-node list of the overlay pair check is read against the merge base of the head and its base branch, so a node removed from the base branch after the fork is not listed, while a node the branch itself adds is still listed and refused"
 evidence_requirements:
   - kind: tests
     description: Run the base choice tests.
@@ -50,4 +56,25 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_base_ref_is_the_merged_base.py -q --no-cov -n 0 -p no:randomly -k own_change_refused
+        cwd: .
+  - id: dod-omn28399-added-node-merge-base
+    description: >-
+      A node the base branch removed after the fork is not listed, a node the branch adds is listed and refused by the
+      pre-push entry point, and a base git cannot compute is indeterminate.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_overlay_main_load_check_effect/test_added_node_merge_base_omn28399.py -q --no-cov -n 0 -p no:randomly -k added_node_merge_base
+        cwd: .
+  - id: dod-omn28399-integration-proof
+    description: >-
+      On a lab host, at the pushed sha, the added-node tests run through the lab work unit: the pre-push entry point over
+      a real git history.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28399 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_overlay_main_load_check_effect/test_added_node_merge_base_omn28399.py -q --no-cov -n 0 -p no:randomly'
         cwd: .

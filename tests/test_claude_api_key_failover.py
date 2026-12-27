@@ -28,6 +28,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     handler_llm_delegation_call as effect,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.claude_credit_guard import (
+    ClaudeCreditGuard,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -55,6 +58,15 @@ _FORBIDDEN = (403, {"type": "error", "error": {"type": "permission_error"}})
 _THROTTLE = (429, {"type": "error", "error": {"type": "rate_limit_error"}})
 _SERVER = (500, {"type": "error", "error": {"type": "api_error"}})
 _OK = (200, None)
+
+
+@pytest.fixture(autouse=True)
+def _limit_admits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The spend limit has its own tests; here every call is within it, on the request's keys."""
+    monkeypatch.setattr(ClaudeCreditGuard, "run", lambda *args: args[2]())
+    monkeypatch.setattr(
+        ClaudeCreditGuard, "on_declared_accounts", lambda *args: args[1]
+    )
 
 
 class Api:
