@@ -30,6 +30,18 @@ context:
         proposed_by: "lane=codex-pool-veto-0040"
         accepted_by: "lane=q-placerwatch-1505"
         accepted_at: "2026-12-27T15:28:48Z"
+    dod-omn28198-newest-reading:
+      - label: AC1
+        criterion_hash: "792a5c87ac5e738794ff3fddee06bd034a0804f0a399dfed09e2ff5eb7f677ad"
+        proposed_by: "lane=q-rsd-placeraccept-1620"
+        accepted_by: "lane=q-placerlast-1750"
+        accepted_at: "2026-12-27T19:24:22Z"
+    dod-omn28198-advertised-only:
+      - label: AC2
+        criterion_hash: "707dcc19a5edf24405f9f6471a7da11cc51798631bc42862909c2b2f232b0475"
+        proposed_by: "lane=q-rsd-placeraccept-1620"
+        accepted_by: "lane=q-placerlast-1750"
+        accepted_at: "2026-12-27T19:24:22Z"
 requirements:
   - id: req-omn28198-capacity-refusal
     statement: A host that refuses work cannot receive a direct lab work unit.
