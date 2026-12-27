@@ -19,6 +19,9 @@ import omnimarket
 from omnimarket.nodes.node_claude_token_pool_effect.runtime_claude_token_pool import (
     load_overlay as load_pool,
 )
+from omnimarket.nodes.node_concord_row_publish_effect.runtime_concord_row_publish import (
+    load_settings as load_row_publish,
+)
 from omnimarket.nodes.node_host_drain_effect.overlay import load_overlay as load_drain
 from omnimarket.nodes.node_host_observability_install_effect.handlers.handler_observability_install import (
     HandlerObservabilityInstall,
@@ -255,3 +258,30 @@ async def test_operating_records_key_rows_need_a_held_document(
     await handler.handle(_request(overlay_id, "document", _example(overlay_id)))
     result = await handler.handle(_request(overlay_id, key, value))
     assert result.setting_path == key
+
+
+async def test_unsettable_record_concord_row_publish_is_read_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handler, _bus, loop = build({})
+    node = "node_concord_row_publish_effect"
+    document = {
+        "store_id": "example",
+        "store_path": "/srv/example/store.db",
+        "position_path": "/srv/example/position.jsonl",
+    }
+    await handler.handle(_request(node, "document", document))
+    settings = await load_row_publish(None, loop)
+    assert settings.store_id == "example"
+    assert settings.bus == "kafka"
+
+
+async def test_unsettable_record_concord_row_publish_wrong_document_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handler, bus = _wired(monkeypatch)
+    with pytest.raises((OverlaySettingSetRefusedError, SettingValueInvalidError)):
+        await handler.handle(
+            _request("node_concord_row_publish_effect", "document", {"bus": "pigeon"})
+        )
+    assert not bus.published
