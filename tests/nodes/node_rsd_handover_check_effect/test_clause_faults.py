@@ -41,6 +41,9 @@ from omnimarket.nodes.node_rsd_handover_check_effect.runtime_rsd_handover_check 
     load_policy,
     resolve_policy,
 )
+from omnimarket.nodes.node_rsd_handover_check_effect.services import (
+    clause_faults as clause_module,
+)
 from omnimarket.nodes.node_rsd_handover_check_effect.services.bounded_commands import (
     BoundedCommands,
 )
@@ -1066,3 +1069,193 @@ def test_clause_limits_come_from_the_store_cap_counts_faults_only(
     report = _report(_repo(tmp_path, edit=edit), max_faults=1)
 
     assert " caught (" in _line(report, "AC1 [2]")
+
+
+@pytest.mark.parametrize(
+    ("exact", "other"),
+    [
+        ("charges 5 per item", "Charges 5 per item"),
+        ("takes 10 percent off from 10 items", "takes 10 Percent off from 10 items"),
+        ("refuses a negative quantity", "refuses a negative quantitY"),
+    ],
+)
+def test_clause_file_is_pinned_to_the_letter_case(
+    tmp_path: Path, exact: str, other: str
+) -> None:
+    """A clause that differs from the live criterion in letter case only is not its text."""
+
+    def edit(text: str) -> Edit:
+        return lambda d: _first(d).update(text=text)
+
+    refused = _report(_repo(tmp_path / "other", edit=edit(other)))
+    accepted = _report(_repo(tmp_path / "exact", edit=edit(exact)))
+
+    assert _line(refused, "refused").startswith(
+        f"clause-faults: refused clause-not-criterion-text: AC1 {other!r}"
+    )
+    assert len(refused.lines) == 1
+    assert (refused.caught, refused.not_caught, refused.unproven) == (0, 0, 0)
+    assert exact in _line(accepted, "AC1 [1]")
+
+
+@pytest.mark.parametrize(
+    "text", ["charges5 per item", "charges 5 peritem", "charges 5 per it em"]
+)
+def test_clause_file_is_pinned_to_the_word_breaks(tmp_path: Path, text: str) -> None:
+    """A re-wrapped clause is the same text; a joined or split word is not."""
+    refused = _report(
+        _repo(tmp_path / "other", edit=lambda d: _first(d).update(text=text))
+    )
+    wrapped = _report(
+        _repo(
+            tmp_path / "wrapped",
+            edit=lambda d: _first(d).update(text="charges 5\n   per  item"),
+        )
+    )
+
+    assert _line(refused, "refused").startswith(
+        "clause-faults: refused clause-not-criterion-text"
+    )
+    assert "charges 5 per item" in _line(wrapped, "AC1 [1]")
+
+
+class _AnsweringEnviron(dict[str, str]):
+    """The process environment, in which every unset name reads as one valid number."""
+
+    def __init__(self, held: dict[str, str], answer: str) -> None:
+        super().__init__(held)
+        self._answer = answer
+
+    def __getitem__(self, name: str) -> str:
+        if not isinstance(name, str):
+            raise KeyError(name)
+        return super().get(name, self._answer)
+
+    def __contains__(self, name: object) -> bool:
+        # subprocess asks for b"PATH" in the same mapping; only text names are settings.
+        return isinstance(name, str)
+
+    def get(self, name: str, default: Any = None) -> Any:
+        return self[name] if isinstance(name, str) else default
+
+
+def _answer_every_limit_name(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
+    """Set the names a fallback would plausibly read, and answer any other name too."""
+    stems = [TIME_KEY, COUNT_KEY, "fault_time_limit_s", "faults_per_criterion_max"]
+    prefixes = ["", "ONEX_", "RSD_", "ONEX_RSD_", "RSD_HANDOVER_", "ONEX_RSD_HANDOVER_"]
+    for prefix in prefixes:
+        for stem in stems:
+            monkeypatch.setenv(f"{prefix}{stem}".upper(), answer)
+            monkeypatch.setenv(f"{prefix}{stem}", answer)
+    monkeypatch.setattr(os, "environ", _AnsweringEnviron(dict(os.environ), answer))
+
+
+class _NoRecord:
+    async def read_current(self, overlay_id: str) -> None:
+        return None
+
+
+def _stored_report(root: Path, store: Any) -> ModelClauseFaultReport:
+    """The report over the limits the command's request carries from ``store``."""
+    request = build_request("OMN-1", str(root), "HEAD~1", store=store, arm="none")
+    return _report(
+        root,
+        time_limit_s=request.clause_fault_time_limit_s,
+        max_faults=request.clause_faults_per_criterion_max,
+    )
+
+
+@pytest.mark.parametrize(
+    ("store", "unread", "read"),
+    [
+        pytest.param(_Holding({COUNT_KEY: 5}), [TIME_KEY], [COUNT_KEY], id="time"),
+        pytest.param(_Holding({TIME_KEY: 60}), [COUNT_KEY], [TIME_KEY], id="count"),
+        pytest.param(_NoRecord(), [TIME_KEY, COUNT_KEY], [], id="no-record"),
+    ],
+)
+def test_clause_limits_come_from_the_store_and_never_from_the_environment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    store: Any,
+    unread: list[str],
+    read: list[str],
+) -> None:
+    root = _repo(tmp_path)
+    _answer_every_limit_name(monkeypatch, "60")
+
+    report = _stored_report(root, store)
+
+    line = _line(report, "not judged")
+    assert all(key in line for key in unread), line
+    assert not any(key in line for key in read), line
+    assert len(report.lines) == 1
+    assert (report.caught, report.not_caught, report.unproven) == (0, 0, 0)
+
+
+def test_clause_limits_come_from_the_store_whatever_the_environment_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repo(tmp_path)
+    store = _Holding({TIME_KEY: 60, COUNT_KEY: 1})
+    plain = _stored_report(root, store)
+    _answer_every_limit_name(monkeypatch, "99")
+
+    with_environment = _stored_report(root, store)
+
+    for report in (plain, with_environment):
+        assert "over the limit of 1" in _line(report, "AC1 [2]")
+        assert (report.caught, report.not_caught, report.unproven) == (1, 0, 3)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/omnimarket/testing/publisher_contract_fixture.py",
+        "src/omnimarket/testing/__init__.py",
+        "src/shapes/testing/helper.py",
+        "src/shapes/testing/deep/er/helper.py",
+        "testing/helper.py",
+    ],
+)
+@pytest.mark.parametrize("position", [0, 2])
+def test_clause_file_is_pinned_refuses_a_fault_on_test_support(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, position: int
+) -> None:
+    """One support file among product files refuses the whole file, before any run."""
+
+    def never(*_: object) -> None:
+        raise AssertionError("a refused file ran")
+
+    def edit(document: dict[str, Any]) -> None:
+        document["criteria"][0]["clauses"][position]["fault"]["file"] = path
+
+    monkeypatch.setattr(clause_module._Copy, "__enter__", never)
+
+    report = _report(_repo(tmp_path, edit=edit))
+
+    assert report.lines == (
+        f"clause-faults: refused fault-touches-protected-file: AC1 {path}",
+    )
+    assert (report.caught, report.not_caught, report.unproven) == (0, 0, 0)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/shapes/testing.py",
+        "src/shapes/testingkit/helper.py",
+        "src/shapes/contest/helper.py",
+    ],
+)
+def test_clause_file_is_pinned_takes_a_fault_beside_test_support(
+    tmp_path: Path, path: str
+) -> None:
+    """Product code whose name only resembles a support folder stays allowed."""
+
+    def edit(document: dict[str, Any]) -> None:
+        _first(document)["fault"]["file"] = path
+
+    report = _report(_repo(tmp_path, edit=edit))
+
+    assert "the fault does not apply" in _line(report, "AC1 [1]")
+    assert "total criteria=2 " in _line(report, "total")

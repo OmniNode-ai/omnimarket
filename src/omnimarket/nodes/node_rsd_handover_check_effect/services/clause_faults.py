@@ -22,6 +22,7 @@ from uuid import uuid4
 import yaml
 
 from omnimarket.delegated_test_loop.must_fail_control import is_test_side_path
+from omnimarket.models.installed_wheel_import_check import TEST_SUPPORT_FOLDERS
 from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
     ProtocolDodTicketCriteriaReader,
 )
@@ -383,8 +384,7 @@ def _protected(path: str, clause_file: str) -> bool:
     return (
         Path(path).is_absolute()
         or ".." in parts
-        or "tests" in parts
-        or "test" in parts
+        or not {"test", *TEST_SUPPORT_FOLDERS}.isdisjoint(parts[:-1])
         or is_test_side_path(path)
         or Path(path).name in _PROTECTED_NAMES
         or Path(path).as_posix().startswith(_PROTECTED_FOLDERS)
