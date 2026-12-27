@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -296,3 +297,64 @@ def test_avoid_host_does_not_hide_why_the_other_host_is_refused(
     assert "placement: refused (test_environment_unknown)" in ran.stderr
     assert f"worker-a: {LEFT}" in ran.stderr
     assert "lab-work: sent" not in ran.stderr
+
+
+def test_avoid_host_plain_hosts_naming_every_host_exits_75(
+    pool: dict[str, _Runner],
+) -> None:
+    listed = _plain_hosts("--avoid-host", "worker-a,worker-b")
+    assert listed.exit_code == cli.EXIT_NO_HOST, listed.output
+    assert listed.stdout == ""
+    assert f"worker-a: {LEFT}" in listed.stderr
+    assert f"worker-b: {LEFT}" in listed.stderr
+    assert "no pool host advertised" not in listed.stderr
+
+
+@pytest.mark.usefixtures("worker_a_down")
+def test_avoid_host_run_says_left_alone_for_a_down_host(
+    pool: dict[str, _Runner],
+) -> None:
+    ran = _run("--avoid-host", "worker-a")
+    assert ran.exit_code == 3, ran.output
+    assert f"worker-a: {LEFT}" in ran.stderr
+
+
+def test_avoid_host_run_says_left_alone_for_a_stale_host(
+    pool: dict[str, _Runner], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    place = LabWorkCaller.place
+
+    # The pool fixture patches ``collect`` when the bus opens, so age the reading at ``place``.
+    def aged(caller: LabWorkCaller, **stated: object) -> object:
+        caller._ads[:] = [
+            ad.model_copy(
+                update={"advertised_at": ad.advertised_at - timedelta(hours=1)}
+            )
+            if ad.host_name == "worker-a"
+            else ad
+            for ad in caller.advertisements()
+        ]
+        return place(caller, **stated)
+
+    monkeypatch.setattr(LabWorkCaller, "place", aged)
+    ran = _run("--avoid-host", "worker-a")
+    assert ran.exit_code == 3, ran.output
+    assert f"worker-a: {LEFT}" in ran.stderr
+
+
+def test_avoid_host_run_says_left_alone_for_a_host_that_is_not_the_named_one(
+    pool: dict[str, _Runner],
+) -> None:
+    ran = _run("--host", "worker-b", "--avoid-host", "worker-a")
+    assert ran.exit_code == 3, ran.output
+    assert f"worker-a: {LEFT}" in ran.stderr
+
+
+def test_avoid_host_plain_hosts_line_shows_load_per_core(
+    pool: dict[str, _Runner],
+) -> None:
+    listed = _plain_hosts()
+    assert listed.exit_code == 0, listed.output
+    assert listed.stdout.startswith(
+        "worker-a: load/core=0.03 (load1=1.0+0 running on 32 cores) "
+    )
