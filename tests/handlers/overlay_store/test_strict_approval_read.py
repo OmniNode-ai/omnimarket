@@ -49,6 +49,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources i
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_approval import (
     StrictApprovalReader,
 )
+from omnimarket.testing.publisher_contract_fixture import publisher_event_type
 from tests.nodes.node_sprint_closer_effect import closer_seam
 from tests.test_overlay_store_real_postgres import MIGRATION_FILES, MIGRATIONS, _dsn
 
@@ -585,6 +586,17 @@ def test_order_of_sources_a_declared_store_answers_alone(
     assert lane.asked == []
 
 
+def test_order_of_sources_a_declared_store_with_no_record_never_asks_the_lane(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    lane = use_lane(monkeypatch, tmp_path, Topic([grant(7)]))
+    declare(monkeypatch, Declared(None))
+    reading = read()
+    assert reading.approved_ticket_ids is None
+    assert reading.unread_reason is None
+    assert lane.asked == []
+
+
 def test_order_of_sources_the_lane_is_asked_by_name_when_none_is_declared(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -688,6 +700,13 @@ def test_only_the_genuine_notice_is_passed_over(
         json.dumps(envelope(payload={"projected": True, "document": {}})),
         json.dumps(envelope(source_tool="auto-wiring")),
         json.dumps(envelope(source_tool=None)),
+        json.dumps(
+            envelope(
+                event_type=publisher_event_type(
+                    "onex.evt.omnimarket.overlay-setting-set.v1"
+                )
+            )
+        ),
         json.dumps(envelope(overlay_id=RECORD)),
         json.dumps(envelope(revision=9)),
         json.dumps(envelope(correlation_id="not-an-id")),
@@ -704,6 +723,7 @@ def test_only_the_genuine_notice_is_passed_over(
         "payload-holds-more",
         "another-source",
         "no-source",
+        "another-event",
         "a-setting-field",
         "a-revision",
         "no-envelope",
@@ -967,6 +987,18 @@ def test_one_claim_one_request_goes_to_one_of_two_starters(store: Any) -> None:
 def test_one_claim_one_request_refuses_an_expired_grant(store: Any) -> None:
     grant_at_seven(store)
     assert "expired" in refused_claim(store, now=datetime(2100, 1, 1, tzinfo=UTC))
+
+
+def test_one_claim_one_request_is_over_at_the_moment_the_grant_ends(
+    store: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    grant_at_seven(store)
+    declare(monkeypatch, store)
+    taken = claim(store)
+    recording = Recording()
+    ending = claimed_call(taken, recording, tmp_path, clock=lambda: taken.valid_until)
+    assert transition(ending) == "claim_expired"
+    assert recording.sent == []
 
 
 class Recording:
