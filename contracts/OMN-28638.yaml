@@ -26,6 +26,18 @@ context:
         proposed_by: "lane=q-rsd-proofauthor-1535"
         accepted_by: "lane=q-proofreader-1700"
         accepted_at: "2026-12-27T18:59:12Z"
+    dod-omn28638-patch-way:
+      - label: AC3
+        criterion_hash: "cef95e683bc1aec7627d39c7e7d8894e627dcf7deec2301a14f20340911bb9c1"
+        proposed_by: "lane=q-rsd-proofauthor-1535"
+        accepted_by: "lane=q-rsd-proofreader2-2210"
+        accepted_at: "2026-12-27T23:05:25Z"
+    dod-omn28638-newest-result:
+      - label: AC3
+        criterion_hash: "cef95e683bc1aec7627d39c7e7d8894e627dcf7deec2301a14f20340911bb9c1"
+        proposed_by: "lane=q-rsd-proofverdict-1930"
+        accepted_by: "lane=q-rsd-proofreader2-2210"
+        accepted_at: "2026-12-27T23:05:25Z"
 requirements:
   - id: req-omn28638-proof-with-author
     statement: The lab proof of a pull request is read together with its author.
