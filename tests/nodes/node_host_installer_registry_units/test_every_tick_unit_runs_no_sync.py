@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units import (
+    SYNC_COMMAND,
     HandlerRegistryUnits,
     load_units,
 )
@@ -34,6 +35,9 @@ TICK_UNITS = {
 }
 LAUNCHD_TICK_UNITS = sorted(
     name for name, unit in TICK_UNITS.items() if unit.get("platform") == "launchd"
+)
+SYSTEMD_TICK_UNITS = sorted(
+    name for name, unit in TICK_UNITS.items() if unit.get("platform") == "systemd"
 )
 
 
@@ -77,3 +81,32 @@ def test_every_rendered_launchd_tick_runs_uv_with_no_sync(
     args = _render_launchd(tmp_path, name)["ProgramArguments"]
     assert "uv" in args
     assert "--no-sync" in args, args
+
+
+def test_the_sync_pattern_finds_both_ways_a_unit_writes_an_environment() -> None:
+    assert SYNC_COMMAND.search("ExecStartPre=/x/uv sync --frozen --project /p")
+    assert SYNC_COMMAND.search('ExecStart="/x/uv" "run" "--frozen" "python"')
+
+
+@pytest.mark.parametrize("name", SYSTEMD_TICK_UNITS)
+def test_no_rendered_systemd_tick_syncs_the_linked_environment(
+    tmp_path: Path, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A project's environment is a link to a read-only one (OMN-28506): a unit that syncs it does not start."""
+    unit = TICK_UNITS[name]
+    request = ModelRegistryUnitsRequest(
+        unit=name, home=str(tmp_path), registry_root=str(tmp_path)
+    )
+    handler = HandlerRegistryUnits(
+        lambda argv: subprocess.CompletedProcess(argv, 0, "test-user", "")
+    )
+    # The environment lines need this host's inputs; no command stands in them.
+    monkeypatch.setattr(handler, "environment", lambda *_args: {})
+    monkeypatch.setattr(handler, "environment_file", lambda *_args: "")
+    monkeypatch.setattr(handler, "store_reader", lambda *_args: "")
+    service, _timer = handler.render_systemd(
+        request, unit, tmp_path, "/usr/bin/uv", "/usr/bin/python3.12"
+    )
+
+    assert '"/usr/bin/uv" "run"' in service
+    assert SYNC_COMMAND.search(service) is None, service

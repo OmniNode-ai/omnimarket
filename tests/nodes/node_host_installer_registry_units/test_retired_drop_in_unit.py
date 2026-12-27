@@ -66,3 +66,46 @@ def test_an_install_removes_the_retired_drop_in_and_a_rollback_restores_it(
 
     assert rolled.status == "success", rolled.stderr
     assert (folder / GUARD).read_text(encoding="utf-8").endswith("/bin/true\n")
+
+
+@pytest.mark.parametrize(
+    ("name", "command", "line"),
+    [
+        (GUARD, "/bin/true", "RETIRED DROP-IN PRESENT"),
+        ("mine.conf", "/x/uv sync --frozen --project /p", "DROP-IN SYNCS"),
+        ("mine.conf", '"/x/uv" "run" "--frozen" "python"', "DROP-IN SYNCS"),
+        ("mine.conf", '"/x/uv" "run" "--no-sync" "python"', ""),
+    ],
+)
+def test_the_status_fails_for_a_drop_in_that_would_stop_the_unit(
+    tmp_path: Path, name: str, command: str, line: str
+) -> None:
+    declared = load_units()[UNIT] | {"retired_drop_ins": [GUARD]}
+    branch = tmp_path / "branch"
+    revision = make_checkout(branch, entry=declared["entry_file"])
+    home = tmp_path / "home"
+    heartbeat = home / declared["evidence_file"]
+    heartbeat.parent.mkdir(parents=True)
+    heartbeat.write_text("{}\n", encoding="utf-8")
+    handler = HandlerRegistryUnits(Systemd(), units={UNIT: declared})
+    fields = {
+        "unit": UNIT,
+        "project_path": str(branch),
+        "expected_revision": revision,
+        "ledger_host_name": "host-a",
+    }
+    installed = handler.handle(request(tmp_path, mode="install", **fields))
+    assert installed.status == "success", installed.stderr
+    clean = handler.handle(request(tmp_path, mode="status", **fields))
+    assert clean.status == "success", clean.stdout
+
+    drop_in = home / ".config/systemd/user" / f"{declared['label']}.service.d" / name
+    drop_in.parent.mkdir(parents=True, exist_ok=True)
+    drop_in.write_text(
+        f"# uv sync in a comment\n[Service]\nExecStartPre={command}\n",
+        encoding="utf-8",
+    )
+    read = handler.handle(request(tmp_path, mode="status", **fields))
+
+    assert (read.status == "failure") is bool(line), read.stdout
+    assert (f"{line} " in read.stdout and str(drop_in) in read.stdout) is bool(line)
