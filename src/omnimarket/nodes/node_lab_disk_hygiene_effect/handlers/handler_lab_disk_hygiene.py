@@ -622,7 +622,9 @@ class HandlerLabDiskHygiene:
                 for digest in digests
             ):
                 continue
-            names = [*(json.loads(raw_tags) or []), *digests]
+            # A repository's last tag takes its digest name with it, so naming both deletes the image and then
+            # exits 1 "No such image" (measured on Docker 29). Digests name only an image that has no tag.
+            names = json.loads(raw_tags) or digests
             if (
                 dry_run
                 or self._step(
