@@ -38,6 +38,9 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     split_lines,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_hold_list import (
+    apply_hold_list,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     WATCHER_STATE_ENV,
     build_producer_row,
@@ -46,6 +49,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LOADED_AT_PREFIX,
     LaneQueueInputError,
+    read_queue_holds,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_open_change_backfill import (
     LANE_PREFIX,
@@ -280,6 +284,10 @@ def open_change_step(
             )
             if refused:
                 skipped["intake-refused"] += 1
+                return
+            taken, held = apply_hold_list(taken, read_queue_holds(env))
+            if held:
+                skipped["queue-hold"] += 1
                 return
             queue.enqueue_documents(taken)
             queue.put_document(LOADED_AT_PREFIX + change.lane, stamp)

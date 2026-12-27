@@ -296,6 +296,14 @@ settable_settings:
     path: max_lanes
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
     first_document: {}
+  # OMN-27720: the queue hold list. A set replaces the whole list; with no record nothing is held.
+  - overlay_id: lane_queue_hold_list
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.queue_backfill:ModelQueueHoldList"
+    first_document: {}
+    whole_document: true
   # OMN-27100: the landing order and each repository's ready limit. The store holds the only values; with no record the
   # ready limit writes nothing. The first ``document`` set creates the record; after that one value is set on its own.
   - overlay_id: landing_priority

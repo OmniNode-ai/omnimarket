@@ -49,6 +49,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LOADED_AT_PREFIX,
     LaneQueueInputError,
+    read_queue_holds,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
     ModelFloorBackfillRequest,
@@ -80,7 +81,7 @@ _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 #: The registry root that holds the clones a site is derived from.
 CLONES_ENV = "OMNI_HOME"
 #: The backfill's skips that the pass names line by line (OMN-28285).
-_NAMED_SKIPS = frozenset({"two-unchanged-jobs", "no-criteria"})
+_NAMED_SKIPS = frozenset({"two-unchanged-jobs", "no-criteria", "queue-hold"})
 _TICKET = re.compile(r"(?<![\w-])OMN-\d+")
 _SNAPSHOT_NAME = re.compile(r"linear-\d{4}-\d{2}-\d{2}\.json")
 
@@ -494,11 +495,14 @@ def floor_keeper(
         try:
             candidates: list[str] = []
             if plan.facts is not None:
-                derived = backfill.handle(plan.facts)
+                derived = backfill.handle(
+                    plan.facts.model_copy(update={"holds": read_queue_holds(env).holds})
+                )
                 skipped.update(each.reason for each in derived.skipped)
                 named = [
                     f"ticket={each.ticket} reason={each.reason}"
                     + (f" line={each.row_id}" if each.row_id else "")
+                    + (f" {each.detail}" if each.detail else "")
                     for each in derived.skipped
                     if each.reason in _NAMED_SKIPS
                 ]

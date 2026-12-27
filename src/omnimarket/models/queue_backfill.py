@@ -129,6 +129,36 @@ class ModelTrackerRow(BaseModel):
     merged_since_answer: bool = False
 
 
+class ModelQueueHold(BaseModel):
+    """One ticket kept for one driver: only a line whose name starts with ``lane_prefix`` may carry it (OMN-27720)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket: str = Field(pattern=r"^OMN-\d+$")
+    lane_prefix: str = Field(min_length=1)
+    reason: str = Field(min_length=1)
+    # What ends the hold, in words: the entry is removed from the setting then; nothing here reads it.
+    end_condition: str = Field(min_length=1)
+
+
+class ModelQueueHoldList(BaseModel):
+    """The declared queue hold list: the settings store record ``lane_queue_hold_list``; no record holds nothing."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    holds: tuple[ModelQueueHold, ...] = ()
+
+    def refusal(self, ticket: str, lane: str) -> str | None:
+        """Why ``lane`` may not carry ``ticket``, naming the entry; None when no entry holds it or its prefix allows it."""
+        for hold in self.holds:
+            if hold.ticket == ticket and not lane.startswith(hold.lane_prefix):
+                return (
+                    f"queue hold list entry ticket={hold.ticket} lane_prefix={hold.lane_prefix}: "
+                    f"{hold.reason}; ends when {hold.end_condition}"
+                )
+        return None
+
+
 class ModelQueueBackfillRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -145,6 +175,7 @@ class ModelQueueBackfillRequest(BaseModel):
     live_claim_tickets: list[str] = Field(default_factory=list)
     queued_tickets: list[str] = Field(default_factory=list)
     read_at: str = ""
+    holds: tuple[ModelQueueHold, ...] = ()
 
 
 class ModelQueueLine(BaseModel):
@@ -173,6 +204,7 @@ class ModelSkipped(BaseModel):
     ticket: str
     reason: str
     row_id: str = ""
+    detail: str = ""
 
 
 class ModelQueueBackfillResult(BaseModel):

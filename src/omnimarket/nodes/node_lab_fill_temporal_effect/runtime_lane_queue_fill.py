@@ -68,6 +68,7 @@ from omnimarket.handlers.rsd_version import load_rsd_settings
 from omnimarket.models.lane_settlement import (
     ModelOpenClaim,
 )
+from omnimarket.models.queue_backfill import ModelQueueHoldList
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     STATE_DONE,
     STATE_REFUSED,
@@ -132,6 +133,10 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict i
     RESEND_REFUSED,
     ModelResendRuling,
     judge_resend,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_hold_list import (
+    apply_hold_list,
+    read_hold_list,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     ConfigReader,
@@ -300,6 +305,12 @@ def ended_appender(
     return _status_appender(
         config, environ, now, ended_status_row, "queue-ended", "ended"
     )
+
+
+def read_queue_holds(environ: Mapping[str, str]) -> ModelQueueHoldList:
+    """The queue hold list, from the record the contract's ``lane_queue.hold_list_overlay`` names (OMN-27720)."""
+    contract = yaml.safe_load(CONTRACT.read_text())
+    return read_hold_list(str(contract["lane_queue"]["hold_list_overlay"]), environ)
 
 
 def read_queue_limits(
@@ -1821,6 +1832,10 @@ def load_text(
         queue.hold_row(held, hold_reason, held_until)
     except (HoldError, NotBeforeError) as exc:
         raise LaneQueueError(f"queue-load --held --reason --until: {exc}") from exc
+    try:  # Read before any line: with the list unread, a held ticket cannot be told from a free one.
+        holds = read_queue_holds(env)
+    except NodeOverlayError as exc:
+        raise LaneQueueError(f"queue-load: queue hold list unread: {exc}") from exc
     clones = config["pr_state"]
     at_base = (Path(str(clones["clone_root"])), int(clones["git_timeout_seconds"]))
     text, from_head, head_unread = _with_head_delivers(
@@ -1841,11 +1856,12 @@ def load_text(
         public_repos=config["public_repos"],
         umbrella_tickets=queue.umbrella_tickets,
     )
+    lines, held_out = apply_hold_list(lines, holds)
     lines, doubled, labels_unread = _refuse_doubled_labels(
         read_ticket or _ticket_reader(config, env), lines
     )
     lines, patched = _refuse_patch_delivers(at_base[0], lines)
-    refused = (*refused, *doubled, *patched)
+    refused = (*refused, *held_out, *doubled, *patched)
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
     lines = _with_repo_checks(lines, base_config_reader(*at_base))
     added = queue.enqueue_documents(

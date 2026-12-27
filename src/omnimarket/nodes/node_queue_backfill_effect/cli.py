@@ -123,7 +123,9 @@ def run(
     for line in result.printed:
         stdout.write(line + "\n")
     for s in [*result.skipped]:
-        printed_skips.append(_skip_line(s.row_id, s.ticket, s.reason))
+        printed_skips.append(
+            _skip_line(s.row_id, s.ticket, f"{s.reason} {s.detail}".strip())
+        )
     for line in printed_skips:
         stdout.write(line + "\n")
     return 0

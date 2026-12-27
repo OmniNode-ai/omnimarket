@@ -6,6 +6,7 @@ Pure: the effect reads the sources and hands the facts over. Order: beta readine
 (goal rank first), stalled or dropped tracker rows with no open PR, open sprint tickets, unmechanized rulings with a pending ticket, and
 exception classes seen twice with no mechanize lane. A Done or Canceled ticket, a
 collaborator's ticket, an umbrella and any ticket a live CLAIM holds are skipped. So is a
+ticket the queue hold list keeps for another line-name prefix, and a
 line whose newest two ended jobs changed nothing on the same criterion text, and a line
 that would quote no criterion (OMN-28285). A code line from any source is written only with a
 declared fix site and a provable label, else it is skipped as NEEDS-SITE or needs-proves, because
@@ -22,6 +23,7 @@ from omnimarket.models.queue_backfill import criteria_fingerprint
 from omnimarket.nodes.node_queue_backfill_compute.models.model_queue_backfill import (
     ModelQueueBackfillRequest,
     ModelQueueBackfillResult,
+    ModelQueueHoldList,
     ModelQueueLine,
     ModelSkipped,
     ModelTicketFact,
@@ -117,6 +119,7 @@ class HandlerQueueBackfill:
         claimed = set(request.live_claim_tickets)
         queued = set(request.queued_tickets)
         seen: set[str] = set()
+        holds = ModelQueueHoldList(holds=request.holds)
 
         def admit(fact: ModelTicketFact, lane: str, row_id: str = "") -> bool:
             reason = None
@@ -137,9 +140,14 @@ class HandlerQueueBackfill:
                 reason = "duplicate"
             elif not _quotes(fact):
                 reason = "no-criteria"
+            detail = ""
+            if reason is None and (held := holds.refusal(fact.id, lane)):
+                reason, detail = "queue-hold", held
             if reason is not None:
                 skipped.append(
-                    ModelSkipped(ticket=fact.id, reason=reason, row_id=row_id)
+                    ModelSkipped(
+                        ticket=fact.id, reason=reason, row_id=row_id, detail=detail
+                    )
                 )
                 return False
             seen.add(fact.id)
