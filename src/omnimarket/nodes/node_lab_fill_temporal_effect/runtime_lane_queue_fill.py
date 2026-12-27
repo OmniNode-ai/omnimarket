@@ -1554,6 +1554,17 @@ def _row_taken(row: Mapping[str, Any] | None) -> bool:
     return bool(row and (row.get("state") == STATE_DONE or row.get("started_at")))
 
 
+def _taken_since(seen: Mapping[str, Any] | None, row: Mapping[str, Any] | None) -> bool:
+    """Whether a send was made or the line was done after ``seen`` was read, a second send of a sent job included."""
+    if row is None or not _row_taken(row):
+        return False
+    return (
+        seen is None
+        or not _row_taken(seen)
+        or seen.get("started_at") != row.get("started_at")
+    )
+
+
 def _row_claimed(
     config: Mapping[str, Any],
     queue: HandlerFloorFillWorkQueue,
@@ -1662,7 +1673,7 @@ def _store_lines(
                     and _row_claimed(config, queue, lane, before, env, now())
                 ):
                     claimed_list = have
-                elif _row_taken(before) and not _row_taken(seen.get(lane)):
+                elif _taken_since(seen.get(lane), before):
                     left = f"{lane} was claimed while this load ran"
                 elif _write_line(
                     queue,

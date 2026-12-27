@@ -847,6 +847,24 @@ def test_delivers_corrected_load_claim_during_the_load_keeps_the_text(
     assert loaded.queue.row("q-a").get("expires_at") is None
 
 
+def test_delivers_corrected_load_job_claimed_again_during_the_load(
+    loaded: _Door, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job sent before the load began, then reopened and sent again while it runs, was claimed meanwhile."""
+
+    def again() -> None:
+        assert loaded.queue.reopen("q-a", "the send left nothing running")
+        assert _claim(loaded)
+
+    assert _claim(loaded)
+    before = loaded.queue.document("q-a")
+    _during_load(monkeypatch, again)
+    code, answer = loaded.load(_plain_line("AC1", "one more line of the brief"))
+    assert code == fill.EXIT_LINE_REFUSED, answer
+    assert answer["not_loaded"] == ["q-a"]
+    assert loaded.queue.document("q-a") == before
+
+
 def test_delivers_corrected_load_refusal_of_a_lapsed_job_releases_it(
     loaded: _Door,
 ) -> None:
