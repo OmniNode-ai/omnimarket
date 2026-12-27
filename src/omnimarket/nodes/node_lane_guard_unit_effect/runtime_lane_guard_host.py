@@ -35,7 +35,7 @@ lane's ``kill -TERM 0`` watchdog, a dispatcher that dropped its ssh session).
 
 ``reap --unit U`` stops a unit and kills its tagged processes. ``probe`` prints the host's facts.
 ``spool-drain`` prints and removes the reaper's pending FRICTION records (the host holds no ledger;
-the launching side appends them).
+the launching side appends them). The end record of a memory kill lists the unit's largest processes by name.
 """
 
 from __future__ import annotations
@@ -74,6 +74,7 @@ MEM_CEILING_BYTES = 32 * GIB
 DEFAULT_CPU_PCT = 400
 CPU_CEILING_PCT = 1600
 TASKS_MAX = 8192
+TOP_PROCESSES = 5
 KINDS = ("lane", "tests")
 MODE_SCOPE = "systemd-scope"
 MODE_TIMEOUT = "timeout-prlimit"
@@ -758,6 +759,54 @@ def read_tree(
     return out
 
 
+def unit_process_table(
+    cgroup_dir: Path, proc_root: str = "/proc"
+) -> list[tuple[str, int]]:
+    # Names only: never cmdline or environ.
+    rows: list[tuple[str, int]] = []
+    try:
+        page_size = os.sysconf("SC_PAGE_SIZE")
+    except (ValueError, OSError, AttributeError):
+        return rows
+    for root, _dirs, files in os.walk(cgroup_dir):
+        if "cgroup.procs" not in files:
+            continue
+        try:
+            pids = (Path(root) / "cgroup.procs").read_text(encoding="utf-8").split()
+        except OSError:
+            continue
+        for pid in pids:
+            try:
+                name = (
+                    (Path(proc_root) / pid / "comm").read_text(encoding="utf-8").strip()
+                )
+                rss_pages = int(
+                    (Path(proc_root) / pid / "statm")
+                    .read_text(encoding="utf-8")
+                    .split()[1]
+                )
+            except (OSError, ValueError, IndexError):
+                continue
+            if name:
+                rows.append((name, rss_pages * page_size))
+    return rows
+
+
+def top_processes(rows: list[tuple[str, int]]) -> list[dict[str, object]]:
+    grouped: dict[str, list[int]] = {}
+    for name, rss_bytes in rows:
+        entry = grouped.setdefault(name, [0, 0])
+        entry[0] += 1
+        entry[1] += rss_bytes
+    ranked = sorted(grouped.items(), key=lambda item: (-item[1][1], item[0]))[
+        :TOP_PROCESSES
+    ]
+    return [
+        {"name": name, "count": count, "rss_bytes": rss}
+        for name, (count, rss) in ranked
+    ]
+
+
 def build_end_record(
     *,
     unit: str,
@@ -774,8 +823,9 @@ def build_end_record(
     runtime_limit_s: int,
     ended_at: str,
     trees: list[dict[str, object]],
+    top_processes: list[dict[str, object]] | None = None,
 ) -> dict[str, object]:
-    return {
+    record: dict[str, object] = {
         "schema_version": END_RECORD_SCHEMA,
         "unit": unit,
         "lane": lane,
@@ -792,6 +842,9 @@ def build_end_record(
         "ended_at": ended_at,
         "trees": trees,
     }
+    if top_processes:
+        record["top_processes"] = top_processes
+    return record
 
 
 def write_end_record(record_dir: str, unit: str, record: dict[str, object]) -> str:
@@ -836,13 +889,16 @@ class _CgroupWatch(threading.Thread):
     """Samples the scope's own cgroup while the command runs, so the end line can say whether the kernel
     enforced the memory limit and whether it killed something (the cgroup is gone once the scope ends)."""
 
-    def __init__(self, pid: int, unit: str) -> None:
+    def __init__(self, pid: int, unit: str, proc_root: str = "/proc") -> None:
         super().__init__(daemon=True)
         self.pid, self.unit = pid, unit
+        self.proc_root = proc_root
         self.stop = threading.Event()
         self.memory_max: int | None = None
         self.peak: int | None = None
         self.oom_kills = 0
+        self.top_processes: list[dict[str, object]] = []
+        self._top_rss = 0
 
     def run(self) -> None:
         while not self.stop.is_set():
@@ -871,6 +927,12 @@ class _CgroupWatch(threading.Thread):
                     self.oom_kills = max(self.oom_kills, int(count))
         except (OSError, ValueError):
             pass
+        rows = unit_process_table(cg, self.proc_root)
+        if rows:
+            total = sum(rss for _name, rss in rows)
+            if total >= self._top_rss:
+                self._top_rss = total
+                self.top_processes = top_processes(rows)
 
 
 class _TreeTracker(threading.Thread):
@@ -1086,6 +1148,11 @@ def run_guarded(
                 runtime_limit_s=limits.runtime_s,
                 ended_at=time.strftime(RECORD_STAMP, time.gmtime(ended)),
                 trees=trees,
+                top_processes=(
+                    watch.top_processes
+                    if cause == CAUSE_OOM_KILL and watch is not None
+                    else None
+                ),
             )
             end_info["end_record"] = write_end_record(
                 str(end_record["record_dir"]), unit, record

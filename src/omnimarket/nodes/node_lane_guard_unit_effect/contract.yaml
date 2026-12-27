@@ -26,6 +26,12 @@ description: >
   (a setsid child included), re-reads the process table and answers confirmed_empty only when none is
   left. A start without a command, or past the 3 h hard cap, the 32G memory or 1600 percent CPU
   ceiling, is a typed refusal.
+lab_proof_surface:
+  runs_by: command
+  reason: "The lane's launcher runs the guard program on the lane host; no runtime consumes a topic of this node."
+  substitute_proof:
+    how: "The node's own tests, which start and stop real guarded processes, at the change's exact head on a lab host"
+    host_classes: [lab]
 input_model:
   name: "ModelLaneGuardUnitRequest"
   module: "omnimarket.nodes.node_lane_guard_unit_effect.models.model_lane_guard_unit"
