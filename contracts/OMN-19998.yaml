@@ -6,6 +6,14 @@ is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events, public_api]
 delivers: [AC1]
+context:
+  ac_binding_provenance:
+    dod-omn19998-tests-independent-of-order-and-timing:
+      - label: "AC207"
+        criterion_hash: "8c364db0ee19e0e4be6b2daaf34222bb83c6f4aea7ba3e49ddda61dc61584382"
+        proposed_by: "lane=evid-0700"
+        accepted_by: "lane=reader-0835"
+        accepted_at: "2026-12-27T10:47:26Z"
 requirements:
   - id: req-omn19998-host-reconcile-abbreviated-hash
     statement: A surface whose observed version differs from its target only in how far git abbreviated the +g hash is at target; a different hash, a hash shorter than 7 characters or a different release part is still not at target.
