@@ -6,10 +6,18 @@ title: "Every lab reading the ticket closer is missing becomes queued work by it
 summary: >-
   Each finished closer run puts its list of missing lab readings on the bus, and the lane queue fill loads one read-only
   line per requirement from the newest list, within a stored limit and age. AC4 stays open.
-delivers: [AC1, AC2, AC3]
+delivers: [AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28330-dry-run:
+      - label: AC5
+        criterion_hash: 5292166ae7b4c916064403ddc694ee72baf489e45db743612d3a820f64409e34
+        proposed_by: lane=q-dryowed-0410
+        accepted_by: lane=q-dryowedreader2-0715
+        accepted_at: '2026-12-27T07:54:31Z'
 requirements:
   - id: req-omn28330-owed-readings
     statement: The readings the closer is missing become queue lines.
@@ -20,6 +28,8 @@ requirements:
         statement: "AC2: a fill pass loads one line per requirement, within the stored limit, once per text and merged changes"
       - id: AC3
         statement: "AC3: an absent, unreadable or old list and an unread limit load no line and are named"
+      - id: AC5
+        statement: "AC5: a dry run publishes no owed list, keeps the whole list in its result and says so, and an earlier dry history replays"
 evidence_requirements:
   - kind: tests
     description: Run the owed-readings tests.
@@ -64,6 +74,26 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/owed_reading_lines.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def owed_reading_lines(' > /dev/null"
+        cwd: .
+  - id: dod-omn28330-dry-run
+    description: >-
+      A dry run by hand and on the schedule publishes no list and opens no bus, keeps the list in its result with the
+      reason, a live run publishes once, and a recorded dry history with the publication step replays.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect -q -k dry_run_sends_nothing
+        cwd: .
+  - id: dod-omn28330-dry-run-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      rule that holds a dry run's list.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/sprint_closer_sources.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def readings_owed_held_reason(' > /dev/null"
         cwd: .
   - id: dod-omn28330-integration-proof
     description: Run the owed-readings tests at the pushed revision on a lab worker. It binds no criterion.
