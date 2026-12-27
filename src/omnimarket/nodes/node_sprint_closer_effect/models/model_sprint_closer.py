@@ -517,7 +517,11 @@ class ModelSprintCloserRunResult(BaseModel):
     readings_owed_publish_error: str | None = Field(
         default=None,
         description="Why the run's list of owed readings could not be put on the bus; None when it was, "
-        "or when the run was recorded before it was published.",
+        "when it was not sent at all, or when the run was recorded before it was published.",
+    )
+    readings_owed_not_sent_reason: str | None = Field(
+        default=None,
+        description="Why the run sent no list of owed readings on purpose: its plan was dry. Not a failure.",
     )
 
 

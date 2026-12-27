@@ -84,7 +84,7 @@ class HandlerPrHandoffOrchestrator:
             review_status=review_status
             if review_status is not None
             else NoReviewStatus(),
-            landing_scope=scope.repos,
+            landing_scope=scope.scope,
             landing_scope_problem=scope.problem,
         )
         self._local_store: ProtocolPrHandoffRowStore = (
