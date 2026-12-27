@@ -30,6 +30,9 @@ from omnimarket.nodes.node_projection_agent_message.models.model_agent_message_r
 from omnimarket.nodes.node_projection_agent_message.projector_agent_message import (
     AgentMessageProjector,
 )
+from tests.unit.nodes.node_agent_message_effect.agent_directory_fakes import (
+    FakeAgentDirectory,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -94,7 +97,10 @@ class _Store:
 def _ingest(deliveries: list[ModelAgentMessageDelivery]) -> tuple[_Store, object]:
     store = _Store()
     handler = HandlerAgentMessageIngest(
-        reader=_Reader(deliveries), store=store, projection=AgentMessageProjector()
+        reader=_Reader(deliveries),
+        store=store,
+        projection=AgentMessageProjector(),
+        registry=FakeAgentDirectory(),
     )
     result = asyncio.run(handler.handle(ModelAgentMessageIngestRequest(max_count=100)))
     return store, result

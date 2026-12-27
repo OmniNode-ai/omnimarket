@@ -114,36 +114,6 @@ def theme_label(name: str) -> str:
     return text[:1].upper() + text[1:]
 
 
-#: An ANSI theme's tokens: words in the terminal's own foreground, muted
-#: words its bright black, states its named colours; no truecolour of
-#: onex-dark's, which reads 1.2:1 on a light terminal (Amendment 23, AC155).
-_TERMINAL_TOKENS: dict[str, Any] = {
-    "ground": "terminal",
-    "foreground": "ansi_default",
-    "primary": "ansi_default",
-    "secondary": "ansi_default",
-    "accent": "ansi_default",
-    "info": "ansi_blue",
-    "success": "ansi_green",
-    "warning": "ansi_bright_red",
-    "error": "ansi_red",
-    "muted": "ansi_bright_black",
-    "background": "ansi_default",
-    "surface": "ansi_default",
-    "panel": "ansi_default",
-    "border": "ansi_bright_black",
-    "chip": "ansi_default",
-    "toggle_on": "ansi_green",
-    "toggle_off": "ansi_bright_black",
-    "tab_open_fill": "ansi_default",
-    "route_cheap": "ansi_green",
-    "route_fallback": "ansi_magenta",
-    "violet": "ansi_magenta",
-    "faster": "ansi_yellow",
-    "select_tint": None,
-}
-
-
 def rich_colour(value: str) -> str:
     """A token as Rich names it: ansi_green is Rich's color(2). Not "green":
     Textual reads a Text's own style as CSS, where green is #008000
@@ -324,7 +294,7 @@ def _from_built_in(theme: Theme, default: ModelTuiTheme) -> ModelTuiTheme:
     background = _plain(variables.get("background"))
     foreground = _plain(variables.get("foreground"))
     if background is None or foreground is None:
-        return default.model_copy(update={**updates, **_TERMINAL_TOKENS})
+        return default.model_copy(update={**updates, **tui_design().terminal_tokens})
     surface = _plain(variables.get("surface")) or background
     accent = _plain(variables.get("accent")) or foreground
     success = _plain(variables.get("success")) or foreground

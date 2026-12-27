@@ -21,7 +21,7 @@ from omnimarket.models.agent_message.model_agent_message import ModelAgentMessag
 from omnimarket.models.agent_message.model_registered_agent_sender import (
     ModelRegisteredAgentSender,
 )
-from omnimarket.nodes.node_agent_message_effect.protocols import (
+from omnimarket.protocols.protocol_agent_sender_registry import (
     ProtocolAgentSenderRegistry,
 )
 

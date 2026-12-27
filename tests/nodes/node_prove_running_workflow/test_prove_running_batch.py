@@ -9,6 +9,7 @@ import io
 import json
 import sys
 from collections import Counter
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -16,7 +17,7 @@ import pytest
 from temporalio.api.enums.v1 import EventType
 from temporalio.client import Client, ScheduleActionStartWorkflow, ScheduleOverlapPolicy
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
+from temporalio.worker import Interceptor, Worker
 
 from omnimarket.handlers.floor_projection import InMemorySnapshotSource
 from omnimarket.models.floor_projection import (
@@ -170,9 +171,10 @@ def batch_files(
     return files
 
 
-def _worker(client: Client) -> Worker:
+def _worker(client: Client, *, interceptors: Sequence[Interceptor] = ()) -> Worker:
     return Worker(
         client,
+        interceptors=list(interceptors),
         task_queue=QUEUE,
         workflows=[ProveRunningBatchWorkflow, ProveRunningWorkflow],
         activities=[

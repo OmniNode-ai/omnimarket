@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-28194
+title: A ticket read answers the assignee id beside the name
+summary: >-
+  A read and each read_batch entry fetched the assignee's tracker id and dropped it, so a reader holding that id
+  could not tell whose ticket it had read. Both now answer assignee_id beside the assignee name.
+delivers:
+- AC1
+is_seam_ticket: false
+interface_change: true
+interfaces_touched:
+- public_api
+context:
+  ac_binding_provenance:
+    dod-omn28194-read-answers-assignee-id:
+    - label: AC1
+      criterion_hash: "d0412f5e56e9b7a1c9b1f2fc7afacfe20e00ac584ad8ddf9326529e10006078b"
+      proposed_by: "lane=askguard-2150"
+      accepted_by: "lane=accept6-2230"
+      accepted_at: "2026-12-26T22:40:00Z"
+requirements:
+- id: req-omn28194-assignee-id
+  statement: A ticket read names the assignee by id as well as by name.
+  acceptance:
+  - id: AC1
+    statement: >-
+      AC1: the question guard treats a statement that asks the operator for a yes, an OK, a reply or a paste as an
+      ask, and refuses the reply unless each ask carries one line naming a reason only the operator can act (spend,
+      permanent delete, new credential, production, message in the operator's name, the operator's own login) and,
+      when it names a ticket, a ticket read in the session transcript whose assignee is the operator -- falsifier: uv
+      run pytest tests/test_already_ruled_question_guard.py -k statement_ask -q, with the recorded 2026-12-22 asks as
+      input, fails at the merge base and passes
+evidence_requirements:
+- kind: tests
+  description: Read and read_batch answer the assignee id; red at the merge base.
+  command: uv run pytest tests/nodes/node_create_ticket/test_ticket_read_costs_one_linear_request.py -q
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28194-read-answers-assignee-id
+  description: Read and read_batch answer the assignee id beside the name; red at the merge base.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_create_ticket/test_ticket_read_costs_one_linear_request.py -q
+    cwd: .
+- id: dod-omn28194-integration-proof
+  description: After the effects runtime is updated, a live ticket read of an assigned ticket answers a tracker id.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: >-
+      onex ticket read OMN-28194 --lane omn-28194-done-gate --bus-lane dev | grep -Eq '"assignee_id": ?"[0-9a-f-]{36}"'
+    cwd: .
