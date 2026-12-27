@@ -490,6 +490,8 @@ def test_lab_host_reading_job_runs_a_detached_checkout_at_the_revision(
     """A lab job's tree has no upstream branch; a modified one is still refused."""
     # An outer verifier run exports its own root here, which would win over the tmp one.
     monkeypatch.delenv("CONTRACT_REPO_DIR", raising=False)
+    # The hosted evidence job sets this override, which lets a modified tree run.
+    monkeypatch.delenv("DOD_VERIFY_ALLOW_STALE_PRODUCT_CLONE", raising=False)
     contract = committed_contract(tmp_path, "true")
     loaded = json.loads(contract.read_text())
     loaded["dod_evidence"][0]["checks"][0]["cwd"] = "."
