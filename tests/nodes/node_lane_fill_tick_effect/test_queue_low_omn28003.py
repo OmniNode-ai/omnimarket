@@ -11,10 +11,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime, timedelta
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
+from pydantic import ValidationError
 
 from omnimarket.models.lane_settlement import ModelOpenClaim
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
@@ -28,6 +31,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     ModelLaneRows,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect import runtime_fill_tick
+from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
+    ModelQueueLow,
+)
 from tests.nodes.node_lane_fill_tick_effect.test_floor_backfill import (
     T0 as FLOOR_T0,
 )
@@ -96,9 +102,9 @@ def _limits(monkeypatch: pytest.MonkeyPatch, queue_low_seconds: int | None) -> N
 def test_queue_low_prints_while_lines_are_still_stored(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """At the floor, 3 lines wait and 5 lanes were placed in the last hour; two older ones do not count."""
+    """At the floor, 3 lines wait and 5 lanes were placed in the last hour; one an hour old and two older do not count."""
     _limits(monkeypatch, 3600)
-    lab = _Claimed(tmp_path, (1, 10, 20, 30, 50, 70, 90), running=30)
+    lab = _Claimed(tmp_path, (1, 10, 20, 30, 50, 60, 70, 90), running=30)
     assert lab.run() == 0
     out = capsys.readouterr().out
     assert "QUEUE-LOW stored=3 placements=5 seconds=3600" in out
@@ -169,6 +175,70 @@ def test_queue_low_cuts_the_warning_time_to_the_lane_rows_read(
     lab = _Claimed(tmp_path, (1, 10, 20, 30, 50), running=30)
     assert lab.run() == 0
     assert "QUEUE-LOW stored=3 placements=5 seconds=10800" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("held", [None, 900])
+def test_queue_low_time_goes_beside_the_two_bounds_and_nothing_else_does(
+    monkeypatch: pytest.MonkeyPatch, held: int | None
+) -> None:
+    _limits(monkeypatch, held)
+    config = {"limits_overlay": "lane_queue_limits", "bounds": {"kept": 1}}
+    assert runtime_lane_queue_fill.with_store_limits(config, {}) == {
+        "limits_overlay": "lane_queue_limits",
+        "bounds": {"kept": 1, "max_parallel": 1},
+        "lane_bounds": {
+            "min_lanes": None,
+            "max_lanes": None,
+            "queue_low_seconds": held,
+        },
+    }
+
+
+def test_queue_low_time_is_at_least_one_second() -> None:
+    assert ModelLaneQueueLimits(max_parallel=1).queue_low_seconds is None
+    least = ModelLaneQueueLimits(max_parallel=1, queue_low_seconds=1)
+    assert least.queue_low_seconds == 1
+    with pytest.raises(ValidationError):
+        ModelLaneQueueLimits(max_parallel=1, queue_low_seconds=0)
+
+
+def test_queue_low_time_is_set_as_one_key_of_the_limits_record() -> None:
+    contract = yaml.safe_load(
+        resources.files("omnimarket.nodes.node_overlay_setting_set_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    # Beside the keys the record had, none of them replaced.
+    assert [
+        entry["key"]
+        for entry in contract["settable_settings"]
+        if entry["overlay_id"] == "lane_queue_limits"
+    ] == ["max_parallel", "min_lanes", "max_lanes", "queue_low_seconds"]
+    model = f"{ModelLaneQueueLimits.__module__}:{ModelLaneQueueLimits.__name__}"
+    assert [
+        entry
+        for entry in contract["settable_settings"]
+        if "queue_low_seconds" in (entry.get("key"), entry.get("path"))
+    ] == [
+        {
+            "overlay_id": "lane_queue_limits",
+            "loader_asserted": False,
+            "key": "queue_low_seconds",
+            "path": "queue_low_seconds",
+            "document_model": model,
+            "first_document": {},
+        }
+    ]
+
+
+def test_queue_low_warning_holds_only_counts_that_can_be() -> None:
+    least = ModelQueueLow(stored=0, placements=1, seconds=1)
+    assert (least.stored, least.placements, least.seconds) == (0, 1, 1)
+    for wrong in ({"stored": -1}, {"placements": 0}, {"seconds": 0}, {"other": 1}):
+        with pytest.raises(ValidationError):
+            ModelQueueLow(**{**least.model_dump(), **wrong})
+    with pytest.raises(ValidationError):
+        least.stored = 2
 
 
 def test_queue_low_is_silent_when_the_stored_lines_cannot_be_read(
