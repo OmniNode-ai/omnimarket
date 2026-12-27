@@ -94,11 +94,17 @@ description: >
   not on the list (or no overlay) is refused variable_not_allowed; a name or value
   carrying one of the overlay's refuse markers is refused secret_refused; a
   source that cannot be read is refused variable_source_unreadable. All refusals
-  come before any GitHub call, in either mode. repo_variable_set reads the
+  come before any GitHub call, in either mode. A json_compact entry with
+  allow_empty_list writes a selected empty list as [], so a list can be shortened
+  to nothing (OMN-24239); any other empty or absent value is refused. repo_variable_set reads the
   variable, creates it when absent, updates it when the value differs and sends
   no write (replayed) when it already holds the value. repo_variable_get returns
   the value, its sha256 digest and whether it equals the declared source. Only the
   /actions/variables endpoints are called.
+  repo_secret_set sets one Actions secret of the request's repository, only for an
+  entry of the overlay's repo_secret_sets (repository, name, store reference); anything
+  else is refused repo_secret_not_allowed before any store read or GitHub call, and the
+  secret is read back after the PUT.
   org_secret_set sets one organization Actions secret under the node's own write
   identity. The request names the repository (its owner part is the organization)
   and the secret_name and carries no value: the secret must be an entry of the
@@ -227,6 +233,9 @@ operations:
   - name: org_secret_set
     description: "Request ModelRepoWriteRequest with secret_name (no value), result ModelRepoWriteCompleted (secret_name, secret_key_id) or ModelRepoWriteFailed (org_secret_not_allowed, org_secret_source_unreadable, github_refused); replaces gh api --method PUT /orgs/{o}/actions/secrets/{name}. Sets one organization Actions secret. The secret must be an entry of the overlay's org_secret_sets allowlist, which declares its organization, name, visibility and the secret store reference its value is read under. The value is sealed with a libsodium sealed box to the organization's public key. GET /orgs/{o}/actions/secrets/public-key, GET /repos/{o}/{r} for each selected repository id, PUT /orgs/{o}/actions/secrets/{name}."
     transport: rest
+  - name: repo_secret_set
+    description: "Request ModelRepoWriteRequest with secret_name (no value), result ModelRepoWriteCompleted (secret_name, secret_key_id, secret_updated_at) or ModelRepoWriteFailed (repo_secret_not_allowed, org_secret_source_unreadable, github_refused); replaces gh api --method PUT /repos/{o}/{r}/actions/secrets/{name}. Sets one repository Actions secret for the request's repository. The repository and secret name must be an entry of the overlay's repo_secret_sets, which is apart from org_secret_sets and allows no organization write. A dry run reads no value, sends nothing and names the repository, secret and store entry. The value is read from the entry's secret store reference and sealed with a libsodium sealed box to the repository's public key. GET /repos/{o}/{r}/actions/secrets/public-key, PUT /repos/{o}/{r}/actions/secrets/{name}, then GET /repos/{o}/{r}/actions/secrets/{name} to read back its name and updated_at; an absent secret fails."
+    transport: rest
   - name: runner_list
     description: "Request ModelRepoWriteRequest (the organization is the repository's owner part), result ModelRepoWriteCompleted (runners: id, name, status, busy, labels of every registered runner) or ModelRepoWriteFailed (runner_not_allowed when no runner_removals entry names the organization); replaces gh api --method GET /orgs/{o}/actions/runners. GET /orgs/{o}/actions/runners?per_page=100&page={p} page after page, for an organization the overlay names."
     transport: rest
@@ -338,6 +347,7 @@ github_identity:
     runner_group_member_add: "Self-hosted runners: Read and write (organization)"
     runner_group_member_list: "Self-hosted runners: Read-only (organization)"
     org_secret_set: "Secrets: Read and write (organization)"
+    repo_secret_set: "Secrets: Read and write (repository)"
     commit_status_create: "Commit statuses: Read and write (repository)"
     required_context_apply: "Administration: Read and write (repository)"
     workflow_dispatch: "Actions: Read and write (repository)"

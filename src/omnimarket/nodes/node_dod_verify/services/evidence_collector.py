@@ -80,6 +80,7 @@ from omnimarket.handlers.closeout_boundary_reads import (
     registry_root_from_environment,
 )
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.operating_limits import LimitsUnreadError
 from omnimarket.models.model_criteria_drift import (
     ModelCriteriaCheck,
 )
@@ -195,12 +196,14 @@ from omnimarket.nodes.node_dod_verify.services.durable_evidence_gate import (
 )
 from omnimarket.nodes.node_dod_verify.services.gate_phase_trace import (
     DISABLED_TRACE,
+    GATE_LIMITS_RECORD,
     PHASE_BOUND_MARKER,
     PHASE_CLONE_FRESHNESS,
     PHASE_ITEM,
     PHASE_TICKET_READ,
     GatePhaseBoundExceeded,
     GatePhaseTrace,
+    read_gate_limits,
 )
 from omnimarket.nodes.node_dod_verify.services.integration_proof_budget import (
     integration_proof_ceiling_s,
@@ -3114,9 +3117,7 @@ class EvidenceCollector:
         Returns:
             One ModelEvidenceCheckResult per dod_evidence item.
         """
-        self._trace = GatePhaseTrace(
-            enabled=execution_audience is EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE
-        )
+        self._trace = DISABLED_TRACE
         self._gate_ended = None
         self.acceptance_summary = None
         self.contract_subject = None
@@ -3127,6 +3128,20 @@ class EvidenceCollector:
         self._criteria_read_before = None
         self._criteria_delegated = False
         self._last_contract = None
+        # OMN-28340: without its three stored bounds the local Done gate runs no check.
+        if execution_audience is EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE:
+            try:
+                self._trace = GatePhaseTrace(read_gate_limits())
+            except LimitsUnreadError as exc:
+                return [
+                    ModelEvidenceCheckResult(
+                        evidence_id=GATE_LIMITS_RECORD,
+                        description="The local Done gate's stored bounds",
+                        status=EnumEvidenceCheckStatus.SKIPPED,
+                        unverifiable_cause=EnumEvidenceUnverifiableCause.GATE_BOUNDS_UNREAD,
+                        message=f"{exc}. No check was run; this still blocks a Done-flip.",
+                    )
+                ]
         raw: dict[str, Any] | None
         if loaded_contract is not None:
             # OMN-20886: a product-repository contract read at a merge commit.

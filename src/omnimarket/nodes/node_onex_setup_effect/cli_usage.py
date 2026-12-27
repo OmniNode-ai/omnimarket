@@ -11,7 +11,6 @@ What was delegated and what it saved is on the dashboard and in ``onex metering`
 from __future__ import annotations
 
 import json
-import logging
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -19,6 +18,7 @@ from typing import Any
 
 from omnimarket.handlers import delegation_first_choice
 from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_for_read
+from omnimarket.handlers.cli_failure import log_detail
 from omnimarket.handlers.routing.byok_provider_backends import (
     BYOK_MODEL_UNRESOLVED,
     resolve_byok_provider_backend,
@@ -36,8 +36,6 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
     ModelTuiUsage,
 )
 from omnimarket.projection.sqlite_metering_reader import default_metering_db_path
-
-_LOG = logging.getLogger(__name__)
 
 #: How `ps -o lstart` writes the start of the dashboard process.
 _LSTART = "%a %b %d %H:%M:%S %Y"
@@ -149,7 +147,7 @@ def read_usage(
         try:
             read()
         except Exception as error:  # one unreadable source blanks only itself
-            _LOG.warning("usage %s could not be read: %r", name, error)
+            log_detail("onex usage", f"{name}: {error!r}")
 
     def tests() -> None:
         path = tests_path or local_model_tests_path()
