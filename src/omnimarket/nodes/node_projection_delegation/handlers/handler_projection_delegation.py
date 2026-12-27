@@ -188,11 +188,7 @@ DELEGATION_KEY_COLUMNS = ("tenant_id", "correlation_id")
 async def stored_tenant_run(
     db: Any, table: str, correlation_id: str, tenant: str
 ) -> list[dict[str, Any]]:
-    """The stored row of one tenant's run, read under that tenant.
-
-    Filtered in the statement as well as by the row rule, so a login no rule
-    binds cannot fold another tenant's run into this one.
-    """
+    """The stored row of one tenant's run, named by the pair and read under it."""
     rows: list[dict[str, Any]] = await db.execute(
         f"SELECT * FROM {table} WHERE correlation_id = $1 AND tenant_id = $2",
         correlation_id,

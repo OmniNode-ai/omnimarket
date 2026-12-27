@@ -1,12 +1,9 @@
--- OMN-28615: a delegation row is one run of one tenant.
+-- OMN-28615: the delegation_events row key is (tenant_id, correlation_id),
+-- the same pair the writers upsert on.
 --
--- delegation_events was unique on correlation_id alone (0007), and the writer
--- upserted on that key. The key is now (tenant_id, correlation_id): the same run
--- number held by two tenants is two rows.
---
--- The unique constraint on correlation_id alone is dropped whatever its name is
--- (a reconciled legacy table may carry another one), so it is found by its
--- column set. A plain index keeps lookups by run number indexed.
+-- A unique constraint or index over exactly correlation_id is replaced whatever
+-- its name is (a reconciled legacy table may carry another one), so it is found
+-- by its column set. A plain index keeps lookups by run number indexed.
 -- Vendored into omnibase_infra byte for byte.
 
 BEGIN;

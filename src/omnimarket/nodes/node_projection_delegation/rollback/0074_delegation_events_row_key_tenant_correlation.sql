@@ -1,8 +1,7 @@
--- OMN-28615 rollback: restore uniqueness on correlation_id alone.
+-- OMN-28615 rollback: return the row key to correlation_id.
 --
--- Fails, and changes nothing, when two tenants already hold one run number:
--- remove or renumber those rows first. The writer built for 0074 upserts on
--- (tenant_id, correlation_id), so roll the writer back before running this.
+-- Fails, and changes nothing, unless each correlation_id is on one row. Roll the
+-- writer back before running this.
 --
 -- Manual execution only. rollback/ is read by no runner, and this does not
 -- remove 0074's ledger row.

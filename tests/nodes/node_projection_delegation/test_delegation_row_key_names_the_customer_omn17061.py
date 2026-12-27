@@ -24,6 +24,9 @@ import pytest
 from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation import (
     DelegationProjectionRunner,
 )
+from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
+    stored_tenant_run,
+)
 from omnimarket.projection.runner import MessageMeta
 from omnimarket.projection.snapshot_publisher import encode_snapshot_delta
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
@@ -116,6 +119,10 @@ async def test_two_tenants_with_one_run_number_keep_two_rows(
                 assert await runner.project_event(
                     topic, _terminal(tenant, cid, text), _meta(offset, cid)
                 )
+            stored = await stored_tenant_run(
+                runner.db, "delegation_events", cid, _TENANT_B
+            )
+            assert [r["response_text"] for r in stored] == ["b-first"]
         rows = [dict(r) for r in await admin.fetch(_SELECT, cid)]
 
     assert rows == [
