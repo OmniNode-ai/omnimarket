@@ -293,7 +293,9 @@ case " $* " in
   *) pass=TOGETHER ;;
 esac
 eval "rc=\\$${pass}_RC"
-if test "$rc" -eq 1; then
+if test "$pass" = ALONE && test -n "$ALONE_OUTPUT"; then
+  printf '%s\\n' "$ALONE_OUTPUT"
+elif test "$rc" -eq 1; then
   echo "FAILED tests/$pass.py::test_bad - assert 2 == 1"
   echo "=== 1 failed, 8 passed in 1.00s ==="
 elif test "$rc" -eq 0; then
@@ -312,6 +314,7 @@ def _run_pytest_step(
     alone_rc: int,
     together_rc: int,
     every_file_timed: bool = False,
+    alone_output: str = "",
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     runner_temp = tmp_path / "runner-temp"
     bin_dir = tmp_path / "stub-bin"
@@ -347,6 +350,7 @@ def _run_pytest_step(
     env["RUNNER_TEMP"] = str(runner_temp)
     env["ALONE_RC"] = str(alone_rc)
     env["TOGETHER_RC"] = str(together_rc)
+    env["ALONE_OUTPUT"] = alone_output
     env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
     proc = subprocess.run(
         ["bash", "-e", "-c", script],
@@ -376,6 +380,36 @@ def test_a_failure_of_the_alone_pass_is_printed_last(
     assert "tests/ALONE.py::test_bad" in alone_log
     assert "TOGETHER" not in alone_log
     assert "ALONE" not in (runner_temp / "pytest-3.log").read_text()
+    assert (runner_temp / "pytest-3.rc").read_text().strip() == "1"
+
+
+@pytest.mark.parametrize("step_name", PYTEST_STEPS)
+@pytest.mark.parametrize(
+    ("alone_output", "named"),
+    [
+        (
+            "FAILED tests/a.py::test_one - boom\n"
+            "ERROR tests/b.py::test_two - boom\n"
+            "FAILED tests/c.py::test_three - boom\n"
+            "=== 2 failed, 1 error in 1.00s ===",
+            [
+                "FAILED tests/a.py::test_one - boom",
+                "ERROR tests/b.py::test_two - boom",
+                "FAILED tests/c.py::test_three - boom",
+            ],
+        ),
+        ("=== 1 failed in 1.00s ===", ["no FAILED line in the alone pass log"]),
+    ],
+)
+def test_every_alone_pass_failure_line_is_named_last(
+    step_name: str, alone_output: str, named: list[str], tmp_path: Path
+) -> None:
+    proc, runner_temp = _run_pytest_step(
+        step_name, tmp_path, alone_rc=1, together_rc=0, alone_output=alone_output
+    )
+    assert proc.returncode == 1, proc.stderr
+    header = "--- the alone pass failed (exit 1); its failed tests ---"
+    assert proc.stdout.splitlines()[-len(named) - 1 :] == [header, *named]
     assert (runner_temp / "pytest-3.rc").read_text().strip() == "1"
 
 
