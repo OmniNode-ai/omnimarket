@@ -510,7 +510,11 @@ async def test_goal_binding_of_the_winning_dispatch_is_what_the_effect_matches(
     other = ModelPrLandingGoalBinding.model_validate_json(json.dumps(_BINDING))
     unlike = command.model_copy(update={"goal_binding": None if on else other})
 
-    assert await is_command_pending(command, policy, load=load)
+    # An unbound command is refused by its own name, never guessed (OMN-20866).
+    answered = await is_command_pending(command, policy, load=load)
+    assert answered.refusal == (
+        None if on else "mutation_not_authorized: binding_missing"
+    )
     assert not await is_command_pending(unlike, policy, load=load)
     # The reply carries no binding and still settles a bound flight.
     await handler.handle(answer(command))

@@ -42,7 +42,7 @@ class ModelPrLandingTransitioned(BaseModel):
         default=None,
         description=(
             "Why a head was not armed or written: '<code>: <detail>' (ledger_hold_*, ledger_holds_unknown, "
-            "lab_pass_*, goal_held, goal_unknown), or only the EnumPrLandingWithheldReason code of a write."
+            "lab_pass_*, goal_held, goal_unknown), or for a refused write the EnumPrLandingWithheldReason code, with ``: <EnumPrLandingRefusalDetail>`` when one applies."
         ),
     )
 

@@ -41,6 +41,9 @@ from uuid import UUID, uuid5
 
 from pydantic import BaseModel
 
+from omnimarket.enums.enum_pr_landing_refusal_detail import (
+    is_known_refusal,
+)
 from omnimarket.events.pr_arm_gate import (
     EnumArmDecision,
     ModelArmCandidate,
@@ -832,6 +835,8 @@ class _Leg:
         return decide_goal(
             self.row.goal,
             head_sha,
+            repository=self.row.repository,
+            pr_number=self.row.pr_number,
             now=max(self.now, self.row.updated_at),
             max_age=bound,
         )
@@ -1375,6 +1380,21 @@ async def owns_mutation(
 ) -> bool:
     """A previously sent product arm still belongs to this READY workflow."""
     landing = row.landing
+    # A matching snapshot alone cannot authorize an older READY command.
+    return (
+        landing is not None
+        and holds_mutation(row, command, policy_read)
+        and await _arm_allowed(landing, policy_read.mergeable_state, config, arm_gate)
+    )
+
+
+def holds_mutation(
+    row: ModelPrLandingWorkflowRow,
+    command: ModelPrLandingGithubRequest,
+    policy_read: ModelGithubPrStateFact,
+) -> bool:
+    """The part of that question one row answers alone, asked of both reads."""
+    landing = row.landing
     outstanding = match_in_flight(row, command)
     return (
         landing is not None
@@ -1393,8 +1413,6 @@ async def owns_mutation(
         and outstanding is not None
         and not outstanding.recovery_uncertain
         and is_product_arm(outstanding.intent)
-        # A matching snapshot alone cannot authorize an older READY command.
-        and await _arm_allowed(landing, policy_read.mergeable_state, config, arm_gate)
     )
 
 
@@ -1689,8 +1707,14 @@ async def _on_github_failed(
         or in_flight.recovery_uncertain
         or row.landing is None
         or row.landing.head_sha != message.head_sha
-        or reason not in EnumPrLandingWithheldReason
+        or not is_known_refusal(reason)
     ):
+        if reason is not None and not is_known_refusal(reason):
+            _log.warning(
+                "pr-landing %s refusal dropped: unknown reason or detail %r",
+                row.landing_key,
+                reason[:120],
+            )
         return PrLandingStepResult(row=None, dropped_reason="not the current arm")
     leg = _Leg(
         row.model_copy(update={"effect_in_flight": None}),
@@ -1718,6 +1742,7 @@ __all__: list[str] = [
     "PrLandingOrchestratorConfig",
     "PrLandingOrchestratorPorts",
     "PrLandingStepResult",
+    "holds_mutation",
     "match_in_flight",
     "owns_mutation",
     "run_leg",

@@ -218,6 +218,7 @@ async def test_a_green_mergeable_canary_pr_is_merged_not_left_unarmed(
         transport,
         gate_facts_factory=lambda _: facts,
         command_pending=partial(is_command_pending, load=landing_reader(store)),
+        clock=lambda: datetime.fromisoformat(value["observed_at"]).timestamp() + 60,
     ).handle(arm)
     assert facts.reads == [(arm.repository, arm.pr_number, value["head_sha"])]
     if proof_lost:

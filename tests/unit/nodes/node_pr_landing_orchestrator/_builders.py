@@ -16,6 +16,11 @@ from omnimarket.events.pr_arm_gate import (
     ModelArmGateDecision,
     ModelArmGateRequest,
 )
+from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
+from omnimarket.models.pr_landing_goal.model_pr_landing_goal_binding import (
+    ModelPrLandingGoalBinding,
+    judgment_identity,
+)
 from omnimarket.nodes.node_pr_landing_github_effect.handlers.pending_command import (
     LoadLanding,
 )
@@ -31,6 +36,9 @@ from omnimarket.nodes.node_pr_landing_github_effect.models import (
 from omnimarket.nodes.node_pr_landing_orchestrator.handlers.handler_pr_landing_orchestrator import (
     HandlerPrLandingOrchestrator,
 )
+from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_intent_kind import (
+    EnumPrLandingIntentKind,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_facts import (
     EnumPrLandingFactState,
     ModelPrLandingGateFacts,
@@ -45,12 +53,21 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingre
     ModelPrLandingObservedPrompt,
     ModelPrLandingReconcileCommand,
 )
+from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_intent import (
+    ModelPrLandingIntent,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_workflow_row import (
+    ModelPrLandingInFlight,
     ModelPrLandingWorkflowRow,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
     InMemoryPrLandingRowStore,
     encode_row,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.write_authorization import (
+    PendingAnswer,
+    PendingRead,
+    not_authorized,
 )
 from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.enum_head_check_verdict import (
     EnumHeadCheckVerdict,
@@ -232,6 +249,11 @@ class ArmingGate:
         )
 
 
+def at_t0() -> float:
+    """An effect clock a minute after the fixtures' judgments were made."""
+    return T0.timestamp() + 60
+
+
 def later(minutes: float) -> datetime:
     return T0 + timedelta(minutes=minutes)
 
@@ -300,21 +322,110 @@ def landing_reader(store: InMemoryPrLandingRowStore) -> LoadLanding:
     return load
 
 
+# When the judgment of a hand-built command was made: within its age limit for
+# a test that runs the effect on the real clock.
+JUDGED_AT = datetime.now(UTC)
+
+
+def _judged(
+    command: ModelPrLandingGithubRequest, at: datetime
+) -> ModelPrLandingGoalJudged:
+    return ModelPrLandingGoalJudged(
+        correlation_id=command.correlation_id,
+        repository=command.repository,
+        pr_number=command.pr_number,
+        head_sha=command.head_sha,
+        verdict="admitted",
+        observed_at=at,
+    )
+
+
+def bound(
+    command: ModelPrLandingGithubRequest, judged_at: datetime = JUDGED_AT
+) -> ModelPrLandingGithubRequest:
+    """A hand-built command as a dispatch makes it: bound to an admitting judgment."""
+    writes = (
+        EnumPrLandingGithubOperation.ARM_AUTO_MERGE,
+        EnumPrLandingGithubOperation.ENQUEUE,
+    )
+    if command.operation not in writes or command.head_sha is None:
+        return command
+    binding = ModelPrLandingGoalBinding(
+        generation=1,
+        judgment_id=judgment_identity(_judged(command, judged_at)),
+        repository=command.repository,
+        pr_number=command.pr_number,
+        head_sha=command.head_sha,
+    )
+    return command.model_copy(update={"goal_binding": binding})
+
+
 def pending_command(
-    expected: ModelPrLandingGithubRequest,
-) -> Callable[[ModelPrLandingGithubRequest, ModelGithubPrStateFact], Awaitable[bool]]:
-    """One exact outstanding request for isolated GitHub transport fixtures."""
+    expected: ModelPrLandingGithubRequest, judged_at: datetime = JUDGED_AT
+) -> Callable[
+    [ModelPrLandingGithubRequest, ModelGithubPrStateFact], Awaitable[PendingAnswer]
+]:
+    """One exact outstanding request for isolated GitHub transport fixtures.
+
+    Both reads give the same row: the judgment the command is bound to, in flight.
+    """
 
     async def matches(
         command: ModelPrLandingGithubRequest, policy_read: ModelGithubPrStateFact
-    ) -> bool:
-        return (
+    ) -> PendingAnswer:
+        if not (
             command == expected
             and policy_read.base_ref == "dev"
             and policy_read.base_sha == "a" * 40
+        ):
+            return PendingAnswer(command=command, refusal=not_authorized())
+        kind = (
+            EnumPrLandingIntentKind.GITHUB_ENQUEUE
+            if command.operation is EnumPrLandingGithubOperation.ENQUEUE
+            else EnumPrLandingIntentKind.GITHUB_ARM
+        )
+        flight = ModelPrLandingInFlight(
+            correlation_id=command.correlation_id,
+            intent=ModelPrLandingIntent(
+                kind=kind,
+                repository=command.repository,
+                pr_number=command.pr_number,
+                head_sha=command.head_sha,
+            ),
+            sent_at=JUDGED_AT,
+            goal_binding=command.goal_binding,
+        )
+        read = PendingRead(
+            key=f"{command.repository}#{command.pr_number}",
+            version=1,
+            row=ModelPrLandingWorkflowRow(
+                repository=command.repository,
+                pr_number=command.pr_number,
+                goal=_judged(command, judged_at),
+                effect_in_flight=flight,
+                updated_at=JUDGED_AT,
+            ),
+        )
+
+        async def read_again() -> PendingRead:
+            return read
+
+        return PendingAnswer(
+            command=command,
+            first=read,
+            read_again=read_again,
+            still_owns=lambda _: True,
         )
 
     return matches
+
+
+class _BindingOn:
+    def writes_goal_binding(self) -> bool:
+        return True
+
+
+BINDING_ON = _BindingOn()
 
 
 def passing_gate_facts(*heads: str) -> FixedGateFacts:
@@ -344,6 +455,10 @@ class GoalAdmittedHandler(HandlerPrLandingOrchestrator):
 
     For tests of other rules: an arm needs a fresh judgment (OMN-20866).
     """
+
+    def __init__(self, **kwargs: Any) -> None:
+        kwargs.setdefault("goal_binding_switch", BINDING_ON)
+        super().__init__(**kwargs)
 
     async def handle(self, message: Any) -> Any:
         emitted = await super().handle(message)
