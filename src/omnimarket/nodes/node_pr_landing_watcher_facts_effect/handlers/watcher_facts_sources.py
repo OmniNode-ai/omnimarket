@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -72,6 +73,13 @@ class AtomicLandingFactsFile:
             Path(tmp).unlink(missing_ok=True)
             raise
         return str(self._path)
+
+    def standing(self) -> tuple[str, datetime] | None:
+        try:
+            modified = self._path.stat().st_mtime
+        except OSError:
+            return None
+        return str(self._path), datetime.fromtimestamp(modified, tz=UTC)
 
 
 class JsonlEventJournalPublisher:

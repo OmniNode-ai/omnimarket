@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from pydantic import BaseModel
 
 from omnimarket.models.goal_scope_admission import (
@@ -33,6 +35,9 @@ class InMemoryLandingFactsSink:
     def write(self, facts: ModelLandingFacts) -> str:
         self.written.append(facts)
         return "memory"
+
+    def standing(self) -> tuple[str, datetime] | None:
+        return ("memory", self.written[-1].observed_at) if self.written else None
 
 
 class InMemoryWatcherFactsPublisher:

@@ -24,8 +24,9 @@ description: >
   the repositories the overlay names, and writes them as one tick of landing facts
   (ModelLandingFacts, tick = the watcher's last_tick in epoch seconds) to the declared facts sink,
   the file the landing snapshot step's facts source reads. A state that is unreadable, holds no pr
-  table or is older than the overlay's bound ends in the typed failed event and writes nothing. It
-  never writes to GitHub and never acts on a pull request.
+  table or is older than the overlay's bound ends in the typed failed event and writes nothing. A
+  pass with no goal rule writes its facts, which hold every pull request, before it publishes a
+  judgment. It never writes to GitHub and never acts on a pull request.
 runtime_profiles:
   - effects
 input_model:

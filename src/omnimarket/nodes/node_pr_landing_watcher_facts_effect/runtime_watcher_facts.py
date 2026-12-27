@@ -10,7 +10,8 @@ overlay's repositories as one tick of landing facts to facts_path, the file the 
 reads. Each pass writes one chain (start, then success or failure) to the floor's emission journal
 under the request's correlation id.
 
-Exit 0: written. Exit 1: the pass ended in the typed failed event; nothing was written. Exit 3:
+Exit 0: written. Exit 1: the pass ended in the typed failed event; nothing was written, except
+that a pass with no goal rule may already have written facts that hold every pull request. Exit 3:
 the overlay could not be read.
 """
 

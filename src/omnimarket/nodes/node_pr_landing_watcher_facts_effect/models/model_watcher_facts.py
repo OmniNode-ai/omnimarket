@@ -59,7 +59,10 @@ class ModelWatcherFactsWritten(BaseModel):
 
 
 class ModelWatcherFactsFailed(BaseModel):
-    """The failed event: nothing was written."""
+    """The failed event. Nothing was written, except by a pass that found no goal rule.
+
+    Such a pass may already have replaced the facts with ones that hold every pull request.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 

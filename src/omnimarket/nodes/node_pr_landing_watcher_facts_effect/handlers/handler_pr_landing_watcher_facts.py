@@ -11,6 +11,9 @@ GitHub and never acts on a pull request.
 
 A state that cannot be read, holds no pr table or an unreadable stamp, or is older than the
 overlay's bound ends in the typed failed event, and nothing is written.
+
+A pass that finds no goal rule writes its facts, which hold every pull request, before it
+publishes a judgment, so a bus that fails cannot leave an older file that lets one land (OMN-28625).
 """
 
 from __future__ import annotations
@@ -234,8 +237,10 @@ def goal_verdicts(
     state: object,
     overlay: ModelWatcherFactsOverlay,
     source: ProtocolGoalAdmissionSource,
-) -> dict[str, str | None]:
+) -> tuple[dict[str, str | None], bool]:
     """What the goal-scope rule answered for each open pull request (OMN-28008).
+
+    The second value is true when no goal rule could be loaded (OMN-28625).
 
     None is admitted; a string is why it is kept out. An empty map is the rule
     switched off on purpose, which is no answer (OMN-20866).
@@ -261,7 +266,7 @@ def goal_verdicts(
             )
     request = source.admission_request(candidates)
     if request is None:
-        return {}
+        return {}, False
     unjudged = {k: _HEAD_NOT_FULL for k in not_full if k not in undeclared}
     if isinstance(request, ModelGoalRuleNotLoaded):
         _log.error(
@@ -273,7 +278,7 @@ def goal_verdicts(
             **dict.fromkeys(candidates, _GOAL_NOT_LOADED),
             **unjudged,
             **undeclared,
-        }
+        }, True
     verdict = source.admit(request)
     return {
         **dict.fromkeys(candidates),
@@ -281,7 +286,7 @@ def goal_verdicts(
         **undeclared,
         **verdict.not_admitted,
         **verdict.unread,
-    }
+    }, False
 
 
 def _goal_judgments(
@@ -475,6 +480,21 @@ class HandlerPrLandingWatcherFacts:
             failure_detail=detail,
         )
 
+    def _write_facts(
+        self, state: object, held: Mapping[str, str]
+    ) -> tuple[ModelLandingFacts, str]:
+        facts = map_watcher_state(state, self._overlay, self._required, held=held)
+        return facts, self._sink.write(facts)
+
+    def _standing_file(self) -> str:
+        """The facts file an unwritable pass leaves in force, with its age."""
+        standing = self._sink.standing()
+        if standing is None:
+            return "no older facts file could be read"
+        path, written_at = standing
+        age = int((self._now() - written_at).total_seconds())
+        return f"older facts file {path} stands, written {age}s ago"
+
     def handle(self, request: ModelWatcherFactsRequest) -> ModelWatcherFactsResult:
         try:
             state = self._source.read_state()
@@ -492,7 +512,7 @@ class HandlerPrLandingWatcherFacts:
                 f"{self._overlay.watcher_max_age_seconds}s",
             )
         try:
-            verdicts = goal_verdicts(state, self._overlay, self._goal)
+            verdicts, rule_missing = goal_verdicts(state, self._overlay, self._goal)
         except WatcherFactsSourceError as exc:
             return self._fail(
                 request, EnumWatcherFactsFailureReason.GOAL_UNREADABLE, str(exc)
@@ -506,8 +526,17 @@ class HandlerPrLandingWatcherFacts:
                 len(unusable),
                 ", ".join(unusable),
             )
-        # OMN-20866: the judgments go first. One that is not acknowledged ends the
-        # pass in the failed event, with no facts file and no written event.
+        # OMN-28625: with no rule the facts hold every pull request, so writing them
+        # can let nothing land. They go before the bus, which may fail.
+        wrote: tuple[ModelLandingFacts, str] | None = None
+        unwritable: str | None = None
+        if rule_missing:
+            try:
+                wrote = self._write_facts(state, held)
+            except (OSError, WatcherFactsSourceError) as exc:
+                unwritable = f"{type(exc).__name__}: {exc}; {self._standing_file()}"
+        # OMN-20866: with a rule the judgments go first. One that is not acknowledged
+        # ends the pass in the failed event, with no facts file and no written event.
         if self._overlay.goal_judged_topic is not None:
             try:
                 for judged in _goal_judgments(
@@ -515,20 +544,27 @@ class HandlerPrLandingWatcherFacts:
                 ):
                     self._publisher.publish(self._overlay.goal_judged_topic, judged)
             except Exception as exc:  # whatever the bus raises, it did not acknowledge
+                # An unwritable facts file is the worse failure and is reported instead.
+                if unwritable is None:
+                    return self._fail(
+                        request,
+                        EnumWatcherFactsFailureReason.GOAL_UNPUBLISHED,
+                        f"{type(exc).__name__}: {exc}",
+                    )
+        if unwritable is not None:
+            return self._fail(
+                request, EnumWatcherFactsFailureReason.FACTS_UNWRITABLE, unwritable
+            )
+        if wrote is None:
+            try:
+                wrote = self._write_facts(state, held)
+            except (OSError, WatcherFactsSourceError) as exc:
                 return self._fail(
                     request,
-                    EnumWatcherFactsFailureReason.GOAL_UNPUBLISHED,
+                    EnumWatcherFactsFailureReason.FACTS_UNWRITABLE,
                     f"{type(exc).__name__}: {exc}",
                 )
-        try:
-            facts = map_watcher_state(state, self._overlay, self._required, held=held)
-            where = self._sink.write(facts)
-        except (OSError, WatcherFactsSourceError) as exc:
-            return self._fail(
-                request,
-                EnumWatcherFactsFailureReason.FACTS_UNWRITABLE,
-                f"{type(exc).__name__}: {exc}",
-            )
+        facts, where = wrote
         written = ModelWatcherFactsWritten(
             correlation_id=request.correlation_id,
             tick=facts.tick,

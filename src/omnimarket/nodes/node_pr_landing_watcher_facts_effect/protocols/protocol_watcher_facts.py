@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel
@@ -31,6 +32,10 @@ class ProtocolLandingFactsSink(Protocol):
     """Where the facts go; returns where they were written."""
 
     def write(self, facts: ModelLandingFacts) -> str: ...
+
+    def standing(self) -> tuple[str, datetime] | None:
+        """Where the facts in force are and when they were written; None when unread."""
+        ...
 
 
 @runtime_checkable

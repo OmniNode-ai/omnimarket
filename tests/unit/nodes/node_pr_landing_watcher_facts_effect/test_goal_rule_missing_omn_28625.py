@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -34,6 +35,9 @@ from omnimarket.nodes.node_pr_landing_watcher_facts_effect import (
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.goal_admission_source import (
     LiveGoalAdmissionSource,
+)
+from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_sources import (
+    AtomicLandingFactsFile,
 )
 
 pytestmark = pytest.mark.unit
@@ -357,15 +361,66 @@ def test_goal_rule_missing_holds_with_the_judgment_topic(
     assert result.judged() == ({1: "held"} if topic else {})
 
 
-def test_goal_rule_missing_holds_but_a_refused_judgment_keeps_the_older_file(
+def test_goal_rule_missing_holds_although_the_judgment_is_refused(
+    unit: _Unit,
+) -> None:
+    first = unit.run({"a": _entry(1)}, rule=RULE, topic=True)
+    assert first.written_prs == _keys(1)
+    result = unit.run(
+        {"a": _entry(1), "b": _entry(2)}, topic=True, refuse_judgments=True
+    )
+    assert (result.code, result.line["failure_reason"]) == (1, "goal_unpublished")
+    assert result.written_prs == set()
+    topics = [e["topic"] for e in result.events]
+    assert FAILED in topics
+    assert WRITTEN not in topics
+
+
+def test_goal_rule_loaded_unreadable_missing_refused_judgment_keeps_the_older_file(
     unit: _Unit,
 ) -> None:
     unit.run({"a": _entry(1)}, rule=RULE, topic=True)
     older = unit.facts_path.read_bytes()
-    result = unit.run({"a": _entry(1)}, topic=True, refuse_judgments=True)
+    # A second pull request, so a rewrite in the same second would still show.
+    result = unit.run(
+        {"a": _entry(1), "b": _entry(2)}, rule=RULE, topic=True, refuse_judgments=True
+    )
     assert (result.code, result.line["failure_reason"]) == (1, "goal_unpublished")
     assert unit.facts_path.read_bytes() == older
-    assert WRITTEN not in [e["topic"] for e in result.events]
+    topics = [e["topic"] for e in result.events]
+    assert FAILED in topics
+    assert WRITTEN not in topics
+
+
+@pytest.mark.parametrize("refuse", [False, True], ids=["bus-takes", "bus-refuses"])
+@pytest.mark.parametrize("older", [True, False], ids=["older-file", "no-file"])
+def test_goal_rule_missing_holds_names_the_older_file_when_unwritable(
+    unit: _Unit, monkeypatch: pytest.MonkeyPatch, older: bool, refuse: bool
+) -> None:
+    if older:
+        unit.run({"a": _entry(1)}, rule=RULE, topic=True)
+        then = datetime.now(UTC).timestamp() - 3600
+        os.utime(unit.facts_path, (then, then))
+
+    def _raise(*_args: object) -> str:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(AtomicLandingFactsFile, "write", _raise)
+    result = unit.run({"a": _entry(1)}, topic=True, refuse_judgments=refuse)
+    assert (result.code, result.line["failure_reason"]) == (1, "facts_unwritable")
+    detail = result.line["detail"]
+    assert "disk full" in detail
+    if older:
+        age = re.search(r"older facts file (.+) stands, written (\d+)s ago", detail)
+        assert age, detail
+        assert age[1] == str(unit.facts_path)
+        assert 3600 <= int(age[2]) < 3660
+    else:
+        assert "no older facts file could be read" in detail
+    assert result.judged() == {1: "held"}
+    topics = [e["topic"] for e in result.events]
+    assert FAILED in topics
+    assert WRITTEN not in topics
 
 
 @pytest.mark.parametrize("number", [None, "1", "9", True, False, 0, -4, 1.0], ids=repr)
