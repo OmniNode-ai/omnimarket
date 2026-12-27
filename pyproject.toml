@@ -1189,7 +1189,6 @@ node_liveness_demand_query_effect = "omnimarket.nodes.node_liveness_demand_query
 node_liveness_evaluate_compute = "omnimarket.nodes.node_liveness_evaluate_compute"
 node_llm_codegen_effect = "omnimarket.nodes.node_llm_codegen_effect"
 node_llm_delegation_call_effect = "omnimarket.nodes.node_llm_delegation_call_effect"
-node_llm_delegation_projection = "omnimarket.nodes.node_llm_delegation_projection"
 node_llm_delegation_routing_compute = "omnimarket.nodes.node_llm_delegation_routing_compute"
 node_llm_eval_harness = "omnimarket.nodes.node_llm_eval_harness"
 node_local_dashboard_serve_effect = "omnimarket.nodes.node_local_dashboard_serve_effect"
@@ -2177,7 +2176,11 @@ omnimarket = "omnimarket.handlers.bus_binding.node_contract_overlay_resolver:Nod
 # OMN-26056: infra moves to dev-20261224212633-f9ad345e92bd, the first infra dev tag that vendors node_projection_usage_by_model_day migration 0006_grant_tenant_projection_writer_usage_by_model_day.sql byte-identical (omnibase_infra#6934; Sibling Release Compatibility Gate). The core pin is unchanged.
 # OMN-27474: infra moves to dev-20261225175219-e46fce70489f, the first infra dev tag that vendors node_projection_savings migration 104_delegation_savings_free_model_zero.sql byte-identical (omnibase_infra#6964; node-migration-vendor-parity-gate); it locks the core tag below.
 # OMN-27099: infra moves to dev-20261226090758-3fa514d844e8, the first infra dev tag that vendors node_claude_review_budget_admission_effect migrations 0000 and 0001 byte-identical (omnibase_infra#7006; Sibling Release Compatibility Gate). It locks the same core tag, so the core and memory pins are unchanged.
-omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261226090758-3fa514d844e8" }
+# OMN-28369: infra moves to dev-20261226165203-dae0c131db9f, the first infra dev tag that vendors node_projection_required_contexts
+# migration 0001_required_contexts.sql byte-identical (omnibase_infra#7025; Sibling Release Compatibility Gate). It locks the core tag below, which is unchanged.
+# OMN-28338: infra moves to dev-20261226212622-c6ca0d719568, the first infra dev tag that vendors node_projection_runtime_error_fingerprints
+# migration 0003_add_applied_places.sql byte-identical (omnibase_infra#7037; Sibling Release Compatibility Gate). The core pin is unchanged.
+omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261226212622-c6ca0d719568" }
 # OMN-21478, RULINGs 2026-10-16T07:34:18Z and 2026-10-16T09:35:49Z: core, spi and
 # memory are read from their dev merge tags too, as infra is, and the
 # Internal Sibling Pins check (internal-sibling-pins.yml) refuses any other form.
