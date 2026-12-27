@@ -112,8 +112,9 @@ async def test_the_route_bound_handler_closes_only_that_tenants_row() -> None:
         {"terminal_failure_cause": "provider_error"},
         {"terminal_failure_cause": None},
         {"status": "completed"},
+        {"model_used": "some-model"},
     ],
-    ids=["a-delegation-ran", "no-cause", "not-failed"],
+    ids=["a-delegation-ran", "no-cause", "not-failed", "names-a-model"],
 )
 async def test_another_answer_of_the_orchestrator_is_left_alone(
     other: dict[str, Any],
