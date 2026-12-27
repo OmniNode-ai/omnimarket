@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import sysconfig
 from pathlib import Path
 from typing import Any
 
@@ -163,18 +164,18 @@ OTHER: dict[tuple[str, str], set[str]] = {
 }
 
 
-# A library reading a switch of its own, which it hands to no caller: asyncio's debug flag, pydantic's plugin
-# switch, and the locale and terminal size behind argparse's messages.
-_LIBRARY_SWITCHES = (
-    "asyncio/coroutines.py",
-    "pydantic/plugin/_loader.py",
-    "/gettext.py",
-    "/shutil.py",
-)
+# The standard library's own folder; installed packages lie below it in ``site-packages``. A read one of its own files
+# makes (argparse's colour switch, the locale, asyncio's debug flag) is not a read made by omnimarket's code.
+_STDLIB = sysconfig.get_paths()["stdlib"] + "/"
+
+# A library reading a switch of its own, which it hands to no caller: pydantic's plugin switch.
+_LIBRARY_SWITCHES = ("pydantic/plugin/_loader.py",)
 
 
 def _asked_by(read: Read) -> tuple[str, str] | None:
-    """The line under ``src`` that asked; None for the harness, a module's own import or a library's switch."""
+    """The line under ``src`` that asked; None for the harness, a module's own import or a library's own read."""
+    if read.path.startswith(_STDLIB) and "site-packages" not in read.path:
+        return None
     if read.path.endswith(_LIBRARY_SWITCHES):
         return None
     for path, line in read.stack:
@@ -392,3 +393,19 @@ def test_running_image_settings_from_store_import_reads_no_new_name() -> None:
     ours = [r for r in reads if (_asked_by(r) or ("", ""))[0].startswith("omnimarket/")]
     assert ours, "nothing was recorded, so the import was not watched"
     assert _unlisted(ours, AT_IMPORT) == []
+
+
+def test_running_image_settings_from_store_env_reads_count_omnimarkets_own_only() -> (
+    None
+):
+    """A read by the standard library's own file is not counted; one by omnimarket's code still is."""
+    line = (str(SOURCE / "omnimarket" / "planted.py"), "parser.print_help()")
+    of_the_library = Read(
+        "FORCE_COLOR",
+        ((sysconfig.get_paths()["stdlib"] + "/_colorize.py", "planted"), line),
+    )
+    planted = Read("PLANTED_NAME", ((line[0], 'os.environ["PLANTED_NAME"]'),))
+    assert _unlisted([of_the_library], CONNECTION, OTHER) == []
+    assert _unlisted([of_the_library, planted], CONNECTION, OTHER) == [
+        'PLANTED_NAME read at omnimarket/planted.py: os.environ["PLANTED_NAME"]'
+    ]
