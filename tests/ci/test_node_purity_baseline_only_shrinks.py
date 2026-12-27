@@ -369,6 +369,27 @@ def _scenarios(*kinds: str, refused: tuple[str, ...] = ()) -> dict[str, object]:
                 "publish_topics": [{"topic": _PUBLISHED}],
             },
         ),
+        (
+            "compute",
+            {
+                "event_bus": {"subscribe_topics": [_SUBSCRIBED]},
+                "terminal_event": _PUBLISHED,
+            },
+        ),
+        (
+            "compute",
+            {
+                "event_bus": {"subscribe_topics": [_SUBSCRIBED]},
+                "terminal_events": [_PUBLISHED],
+            },
+        ),
+        (
+            "compute",
+            {
+                "event_bus": {"subscribe_topics": [_SUBSCRIBED]},
+                "runtime_dispatch": {"terminal_events": [_PUBLISHED]},
+            },
+        ),
     ],
     ids=[
         "none",
@@ -381,6 +402,9 @@ def _scenarios(*kinds: str, refused: tuple[str, ...] = ()) -> dict[str, object]:
         "unreadable",
         "published-events",
         "top-level",
+        "terminal-event",
+        "terminal-events",
+        "dispatch-terminal-events",
     ],
 )
 def test_scenario_debt_new_node_without_both_cases_is_refused(
