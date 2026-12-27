@@ -5,7 +5,7 @@ summary: >-
   queue-place takes the read-first reading of a new version 2 code line as a lab work unit before it sends the model job, and ends
   an already-met line done with one state=already-met row. The step is off until a reading host is set. AC4 is read on the lab after
   the merge of this change and of omnimarket 8615.
-delivers: ["AC1", "AC7"]
+delivers: ["AC11"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -32,6 +32,11 @@ requirements:
         statement: 'AC8: one empty ending, a changed criterion line and any other ending in between each leave the line sent as before, and a replay of the recorded jobs of 2026-12-23 and 2026-12-24 stops at least 50 jobs and none that delivered a pull request -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k empty_endings_replay` fails at the merge base and passes on the change'
       - id: "AC10"
         statement: 'AC10: a job counts as ended with nothing to change only when every closing row it wrote says done and none names another check result, and its closing rows count as one job; a line that names no labels is matched only with jobs that named none either or delivered every quoted criterion; a line that continues a pull request is always sent; and a replay of the raw ledger rows of 2026-12-23 and 2026-12-24 stops at least 50 jobs and at most one that delivered a pull request -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k empty_endings_raw_rows` fails at the merge base and passes on the change'
+  - id: "req-omn28209-held-draft-not-resent"
+    statement: "queue-place does not send again a line whose only remaining step is not a job's"
+    acceptance:
+      - id: "AC11"
+        statement: 'AC11: isolated: a job that ended partial or blocked and says its only remaining step is not a job''s (the change is held as a draft, or do not dispatch it again) is not sent a second time, while a crashed job and a hook-blocked job with saved work are still sent again -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k held_draft_not_resent, fails at the merge base'
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -175,4 +180,37 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "grep -F 'already_met=read_first_reader(' src/omnimarket/nodes/node_lane_fill_tick_effect/runtime_fill_tick.py"
+        cwd: "."
+  - id: "dod-omn28209-held-draft-not-resent"
+    description: >-
+      A partial ending whose rows say only a held draft remains, or not to send the line again, leaves the line closed; a crash, a
+      hook block with saved work and a draft with work left are sent again. A new line under a new name for a draft with no job
+      work left stays queued and is taken once the change is ready. The held cases fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC11"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q -k held_draft_not_resent --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28209-held-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the new test file passes. It binds no acceptance criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28209 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_held_draft_not_resent.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28209-held-deploy"
+    description: >-
+      Deploy-gate evidence: the plan's reading of ledger rows changes, and no topic, migration or image is added. Reads the
+      checked-out head.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -F '_nothing_left_for_a_job(said_by_job[lane])' src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py"
+        cwd: "."
+      - check_type: "command"
+        check_value: "grep -F 'nothing_left=lanes.nothing_left' src/omnimarket/nodes/node_lane_fill_tick_effect/runtime_fill_tick.py"
         cwd: "."
