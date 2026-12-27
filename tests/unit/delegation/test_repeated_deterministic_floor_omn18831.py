@@ -13,6 +13,7 @@ import pytest
 from pydantic import BaseModel
 
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
+from omnimarket.handlers.routing import repeated_floor
 from omnimarket.handlers.routing.delegation_backend_resolution import (
     ModelResolvedDelegationBackend,
 )
@@ -430,5 +431,36 @@ def test_port_same_model_twice_with_no_other_model_keeps_the_typed_reason(
         tmp_path, monkeypatch, {"local": "model-a", "cheap_cloud": "model-a"}
     )
 
+    assert [a["model_id"] for a in result["attempts"]] == ["model-a", "model-a"]
+    assert result["terminal_failure_reason"] == "repeated_deterministic_floor"
+
+
+def test_port_same_model_twice_is_not_asked_again_on_another_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The backend table, and not the test, says the second backend holds the same model."""
+    asked: list[frozenset[str]] = []
+
+    def table(*, announce: bool) -> tuple[dict[str, object], ...]:
+        del announce
+        return (
+            {"backend_id": "local-coder", "model_name": "model-a"},
+            {"backend_id": "cloud-glm", "model_name": "model-a"},
+            {"backend_id": "third", "model_name": "model-b"},
+        )
+
+    monkeypatch.setattr(repeated_floor, "load_bifrost_backends", table)
+    serving = repeated_floor.backend_refs_serving_model
+
+    def named(model: str) -> frozenset[str]:
+        asked.append(serving(model))
+        return asked[-1]
+
+    monkeypatch.setattr(port_mod, "backend_refs_serving_model", named)
+    result = _run_port(
+        tmp_path, monkeypatch, {"local": "model-a", "cheap_cloud": "model-a"}
+    )
+
+    assert asked == [frozenset({"local-coder", "cloud-glm"})]
     assert [a["model_id"] for a in result["attempts"]] == ["model-a", "model-a"]
     assert result["terminal_failure_reason"] == "repeated_deterministic_floor"
