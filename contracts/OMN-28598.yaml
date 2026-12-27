@@ -10,6 +10,20 @@ delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28598-tick-refusal:
+      - label: AC1
+        criterion_hash: "de409a1b43a180d605f8011db2f7991cee7649cfad7406bae358a47bf9499c87"
+        proposed_by: "lane=q-rsd-drytick-0740"
+        accepted_by: "lane=q-rsd-drytickreader-0920"
+        accepted_at: "2026-12-27T10:21:41Z"
+    dod-omn28598-dry-then:
+      - label: AC3
+        criterion_hash: "7bbf880f764813f03d1ee56998874bfba252ee89cce512c89e40dc87c4769abc"
+        proposed_by: "lane=q-rsd-drytick-0740"
+        accepted_by: "lane=q-rsd-drytickreader-0920"
+        accepted_at: "2026-12-27T10:21:41Z"
 requirements:
   - id: req-omn28598-dry-run
     statement: Both commands keep their dry-run flag.
