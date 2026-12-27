@@ -85,3 +85,11 @@ dod_evidence:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28460 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_dod_verify/test_missing_tool_is_not_a_failure.py -q --no-cov -n 0 -p no:randomly'
         cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn28460-lab-host-reading:
+      - label: AC5
+        criterion_hash: 15c392c0235ef195e316fc1d4f9751a3b990996bdb7bab7a3aae46684b8b0c3e
+        proposed_by: lane=q-closerhost28460-0805
+        accepted_by: lane=q-rd9373-1233
+        accepted_at: '2026-12-27T13:20:34Z'
