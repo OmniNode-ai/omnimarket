@@ -6,6 +6,14 @@ delivers: [AC76]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28171-sudden-drop:
+      - label: AC76
+        criterion_hash: "751442c6bcb656daa2a3c658776386bc44a46ca8a7cbe38b71a75f5648501f2e"
+        proposed_by: lane=keeprules-1925
+        accepted_by: lane=q-rd9300-1317
+        accepted_at: "2026-12-27T13:58:28Z"
 requirements:
   - id: req-omn28171-disk-alarm-rows
     statement: Every disk fault of a lab host reaches the work ledger once, with its owner and the folder class that grew.
