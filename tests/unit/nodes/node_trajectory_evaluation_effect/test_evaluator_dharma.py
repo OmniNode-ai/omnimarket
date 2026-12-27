@@ -517,6 +517,67 @@ async def test_retry_after_is_a_floor_and_three_retries_end_rate_limited() -> No
     assert clock.sleeps == [2.0, 2.0, 4.0]
 
 
+async def test_retry_after_on_a_throttled_status_read_ends_rate_limited_after_three_retries() -> (
+    None
+):
+    from tests.unit.nodes.node_trajectory_evaluation_effect.fakes import poll_cmd
+
+    out, seen, clock = await _run(
+        _rate_limited,
+        poll_cmd(
+            content_mode="full",
+            backend_receipt_id=fixture("launch_201.json")["campaignId"],
+        ),
+    )
+    assert out.reason == "backend_rate_limited"
+    assert type(out).__name__ == "ModelTrajectoryEvaluationFailed"
+    assert len(seen) == 4
+    assert all(r.method == "GET" for r in seen)
+    assert clock.sleeps == [2.0, 2.0, 4.0]
+
+
+async def test_retry_after_on_a_throttled_status_read_is_waited_then_read_again() -> (
+    None
+):
+    from tests.unit.nodes.node_trajectory_evaluation_effect.fakes import poll_cmd
+
+    calls = 0
+
+    def _respond(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return _rate_limited(request) if calls == 1 else _happy(request)
+
+    out, seen, clock = await _run(
+        _respond,
+        poll_cmd(
+            content_mode="full",
+            backend_receipt_id=fixture("launch_201.json")["campaignId"],
+        ),
+    )
+    assert type(out).__name__ == "ModelTrajectoryEvaluationStatus"
+    assert out.verdict_state == "completed"
+    assert len(seen) == 2
+    assert clock.sleeps == [2.0]
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+async def test_retry_after_is_a_floor_on_gateway_statuses(status: int) -> None:
+    calls = 0
+
+    def _get(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(status, headers={"Retry-After": "5"})
+        return httpx.Response(200, json=EMPTY_LIST)
+
+    dharma = Dharma(get=_get)
+    await dharma.evaluator().submit(submission())
+    assert dharma.sleeps == [5.0]
+    assert len(dharma.posts) == 1
+
+
 @pytest.mark.parametrize("status", [502, 503, 504])
 async def test_retry_after_absent_backs_off_and_looks_up_before_relaunch(
     status: int,
@@ -613,3 +674,21 @@ async def test_status_read_carries_receipt_id_and_backend_timestamp() -> None:
     assert out.verdict_state == "completed"
     recorded = fixture("campaign_completed_block.json")["campaigns"][0]["updated_at"]
     assert out.backend_status_at == datetime.fromisoformat(recorded)
+
+
+async def test_status_read_of_a_running_campaign_carries_the_backend_timestamp() -> (
+    None
+):
+    from tests.unit.nodes.node_trajectory_evaluation_effect.fakes import poll_cmd
+
+    body = fixture("campaign_running.json")
+    command = poll_cmd(
+        content_mode="full", backend_receipt_id=body["campaigns"][0]["id"]
+    )
+    out, _, _ = await _run(lambda _r: httpx.Response(200, json=body), command)
+    assert type(out).__name__ == "ModelTrajectoryEvaluationStatus"
+    assert out.verdict_state == "pending"
+    assert out.verdict is None
+    assert out.backend_status_at == datetime.fromisoformat(
+        body["campaigns"][0]["updated_at"]
+    )
