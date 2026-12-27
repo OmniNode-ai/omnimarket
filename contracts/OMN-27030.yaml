@@ -1,7 +1,7 @@
 schema_version: "1.0.0"
 ticket_id: OMN-27030
 title: "The landing controller counts a worker refused by placement for a full disk as a worker that ended with nothing"
-summary: The landing placement wait node reads a worker's log and answers not_placed with its cause (no clone of the repository, or placement refused) for a worker that could not be run, and its gate records hold the pull request while that cause stands. The controller that journals worker endings does not call this node yet.
+summary: The landing placement wait node reads a worker's log and answers not_placed with its cause (each runner refusal before an engine starts, no clone of the repository among them, or placement refused) for a worker that could not be run, and its gate records hold the pull request while that cause stands. The controller that journals worker endings does not call this node yet.
 delivers: [AC4]
 is_seam_ticket: false
 interface_change: false
