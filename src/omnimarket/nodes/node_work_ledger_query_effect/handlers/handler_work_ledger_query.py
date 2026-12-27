@@ -729,7 +729,7 @@ class HandlerWorkLedgerQuery:
             since=since,
             until=until,
             kinds=kinds,
-            contains=(contains,) if contains else (),
+            contains=contains,
             term=term,
             stop=self._rows_read_bound + 1,
         )
@@ -844,6 +844,8 @@ class HandlerWorkLedgerQuery:
         store returns or which of them are kept, and not the window's bounds, which a hold is cut to.
         Whether a start was asked is part of the key (a start changes what the store narrows), but
         its value is not: a poller whose since moves with the clock must still find its hold.
+        A ticket or pull request is part of the key when the store narrows by it, which is a read
+        with a start, so two names never share a hold and neither evicts the unfiltered one.
         The term is part of the key only when the store narrows by it, which is a read with no start
         at all (``_narrowing``): a caller that sends a new term on every call, with a start, reads
         the same rows each time and must find its hold (OMN-26152)."""
@@ -859,6 +861,8 @@ class HandlerWorkLedgerQuery:
             bounded,
             request.lane if narrowed else None,
             tuple(request.kinds) if narrowed else (),
+            request.ticket if narrowed and started else None,
+            request.pr if narrowed and started else None,
             request.term if narrowed and not started else None,
             request.principal,
         )
@@ -873,9 +877,9 @@ class HandlerWorkLedgerQuery:
 
         ``since`` is the effective start: the request's ``since`` or the bounded window's start
         (OMN-23541), so a bounded rows read narrows in the store too. Only the rows and rulings
-        answers are narrowed. With a start the store keeps the asked row types and lane; with no
-        start it also keeps the asked term, and the parity window is then taken from the ledger's
-        oldest row (``oldest_row_ts``) so it does not depend on the rows read. Every other answer
+        answers are narrowed. With a start the store keeps the asked row types, lane, ticket and pull
+        request. With no start it keeps row types, lane and term, and the parity window is then
+        taken from the ledger's oldest row (``oldest_row_ts``) so it does not depend on the rows read. Every other answer
         reads the window whole. The narrowing is a superset of what select_rows keeps, so the
         answer is the same.
         """
@@ -895,8 +899,13 @@ class HandlerWorkLedgerQuery:
 
     def _narrowing(
         self, request: ModelWorkLedgerQueryRequest, since: datetime | None
-    ) -> tuple[tuple[str, ...], str | None, str | None]:
-        """What the store narrows a window read by: row types, lane text and term, or nothing."""
+    ) -> tuple[tuple[str, ...], tuple[str, ...], str | None]:
+        """What the store narrows a window read by: row types, texts every kept row holds, and term.
+
+        The texts are the lane and, for a read with a start, the ticket and pull request
+        (OMN-24239): each is a piece of every row ``select_rows`` keeps, so the store drops only
+        rows the handler would drop.
+        """
         no_start = self._narrowed_without_start(request)
         if (since is not None or no_start) and request.query in {
             EnumWorkLedgerQueryKind.ROWS,
@@ -904,13 +913,11 @@ class HandlerWorkLedgerQuery:
         }:
             kinds = self._narrow_kinds(request)
             term = request.term if no_start and request.term else None
-            if kinds or request.lane or term:
-                return (
-                    tuple(k.upper() for k in kinds),
-                    request.lane or None,
-                    term,
-                )
-        return (), None, None
+            named = () if since is None else (request.ticket, request.pr)
+            contains = tuple(text for text in (request.lane, *named) if text)
+            if kinds or contains or term:
+                return tuple(k.upper() for k in kinds), contains, term
+        return (), (), None
 
     @staticmethod
     def _narrow_kinds(request: ModelWorkLedgerQueryRequest) -> tuple[str, ...]:
@@ -1071,14 +1078,14 @@ class HandlerWorkLedgerQuery:
                 assert request.repo is not None
                 held = pause_rows(
                     reader.read_rows_matching(
-                        since=None, until=until, kinds=PAUSE_KINDS, contains=None
+                        since=None, until=until, kinds=PAUSE_KINDS, contains=()
                     ),
                     since=since,
                     now=until,
                     stale_after=self._hold_stale_after,
                 )
                 named = reader.read_rows_matching(
-                    since=since, until=until, kinds=(), contains=None, term=request.repo
+                    since=since, until=until, kinds=(), contains=(), term=request.repo
                 )
                 read = len(held) + len(named)
                 ordered = repo_rows(held, named, request.repo)
@@ -1088,7 +1095,7 @@ class HandlerWorkLedgerQuery:
                     next_cursor = encode_rows_cursor(page[-1], until)
             else:
                 rows = reader.read_rows_matching(
-                    since=since, until=until, kinds=DIGEST_KINDS, contains=None
+                    since=since, until=until, kinds=DIGEST_KINDS, contains=()
                 )
                 status = (
                     reader.count_rows_up_to(

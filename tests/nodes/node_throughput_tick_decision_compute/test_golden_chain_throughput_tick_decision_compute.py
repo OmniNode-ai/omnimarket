@@ -23,12 +23,29 @@ from omnibase_core.enums.enum_workflow_result import EnumWorkflowResult
 from pydantic import ValidationError
 
 import omnimarket.nodes.node_throughput_tick_decision_compute as node_package
+from omnimarket.handlers.declared_write_logins import login_key
+from omnimarket.handlers.node_overlay_reader import read_write_logins
+from omnimarket.nodes.node_pr_landing_watcher_facts_effect import (
+    runtime_watcher_facts,
+)
 from omnimarket.nodes.node_throughput_tick_decision_compute.handlers.handler_throughput_tick_decision import (
     HandlerThroughputTickDecision,
 )
 from omnimarket.nodes.node_throughput_tick_decision_compute.models.model_throughput_tick_decision import (
     ModelThroughputTickRequest,
     ModelThroughputTickResult,
+)
+from omnimarket.nodes.node_throughput_tick_facts_effect.handlers.handler_throughput_tick_facts import (
+    HandlerThroughputTickFacts,
+)
+from omnimarket.nodes.node_throughput_tick_facts_effect.handlers.tick_facts_ports import (
+    ScriptedTickFactsSource,
+)
+from omnimarket.nodes.node_throughput_tick_facts_effect.models.model_throughput_tick_facts import (
+    ModelThroughputTickFactsRequest,
+)
+from tests.nodes.node_throughput_tick_decision_compute.parity_declarations import (
+    declaring_every_bot,
 )
 from tests.runtime_local_compat import RuntimeLocal
 
@@ -112,7 +129,9 @@ def test_contract_declares_topics_models_handler_and_entry_point() -> None:
 
 @pytest.mark.parametrize("case", PARITY["cases"], ids=lambda c: str(c["name"]))
 def test_old_behavior_parity(case: dict[str, Any]) -> None:
-    result = HANDLER.handle(ModelThroughputTickRequest.model_validate(case["request"]))
+    result = HANDLER.handle(
+        ModelThroughputTickRequest.model_validate(declaring_every_bot(case["request"]))
+    )
     assert result.model_dump() == case["expected"]
 
 
@@ -179,6 +198,263 @@ def test_floors_refuse_to_guess_when_an_input_is_unreadable(
     assert "floors" in result.unknown
 
 
+def test_floor_leaves_out_outside_bot() -> None:
+    watcher = {
+        **HEALTHY_WATCHER,
+        "prs": {
+            **{k: v for k, v in HEALTHY_WATCHER["prs"].items() if k != "o1"},
+            "v1": {
+                "cls": "ready",
+                "facts": {
+                    "repo": "r/a",
+                    "state": "OPEN",
+                    "author": "vendor-bot[bot]",
+                    "author_is_bot": True,
+                },
+            },
+        },
+    }
+    result = HANDLER.handle(
+        ModelThroughputTickRequest.model_validate(
+            request(
+                watcher_state=watcher,
+                floors_per_repo={"r/a": 10},
+                land_like_operator=["vendor-bot[bot]"],
+            )
+        )
+    )
+    assert not [line for line in result.lines if line.startswith("MISSING floor:")]
+    assert (
+        "NOTE floors do not count bot PRs whose login the landing policy does not "
+        "declare ours: r/a 1 (vendor-bot[bot])"
+    ) in result.lines
+
+
+def test_floor_counts_a_declared_bot_as_waiting() -> None:
+    watcher = {
+        **HEALTHY_WATCHER,
+        "prs": {
+            **{k: v for k, v in HEALTHY_WATCHER["prs"].items() if k != "o1"},
+            "v1": {
+                "cls": "ready",
+                "facts": {
+                    "repo": "r/a",
+                    "state": "OPEN",
+                    "author": "app/Our-Bot",
+                    "author_is_bot": True,
+                },
+            },
+        },
+    }
+    result = HANDLER.handle(
+        ModelThroughputTickRequest.model_validate(
+            request(
+                watcher_state=watcher,
+                floors_per_repo={"r/a": 10},
+                our_bot_logins=["our-bot[bot]"],
+            )
+        )
+    )
+    assert any(
+        line.startswith("MISSING floor:r/a") and "with 1 PRs waiting" in line
+        for line in result.lines
+    )
+
+
+OUTSIDE_NOTE = "NOTE floors do not count bot PRs whose login the landing policy does not declare ours: "
+
+
+def _open_bots(*authors: str, repo: str = "r/a") -> dict[str, Any]:
+    return {
+        f"{repo}{i}": {
+            "cls": "ready",
+            "facts": {
+                "repo": repo,
+                "state": "OPEN",
+                "author": author,
+                "author_is_bot": True,
+            },
+        }
+        for i, author in enumerate(authors)
+    }
+
+
+def _floor_lines(prs: dict[str, Any], **overrides: Any) -> list[str]:
+    """The floor lines when no person's pull request waits; the recorded merges stay."""
+    merged = {k: v for k, v in HEALTHY_WATCHER["prs"].items() if k != "o1"}
+    result = HANDLER.handle(
+        ModelThroughputTickRequest.model_validate(
+            request(
+                watcher_state={**HEALTHY_WATCHER, "prs": {**merged, **prs}},
+                floors_per_repo={"r/a": 10},
+                **overrides,
+            )
+        )
+    )
+    return [line for line in result.lines if "floor" in line]
+
+
+def _write_logins(root: Path, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    """The repository write node's document, where the default reader looks for it."""
+    folder = root / "node_github_repo_write_effect"
+    folder.mkdir(parents=True)
+    (folder / "overlay.yaml").write_text(text, encoding="utf-8")
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(root))
+
+
+def _facts(prs: dict[str, Any]) -> dict[str, Any]:
+    """The facts as the runtime reads them: no reader of the declared logins is handed in."""
+    source = ScriptedTickFactsSource(
+        files={
+            "/w/state.json": json.dumps({**HEALTHY_WATCHER, "prs": prs}),
+            "/f.json": '{"default_per_hour": 1, "per_repo": {"r": 3}}',
+        },
+        programs={"launchctl": "unused"},
+    )
+    request_ = ModelThroughputTickFactsRequest(
+        now="2026-11-14T05:00:00Z",
+        landing_state_dir="/l",
+        watcher_state_path="/w/state.json",
+        floors_path="/f.json",
+        state_dir="/s",
+        open_basis="b",
+    )
+    result = HandlerThroughputTickFacts(source).handle(request_)
+    return dict(result.facts.model_dump(exclude_unset=True))
+
+
+@pytest.mark.parametrize(
+    ("login", "key"),
+    [
+        ("our-bot", "our-bot"),
+        ("app/our-bot", "our-bot"),
+        ("our-bot[bot]", "our-bot"),
+        (" App/Our-Bot[BOT] ", "our-bot"),
+        ("our-bot-app/x", "our-bot-app/x"),
+        ("[bot]our-bot", "[bot]our-bot"),
+        ("", ""),
+        (None, ""),
+    ],
+)
+def test_floor_compares_a_login_without_the_marks_of_an_app(
+    login: object, key: str
+) -> None:
+    assert login_key(login) == key
+
+
+def test_floor_leaves_out_outside_bot_and_names_each_login_once() -> None:
+    prs = {
+        **_open_bots("vendor-bot[bot]", "vendor-bot[bot]", "app/a-bot"),
+        **_open_bots("vendor-bot[bot]", "our-bot", repo="r/b"),
+    }
+    assert _floor_lines(prs, our_bot_logins=["app/Our-Bot"]) == [
+        OUTSIDE_NOTE + "r/a 3 (app/a-bot, vendor-bot[bot]), r/b 1 (vendor-bot[bot])"
+    ]
+
+
+def test_floor_leaves_out_outside_bot_that_carries_no_login() -> None:
+    assert _floor_lines(_open_bots(""), our_bot_logins=["our-bot"]) == [
+        OUTSIDE_NOTE + "r/a 1 ()"
+    ]
+
+
+def test_floor_leaves_out_outside_bot_by_the_logins_the_write_node_declares(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_logins(
+        tmp_path,
+        monkeypatch,
+        "event_bus: {type: kafka}\ncomment_author_logins: [Our-Bot, second-bot, ' ']\n",
+    )
+    prs = _open_bots("app/our-bot", "vendor-bot[bot]", "app/second-bot", "")
+    person = {"facts": {"author": "our-bot", "author_is_bot": False}}
+    # A change the watcher has read nothing of, and a bot's whose login it did not read, are no one's.
+    unread = {"u": {"facts": None}, "v": {}}
+    unnamed = {"n": {"facts": {"author": None, "author_is_bot": True}}}
+    facts = _facts({**prs, **unread, **unnamed, "p": person})
+    assert facts["our_bot_logins"] == ["app/our-bot", "app/second-bot"]
+    lines = _floor_lines(prs, our_bot_logins=facts["our_bot_logins"])
+    assert any("with 2 PRs waiting" in line for line in lines)
+    assert OUTSIDE_NOTE + "r/a 2 (, vendor-bot[bot])" in lines
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("comment_author_logins: 7\n", True),
+        ("comment_author_logins: []\n", False),
+        ("event_bus: {type: kafka}\n", False),
+    ],
+)
+def test_floor_leaves_every_bot_out_when_no_login_can_be_read(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    text: str,
+    said: bool,
+) -> None:
+    _write_logins(tmp_path, monkeypatch, text)
+    assert "our_bot_logins" not in _facts(_open_bots("app/our-bot"))
+    told = [
+        (r.name, r.levelname, r.getMessage())
+        for r in caplog.records
+        if "write logins" in r.getMessage()
+    ]
+    warned = (
+        read_write_logins.__module__,
+        "WARNING",
+        "write logins unreadable: NodeOverlayError",
+    )
+    assert told == ([warned] if said else [])
+
+
+def test_floor_asks_for_the_declared_logins_only_when_a_bot_has_a_change() -> None:
+    def never() -> frozenset[str]:
+        raise AssertionError("no bot is waiting")
+
+    source = ScriptedTickFactsSource(
+        files={
+            "/w/state.json": json.dumps(HEALTHY_WATCHER),
+            "/f.json": '{"default_per_hour": 1, "per_repo": {"r": 3}}',
+        },
+        programs={"launchctl": "unused"},
+    )
+    result = HandlerThroughputTickFacts(source, write_logins=never).handle(
+        ModelThroughputTickFactsRequest(
+            now="2026-11-14T05:00:00Z",
+            landing_state_dir="/l",
+            watcher_state_path="/w/state.json",
+            floors_path="/f.json",
+            state_dir="/s",
+            open_basis="b",
+        )
+    )
+    assert "our_bot_logins" not in result.facts.model_dump(exclude_unset=True)
+
+
+def test_floor_and_the_landing_watcher_read_the_declared_logins_the_same_way() -> None:
+    assert runtime_watcher_facts.read_write_logins is read_write_logins
+
+
+def test_floor_facts_node_says_how_it_is_run_and_whose_it_is() -> None:
+    text = (
+        NODE_DIR.parent / "node_throughput_tick_facts_effect/contract.yaml"
+    ).read_text()
+    contract = yaml.safe_load(text)
+    assert contract["runtime_dispatch"]["on_demand"] == {
+        "command": (
+            f"uv run onex node {contract['name']} --input <request.json> --output receipt"
+        ),
+        "owner": "OmniNode Platform Team",
+    }
+
+
+def test_floor_contract_declares_the_declared_logins_as_an_optional_input() -> None:
+    declared = _contract()["inputs"]["our_bot_logins"]
+    assert (declared["type"], declared["required"]) == ("list", False)
+    assert ModelThroughputTickRequest.model_validate(request()).our_bot_logins == []
+
+
 def test_land_like_operator_logins_compare_case_insensitively() -> None:
     watcher = {
         **HEALTHY_WATCHER,
@@ -242,7 +518,7 @@ async def test_golden_chain_over_the_bus_matches_a_captured_case(
         for c in PARITY["cases"]
         if c["expected"]["status_line"].startswith("THROUGHPUT OK")
     )
-    runtime = await _run(tmp_path, case["request"])
+    runtime = await _run(tmp_path, declaring_every_bot(case["request"]))
     result = runtime.handler_result
     assert isinstance(result, ModelThroughputTickResult)
     assert result.model_dump() == case["expected"]
