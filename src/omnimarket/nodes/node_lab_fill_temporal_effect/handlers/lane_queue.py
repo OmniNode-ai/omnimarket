@@ -8,7 +8,9 @@ reads the same queue and no file on one machine holds it.
 
 The plan step reopens a placed line whose lane never wrote its CLAIM, closes a line whose lane already claimed (another
 fill sent it), retires a line whose pull request is merged (done) or closed (refused with its reason), and leases at most
-``room`` lines (the ceiling on running lanes less those running, never a fixed count), one per ticket.
+``room`` lines (the ceiling on running lanes less those running, never a fixed count), one per ticket. A line whose brief
+has ``second-lane-pr=<repo>#<n>`` on a line of its own accepts a change another lane wrote: it is leased by that pull
+request instead, so it waits only while a live lane claims it or a line continuing it is leased or on its way (OMN-24049).
 The launch step marks each line started, places it and settles it, and keeps starting lines until the run's own deadline: a
 slot freed by a refused line takes the next leased line, and a line the deadline reaches first goes back uncounted. Either step may run again after its worker died: a repeated plan resumes the leases its run holds, and a line
 that was started but not settled is never started again until the ledger shows, after ``settle_seconds``, that no lane
@@ -61,6 +63,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     ModelGonePr,
     first_gone,
     named_prs,
+    second_lane_prs,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     EXIT_NO_HOST,
@@ -736,6 +739,9 @@ def _not_taken(
         return said or f"not taken: another run holds its lease until {until}"
     if full:
         return f"not taken: no room left (room {room})"
+    with contextlib.suppress(LaneQueueError):
+        if second_lane_prs(_line_of(queue, lane).brief):
+            return "not taken: a live lane or line holds its pull request, or took its lease"
     return "not taken: another lane or line holds its ticket, or took its lease"
 
 
@@ -774,7 +780,7 @@ def _in_flight(
     )
 
 
-def _tickets_in_flight(
+def _lines_in_flight(
     queue: HandlerFloorFillWorkQueue,
     rows: Mapping[str, Mapping[str, Any]],
     placer: str,
@@ -783,9 +789,10 @@ def _tickets_in_flight(
     *,
     settle: timedelta,
     grace: timedelta,
-) -> set[str]:
-    """The tickets of the lines in flight: a second line of one is never sent beside them."""
-    tickets: set[str] = set()
+) -> list[ModelLaneQueueLine]:
+    """The lines in flight: a second line of their ticket, or a second lane of their pull request, is never sent beside
+    them."""
+    lines: list[ModelLaneQueueLine] = []
     for lane, row in rows.items():
         if not _in_flight(
             row,
@@ -797,8 +804,8 @@ def _tickets_in_flight(
         ):
             continue
         with contextlib.suppress(LaneQueueError):
-            tickets.add(_line_of(queue, lane).ticket)
-    return tickets
+            lines.append(_line_of(queue, lane))
+    return lines
 
 
 def _repairs_draft(
@@ -1077,6 +1084,7 @@ def plan_tick(
     host_state: Mapping[str, tuple[datetime, str]] | None = None,
     runner_refused: Mapping[str, tuple[datetime, int, str]] | None = None,
     busy_tickets: Collection[str] = (),
+    busy_prs: Collection[str] = (),
     draft_pr: DraftPrReader | None = None,
     send_reader: SendReader,
     on_transition: Callable[[str], None] | None = None,
@@ -1096,7 +1104,9 @@ def plan_tick(
     not the line. From the ``bounds.max_host_state_ends``th in a row it waits ``bounds.host_state_delay_seconds`` first. ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
     ``runner_refused`` maps a lane to the stamp, exit code and words of its runner's refusal on the host: the line, already answered placed, gets the
     verdict a refused placement gets. ``busy_tickets`` are the tickets a running lane holds: no line of one is leased,
-    nor a line of a ticket another pass holds or has sent and whose lane has not claimed yet. ``draft_pr`` answers
+    nor a line of a ticket another pass holds or has sent and whose lane has not claimed yet. A second lane's line is
+    held by its pull request instead: by ``busy_prs``, the pull requests the running lanes' CLAIMs name, and by a line
+    continuing it that is leased or on its way. ``draft_pr`` answers
     whether a pull request is an open draft: a repair line (``q-pr-``) continuing one is not leased and stays queued
     until the change is ready again (OMN-27100).
 
@@ -1259,14 +1269,18 @@ def plan_tick(
             if owed := row.get("owed"):
                 on_transition(owed_status_row(lane, owed[0]))
     take = list(queue.held_by(placer, rows))
-    tickets = {_line_of(queue, lane).ticket for lane in take}
-    tickets |= set(busy_tickets) | _tickets_in_flight(
+    held_lines = [_line_of(queue, lane) for lane in take] + _lines_in_flight(
         queue, rows, placer, every_claim, now, settle=settle, grace=grace
     )
-    # Every open send keeps its ticket busy, whatever its age, before any sibling is chosen.
+    tickets = {line.ticket for line in held_lines} | set(busy_tickets)
+    # Every open send keeps its ticket and its pull request busy, whatever its age, before any sibling is chosen.
     open_tickets = {_cells_named(queue.document(lane) or "")[1] for lane in open_sends}
     tickets |= open_tickets - set(queue.umbrella_tickets or ())
+    for lane in open_sends:
+        with contextlib.suppress(LaneQueueError):
+            held_lines.append(_line_of(queue, lane))
     tickets -= {NO_TICKET, ""}
+    prs = set(busy_prs).union(*(named_prs(line.pr, line.brief) for line in held_lines))
     already, unsettled, malformed = [], [], []
     pr_merged: list[str] = []
     pr_closed: list[str] = []
@@ -1316,12 +1330,15 @@ def plan_tick(
                 _told(on_refused, queue, lane, str(exc))
                 malformed.append(lane)
             continue
-        if line.ticket in tickets or not queue.lease(lane, placer, send_no=send_no):
+        second = second_lane_prs(line.brief)
+        held = not prs.isdisjoint(second) if second else line.ticket in tickets
+        if held or not queue.lease(lane, placer, send_no=send_no):
             continue
         if started is not None:
             queue.clear_started(lane, placer)
         take.append(lane)
         tickets.add(line.ticket)
+        prs.update(named_prs(line.pr, line.brief), second)
     # A resumed lease of an ordinary line never starts ahead of a P0 one.
     take.sort(key=lambda lane: lane not in marked)
     # A line another lane claimed, or whose pull request merged, is finished rather than left unplaced.

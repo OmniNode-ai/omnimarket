@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_rsd_early_check_compute
+version: "1.0.0"
+description: "Say from a job's start papers what a check before the start could have said."
+omnibase_core_compat: ">=0.47.53,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_rsd_early_check_compute: omnimarket.nodes.node_rsd_early_check_compute
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  side_effect_class: none
+dependencies:
+  - omnibase_core>=0.47.53
+  - pydantic>=2.11.0
+  - PyYAML>=6.0.1
+authors: [OmniNode Team]
+license: MIT
+tags: [compute, rsd, validation]
+pack: core
+display_name: "RSD Early Check Compute"
+node_role: compute

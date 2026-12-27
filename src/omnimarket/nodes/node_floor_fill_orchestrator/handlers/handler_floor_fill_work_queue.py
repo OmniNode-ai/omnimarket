@@ -445,14 +445,16 @@ class HandlerFloorFillWorkQueue:
         *,
         state: str,
         reason: str,
-        attempts: int = 0,
+        attempts: int | None = None,
         restarts: int = 0,
         host_state_ends: int = 0,
-        delay_seconds: int = 0,
+        delay_seconds: int | None = None,
         notice: str = "",
         said: str = "",
     ) -> bool:
         """Settle send ``send_no`` and say what becomes of the line, its charge included, in one conditional write.
+
+        No ``attempts`` adds no charge and no ``delay_seconds`` adds no delay.
 
         A pass that dies before it leaves the send open to be judged again; one that dies after it leaves nothing to
         do. False when the row is at another send, a placer holds it, it is refused or already put back, this send was
@@ -464,7 +466,7 @@ class HandlerFloorFillWorkQueue:
         fresh: dict[str, Any] = {k: row[k] for k in _SEND_KEYS if k in row}
         fresh.pop("held_reason", None)
         fresh |= {
-            "attempts": int(row.get("attempts", 0)) + attempts,
+            "attempts": int(row.get("attempts", 0)) + (attempts or 0),
             "restarts": int(row.get("restarts", 0)) + restarts,
             "host_state_ends": int(row.get("host_state_ends", 0)) + host_state_ends,
             "state": state,
@@ -479,7 +481,7 @@ class HandlerFloorFillWorkQueue:
         if state == STATE_REFUSED:
             fresh["document"] = self._digest(item)
         if state == STATE_RELEASED:
-            not_before = self._now() + timedelta(seconds=delay_seconds)
+            not_before = self._now() + timedelta(seconds=delay_seconds or 0)
             fresh["not_before"] = not_before.astimezone(UTC).isoformat()
         self._owe_end(fresh, item, row, fresh["start"])
         if notice:

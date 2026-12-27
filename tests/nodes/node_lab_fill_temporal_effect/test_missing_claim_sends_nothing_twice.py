@@ -19,6 +19,19 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
     InMemoryFloorStateStore,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from tests.nodes.node_lab_fill_temporal_effect.test_second_lane_lease_omn24049 import (
+    _BRIEF as _PR_BRIEF,
+)
+from tests.nodes.node_lab_fill_temporal_effect.test_second_lane_lease_omn24049 import (
+    _line as _pr_line,
+)
+from tests.nodes.node_lab_fill_temporal_effect.test_second_lane_lease_omn24049 import (
+    _plan_of,
+    _second,
+)
+from tests.nodes.node_lab_fill_temporal_effect.test_second_lane_lease_omn24049 import (
+    _queue as _lane_queue_of,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -372,3 +385,20 @@ def test_missing_claim_sends_nothing_twice_when_the_reading_by_lane_is_too_large
     )
     found = read({"q-a": T0, "q-b": T0})
     assert sorted(found) == ["q-a", "q-b"]
+
+
+def test_missing_claim_sends_nothing_twice_keeps_the_pull_request_of_a_held_line_busy() -> (
+    None
+):
+    """A send with no claim read keeps its pull request busy, so no second lane of it goes out (OMN-24049)."""
+    queue = _lane_queue_of(
+        _pr_line("q-1", _PR_BRIEF.format(n="q-1"), "omnimarket#7"),
+        _second("q-2", "omnimarket#7"),
+    )
+    queue._now = lambda: T0 - timedelta(hours=2)
+    assert queue.lease("q-1", "run-0")
+    assert queue.mark_started("q-1", "run-0")
+    queue._now = lambda: T0
+    plan = _plan_of(queue)
+    assert plan.take == ()
+    assert queue.row("q-1")["start"] == "unresolved"

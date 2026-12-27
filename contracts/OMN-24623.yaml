@@ -4,8 +4,7 @@ title: GitHub write node sets allowlisted org Actions secrets from the secret st
 summary: 'The dev redeploy trigger authenticates with the organization Actions secrets KAFKA_SASL_USERNAME and KAFKA_SASL_PASSWORD, and no node could set them: node_github_repo_write_effect wrote repository variables only and refused secrets. It gains one narrow operation, org_secret_set (verb onex scm org-secret-set --secret), that sets an organization secret only for a name its overlay org_secret_sets lists. The value is read from the secret store by the entry''s declared reference, sealed with a libsodium sealed box to the organization public key and sent in one PUT /orgs/{org}/actions/secrets/{name} with the key id and the declared visibility. The value is on no request, result, event or log, and the repository variable path still refuses a secret. The dependency pynacl is added for the sealed box.'
 is_seam_ticket: true
 delivers:
-- AC5
-- AC6
+- AC7
 interface_change: true
 interfaces_touched:
 - events
@@ -26,6 +25,8 @@ requirements:
     statement: 'AC5: isolated: onex scm sets an Actions secret for one repository by reference, from an allow list in the settings store of the same form as org-secret-set but under its own key, so that an entry names one repository, one secret and one store entry and allows no organization write; the value is read from the store entry by name and is never in an argument, a log or the answer -- falsifier: uv run pytest tests/ -q -k repo_secret_set refuses a repository not on the list and a missing entry, refuses the organization write for an entry of this list, and fails when the value appears in a log or the answer'
   - id: AC6
     statement: 'AC6: isolated: a dry run of the repository secret write reads no store value, sends nothing and names only the repository, the secret and the store entry; a real write is read back by name and fails unless GitHub answers the name and its update time; a skipped allow list, another repository, the organization path, or the value in an answer or error text each turn a test red -- falsifier: uv run pytest tests/ -q -k repo_secret_set goes red with each of those faults planted in the caller'
+  - id: AC7
+    statement: 'AC7: isolated: the settings write node holds a settable row for repo_secret_sets of the GitHub write node, so one entry can be set, read back and removed through the declared settings path with a typed document, and an entry for an unknown repository or name is still refused -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect/test_repo_secret_sets_setting_omn24623.py -q fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The org secret tests, the write node tests, the chain and seam tests, the operation table and the gh shim coverage table at the pushed head; they fail at origin/dev where the operation does not exist.
@@ -48,6 +49,12 @@ context:
       proposed_by: lane=q-fwgreposecret-0031
       accepted_by: lane=accept10-0322
       accepted_at: '2026-12-27T04:40:00Z'
+    dod-omn24623-ac7-settable-row:
+    - label: AC7
+      criterion_hash: fc430be791bfd2ba1313a665639159735ecab6aa84c561bf1f7c5aa7795375e7
+      proposed_by: lane=q-secretrow24623-1221
+      accepted_by: lane=q-rd9394-1428
+      accepted_at: '2026-12-27T15:08:39Z'
 dod_evidence:
 - id: dod-omn24623-ac1-seal-and-put
   description: 'The org secret handler test: an allowlisted name reads the store by its declared reference, seals the value to the organization key (decrypting the captured encrypted_value with the test key pair returns the sentinel) and sends one PUT with the key id, the selected visibility and the repository ids; private visibility sends no ids; a retry with the same key is replayed.'
@@ -117,4 +124,21 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/test_work_contract_checks.py -q --no-cov -n 0 -p no:randomly -k "recorded_check_bound or hermetic or tampering or historical_dod"
+    cwd: .
+- id: dod-omn24623-ac7-settable-row
+  description: 'Settings write tests over the loopback store with synthetic names: one repo_secret_sets entry is set, read back through the write node''s typed document and removed; a repository or name not on the list is refused; a document the typed model refuses writes nothing.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_repo_secret_sets_setting_omn24623.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24623-ac7-integration-proof
+  description: 'The pushed head ran the settings row tests on a lab host through the lab work runner and exited 0. It binds no acceptance criterion: no setting is set here.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24623 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_repo_secret_sets_setting_omn24623.py -q --no-cov -n 0 -p no:randomly
     cwd: .
