@@ -417,16 +417,9 @@ class LedgerRowBatch:
     def flush(self) -> None:
         """Append every kept row. The ledger refuses a whole request for one bad row, so a refused batch is sent row by
         row; a row the ledger cannot take is named on stderr and never undoes the settled line."""
-        chunks: list[list[str]] = []
-        size = 0
-        for row in self.drain():
-            if not chunks or size + len(row) + 50 > APPEND_CHARS:
-                chunks.append([])
-                size = 0
-            chunks[-1].append(row)
-            size += len(row) + 50
-        for chunk in chunks:
-            refused = self._append(chunk)
+        planned = HandlerSentLines.append_requests(self.drain(), APPEND_CHARS)
+        for request_id, chunk in planned:
+            refused = self._write("\n".join(chunk), request_id)
             if refused.startswith("append refused") and len(chunk) > 1:
                 for row in chunk:
                     if alone := self._append([row]):

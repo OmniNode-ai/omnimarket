@@ -24,6 +24,7 @@ from typing import (
     TYPE_CHECKING,
     Any,
 )
+from uuid import NAMESPACE_URL, uuid5
 
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     MERGED,
@@ -121,6 +122,64 @@ class HandlerSentLines:
         return ModelSentLineAnswer(
             verdict=judge_sent_line(request.send, request.evidence)
         )
+
+    @staticmethod
+    def send_keys(
+        row: Mapping[str, Any], ticket_now: str, prs_now: tuple[str, ...]
+    ) -> tuple[str, tuple[str, ...]]:
+        stored_ticket = row.get("send_ticket")
+        ticket = (
+            stored_ticket
+            if isinstance(stored_ticket, str) and stored_ticket
+            else ticket_now
+        )
+        prs = tuple(row["send_prs"]) if "send_prs" in row else prs_now
+        return ticket, prs
+
+    @staticmethod
+    def append_requests(
+        rows: Sequence[str], limit: int
+    ) -> list[tuple[str, tuple[str, ...]]]:
+        # Collect groups in order of first row. Transition rows are singletons;
+        # other rows accumulate into a current group until adding one would exceed limit.
+        # Each entry: (first_index, request_id, rows_tuple)
+        entries: list[tuple[int, str, tuple[str, ...]]] = []
+        current: list[str] = []
+        current_cost = 0
+        current_first = -1
+
+        def flush() -> None:
+            nonlocal current, current_cost, current_first
+            if current:
+                rid = str(uuid5(NAMESPACE_URL, "onex:lane-queue:" + "\n".join(current)))
+                entries.append((current_first, rid, tuple(current)))
+                current = []
+                current_cost = 0
+                current_first = -1
+
+        for idx, row in enumerate(rows):
+            cells = row.split(" | ")
+            transition_id = None
+            for cell in cells:
+                if cell.startswith("transition="):
+                    transition_id = cell[len("transition=") :]
+                    break
+            if transition_id is not None:
+                rid = str(
+                    uuid5(NAMESPACE_URL, "onex:lane-queue:transition:" + transition_id)
+                )
+                entries.append((idx, rid, (row,)))
+                continue
+            cost = len(row) + 50
+            if current and current_cost + cost > limit:
+                flush()
+            if not current:
+                current_first = idx
+            current.append(row)
+            current_cost += cost
+        flush()
+        entries.sort(key=lambda e: e[0])
+        return [(rid, tup) for _, rid, tup in entries]
 
     @staticmethod
     def utc_stamp(value: object) -> str:
@@ -575,22 +634,28 @@ class HandlerSentLines:
                 if owed := row.get("owed"):
                     on_transition(owed_status_row(lane, owed[0]))
         take = list(queue.held_by(placer, rows))
+        # An open send is read from what was stored with it, not from the text its line has now.
+        others = {lane: row for lane, row in rows.items() if lane not in open_sends}
         held_lines = [_line_of(queue, lane) for lane in take] + _lines_in_flight(
-            queue, rows, placer, every_claim, now, settle=settle, grace=grace
+            queue, others, placer, every_claim, now, settle=settle, grace=grace
         )
         tickets = {line.ticket for line in held_lines} | set(busy_tickets)
-        # Every open send keeps its ticket and its pull request busy, whatever its age, before any sibling is chosen.
-        open_tickets = {
-            _cells_named(queue.document(lane) or "")[1] for lane in open_sends
-        }
-        tickets |= open_tickets - set(queue.umbrella_tickets or ())
-        for lane in open_sends:
-            with contextlib.suppress(LaneQueueError):
-                held_lines.append(_line_of(queue, lane))
-        tickets -= {NO_TICKET, ""}
         prs = set(busy_prs).union(
             *(named_prs(line.pr, line.brief) for line in held_lines)
         )
+        # Every open send keeps its ticket and its pull request busy, whatever its age, before any sibling is chosen.
+        umbrella = set(queue.umbrella_tickets or ())
+        for lane in open_sends:
+            prs_now: tuple[str, ...] = ()
+            with contextlib.suppress(LaneQueueError):
+                line = _line_of(queue, lane)
+                prs_now = named_prs(line.pr, line.brief)
+            ticket, sent_prs = send_keys(
+                rows[lane], _cells_named(queue.document(lane) or "")[1], prs_now
+            )
+            tickets |= {ticket} - umbrella
+            prs.update(sent_prs)
+        tickets -= {NO_TICKET, ""}
         already, unsettled, malformed = [], [], []
         pr_merged: list[str] = []
         pr_closed: list[str] = []
@@ -702,3 +767,5 @@ owed_status_row = HandlerSentLines.owed_status_row
 _resolve_sends = HandlerSentLines.resolve_sends
 _dispose_failed_start = HandlerSentLines.dispose_failed_start
 plan_tick = HandlerSentLines.plan_tick
+send_keys = HandlerSentLines.send_keys
+append_requests = HandlerSentLines.append_requests

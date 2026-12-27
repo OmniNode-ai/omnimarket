@@ -52,6 +52,7 @@ _CARRIED = ("attempts", "restarts", "started_at", "host_state_ends")
 _SEND_KEYS = (
     "send_no",
     "send_ticket",
+    "send_prs",
     "ended_send",
     "start",
     "held_reason",
@@ -404,14 +405,26 @@ class HandlerFloorFillWorkQueue:
             and datetime.fromisoformat(str(row["expires_at"])) > now
         )
 
-    def mark_started(self, item: str, placer: str) -> bool:
-        """Record that ``placer`` is about to send ``item``; False when it lost the lease or a send was attempted."""
+    def mark_started(
+        self,
+        item: str,
+        placer: str,
+        *,
+        ticket: str | None = None,
+        prs: Sequence[str] | None = None,
+    ) -> bool:
+        """Record that ``placer`` is about to send ``item``; False when it lost the lease or a send was attempted.
+
+        ``ticket`` and ``prs`` are those of the text being sent: they are stored with the send, so a line loaded again
+        while the send is open changes neither."""
         row, version = self._mine(item, placer)
         if row is None or row.get("started_at"):
             return False
         now = self._now().astimezone(UTC).isoformat()
-        kept = {k: v for k, v in row.items() if k not in ("held_reason", "held_send")}
-        ticket = self._ticket_of(item)
+        dropped = ("held_reason", "held_send", "send_prs")
+        kept = {k: v for k, v in row.items() if k not in dropped}
+        ticket = self._ticket_of(item) if ticket is None else ticket
+        sent = {} if prs is None else {"send_prs": list(prs)}
         self._touch_document(item)
         return self._write(
             item,
@@ -421,6 +434,7 @@ class HandlerFloorFillWorkQueue:
                 "started_at": now,
                 "send_no": int(row.get("send_no", 0)) + 1,
                 "send_ticket": ticket,
+                **sent,
                 "start": START_UNRESOLVED,
                 "expires_at": self._lapses_at(),
             },

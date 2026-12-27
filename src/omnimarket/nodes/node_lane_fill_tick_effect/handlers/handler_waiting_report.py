@@ -4,9 +4,11 @@
 
 from __future__ import annotations
 
+import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
@@ -123,6 +125,51 @@ class HandlerWaitingReport:
             lanes=tuple(line.lane for line in {**new, **fresh}.values()),
         )
 
+    @staticmethod
+    def tell_pages(
+        pending: list[dict[str, Any]],
+        append: Callable[[str, str], str],
+        save: Callable[[list[dict[str, Any]]], None],
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
+        failure = ""
+        for report in pending:
+            for page in list(report["pages"]):
+                row, request_id = page
+                reason = append(row, request_id)
+                if reason == "":
+                    report["pages"].remove(page)
+                    save(pending)
+                elif failure == "":
+                    failure = reason
+        done = [report for report in pending if not report["pages"]]
+        left = [report for report in pending if report["pages"]]
+        return done, left, failure
+
+    @staticmethod
+    def settle_report(
+        state: dict[str, Any],
+        done: list[dict[str, Any]],
+        left: list[dict[str, Any]],
+        kept: int,
+    ) -> dict[str, Any]:
+        sent: list[Any] = list(state.get("sent") or [])
+        for report in done:
+            sent.extend(report.get("keys") or [])
+        if kept <= 0:
+            sent = []
+        elif len(sent) > kept:
+            sent = sent[-kept:]
+        if done:
+            held = list(done[-1].get("held_keys") or [])
+        else:
+            held = list(state.get("held") or [])
+        return {
+            "sent": sent,
+            "held": held,
+            "unsent": list(state.get("unsent") or []),
+            "pending": left,
+        }
+
 
 class WaitingLineReads:
     """The waiting and held lines of one pass, read from its queue."""
@@ -191,6 +238,59 @@ class WaitingLineReads:
             for lane, (send_no, reason, began) in found.items()
         )
         return tuple(sorted(lines, key=lambda line: -(line.age_s or 0)))
+
+    @staticmethod
+    def _told_or_pending(
+        stored: Mapping[str, Any],
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """The line keys and held keys no further report names: those told, and those on a page still to be accepted."""
+        sent: list[str] = list(stored.get("sent", []))
+        held: list[str] = list(stored.get("held", []))
+        for report in stored.get("pending", []):
+            sent += report["keys"]
+            held += report["held_keys"]
+        return tuple(sent), tuple(held)
+
+    def _tell(
+        self,
+        stored: Mapping[str, Any],
+        plan: ModelWaitingReportPlan,
+        append: Callable[[str, str], str],
+        *,
+        key: str,
+        kept: int,
+    ) -> tuple[tuple[str, ...], str]:
+        """Freeze the pages of a new report, then send every page not yet accepted. Its rows and request ids are stored
+        before the first append, so a later pass sends the same bytes."""
+        pending = list(stored.get("pending", []))
+        state = dict(stored)
+        if plan.row:
+            pending.append(
+                {
+                    "pages": [
+                        [plan.row, plan.request_id],
+                        *(list(page) for page in plan.more),
+                    ],
+                    "keys": list(plan.keys),
+                    "held_keys": list(plan.held_keys),
+                    "lanes": list(plan.lanes),
+                }
+            )
+            # The closed lines are on the frozen pages now.
+            state["unsent"] = []
+        if not pending:
+            return (), ""
+
+        def save(reports: list[dict[str, Any]]) -> None:
+            document = json.dumps({**state, "pending": reports})
+            self._queue.put_document(key, document)
+
+        save(pending)
+        done, left, failed = HandlerWaitingReport.tell_pages(pending, append, save)
+        settled = HandlerWaitingReport.settle_report(state, done, left, kept)
+        self._queue.put_document(key, json.dumps(settled))
+        lanes = tuple(lane for report in done for lane in report["lanes"])
+        return (() if failed else lanes), failed
 
 
 __all__ = ["HandlerWaitingReport", "WaitingLineReads", "line_key"]

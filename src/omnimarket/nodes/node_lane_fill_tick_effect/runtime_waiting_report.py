@@ -4,8 +4,8 @@
 
 It hears each line the pass closes through the queue's own hooks, times the first placement, reads the waiting lines from
 the queue and appends the decision's one MSG through the append command the pass already holds. The reported keys, and
-closed lines whose append failed, are one document of the queue's store, so the next pod reads them. Nothing here stops a
-pass: a failure is named in the result.
+the pages not yet accepted, are one document of the queue's store, so the next pod sends the same bytes. Nothing here
+stops a pass: a failure is named in the result.
 """
 
 from __future__ import annotations
@@ -30,7 +30,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_waiting_report import (
     HandlerWaitingReport,
     WaitingLineReads,
-    line_key,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
     EnumLaneFillRefusal,
@@ -129,7 +128,7 @@ class WaitingReport(WaitingLineReads):
 
     def _send(self, result: ModelLaneFillTickResult) -> tuple[tuple[str, ...], str]:
         stored = json.loads(self._queue.document(_STATE_KEY) or "{}")
-        sent: list[str] = stored.get("sent", [])
+        sent, held_sent = self._told_or_pending(stored)
         closed = tuple(
             ModelWaitingLine.model_validate(each) for each in stored.get("unsent", [])
         ) + tuple(
@@ -146,7 +145,7 @@ class WaitingReport(WaitingLineReads):
         )
         waiting = self._waiting(result, every=nothing)
         held = self._held()
-        if not (closed or waiting or held):
+        if not (closed or waiting or held or stored.get("pending")):
             return (), ""
         parent = _parent_of(placement_settings(self._queue).place_flags)
         if not parent:
@@ -162,8 +161,8 @@ class WaitingReport(WaitingLineReads):
                 held=held,
                 nothing_placed=nothing,
                 p0_after_s=self._p0_after_s,
-                sent=tuple(sent),
-                held_sent=tuple(stored.get("held", [])),
+                sent=sent,
+                held_sent=held_sent,
                 page_chars=APPEND_CHARS,
                 first_placement_after_s=None
                 if first is None
@@ -171,28 +170,8 @@ class WaitingReport(WaitingLineReads):
                 spent_s=max(0, int((self._now() - self._started).total_seconds())),
             )
         )
-        if not plan.row:
-            return (), ""
         append = ledger_appender(self._config, self._env)
-        failed = append(plan.row, plan.request_id)
-        for row, request_id in plan.more:
-            failed = failed or append(row, request_id)
-        if failed:
-            # A closed line is closed once: keep it, or the next pass never learns of it.
-            unsent = [
-                line.model_dump(mode="json")
-                for line in closed
-                if line_key(line) not in sent
-            ]
-            state = {"sent": sent, "unsent": unsent, "held": stored.get("held", [])}
-        else:
-            state = {
-                "sent": [*sent, *plan.keys][-_SENT_KEPT:],
-                "unsent": [],
-                "held": list(plan.held_keys),
-            }
-        self._queue.put_document(_STATE_KEY, json.dumps(state))
-        return (() if failed else plan.lanes), failed
+        return self._tell(stored, plan, append, key=_STATE_KEY, kept=_SENT_KEPT)
 
 
 __all__ = ["WaitingReport"]

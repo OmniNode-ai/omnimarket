@@ -978,7 +978,8 @@ def launch_tick(
         ):
             out_of_time.set()
             return said("release", RUN_OUT_OF_TIME)
-        if not queue.mark_started(lane, plan.placer):
+        prs = (*named_prs(line.pr, line.brief), *second_lane_prs(line.brief))
+        if not queue.mark_started(lane, plan.placer, ticket=line.ticket, prs=prs):
             return said("lost-lease")
         started.append(lane)
         answer = place(line)
