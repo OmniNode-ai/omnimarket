@@ -17,23 +17,21 @@ from typing import Any
 import pytest
 import yaml
 
-from omnimarket.nodes.node_gateway_batch_ingest_effect import asgi
+from omnimarket.nodes.node_gateway_batch_ingest_effect import asgi, kafka_publisher
 from tests.nodes.node_gateway_batch_ingest_effect.fakes import overlay_document
 
 _CONFIG_ROOT_ENV = "ONEX_WORKSPACE_CONFIG_ROOT"
 _NODE = "node_gateway_batch_ingest_effect"
 
 
-def _declaration(root: Path) -> None:
+def _declaration(root: Path, broker: str = "127.0.0.1:1", lane: str = "dev") -> None:
     path = root / "config" / "lab" / "ci_bus_lanes.yaml"
     path.parent.mkdir(parents=True)
     path.write_text(
         yaml.safe_dump(
             {
                 "default": "inmemory",
-                "lanes": {
-                    "dev": {"broker": "127.0.0.1:1", "security_protocol": "PLAINTEXT"}
-                },
+                "lanes": {lane: {"broker": broker, "security_protocol": "PLAINTEXT"}},
             }
         ),
         encoding="utf-8",
@@ -115,16 +113,82 @@ def test_lifespan_without_a_declaration_anywhere_fails_naming_it(
     assert "ci_bus_lanes.yaml" in sent[0]["message"]
 
 
-def test_lifespan_a_config_root_the_runtime_exports_wins_over_the_overlay(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.fixture
+def bound(monkeypatch: pytest.MonkeyPatch) -> list[str | None]:
+    """The address of every broker the door builds its producer for."""
+    seen: list[str | None] = []
+    built = kafka_publisher.producer_config
+
+    def record(broker: Any, overlay: Any) -> dict[str, str | int]:
+        seen.append(broker.bootstrap_servers)
+        return built(broker, overlay)
+
+    monkeypatch.setattr(kafka_publisher, "producer_config", record)
+    return seen
+
+
+def test_lifespan_the_root_the_overlay_names_wins_over_the_one_the_runtime_exports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bound: list[str | None]
+) -> None:
+    """A runtime that serves other nodes on another lane file exports that one; the door keeps to its own (OMN-27601)."""
+    exported, named = tmp_path / "exported", tmp_path / "named"
+    _declaration(exported, "127.0.0.1:2")
+    _declaration(named, "127.0.0.1:3")
+    monkeypatch.setenv(_CONFIG_ROOT_ENV, str(exported))
+    store = _store(tmp_path, workspace_config_root=str(named))
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(store))
+
+    sent = _startup(asgi.create_app())
+
+    assert sent[0]["type"] == "lifespan.startup.complete", sent
+    assert bound == ["127.0.0.1:3"]
+    # The other nodes of the runtime still read the exported root.
+    assert os.environ[_CONFIG_ROOT_ENV] == str(exported)
+
+
+def test_lifespan_a_root_the_overlay_names_without_a_lane_file_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bound: list[str | None]
 ) -> None:
     exported = tmp_path / "exported"
     _declaration(exported)
     monkeypatch.setenv(_CONFIG_ROOT_ENV, str(exported))
     store = _store(tmp_path, workspace_config_root=str(tmp_path / "absent"))
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(store))
-    app = asgi.create_app()
 
-    sent = _startup(app)
+    sent = _startup(asgi.create_app())
+
+    assert sent[0]["type"] == "lifespan.startup.failed"
+    assert str(tmp_path / "absent") in sent[0]["message"]
+    assert bound == []
+    assert os.environ[_CONFIG_ROOT_ENV] == str(exported)
+
+
+def test_lifespan_a_named_lane_file_without_the_lane_fails_and_never_reads_the_exported_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bound: list[str | None]
+) -> None:
+    exported, named = tmp_path / "exported", tmp_path / "named"
+    _declaration(exported)
+    _declaration(named, lane="other")
+    monkeypatch.setenv(_CONFIG_ROOT_ENV, str(exported))
+    store = _store(tmp_path, workspace_config_root=str(named))
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(store))
+
+    sent = _startup(asgi.create_app())
+
+    assert sent[0]["type"] == "lifespan.startup.failed"
+    assert "'dev'" in sent[0]["message"]
+    assert bound == []
+
+
+def test_lifespan_an_overlay_that_names_no_root_uses_the_exported_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bound: list[str | None]
+) -> None:
+    exported = tmp_path / "exported"
+    _declaration(exported, "127.0.0.1:2")
+    monkeypatch.setenv(_CONFIG_ROOT_ENV, str(exported))
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(_store(tmp_path)))
+
+    sent = _startup(asgi.create_app())
 
     assert sent[0]["type"] == "lifespan.startup.complete", sent
+    assert bound == ["127.0.0.1:2"]

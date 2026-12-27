@@ -457,6 +457,9 @@ _AC3_DECLARABLE_EXPOSURES = frozenset(
         # OMN-25104: done_items declares `cursor_column: ticket`, its primary
         # key, from its first commit.
         "node_projection_done_items::done_items#0",
+        # OMN-28328: criterion_readings declares `cursor_column: correlation_id`
+        # from its first commit.
+        "node_projection_criterion_reading::criterion_readings#0",
         # OMN-25103: floor_integration_rows declares `cursor_column: key`, its
         # primary key, from its first commit.
         "node_projection_floor_integration::floor_integration_rows#0",
@@ -524,7 +527,9 @@ _AC3_DECLARABLE_EXPOSURES = frozenset(
 # and never enters the baseline; the measured gap is unchanged at 54.
 # 91 as of OMN-26677: agent_message_board declares its BIGSERIAL cursor in the
 # same change as the exposure, so the measured backlog is unmoved.
-_AC3_TOTAL_EXPOSURES = 91
+# 92 as of OMN-28328: criterion_readings declares `cursor_column: correlation_id`
+# in its first commit, so the measured backlog is unmoved.
+_AC3_TOTAL_EXPOSURES = 92
 _AC3_MEASURED_GAP = 54
 
 
