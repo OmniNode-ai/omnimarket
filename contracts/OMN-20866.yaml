@@ -16,6 +16,12 @@ context:
         proposed_by: lane=q-rsd-landerfact-0415
         accepted_by: lane=q-rsd-landerreader-0555
         accepted_at: '2026-12-27T06:42:59Z'
+    dod-omn20866-ac9-goal-at-write:
+      - label: AC9
+        criterion_hash: 98081a35dd264d05de93413dac747668633e48bdc838182caaaaf6bfe7c3712a
+        proposed_by: lane=q-rsd-goalatwrite-1345
+        accepted_by: lane=q-rsd-goalreader-1435
+        accepted_at: '2026-12-27T15:05:39Z'
 delivers: ["AC9"]
 requirements:
   - id: "req-ac1"
