@@ -10,6 +10,20 @@ delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28589-refused-dry-pass:
+      - label: "AC1"
+        criterion_hash: "889d3727867338b8cf8b5648b0b0df3d021de779e9ba4f6dba5121989b095648"
+        proposed_by: "lane=q-rsd-filldry-0435"
+        accepted_by: "lane=q-rsd-filldryreader-0625"
+        accepted_at: "2026-12-27T07:15:44Z"
+    dod-omn28589-report-reads-request:
+      - label: "AC2"
+        criterion_hash: "85d7d0191f333b3e7a21c7acf9b260450ba36d691a0979226817347df703740e"
+        proposed_by: "lane=q-rsd-filldry-0435"
+        accepted_by: "lane=q-rsd-filldryreader-0625"
+        accepted_at: "2026-12-27T07:15:44Z"
 requirements:
   - id: req-omn28589-refused-dry-pass
     statement: A refused dry pass writes nothing.
