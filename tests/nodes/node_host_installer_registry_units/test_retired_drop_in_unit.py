@@ -109,3 +109,21 @@ def test_the_status_fails_for_a_drop_in_that_would_stop_the_unit(
 
     assert (read.status == "failure") is bool(line), read.stdout
     assert (f"{line} " in read.stdout and str(drop_in) in read.stdout) is bool(line)
+
+
+def test_the_status_reads_every_conf_drop_in_and_no_other_file(tmp_path: Path) -> None:
+    """A drop-in that sorts after a harmless one is still named; a file systemd does not load is not."""
+    label = load_units()[UNIT]["label"]
+    folder = tmp_path / "home" / ".config/systemd/user" / f"{label}.service.d"
+    folder.mkdir(parents=True)
+    sync = "[Service]\nExecStartPre=/x/uv sync --frozen --project /p\n"
+    (folder / "aa.conf").write_text("[Service]\n", encoding="utf-8")
+    (folder / "mine.conf").write_text(sync, encoding="utf-8")
+    (folder / "old.conf.off").write_text(sync, encoding="utf-8")
+
+    lines = HandlerRegistryUnits.drop_in_lines(
+        request(tmp_path, unit=UNIT, mode="status"), load_units()[UNIT]
+    )
+
+    assert f"DROP-IN SYNCS AN ENVIRONMENT {folder / 'mine.conf'}" in lines
+    assert "old.conf.off" not in lines
