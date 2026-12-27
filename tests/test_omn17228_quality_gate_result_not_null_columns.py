@@ -180,7 +180,7 @@ def _mock_db(*, correlation_id: str) -> AsyncMock:
 
     async def execute(sql: str, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
         if sql.startswith("SELECT * FROM delegation_events"):
-            assert args == (correlation_id,)
+            assert args == (correlation_id, terminal["tenant_id"])  # the row key
             assert kwargs["tenant"] == terminal["tenant_id"]
             return [dict(terminal)]
         return []
