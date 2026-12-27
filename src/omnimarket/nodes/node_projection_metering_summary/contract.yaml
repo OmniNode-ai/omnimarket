@@ -31,6 +31,17 @@ handler_routing:
         name: MeteringSummaryProjectionWriter
         module: omnimarket.nodes.node_projection_metering_summary.handlers.handler_metering_summary_writer
       handler_module: omnimarket.nodes.node_projection_metering_summary.handlers.handler_metering_summary_writer
+descriptor:
+  node_archetype: reducer
+  purity: effectful
+  idempotent: true
+  timeout_ms: 30000
+
+runtime_dispatch:
+  callers:
+    # publishes the snapshot fold command after a local delegation
+    - path: src/omnimarket/projection/sqlite_metering_summary.py
+
 terminal_event: onex.evt.omnimarket.projection-metering-summary-applied.v1
 golden_path:
   - Receive a complete recorded snapshot, resolved baseline and explicit as_of

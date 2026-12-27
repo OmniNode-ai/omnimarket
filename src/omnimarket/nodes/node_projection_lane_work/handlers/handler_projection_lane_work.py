@@ -128,7 +128,9 @@ class LaneWorkProjectionWriter(BaseProjectionRunner):
         topic = request.topic_or(topics[0] if topics else "")
         meta = request.message_meta(topic)
         with self._dispatch_lock:
-            written = self._run(self._project_one_message(topic, request.payload, meta))
+            written = self._run(
+                self._project_one_message(topic, request.record_payload(), meta)
+            )
         return {"rows_upserted": len(written), "workflow_ids": written}
 
     async def _project_one_message(

@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18925"
 title: "A delegation whose provider returns nothing is an unscored typed failure"
 summary: "Hand-authored OCC companion for OmniNode-ai/omnimarket#3444."
-delivers: ["AC19", "AC20"]
+delivers: ["AC25"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -33,6 +33,18 @@ context:
         proposed_by: "lane=q-norecord18925-0625"
         accepted_by: "lane=q-red9173stage-0915"
         accepted_at: "2026-12-26T09:53:00Z"
+    dod-omn18925-start-wait:
+      - label: AC25
+        criterion_hash: "7370805c595d08411a6ae0984f578499fc202bb8f513df824d8985ce7841d4a7"
+        proposed_by: "lane=undertwo-1022"
+        accepted_by: "lane=accept9201-1725"
+        accepted_at: "2026-12-26T19:21:36Z"
+    dod-omn18925-start-wait-deploy:
+      - label: AC25
+        criterion_hash: "7370805c595d08411a6ae0984f578499fc202bb8f513df824d8985ce7841d4a7"
+        proposed_by: "lane=undertwo-1022"
+        accepted_by: "lane=accept9201-1725"
+        accepted_at: "2026-12-26T19:21:36Z"
 requirements:
   - id: "req-blank-output-unscored"
     statement: |-
@@ -128,6 +140,13 @@ requirements:
       - id: "AC23"
         statement: |-
           AC23: isolated: the work record row of a run that ended on a time limit names that limit, the limit of the last provider call when that call reached it and else the limit of the request, numbers only -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_bus_mirror/test_delegation_failed_check_names.py -q fails at the merge base and passes on the change
+  - id: "req-installer-follows-a-long-start"
+    statement: |-
+      The host unit installer reports how a long service start ended, not that its own wait ended.
+    acceptance:
+      - id: "AC25"
+        statement: |-
+          AC25: isolated: the host unit installer follows a service start that takes longer than its wait for one command to the end that systemd gives it, reports success when the service is active and failure when it failed or waits for an automatic restart -- falsifier: uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_service_slice.py -q -k start_wait fails at the merge base and passes on the change
   - id: "req-every-ending-names-its-reason"
     statement: |-
       No path of the delegate skill handler ends a run without a typed cause and text a caller can act on.
@@ -454,6 +473,31 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-row-limit-omn18925 --kind test -- uv run --frozen pytest tests/unit/nodes/node_work_ledger_bus_mirror/test_delegation_failed_check_names.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-start-wait"
+    description: "A restart that outlives the wait for one command is followed until systemd ends it; a failed or restarting service is a failure."
+    source: "manual"
+    binds_ac: ["AC25"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_host_installer_net_units/test_host_net_units_service_slice.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-start-wait-deploy"
+    description: "Deploy-gate evidence: the installer handler run at the checked-out head. It runs on demand on a lab host; no topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["AC25"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_host_installer_net_units/test_host_net_units_service_slice.py -q --no-cov -n 0 -p no:randomly -k start_wait"
+        cwd: "."
+  - id: "dod-omn18925-start-wait-integration-proof"
+    description: "The installer start tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-start-wait-omn18925 --kind test -- uv run --frozen pytest tests/nodes/node_host_installer_net_units/test_host_net_units_service_slice.py -q --no-cov -n 0 -p no:randomly"
   - id: "dod-omn18925-ac19-ac20-criterion-pin"
     description: "A second lane's acceptance of the AC19 and AC20 bindings is recorded at the live criterion text. It proves the record only; the behaviour is proven by the items the records name."
     source: "manual"

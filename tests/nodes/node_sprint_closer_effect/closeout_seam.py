@@ -302,7 +302,9 @@ class World:
                 state_resolver=_Resolver(),
             )
         )
-        built.linear = closer_seam.linear_client(linear, self.state_dir, node=node)
+        built.linear = closer_seam.linear_client(
+            linear, self.state_dir, node=node, approved=(TICKET,)
+        )
         built.dod = cast(Any, dod or Dod(self.sha))
         built.integration_rows = lambda: ()
         # No bus here: a test that reads lab readings declares its own source.
