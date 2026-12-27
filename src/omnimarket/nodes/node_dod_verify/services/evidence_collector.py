@@ -205,6 +205,11 @@ from omnimarket.nodes.node_dod_verify.services.gate_phase_trace import (
 from omnimarket.nodes.node_dod_verify.services.integration_proof_budget import (
     integration_proof_ceiling_s,
 )
+from omnimarket.nodes.node_dod_verify.services.lab_host_reading import (
+    BusLabHostReader,
+    ProtocolLabHostReader,
+    read_on_lab_host,
+)
 from omnimarket.nodes.node_dod_verify.services.local_gh_reads import (
     REAL_GH_ENV,
     install_gh_shim,
@@ -2505,7 +2510,11 @@ class EvidenceCollector:
         must_fail_runner: ProtocolMustFailTreeRunner | None = None,
         ticket_reader: ProtocolDodTicketCriteriaReader | None = None,
         local_done_gate_receipts: ProtocolLocalDoneGateReceiptSource | None = None,
+        lab_reader: ProtocolLabHostReader | None = None,
     ) -> None:
+        # OMN-28460: sends an item whose tool is missing here to a lab host. None means
+        # the lab bus this node's contract declares, built on first use.
+        self._lab_reader = lab_reader
         # Receipts local Done gate runs published on the bus; None reads the
         # store under the evidence home, built on first use.
         self._local_done_gate_receipts = local_done_gate_receipts
@@ -3951,6 +3960,9 @@ class EvidenceCollector:
                 )
             ]
 
+    # OMN-28460: set by the lab-item job, which executes this one item and no other, and sends nothing to a lab host.
+    only_item: str | None = None
+
     # OMN-28442: set when the caller answers lab checks from their recorded runs, so none is started here.
     lab_checks_by_record: bool = False
 
@@ -4086,9 +4098,18 @@ class EvidenceCollector:
         )
         if self._gate_ended is not None:
             return [self._gate_phase_result(label, description, started=False)]
+        if self.only_item is not None and label != self.only_item:
+            return [
+                ModelEvidenceCheckResult(
+                    evidence_id=label,
+                    description=description,
+                    status=EnumEvidenceCheckStatus.SKIPPED,
+                    message="NOT_STARTED: this run reads another item only",
+                )
+            ]
         try:
             with self._trace.phase(f"item:{label}", PHASE_ITEM):
-                return self._execute_item(
+                group = self._execute_item(
                     item,
                     ticket_id,
                     path,
@@ -4097,6 +4118,18 @@ class EvidenceCollector:
                     goal_id,
                     contract_schema_version,
                 )
+            if (
+                self.only_item is None
+                and execution_audience is EnumDodVerifyExecutionAudience.HOSTED
+            ):
+                group[0] = read_on_lab_host(
+                    group[0],
+                    reader=self._lab_reader or BusLabHostReader(_CONTRACT_PATH),
+                    contract_path=_CONTRACT_PATH,
+                    ticket_id=ticket_id,
+                    subject=self.contract_subject,
+                )
+            return group
         except GatePhaseBoundExceeded as exc:
             self._gate_ended = exc
             return [self._gate_phase_result(label, description, started=True)]

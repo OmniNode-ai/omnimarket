@@ -5,12 +5,17 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from omnibase_core.validators.no_unguarded_git_subprocess import (
+    scrub_git_location_env,
+)
 
 from omnimarket.enums.enum_dod_verify_execution_audience import (
     EnumDodVerifyExecutionAudience,
@@ -20,15 +25,33 @@ from omnimarket.models.model_dod_verify_state import (
     EnumEvidenceCheckStatus,
     ModelEvidenceCheckResult,
 )
+from omnimarket.models.model_lab_work_unit import ModelLabWorkUnitReceipt
+from omnimarket.models.model_local_done_gate_receipt import (
+    ModelLocalDoneGateItemVerdict,
+    ModelLocalDoneGateReceipt,
+)
+from omnimarket.models.model_local_done_gate_receipt_store import (
+    FilesystemLocalDoneGateReceiptStore,
+)
 from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify import (
     HandlerDodVerify,
+)
+from omnimarket.nodes.node_dod_verify.models.model_dod_lab_item import (
+    ModelLabItemJob,
 )
 from omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command import (
     ModelDodVerifyStartCommand,
 )
+from omnimarket.nodes.node_dod_verify.services.contract_subject import (
+    resolve_contract_subject,
+)
 from omnimarket.nodes.node_dod_verify.services.evidence_collector import (
     EvidenceCollector,
 )
+from omnimarket.nodes.node_dod_verify.services.lab_host_reading import (
+    BusLabHostReader,
+)
+from omnimarket.nodes.node_dod_verify.services.lab_item_cli import lab_item_main
 
 pytestmark = pytest.mark.unit
 
@@ -179,3 +202,225 @@ def test_real_failures_stay_failed_beside_a_missing_tool(
     for item_id in ("item-2", "item-3"):
         assert results[item_id].status is EnumEvidenceCheckStatus.FAILED, item_id
         assert results[item_id].unverifiable_cause is None
+
+
+# AC5: a missing-tool item is sent to a lab host; only that job's receipt counts.
+
+
+def committed_contract(tmp_path: Path, *commands: str) -> Path:
+    """The contract tracked in a GitHub-shaped checkout, so it has a revision."""
+    repo = tmp_path / "repo"
+    (repo / "contracts").mkdir(parents=True)
+    written = write_contract(tmp_path, *commands)
+    contract = repo / "contracts" / written.name
+    contract.write_text(written.read_text())
+    for args in (
+        ("init", "-q"),
+        ("config", "user.email", "t@example.invalid"),
+        ("config", "user.name", "t"),
+        ("remote", "add", "origin", "https://github.com/OmniNode-ai/omnimarket.git"),
+        ("add", "-A"),
+        ("commit", "-q", "-m", "c"),
+    ):
+        subprocess.run(
+            ["git", "-C", str(repo), *args],
+            check=True,
+            capture_output=True,
+            env=scrub_git_location_env(os.environ),
+        )
+    return contract
+
+
+class LabHost:
+    """A lab host that answers each job; ``change`` alters the true answer."""
+
+    def __init__(self, **change: object) -> None:
+        self.jobs: list[ModelLabItemJob] = []
+        self.change = change
+
+    def dispatch(self, job: ModelLabItemJob) -> ModelLabWorkUnitReceipt:
+        self.jobs.append(job)
+        reading = {
+            "ticket_id": job.ticket_id,
+            "item_id": job.item_id,
+            "contract_sha": job.commit_sha,
+            "verdict": "VERIFIED",
+        }
+        fields: dict[str, object] = {
+            "work_unit_id": job.work_unit_id,
+            "target_host": "lab",
+            "host": "lab",
+            "repo": job.repo,
+            "commit_sha": job.commit_sha,
+            "lane": job.lane,
+            "status": "completed",
+            "exit_code": 0,
+        }
+        for key, value in self.change.items():
+            (reading if key in reading else fields)[key] = value
+        fields.setdefault("output_tail", json.dumps(reading))
+        return ModelLabWorkUnitReceipt.model_validate(fields)
+
+
+class NoLabHost:
+    def dispatch(self, job: ModelLabItemJob) -> None:
+        return None
+
+
+def lab_read(
+    contract: Path, host: object, **collector: object
+) -> ModelEvidenceCheckResult:
+    results = EvidenceCollector(lab_reader=host, **collector).collect(
+        TICKET, str(contract)
+    )
+    (result,) = [r for r in results if r.evidence_id == ITEM]
+    return result
+
+
+def test_lab_host_reading_of_the_same_item_counts(
+    tools: Callable[[str, int], Path], tmp_path: Path
+) -> None:
+    contract = committed_contract(tmp_path, "docker ps")
+    host = LabHost()
+
+    result = lab_read(contract, host)
+
+    assert result.status is EnumEvidenceCheckStatus.VERIFIED, result.message
+    assert result.unverifiable_cause is None
+    (job,) = host.jobs
+    assert (job.ticket_id, job.item_id) == (TICKET, ITEM)
+    assert job.repo == "OmniNode-ai/omnimarket"
+    assert job.need_tools == ("docker",)
+    assert job.commit_sha in job.argv
+    assert "contracts/OMN-28460.yaml" in job.argv
+    assert job.work_unit_id in (result.message or "")
+
+
+def test_lab_host_reading_no_host_answering_stays_not_run(
+    tools: Callable[[str, int], Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    contract = committed_contract(tmp_path, "docker ps")
+    assert_not_run(lab_read(contract, NoLabHost()), "docker")
+
+    # The handler's own collector sends through the contract's bus reader.
+    sent: list[str] = []
+    monkeypatch.setattr(
+        BusLabHostReader, "dispatch", lambda _self, job: sent.append(job.item_id)
+    )
+    state = HandlerDodVerify().handle(
+        ModelDodVerifyStartCommand(
+            correlation_id=uuid4(),
+            ticket_id=TICKET,
+            contract_path=str(contract),
+            execution_audience=EnumDodVerifyExecutionAudience.HOSTED,
+        )
+    )
+    assert state.status is not EnumDodVerifyStatus.VERIFIED
+    assert sent == [ITEM]
+
+
+def test_lab_host_reading_refuses_the_closers_own_receipt(
+    tools: Callable[[str, int], Path], tmp_path: Path
+) -> None:
+    contract = committed_contract(tmp_path, "docker ps")
+    sha = resolve_contract_subject(contract).commit_sha
+    assert sha is not None
+    store = FilesystemLocalDoneGateReceiptStore(tmp_path / "receipts")
+    store.append(
+        ModelLocalDoneGateReceipt(
+            ticket_id=TICKET,
+            contract_sha=sha,
+            items=(ModelLocalDoneGateItemVerdict(item_id=ITEM, verdict="VERIFIED"),),
+            host="closer",
+            run_id="closer-run",
+        )
+    )
+
+    result = lab_read(contract, NoLabHost(), local_done_gate_receipts=store)
+
+    assert_not_run(result, "docker")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"contract_sha": "0" * 40},
+        {"commit_sha": "0" * 40},
+        {"ticket_id": "OMN-1"},
+        {"item_id": "item-9"},
+        {"work_unit_id": "another-unit"},
+        {"repo": "OmniNode-ai/other"},
+        {"verdict": "FAILED"},
+        {"verdict": "SKIPPED"},
+        {"exit_code": 1},
+        {"status": "timed_out"},
+        {"output_tail": ""},
+    ],
+    ids=lambda change: "-".join(change),
+)
+def test_lab_host_reading_refuses_any_other_answer(
+    tools: Callable[[str, int], Path], tmp_path: Path, change: dict[str, object]
+) -> None:
+    contract = committed_contract(tmp_path, "docker ps")
+    host = LabHost(**change)
+
+    result = lab_read(contract, host)
+
+    assert len(host.jobs) == 1
+    assert_not_run(result, "docker")
+
+
+def test_lab_host_reading_never_re_reads_a_failed_check(
+    tools: Callable[[str, int], Path], tmp_path: Path
+) -> None:
+    contract = committed_contract(tmp_path, "frobnicate --x")
+    host = LabHost()
+
+    result = lab_read(contract, host)
+
+    assert result.status is EnumEvidenceCheckStatus.FAILED
+    assert host.jobs == []
+
+
+def test_lab_host_reading_needs_a_contract_revision(
+    tools: Callable[[str, int], Path], tmp_path: Path
+) -> None:
+    host = LabHost()
+
+    result = lab_read(write_contract(tmp_path, "docker ps"), host)
+
+    assert_not_run(result, "docker")
+    assert host.jobs == []
+
+
+@pytest.mark.parametrize(
+    ("command", "verdict", "code"),
+    [("true", "VERIFIED", 0), ("docker ps", "SKIPPED", 1)],
+)
+def test_lab_host_reading_job_answers_for_one_item(
+    tools: Callable[[str, int], Path],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    verdict: str,
+    code: int,
+) -> None:
+    contract = committed_contract(tmp_path, command, "frobnicate --x")
+    sha = resolve_contract_subject(contract).commit_sha
+    assert sha is not None
+    monkeypatch.chdir(contract.parents[1])
+    argv = ["--ticket-id", TICKET, "--item-id", ITEM, "--contract-sha", sha]
+    argv += ["--contract-path", "contracts/OMN-28460.yaml"]
+
+    assert lab_item_main(argv) == code
+
+    reading = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert reading == {
+        "ticket_id": TICKET,
+        "item_id": ITEM,
+        "contract_sha": sha,
+        "verdict": verdict,
+    }
