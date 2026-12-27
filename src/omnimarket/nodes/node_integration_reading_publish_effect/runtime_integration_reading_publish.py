@@ -15,7 +15,7 @@ import asyncio
 import fcntl
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from importlib import resources
 from pathlib import Path
@@ -30,6 +30,8 @@ from omnimarket.handlers.emission_sink import (
     ProtocolEmissionSink,
 )
 from omnimarket.handlers.floor_projection import (
+    FoldedPublication,
+    InMemorySnapshotSource,
     ProtocolSnapshotSource,
     fold_publications,
 )
@@ -116,13 +118,17 @@ async def run(
     producer: str,
     clock: Callable[[], datetime] | None = None,
     event_publisher: ProtocolEnvelopePublisher | None = None,
+    held: FoldedPublication | None = None,
 ) -> ModelFloorProjectionPublishResult:
     """One pass with its chain: a start, then a success with the rows published, or a typed failure."""
     chain = _chain(sink, clock)
     chain.start()
     projection = HandlerIntegrationProjection().handle(batch)
     handler = IntegrationReadingPublishPass(
-        publisher=publisher, producer=producer, event_publisher=event_publisher
+        publisher=publisher,
+        producer=producer,
+        event_publisher=event_publisher,
+        held=held,
     )
     try:
         result = await handler.handle(
@@ -170,22 +176,15 @@ async def retain_previous_readings(
     )
 
 
-def _publish_incremental(
-    *,
-    home: Path,
-    batch: ModelIntegrationReadingBatch,
-    overlay: ModelFloorProjectionPublishOverlay,
-    publisher: ProtocolEnvelopePublisher,
-    sink: ProtocolEmissionSink,
-    producer: str,
-    event_publisher: ProtocolEnvelopePublisher | None = None,
-) -> ModelFloorProjectionPublishResult:
-    runtime = _contract()["runtime"]
-    config = runtime["incremental"]
+def _held_source(
+    overlay: ModelFloorProjectionPublishOverlay, env: Mapping[str, str]
+) -> ProtocolSnapshotSource:
+    """The source of what the snapshot topic holds, on the bus the pass publishes to."""
+    config = _contract()["runtime"]["incremental"]
     read_overlay = load_structured_overlay(
         config["overlay_id"],
         ModelFloorProjectionReadOverlay,
-        os.environ,
+        env,
         file_env=config["file_env"],
     )
     if (read_overlay.bus, read_overlay.kafka_bootstrap, read_overlay.bus_lane) != (
@@ -196,19 +195,60 @@ def _publish_incremental(
         raise ValueError(
             "integration projection reader and publisher are on different buses"
         )
-    source = build_source(read_overlay, os.environ, config["group_prefix"])
+    return build_source(read_overlay, env, config["group_prefix"])
+
+
+def _publish_over_held(
+    *,
+    home: Path,
+    env: Mapping[str, str],
+    batch: ModelIntegrationReadingBatch,
+    incremental: bool,
+    overlay: ModelFloorProjectionPublishOverlay,
+    publisher: ProtocolEnvelopePublisher,
+    sink: ProtocolEmissionSink,
+    producer: str,
+    event_publisher: ProtocolEnvelopePublisher | None = None,
+) -> ModelFloorProjectionPublishResult:
+    """Read what the topic holds, then publish over it: the changes, or a full copy when one is due.
+
+    An incremental pass needs that read and fails without it. A whole pass that cannot make it sends a full copy.
+    """
+    runtime = _contract()["runtime"]
+    source: ProtocolSnapshotSource | None = None
+    try:
+        source = _held_source(overlay, env)
+    except Exception as exc:
+        if incremental:
+            raise
+        sys.stderr.write(f"{NODE}: a full copy goes out: {type(exc).__name__}: {exc}\n")
 
     async def publish() -> ModelFloorProjectionPublishResult:
-        try:
-            merged = await retain_previous_readings(
-                batch,
-                source,
-                topic=runtime["topic"],
-                projection_id=overlay.projection_id,
-            )
-        except Exception as exc:
-            refuse("integration_previous_snapshot_unread", type(exc).__name__, sink)
-            raise
+        merged = batch
+        held: FoldedPublication | None = None
+        if source is not None:
+            try:
+                topic = runtime["topic"]
+                publications = await source.publications(topic)
+                if incremental:
+                    merged = await retain_previous_readings(
+                        batch,
+                        InMemorySnapshotSource({topic: publications}),
+                        topic=topic,
+                        projection_id=overlay.projection_id,
+                    )
+                held = fold_publications(publications, overlay.projection_id)
+            except Exception as exc:
+                if incremental:
+                    refuse(
+                        "integration_previous_snapshot_unread",
+                        type(exc).__name__,
+                        sink,
+                    )
+                    raise
+                sys.stderr.write(
+                    f"{NODE}: a full copy goes out: {type(exc).__name__}: {exc}\n"
+                )
         return await run(
             merged,
             overlay,
@@ -216,14 +256,15 @@ def _publish_incremental(
             sink,
             producer=producer,
             event_publisher=event_publisher,
+            held=held,
         )
 
-    # Every ready-edge publisher on this worker shares one read-and-publish lock.
+    # Every publisher on this worker shares one read-and-publish lock, so two passes cannot both follow one state.
     # A process exit also releases it, so a timed-out attempt cannot strand the next read.
-    lock = home / config["lock_relpath"]
+    lock = home / runtime["incremental"]["lock_relpath"]
     lock.parent.mkdir(parents=True, exist_ok=True)
-    with lock.open("a", encoding="utf-8") as held:
-        fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+    with lock.open("a", encoding="utf-8") as held_lock:
+        fcntl.flock(held_lock.fileno(), fcntl.LOCK_EX)
         return asyncio.run(publish())
 
 
@@ -277,27 +318,17 @@ def main(argv: list[str] | None = None) -> int:
             overlay.for_event(), env, runtime["event_topic"]
         )
         producer = f"{NODE}:{host}"
-        if args.incremental:
-            result = _publish_incremental(
-                home=args.home,
-                batch=batch,
-                overlay=overlay,
-                publisher=publisher,
-                sink=sink,
-                producer=producer,
-                event_publisher=event_publisher,
-            )
-        else:
-            result = asyncio.run(
-                run(
-                    batch,
-                    overlay,
-                    publisher,
-                    sink,
-                    producer=producer,
-                    event_publisher=event_publisher,
-                )
-            )
+        result = _publish_over_held(
+            home=args.home,
+            env=env,
+            batch=batch,
+            incremental=args.incremental,
+            overlay=overlay,
+            publisher=publisher,
+            sink=sink,
+            producer=producer,
+            event_publisher=event_publisher,
+        )
     except Exception as exc:
         sys.stderr.write(f"{NODE}: {type(exc).__name__}: {exc}\n")
         return EXIT_NOT_PUBLISHED

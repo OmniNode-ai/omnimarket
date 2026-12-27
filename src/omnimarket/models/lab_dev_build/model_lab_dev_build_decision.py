@@ -19,6 +19,7 @@ class EnumDevBuildAction(StrEnum):
     BUILD = "build"
     SKIP = "skip"
     HOLD = "hold"
+    WAIT = "wait"
 
 
 class ModelDevBuild(BaseModel):
@@ -41,6 +42,17 @@ class ModelRegistryReading(BaseModel):
     newest_build: ModelDevBuild | None
 
 
+class ModelInfraBaseReading(BaseModel):
+    """The infra dev head, its commit time, the runtime bases the registry lists, and how long to wait for one."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    head: str
+    head_committed_at: datetime
+    base_tags: tuple[str, ...]
+    wait_seconds: int = Field(gt=0)
+
+
 class ModelLabDevBuildDecisionRequest(BaseModel):
     """The dev head, the pinned commits, the registry reading and the clock."""
 
@@ -52,6 +64,7 @@ class ModelLabDevBuildDecisionRequest(BaseModel):
     newest_build: ModelDevBuild | None
     api_tags: tuple[str, ...]
     now: datetime
+    infra: ModelInfraBaseReading | None = None
 
     @field_validator("head")
     @classmethod
@@ -63,7 +76,7 @@ class ModelLabDevBuildDecisionRequest(BaseModel):
 
 
 class ModelLabDevBuildDecisionResult(BaseModel):
-    """Build, skip or hold, why, and the tag a build is pushed under."""
+    """Build, skip, hold or wait, why, and the tag a build is pushed under."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -78,6 +91,7 @@ class ModelLabDevBuildDecisionResult(BaseModel):
 __all__: list[str] = [
     "EnumDevBuildAction",
     "ModelDevBuild",
+    "ModelInfraBaseReading",
     "ModelLabDevBuildDecisionRequest",
     "ModelLabDevBuildDecisionResult",
     "ModelRegistryReading",
