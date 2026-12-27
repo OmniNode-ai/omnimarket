@@ -31,6 +31,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     intake_problems,
 )
+from tests.nodes.node_lab_fill_temporal_effect.complete_reading import plan_tick
 from tests.nodes.node_lab_fill_temporal_effect.recorded_exit3_lines import RECORDED
 
 pytestmark = pytest.mark.unit
@@ -190,7 +191,7 @@ def test_a_refused_line_already_in_the_store_takes_no_slot_of_the_run() -> None:
         claim_lookback_seconds=10800,
         max_restarts=1,
     )
-    plan = lane_queue.plan_tick(
+    plan = plan_tick(
         queue, placer="run-1", room=1, claimed=set(), now=NOW, bounds=bounds
     )
     assert plan.take == ("q-5wsecoptional-0520c",)
@@ -292,7 +293,7 @@ def test_stored_line_without_proves_is_refused() -> None:
         claim_lookback_seconds=10800,
         max_restarts=1,
     )
-    plan = lane_queue.plan_tick(
+    plan = plan_tick(
         queue, placer="run-1", room=1, claimed=set(), now=NOW, bounds=bounds
     )
     assert plan.take == ("q-fitted-0001c",)

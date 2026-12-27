@@ -45,7 +45,7 @@ import socket
 import subprocess
 import sys
 from collections import Counter, defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -114,6 +114,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueueSettings,
     ModelLineRefusal,
     ResendGuard,
+    SendReader,
     ended_status_row,
     launch_tick,
     place_argv,
@@ -161,6 +162,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     with_head_delivers,
     without_head_delivers,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.send_evidence import (
+    send_reading,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.sent_criteria import (
     SENT_PREFIX,
     note_sent,
@@ -193,6 +197,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_criteria i
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings import (
     ModelOwedReadingsRequest,
     ModelOwedReadingsSettings,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_send_reading import (
+    ModelSendReading,
 )
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     CommandLedgerAppender,
@@ -341,7 +348,166 @@ def with_store_limits(
 
 
 #: The most characters of rows one append carries: under the request's 65536, with room for each row's ``req`` cell.
-_APPEND_CHARS = 60000
+APPEND_CHARS = 60000
+
+
+#: Lanes named by one read; a longer list is read in parts, each part whole or held.
+_LANES_A_READ = 100
+
+
+def _spans(since: datetime, until: datetime) -> Iterator[tuple[datetime, datetime]]:
+    """``since`` to ``until`` cut at each UTC midnight, both bounds inclusive: no read covers more than one day."""
+    start = since
+    while start <= until:
+        end = min(until, start.replace(hour=23, minute=59, second=59))
+        yield start, end
+        start = (end + timedelta(days=1)).replace(hour=0, minute=0, second=0)
+
+
+def _ends_at(answer: Mapping[str, Any], until: datetime) -> bool:
+    try:
+        return datetime.fromisoformat(str(answer["window_until"])) == until
+    except (KeyError, ValueError):
+        return False
+
+
+def _send_rows(
+    config: Mapping[str, Any],
+    argv: Sequence[str],
+    lanes: Sequence[str],
+    since: datetime,
+    until: datetime,
+) -> list[dict[str, Any]]:
+    """Every page of the lanes' CLAIM, TERMINAL and STATUS rows from ``since`` to ``until``, or a refusal.
+
+    A page over the byte bound is asked again smaller, and a span the node refuses for its row count is read as two
+    halves. Nothing is left out: a page that is cut or refused, or whose window ends elsewhere, raises, and so does a
+    chain whose total moves or whose rows do not add up to it. So does a cursor given twice and a row on two pages:
+    either can stand in for a row that was never read. An equal total does not prove one state of the source.
+    """
+    query: dict[str, Any] = {
+        "query": "rows",
+        "kinds": ["CLAIM", "TERMINAL", "STATUS"],
+        "lanes": list(lanes),
+        "since": _stamp(since),
+        "until": _stamp(until),
+        "full": True,
+    }
+    page_size = int(config["row_limit"])
+    rows: list[dict[str, Any]] = []
+    cursor: str | None = None
+    total: object = None
+    cursors: set[str] = set()
+    paged_rows: set[str] = set()
+    while True:
+        paged = {**query, "page_size": page_size}
+        if cursor:
+            paged["cursor"] = cursor
+        try:
+            answer = _ask(config, argv, paged)
+        except _AnswerTooLargeError as exc:
+            if exc.over_rows:
+                first, last = int(since.timestamp()), int(until.timestamp())
+                if first >= last:
+                    raise
+                middle = (first + last) // 2
+                return [
+                    row
+                    for low, high in ((first, middle), (middle + 1, last))
+                    for row in _send_rows(
+                        config,
+                        argv,
+                        lanes,
+                        datetime.fromtimestamp(low, UTC),
+                        datetime.fromtimestamp(high, UTC),
+                    )
+                ]
+            if page_size <= 1:
+                raise
+            page_size = max(1, min(exc.offered or page_size // 2, page_size - 1))
+            continue
+        if not _ends_at(answer, until):
+            raise LaneQueueInputError(
+                "lane-rows: the answer's window does not end at the asked mark"
+            )
+        if total is None:
+            total = answer.get("matched")
+        if answer.get("matched") != total:
+            raise LaneQueueInputError("lane-rows: the total moved between pages")
+        page = {str(row["raw_row"]) for row in answer["rows"]}
+        if page & paged_rows:
+            raise LaneQueueInputError("lane-rows: a row came on two pages")
+        paged_rows |= page
+        rows.extend(answer["rows"])
+        cursor = answer.get("next_cursor")
+        if not cursor:
+            if len(rows) != total:
+                raise LaneQueueInputError(
+                    f"lane-rows: {len(rows)} rows read of a total of {total}"
+                )
+            return rows
+        if cursor in cursors:
+            raise LaneQueueInputError("lane-rows: a cursor came again")
+        cursors.add(cursor)
+
+
+def send_reader(
+    config: Mapping[str, Any],
+    environ: Mapping[str, str],
+    now: Callable[[], datetime] | None = None,
+) -> SendReader:
+    """Reads each sent lane's CLAIM, TERMINAL and STATUS rows by name, one query at a time.
+
+    A part of the lanes is read from its earliest send, with no lookback, up to one upper mark taken when the reading
+    starts, a day at a time and every page of it. A part that cannot be read whole is left out of the answer, so its
+    lines are judged on no evidence.
+    """
+
+    def read(sent: Mapping[str, datetime]) -> dict[str, ModelSendReading]:
+        command = shlex.split(environ.get(str(config["command_env"]), ""))
+        found: dict[str, ModelSendReading] = {}
+        if not command:
+            sys.stderr.write(f"lane-rows: {config['command_env']} is not set\n")
+            return found
+        argv = [*command, *map(str, config["command_args"])]
+        mark = (now() if now else datetime.now(UTC)).astimezone(UTC)
+        mark = mark.replace(microsecond=0)
+        # Lanes sent at about the same time share a part, so an old send does not widen the read of every new one.
+        lanes = sorted(sent, key=lambda lane: (sent[lane], lane))
+        parts = [
+            lanes[at : at + _LANES_A_READ] for at in range(0, len(lanes), _LANES_A_READ)
+        ]
+        while parts:
+            part = parts.pop(0)
+            since = min(sent[lane] for lane in part).astimezone(UTC)
+            try:
+                rows = [
+                    row
+                    for low, high in _spans(
+                        min(since.replace(microsecond=0), mark), mark
+                    )
+                    for row in _send_rows(config, argv, part, low, high)
+                ]
+            except _AnswerTooLargeError as exc:
+                if len(part) > 1 and not exc.over_rows:
+                    half = len(part) // 2
+                    parts[:0] = [part[:half], part[half:]]
+                else:
+                    sys.stderr.write(f"lane-rows: {part[0]} not read: {exc}\n")
+                continue
+            except LaneQueueInputError as exc:
+                sys.stderr.write(f"lane-rows: {len(part)} sent lanes not read: {exc}\n")
+                continue
+            for lane in part:
+                own = [row for row in rows if str(row.get("row_lane")) == lane]
+                reading = send_reading(sent[lane], own, end_kind=_end_identity)
+                if reading is None:
+                    sys.stderr.write(f"lane-rows: {lane} has a row with no time\n")
+                    continue
+                found[lane] = reading
+        return found
+
+    return read
 
 
 class LedgerRowBatch:
@@ -356,8 +522,10 @@ class LedgerRowBatch:
         config: Mapping[str, Any],
         environ: Mapping[str, str],
         now: Callable[[], datetime],
+        on_accepted: Callable[[str], None] | None = None,
     ) -> None:
         self._write = ledger_appender(config, environ)
+        self._accepted = on_accepted
         self._now = now
         self._rows: list[str] = []
         self._lock = Lock()
@@ -380,6 +548,9 @@ class LedgerRowBatch:
         """Keep one STATUS row (``state=queue-ended``) for a line whose lane ended with no re-send."""
         return self._hook(ended_status_row)
 
+    def extend_one(self, row: str) -> None:
+        self.extend((row,))
+
     def extend(self, rows: Sequence[str]) -> None:
         with self._lock:
             self._rows.extend(rows)
@@ -400,7 +571,7 @@ class LedgerRowBatch:
         chunks: list[list[str]] = []
         size = 0
         for row in self.drain():
-            if not chunks or size + len(row) + 50 > _APPEND_CHARS:
+            if not chunks or size + len(row) + 50 > APPEND_CHARS:
                 chunks.append([])
                 size = 0
             chunks[-1].append(row)
@@ -411,9 +582,29 @@ class LedgerRowBatch:
                 for row in chunk:
                     if alone := self._append([row]):
                         sys.stderr.write(f"lane-queue LEDGER-ROW-LOST {row}: {alone}\n")
+                    else:
+                        self._tell(row)
             elif refused:
                 for row in chunk:
                     sys.stderr.write(f"lane-queue LEDGER-ROW-LOST {row}: {refused}\n")
+            else:
+                for row in chunk:
+                    self._tell(row)
+
+    def _tell(self, row: str) -> None:
+        if self._accepted is not None:
+            self._accepted(row)
+
+
+def clear_told(queue: HandlerFloorFillWorkQueue) -> Callable[[str], None]:
+    """Clears a held line's owed status row once the ledger accepted it."""
+
+    def accepted(row: str) -> None:
+        cells = _cells({"raw_row": row})
+        if transition := cells.get("transition"):
+            queue.clear_pending(cells.get("lane", ""), transition)
+
+    return accepted
 
 
 def running_tickets(lanes: ModelLaneRows) -> frozenset[str]:
@@ -1359,6 +1550,13 @@ def _end_why(row: Mapping[str, Any]) -> str:
     return ""
 
 
+def _end_identity(row: Mapping[str, Any]) -> str:
+    """What tells one end from another for what is done with its line: why it reopens and what the re-sent brief takes
+    from it; empty for an ordinary end."""
+    why = _end_why(row)
+    return f"{why} {json.dumps(_end_note(row), sort_keys=True)}" if why else ""
+
+
 def _block_text(raw: str) -> str:
     """What stopped the lane: its ``blocker=`` cell and the row's closing free text."""
     cells = _cells({"raw_row": raw})
@@ -2198,6 +2396,8 @@ def _answer(
             no_host=lanes.no_host,
             host_state=lanes.host_state,
             runner_refused=lanes.runner_refused,
+            send_reader=send_reader(config["lane_rows"], env, now),
+            on_transition=batch.extend_one,
         )
         # The launch step appends the plan's rows after its placements, so none of them holds back a start.
         return plan.model_copy(
@@ -2210,7 +2410,7 @@ def _answer(
     if args.verb == "queue-place":
         plan = ModelLaneQueuePlan.model_validate_json(sys.stdin.read())
         queue.umbrella_tickets = plan.umbrella_tickets
-        batch = LedgerRowBatch(config, env, now)
+        batch = LedgerRowBatch(config, env, now, on_accepted=clear_told(queue))
         batch.extend(plan.status_rows)
         try:
             return _place(args, config, queue, env, now, plan, batch, limits_store)

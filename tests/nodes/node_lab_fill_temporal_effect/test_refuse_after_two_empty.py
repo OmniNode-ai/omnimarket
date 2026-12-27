@@ -43,6 +43,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_empty_endings i
     ModelEmptyEndingsSettings,
     ModelJobEnding,
 )
+from tests.nodes.node_lab_fill_temporal_effect.complete_reading import plan_tick
 
 pytestmark = pytest.mark.unit
 
@@ -204,7 +205,7 @@ class _Run:
         monkeypatch.setattr(fill, "start_until", lambda *_, **__: start_by)
         self.config = fill.load_queue_config(str(tmp_path))
         self.environ = {str(self.config["lane_rows"]["command_env"]): "ledger query"}
-        plan = lane_queue.plan_tick(
+        plan = plan_tick(
             self.queue,
             placer="run-1",
             room=1,

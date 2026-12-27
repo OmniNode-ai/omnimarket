@@ -25,6 +25,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from tests.nodes.node_lab_fill_temporal_effect.complete_reading import plan_tick
 
 pytestmark = pytest.mark.unit
 
@@ -88,7 +89,7 @@ class _Lab:
     def plan(
         self, run: str, lanes: fill.ModelLaneRows | None
     ) -> lane_queue.ModelLaneQueuePlan:
-        return lane_queue.plan_tick(
+        return plan_tick(
             self.queue,
             placer=run,
             room=1,

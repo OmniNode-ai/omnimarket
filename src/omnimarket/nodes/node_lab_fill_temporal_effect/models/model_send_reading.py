@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""What the frame holds of one sent line beside the typed evidence (OMN-28592)."""
+
+from __future__ import annotations
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict
+
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_sent_line import (
+    ModelStartEvidence,
+)
+
+_FROZEN = ConfigDict(frozen=True, extra="forbid")
+
+__all__ = ["ModelFailedProof", "ModelSendReading"]
+
+
+class ModelFailedProof(BaseModel):
+    """One row that proves a failed start: exit 75 is the host's refusal, any other code the runner's own."""
+
+    model_config = _FROZEN
+
+    at: AwareDatetime
+    code: int
+    said: str
+
+
+class ModelSendReading(BaseModel):
+    """A complete reading of one lane. A lane whose reading was cut, failed or ambiguous has none."""
+
+    model_config = _FROZEN
+
+    evidence: ModelStartEvidence
+    #: The failed starts proven at the newest instant of one.
+    proofs: tuple[ModelFailedProof, ...] = ()
+    #: The kinds of the ends at the newest instant of one: an empty string is an ordinary end.
+    end_kinds: tuple[str, ...] = ()

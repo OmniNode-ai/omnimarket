@@ -23,6 +23,10 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from tests.nodes.node_lab_fill_temporal_effect.complete_reading import plan_tick
+from tests.nodes.node_lab_fill_temporal_effect.failed_start_reading import (
+    every_start_failed,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -62,7 +66,7 @@ class _Lab:
         self.queue.enqueue_documents(lane_queue.read_lines(QUEUE))
 
     def plan(self, run: str, room: int = 6) -> lane_queue.ModelLaneQueuePlan:
-        return lane_queue.plan_tick(
+        return plan_tick(
             self.queue,
             placer=run,
             room=room,
@@ -203,7 +207,7 @@ def test_a_stored_line_the_plan_finds_malformed_is_told_once_with_its_ticket() -
     lab = _Lab()
     lab.queue.enqueue_documents({"q-bad": "q-bad\tOMN-9\tomnimarket\tlab\t-"})
     told: list[tuple[str, str, str]] = []
-    lane_queue.plan_tick(
+    plan_tick(
         lab.queue,
         placer="run-1",
         room=6,
@@ -285,7 +289,7 @@ def test_never_started_reason_carries_no_host() -> None:
     no_host = {"q-a": "no host passed admission (capability:terraform)"}
 
     def plan(run: str, room: int) -> lane_queue.ModelLaneQueuePlan:
-        return lane_queue.plan_tick(
+        return plan_tick(
             lab.queue,
             placer=run,
             room=room,
@@ -293,6 +297,7 @@ def test_never_started_reason_carries_no_host() -> None:
             now=lab.now,
             bounds=BOUNDS,
             no_host=no_host,
+            send_reader=every_start_failed,
             on_refused=lambda lane, ticket, reason: told.append((lane, ticket, reason)),
         )
 
@@ -305,6 +310,36 @@ def test_never_started_reason_carries_no_host() -> None:
     assert reason.startswith("never-started after 2 sends")
     assert "capability:terraform" in reason
     assert [r for lane, _t, r in told if lane == "q-a"] == [reason]
+
+
+def test_never_started_reason_carries_no_host__a_missing_claim_alone_refuses_nothing() -> (
+    None
+):
+    """The test above keeps its old meaning with a proven failed start; with no proof the line is not refused."""
+    lab = _Lab()
+    lab.launch(
+        plan_tick(
+            lab.queue,
+            placer="run-1",
+            room=1,
+            claimed=set(),
+            now=lab.now,
+            bounds=BOUNDS,
+        ),
+        lambda _line: (0, "PLACED"),
+    )
+    lab.now = T0 + timedelta(seconds=90000)
+    plan = plan_tick(
+        lab.queue,
+        placer="run-2",
+        room=0,
+        claimed=set(),
+        now=lab.now,
+        bounds=BOUNDS,
+        no_host={"q-a": "no host passed admission"},
+    )
+    assert (plan.never_started, plan.gave_up) == ((), ())
+    assert (lab.queue.row("q-a") or {})["state"] == "done"
 
 
 def test_digest_keeps_the_newest_no_host_reason_per_lane() -> None:

@@ -48,6 +48,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limi
     ModelLaneQueueLimits,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect import runtime_fill_tick
+from tests.nodes.node_lab_fill_temporal_effect.complete_reading import plan_tick
 from tests.nodes.node_lane_fill_tick_effect.test_lane_fill_tick import _Lab, _settings
 
 pytestmark = pytest.mark.unit
@@ -188,7 +189,7 @@ class _Run:
         config = fill.load_queue_config(str(tmp_path))
         if append_timeout:
             config["ledger_append"]["timeout_seconds"] = append_timeout
-        plan = lane_queue.plan_tick(
+        plan = plan_tick(
             self.queue,
             placer="run-1",
             room=1,
@@ -274,7 +275,7 @@ def test_nothing_changed_line_is_never_reopened(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     run = _Run(monkeypatch, tmp_path, _Unit((0, NOTHING_CHANGED)))
-    later = lane_queue.plan_tick(
+    later = plan_tick(
         run.queue,
         placer="run-2",
         room=1,

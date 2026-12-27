@@ -47,6 +47,22 @@ STATE_DONE = "done"
 _CLOSED = frozenset({STATE_DONE, STATE_REFUSED, STATE_HELD})
 # What a line's history keeps across leases: how often it was tried and reopened, and whether a send was attempted.
 _CARRIED = ("attempts", "restarts", "started_at", "host_state_ends")
+# What a send leaves on its row, kept through release, reopen and every closing: the number of the send, how its start
+# ended, the hold the line is in and the status rows that are still owed for it, oldest first.
+_SEND_KEYS = (
+    "send_no",
+    "send_ticket",
+    "ended_send",
+    "start",
+    "held_reason",
+    "held_send",
+    "owed",
+)
+START_UNRESOLVED = "unresolved"
+START_STARTED = "started"
+START_FAILED = "failed"
+START_RETIRED = "retired"
+HELD = "held"
 _MAX_ATTEMPTS = 50
 # The paragraph the lane queue appends to a line's brief when its lane ended; the digest ignores it.
 END_MARK = "Previous end of this lane"
@@ -192,6 +208,29 @@ class HandlerFloorFillWorkQueue:
         payload = self._store.load(DOCUMENT_PREFIX + item).payload
         return None if payload is None else str(json.loads(payload))
 
+    def repair_document(self, item: str, send_no: int, text: str) -> bool:
+        """Write the item's work for the disposition of send ``send_no``; False when that send can no longer be
+        disposed of. The document's version is read before the row, and ``mark_started`` moves it, so a writer that
+        read before a later send cannot write after it."""
+        key = DOCUMENT_PREFIX + item
+        read = self._store.load(key)
+        row, _ = self._lease_row(item)
+        if row is None or not self._disposable(row, send_no):
+            return False
+        if read.payload is not None and json.loads(read.payload) == text:
+            return True
+        return self._store.compare_and_set(
+            key, read.version, read.version + 1, json.dumps(text)
+        )
+
+    def _touch_document(self, item: str) -> None:
+        key = DOCUMENT_PREFIX + item
+        read = self._store.load(key)
+        if read.payload is not None:
+            self._store.compare_and_set(
+                key, read.version, read.version + 1, read.payload
+            )
+
     def put_document(self, item: str, text: str) -> None:
         """Write the item's work; the last writer wins."""
         for _ in range(_MAX_ATTEMPTS):
@@ -300,13 +339,22 @@ class HandlerFloorFillWorkQueue:
                 ):
                     continue
                 kept = _carried(row) if same and "document" in row else {}
-                changed += self._write(item, version, {**kept, "state": STATE_RELEASED})
+                sends: dict[str, Any] = {
+                    k: row[k] for k in ("send_no", "owed") if k in row
+                }
+                changed += self._write(
+                    item, version, {**sends, **kept, "state": STATE_RELEASED}
+                )
         return changed
 
-    def lease(self, item: str, placer: str) -> bool:
-        """Take the one lease of ``item`` for ``placer``; False when another holds it live, it waits or it is closed."""
+    def lease(self, item: str, placer: str, *, send_no: int | None = None) -> bool:
+        """Take the one lease of ``item`` for ``placer``; False when another holds it live, it waits or it is closed.
+
+        With ``send_no``, also False when the row is at another send than the one the caller decided on."""
         row, version = self._lease_row(item)
         now = self._now()
+        if send_no is not None and int((row or {}).get("send_no", 0)) != send_no:
+            return False
         if row is not None:
             if self._is_closed(row):
                 return False
@@ -344,9 +392,170 @@ class HandlerFloorFillWorkQueue:
         if row is None or row.get("started_at"):
             return False
         now = self._now().astimezone(UTC).isoformat()
+        kept = {k: v for k, v in row.items() if k not in ("held_reason", "held_send")}
+        ticket = self._ticket_of(item)
+        self._touch_document(item)
         return self._write(
-            item, version, {**row, "started_at": now, "expires_at": self._lapses_at()}
+            item,
+            version,
+            {
+                **kept,
+                "started_at": now,
+                "send_no": int(row.get("send_no", 0)) + 1,
+                "send_ticket": ticket,
+                "start": START_UNRESOLVED,
+                "expires_at": self._lapses_at(),
+            },
         )
+
+    def _ticket_of(self, item: str) -> str:
+        cells = (self.document(item) or "").split("\t")
+        return cells[1].strip() if len(cells) > 1 else ""
+
+    def settle_start(
+        self, item: str, send_no: int, start: str, *, notice: str = "", said: str = ""
+    ) -> bool:
+        """Write how send ``send_no`` of ``item`` ended. False when the row is at another send, is already settled or
+        changed under this write, so an old reading never changes a later or a settled send."""
+        row, version = self._open_send(item, send_no)
+        if row is None:
+            return False
+        fresh = {k: v for k, v in row.items() if k != "held_reason"}
+        fresh["start"] = start
+        self._owe_end(fresh, item, row, start)
+        if notice:
+            self._owe(fresh, item, row, notice, said)
+        return self._write(item, version, fresh)
+
+    def hold(self, item: str, send_no: int, reason: str) -> bool:
+        """Record that send ``send_no`` of ``item`` is held; it owes one status row, not one a pass."""
+        row, version = self._open_send(item, send_no)
+        if row is None:
+            return False
+        fresh = {**row, "held_reason": reason, "start": START_UNRESOLVED}
+        if row.get("held_send") != send_no:
+            fresh["held_send"] = send_no
+            self._owe(fresh, item, row, HELD, reason)
+        return fresh == row or self._write(item, version, fresh)
+
+    def dispose(
+        self,
+        item: str,
+        send_no: int,
+        *,
+        state: str,
+        reason: str,
+        attempts: int = 0,
+        restarts: int = 0,
+        host_state_ends: int = 0,
+        delay_seconds: int = 0,
+        notice: str = "",
+        said: str = "",
+    ) -> bool:
+        """Settle send ``send_no`` and say what becomes of the line, its charge included, in one conditional write.
+
+        A pass that dies before it leaves the send open to be judged again; one that dies after it leaves nothing to
+        do. False when the row is at another send, a placer holds it, it is refused or already put back, this send was
+        already disposed of, or the row changed under this write. ``notice`` (with the words ``said``) is owed to the
+        ledger in this same write."""
+        row, version = self._lease_row(item)
+        if row is None or not self._disposable(row, send_no):
+            return False
+        fresh: dict[str, Any] = {k: row[k] for k in _SEND_KEYS if k in row}
+        fresh.pop("held_reason", None)
+        fresh |= {
+            "attempts": int(row.get("attempts", 0)) + attempts,
+            "restarts": int(row.get("restarts", 0)) + restarts,
+            "host_state_ends": int(row.get("host_state_ends", 0)) + host_state_ends,
+            "state": state,
+            "reason": reason,
+            "ended_send": send_no,
+        }
+        if state == STATE_DONE:
+            fresh |= {k: row[k] for k in ("placed_at", "started_at") if k in row}
+            fresh["start"] = START_STARTED
+        else:
+            fresh["start"] = START_FAILED
+        if state == STATE_REFUSED:
+            fresh["document"] = self._digest(item)
+        if state == STATE_RELEASED:
+            not_before = self._now() + timedelta(seconds=delay_seconds)
+            fresh["not_before"] = not_before.astimezone(UTC).isoformat()
+        self._owe_end(fresh, item, row, fresh["start"])
+        if notice:
+            self._owe(fresh, item, row, notice, said)
+        return self._write(item, version, fresh)
+
+    def _disposable(self, row: Mapping[str, Any], send_no: int) -> bool:
+        return (
+            int(row.get("send_no", 0)) == send_no
+            and self.live_holder(row) is None
+            and row.get("state") != STATE_REFUSED
+            and row.get("start") not in (START_FAILED, START_RETIRED)
+            and row.get("ended_send") != send_no
+        )
+
+    def _open_send(self, item: str, send_no: int) -> tuple[dict[str, Any] | None, int]:
+        row, version = self._lease_row(item)
+        if (
+            row is None
+            or int(row.get("send_no", 0)) != send_no
+            or not is_unresolved(row)
+        ):
+            return None, version
+        return row, version
+
+    def _owe(
+        self,
+        fresh: dict[str, Any],
+        item: str,
+        row: Mapping[str, Any],
+        state: str,
+        reason: str,
+    ) -> None:
+        """Owe the status row of ``state``; every value it is written from is fixed here."""
+        transition = f"{item}/{int(row.get('send_no', 0))}/{state}"
+        owed = list(fresh.get("owed", row.get("owed", ())))
+        if any(entry["id"] == transition for entry in owed):
+            return
+        sent = row.get("started_at") or next(
+            (entry["sent"] for entry in reversed(owed)), None
+        )
+        owed.append(
+            {
+                "id": transition,
+                "sent": sent,
+                "ticket": row.get("send_ticket") or self._ticket_of(item),
+                "at": self._now().astimezone(UTC).isoformat(),
+                "reason": reason,
+            }
+        )
+        fresh["owed"] = owed
+
+    def _owe_end(
+        self,
+        fresh: dict[str, Any],
+        item: str,
+        row: Mapping[str, Any],
+        state: str,
+    ) -> None:
+        """A send that was held owes a second status row when it ends."""
+        if row.get("held_send") != int(row.get("send_no", 0)):
+            return
+        fresh.pop("held_send", None)
+        self._owe(fresh, item, row, state, f"the send ended {state}")
+
+    def clear_pending(self, item: str, transition: str) -> bool:
+        """The status row of ``transition`` was accepted; only the matching one is cleared."""
+        row, version = self._lease_row(item)
+        owed = list((row or {}).get("owed", ()))
+        left = [entry for entry in owed if entry["id"] != transition]
+        if row is None or len(left) == len(owed):
+            return False
+        fresh = {k: v for k, v in row.items() if k != "owed"}
+        if left:
+            fresh["owed"] = left
+        return self._write(item, version, fresh)
 
     def renew(self, item: str, placer: str) -> bool:
         """Start the holder's lease again from now; False when another placer took it over or the line is closed."""
@@ -397,6 +606,7 @@ class HandlerFloorFillWorkQueue:
             {
                 **kept,
                 "attempts": int(row.get("attempts", 0)) + (1 if counted else 0),
+                **_failed_send(row),
                 "state": STATE_RELEASED,
                 "reason": reason,
                 "not_before": not_before.astimezone(UTC).isoformat(),
@@ -405,8 +615,14 @@ class HandlerFloorFillWorkQueue:
 
     def refuse(self, item: str, placer: str, reason: str) -> bool:
         """End ``item`` unplaced, with its reason; it is never leased again."""
+        row, _ = self._mine(item, placer)
         return self._close(
-            item, placer, STATE_REFUSED, reason=reason, document=self._digest(item)
+            item,
+            placer,
+            STATE_REFUSED,
+            reason=reason,
+            document=self._digest(item),
+            **_failed_send(row or {}),
         )
 
     def retire(self, item: str, placer: str, reason: str) -> bool:
@@ -416,14 +632,20 @@ class HandlerFloorFillWorkQueue:
         False when a placer holds it live, it is done, or the row changed since the read."""
         row, version = self._lease_row(item)
         if row is not None and (
-            row.get("state") == STATE_DONE or self.live_holder(row) is not None
+            (row.get("state") == STATE_DONE and not is_unresolved(row))
+            or self.live_holder(row) is not None
         ):
             return False
+        kept = _carried(row)
+        if row is not None and is_unresolved(row):
+            kept["start"] = START_RETIRED
+            kept.pop("held_reason", None)
+            self._owe_end(kept, item, row, START_RETIRED)
         return self._write(
             item,
             version,
             {
-                **_carried(row),
+                **kept,
                 "holder": placer,
                 "state": STATE_REFUSED,
                 "reason": reason,
@@ -449,6 +671,7 @@ class HandlerFloorFillWorkQueue:
             item,
             version,
             {
+                **{k: row[k] for k in _SEND_KEYS if k in row},
                 "attempts": int(row.get("attempts", 0)),
                 "restarts": int(row.get("restarts", 0)) + (1 if counted else 0),
                 "host_state_ends": int(row.get("host_state_ends", 0))
@@ -497,7 +720,20 @@ class HandlerFloorFillWorkQueue:
 
 
 def _carried(row: Mapping[str, Any] | None) -> dict[str, Any]:
-    return {key: row[key] for key in _CARRIED if row and key in row}
+    return {key: row[key] for key in (*_CARRIED, *_SEND_KEYS) if row and key in row}
+
+
+def _failed_send(row: Mapping[str, Any]) -> dict[str, str]:
+    """A holder that puts its own send back or refuses it has seen it fail; the same write says so."""
+    return {"start": START_FAILED} if row.get("start") == START_UNRESOLVED else {}
+
+
+def is_unresolved(row: Mapping[str, Any]) -> bool:
+    """Whether a send of the line has no recorded outcome. A row written before sends were numbered carries a started
+    mark and no ``start``; one that was refused is over."""
+    if "start" in row:
+        return row["start"] == START_UNRESOLVED and row.get("state") != STATE_REFUSED
+    return bool(row.get("started_at")) and row.get("state") != STATE_REFUSED
 
 
 def lease_next(

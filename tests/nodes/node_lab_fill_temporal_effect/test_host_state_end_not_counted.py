@@ -9,6 +9,7 @@ import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -22,6 +23,10 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from tests.nodes.node_lab_fill_temporal_effect.complete_reading import plan_tick
+from tests.nodes.node_lab_fill_temporal_effect.failed_start_reading import (
+    every_start_failed,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -43,13 +48,14 @@ BOUNDS = lane_queue.ModelLaneQueueBounds(
 
 
 class _SpyQueue(HandlerFloorFillWorkQueue):
-    """The work queue, recording the reason of every reopen."""
+    """The work queue, recording the reason of every reopen: the write that puts a sent line back."""
 
     reasons: list[str]
 
-    def reopen(self, item: str, reason: str, *, counted: bool = True) -> bool:
-        self.reasons.append(reason)
-        return super().reopen(item, reason, counted=counted)
+    def dispose(self, item: str, send_no: int, **change: Any) -> bool:
+        if change["state"] == "released":
+            self.reasons.append(change["reason"])
+        return super().dispose(item, send_no, **change)
 
 
 class _Lab:
@@ -72,9 +78,11 @@ class _Lab:
         run: str,
         room: int,
         host_state: Mapping[str, tuple[datetime, str]] | None = None,
+        send_reader: lane_queue.SendReader | None = None,
     ) -> lane_queue.ModelLaneQueuePlan:
-        return lane_queue.plan_tick(
+        return plan_tick(
             self.queue,
+            send_reader=send_reader,
             placer=run,
             room=room,
             claimed=set(),
@@ -156,16 +164,26 @@ def test_a_long_host_outage_never_uses_up_the_line() -> None:
     ]  # from the sixth end in a row it is sent once a delay, not once a pass
 
 
-def test_plain_never_started_unchanged() -> None:
+def test_plain_never_started_unchanged__a_missing_claim_alone_sends_nothing() -> None:
+    """The test below keeps its old meaning with a proven failed start; with no proof the line stays placed."""
     lab = _Lab()
     lab.send(lab.plan("run-1", 1))
     lab.now = T0 + timedelta(seconds=901)
     second = lab.plan("run-2", 1, {})
+    assert (second.never_started, second.take, lab.reasons) == ((), (), [])
+    assert lab.row()["state"] == "done"
+
+
+def test_plain_never_started_unchanged() -> None:
+    lab = _Lab()
+    lab.send(lab.plan("run-1", 1))
+    lab.now = T0 + timedelta(seconds=901)
+    second = lab.plan("run-2", 1, {}, every_start_failed)
     assert second.never_started == ("q-a",)
     assert lab.reasons == ["never-started"]
     lab.send(second)
     lab.now = T0 + timedelta(seconds=1900)
-    third = lab.plan("run-3", 0, {})
+    third = lab.plan("run-3", 0, {}, every_start_failed)
     assert (third.never_started, third.gave_up) == ((), ("q-a",))
     assert lab.row()["reason"] == "never-started after 2 sends"
 

@@ -38,6 +38,10 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict i
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.lab_fill_bounds import (
     schedule_execution_timeout,
 )
+from tests.nodes.node_lab_fill_temporal_effect.complete_reading import plan_tick
+from tests.nodes.node_lab_fill_temporal_effect.failed_start_reading import (
+    every_start_failed,
+)
 from tests.nodes.node_lab_fill_temporal_effect.recorded_door_refusals import (
     DECLARED_SITE_OVERLAPS,
     NESTED_TITLES,
@@ -95,9 +99,12 @@ class _Lab:
         )
         self.queue.enqueue_documents(lane_queue.read_lines(QUEUE))
 
-    def plan(self, run: str, room: int = 6) -> lane_queue.ModelLaneQueuePlan:
-        return lane_queue.plan_tick(
+    def plan(
+        self, run: str, room: int = 6, *, failed: bool = False
+    ) -> lane_queue.ModelLaneQueuePlan:
+        return plan_tick(
             self.queue,
+            send_reader=every_start_failed if failed else None,
             placer=run,
             room=room,
             claimed=self.claimed,
@@ -188,9 +195,31 @@ def test_a_send_that_left_no_lane_is_tried_again_once_the_settle_time_has_passed
         "q-a": "unsettled"
     }
     lab.now = T0 + timedelta(seconds=901)
-    again = lab.plan("run-2", room=1)
+    again = lab.plan("run-2", room=1, failed=True)
     assert again.take == ("q-a",)
     assert lab.launch(again) == {"q-a": "placed"}
+
+
+def test_a_send_that_left_no_lane_is_tried_again_once_the_settle_time_has_passed__a_missing_claim_alone_does_not() -> (
+    None
+):
+    """The test above keeps its old meaning with a proven failed start; with no proof the line stays unsent."""
+    lab = _Lab()
+    lab.launch(lab.plan("run-1", room=1), lambda _line: None)
+    lab.now = T0 + timedelta(seconds=901)
+    assert "q-a" not in lab.plan("run-2", room=1).take
+
+
+def test_a_placed_line_whose_lane_never_claimed_is_named_and_sent_once_more__a_missing_claim_alone_does_not() -> (
+    None
+):
+    """The test above keeps its old meaning with a proven failed start; with no proof nothing is sent again."""
+    lab = _Lab()
+    lab.launch(lab.plan("run-1", room=1), lambda _line: (0, "PLACED"))
+    lab.now = T0 + timedelta(seconds=901)
+    second = lab.plan("run-2", room=1)
+    assert second.never_started == ()
+    assert "q-a" not in second.take
 
 
 def test_a_line_another_fill_sent_is_closed_and_not_sent() -> None:
@@ -205,11 +234,11 @@ def test_a_placed_line_whose_lane_never_claimed_is_named_and_sent_once_more() ->
     lab = _Lab()
     lab.launch(lab.plan("run-1", room=1), lambda _line: (0, "PLACED"))
     lab.now = T0 + timedelta(seconds=901)
-    second = lab.plan("run-2", room=1)
+    second = lab.plan("run-2", room=1, failed=True)
     assert (second.never_started, second.take) == (("q-a",), ("q-a",))
     lab.launch(second, lambda _line: (0, "PLACED"))
     lab.now = T0 + timedelta(seconds=1900)
-    third = lab.plan("run-3", room=0)
+    third = lab.plan("run-3", room=0, failed=True)
     assert (third.never_started, third.gave_up) == ((), ("q-a",))
     assert (lab.queue.row("q-a") or {})["reason"] == "never-started after 2 sends"
 
@@ -413,9 +442,19 @@ def _row(kind: str, lane: str, cells: str = "") -> dict[str, str]:
 
 
 def _reader(tmp_path: Path, rows: list[dict[str, str]], *, truncated: bool) -> str:
-    answer = {"status": "ok", "truncated": truncated, "rows": rows}
+    answer = {
+        "status": "ok",
+        "truncated": truncated,
+        "rows": rows,
+        "matched": len(rows),
+    }
     reader = tmp_path / "reader.py"
-    reader.write_text(f"import json\nprint(json.dumps({answer!r}))\n")
+    reader.write_text(
+        "import json, sys\n"
+        f"answer = {answer!r}\n"
+        'answer["window_until"] = json.load(sys.stdin).get("until")\n'
+        "print(json.dumps(answer))\n"
+    )
     return f"{sys.executable} {reader}"
 
 
@@ -891,6 +930,7 @@ def _plan_after(
     )
     for _ in range(restarts + 1):
         assert queue.lease("q-a", "old-run")
+        assert queue.mark_started("q-a", "old-run")
         assert queue.complete("q-a", "old-run")
         if _ < restarts:
             assert queue.reopen("q-a", "crashed")
@@ -1006,9 +1046,24 @@ def test_a_crash_from_before_the_last_send_does_not_spend_the_re_send(
     rows = [
         _claim(now - timedelta(minutes=80)),
         _terminal(now - timedelta(minutes=70), "failed"),
+        # The re-send claimed: with no claim after it the send is held and its ticket, q-b's too, stays busy.
+        _claim(now - timedelta(minutes=50)),
     ]
     plan, store = _plan_after(tmp_path, capsys, rows, restarts=1)
     assert (plan.take, plan.gave_up) == (("q-b", "q-c", "q-d"), ())
+    assert _state(store) == "done"
+
+
+def test_a_crash_from_before_the_last_send_does_not_spend_the_re_send__an_unclaimed_re_send_holds_its_ticket(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    rows = [
+        _claim(now - timedelta(minutes=80)),
+        _terminal(now - timedelta(minutes=70), "failed"),
+    ]
+    plan, store = _plan_after(tmp_path, capsys, rows, restarts=1)
+    assert (plan.take, plan.gave_up) == (("q-c", "q-d"), ())
     assert _state(store) == "done"
 
 
@@ -1378,7 +1433,7 @@ def test_the_plan_reads_each_queued_key_once_not_once_per_question() -> None:
     )
     queue.enqueue_documents(lane_queue.read_lines(lines))
     store.loads.clear()
-    plan = lane_queue.plan_tick(
+    plan = plan_tick(
         queue, placer="run-1", room=5, claimed=set(), now=T0, bounds=BOUNDS
     )
     assert plan.leased == 5
@@ -1433,8 +1488,9 @@ def test_a_reopened_line_that_no_longer_passes_intake_is_refused_and_does_not_st
         }
     )
     assert queue.lease("q-old", "run-0")
+    assert queue.mark_started("q-old", "run-0")
     assert queue.complete("q-old", "run-0")
-    plan = lane_queue.plan_tick(
+    plan = plan_tick(
         HandlerFloorFillWorkQueue(
             store=queue._store,
             now=lambda: T0,

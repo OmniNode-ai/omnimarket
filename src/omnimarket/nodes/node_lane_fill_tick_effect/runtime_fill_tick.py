@@ -71,12 +71,14 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     LedgerRowBatch,
     ModelLaneRows,
     already_met_reader,
+    clear_told,
     empty_endings_reader,
     lane_rows,
     load_queue_config,
     placement_settings,
     runner_placer,
     running_tickets,
+    send_reader,
     store_secrets,
     with_store_limits,
 )
@@ -324,6 +326,10 @@ def lane_planner(
             no_host=lanes.no_host,
             host_state=lanes.host_state,
             runner_refused=lanes.runner_refused,
+            send_reader=send_reader(config["lane_rows"], env, now),
+            on_transition=batch.extend_one,
+            on_send_closed=report.closed_send,
+            on_holding=report.holding,
         )
 
     return plan
@@ -651,7 +657,7 @@ def main(
         )
         # Read before anything is leased: a pass that cannot read its parallel limit places nothing and says why.
         config = with_store_limits(config, env, limits_store)
-        batch = LedgerRowBatch(config, env, clock)
+        batch = LedgerRowBatch(config, env, clock, on_accepted=clear_told(queue))
         report = WaitingReport(
             queue,
             config,

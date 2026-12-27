@@ -30,6 +30,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from tests.nodes.node_lab_fill_temporal_effect.complete_reading import plan_tick
 
 pytestmark = pytest.mark.unit
 
@@ -142,7 +143,7 @@ class _Run:
             )
             # The stand-in takes no reader flags.
             config["lane_rows"]["command_args"] = []
-        plan = lane_queue.plan_tick(
+        plan = plan_tick(
             self.queue, placer="run-1", room=1, claimed=(), now=NOW, bounds=BOUNDS
         )
         monkeypatch.setattr(sys, "stdin", io.StringIO(plan.model_dump_json()))
