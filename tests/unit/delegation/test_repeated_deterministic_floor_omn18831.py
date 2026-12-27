@@ -6,17 +6,31 @@ import asyncio
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import pytest
 from pydantic import BaseModel
 
+from omnimarket.delegation.rubric import attempt_verdict
+from omnimarket.delegation.rubric.contract_loader import load_delegation_class_rubrics
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
+from omnimarket.handlers.routing import measured_correct_ceiling
 from omnimarket.handlers.routing.delegation_backend_resolution import (
     ModelResolvedDelegationBackend,
 )
 from omnimarket.inference.task_class_authority import load_task_class_authority
+from omnimarket.models.delegation.wire.model_attempt_rubric_verdict import (
+    ModelAttemptRubricVerdict,
+)
+from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
+    ModelDelegateSkillTerminalProjection,
+)
+from omnimarket.models.ranges import EnumRangeVerdict
+from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate_skill import (
+    ModelDelegateSkillRequest,
+    _response_from_result,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
     port_local_delegation_dispatch as port_mod,
 )
@@ -53,6 +67,9 @@ from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decis
 from omnimarket.nodes.node_llm_delegation_call_effect import (
     ModelLlmDelegationCallRequest,
     ModelLlmDelegationCallResult,
+)
+from omnimarket.nodes.node_work_ledger_delegation_mirror import (
+    HandlerWorkLedgerDelegationMirror,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("stub_provider_quota_reader")]
@@ -93,6 +110,7 @@ def _answer(
     cid: UUID,
     *,
     failed_rule: str | None = "compiles_without_errors",
+    also_failed: str | None = None,
     error: str = "MALFORMED: response does not compile as Python: invalid decimal literal",
     finish_reason: EnumProviderFinishReason = EnumProviderFinishReason.STOP,
     passed: bool = False,
@@ -128,14 +146,12 @@ def _answer(
         )
     )
     assert handler.workflows[cid].state is EnumDelegationState.INFERENCE_COMPLETED
-    evaluations = (
-        (
-            ModelQualityRuleEvaluation(
-                rule=failed_rule, enforcement="blocking", passed=False, detail=error
-            ),
+    evaluations = tuple(
+        ModelQualityRuleEvaluation(
+            rule=rule, enforcement="blocking", passed=False, detail=error
         )
-        if failed_rule is not None and not passed
-        else ()
+        for rule in (failed_rule, also_failed)
+        if rule is not None and not passed
     )
     if real_gate:
         result = delta(
@@ -200,6 +216,202 @@ def test_second_identical_floor_stops_and_names_class_after_state_roundtrip(
     assert len(attempts) == 2
     assert attempts[-1].acceptance_decision == "terminate"
     assert attempts[-1].acceptance_reason == "deterministic_floor_failed"
+
+
+def test_mirror_names_failed_checks_of_the_floor_the_service_gives_back(
+    ladder: tuple[hw.HandlerDelegationWorkflow, UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The service's own terminal, as the delegate skill reads it, names its rules in the record row (OMN-18925)."""
+    handler, cid = ladder
+    monkeypatch.setattr(
+        hw, "next_eligible_tier", lambda *_args, **_kwargs: "cheap_cloud"
+    )
+    first = _answer(handler, cid, also_failed="response_non_empty")
+    route = next(event for event in first if isinstance(event, ModelRoutingIntent))
+    second = _answer(
+        handler,
+        cid,
+        also_failed="response_non_empty",
+        tier=route.min_tier_name or "local",
+        model="other-model",
+    )
+    failed = next(event for event in second if isinstance(event, ModelDelegationFailed))
+
+    row = _row_of_give_back(cid, failed)
+
+    assert "failed_checks=compiles_without_errors,response_non_empty" in row
+
+
+def _row_of_give_back(cid: UUID, failed: ModelDelegationFailed) -> list[str]:
+    """The record row written from the service's terminal, read by the delegate skill."""
+    response = _response_from_result(
+        ModelDelegateSkillRequest(
+            prompt=_OPENING,
+            task_type="code_generation",
+            source="claude-code",
+            correlation_id=cid,
+        ),
+        {**failed.model_dump(mode="json"), "status": "failed"},
+        tenant_id=None,
+        queue_wait_ms=None,
+        execution_duration_ms=10,
+        budget_evidence=None,
+    )
+    terminal = ModelDelegateSkillTerminalProjection.from_payload(
+        response.model_dump(mode="json")
+    )
+    return HandlerWorkLedgerDelegationMirror().handle(terminal).rows.split(" | ")
+
+
+@pytest.mark.parametrize(
+    ("answer", "cell"),
+    [
+        (
+            {"also_failed": "response_non_empty"},
+            "failed_checks=compiles_without_errors,response_non_empty",
+        ),
+        (
+            {"failed_rule": "step_by_step_explanation"},
+            "failed_checks=step_by_step_explanation",
+        ),
+        ({"real_gate": True}, "failed_checks=compiles_without_errors"),
+    ],
+)
+def test_mirror_names_failed_checks_of_a_give_back_that_is_not_a_repeated_floor(
+    ladder: tuple[hw.HandlerDelegationWorkflow, UUID],
+    monkeypatch: pytest.MonkeyPatch,
+    answer: dict[str, Any],
+    cell: str,
+) -> None:
+    """One refused answer with no further model still names its checks (OMN-18925)."""
+    handler, cid = ladder
+    monkeypatch.setattr(hw, "tier_max_retries", lambda _tier: 0)
+    monkeypatch.setattr(hw, "next_eligible_tier", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(hw, "sibling_backend_available_in_tier", lambda *_a: None)
+    events = _answer(handler, cid, **answer)
+    failed = next(event for event in events if isinstance(event, ModelDelegationFailed))
+    assert failed.terminal_failure_reason != "repeated_deterministic_floor"
+    assert failed.failure_reason.startswith("pre_filter_rejected: ")
+
+    row = _row_of_give_back(cid, failed)
+
+    assert cell in row
+
+
+def test_mirror_names_failed_checks_of_a_give_back_by_the_reply_checks(
+    ladder: tuple[hw.HandlerDelegationWorkflow, UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The real gate refuses a reply by checks that are not rules (OMN-18925)."""
+    handler, _ = ladder
+    monkeypatch.setattr(hw, "tier_max_retries", lambda _tier: 0)
+    monkeypatch.setattr(hw, "next_eligible_tier", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(hw, "sibling_backend_available_in_tier", lambda *_a: None)
+    cid = uuid4()
+    handler.handle_delegation_request(
+        ModelDelegationRequest(
+            prompt="Why is the sky blue?",
+            task_type="research",
+            correlation_id=cid,
+            emitted_at=datetime.now(UTC),
+        )
+    )
+    handler.handle_routing_decision(
+        ModelRoutingDecision(
+            correlation_id=cid,
+            task_type="research",
+            selected_model="fixture-model",
+            selected_backend_id=uuid4(),
+            selected_backend_ref="backend-fixture-model",
+            endpoint_url="http://provider.invalid:8000",
+            cost_tier="low",
+            max_context_tokens=65536,
+            max_tokens=2048,
+            system_prompt="Answer the question.",
+            rationale="Controlled route.",
+            tier_name="local",
+        )
+    )
+    contract = handler.workflows[cid].effective_deliverable_contract
+    assert contract is not None
+    handler.handle_inference_response(
+        ModelInferenceResponseData(
+            correlation_id=cid,
+            content=f"{contract.render_start_marker}\nI cannot help with that request.",
+            model_used="fixture-model",
+            latency_ms=10,
+        )
+    )
+    result = delta(
+        ModelQualityGateInput(
+            correlation_id=cid,
+            task_type="research",
+            llm_response_content=handler.workflows[cid].inference_content or "",
+        )
+    )
+    assert not [e for e in result.rule_evaluations if not e.passed]
+    events = handler.handle_gate_result(result)
+    failed = next(event for event in events if isinstance(event, ModelDelegationFailed))
+
+    row = _row_of_give_back(cid, failed)
+
+    assert "failed_checks=WEAK_OUTPUT,REFUSAL" in row
+    assert "cannot" not in " | ".join(row)
+
+
+@pytest.mark.parametrize("above_ceiling", [False, True])
+@pytest.mark.parametrize("outcome", ["FAIL", "UNDETERMINED"])
+def test_mirror_names_failed_checks_of_a_give_back_by_the_class_scorer(
+    ladder: tuple[hw.HandlerDelegationWorkflow, UUID],
+    monkeypatch: pytest.MonkeyPatch,
+    above_ceiling: bool,
+    outcome: Literal["FAIL", "UNDETERMINED"],
+) -> None:
+    """The gate passes the answer and the class scorer refuses it (OMN-18925)."""
+    handler, cid = ladder
+    monkeypatch.setattr(hw, "tier_max_retries", lambda _tier: 0)
+    monkeypatch.setattr(hw, "next_eligible_tier", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(hw, "sibling_backend_available_in_tier", lambda *_a: None)
+    contract = load_delegation_class_rubrics()
+    monkeypatch.setattr(
+        hw,
+        "record_attempt_rubric_verdict",
+        lambda **_: ModelAttemptRubricVerdict(
+            rubric_version=contract.rubric_version,
+            task_class="code_generation",
+            outcome=outcome,
+            failed_criteria=("cites_sources",) if outcome == "FAIL" else (),
+            undetermined_criteria=("claims_traceable",),
+        ),
+    )
+    if above_ceiling:
+        monkeypatch.setattr(
+            measured_correct_ceiling,
+            "exceeds_measured_correct_ceiling",
+            lambda *_args: True,
+        )
+        monkeypatch.setattr(
+            measured_correct_ceiling,
+            "measured_correct_ceiling",
+            lambda *_args, **_kwargs: 5,
+        )
+    else:
+        raw = contract.model_dump(mode="json")
+        raw["false_pass_status"]["code_generation"] = EnumRangeVerdict.MET.value
+        decided = type(contract).model_validate(raw)
+        monkeypatch.setattr(attempt_verdict, "_load_contract", lambda: decided)
+    events = _answer(handler, cid, passed=True)
+    failed = next(event for event in events if isinstance(event, ModelDelegationFailed))
+    assert failed.failure_reason.startswith("rubric_failed: ")
+    assert ("above_measured_correct_ceiling" in failed.failure_reason) is above_ceiling
+
+    row = _row_of_give_back(cid, failed)
+
+    names = (
+        "cites_sources,claims_traceable" if outcome == "FAIL" else "claims_traceable"
+    )
+    assert f"failed_checks={names}" in row
 
 
 @pytest.mark.parametrize(

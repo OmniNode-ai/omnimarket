@@ -9,5 +9,7 @@ unclassified_red_class: product
 written_topic: onex.evt.omnimarket.pr-landing-watcher-facts-written.v1
 failed_topic: onex.evt.omnimarket.pr-landing-watcher-facts-failed.v1
 goal_judged_topic: onex.evt.omnimarket.pr-landing-goal-judged.v1
+# OMN-20866: required with the topic; journal or bus (bus also needs bus_lane or bootstrap_servers)
+goal_judged_publisher: journal
 floor_piece: 9
 watcher_max_age_seconds: 900

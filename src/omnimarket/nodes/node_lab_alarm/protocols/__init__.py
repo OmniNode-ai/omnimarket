@@ -17,6 +17,9 @@ from omnimarket.models.model_host_down import (
     ModelHostDownRequest,
 )
 from omnimarket.models.model_repo_write_io import ModelRepoWriteRunner
+from omnimarket.models.work_ledger_query.model_work_ledger_query import (
+    ModelWorkLedgerLateWriter,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby import (
     ModelDbPrimaryReading,
     ModelDbStandbySettings,
@@ -300,6 +303,13 @@ class ProjectionUnreadableError(Exception):
 class ProtocolProjectionNewestReader(Protocol):
     def newest(self, since: datetime) -> datetime | None:
         """The newest row_ts at or after ``since``, None when there is none; raises ProjectionUnreadableError."""
+        ...
+
+    def late_writers(
+        self, since: datetime, over_seconds: float
+    ) -> tuple[ModelWorkLedgerLateWriter, ...]:
+        """Per writer, the rows stored since ``since`` more than ``over_seconds`` after their own stamp;
+        raises ProjectionUnreadableError."""
         ...
 
 

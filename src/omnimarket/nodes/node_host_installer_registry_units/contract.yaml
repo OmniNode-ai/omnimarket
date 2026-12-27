@@ -122,6 +122,11 @@ command_line:
 # kept previous copy or live process names are removed; this many of the newest of them are kept besides (OMN-26097).
 branch_installs:
   extra_revisions_kept: 0
+# A project with a lock runs from <project>/.venvs/<fingerprint of lock, project file and interpreter>, built once, made
+# read-only and linked as <project>/.venv (OMN-28506). Each optional dependency group below that the project declares is
+# built into it.
+environment:
+  extras: [temporal]
 # The registry_module_tick units this node renders. Placeholders in `environment` values: {home}, {registry_root},
 # {workspace_config_root}, {plans_path}, {marketplace_root} (request inputs, refused when named and not given), and
 # {overlays_root}: the overlays directory of the clone the lab_hosts overlay declares for the host the request names
@@ -3935,6 +3940,9 @@ units:
     tick_no_sync: true
     # The landing controller tick and every fix worker it starts run inside this unit's cgroup and must outlive a restart
     # of the unit: with the default KillMode=control-group systemd SIGTERMs every process left in the cgroup (OMN-24448).
+    # The hand-written start guard ran uv sync into the live environment before each start. The worker now builds the
+    # environment of the present lock itself, and on a read-only environment that sync would stop the unit (OMN-28506).
+    retired_drop_ins: [one-sync-before-start.conf]
     kill_mode: process
     interpreter_candidates:
       - /usr/bin/python3.12

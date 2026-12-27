@@ -3,9 +3,6 @@
 # SPDX-License-Identifier: MIT
 """Balance the full-suite test shards by recorded duration (OMN-19684).
 
-History: the first design read a mutable ``actions/cache`` map and every shard
-collected the whole tree (OMN-19684), so shards spread 1.75-2.10x.
-
 The balancer input is now a committed record, ``config/test_file_durations.json``
 (test file -> seconds), identical on every runner. ``plan`` deals the test
 files of the tree to the shards longest-first (LPT), so a shard runs exactly

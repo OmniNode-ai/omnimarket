@@ -44,6 +44,7 @@ from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_po
 )
 from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_rotation import (
     ModelClaudeTokenRotationRequest,
+    ModelRotationMark,
     ModelRotationMarksRead,
     ModelRotationOverlay,
 )
@@ -321,7 +322,15 @@ def test_control_a_host_that_does_not_hold_the_marks_probes_nothing(
 ) -> None:
     probe = FakeProbe({LABEL: answer("ok")})
     rig = Rig(tmp_path, "h101", probe)
-    rig.revoke(LABEL, at=REVOKED_INSTANT)
+    # a mark copied from the source: its own host re-tests it, not this one
+    rig.pool.handle(
+        ModelClaudeTokenPoolRequest(
+            operation="sync_marks",
+            marks=(
+                ModelRotationMark(label=LABEL, revoked=True, revoked_at=REVOKED_STAMP),
+            ),
+        )
+    )
     result = rig.tick()
     assert result.revoke_recheck == "not_configured"
     assert result.revoke_rechecks == ()
