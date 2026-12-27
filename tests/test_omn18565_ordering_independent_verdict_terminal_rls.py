@@ -461,6 +461,9 @@ class TestTheConflictUpdateRefusalIsPinned:
     This is characterisation rather than a guard on our own code: it pins the
     PostgreSQL behaviour the whole ticket rests on, so a later reader can tell a
     fixed writer from a weakened policy. It must keep raising.
+
+    OMN-28615: the conflict is taken on the primary key, because the row key
+    (tenant_id, correlation_id) cannot collide across two tenants.
     """
 
     def test_a_cross_tenant_conflict_update_is_refused_with_using_expression(
@@ -470,9 +473,10 @@ class TestTheConflictUpdateRefusalIsPinned:
         with lane.admin.cursor() as cur:
             cur.execute(
                 f"INSERT INTO {TABLE} (correlation_id, tenant_id, timestamp) "
-                "VALUES (%s, %s::uuid, now())",
+                "VALUES (%s, %s::uuid, now()) RETURNING id",
                 (correlation_id, _HOUSE_UUID),
             )
+            row_id = cur.fetchone()[0]
         conn = psycopg2.connect(lane.writer_dsn)
         try:
             conn.autocommit = False
@@ -483,11 +487,11 @@ class TestTheConflictUpdateRefusalIsPinned:
                 with pytest.raises(psycopg2.errors.InsufficientPrivilege) as excinfo:
                     cur.execute(
                         f"INSERT INTO {TABLE} "
-                        "(correlation_id, tenant_id, timestamp) "
-                        "VALUES (%s, %s::uuid, now()) "
-                        "ON CONFLICT (correlation_id) DO UPDATE "
+                        "(id, correlation_id, tenant_id, timestamp) "
+                        "VALUES (%s, %s, %s::uuid, now()) "
+                        "ON CONFLICT (id) DO UPDATE "
                         "SET tenant_id = EXCLUDED.tenant_id",
-                        (correlation_id, _REAL_UUID),
+                        (row_id, correlation_id, _REAL_UUID),
                     )
             conn.rollback()
         finally:
@@ -512,9 +516,10 @@ class TestTheConflictUpdateRefusalIsPinned:
         with lane.admin.cursor() as cur:
             cur.execute(
                 f"INSERT INTO {TABLE} (correlation_id, tenant_id, timestamp) "
-                "VALUES (%s, %s::uuid, now())",
+                "VALUES (%s, %s::uuid, now()) RETURNING id",
                 (correlation_id, _REAL_UUID),
             )
+            row_id = cur.fetchone()[0]
         conn = psycopg2.connect(lane.writer_dsn)
         try:
             conn.autocommit = False
@@ -523,11 +528,12 @@ class TestTheConflictUpdateRefusalIsPinned:
                     "SELECT set_config('app.tenant_id', %s, true)", (_REAL_UUID,)
                 )
                 cur.execute(
-                    f"INSERT INTO {TABLE} (correlation_id, tenant_id, timestamp) "
-                    "VALUES (%s, %s::uuid, now()) "
-                    "ON CONFLICT (correlation_id) DO UPDATE "
+                    f"INSERT INTO {TABLE} "
+                    "(id, correlation_id, tenant_id, timestamp) "
+                    "VALUES (%s, %s, %s::uuid, now()) "
+                    "ON CONFLICT (id) DO UPDATE "
                     "SET tenant_id = EXCLUDED.tenant_id",
-                    (correlation_id, _REAL_UUID),
+                    (row_id, correlation_id, _REAL_UUID),
                 )
             conn.commit()
         finally:

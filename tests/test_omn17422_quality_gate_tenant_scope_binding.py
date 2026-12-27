@@ -427,6 +427,8 @@ class TestAsyncWriterBindsOneTenantToBothHalvesOfThePolicy:
         sql = str(call.args[0])
         insert_columns, update_clause = sql.split("ON CONFLICT", 1)
         # RETURNING reads columns; it does not overwrite them.
+        # OMN-28615: the conflict target names tenant_id; only SET rewrites.
+        update_clause = update_clause.split(" DO UPDATE SET ", 1)[1]
         update_clause = update_clause.split(" RETURNING ", 1)[0]
         assert "tenant_id" in insert_columns, (
             "the proposed INSERT row must NAME its tenant -- Postgres evaluates "
@@ -696,7 +698,7 @@ class TestRealPostgresRlsRefusesTheUnboundWriteAndAcceptsTheBoundOne:
                 await runner.db.execute(
                     "INSERT INTO delegation_events "
                     "(correlation_id, quality_gate_passed) VALUES ($1, $2) "
-                    "ON CONFLICT (correlation_id) DO UPDATE SET "
+                    "ON CONFLICT (tenant_id, correlation_id) DO UPDATE SET "
                     "quality_gate_passed = EXCLUDED.quality_gate_passed",
                     correlation_id,
                     True,
@@ -722,7 +724,7 @@ class TestRealPostgresRlsRefusesTheUnboundWriteAndAcceptsTheBoundOne:
                 await runner.db.execute(
                     "INSERT INTO delegation_events "
                     "(correlation_id, quality_gate_passed) VALUES ($1, $2) "
-                    "ON CONFLICT (correlation_id) DO UPDATE SET "
+                    "ON CONFLICT (tenant_id, correlation_id) DO UPDATE SET "
                     "quality_gate_passed = EXCLUDED.quality_gate_passed",
                     correlation_id,
                     True,

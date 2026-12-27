@@ -611,7 +611,7 @@ class TestRedProofFixtures:
             with pytest.raises(asyncpg.exceptions.DataError):
                 await runner._dynamic_upsert(
                     table="delegation_events",
-                    conflict_key="correlation_id",
+                    conflict_key="tenant_id,correlation_id",
                     row=bad_row,
                 )
             rows = await admin_conn.fetch(
@@ -636,7 +636,7 @@ class TestRedProofFixtures:
             }
             await runner._dynamic_upsert(
                 table="delegation_events",
-                conflict_key="correlation_id",
+                conflict_key="tenant_id,correlation_id",
                 row=good_row,
             )
             row = await admin_conn.fetchrow(
@@ -737,11 +737,12 @@ class TestRedProofFixtures:
                 "delegated_to": "local-runtime",
                 "timestamp": datetime.now(tz=UTC),
                 "nonexistent_column_omn15909": "value",
+                "tenant_id": str(HOUSE_TENANT_UUID),
             }
             with pytest.raises(asyncpg.exceptions.UndefinedColumnError):
                 await runner._dynamic_upsert(
                     table="delegation_events",
-                    conflict_key="correlation_id",
+                    conflict_key="tenant_id,correlation_id",
                     row=bad_row,
                 )
             rows = await admin_conn.fetch(
@@ -767,7 +768,7 @@ class TestRedProofFixtures:
             }
             await runner._dynamic_upsert(
                 table="delegation_events",
-                conflict_key="correlation_id",
+                conflict_key="tenant_id,correlation_id",
                 row=good_row,
             )
             rows = await admin_conn.fetch(
@@ -1070,6 +1071,9 @@ class TestRlsWriteContextResolver:
                 "task_type": "code-review",
                 "delegated_to": "local-runtime",
                 "timestamp": datetime.now(tz=UTC),
+                # OMN-28615: tenant_id is part of the conflict key, so an
+                # unnamed row carries it as NULL to reach Postgres.
+                "tenant_id": None,
             }
             # WHICH refusal is Postgres' choice of the first constraint it
             # reaches, and both are correct. Under the policy, WITH CHECK is
@@ -1087,7 +1091,7 @@ class TestRlsWriteContextResolver:
             ):
                 await runner._dynamic_upsert(
                     table="delegation_events",
-                    conflict_key="correlation_id",
+                    conflict_key="tenant_id,correlation_id",
                     row=row,
                 )
             landed = await admin_conn.fetch(
@@ -1115,7 +1119,9 @@ class TestRlsWriteContextResolver:
                 "tenant_id": str(HOUSE_TENANT_UUID),
             }
             await runner._dynamic_upsert(
-                table="delegation_events", conflict_key="correlation_id", row=row
+                table="delegation_events",
+                conflict_key="tenant_id,correlation_id",
+                row=row,
             )
             landed = await admin_conn.fetch(
                 "SELECT tenant_id FROM delegation_events WHERE correlation_id = $1",
