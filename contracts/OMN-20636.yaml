@@ -5,6 +5,14 @@ summary: "Adds the PR handoff orchestrator, decision compute and ledger effect n
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn20636-landing-scope-setting-tests:
+      - label: AC6
+        criterion_hash: "0cdf459ff1b1476ced7e4c23ac84c49b2dd74050bccbf0038ae865516ab24372"
+        proposed_by: "lane=devhealth-2225"
+        accepted_by: "lane=q-fwread9313-0013"
+        accepted_at: "2026-12-27T00:45:15Z"
 requirements:
   - id: "req-pr-handoff-over-the-bus"
     statement: "PR handoff runs over the bus, decided by a mechanical orchestrator on the PR watcher's observations. The criterion below is labeled AC1 so the binding item can claim it through binds_ac."
