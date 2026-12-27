@@ -329,6 +329,8 @@ class EnumLiveWriteRefusal(StrEnum):
 class EnumApprovalEntryState(StrEnum):
     APPROVED = "approved"
     CLAIMED = "claimed"
+    # Written before the one request leaves; with no answer it stays, and nothing sends or frees it.
+    SENDING = "sending"
     USED = "used"
 
 
@@ -356,7 +358,7 @@ class ModelSprintCloserApprovalEntry(BaseModel):
             if any(part is not None for part in claim):
                 raise ValueError("an approved entry holds no claim")
         elif not all(claim):
-            raise ValueError("a claimed or used entry names its whole claim")
+            raise ValueError("a claimed, sending or used entry names its whole claim")
         return self
 
 
@@ -382,6 +384,19 @@ class ModelCloseReport(BaseModel):
     acknowledged: bool = False
     changed_by_run: bool = False
     observed_done: bool | None = None
+    unknown_outcome: bool = False
+    detail: str = ""
+
+
+class ModelCloseReady(BaseModel):
+    """A claimed run's answer that its ticket may close. It permits nothing: only the dispatch's own commit does."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_id: str = Field(min_length=1)
+    ticket_state: str
+    verdict: ModelCloserVerdictCounts | None = None
+    verdict_home: str = Field(min_length=1)
 
 
 class ModelSprintCloserLiveApproval(BaseModel):
@@ -423,9 +438,6 @@ class ModelLiveWriteRequest(BaseModel):
     ticket_id: str
     approval: ModelLiveApprovalReading | None = None
     claim_required: bool = False
-    claim: ModelCloseClaim | None = None
-    operation: str = ""
-    now: AwareDatetime | None = None
 
 
 class ModelLiveWriteDecision(BaseModel):
@@ -485,6 +497,7 @@ class ModelTicketOutcome(BaseModel):
         description="Why a live run made no further write for this ticket; None when nothing was refused.",
     )
     write_refusal_detail: str | None = None
+    close_ready: ModelCloseReady | None = None
     close_report: ModelCloseReport | None = Field(
         default=None, description="Set for a claimed run only."
     )

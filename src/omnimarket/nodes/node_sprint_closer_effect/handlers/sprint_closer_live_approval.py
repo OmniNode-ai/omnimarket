@@ -62,28 +62,6 @@ def claim_hold_refusal(
     return None
 
 
-def _decide_claimed_write(
-    request: ModelLiveWriteRequest, approval: ModelLiveApprovalReading
-) -> ModelLiveWriteDecision:
-    """A claim allows one request, the transition of its own ticket; nothing else leaves."""
-    claim = request.claim
-    refusal: tuple[EnumLiveWriteRefusal, str] | None
-    if claim is None or request.now is None:
-        refusal = EnumLiveWriteRefusal.CLAIM_REQUIRED, "a live close needs a claim"
-    elif request.operation != "transition":
-        refusal = (
-            EnumLiveWriteRefusal.REQUEST_ALREADY_SENT,
-            "the claim allows the one state change and no other request",
-        )
-    else:
-        refusal = claim_hold_refusal(approval, claim, request.ticket_id, request.now)
-    if refusal is None:
-        return ModelLiveWriteDecision(write=True, refusal=None, detail="")
-    return ModelLiveWriteDecision(
-        write=False, refusal=refusal[0], detail=f"{request.ticket_id}: {refusal[1]}"
-    )
-
-
 def decide_live_write(request: ModelLiveWriteRequest) -> ModelLiveWriteDecision:
     if request.dry_run:
         return ModelLiveWriteDecision(write=False, refusal=None, detail="")
@@ -115,7 +93,11 @@ def decide_live_write(request: ModelLiveWriteRequest) -> ModelLiveWriteDecision:
         )
     if request.ticket_id in approval.approved_ticket_ids:
         if request.claim_required:
-            return _decide_claimed_write(request, approval)
+            return ModelLiveWriteDecision(
+                write=False,
+                refusal=EnumLiveWriteRefusal.CLAIM_REQUIRED,
+                detail=f"{request.ticket_id}: a live close sends only through the claim's dispatch",
+            )
         return ModelLiveWriteDecision(write=True, refusal=None, detail="")
     number = request.ticket_id.rsplit("-", 1)[-1]
     if number and any(number in entry for entry in approval.approved_ticket_ids):

@@ -6,14 +6,20 @@ The starter reads the grant and its revision and makes one compare-and-write on 
 this ticket's entry goes from approved to claimed, with the run, the time and the grant's ``valid_until`` copied. The
 claim stands only when the store answers committed, not replayed, under that write id and record, one revision on. Any
 other answer, a lost one included, is no claim: no run starts and the write is not tried again. So a withdrawal stored
-before the claim always wins. The closer itself has no write on the approval.
+before the claim always wins. The closer itself has no write on the approval, and its claimed run sends nothing.
+
+The one request leaves through ``dispatch_claimed_close``, in the starter: it writes the entry to sending by its own
+compare-and-write and sends in the same call. Only that call's fresh commit lets it send, once. With no terminal that
+says completed the entry stays sending, the outcome is unknown, and nothing sends again or frees it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import asyncio
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Protocol, runtime_checkable
+from uuid import uuid4
 
 from omnimarket.models.overlay_store import (
     EnumOverlayWriteOutcome,
@@ -22,12 +28,26 @@ from omnimarket.models.overlay_store import (
     ModelOverlayWriteReply,
     document_digest,
 )
+from omnimarket.models.scm import ModelScmTerminal
+from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
+    DoneVerdictStore,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_live_approval import (
+    claim_hold_refusal,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
+    ticket_payload,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_approval import (
     SETTING_ID,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumApprovalEntryState,
     ModelCloseClaim,
+    ModelCloseReady,
+    ModelCloseReport,
+    ModelLiveApprovalReading,
     ModelSprintCloserApprovalEntry,
     ModelSprintCloserLiveApproval,
 )
@@ -204,5 +224,154 @@ async def mark_claim_used(
             now=now,
         )
     except CloseClaimRefusedError:
+        return False
+    return True
+
+
+async def _ticket_state(
+    port: Callable[[ModelTicketWriteRequest], ModelScmTerminal],
+    ticket_id: str,
+    lane: str,
+) -> str | None:
+    """The ticket's state read through the port now; None when it was not read."""
+    request = ModelTicketWriteRequest.model_validate(
+        {
+            **ticket_payload("read", ticket_id),
+            "correlation_id": uuid4(),
+            "requested_by_lane": lane,
+        }
+    )
+    try:
+        terminal = await asyncio.to_thread(port, request)
+        if terminal.failed or terminal.payload.get("outcome") != "completed":
+            return None
+        result = terminal.payload.get("result")
+        state = result.get("ticket_status") if isinstance(result, Mapping) else None
+    except Exception:  # a read that fails is unread
+        return None
+    return state if isinstance(state, str) and state else None
+
+
+async def dispatch_claimed_close(
+    store: ProtocolClaimStore,
+    port: Callable[[ModelTicketWriteRequest], ModelScmTerminal],
+    claim: ModelCloseClaim,
+    ready: ModelCloseReady,
+    *,
+    verdicts: DoneVerdictStore,
+    verdict_home: str,
+    clock: Callable[[], datetime],
+    lane: str,
+) -> ModelCloseReport:
+    """Use ``claim`` up and send its one state change, in this one call. ``port`` publishes once and never resends."""
+    ticket_id = claim.ticket_id
+
+    def refused(why: str, **facts: object) -> ModelCloseReport:
+        return ModelCloseReport.model_validate({"detail": why, **facts})
+
+    if ready.ticket_id != ticket_id:
+        return refused("the ready answer names another ticket")
+    if ready.verdict_home != verdict_home:
+        return refused("the run recorded its verdicts in another state directory")
+    before = await _ticket_state(port, ticket_id, lane)
+    if before is None:
+        return refused("the ticket was not read")
+    if before == "Done":
+        return refused("the ticket reads Done already", observed_done=True)
+    if before != ready.ticket_state:
+        return refused(f"the ticket moved to {before} after it was judged")
+    try:
+        revision, held = await _read_grant(store)
+        reading = ModelLiveApprovalReading(
+            approved_ticket_ids=held.approved_ticket_ids, entries=held.entries
+        )
+    except Exception as exc:  # unread: nothing is committed and nothing is sent
+        return refused(f"the approval was not read ({type(exc).__name__})")
+    hold = claim_hold_refusal(reading, claim, ticket_id, clock())
+    if hold is not None:
+        return refused(hold[1])
+    entry = held.entries[ticket_id]
+    previous = verdicts.read(ticket_id)
+    verdicts.put(ticket_id, ready.verdict)
+    try:
+        await _write_entry(
+            store,
+            held=held,
+            ticket_id=ticket_id,
+            entry=entry.model_copy(update={"state": EnumApprovalEntryState.SENDING}),
+            based_on_revision=revision,
+            write_id=str(uuid4()),
+            now=clock(),
+        )
+    except CloseClaimRefusedError as exc:
+        verdicts.put(ticket_id, previous)
+        return refused(str(exc))
+    if clock() >= claim.valid_until:
+        verdicts.put(ticket_id, previous)
+        return refused("the claim expired at its commit; nothing was sent")
+    request = ModelTicketWriteRequest.model_validate(
+        {
+            **ticket_payload("transition", ticket_id, state="Done"),
+            "correlation_id": uuid4(),
+            "requested_by_lane": lane,
+        }
+    )
+    try:
+        terminal = await asyncio.to_thread(port, request)
+    except Exception as exc:  # no terminal: the write may still happen
+        return refused(
+            f"no answer ({type(exc).__name__}); the claim stays sending",
+            requested=True,
+            unknown_outcome=True,
+        )
+    completed = not terminal.failed and terminal.payload.get("outcome") == "completed"
+    after = await _ticket_state(port, ticket_id, lane)
+    # A completed answer keeps the new record even where the ticket does not read Done yet.
+    if not completed and after is not None and after != "Done":
+        verdicts.put(ticket_id, previous)
+    if not completed:
+        return refused(
+            "the write node did not say completed; the claim stays sending",
+            requested=True,
+            unknown_outcome=True,
+            observed_done=None if after is None else after == "Done",
+        )
+    detail = "" if await _mark_sent_used(store, claim, clock) else "not marked used"
+    return ModelCloseReport(
+        requested=True,
+        acknowledged=True,
+        changed_by_run=after == "Done",
+        observed_done=None if after is None else after == "Done",
+        detail=detail,
+    )
+
+
+async def _mark_sent_used(
+    store: ProtocolClaimStore,
+    claim: ModelCloseClaim,
+    clock: Callable[[], datetime],
+) -> bool:
+    """sending to used, only while the held entry is still this claim's."""
+    try:
+        revision, held = await _read_grant(store)
+        entry = held.entries.get(claim.ticket_id)
+        if (
+            entry is None
+            or entry.state is not EnumApprovalEntryState.SENDING
+            or entry.claim_write_id != claim.write_id
+        ):
+            return False
+        await _write_entry(
+            store,
+            held=held,
+            ticket_id=claim.ticket_id,
+            entry=entry.model_copy(update={"state": EnumApprovalEntryState.USED}),
+            based_on_revision=revision,
+            write_id=str(uuid4()),
+            now=clock(),
+        )
+    except (
+        Exception
+    ):  # the request is answered; the entry staying sending sends nothing
         return False
     return True

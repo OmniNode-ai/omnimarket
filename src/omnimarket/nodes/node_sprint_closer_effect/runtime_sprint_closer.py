@@ -16,6 +16,7 @@ import asyncio
 import json
 import os
 import sys
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -23,6 +24,7 @@ from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 import yaml
+from omnibase_infra.event_bus.models.config import ModelKafkaEventBusConfig
 
 if TYPE_CHECKING:
     from temporalio.client import Client
@@ -31,6 +33,7 @@ from omnimarket.handlers.overlay_store import customer_path_settings
 from omnimarket.models.runtime_proof.model_runtime_proof_close import (
     ModelProofCloseRequest,
 )
+from omnimarket.models.scm import ModelScmTerminal
 from omnimarket.models.temporal_run_bounds import (
     DEFAULT_EXECUTION_TIMEOUT,
     schedule_execution_timeout,
@@ -39,6 +42,7 @@ from omnimarket.models.ticket_closer import (
     ModelCloserCandidate,
     ModelCloserVerifyReading,
 )
+from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
 from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_run_verdict import (
     CloserRunVerdict,
 )
@@ -53,11 +57,17 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_claim imp
     ProtocolClaimStore,
     claim_close,
     claim_workflow_id,
+    dispatch_claimed_close,
     mark_claim_used,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
+    DoneVerdictStore,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
+    BusTicketCall,
     LiveSprintCloserSources,
     live_sources_from_env,
+    verdict_home_id,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_approval import (
     CLAIM_POINT,
@@ -66,6 +76,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_ap
     StrictApprovalReader,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+    ModelCloseReady,
     ModelSprintCloserPlan,
     ModelSprintCloserRunResult,
     readings_owed_of,
@@ -246,10 +257,14 @@ async def close_once(
     queue: str,
     plan: ModelSprintCloserPlan,
     ticket_id: str,
+    *,
+    port: Callable[[ModelTicketWriteRequest], ModelScmTerminal],
+    state_dir: Path,
 ) -> dict[str, object]:
-    """The one live entry point: claim the stored grant, start the claim's one run, and mark the claim used.
+    """The one live entry point: claim the stored grant, start the claim's one run, and send what it allows.
 
-    No claim means no run and no second try. The claim is marked used after the run ended, whatever it did.
+    No claim means no run and no second try. The run sends nothing; where it answers ready, the dispatch here commits
+    the claim to sending and sends once. A claim that was not sent is marked used, whatever the run did.
     """
     from temporalio.common import WorkflowIDReusePolicy
 
@@ -269,8 +284,9 @@ async def close_once(
     )
     workflow_id = claim_workflow_id(claim)
     report: dict[str, object] = {"workflow_id": workflow_id}
+    ready: ModelCloseReady | None = None
     try:
-        report["result"] = await client.execute_workflow(
+        answered = await client.execute_workflow(
             WORKFLOW_NAME,
             claimed.model_dump_json(),
             id=workflow_id,
@@ -278,8 +294,27 @@ async def close_once(
             id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
             execution_timeout=DEFAULT_EXECUTION_TIMEOUT,
         )
+        report["result"] = answered
+        result = ModelSprintCloserRunResult.model_validate_json(answered)
+        ready = next(
+            (o.close_ready for o in result.outcomes if o.ticket_id == ticket_id), None
+        )
     except Exception as exc:  # the outcome is unknown; the claim is still spent
         report["unknown_outcome"] = f"{type(exc).__name__}: {exc}"[:300]
+    if ready is not None:
+        sent = await dispatch_claimed_close(
+            store,
+            port,
+            claim,
+            ready,
+            verdicts=DoneVerdictStore(state_dir),
+            verdict_home=verdict_home_id(state_dir),
+            clock=lambda: datetime.now(UTC),
+            lane="sprint-closer-run-starter",
+        )
+        report["dispatch"] = sent.model_dump(mode="json")
+        if sent.unknown_outcome:
+            report["unknown_outcome"] = sent.detail
     report["marked_used"] = await mark_claim_used(
         store, claim, write_id=str(uuid4()), now=datetime.now(UTC)
     )
@@ -373,13 +408,29 @@ def main(argv: list[str] | None = None) -> int:
         store = _claim_store()
         if store is None:
             ap.error("close-once needs a declared settings store that holds the claim")
+        if ModelKafkaEventBusConfig.default().max_retry_attempts:
+            ap.error(
+                "close-once needs publish resends off (KAFKA_MAX_RETRY_ATTEMPTS): "
+                "a resent publish is a second request"
+            )
+        # The worker's own state directory, resolved by the function that builds the worker's sources.
+        linear = live_sources_from_env(_home_root(ap, args.home_root)).linear
+        state_dir = linear.state_dir
         plan = build_plan(
             cfg, dry_run=True, trigger="manual", actor=args.actor, tickets=None
         )
 
         async def _close() -> dict[str, object]:
             client = await _client(target, args.namespace)
-            return await close_once(client, store, queue, plan, args.ticket[0])
+            return await close_once(
+                client,
+                store,
+                queue,
+                plan,
+                args.ticket[0],
+                port=BusTicketCall().publisher(),
+                state_dir=state_dir,
+            )
 
         try:
             report = asyncio.run(_close())

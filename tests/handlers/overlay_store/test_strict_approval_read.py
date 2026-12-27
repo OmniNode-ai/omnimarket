@@ -989,44 +989,6 @@ def test_one_claim_one_request_refuses_an_expired_grant(store: Any) -> None:
     assert "expired" in refused_claim(store, now=datetime(2100, 1, 1, tzinfo=UTC))
 
 
-def test_one_claim_one_request_is_over_at_the_moment_the_grant_ends(
-    store: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    grant_at_seven(store)
-    declare(monkeypatch, store)
-    taken = claim(store)
-    recording = Recording()
-    ending = claimed_call(taken, recording, tmp_path, clock=lambda: taken.valid_until)
-    assert transition(ending) == "claim_expired"
-    assert recording.sent == []
-
-
-class Recording:
-    """The stand-in of the ticket system: counts what left, and may never answer or die with the worker."""
-
-    def __init__(self, then: BaseException | None = None) -> None:
-        self.sent: list[str] = []
-        self.then = then
-
-    def __call__(self, request: Any) -> Any:
-        from omnimarket.models.scm import ModelScmTerminal
-
-        self.sent.append(request.operation.value)
-        if self.then is not None:
-            raise self.then
-        return ModelScmTerminal.model_construct(
-            failed=False, payload={"outcome": "completed", "result": {}}
-        )
-
-
-def claimed_call(
-    taken: Any, recording: Recording, latch: Path, **more: Any
-) -> BusTicketCall:
-    return BusTicketCall(
-        call=recording, claim=taken, claim_required=True, latch_dir=latch, **more
-    )
-
-
 def transition(call: BusTicketCall, ticket: str = TICKET) -> str:
     """The refusal of one state change, or an empty text when it was sent."""
     try:
@@ -1043,114 +1005,342 @@ def transition(call: BusTicketCall, ticket: str = TICKET) -> str:
     return ""
 
 
-def test_one_claim_one_request_sends_once_and_nothing_else(
-    store: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    grant_at_seven(store)
-    declare(monkeypatch, store)
-    taken = claim(store)
-    recording = Recording()
-    call = claimed_call(taken, recording, tmp_path)
-    assert transition(call) == ""
-    assert transition(call) == "request_already_sent"
-    with pytest.raises(LiveWriteRefusedError):
-        write(call)
-    # A second worker and a restarted one, holding the same claim.
-    assert transition(claimed_call(taken, recording, tmp_path)) == (
-        "request_already_sent"
-    )
-    assert recording.sent == ["transition"]
+class Recording:
+    """The stand-in of the ticket system behind the port: counts what left, and may never answer or die."""
+
+    def __init__(
+        self,
+        then: BaseException | None = None,
+        *,
+        state: str = "In Review",
+        fails: bool = False,
+        moves: bool = True,
+    ) -> None:
+        self.sent: list[str] = []
+        self.then = then
+        self.state = state
+        self.fails = fails
+        self.moves = moves
+
+    def __call__(self, request: Any) -> Any:
+        from omnimarket.models.scm import ModelScmTerminal
+
+        if request.operation.value == "read":
+            return ModelScmTerminal.model_construct(
+                failed=False,
+                payload={
+                    "outcome": "completed",
+                    "result": {"ticket_status": self.state},
+                },
+            )
+        self.sent.append(request.operation.value)
+        if self.then is not None:
+            raise self.then
+        if self.fails:
+            return ModelScmTerminal.model_construct(
+                failed=True, payload={"outcome": "failed"}
+            )
+        if self.moves:
+            self.state = "Done"
+        return ModelScmTerminal.model_construct(
+            failed=False, payload={"outcome": "completed", "result": {}}
+        )
 
 
-@pytest.mark.parametrize(
-    "lost",
-    [KeyboardInterrupt(), "no-answer"],
-    ids=["worker-killed", "lost-answer"],
-)
-def test_one_claim_one_request_is_never_sent_again(
-    lost: Any, store: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def lost_answer() -> BaseException:
     from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_call import (
         TicketBusCallError,
     )
 
-    if lost == "no-answer":
-        lost = TicketBusCallError("no terminal")
-        lost.__cause__ = TimeoutError()
+    error = TicketBusCallError("no terminal")
+    error.__cause__ = TimeoutError()
+    return error
+
+
+def verdict_counts(failed: int = 0) -> Any:
+    from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
+
+    return ModelCloserVerdictCounts(
+        total_checks=2,
+        verified_count=2 - failed,
+        failed_count=failed,
+        non_probative_count=0,
+        behavior_proving_count=2,
+    )
+
+
+def ready_for(taken: Any, state_dir: Path, **more: Any) -> Any:
+    from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+        ModelCloseReady,
+    )
+
+    values: dict[str, Any] = {
+        "ticket_id": taken.ticket_id,
+        "ticket_state": "In Review",
+        "verdict": verdict_counts(),
+        "verdict_home": sources_module.verdict_home_id(state_dir),
+        **more,
+    }
+    return ModelCloseReady(**values)
+
+
+async def dispatch_async(
+    store: Any,
+    port: Any,
+    taken: Any,
+    state_dir: Path,
+    *,
+    ready: Any = None,
+    clock: Any = None,
+) -> Any:
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_claim import (
+        dispatch_claimed_close,
+    )
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
+        DoneVerdictStore,
+    )
+
+    return await dispatch_claimed_close(
+        store,
+        port,
+        taken,
+        ready or ready_for(taken, state_dir),
+        verdicts=DoneVerdictStore(state_dir),
+        verdict_home=sources_module.verdict_home_id(state_dir),
+        clock=clock or (lambda: datetime.now(UTC)),
+        lane="test",
+    )
+
+
+def dispatch(*args: Any, **more: Any) -> Any:
+    return asyncio.run(dispatch_async(*args, **more))
+
+
+def recorded_verdict(state_dir: Path) -> Any:
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
+        DoneVerdictStore,
+    )
+
+    return DoneVerdictStore(state_dir).read(TICKET)
+
+
+def test_one_claim_one_request_sends_once_and_settles_used(
+    store: Any, tmp_path: Path
+) -> None:
     grant_at_seven(store)
-    declare(monkeypatch, store)
     taken = claim(store)
-    recording = Recording(lost)
-    expected = (
-        KeyboardInterrupt if isinstance(lost, KeyboardInterrupt) else RuntimeError
+    port = Recording()
+    report = dispatch(store, port, taken, tmp_path)
+    assert (report.requested, report.acknowledged, report.changed_by_run) == (
+        True,
+        True,
+        True,
     )
-    with pytest.raises(expected):
-        transition(claimed_call(taken, recording, tmp_path))
-    assert transition(claimed_call(taken, recording, tmp_path)) == (
-        "request_already_sent"
+    assert stored(store)["state"] == "used"
+    assert recorded_verdict(tmp_path) == verdict_counts()
+    # A second starter, a restart and another workflow server hold the same claim.
+    port.state = "In Review"
+    again = dispatch(store, port, taken, tmp_path)
+    assert (again.requested, again.detail) == (False, "the held entry is used")
+    assert port.sent == ["transition"]
+
+
+def test_one_claim_one_request_goes_to_one_of_two_calls_at_once(
+    store: Any, tmp_path: Path
+) -> None:
+    grant_at_seven(store)
+    taken = claim(store)
+    port = Recording(moves=False)
+
+    async def both() -> list[Any]:
+        read = asyncio.Barrier(2)
+
+        class Together(Between):
+            async def read_current(self, overlay_id: str) -> Any:
+                held = await self.store.read_current(overlay_id)
+                if self.then is None:
+                    self.then = "read"
+                    await read.wait()
+                return held
+
+        return await asyncio.gather(
+            dispatch_async(Together(store, None), port, taken, tmp_path),
+            dispatch_async(Together(store, None), port, taken, tmp_path),
+        )
+
+    reports = asyncio.run(both())
+    assert sorted(r.requested for r in reports) == [False, True]
+    assert port.sent == ["transition"]
+
+
+@pytest.mark.parametrize("lost", ["worker-killed", "lost-answer", "failed-terminal"])
+def test_one_claim_one_request_is_never_sent_again(
+    lost: str, store: Any, tmp_path: Path
+) -> None:
+    grant_at_seven(store)
+    taken = claim(store)
+    port = Recording(
+        KeyboardInterrupt()
+        if lost == "worker-killed"
+        else lost_answer()
+        if lost == "lost-answer"
+        else None,
+        fails=lost == "failed-terminal",
     )
-    assert recording.sent == ["transition"]
+    if lost == "worker-killed":
+        with pytest.raises(KeyboardInterrupt):
+            dispatch(store, port, taken, tmp_path)
+    else:
+        report = dispatch(store, port, taken, tmp_path)
+        assert (report.requested, report.unknown_outcome) == (True, True)
+    assert stored(store)["state"] == "sending"
+    port.then, port.fails = None, False
+    assert dispatch(store, port, taken, tmp_path).requested is False
+    assert mark_used(store, taken) is False
+    assert "sending" in refused_claim(store)
+    assert stored(store)["state"] == "sending"
+    assert port.sent == ["transition"]
 
 
 @pytest.mark.parametrize(
-    ("changed", "refusal"),
+    ("fails", "answer", "moves", "kept"),
     [
-        ({"run_id": "run-b"}, "claim_not_held"),
-        ({"write_id": "another"}, "claim_not_held"),
-        ({"ticket_id": "OMN-456"}, "claim_not_held"),
-        ({"grant_revision": 6}, "claim_not_held"),
+        (True, None, True, False),
+        (False, "lost", True, True),
+        (False, None, False, True),
     ],
-    ids=["another-run", "another-write", "another-ticket", "another-grant"],
+    ids=["failed-terminal-not-done", "no-terminal", "completed-read-not-done-yet"],
 )
-def test_one_claim_one_request_serves_its_own_claim_alone(
-    changed: dict[str, Any],
-    refusal: str,
+def test_one_claim_one_request_keeps_the_verdict_while_the_write_may_happen(
+    fails: bool,
+    answer: str | None,
+    moves: bool,
+    kept: bool,
     store: Any,
-    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     grant_at_seven(store)
-    declare(monkeypatch, store)
+    taken = claim(store)
+    port = Recording(lost_answer() if answer else None, fails=fails, moves=moves)
+    dispatch(store, port, taken, tmp_path)
+    assert (recorded_verdict(tmp_path) is not None) is kept
+
+
+@pytest.mark.parametrize(
+    ("changed", "why"),
+    [
+        ({"run_id": "run-b"}, "the held claim is another one"),
+        ({"write_id": "another"}, "the held claim is another one"),
+        ({"grant_revision": 6}, "the held claim is another one"),
+        ({"ticket_id": "OMN-456"}, "the approval was withdrawn"),
+    ],
+    ids=["run", "write-id", "revision", "ticket"],
+)
+def test_one_claim_one_request_serves_its_own_claim_alone(
+    changed: dict[str, Any], why: str, store: Any, tmp_path: Path
+) -> None:
+    grant_at_seven(store)
     taken = claim(store).model_copy(update=changed)
-    recording = Recording()
-    assert transition(claimed_call(taken, recording, tmp_path)) == refusal
-    assert recording.sent == []
+    port = Recording()
+    report = dispatch(store, port, taken, tmp_path)
+    assert report.detail == why
+    assert port.sent == []
 
 
 def test_one_claim_one_request_stops_at_expiry_use_and_withdrawal(
-    store: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    store: Any, tmp_path: Path
 ) -> None:
     grant_at_seven(store)
-    declare(monkeypatch, store)
     taken = claim(store)
-    recording = Recording()
-    late = claimed_call(
-        taken, recording, tmp_path, clock=lambda: datetime(2100, 1, 1, tzinfo=UTC)
-    )
-    assert transition(late) == "claim_expired"
+    port = Recording()
+    late = dispatch(store, port, taken, tmp_path, clock=lambda: taken.valid_until)
+    assert late.detail == "the claim has expired"
     assert mark_used(store, taken) is True
-    assert stored(store)["state"] == "used"
-    assert transition(claimed_call(taken, recording, tmp_path)) == "claim_not_held"
+    assert dispatch(store, port, taken, tmp_path).detail == "the held entry is used"
     asyncio.run(put(store, [], {}))
-    assert transition(claimed_call(taken, recording, tmp_path)) == "approval_empty"
-    assert recording.sent == []
+    assert dispatch(store, port, taken, tmp_path).requested is False
+    assert port.sent == []
 
 
-def test_one_claim_one_request_may_still_leave_on_a_reading_one_behind(
-    store: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_one_claim_one_request_checks_the_time_again_at_the_commit(
+    store: Any, tmp_path: Path
 ) -> None:
-    """The stated limit: a withdrawal after the claim is best effort, and the used mark does not undo it."""
     grant_at_seven(store)
     taken = claim(store)
-    behind = asyncio.run(store.read_current(RECORD))
-    asyncio.run(put(store, [], {}))
-    declare(monkeypatch, Declared(behind))
-    recording = Recording()
-    assert transition(claimed_call(taken, recording, tmp_path)) == ""
-    assert recording.sent == ["transition"]
-    assert mark_used(store, taken) is False
-    assert stored(store)["revision"] == 9
+    port = Recording()
+    before = datetime.now(UTC)
+    ticks = iter([before, before])
+    report = dispatch(
+        store, port, taken, tmp_path, clock=lambda: next(ticks, taken.valid_until)
+    )
+    assert "expired at its commit" in report.detail
+    assert stored(store)["state"] == "sending"
+    assert port.sent == []
+
+
+def test_one_claim_one_request_commits_over_no_withdrawal(
+    store: Any, tmp_path: Path
+) -> None:
+    """A withdrawal stored after the dispatch read the grant and before its commit sends nothing."""
+    grant_at_seven(store)
+    taken = claim(store)
+    port = Recording()
+    behind = Between(store, lambda: put(store, [], {}))
+    assert dispatch(behind, port, taken, tmp_path).requested is False
     assert stored(store)["tickets"] == []
+    assert port.sent == []
+    assert recorded_verdict(tmp_path) is None
+
+
+@pytest.mark.parametrize("answer", ["replayed", "lost", "another-revision"])
+def test_one_claim_one_request_sends_on_a_fresh_commit_only(
+    answer: str, store: Any, tmp_path: Path
+) -> None:
+    grant_at_seven(store)
+    taken = claim(store)
+    port = Recording()
+
+    class Answers(Between):
+        async def apply_write(self, write: Any) -> Any:
+            reply = await self.store.apply_write(write)
+            if answer == "lost":
+                raise ConnectionError("no answer")
+            if answer == "replayed":
+                return reply.model_copy(update={"replayed": True})
+            return reply.model_copy(update={"revision": 42})
+
+    report = dispatch(Answers(store, None), port, taken, tmp_path)
+    assert report.requested is False
+    assert stored(store)["state"] == "sending"
+    assert dispatch(store, port, taken, tmp_path).requested is False
+    assert port.sent == []
+
+
+@pytest.mark.parametrize(
+    ("state", "why"),
+    [("Done", "the ticket reads Done already"), ("Todo", "the ticket moved to Todo")],
+)
+def test_one_claim_one_request_sends_nothing_for_a_ticket_moved_meanwhile(
+    state: str, why: str, store: Any, tmp_path: Path
+) -> None:
+    grant_at_seven(store)
+    taken = claim(store)
+    port = Recording(state=state)
+    assert dispatch(store, port, taken, tmp_path).detail.startswith(why)
+    assert stored(store)["state"] == "claimed"
+    assert port.sent == []
+
+
+def test_one_claim_one_request_refuses_a_ready_answer_of_another_host(
+    store: Any, tmp_path: Path
+) -> None:
+    grant_at_seven(store)
+    taken = claim(store)
+    port = Recording()
+    elsewhere = ready_for(taken, tmp_path / "worker")
+    report = dispatch(store, port, taken, tmp_path / "starter", ready=elsewhere)
+    assert "another state directory" in report.detail
+    assert port.sent == []
 
 
 def test_one_claim_one_request_marks_used_only_its_own_held_claim(store: Any) -> None:
@@ -1163,18 +1353,80 @@ def test_one_claim_one_request_marks_used_only_its_own_held_claim(store: Any) ->
     assert stored(store)["revision"] == 9
 
 
-def test_one_claim_one_request_needs_a_claim_on_a_live_run(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_one_claim_one_request_has_no_port_without_the_dispatch(
+    store: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    use_lane(monkeypatch, tmp_path, Topic([grant(7)]))
+    """The closer's own caller sends no write, whatever the stored claim says."""
+    grant_at_seven(store)
+    declare(monkeypatch, store)
+    claim(store)
     recording = Recording()
-    call = BusTicketCall(call=recording, claim_required=True, latch_dir=tmp_path)
+    call = BusTicketCall(call=recording, claim_required=True)
     assert transition(call) == "claim_required"
+    with pytest.raises(LiveWriteRefusedError):
+        write(call)
     assert recording.sent == []
     built = sources_module.live_sources_from_env(tmp_path).linear.run
     assert isinstance(built, BusTicketCall)
     assert built.claim_required is True
-    assert built.latch_dir is not None
+
+
+def test_one_claim_one_request_refuses_a_bus_that_resends(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
+
+    monkeypatch.setattr(runtime_sprint_closer, "_claim_store", InMemoryOverlayStore)
+    monkeypatch.setenv("KAFKA_MAX_RETRY_ATTEMPTS", "1")
+    with pytest.raises(SystemExit):
+        runtime_sprint_closer.main(["close-once", "--live", "--ticket", TICKET])
+    assert "publish resends off" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("answers", [True, False], ids=["ready", "lost-run"])
+def test_one_claim_one_request_close_once_dispatches_a_ready_run(
+    answers: bool, store: Any, tmp_path: Path
+) -> None:
+    from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
+    from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+        ModelSprintCloserPlan,
+        ModelSprintCloserRunResult,
+        ModelTicketOutcome,
+    )
+
+    grant_at_seven(store)
+    port = Recording()
+
+    class Client:
+        async def execute_workflow(self, name: str, plan: str, **options: Any) -> Any:
+            if not answers:
+                raise RuntimeError("the run's answer was lost")
+            taken = ModelSprintCloserPlan.model_validate_json(plan).claim
+            outcome = ModelTicketOutcome(
+                ticket_id=TICKET,
+                verdict="close",
+                action="set_done",
+                dry_run=False,
+                close_ready=ready_for(taken, tmp_path),
+            )
+            return ModelSprintCloserRunResult(
+                workflow_id=options["id"], trigger="manual", outcomes=(outcome,)
+            ).model_dump_json()
+
+    report = asyncio.run(
+        runtime_sprint_closer.close_once(
+            Client(),
+            store,
+            "q",
+            plan_for(None, dry_run=True),
+            TICKET,
+            port=port,
+            state_dir=tmp_path,
+        )
+    )
+    assert port.sent == (["transition"] if answers else [])
+    assert stored(store)["state"] == "used"
+    assert ("unknown_outcome" in report) is not answers
 
 
 @pytest.mark.parametrize("verb", ["worker", "schedule", "seen-running", "run-once"])
@@ -1309,7 +1561,13 @@ async def _run_twice(taken: Any) -> tuple[int, list[int], bool, bool]:
                         return await client.execute_workflow(name, plan, **options)
 
                 await runtime_sprint_closer.close_once(
-                    Keeps(), taken, "q", plan_for(None, dry_run=True), TICKET
+                    Keeps(),
+                    taken,
+                    "q",
+                    plan_for(None, dry_run=True),
+                    TICKET,
+                    port=Recording(),
+                    state_dir=Path("unused"),
                 )
                 plan, workflow_id = started[0]
                 history = await client.get_workflow_handle(workflow_id).fetch_history()
@@ -1344,75 +1602,56 @@ def test_one_claim_one_request_has_one_run_and_one_attempt(store: Any) -> None:
     assert stored(store)["state"] == "used"
 
 
-def claimed_closer(store: Any, tmp_path: Path, state: str) -> tuple[Any, Any, Any]:
-    """The real closer over the real ticket node, with a recording Linear, holding one claim."""
+def claimed_closer(store: Any, state_dir: Path, state: str) -> tuple[Any, Any]:
+    """The real closer over the real ticket node, with a recording Linear."""
     description = "- [ ] AC1: the test passes -- falsifier: `uv run pytest tests/test_one.py -q` fails"
     tracker = closer_seam.Linear(description)
     tracker.state = state
-    linear = closer_seam.linear_client(tracker, tmp_path, approved=(TICKET,))
+    linear = closer_seam.linear_client(tracker, state_dir, approved=(TICKET,))
     bus = linear.run
     bus.approval = StrictApprovalReader()
     bus.claim_required = True
-    bus.latch_dir = tmp_path / "claims"
     live = sources_module.LiveSprintCloserSources(
         linear=linear,
         dod=cast(Any, closer_seam.Dod(closer_seam.passing())),
         closeout=closer_seam.AllowingCloseout(),
     )
-    return live, tracker, claim(store)
+    return live, tracker
 
 
 @pytest.mark.parametrize("state", ["In Review", "Done"], ids=["open", "done-already"])
-def test_one_claim_one_request_reports_each_fact_apart(
+def test_one_claim_one_request_claimed_run_writes_nothing(
     state: str, store: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    """The reproduced second request: every new worker, with its own state, ran the claim and sent."""
     grant_at_seven(store)
     declare(monkeypatch, store)
     monkeypatch.setenv("ONEX_TICKET_WRITE_ADMITTED_ASSIGNEES", closer_seam.OWNER)
-    live, tracker, taken = claimed_closer(store, tmp_path, state)
-    first = live.run_ticket(plan_for(taken), TICKET)
-    again = live.run_ticket(plan_for(taken), TICKET)
-    report = first.close_report
-    assert report is not None
-    assert first.commented is False
-    if state == "Done":
+    taken = claim(store)
+    for worker in ("a", "b"):
+        live, tracker = claimed_closer(store, tmp_path / worker, state)
+        outcome = live.run_ticket(plan_for(taken), TICKET)
         assert tracker.writes == []
-        assert (report.requested, report.changed_by_run, report.observed_done) == (
-            False,
-            False,
-            True,
-        )
-    else:
-        assert tracker.writes == ["transition"]
-        assert (report.requested, report.acknowledged) == (True, True)
-        assert (report.changed_by_run, report.observed_done) == (True, True)
-    assert again.close_report is not None
-    assert again.close_report.changed_by_run is False
-    assert tracker.writes == ([] if state == "Done" else ["transition"])
+        assert outcome.commented is False
+        assert outcome.close_report is not None
+        assert outcome.close_report.requested is False
+        assert (outcome.close_ready is None) is (state == "Done")
 
 
-def test_one_claim_one_request_sends_nothing_for_a_ticket_done_meanwhile(
+def test_one_claim_one_request_from_the_real_run_to_the_real_ticket_node(
     store: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     grant_at_seven(store)
     declare(monkeypatch, store)
     monkeypatch.setenv("ONEX_TICKET_WRITE_ADMITTED_ASSIGNEES", closer_seam.OWNER)
-    live, tracker, taken = claimed_closer(store, tmp_path, "In Review")
-
-    class DoneMeanwhile(closer_seam.Dod):
-        def run(self, *args: Any, **more: Any) -> Any:
-            tracker.state = "Done"
-            return super().run(*args, **more)
-
-    live.dod = cast(Any, DoneMeanwhile(closer_seam.passing()))
-    report = live.run_ticket(plan_for(taken), TICKET).close_report
-    assert report is not None
-    assert tracker.writes == []
-    assert (report.requested, report.changed_by_run, report.observed_done) == (
-        False,
-        False,
-        True,
-    )
+    taken = claim(store)
+    live, tracker = claimed_closer(store, tmp_path, "In Review")
+    ready = live.run_ticket(plan_for(taken), TICKET).close_ready
+    port = closer_seam.linear_client(tracker, tmp_path, approved=(TICKET,)).run.call
+    report = dispatch(store, port, taken, tmp_path, ready=ready)
+    again = dispatch(store, port, taken, tmp_path, ready=ready)
+    assert (report.changed_by_run, again.requested) == (True, False)
+    assert tracker.writes == ["transition"]
 
 
 def test_one_claim_one_request_limit_of_the_ticket_node_replay(tmp_path: Path) -> None:

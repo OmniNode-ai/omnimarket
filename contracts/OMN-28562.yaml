@@ -6,7 +6,8 @@ title: "The ticket closer reads its stored approval strictly, and one claim allo
 summary: >-
   The closer reads the approval from a declared store, else from the lane's settings topic, complete or not at all. The highest
   revision decides and anything unproven is unread, which writes nothing. A live close takes one claim of one ticket's grant
-  by one compare-and-write, and that claim allows one request. Only the projection's exact keyless notice is passed over.
+  by one compare-and-write. The claimed run writes nothing; the starter commits the claim to sending and sends once in the
+  same call, and a claim with no completed answer stays sending. Only the projection's exact keyless notice is passed over.
   AC6 stays open for a second reader.
 delivers: [AC1, AC2, AC3, AC4, AC5, AC7, AC8]
 is_seam_ticket: false
@@ -112,6 +113,17 @@ dod_evidence:
         cwd: .
   - id: dod-omn28562-one-claim-one-request
     description: The one claim, one request cases of a live close against a recording stand-in.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/handlers/overlay_store/test_strict_approval_read.py -q -k one_claim_one_request
+        cwd: .
+  - id: dod-omn28562-claim-dispatch
+    description: >-
+      The one dispatch of a claim: two calls at once, a lost answer, a killed call, a withdrawal before the commit and a
+      claimed run that writes nothing, each counted at the port in front of a recording stand-in.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC7]

@@ -116,11 +116,10 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     EnumCheckStatus,
     EnumCloserAction,
     EnumCloserVerdict,
-    EnumLiveWriteRefusal,
     ModelChangeContainment,
     ModelCheckResult,
-    ModelCloseClaim,
     ModelCloseoutRuling,
+    ModelCloseReady,
     ModelCloseReport,
     ModelLiveApprovalReading,
     ModelLiveWriteDecision,
@@ -497,37 +496,9 @@ class BusTicketCall:
     approval: Callable[[], ModelLiveApprovalReading] = field(
         default_factory=StrictApprovalReader
     )
-    # True in the closer as it runs: no write leaves without a claim (OMN-28562).
+    # True in the closer as it runs: this caller then sends no write at all, only the claim's dispatch does
+    # (OMN-28562).
     claim_required: bool = False
-    # The one claim of this run; set on a copy made for the run, never on the shared caller.
-    claim: ModelCloseClaim | None = None
-    # One file per claim write id, created before the send: the same claim sends nothing a second time on this host.
-    latch_dir: Path | None = None
-    clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
-    requested: bool = False
-    acknowledged: bool = False
-
-    def _take_latch(self, request: ModelTicketWriteRequest) -> None:
-        """Take the claim's one request, or refuse: taken before the send, so a lost answer keeps it taken."""
-        claim = self.claim
-        reason = "no place to record the claim's one request"
-        if claim is not None and self.latch_dir is not None and not self.requested:
-            self.latch_dir.mkdir(parents=True, exist_ok=True)
-            try:
-                with (self.latch_dir / claim.write_id).open("x", encoding="utf-8"):
-                    self.requested = True
-                return
-            except FileExistsError:
-                reason = "the claim's one request was already sent"
-        elif self.requested:
-            reason = "the claim's one request was already sent"
-        raise LiveWriteRefusedError(
-            ModelLiveWriteDecision(
-                write=False,
-                refusal=EnumLiveWriteRefusal.REQUEST_ALREADY_SENT,
-                detail=f"{request.ticket_id}: {reason}",
-            )
-        )
 
     def _write_decision(
         self, request: ModelTicketWriteRequest
@@ -540,14 +511,11 @@ class BusTicketCall:
                 dry_run=False,
                 ticket_id=request.ticket_id or "",
                 approval=self.approval(),
-                claim_required=self.claim_required or self.claim is not None,
-                claim=self.claim,
-                operation=request.operation.value,
-                now=self.clock(),
+                claim_required=self.claim_required,
             )
         )
 
-    def _call(self) -> ProtocolTicketWriteCall:
+    def publisher(self) -> ProtocolTicketWriteCall:
         if self.call is not None:
             return self.call
         return bus_ticket_call(bus_lane=self.bus_lane, timeout_s=self.timeout_seconds)
@@ -563,20 +531,13 @@ class BusTicketCall:
         decision = self._write_decision(request)
         if decision is not None and not decision.write:
             raise LiveWriteRefusedError(decision)
-        claimed = decision is not None and (
-            self.claim_required or self.claim is not None
-        )
-        if claimed:
-            self._take_latch(request)
         try:
             try:
-                terminal = self._call()(request)
+                terminal = self.publisher()(request)
             except TicketBusCallError as exc:
                 # The bus call chains a TimeoutError when the request went out and nothing answered.
-                if (
-                    claimed
-                    or request.operation.value != "transition"
-                    or not isinstance(exc.__cause__, TimeoutError)
+                if request.operation.value != "transition" or not isinstance(
+                    exc.__cause__, TimeoutError
                 ):
                     raise
                 # A second send is a write too. Refused, it is not sent, and the first send's outcome stays unknown.
@@ -587,7 +548,7 @@ class BusTicketCall:
                 logger.warning(
                     "%s transition: no_terminal, retrying once", request.ticket_id
                 )
-                terminal = self._call()(
+                terminal = self.publisher()(
                     request.model_copy(update={"correlation_id": uuid.uuid4()})
                 )
         except TicketBusCallError as exc:
@@ -604,9 +565,39 @@ class BusTicketCall:
                 f"{NODE_ID} {payload.get('operation')} failed: {body.get('reason')} "
                 f"{body.get('finding_codes')}"
             )
-        if claimed:
-            self.acknowledged = True
         return cast(dict[str, object], body["result"])
+
+
+def ticket_payload(
+    operation: str, ticket_id: str, **fields: object
+) -> dict[str, object]:
+    """One ticket write node request, with the key a repeated delivery of it is known by."""
+    digest = hashlib.sha256(
+        json.dumps(fields, sort_keys=True).encode("utf-8")
+    ).hexdigest()[:16]
+    return {
+        "operation": operation,
+        "ticket_id": ticket_id,
+        "idempotency_key": f"{ticket_id}:{operation}:{digest}",
+        **fields,
+    }
+
+
+# The marker of one state directory: a verdict recorded elsewhere is not the one the worker reads.
+VERDICT_HOME_FILE = "verdict_home_id"
+
+
+def verdict_home_id(state_dir: Path) -> str:
+    """The id of ``state_dir``, made once; the link is atomic, so no reader sees a half written one."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    path = state_dir / VERDICT_HOME_FILE
+    if not path.exists():
+        made = state_dir / f".{VERDICT_HOME_FILE}.{uuid.uuid4().hex}"
+        made.write_text(uuid.uuid4().hex, encoding="utf-8")
+        with contextlib.suppress(FileExistsError):
+            os.link(made, path)
+        made.unlink()
+    return path.read_text(encoding="utf-8")
 
 
 @dataclass
@@ -627,17 +618,7 @@ class LinearTicketNode:
     def _request(
         self, operation: str, ticket_id: str, **fields: object
     ) -> dict[str, object]:
-        digest = hashlib.sha256(
-            json.dumps(fields, sort_keys=True).encode("utf-8")
-        ).hexdigest()[:16]
-        return self.run(
-            {
-                "operation": operation,
-                "ticket_id": ticket_id,
-                "idempotency_key": f"{ticket_id}:{operation}:{digest}",
-                **fields,
-            }
-        )
+        return self.run(ticket_payload(operation, ticket_id, **fields))
 
     def _comments(self) -> dict[str, str]:
         path = self.state_dir / STATE_FILE
@@ -1061,14 +1042,6 @@ class LiveSprintCloserSources:
         self, plan: ModelSprintCloserPlan, ticket_id: str
     ) -> ModelTicketOutcome:
         claim = None if plan.dry_run else plan.claim
-        bus = None if claim is None else self.linear.run
-        if isinstance(bus, BusTicketCall) and bus.claim is None:
-            # This run's own caller: what it sent is never shared with another run.
-            claimed = replace(
-                self.linear,
-                run=replace(bus, claim=claim, requested=False, acknowledged=False),
-            )
-            return replace(self, linear=claimed).run_ticket(plan, ticket_id)
         started = time.monotonic()
         # Numbered before the read, so a ticket whose activity fails does not stay first.
         if self.read_order:
@@ -1169,19 +1142,28 @@ class LiveSprintCloserSources:
         state_set: str | None = None
         unread_back: str | None = None
         refused: ModelLiveWriteDecision | None = None
-        done_before = False
-        if not plan.dry_run:
-            # A claim allows the one state change, so a claimed run writes no comment.
-            comment = None if claim is not None else decision.comment
+        ready: ModelCloseReady | None = None
+        report: ModelCloseReport | None = None
+        if claim is not None and not plan.dry_run:
+            # A claimed run writes nothing: it says whether the ticket may close, and the starter's dispatch sends.
+            current = self.linear.read_issue(ticket_id).state
+            report = ModelCloseReport(observed_done=current == "Done")
+            if (
+                decision.action is EnumCloserAction.SET_DONE
+                and ruling is not None
+                and ruling.may_close
+                and current != "Done"
+            ):
+                ready = ModelCloseReady(
+                    ticket_id=ticket_id,
+                    ticket_state=current,
+                    verdict=ruling.verdict,
+                    verdict_home=verdict_home_id(self.linear.state_dir),
+                )
+        elif not plan.dry_run:
+            comment = decision.comment
             try:
-                if claim is not None:
-                    # Done already: nothing to send, and nothing this run would change.
-                    done_before = self.linear.read_issue(ticket_id).state == "Done"
-                if (
-                    decision.action is EnumCloserAction.SET_DONE
-                    and ruling is not None
-                    and not done_before
-                ):
+                if decision.action is EnumCloserAction.SET_DONE and ruling is not None:
                     # The state changes first. A refused change raises here; a change that does not read back as
                     # Done leaves no comment, so no comment ever says Done for a ticket that is not.
                     state_set, unread_back = self._set_done(ticket_id, ruling)
@@ -1195,18 +1177,8 @@ class LiveSprintCloserSources:
                 # No approval for this write: no further write is tried for the ticket in this run.
                 refused = exc.decision
                 logger.warning("%s", refused.detail)
-        report: ModelCloseReport | None = None
-        if claim is not None:
-            sent = self.linear.run
-            requested = isinstance(sent, BusTicketCall) and sent.requested
-            acknowledged = isinstance(sent, BusTicketCall) and sent.acknowledged
-            report = ModelCloseReport(
-                requested=requested,
-                acknowledged=acknowledged,
-                changed_by_run=acknowledged and state_set == "Done",
-                observed_done=done_before or state_set == "Done",
-            )
         return ModelTicketOutcome(
+            close_ready=ready,
             close_report=report,
             ticket_id=ticket_id,
             assignee=name,
@@ -1324,7 +1296,6 @@ def live_sources_from_env(
             BusTicketCall(
                 approval=approval or StrictApprovalReader(),
                 claim_required=True,
-                latch_dir=state_dir / "claims",
             ),
             state_dir,
         ),
