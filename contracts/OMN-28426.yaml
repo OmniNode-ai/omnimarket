@@ -13,6 +13,8 @@ context:
       - label: AC5
         criterion_hash: b42fbc531a9a8316fddc872b6b9f5c3a1c1abbc5c756a50f162e571ffd2bab3e
         proposed_by: lane=q-writerguard28426-0220
+        accepted_by: lane=q-rd9347-1955
+        accepted_at: "2026-12-27T20:54:54Z"
 requirements:
   - id: "req-omn28426-writer-refusal"
     statement: |-
