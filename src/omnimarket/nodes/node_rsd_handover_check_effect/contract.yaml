@@ -36,6 +36,13 @@ handler_routing:
       event_model:
         name: ModelRsdHandoverCheckRequest
         module: omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check
+    - operation: read_recorded_contract
+      handler:
+        name: HandlerRsdRecordedContractRead
+        module: omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_recorded_contract_read
+      event_model:
+        name: ModelRsdRecordedContractRequest
+        module: omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_recorded_contract_read
 # The job runs this check in its own worktree on its own host: direct invocation, no bus topics.
 descriptor:
   node_archetype: effect

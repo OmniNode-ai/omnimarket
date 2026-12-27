@@ -122,6 +122,11 @@ command_line:
 # kept previous copy or live process names are removed; this many of the newest of them are kept besides (OMN-26097).
 branch_installs:
   extra_revisions_kept: 0
+# A project with a lock runs from <project>/.venvs/<fingerprint of lock, project file and interpreter>, built once, made
+# read-only and linked as <project>/.venv (OMN-28506). Each optional dependency group below that the project declares is
+# built into it.
+environment:
+  extras: [temporal]
 # The registry_module_tick units this node renders. Placeholders in `environment` values: {home}, {registry_root},
 # {workspace_config_root}, {plans_path}, {marketplace_root} (request inputs, refused when named and not given), and
 # {overlays_root}: the overlays directory of the clone the lab_hosts overlay declares for the host the request names
@@ -912,6 +917,35 @@ units:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}:{marketplace_root}/plugins/onex-overlays/overlays"
     evidence_file: .local/state/omni/lane-ctx-ledger-dedupe/last-run.json
     state_directory: .onex_state/lane-ctx-ledger-dedupe
+  # The customer plugin (onex@omninode-tools) on a Linux lab host (OMN-26902): once an hour and at load one tick reads the
+  # default branch of its marketplace from the registry's omniclaude clone and moves the installed entry to the version that
+  # branch declares, with the staged manifest check and the kept previous tree of node_host_drift_plugin_sync_effect. The
+  # plugin, the clone and the marketplace file are the scheduled_plugin block of that node's contract.
+  customer-plugin-update-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-customer-plugin-update
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 3600
+      # The node's own contract bound (timeout_ms 900000); far under the hour, so a hung tick ends before the next is due.
+      run_timeout_s: 900
+      run_at_load: true
+      description: every 3600 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_host_drift_plugin_sync_effect.runtime_customer_plugin_tick
+    entry_file: src/omnimarket/nodes/node_host_drift_plugin_sync_effect/runtime_customer_plugin_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    evidence_file: .local/state/omni/customer-plugin-update/last-run.json
+    state_directory: .onex_state/customer-plugin-update
   # The lab host's ledger mirror (node_work_ledger_host_mirror_effect, OMN-25537): every 120 s a Linux lab host appends the
   # rows of the ledger of record it has not seen to <registry root>/.onex_state/ledger-mirror/host-ledger-mirror.md (authority rows, 1 day) and host-ledger-rulings.md (rulings and consents, 30 days), read over
   # the bus from the work ledger read node (the unit names the read command and the workspace config root the command resolves
@@ -3935,6 +3969,9 @@ units:
     tick_no_sync: true
     # The landing controller tick and every fix worker it starts run inside this unit's cgroup and must outlive a restart
     # of the unit: with the default KillMode=control-group systemd SIGTERMs every process left in the cgroup (OMN-24448).
+    # The hand-written start guard ran uv sync into the live environment before each start. The worker now builds the
+    # environment of the present lock itself, and on a read-only environment that sync would stop the unit (OMN-28506).
+    retired_drop_ins: [one-sync-before-start.conf]
     kill_mode: process
     interpreter_candidates:
       - /usr/bin/python3.12

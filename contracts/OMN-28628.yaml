@@ -1,0 +1,92 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28628
+title: "The landing workflow lets a HOLD row stop a merge although only a draft or a grant may"
+summary: >-
+  A HOLD row and a hold word in a title or label are read, named on the decision record and stop nothing. A draft and
+  a PR that needs a grant for main still stop. AC3 (the lab reading in the deciding-only mode) is not
+  delivered here.
+delivers: [AC1, AC2, AC4]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28628-ac1:
+      - label: AC1
+        criterion_hash: "sha256:71b65d3f7bdbf60303f87a6f722019dc1db2bc3fdd8b2e5a7764712b84d9373d"
+        proposed_by: lane=q-sprint-omn-28628
+    dod-omn28628-ac2:
+      - label: AC2
+        criterion_hash: "sha256:ee19e5639bb53dc40073280334e7433b078d1b6a1fba0fcc801e29dbaf8855bf"
+        proposed_by: lane=q-sprint-omn-28628
+    dod-omn28628-ac4:
+      - label: AC4
+        criterion_hash: "sha256:f1249f724d2368cbea6ebf1162cc2b94e02bfa489d9779e59b5630cc26218c56"
+        proposed_by: lane=q-sprint-omn-28628
+requirements:
+  - id: req-omn28628-only-draft-or-grant
+    statement: "Only a draft or a grant holds a pull request in the landing workflow."
+    acceptance:
+      - id: AC1
+        statement: "AC1: a green pull request that a HOLD row names, by number, by repository or in its first line, is allowed to merge when nothing else stops it, both in the gate and in the check right before the write, and the row is named in the record of the decision as read and without force -- falsifier: `uv run pytest tests/unit/nodes/node_pr_landing_orchestrator tests/unit/nodes/node_pr_landing_github_effect -q -k hold_row_stops_no_merge` fails at the merge base"
+      - id: AC2
+        statement: "AC2: a draft and a pull request that needs a grant still stop, each alone, in the gate and right before the write, and a missing or unread lab proof, a red or unread check, a missing goal judgment and another head stop as before -- falsifier: `uv run pytest tests/unit/nodes/node_pr_landing_orchestrator tests/unit/nodes/node_pr_landing_github_effect -q -k only_draft_or_grant_holds` fails when a draft or a grant is let through"
+      - id: AC4
+        statement: "AC4: a word in the title or a label that asks to hold stops no merge either, both when the pull request is read and right before the write, and it stands in the record of the decision as read and without force, while a draft with the same marker still stops -- falsifier: `uv run pytest tests/unit/nodes/node_pr_landing_orchestrator tests/unit/nodes/node_pr_landing_github_effect -q -k marker_stops_no_merge` fails at the merge base"
+evidence_requirements:
+  - kind: tests
+    description: "Gate and pre-write check over recorded pull requests."
+    command: uv run pytest tests/unit/nodes/node_pr_landing_orchestrator tests/unit/nodes/node_pr_landing_github_effect -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28628-ac1
+    description: "AC1 test selection over both landing nodes."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_pr_landing_orchestrator tests/unit/nodes/node_pr_landing_github_effect -q --no-cov -k hold_row_stops_no_merge
+        cwd: .
+  - id: dod-omn28628-ac2
+    description: "AC2 test selection over both landing nodes."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_pr_landing_orchestrator tests/unit/nodes/node_pr_landing_github_effect -q --no-cov -k only_draft_or_grant_holds
+        cwd: .
+  - id: dod-omn28628-ac4
+    description: "AC4 test selection over both landing nodes, and the refusal right before the write reads no hold words."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_pr_landing_orchestrator tests/unit/nodes/node_pr_landing_github_effect -q --no-cov -k marker_stops_no_merge
+        cwd: .
+      - check_type: command
+        check_value: "awk '/^def _arm_refusal/,/^__all__/' src/omnimarket/nodes/node_pr_landing_github_effect/handlers/handler_pr_landing_github.py | awk '/^def _arm_refusal/{seen=1} /evaluate_merge_hold/{hold=1} END{print (seen && !hold) ? \"absent\" : \"present\"}' | grep -x absent"
+        cwd: .
+  - id: dod-omn28628-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head: the landing effect's refusal no longer reads the hold words.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_pr_landing_github_effect/handlers/handler_pr_landing_github.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | awk '/^def _arm_refusal/,/^__all__/' | awk '/^def _arm_refusal/{seen=1} /evaluate_merge_hold/{hold=1} END{print (seen && !hold) ? \"absent\" : \"present\"}' | grep -x absent"
+        cwd: .
+  - id: dod-omn28628-integration-proof
+    description: Run both landing nodes' tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28628 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator tests/unit/nodes/node_pr_landing_github_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .
