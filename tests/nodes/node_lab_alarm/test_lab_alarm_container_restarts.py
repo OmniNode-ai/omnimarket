@@ -96,7 +96,12 @@ def _command(
 
 class _Rig:
     def __init__(
-        self, bounds: dict[str, int] | None = None, *, deliver: bool = True
+        self,
+        bounds: dict[str, int] | None = None,
+        *,
+        deliver: bool = True,
+        settings: ModelContainerRestartsSettings | None = None,
+        pods: InMemoryPodRestartReader | None = None,
     ) -> None:
         self.bounds = InMemoryRestartBounds(_BOUNDS if bounds is None else bounds)
         self.reader = InMemoryRestartReader()
@@ -114,10 +119,10 @@ class _Rig:
             clock=lambda: _CLOCK,
         )
         self.handler = HandlerContainerRestarts(
-            settings=_settings(),
+            settings=settings or _settings(),
             bounds=self.bounds,
             reader=self.reader,
-            pods=None,
+            pods=pods,
             delivery=delivery if deliver else None,
         )
 
@@ -664,17 +669,10 @@ def _pod(
 
 class _KubeRig(_Rig):
     def __init__(self, *namespaces: str) -> None:
-        super().__init__()
-        self.healthy()
         self.pods = InMemoryPodRestartReader()
         self.pods.pods = {"ns-a": (_pod(),)}
-        self.handler = HandlerContainerRestarts(
-            settings=_kube_settings(*namespaces),
-            bounds=self.bounds,
-            reader=self.reader,
-            pods=self.pods,
-            delivery=self.handler._delivery,
-        )
+        super().__init__(settings=_kube_settings(*namespaces), pods=self.pods)
+        self.healthy()
 
 
 def test_kubernetes_a_healthy_namespace_is_ok_and_raises_nothing() -> None:

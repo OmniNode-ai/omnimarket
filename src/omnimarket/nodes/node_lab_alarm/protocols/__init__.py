@@ -367,7 +367,6 @@ class PodsUnreadableError(Exception):
 class ProtocolPodRestartReader(Protocol):
     def read(self, namespace: str, timeout: float) -> tuple[ModelPodContainerRead, ...]:
         """Every container of the namespace's pods, or raise PodsUnreadableError; never an empty tuple."""
-        ...
 
 
 class JobsUnreadableError(Exception):
