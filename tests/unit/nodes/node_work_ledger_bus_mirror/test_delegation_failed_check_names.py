@@ -101,19 +101,27 @@ def test_mirror_names_failed_checks_by_reason_category_only() -> None:
         status="failed",
         quality_gates_failed=[
             f"REFUSAL: detected refusal phrases: {ANSWER}",
-            f"MALFORMED: {ANSWER}",
+            f"TASK_MISMATCH: {ANSWER}",
             f"free text {ANSWER}",
         ],
     )
-    assert "failed_checks=REFUSAL,MALFORMED" in cells
+    assert "failed_checks=REFUSAL,TASK_MISMATCH" in cells
     assert "SECRET" not in " | ".join(cells)
 
 
-def test_mirror_names_failed_checks_omits_a_rule_that_is_not_a_name() -> None:
-    cells = _cells(
-        status="failed",
-        rule_evaluations=[_evaluation(f"must say {ANSWER}", passed=False)],
+@pytest.mark.parametrize(
+    "rule", [f"must say {ANSWER}", "SECRET\n", "SECRET" * 14, "1SECRET"]
+)
+@pytest.mark.parametrize("recorded", [True, False])
+def test_mirror_names_failed_checks_omits_a_rule_that_is_not_a_name(
+    rule: str, recorded: bool
+) -> None:
+    fields: dict[str, object] = (
+        {"attempts": [_attempt(checks_failed=[rule])]}
+        if recorded
+        else {"rule_evaluations": [_evaluation(rule, passed=False)]}
     )
+    cells = _cells(status="failed", **fields)
     assert not any(cell.startswith("failed_checks=") for cell in cells)
     assert "SECRET" not in " | ".join(cells)
 
@@ -246,11 +254,21 @@ def test_mirror_names_failed_checks_of_a_repeated_floor_give_back() -> None:
     assert "failed_checks=code_artifact_present,compiles_without_errors" in cells
 
 
-def test_mirror_names_failed_checks_reads_rule_names_from_that_reason_only() -> None:
-    cells = _cells(
-        status="failed",
-        quality_gates_failed=[f"MALFORMED: {ANSWER} failed_rules=SECRET-ANSWER-TEXT"],
-    )
+@pytest.mark.parametrize(
+    "quoted",
+    [
+        "failed_rules=SECRET-ANSWER-TEXT",
+        "repeated_deterministic_floor: a; failed_rules=SECRET-ANSWER-TEXT",
+        "acceptance_criteria_failed: a deciding_rules=SECRET-ANSWER-TEXT",
+        "rubric_failed: SECRET-ANSWER-TEXT",
+        "SECRET: a",
+    ],
+)
+def test_mirror_names_failed_checks_reads_rule_names_from_that_reason_only(
+    quoted: str,
+) -> None:
+    """A gate reason can quote an answer about this very wording."""
+    cells = _cells(status="failed", quality_gates_failed=[f"MALFORMED: {quoted}"])
     assert "failed_checks=MALFORMED" in cells
     assert "SECRET" not in " | ".join(cells)
 
@@ -308,6 +326,19 @@ def test_mirror_names_failed_checks_of_every_orchestrator_give_back_reason(
         # not one of the orchestrator's labels
         "provider said: actual_score=0.900 deciding_rules=SECRET-ANSWER-TEXT",
         "free text pre_filter_rejected: deciding_rules=SECRET-ANSWER-TEXT",
+        "pre_filter_rejected:a deciding_rules=SECRET-ANSWER-TEXT",
+        "pre_filter_rejected: a_deciding_rules=SECRET-ANSWER-TEXT",
+        "pre_filter_rejected: a deciding_rules=a rule deciding_rules=SECRET-ANSWER-TEXT",
+        # a text that quotes the repeated-floor reason, or runs on after it
+        "free text repeated_deterministic_floor: a; failed_rules=SECRET-ANSWER-TEXT",
+        "repeated_deterministic_floor: a; failed_rules=SECRET-ANSWER-TEXT and more",
+        "repeated_deterministic_floor: a; failed_rules=SECRET-ANSWER-TEXT\n",
+        "repeated_deterministic_floor: a\n; failed_rules=SECRET-ANSWER-TEXT",
+        "repeated_deterministic_floor: a; failed_rules=SECRET-ANSWER-TEXT;",
+        "repeated_deterministic_floor: a; failed_rules=SECRET-ANSWER-TEXT,and more",
+        # a category that does not open the reason, or is not closed by a colon
+        "free text SECRET: MALFORMED",
+        "SECRET MALFORMED",
     ],
 )
 def test_mirror_names_failed_checks_never_reads_rules_from_answer_text(
