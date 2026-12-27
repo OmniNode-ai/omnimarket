@@ -31,6 +31,28 @@ emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
+# Second reading at head 90f0d62ff6f07e5a32ac5a758f92862996c6e7b1: AC1, AC3 and AC5 are accepted below. Follow-ups, not
+# refusals, are listed in the pull request comment of this reading.
+context:
+  ac_binding_provenance:
+    dod-omn28627-no-companion-asked:
+      - label: AC1
+        criterion_hash: "sha256:49058cb1aedb4c0a36760700e837b6b6f3a5e7fb169b42d96ff97c3ff4c9ba63"
+        proposed_by: "lane=q-rsd-nocompanion2-1640"
+        accepted_by: "lane=q-rsd-nocompreader-1930"
+        accepted_at: "2026-12-27T21:27:00Z"
+    dod-omn28627-other-stops-hold:
+      - label: AC3
+        criterion_hash: "sha256:5d346803e71f08d29b85490b071775768e57e0b1a027b069935a7a2a4eea40af"
+        proposed_by: "lane=q-rsd-nocompanion2-1640"
+        accepted_by: "lane=q-rsd-nocompreader-1930"
+        accepted_at: "2026-12-27T21:27:00Z"
+    dod-omn28627-old-wait-held-by-name:
+      - label: AC5
+        criterion_hash: "sha256:cbb0fdf4b3146d97c1f3f75d1a2cd45c6ac370d86d1cd0caebd18fef00ac679d"
+        proposed_by: "lane=q-rsd-nocompanion2-1640"
+        accepted_by: "lane=q-rsd-nocompreader-1930"
+        accepted_at: "2026-12-27T21:27:00Z"
 dod_evidence:
   - id: dod-omn28627-no-companion-asked
     description: A green open pull request goes to its checks and no companion command is published.
