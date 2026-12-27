@@ -6,6 +6,14 @@ delivers: [AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27481-ac2-declared-trigger:
+      - label: AC2
+        criterion_hash: "7f35604e71ca3842f6f8bab4816ba4812167e4ff65b34fa265c9509c73bf084d"
+        proposed_by: "lane=q-fw5127481-1620"
+        accepted_by: "lane=q-fwread9299-2354"
+        accepted_at: "2026-12-27T00:41:53Z"
 requirements:
   - id: req-omn27481-lossless-capture
     statement: Every operator prompt is written whole as raw ledger rows, the reader verb joins them verbatim, captures.jsonl is derived from ledger rows, and a prompt that cannot append is dead-lettered after the configured tries.
