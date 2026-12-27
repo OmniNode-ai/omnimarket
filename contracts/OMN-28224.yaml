@@ -157,3 +157,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_settings_prefix.py -k 'blank or character' -q --no-cov"
         cwd: "."
+  - id: "dod-omn28224-pinned-reading"
+    description: >-
+      The reading of a command that ran holds a dollar quote form, an escaped separator and a name unset then set, and
+      counts only a passing check bound to the criterion.
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_settings_prefix.py -k 'quote_form or non_passing_check or bound_to or unset_then_set or operator_sequence' -q --no-cov"
+        cwd: "."
