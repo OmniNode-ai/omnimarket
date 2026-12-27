@@ -16,6 +16,9 @@ from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 
 from omnimarket.lab_work import cli
 from omnimarket.lab_work.bus import LabWorkCaller, LabWorkHost
+from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_pool_place import (
+    HandlerLabPoolPlace,
+)
 from omnimarket.nodes.node_lab_work_unit_effect import (
     HandlerHostCapacityAdvertiseEffect,
     HandlerLabWorkUnitEffect,
@@ -200,3 +203,96 @@ def test_avoid_host_naming_every_host_makes_hosts_exit_75(
     assert _names(listed) == []
     assert f"worker-a: {LEFT}" in listed.stderr
     assert f"worker-b: {LEFT}" in listed.stderr
+
+
+def _plain_hosts(*extra: str) -> Result:
+    return CliRunner().invoke(
+        cli.lab_work_group, ["hosts", "--bus", "inmemory", *extra]
+    )
+
+
+def _listed_names(result: Result) -> list[str]:
+    return [line.split(": load/core=")[0] for line in result.stdout.splitlines()]
+
+
+def test_avoid_host_plain_hosts_output_lists_only_the_other_host(
+    pool: dict[str, _Runner],
+) -> None:
+    everyone = _plain_hosts()
+    assert everyone.exit_code == 0, everyone.output
+    assert _listed_names(everyone) == ["worker-a", "worker-b"]
+    listed = _plain_hosts("--avoid-host", "worker-a")
+    assert listed.exit_code == 0, listed.output
+    assert _listed_names(listed) == ["worker-b"]
+    assert f"worker-a: {LEFT}" in listed.stderr
+
+
+def test_avoid_host_hosts_says_so_and_exits_0_when_nothing_is_heard(
+    pool: dict[str, _Runner], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def silent(host: LabWorkHost) -> None:
+        return None
+
+    monkeypatch.setattr(LabWorkHost, "advertise_once", silent)
+    listed = _plain_hosts("--avoid-host", "worker-a")
+    assert listed.exit_code == 0, listed.output
+    assert listed.stdout == ""
+    assert "no pool host advertised in the window" in listed.stderr
+
+
+def test_avoid_host_names_are_stripped_and_empty_names_dropped(
+    pool: dict[str, _Runner], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    passed: list[object] = []
+    place = LabWorkCaller.place
+
+    def spy(caller: LabWorkCaller, **stated: object) -> object:
+        passed.append(stated["avoid_hosts"])
+        return place(caller, **stated)
+
+    monkeypatch.setattr(LabWorkCaller, "place", spy)
+    ran = _run("--avoid-host", " worker-a ,", "--avoid-host", "", "--dry-run")
+    assert ran.exit_code == 0, ran.output
+    assert passed == [("worker-a",)]
+    assert f"worker-a: {LEFT}" in ran.stderr
+
+
+@pytest.fixture
+def worker_a_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        HandlerLabPoolPlace, "_down_node_hosts", lambda _: ("worker-a",)
+    )
+
+
+@pytest.mark.usefixtures("worker_a_down")
+def test_avoid_host_is_not_chosen_when_a_down_named_host_is_replaced(
+    pool: dict[str, _Runner],
+) -> None:
+    ran = _run("--host", "worker-a", "--avoid-host", "worker-b")
+    assert ran.exit_code == cli.EXIT_NO_HOST, ran.output
+    assert "re-placed: worker-a reads down" in ran.stderr
+    assert f"worker-b: {LEFT}" in ran.stderr
+    assert "lab-work: sent" not in ran.stderr
+    assert [r.ran for r in pool.values()] == [[], []]
+
+
+def test_avoid_host_holds_for_a_read_only_unit(
+    pool: dict[str, _Runner],
+) -> None:
+    ran = _run("--read-only", "--avoid-host", "worker-a")
+    assert ran.exit_code == 3, ran.output
+    assert (len(pool["worker-a"].ran), len(pool["worker-b"].ran)) == (0, 1)
+    pinned = _run("--read-only", "--host", "worker-a", "--avoid-host", "worker-a")
+    assert pinned.exit_code == cli.EXIT_NO_HOST, pinned.output
+    assert (len(pool["worker-a"].ran), len(pool["worker-b"].ran)) == (0, 1)
+
+
+def test_avoid_host_does_not_hide_why_the_other_host_is_refused(
+    pool: dict[str, _Runner],
+) -> None:
+    # Neither host advertises a test environment reading, so worker-b is refused for that.
+    ran = _run("--need-test-env", "--avoid-host", "worker-a")
+    assert ran.exit_code == cli.EXIT_NO_HOST, ran.output
+    assert "placement: refused (test_environment_unknown)" in ran.stderr
+    assert f"worker-a: {LEFT}" in ran.stderr
+    assert "lab-work: sent" not in ran.stderr
