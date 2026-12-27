@@ -14,6 +14,8 @@ description: >
   not have, a claimed set that differs from the continued contract, a control already true at the
   base, and the unbound criteria or invalid mapping of a rendered contract, as the hand-over
   function names them. It prints; it refuses nothing, changes no job text and no queue door.
+  Beside those it judges one recorded contract file locally, freezes the answers of a frozen row
+  set and counts them after class, stop and truth are joined.
 input_model:
   name: ModelStartPapers
   module: omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_early_check
@@ -42,6 +44,27 @@ handler_routing:
       event_model:
         name: ModelEarlySummaryRequest
         module: omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_early_summary
+    - operation: check_local
+      handler:
+        name: HandlerRsdLocalCheck
+        module: omnimarket.nodes.node_rsd_early_check_compute.handlers.handler_rsd_local_check
+      event_model:
+        name: ModelRsdRecordedContract
+        module: omnimarket.models.model_rsd_recorded_contract
+    - operation: observe_rows
+      handler:
+        name: HandlerRsdObserveRows
+        module: omnimarket.nodes.node_rsd_early_check_compute.handlers.handler_rsd_observe_rows
+      event_model:
+        name: ModelObserveRequest
+        module: omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_observed
+    - operation: score_answers
+      handler:
+        name: HandlerRsdScoreAnswers
+        module: omnimarket.nodes.node_rsd_early_check_compute.handlers.handler_rsd_score_answers
+      event_model:
+        name: ModelScoreRequest
+        module: omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_observed
 # Run by hand over rows on standard input: direct invocation, no bus topics.
 descriptor:
   node_archetype: compute

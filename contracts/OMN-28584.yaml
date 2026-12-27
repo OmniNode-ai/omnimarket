@@ -6,7 +6,8 @@ title: "The checks that stop a finished job are measured before a job starts, on
 summary: >-
   A compute node says, from the papers a job had at its start, what a check before the start could have said: per
   question a verdict with the labels it names. It prints and refuses nothing. Stage B calls the hand-over check's own
-  contract function. AC4, the replay over recorded jobs, stays open.
+  contract function. Three local checks of one recorded contract file and a frozen-manifest count stand beside
+  them, in observation only. AC4, the replay over recorded jobs, stays open.
 delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
