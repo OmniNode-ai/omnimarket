@@ -6,7 +6,7 @@ title: The limits of the ticket closer and of the local Done gate live in the se
 summary: 'The closer reads its nine limits from the sprint_closer_limits record at each run, the local Done gate reads
   its three bounds from dod_verify_gate_limits, and unread records stop the run naming the keys. A committed list holds
   the numbers the factory nodes still write and only shrinks. AC6 is integrated: no check of this contract answers it.'
-delivers: [AC1, AC2, AC3, AC4, AC5]
+delivers: [AC1, AC2, AC3, AC4, AC5, AC8]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
@@ -26,6 +26,8 @@ requirements:
     statement: 'AC4: when one of the three bounds cannot be read, the local Done gate runs no check and answers unresolved with a cause of its own that names the unread keys'
   - id: AC5
     statement: 'AC5: every number that the factory''s nodes write under a limit''s name is named in one committed list, a new one is refused, one that left the tree must leave the list, and the list cannot grow past the merge base'
+  - id: AC8
+    statement: 'AC8: the integration publisher sends the next full copy when the seconds held by the store record `integration_publish_limits` have passed since the last one, and while that record is unread each pass sends a full copy of every row it retains and writes a line naming the record'
 evidence_requirements:
 - kind: tests
   description: Run the limits tests.
@@ -85,6 +87,16 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/ci/test_code_written_limit_list.py -q --no-cov -n 0 -p no:randomly -k code_written_limit_list
+    cwd: .
+- id: dod-omn28340-full-copy-limit
+  description: The tests named full_copy_limit pass.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_integration_reading_publish_effect -q --no-cov -n 0 -p no:randomly -k full_copy_limit
     cwd: .
 - id: dod-omn28340-deploy-head-content
   description: 'Deploy-gate evidence, read from the pushed head on GitHub: the head carries the stored-limit reader.'
