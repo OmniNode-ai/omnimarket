@@ -32,6 +32,12 @@ context:
       proposed_by: lane=q-rsd-liveapproval-1115
       accepted_by: lane=closeraccept-1735
       accepted_at: '2026-12-26T17:38:47Z'
+    dod-omn28496-host-copy:
+    - label: AC6
+      criterion_hash: 063bca64de0abd20a1b61a16f766b826b78291d10fee6ef7d2b5237024c50c6f
+      proposed_by: lane=q-rsd-ownerlist-0820
+      accepted_by: lane=q-rsd-ownerreader-0955
+      accepted_at: '2026-12-27T10:27:06Z'
 requirements:
 - id: req-omn28496-named-approval
   statement: A live run of the closer writes only for a ticket a stored approval names.
