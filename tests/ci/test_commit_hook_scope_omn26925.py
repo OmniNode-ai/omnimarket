@@ -191,8 +191,11 @@ mkdir -p .mypy_cache && echo x > .mypy_cache/meta
 """
 
 
-def _type_check(worktree: Path, tools: Path, log: Path) -> int:
+def _type_check(
+    worktree: Path, tools: Path, log: Path, mypy_cache_dir: str = ""
+) -> int:
     env = scrub_git_location_env(os.environ)
+    env["MYPY_CACHE_DIR"] = mypy_cache_dir
     env.update(PATH=f"{tools}{os.pathsep}{env['PATH']}", RUN_LOG=str(log))
     argv = shlex.split(_hooks()["mypy-type-check"]["entry"])
     return subprocess.run(argv, cwd=worktree, env=env, check=False).returncode
@@ -255,12 +258,16 @@ def _seed_marker(seed: Path) -> str:
 
 
 @pytest.mark.parametrize(
-    ("seed_age_past_base", "expected"),
-    [(3600, "x"), (-60, "planted")],
-    ids=["older-than-base-is-remade", "newer-than-base-is-kept"],
+    ("seed_age_past_base", "mypy_cache_dir", "expected"),
+    [(3600, "", "x"), (-60, "", "planted"), (3600, "pool", "planted")],
+    ids=[
+        "older-than-base-is-remade",
+        "newer-than-base-is-kept",
+        "unused-cache-is-not-saved",
+    ],
 )
 def test_mypy_cache_seed_is_remade_when_the_base_branch_has_moved_past_it(
-    tmp_path: Path, seed_age_past_base: int, expected: str
+    tmp_path: Path, seed_age_past_base: int, mypy_cache_dir: str, expected: str
 ) -> None:
     tools, log = tmp_path / "tools", tmp_path / "runs.log"
     tools.mkdir()
@@ -289,6 +296,6 @@ def test_mypy_cache_seed_is_remade_when_the_base_branch_has_moved_past_it(
     seed = clone / ".git" / "onex-mypy-cache.tar"
     _plant_seed(seed, tmp_path / "staging", "planted", base_time - seed_age_past_base)
 
-    assert _type_check(tmp_path / "worktree", tools, log) == 0
+    assert _type_check(tmp_path / "worktree", tools, log, mypy_cache_dir) == 0
     assert log.read_text().split() == ["seeded"]
     assert _seed_marker(seed) == expected
