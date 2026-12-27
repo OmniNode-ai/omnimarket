@@ -101,6 +101,9 @@ from .alarm_io import (
     covered_hosts as _covered_hosts,
 )
 from .alarm_io import (
+    entry_hosts as _entry_hosts,
+)
+from .alarm_io import (
     episode_id as _episode_id,
 )
 from .alarm_io import (
@@ -537,7 +540,11 @@ class HandlerSilentFailureAlarm:
             ),
             pin_row(pin_alarm),
         )
-        alarm_hosts = {QUIET: set(quiet.quiet_hosts), DRAINER: {self._drainer_host()}}
+        alarm_hosts = {
+            QUIET: set(quiet.quiet_hosts),
+            DRAINER: {self._drainer_host()},
+            failed_units: set(units or ()),
+        }
         # A condition that ended is resolved only when its own decision reads it healthy; an
         # unknown or skipped read leaves the alarm open.
         healthy = {
@@ -606,7 +613,9 @@ class HandlerSilentFailureAlarm:
                         )
                 continue
             hosts = alarm_hosts.get(name)
-            if hosts is not None:
+            if name == failed_units:
+                in_window = raised.get(name, now - DEDUPE * 2) > now - DEDUPE
+            elif hosts is not None:
                 in_window = hosts <= raised_hosts.get(name, set())
             else:
                 in_window = raised.get(name, now - DEDUPE * 2) > now - DEDUPE
@@ -628,7 +637,11 @@ class HandlerSilentFailureAlarm:
                 if hosts is not None:
                     # A host that read healthy since is no longer covered: it raises a row if it goes
                     # quiet again, whatever the episode's age (OMN-22777).
-                    current["hosts"] = sorted(hosts)
+                    current["hosts"] = sorted(
+                        (hosts | _entry_hosts(current))
+                        if name == failed_units
+                        else hosts
+                    )
                 if (
                     current.get("escalated") is not None
                     or held < ESCALATE_AFTER.total_seconds() / 60
@@ -640,6 +653,12 @@ class HandlerSilentFailureAlarm:
                 escalating = True
                 cells = _escalation_cells(cells)
                 alert = f"ESCALATION, held {held} minutes: {alert}"
+            if name == failed_units and current is not None:
+                new = sorted((hosts or set()) - _entry_hosts(current))
+                if new:
+                    # The finding lists only the first few units; the new ones are named in full.
+                    suffix = f"; not yet named in this episode: {', '.join(new)}"
+                    cells, alert = f"{cells}{suffix}", f"{alert}{suffix}"
             verdicts[name] = {
                 PLACEMENT: "ALARM",
                 LIVENESS: "STALE",
@@ -678,7 +697,10 @@ class HandlerSilentFailureAlarm:
                     "started": current["started"]
                     if current is not None
                     else _stamp(now),
-                    "hosts": sorted(hosts if hosts is not None else set()),
+                    "hosts": sorted(
+                        (hosts or set())
+                        | (_entry_hosts(current) if name == failed_units else set())
+                    ),
                     "escalated": _stamp(now)
                     if escalating
                     else (current or {}).get("escalated"),
