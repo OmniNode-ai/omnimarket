@@ -47,7 +47,7 @@ _FAILURE_GRAMMAR: Final = re.compile(
     r"^(?P<cls>[A-Za-z_][A-Za-z0-9_.]*): (?P<code>[A-Za-z0-9_.\-]+)"
 )
 # OMN-26566: the dispatch engine's typed terminal for a command it refused as publisher_malformed
-# carries the correlation id and the refusal and nothing else (no tenant, model or metrics).
+# carries the correlation id and the refusal, no model or metrics, and may name no tenant.
 _MALFORMED_COMMAND_CLASS: Final = "publisher_malformed"
 _MALFORMED_COMMAND_FAILURE_CLASS: Final = "PublisherMalformedError"
 _MALFORMED_COMMAND_DEFAULT_CODE: Final = "ONEX_CORE_345_ENVELOPE_VALIDATION_FAILED"
@@ -363,12 +363,18 @@ class HandlerGatewayWorkflowTerminal:
         )
 
     def _malformed_command_update(self, payload: dict[str, Any]) -> ModelTerminalUpdate:
-        """Close the row of a command the engine refused; no model answered, so ``none``."""
+        """Close the row of a command the engine refused; no model answered, so ``none``.
+
+        A run is the pair of tenant and correlation id: a named tenant is kept, and only an
+        event that names none is joined on the correlation id alone.
+        """
         correlation_id = _as_uuid(payload.get("correlation_id"))
+        raw_tenant = payload.get("tenant_id")
+        tenant_id = None if raw_tenant is None else _as_uuid(raw_tenant)
         reason = _optional_text(payload, "failure_reason") or None
         stated = _optional_text(payload, "failure_code")
         return ModelTerminalUpdate(
-            tenant_id=None,
+            tenant_id=tenant_id,
             correlation_id=correlation_id,
             status="failed",
             model_used="none",
