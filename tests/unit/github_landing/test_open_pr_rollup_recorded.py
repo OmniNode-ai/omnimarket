@@ -67,7 +67,9 @@ def _read(monkeypatch: pytest.MonkeyPatch, rollup: dict[str, Any] | None) -> Any
 def test_rollup_of_a_recorded_answer_keeps_both_kinds_of_check(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    rollup = _read(monkeypatch, {"contexts": {"nodes": _CONTEXTS}})
+    rollup = _read(
+        monkeypatch, {"contexts": {"totalCount": len(_CONTEXTS), "nodes": _CONTEXTS}}
+    )
 
     assert [c.get("name") or c.get("context") for c in rollup] == ["unit", "deploy"]
     assert [c["conclusion"] for c in rollup] == ["SUCCESS", "PENDING"]

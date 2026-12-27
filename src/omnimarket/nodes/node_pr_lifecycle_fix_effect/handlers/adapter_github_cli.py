@@ -15,6 +15,7 @@ from omnimarket.github_api import (
     rest_no_content,
     split_repo,
 )
+from omnimarket.handlers.github_pr_graphql import read_rollup_contexts
 from omnimarket.inference.secret_store_resolver import (
     resolve_api_key,
     resolve_api_key_async,
@@ -76,8 +77,11 @@ query($owner: String!, $repo: String!, $prNumber: Int!) {
       commits(last: 1) {
         nodes {
           commit {
+            oid
             statusCheckRollup {
               contexts(first: 100) {
+                totalCount
+                pageInfo { hasNextPage endCursor }
                 nodes {
                   __typename
                   ... on StatusContext {
@@ -247,23 +251,17 @@ class GitHubCliAdapter:
         ).get("nodes", [])
         if not checks:
             return []
-        rollup_nodes = (
-            (
-                (
-                    (
-                        (
-                            (checks[0] if isinstance(checks[0], dict) else {}).get(
-                                "commit"
-                            )
-                        )
-                        or {}
-                    ).get("statusCheckRollup")
-                )
-                or {}
-            )
-            .get("contexts", {})
-            .get("nodes", [])
+        rollup_nodes, unread = read_rollup_contexts(
+            lambda query, variables: graphql(query, variables, token=token),
+            owner,
+            repo_name,
+            (checks[0] if isinstance(checks[0], dict) else {}).get("commit") or {},
         )
+        if unread:
+            raise RuntimeError(
+                f"rerun-failed-checks incomplete on {repo}#{pr_number}: "
+                f"{unread} status check context(s) not read"
+            )
         ids: list[str] = []
         seen: set[str] = set()
         for check in rollup_nodes:
