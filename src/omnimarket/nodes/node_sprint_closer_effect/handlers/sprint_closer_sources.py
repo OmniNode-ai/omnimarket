@@ -91,6 +91,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_readi
     check_words_digest,
     containments_of,
     contract_changed_at,
+    contract_proposers,
     lab_reading_labels,
     merged_changes_of,
     merged_states_of,
@@ -99,6 +100,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_readi
     read_merged_states,
     read_tied_labels,
     readings_owed,
+    repository_origins,
     second_reading_checks,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_recorded_run import (
@@ -122,6 +124,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     EnumCheckStatus,
     EnumCloserAction,
     EnumCloserVerdict,
+    ModelAuthorshipRecord,
     ModelChangeContainment,
     ModelCheckResult,
     ModelCloseoutRuling,
@@ -226,17 +229,23 @@ def _check_repositories(
 
 
 def _check_revisions(item: Mapping[str, object]) -> tuple[tuple[str, str], ...]:
-    """The trees the verifier says a check ran against; none when it names none."""
+    """The trees the verifier says a check ran against; none when it names none, or not all of them exactly.
+
+    An entry without a repository or a commit, or two entries of one name that differ, leaves the whole unknown.
+    """
     clones = item.get("product_clones")
-    found = (
-        (
-            str(c.get("repo_root") or "").rstrip("/").split("/")[-1],
-            str(c.get("head_sha") or ""),
-        )
-        for c in (clones if isinstance(clones, list) else [])
-        if isinstance(c, Mapping)
-    )
-    return tuple(dict.fromkeys((name, sha) for name, sha in found if name and sha))
+    if not isinstance(clones, list) or not all(isinstance(c, Mapping) for c in clones):
+        return ()
+    found = {
+        (str(c.get("repo_root") or "").rstrip("/"), str(c.get("head_sha") or ""))
+        for c in clones
+    }
+    named = sorted((root.split("/")[-1], sha) for root, sha in found)
+    if not all(name and sha for name, sha in named):
+        return ()
+    if len({name for name, _ in named}) != len(named):
+        return ()
+    return tuple(named)
 
 
 class DodReading(tuple[str | None, str | None, tuple[ModelCheckResult, ...]]):
@@ -743,6 +752,8 @@ class LiveSprintCloserSources:
     recorded_runs: Callable[[], tuple[Sequence[bytes], Sequence[bytes]]] | None = None
     # Reads the stored lab readings; None: no source of readings is declared.
     criterion_readings: ProtocolCriterionReadings | None = None
+    # Reads who else authored a ticket's change; None: not declared, so a shared parent session holds.
+    authorship_record: Callable[[str], ModelAuthorshipRecord] | None = None
     # Reads the CLAIM rows that say who read and who wrote; None: no work record is declared, so no reading counts.
     work_record: ProtocolWorkRecord | None = None
     # The current PR watcher state, None when it cannot be read as current; None reader: the PR facts stay unread.
@@ -857,6 +868,34 @@ class LiveSprintCloserSources:
                 exc,
             )
             return None, f"the work record could not be read ({_error_name(exc)})"
+
+    def _authorship(
+        self, ticket_id: str, contract_ref: str | None, check_ids: Sequence[str]
+    ) -> ModelAuthorshipRecord | None:
+        """Who else authored; a source that is undeclared or unread exempts no shared parent.
+
+        With no record declared only the contracts' proposers are read.
+        """
+        if self.authorship_record is None:
+            proposers = contract_proposers(
+                ticket_id,
+                contract_ref,
+                check_ids,
+                cast("Path | None", getattr(self.closeout, "home_root", None)),
+                self.overlay,
+                datetime.now(UTC),
+            )
+            return ModelAuthorshipRecord(reads=(proposers,))
+        try:
+            return self.authorship_record(ticket_id)
+        except Exception as exc:
+            logger.warning(
+                "%s: authorship unreadable: %s: %s",
+                ticket_id,
+                type(exc).__name__,
+                exc,
+            )
+            return None
 
     def _recorded_facts(
         self,
@@ -1148,8 +1187,23 @@ class LiveSprintCloserSources:
                 "work_claims": claims,
                 "work_claims_error": claims_error,
                 "contract_changed_at": changed_at,
+                "authorship": self._authorship(
+                    ticket_id, contract_ref, [c.evidence_id for c in checks]
+                ),
+                "repository_origins": repository_origins(
+                    cast("Path | None", getattr(self.closeout, "home_root", None)),
+                    self.overlay,
+                ),
             }
             evidence = evidence.model_copy(update=update)
+        if lab_reading_labels(falsifiers) and evidence.authorship is None:
+            evidence = evidence.model_copy(
+                update={
+                    "authorship": self._authorship(
+                        ticket_id, contract_ref, [c.evidence_id for c in checks]
+                    )
+                }
+            )
         decide = SprintCloserDecision(plan.actor, last_fingerprint(bodies))
         decision = decide.handle(evidence)
         owed = readings_owed(evidence, decision.eligibility)

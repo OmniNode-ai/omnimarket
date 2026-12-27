@@ -96,6 +96,12 @@ class EnumLabReadingHold(StrEnum):
     CHECK_REVISION_UNKNOWN = "check_revision_unknown"
     CHECK_DIGEST_UNKNOWN = "check_digest_unknown"
     OTHER_CHECK_RUN = "other_check_run"
+    # A check the closer ran itself has a new run id on every pass, so no reading of it can be joined.
+    NEEDS_RECORDED_RUN = "needs_recorded_run"
+    # The whole name of the repository the run fetched, against the clone's origin.
+    REPOSITORY_ORIGIN_UNKNOWN = "repository_origin_unknown"
+    OTHER_REPOSITORY_ORIGIN = "other_repository_origin"
+    READER_PROPOSED_BINDING = "reader_proposed_binding"
 
 
 class EnumReadingKind(StrEnum):
@@ -114,7 +120,41 @@ class ModelWorkClaim(BaseModel):
     lane: str
     run: str = ""
     parent: str = ""
+    # The worker session the lane ran in, where the row names one.
+    session: str = ""
     opened_at: datetime
+
+
+class EnumAuthorshipSource(StrEnum):
+    """A record that names who authored a ticket's change, besides the CLAIM rows."""
+
+    CONTRACT_PROPOSERS = "contract_proposers"
+    CHANGE_COMMITTERS = "change_committers"
+    VERDICT_COMMENTERS = "verdict_commenters"
+
+
+class ModelAuthorshipRead(BaseModel):
+    """One source read for who authored: how much of it was read, when, to which revision, and whom it names."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    source: EnumAuthorshipSource
+    complete: bool
+    read_at: datetime
+    revision: str = ""
+    # Lanes, runs or sessions the source names as an author.
+    names: tuple[str, ...] = ()
+
+
+class ModelAuthorshipRecord(BaseModel):
+    """Every authorship read of one ticket; a source left out was not read."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    reads: tuple[ModelAuthorshipRead, ...] = ()
+    reading_only_runs: tuple[str, ...] = Field(
+        default=(), description="Runs whose closing row shows a reading and no change."
+    )
 
 
 class ModelLabReadingHold(BaseModel):
@@ -163,6 +203,17 @@ class ModelMergedState(BaseModel):
     commit: str | None = None
 
 
+class ModelRecordedRunNeeded(BaseModel):
+    """A check the closer ran itself, which a lab host has to run and record before a reading can count."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    check: str
+    command: str
+    repository: str
+    revision: str
+
+
 class ModelReadingOwed(BaseModel):
     """One requirement that only a second worker's reading stands between and its ticket."""
 
@@ -176,6 +227,10 @@ class ModelReadingOwed(BaseModel):
     checks: tuple[str, ...] = Field(
         default=(),
         description="The passing checks a reading that judges the bound test may name.",
+    )
+    recorded_runs_needed: tuple[ModelRecordedRunNeeded, ...] = Field(
+        default=(),
+        description="The named checks that have no recorded lab run, with what to run and at which revision.",
     )
 
 
@@ -261,6 +316,10 @@ class ModelCheckResult(BaseModel):
         default="",
         description="The digest of the check's command words; empty when it names none.",
     )
+    repository_identities: tuple[str, ...] = Field(
+        default=(),
+        description="The whole owner/name of each repository a recorded run fetched; empty without that proof.",
+    )
 
     @property
     def lab_labels(self) -> tuple[str, ...]:
@@ -293,6 +352,14 @@ class ModelTicketEvidence(BaseModel):
     requirement_holds: tuple[str, ...] = Field(
         default=(),
         description="Each requirement number the closer cannot judge, with the reason.",
+    )
+    authorship: ModelAuthorshipRecord | None = Field(
+        default=None,
+        description="Who authored besides the claimants; None when that was not read.",
+    )
+    repository_origins: tuple[tuple[str, str], ...] = Field(
+        default=(),
+        description="Each repository name and the owner/name of its clone's origin.",
     )
     contract_ref: str | None = Field(
         default=None, description="repo@sha:path of the contract dod_verify ran."

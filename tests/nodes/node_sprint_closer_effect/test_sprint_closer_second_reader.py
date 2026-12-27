@@ -16,23 +16,29 @@ from typing import Any
 import pytest
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
+from omnimarket.nodes.node_sprint_closer_effect.handlers import (
+    sprint_closer_recorded_run as recorded,
+)
 from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserPlan,
     ModelTicketOutcome,
 )
-from omnimarket.occ_contract_pin import contract_pin_hashes, criterion_hash
+from omnimarket.occ_contract_pin import contract_pin_hashes
 from tests.nodes.node_sprint_closer_effect.closeout_seam import (
-    CHECK_RUN,
-    CHECK_WORDS,
+    COMMAND,
     TICKET,
+    UNIT,
     Dod,
     Linear,
     World,
     _git,
     assert_done,
     assert_held,
+    needs_lab,
     stored_rows,
+    unit,
     watcher_pr,
+    words_digest,
     work_record,
 )
 
@@ -42,6 +48,22 @@ UNREADABLE = "- [ ] AC1: one -- falsifier: somebody looks\n"
 OTHER_TEST = "- [ ] AC1: one -- falsifier: uv run pytest tests/test_other.py -q\n"
 INTEGRATED = "- [ ] AC2: integrated: on a lab host the change runs\n"
 CONTRACT = f"contracts/{TICKET}.yaml"
+
+
+@pytest.fixture(autouse=True)
+def stored_run_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stored limit on the age of a recorded run."""
+    monkeypatch.setattr(
+        recorded,
+        "load_store_setting",
+        lambda _id, model: model(recorded_run_max_age_s=86400),
+    )
+
+
+def lab_run(sources: Any, sha: str) -> None:
+    """A lab host's recorded run of the check's command at ``sha``."""
+    receipt, request = unit(sha)
+    sources.recorded_runs = lambda: ([receipt], [request])
 
 
 def at(hours: float) -> str:
@@ -92,8 +114,8 @@ def reading(world: World, description: str, **changed: Any) -> dict[str, Any]:
         "reader_run": "run-reader",
         "reader_started_at": at(2),
         "bound_check": "c1",
-        "check_run": CHECK_RUN,
-        "check_digest": criterion_hash(CHECK_WORDS),
+        "check_run": UNIT,
+        "check_digest": words_digest(COMMAND),
         **changed,
     }
 
@@ -105,11 +127,14 @@ def run(
     *,
     check: dict[str, Any] | None = None,
     broken: bool = False,
+    ran_at: str = "",
 ) -> tuple[ModelTicketOutcome, Linear]:
     linear = Linear(description)
     dod = Dod(world.sha)
+    needs_lab(dod)
     dod.state["checks"][0].update(check or {})
     sources = world.sources(linear, dod=dod)
+    lab_run(sources, ran_at or world.sha)
 
     def read() -> list[bytes]:
         if broken:
@@ -154,7 +179,7 @@ def test_second_reader_answers_newest_wins(world: World) -> None:
         ("c2", {}),
         ("c1", {"binds_ac": ["AC9"]}),
         ("c1", {"proof_class": "content"}),
-        ("c1", {"status": "failed"}),
+        ("c1", {"status": "failed", "lab_commands": []}),
     ],
     ids=["none-named", "unknown", "other-label", "not-behaviour", "failed"],
 )
@@ -212,7 +237,7 @@ def test_second_reader_held_revision_lacks_a_merged_change(world: World) -> None
         UNREADABLE,
         revisions=[{"repository": "omnimarket", "commit": stale}],
     )
-    outcome, linear = run(world, [row])
+    outcome, linear = run(world, [row], ran_at=head)
     assert_held(outcome, linear, "AC1 is open", "lacks the merged change")
 
 
@@ -227,8 +252,10 @@ def test_second_reader_held_reader_started_before_the_contract_changed(
 def test_second_reader_held_contract_change_time_unread(world: World) -> None:
     linear = Linear(UNREADABLE)
     dod = Dod(world.sha)
+    needs_lab(dod)
     dod.state["contract_repo_path"] = "contracts/absent.yaml"
     sources = world.sources(linear, dod=dod)
+    lab_run(sources, world.sha)
     rows = stored_rows([reading(world, UNREADABLE)])
     sources.criterion_readings = lambda: rows
     sources.work_record = work_record

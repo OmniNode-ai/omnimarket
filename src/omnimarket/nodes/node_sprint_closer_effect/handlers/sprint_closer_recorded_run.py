@@ -74,6 +74,13 @@ def answer_recorded_run(q: ModelRecordedRunQuestion) -> ModelRecordedRunAnswer:
             reason=EnumRecordedRunReason.OTHER_COMMAND,
             detail="the recorded run ran another command than the contract states",
         )
+    if q.run.exit_code is None:
+        return ModelRecordedRunAnswer(
+            evidence_id=q.evidence_id,
+            label=q.label,
+            reason=EnumRecordedRunReason.INCOMPLETE_RUN,
+            detail="the newest recorded run ended without an exit code",
+        )
     if q.run.exit_code != 0:
         return ModelRecordedRunAnswer(
             evidence_id=q.evidence_id,
@@ -326,8 +333,6 @@ def read_recorded_runs(
             if receipt.status is EnumLabWorkUnitStatus.TIMED_OUT
             else receipt.exit_code
         )
-        if code is None:
-            continue
         ended = datetime.fromisoformat(envelope["envelope_timestamp"])
         found.extend(
             ModelRecordedCheckRun(
@@ -336,6 +341,7 @@ def read_recorded_runs(
                 evidence_id=check.evidence_id,
                 command=command,
                 repository=receipt.repo.rpartition("/")[2],
+                repository_identity=receipt.repo,
                 revision=receipt.commit_sha,
                 host=receipt.host,
                 started_at=ended - timedelta(seconds=receipt.duration_seconds),
@@ -350,12 +356,11 @@ def read_recorded_runs(
     return tuple(found)
 
 
-def newest_run(
+def _runs_of(
     runs: Sequence[ModelRecordedCheckRun], label: str, evidence_id: str
-) -> ModelRecordedCheckRun | None:
-    """The newest run of this label and check; of two ended at one time, the one with the higher exit code."""
+) -> list[ModelRecordedCheckRun]:
     # dod_verify names a check "<repo>:<id>" when a ticket's contracts come from several repositories.
-    found = [
+    return [
         r
         for r in runs
         # A check with no live binding is looked up as unbound, yet its run carries the
@@ -363,9 +368,28 @@ def newest_run(
         if label in (UNBOUND_LABEL, r.label)
         and evidence_id in (r.evidence_id, f"{r.repository}:{r.evidence_id}")
     ]
+
+
+def newest_run(
+    runs: Sequence[ModelRecordedCheckRun], label: str, evidence_id: str
+) -> ModelRecordedCheckRun | None:
+    """The newest run of this label and check; of two ended at one time, one that did not pass."""
+    found = _runs_of(runs, label, evidence_id)
     if not found:
         return None
     return max(found, key=lambda r: (r.ended_at, r.exit_code != 0, r.model_dump_json()))
+
+
+def _newest_conflict(
+    runs: Sequence[ModelRecordedCheckRun], newest: ModelRecordedCheckRun
+) -> bool:
+    """Whether runs ended at the newest time passed against another tree: neither is the newer one."""
+    return newest.exit_code == 0 and any(
+        r.ended_at == newest.ended_at
+        and (r.repository_identity, r.revision)
+        != (newest.repository_identity, newest.revision)
+        for r in runs
+    )
 
 
 def read_recorded_run_settings() -> tuple[ModelRecordedRunSettings | None, str | None]:
@@ -443,6 +467,15 @@ def recorded_run_answers(
                     now=now,
                 )
             )
+            if run is not None and _newest_conflict(
+                _runs_of(runs, label, check.evidence_id), run
+            ):
+                answered = ModelRecordedRunAnswer(
+                    evidence_id=check.evidence_id,
+                    label=label,
+                    reason=EnumRecordedRunReason.CONFLICTING_RUNS,
+                    detail="recorded runs of two revisions ended at one time, so none of them is the newest",
+                )
             answers.append(
                 answered
                 if run is None
@@ -451,6 +484,7 @@ def recorded_run_answers(
                         "run": run.work_unit_id,
                         "repository": run.repository,
                         "revision": run.revision,
+                        "repository_identity": run.repository_identity,
                     }
                 )
             )

@@ -8,6 +8,7 @@ Each case runs for an "integrated:" requirement and for a test requirement a sec
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -20,24 +21,42 @@ from typing import Any
 import pytest
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
+from omnimarket.nodes.node_sprint_closer_effect.handlers import (
+    sprint_closer_recorded_run as recorded,
+)
 from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserPlan,
     ModelTicketOutcome,
 )
-from omnimarket.occ_contract_pin import contract_pin_hashes, criterion_hash
+from omnimarket.occ_contract_pin import contract_pin_hashes
 from tests.nodes.node_sprint_closer_effect.closeout_seam import (
-    CHECK_RUN,
     CHECK_WORDS,
+    COMMAND,
     TICKET,
+    UNIT,
     Dod,
     Linear,
     World,
     _git,
     assert_done,
     assert_held,
+    at,
+    needs_lab,
+    unit,
+    words_digest,
 )
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(autouse=True)
+def stored_run_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stored limit on the age of a recorded run."""
+    monkeypatch.setattr(
+        recorded,
+        "load_store_setting",
+        lambda _id, model: model(recorded_run_max_age_s=86400),
+    )
 
 
 @dataclass(frozen=True)
@@ -96,10 +115,6 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     return built
 
 
-def at(hours: float) -> str:
-    return (datetime.now(UTC) + timedelta(hours=hours)).isoformat()
-
-
 def claim(lane: str, run: str, parent: str, hours: float, ticket: str = TICKET) -> Any:
     return {
         "ticket_id": ticket,
@@ -137,8 +152,8 @@ def reading(world: World, kind: Kind, **changed: Any) -> dict[str, Any]:
         "reader_run": "run-reader",
         "reader_started_at": at(2),
         "bound_check": kind.bound_check,
-        "check_run": CHECK_RUN if kind.bound_check else None,
-        "check_digest": criterion_hash(CHECK_WORDS) if kind.bound_check else None,
+        "check_run": UNIT if kind.bound_check else None,
+        "check_digest": words_digest(COMMAND) if kind.bound_check else None,
         **changed,
     }
     return {name: value for name, value in row.items() if value is not None}
@@ -160,12 +175,13 @@ def run(
     checks: list[dict[str, Any]] | None = None,
     checked_at: str | None = None,
     clones: bool = True,
-    check_run: str = CHECK_RUN,
-    words: bool = True,
+    closer_run: bool = False,
+    runs: Sequence[tuple[bytes, bytes]] | None = None,
+    lab_commands: Sequence[str] = (COMMAND,),
+    authorship: Any = None,
 ) -> tuple[ModelTicketOutcome, Linear]:
     linear = Linear(kind.description)
     dod = Dod(world.sha)
-    dod.state["correlation_id"] = check_run
     dod.state["checks"][0]["product_clones"] = [
         {
             "repo_root": str(world.clone),
@@ -173,12 +189,16 @@ def run(
             "head_sha": checked_at or world.sha,
         }
     ][: 1 if clones else 0]
-    if not words:
-        dod.state["checks"][0]["test_commands"] = []
+    if kind.bound_check and not closer_run:
+        needs_lab(dod, lab_commands)
     for changed in checks or ():
         dod.state["checks"].append({**dod.state["checks"][0], **changed})
     sources = world.sources(linear, dod=dod)
     sources.criterion_readings = lambda: list(publications)
+    units = [unit(checked_at or world.sha)] if runs is None else list(runs)
+    sources.recorded_runs = lambda: ([u[0] for u in units], [u[1] for u in units])
+    if authorship is not None:
+        sources.authorship_record = lambda _ticket: authorship
 
     def work_record(ticket_id: str, runs: Sequence[str]) -> list[Any]:
         if record_broken:
@@ -334,6 +354,155 @@ def test_reader_is_not_the_author_claims_come_from_claim_rows() -> None:
     assert found[0].opened_at == datetime(2026, 12, 1, 10, tzinfo=UTC)
 
 
+def authorship(*sources_named: tuple[str, str], **changed: Any) -> Any:
+    """The reads of who authored: every one complete and naming nobody, but for what a case names."""
+    from omnimarket.nodes.node_sprint_closer_effect.models import (
+        ModelAuthorshipRecord,
+    )
+
+    named = dict(sources_named)
+    return ModelAuthorshipRecord.model_validate(
+        {
+            "reads": [
+                {
+                    "source": source,
+                    "complete": changed.get("complete", {}).get(source, True),
+                    "read_at": at(4),
+                    "revision": "d" * 40,
+                    "names": [named[source]] if source in named else [],
+                }
+                for source in (
+                    "contract_proposers",
+                    "change_committers",
+                    "verdict_commenters",
+                )
+                if source not in changed.get("left_out", ())
+            ],
+            "reading_only_runs": changed.get("reading_only_runs", ()),
+        }
+    )
+
+
+def shared_parent() -> list[Any]:
+    return [claim(*AUTHOR, hours=-1), claim("second-job", "run-reader", "session-a", 1)]
+
+
+def second_job(world: World, kind: Kind) -> list[bytes]:
+    return [stored(reading(world, kind, reader_lane="second-job"))]
+
+
+def test_reader_is_not_the_author_a_shared_parent_read_everywhere_answers(
+    world: World, kind: Kind
+) -> None:
+    outcome, linear = run(
+        world,
+        kind,
+        second_job(world, kind),
+        claims=shared_parent(),
+        authorship=authorship(),
+    )
+    assert_done(outcome, linear)
+
+
+@pytest.mark.parametrize(
+    ("record_of", "named"),
+    [
+        (lambda: authorship(("change_committers", "session-a")), "session-a"),
+        (lambda: authorship(("contract_proposers", "session-a")), "session-a"),
+        (lambda: authorship(("verdict_commenters", "session-a")), "session-a"),
+        (
+            lambda: authorship(complete={"change_committers": False}),
+            "shares the session of an author",
+        ),
+        (
+            lambda: authorship(left_out=("verdict_commenters",)),
+            "shares the session of an author",
+        ),
+        (
+            lambda: authorship(("contract_proposers", "second-job")),
+            "proposed the binding",
+        ),
+        (
+            lambda: authorship(("change_committers", "run-reader")),
+            "the reader is an author",
+        ),
+    ],
+    ids=[
+        "parent-committed",
+        "parent-proposed",
+        "parent-gave-a-verdict",
+        "unreadable-read",
+        "missing-read",
+        "reader-proposed",
+        "reader-committed",
+    ],
+)
+def test_reader_is_not_the_author_the_authorship_reads_hold(
+    world: World, kind: Kind, record_of: Any, named: str
+) -> None:
+    outcome, linear = run(
+        world,
+        kind,
+        second_job(world, kind),
+        claims=shared_parent(),
+        authorship=record_of(),
+    )
+    held(outcome, linear, kind, named)
+
+
+def test_reader_is_not_the_author_a_proposer_in_the_contract_is_held(
+    world: World, kind: Kind
+) -> None:
+    """With no declared record the contract on the default branch still says who proposed the binding."""
+    path = world.clone / "contracts" / f"{TICKET}.yaml"
+    path.write_text(
+        f"ticket_id: {TICKET}\ncontext:\n  ac_binding_provenance:\n    dod-x:\n"
+        "      - label: AC1\n        proposed_by: lane=reader-lane\n",
+        encoding="utf-8",
+    )
+    _git(world.clone, "add", str(path))
+    _git(world.clone, "commit", "-q", "-m", "chore: the binding")
+    head = _git(world.clone, "rev-parse", "HEAD")
+    _git(world.clone, "update-ref", "refs/remotes/origin/dev", head)
+    row = reading(world, kind, revisions=revisions(head))
+    outcome, linear = run(world, kind, [stored(row)], checked_at=head)
+    held(outcome, linear, kind, "proposed the binding")
+
+
+def test_reader_is_not_the_author_two_lanes_of_one_worker_session(
+    world: World, kind: Kind
+) -> None:
+    claims = record()
+    claims[0]["session"] = claims[1]["session"] = "worker-1"
+    outcome, linear = run(
+        world,
+        kind,
+        [stored(reading(world, kind))],
+        claims=claims,
+        authorship=authorship(),
+    )
+    held(outcome, linear, kind, "shares the session of an author")
+
+
+@pytest.mark.parametrize("committed", [False, True], ids=["read-only", "committed"])
+def test_reader_is_not_the_author_a_claim_that_only_read(
+    world: World, kind: Kind, committed: bool
+) -> None:
+    claims = record(claim("reader-lane", "run-first", "session-b", -2))
+    named = (("change_committers", "run-first"),) if committed else ()
+    outcome, linear = run(
+        world,
+        kind,
+        [stored(reading(world, kind))],
+        claims=[*claims],
+        authorship=authorship(*named, reading_only_runs=("run-first",)),
+    )
+    if committed:
+        held(outcome, linear, kind, "the reader is an author of the change")
+    else:
+        assert_done(outcome, linear)
+
+
 # --- AC2 -------------------------------------------------------------------------------------------------------------
 
 
@@ -452,7 +621,7 @@ def test_revision_is_merged_tree_of_another_base_commit_is_not(
 ) -> None:
     side = side_commit(world, "origin/dev", keep=True)
     row = reading(world, kind, revisions=revisions(side))
-    outcome, linear = run(world, kind, [stored(row)], checked_at=side)
+    outcome, linear = run(world, kind, [stored(row)])
     held(outcome, linear, kind, "is not merged")
 
 
@@ -476,6 +645,106 @@ def test_revision_is_merged_same_tree_in_another_repository_is_not(
 
     assert merged("omnimarket") is True
     assert merged("omnibase_core") is False
+
+
+def test_revision_is_merged_every_merged_change_is_examined() -> None:
+    """The second change in the order of examination is the one the revision lacks."""
+    from omnimarket.models.criterion_reading import ModelCriterionReading
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_reading import (
+        _change_hold,
+    )
+    from omnimarket.nodes.node_sprint_closer_effect.models import (
+        ModelChangeContainment,
+        ModelMergedChange,
+        ModelMergedState,
+        ModelTicketEvidence,
+    )
+
+    merged_at = datetime(2026, 12, 1, tzinfo=UTC)
+    repositories = ("omnibase_core", "omnimarket")
+    changes = tuple(
+        ModelMergedChange(
+            repository=name, name=f"{name}#1", commit=letter * 40, merged_at=merged_at
+        )
+        for name, letter in zip(repositories, "ab", strict=True)
+    )
+    row = ModelCriterionReading.model_validate(
+        {
+            "ticket_id": TICKET,
+            "label": "AC2",
+            "criterion_hash": "0" * 64,
+            "verdict": "met",
+            "revisions": [{"repository": n, "commit": "c" * 40} for n in repositories],
+            "running_path": "p",
+            "running_line": "ready",
+            "command": "c",
+            "expected": {"comparison": "contains", "value": "ready"},
+            "read_at": at(3),
+            "reader_lane": "l",
+            "reader_run": "r",
+            "reader_started_at": at(2),
+        }
+    )
+    ev = ModelTicketEvidence(
+        ticket_id=TICKET,
+        merged_states=tuple(
+            ModelMergedState(
+                repository=n, revision="c" * 40, merged=True, commit="c" * 40
+            )
+            for n in repositories
+        ),
+        containments=tuple(
+            ModelChangeContainment(
+                repository=c.repository,
+                commit=c.commit or "",
+                revision="c" * 40,
+                contained=c.repository == "omnibase_core",
+            )
+            for c in changes
+        ),
+    )
+    held_by = _change_hold(ev, row, changes)
+    assert held_by is not None
+    assert "omnimarket#1" in held_by[1]
+
+
+def test_revision_is_merged_a_check_over_two_repositories_is_not_half_matched(
+    world: World,
+) -> None:
+    """Two labels of one lab check run in two repositories: no one run, so no reading joins it."""
+    from omnimarket.models.criterion_reading.model_recorded_check_run import (
+        EnumRecordedRunReason,
+        ModelRecordedRunAnswer,
+    )
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_reading import (
+        with_recorded_runs,
+    )
+    from omnimarket.nodes.node_sprint_closer_effect.models import (
+        ModelCheckResult,
+        ModelTicketEvidence,
+    )
+
+    answers = tuple(
+        ModelRecordedRunAnswer(
+            evidence_id="c1",
+            label=label,
+            reason=EnumRecordedRunReason.ANSWERED,
+            detail="exit 0",
+            run=f"lw-{label}",
+            repository=name,
+            revision="c" * 40,
+        )
+        for label, name in (("AC1", "omnimarket"), ("AC2", "omnibase_core"))
+    )
+    check = ModelCheckResult(
+        evidence_id="c1",
+        status="not_run",
+        binds=("AC1", "AC2"),
+        lab_commands=(COMMAND,),
+    )
+    ev = ModelTicketEvidence(ticket_id=TICKET, checks=(check,), recorded_runs=answers)
+    (found,) = with_recorded_runs(ev).checks
+    assert (found.run, found.revisions) == ("", ())
 
 
 # --- AC4 -------------------------------------------------------------------------------------------------------------
@@ -552,7 +821,7 @@ def test_joined_by_run_and_digest_one_check_name_two_results(world: World) -> No
         world,
         kind,
         [stored(reading(world, kind))],
-        checks=[{"status": "failed"}],
+        checks=[{"status": "failed", "lab_commands": []}],
     )
     held(outcome, linear, kind, "more than one check result")
 
@@ -600,21 +869,32 @@ def test_joined_by_run_and_digest_each_field_of_the_reading(
     held(outcome, linear, kind, named)
 
 
-@pytest.mark.parametrize(
-    ("result", "named"),
-    [
-        ({"check_run": ""}, "the check result carries no run"),
-        ({"clones": False}, "the check result carries no revision"),
-        ({"words": False}, "the check result carries no digest"),
-    ],
-    ids=["no-run", "no-revision", "no-words"],
-)
-def test_joined_by_run_and_digest_each_field_of_the_check(
-    world: World, result: dict[str, Any], named: str
+def test_joined_by_run_and_digest_a_check_of_the_closer_needs_a_recorded_run(
+    world: World,
 ) -> None:
     kind = KINDS[1]
-    outcome, linear = run(world, kind, [stored(reading(world, kind))], **result)
-    held(outcome, linear, kind, named)
+    words = words_digest(CHECK_WORDS)
+    row = [stored(reading(world, kind, check_digest=words))]
+    outcome, linear = run(world, kind, row, closer_run=True)
+    held(outcome, linear, kind, "needs a recorded lab run")
+    (owed,) = outcome.readings_owed
+    (needed,) = owed.recorded_runs_needed
+    assert (needed.check, needed.command, needed.revision) == (
+        "c1",
+        CHECK_WORDS,
+        world.sha,
+    )
+
+
+def test_joined_by_run_and_digest_two_passes_of_the_closer_are_not_matched(
+    world: World,
+) -> None:
+    """The closer gives a check a new run id on every pass, so a reading of one pass never counts."""
+    kind = KINDS[1]
+    row = [stored(reading(world, kind, check_run="pass-one"))]
+    for _ in range(2):
+        outcome, linear = run(world, kind, row, closer_run=True)
+        held(outcome, linear, kind, "needs a recorded lab run")
 
 
 def test_joined_by_run_and_digest_the_check_ran_another_revision(
@@ -622,8 +902,105 @@ def test_joined_by_run_and_digest_the_check_ran_another_revision(
 ) -> None:
     kind = KINDS[1]
     row = [stored(reading(world, kind))]
-    outcome, linear = run(world, kind, row, checked_at="b" * 40)
+    _git(world.clone, "commit", "-q", "--allow-empty", "-m", "chore: later")
+    later = _git(world.clone, "rev-parse", "HEAD")
+    _git(world.clone, "update-ref", "refs/remotes/origin/dev", later)
+    outcome, linear = run(world, kind, row, runs=[unit(later)])
     held(outcome, linear, kind, "judged another revision")
+
+
+@pytest.mark.parametrize(
+    "origin",
+    ["https://github.com/another-owner/omnimarket.git", None],
+    ids=["same-name-other-origin", "no-origin"],
+)
+def test_joined_by_run_and_digest_the_repository_is_the_whole_name(
+    world: World, origin: str | None
+) -> None:
+    kind = KINDS[1]
+    row = [stored(reading(world, kind))]
+    if origin is None:
+        _git(world.clone, "config", "--unset", "remote.origin.url")
+    else:
+        _git(world.clone, "remote", "set-url", "origin", origin)
+    outcome, linear = run(world, kind, row)
+    held(outcome, linear, kind, "origin")
+
+
+def test_joined_by_run_and_digest_a_line_break_is_not_two_commands(
+    world: World,
+) -> None:
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_reading import (
+        check_words_digest,
+    )
+
+    assert check_words_digest(["a b"]) == words_digest("a b")
+    assert check_words_digest(["a\nb"]) != check_words_digest(["a", "b"])
+    assert check_words_digest(["a  b"]) != check_words_digest(["a b"])
+    assert check_words_digest(["a", "b"]) != check_words_digest(["b", "a"])
+    assert check_words_digest(["x" * 4001]) != check_words_digest(["x" * 4000])
+
+
+def test_joined_by_run_and_digest_one_unit_is_not_two_commands(world: World) -> None:
+    kind = KINDS[1]
+    second = COMMAND.replace("test_one.py", "test_two.py")
+    row = [stored(reading(world, kind, check_digest=words_digest(COMMAND, second)))]
+    outcome, linear = run(world, kind, row, lab_commands=(COMMAND, second))
+    held(outcome, linear, kind, "not of all of them")
+
+
+def test_joined_by_run_and_digest_an_older_digest_is_held(world: World) -> None:
+    kind = KINDS[1]
+    old = hashlib.sha256(" ".join(COMMAND.split()).encode()).hexdigest()
+    outcome, linear = run(world, kind, [stored(reading(world, kind, check_digest=old))])
+    held(outcome, linear, kind, "judged other words")
+
+
+@pytest.mark.parametrize(
+    "newer",
+    [{"exit_code": 1}, {"status": "refused", "exit_code": None}],
+    ids=["failed", "incomplete"],
+)
+def test_late_redelivery_changes_nothing_a_newer_run_voids_the_pass(
+    world: World, newer: dict[str, Any]
+) -> None:
+    kind = KINDS[1]
+    row = [stored(reading(world, kind))]
+    later = unit(world.sha, unit_id="lw-0000000000000002", hours=-0.1, **newer)
+    outcome, linear = run(world, kind, row, runs=[unit(world.sha), later])
+    assert_held(outcome, linear, "AC1 is open")
+
+
+def test_late_redelivery_changes_nothing_two_runs_at_one_newest_time_hold(
+    world: World,
+) -> None:
+    kind = KINDS[1]
+    row = [stored(reading(world, kind))]
+    _git(world.clone, "commit", "-q", "--allow-empty", "-m", "chore: later")
+    later = _git(world.clone, "rev-parse", "HEAD")
+    _git(world.clone, "update-ref", "refs/remotes/origin/dev", later)
+    receipt, request = unit(world.sha)
+    stamp = json.loads(receipt)["envelope_timestamp"]
+    other = [
+        json.dumps({**json.loads(part), "envelope_timestamp": stamp}).encode()
+        for part in unit(later, unit_id="lw-0000000000000002")
+    ]
+    outcome, linear = run(
+        world, kind, row, runs=[(receipt, request), (other[0], other[1])]
+    )
+    assert_held(outcome, linear, "AC1 is open", "one time")
+
+
+def test_late_redelivery_changes_nothing_an_older_tie_leaves_the_newest(
+    world: World,
+) -> None:
+    kind = KINDS[1]
+    row = [stored(reading(world, kind, check_run="lw-0000000000000003"))]
+    older = unit(world.sha, hours=-0.9, unit_id="lw-0000000000000001")
+    tie = unit(world.sha, hours=-0.9, unit_id="lw-0000000000000002", exit_code=1)
+    newest = unit(world.sha, hours=-0.1, unit_id="lw-0000000000000003")
+    outcome, linear = run(world, kind, row, runs=[older, tie, newest])
+    assert_done(outcome, linear)
 
 
 def test_joined_by_run_and_digest_a_recorded_run_names_the_check_run() -> None:
@@ -661,7 +1038,7 @@ def test_joined_by_run_and_digest_a_recorded_run_names_the_check_run() -> None:
     assert (found.run, found.revisions, found.words_digest) == (
         "lw-1",
         (("omnimarket", "c" * 40),),
-        criterion_hash(command),
+        words_digest(command),
     )
 
 

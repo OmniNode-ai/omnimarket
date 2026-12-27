@@ -12,6 +12,7 @@ stored verdicts are real files the sources read, and the exclusion list is a rec
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import subprocess
@@ -181,6 +182,75 @@ class Dod:
         return None if self.state_unread else self.state
 
 
+def at(hours: float) -> str:
+    return (datetime.now(UTC) + timedelta(hours=hours)).isoformat()
+
+
+REPOSITORY = "OmniNode-ai/omnimarket"
+# The lab command the contract states, and the unit a lab host ran it as.
+COMMAND = (
+    f"onex lab-work run --bus-lane dev --repo {REPOSITORY} "
+    f'--sha "$(git rev-parse HEAD)" --lane x -- {CHECK_WORDS}'
+)
+UNIT = "lw-0000000000000001"
+
+
+def words_digest(*commands: str) -> str:
+    """The digest a reader records: the typed, ordered list of the exact command bytes."""
+    typed = json.dumps(
+        ["check-words-v2", list(commands)], ensure_ascii=False, separators=(",", ":")
+    )
+    return hashlib.sha256(typed.encode("utf-8")).hexdigest()
+
+
+def unit(
+    sha: str,
+    *,
+    unit_id: str = UNIT,
+    repo: str = REPOSITORY,
+    hours: float = -0.5,
+    status: str = "completed",
+    exit_code: int | None = 0,
+    words: str = CHECK_WORDS,
+) -> tuple[bytes, bytes]:
+    """The receipt and the request of one lab unit, as a host and its caller publish them."""
+    request = {
+        "work_unit_id": unit_id,
+        "target_host": "a-lab-host",
+        "repo": repo,
+        "commit_sha": sha,
+        "argv": words.split(" "),
+        "lane": "recorder-lane",
+    }
+    receipt = {
+        **{k: v for k, v in request.items() if k != "argv"},
+        "host": "a-lab-host",
+        "status": status,
+        "duration_seconds": 5.0,
+        **({} if exit_code is None else {"exit_code": exit_code}),
+    }
+    stamp = at(hours)
+
+    def published(payload: dict[str, Any]) -> bytes:
+        return json.dumps({"envelope_timestamp": stamp, "payload": payload}).encode()
+
+    return published(receipt), published(request)
+
+
+def needs_lab(dod: Dod, lab_commands: Sequence[str] = (COMMAND,)) -> None:
+    """Make the verifier's check one that needs a lab host: it starts none of it and a recorded run answers it."""
+    dod.state["checks"][0].update(
+        status="skipped", test_commands=[], lab_commands=list(lab_commands)
+    )
+    dod.state.update(
+        status="skipped",
+        verified_count=0,
+        skipped_count=1,
+        behavior_proving_count=0,
+        readback_proving_count=0,
+    )
+
+
 def _git(clone: Path, *args: str) -> str:
     return subprocess.run(
         ["git", "-C", str(clone), "-c", "user.name=t", "-c", "user.email=t@t", *args],
@@ -231,6 +301,14 @@ class World:
         self.clone.mkdir(parents=True)
         self.state_dir.mkdir()
         _git(self.clone, "init", "-q")
+        # The repository's whole name is read from the clone's origin; nothing is fetched from it.
+        _git(
+            self.clone,
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/OmniNode-ai/omnimarket.git",
+        )
         _git(
             self.clone,
             "commit",

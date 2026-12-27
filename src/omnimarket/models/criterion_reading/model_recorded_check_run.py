@@ -35,7 +35,10 @@ class ModelRecordedCheckRun(_Frozen):
     host: str = Field(min_length=1)
     started_at: AwareDatetime
     ended_at: AwareDatetime
-    exit_code: int
+    # None: the unit ended without one, so the run is incomplete and answers nothing.
+    exit_code: int | None
+    # The whole name of the repository the unit fetched, ``owner/name``; empty on a record without it.
+    repository_identity: str = ""
     producer_lane: str = Field(min_length=1)
     # The id of the lab unit that ran it, which joins the request and the receipt.
     work_unit_id: str = Field(min_length=1)
@@ -78,6 +81,8 @@ class EnumRecordedRunReason(StrEnum):
     CONTRACT_MERGE_UNREAD = "contract_merge_unread"
     REVISION_NOT_MERGED = "revision_not_merged"
     REVISION_MERGE_UNREAD = "revision_merge_unread"
+    INCOMPLETE_RUN = "incomplete_run"
+    CONFLICTING_RUNS = "conflicting_runs"
 
 
 class ModelRecordedRunChange(_Frozen):
@@ -120,6 +125,7 @@ class ModelRecordedRunAnswer(_Frozen):
     run: str = ""
     repository: str = ""
     revision: str = ""
+    repository_identity: str = ""
 
 
 __all__ = [

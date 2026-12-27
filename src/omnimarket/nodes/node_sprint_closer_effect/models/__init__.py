@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+    EnumAuthorshipSource,
     EnumCheckRetryCause,
     EnumCheckStatus,
     EnumCloserAction,
@@ -9,6 +10,8 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     EnumFalsifierKind,
     EnumLabReadingHold,
     EnumReadingKind,
+    ModelAuthorshipRead,
+    ModelAuthorshipRecord,
     ModelChangeContainment,
     ModelCheckResult,
     ModelCloseoutRuling,
@@ -18,6 +21,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelMergedChange,
     ModelMergedState,
     ModelReadingOwed,
+    ModelRecordedRunNeeded,
     ModelSprintCloserExclusions,
     ModelSprintCloserLimits,
     ModelSprintCloserPlan,
@@ -31,6 +35,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
 )
 
 __all__ = [
+    "EnumAuthorshipSource",
     "EnumCheckRetryCause",
     "EnumCheckStatus",
     "EnumCloserAction",
@@ -39,6 +44,8 @@ __all__ = [
     "EnumFalsifierKind",
     "EnumLabReadingHold",
     "EnumReadingKind",
+    "ModelAuthorshipRead",
+    "ModelAuthorshipRecord",
     "ModelChangeContainment",
     "ModelCheckResult",
     "ModelCloseoutRuling",
@@ -48,6 +55,7 @@ __all__ = [
     "ModelMergedChange",
     "ModelMergedState",
     "ModelReadingOwed",
+    "ModelRecordedRunNeeded",
     "ModelSprintCloserExclusions",
     "ModelSprintCloserLimits",
     "ModelSprintCloserPlan",

@@ -13,13 +13,16 @@ unread, never as absent.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+import yaml
 from temporalio import workflow
 
 from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
@@ -35,10 +38,13 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_falsifier
     answering_checks,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+    EnumAuthorshipSource,
     EnumCheckStatus,
     EnumFalsifierKind,
     EnumLabReadingHold,
     EnumReadingKind,
+    ModelAuthorshipRead,
+    ModelAuthorshipRecord,
     ModelChangeContainment,
     ModelCriterionFalsifier,
     ModelEligibility,
@@ -46,6 +52,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelMergedChange,
     ModelMergedState,
     ModelReadingOwed,
+    ModelRecordedRunNeeded,
     ModelTicketEvidence,
     ModelWorkClaim,
 )
@@ -61,10 +68,14 @@ with workflow.unsafe.imports_passed_through():
     from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources import (
         clone_path,
     )
-    from omnimarket.occ_contract_pin import criterion_hash
 
 # Control lines that show no observation.
 _NO_OBSERVATION = frozenset({"none", "n/a", "na", "tbd", "-", "x", "unknown"})
+
+logger = logging.getLogger(__name__)
+
+# The owner and name at the end of a clone's origin address.
+_ORIGIN = re.compile(r"[:/](?P<owner>[^/:]+)/(?P<name>[^/]+?)(?:\.git)?/?$")
 
 # Holds under which another reading would not help: the merge state or the work record itself stands in the way.
 _NOT_OWED = frozenset(
@@ -97,6 +108,7 @@ def work_claims_of(rows: Iterable[str]) -> tuple[ModelWorkClaim, ...]:
                 lane=event.row_lane or "",
                 run=cells.get("run", ""),
                 parent=cells.get("parent", ""),
+                session=cells.get("session", ""),
                 opened_at=event.row_timestamp,
             )
             for ticket in event.tickets
@@ -105,8 +117,18 @@ def work_claims_of(rows: Iterable[str]) -> tuple[ModelWorkClaim, ...]:
 
 
 def check_words_digest(words: Sequence[object]) -> str:
-    """The digest of a check's command words, by the digest the requirement's text is pinned with; empty for none."""
-    return criterion_hash("\n".join(str(w) for w in words)) if words else ""
+    """The digest of the typed, ordered list of a check's exact command bytes; empty for none.
+
+    Nothing is joined, collapsed or cut, so a line break inside one command is not two commands.
+    """
+    if not words:
+        return ""
+    typed = json.dumps(
+        ["check-words-v2", [str(w) for w in words]],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(typed.encode("utf-8")).hexdigest()
 
 
 def lab_reading_labels(
@@ -164,15 +186,30 @@ def _identity_hold(
     ]
     if not merged_times:
         return None
-    last = max(merged_times)
+    return _author_hold(ev, reader_claims, max(merged_times))
+
+
+def _author_hold(
+    ev: ModelTicketEvidence, readers: Sequence[ModelWorkClaim], last: datetime
+) -> tuple[EnumLabReadingHold, str] | None:
+    """Whether the reader is, or may be, one of the workers that authored the change."""
+    record = ev.authorship
+    reader_runs = {c.run for c in readers}
+    reader_lanes = {c.lane for c in readers}
+    reading_only: set[str] = set()
+    committers = _read_of(record, EnumAuthorshipSource.CHANGE_COMMITTERS, last)
+    if record is not None and committers is not None:
+        # A claim is no authorship only when it closed on a reading and the change holds no commit of its run.
+        reading_only = set(record.reading_only_runs) - set(committers)
 
     # Every claim of the ticket is an author's, whenever it was made, except the claim the reading's own run opened
     # after the last merge: that is the reading job itself.
     author_claims = [
         c
-        for c in ev.work_claims
+        for c in ev.work_claims or ()
         if c.ticket_id == ev.ticket_id
-        and (c.run != reading.reader_run or c.opened_at <= last)
+        and c.run not in reading_only
+        and (c.run not in reader_runs or c.opened_at <= last)
     ]
     if not author_claims:
         return (
@@ -180,31 +217,81 @@ def _identity_hold(
             "no author of the change is recorded: no CLAIM of the ticket but the reading's own",
         )
 
-    author_runs = {c.run for c in author_claims}
-    author_lanes = {c.lane for c in author_claims}
-    for rc in reader_claims:
-        if rc.run in author_runs or rc.lane in author_lanes:
-            return (
-                EnumLabReadingHold.READER_IS_AUTHOR,
-                "the reader is an author of the change",
-            )
+    is_author = (
+        EnumLabReadingHold.READER_IS_AUTHOR,
+        "the reader is an author of the change",
+    )
+    if reader_runs & {c.run for c in author_claims} or reader_lanes & {
+        c.lane for c in author_claims
+    }:
+        return is_author
 
-    if any(_family(r) & _family(a) for r in reader_claims for a in author_claims):
+    reader_names = (
+        reader_runs | reader_lanes | {c.session for c in readers if c.session}
+    )
+    proposers = _names_of(record, EnumAuthorshipSource.CONTRACT_PROPOSERS)
+    if reader_names & proposers:
         return (
-            EnumLabReadingHold.READER_SHARES_AUTHOR_SESSION,
-            "the reader shares the session of an author: another job of it, or the session itself",
+            EnumLabReadingHold.READER_PROPOSED_BINDING,
+            "the reader proposed the binding it judges",
         )
-    if not any(c.parent for c in reader_claims):
+    if reader_names & (
+        _names_of(record, EnumAuthorshipSource.CHANGE_COMMITTERS)
+        | _names_of(record, EnumAuthorshipSource.VERDICT_COMMENTERS)
+    ):
+        return is_author
+
+    shares = EnumLabReadingHold.READER_SHARES_AUTHOR_SESSION
+    words = "the reader shares the session of an author"
+    author_own = {name for c in author_claims for name in (c.lane, c.session) if name}
+    author_parents = {c.parent for c in author_claims if c.parent}
+    reader_own = reader_lanes | {c.session for c in readers if c.session}
+    reader_parents = {c.parent for c in readers if c.parent}
+    # The reader is the author's session, or a job of an author's lane or session.
+    if reader_own & (author_own | author_parents) or reader_parents & author_own:
+        return shares, f"{words}: another job of it, or the session itself"
+    if not reader_parents:
         return (
             EnumLabReadingHold.READER_UNKNOWN,
             "the reader cannot be looked up: the CLAIM of its run names no parent session",
         )
+    named = proposers | _names_of(record, EnumAuthorshipSource.CHANGE_COMMITTERS)
+    named |= _names_of(record, EnumAuthorshipSource.VERDICT_COMMENTERS)
+    if reader_parents & named:
+        parent = ", ".join(sorted(reader_parents & named))
+        return shares, f"{words}: its parent {parent} is named as an author"
+    # A shared parent alone does not hold, when every authorship read answered and named it nowhere.
+    if reader_parents & author_parents and any(
+        _read_of(record, source, last) is None for source in EnumAuthorshipSource
+    ):
+        return (
+            shares,
+            f"{words}: the parent is shared and not every authorship read is complete",
+        )
     return None
 
 
-def _family(claim: ModelWorkClaim) -> set[str]:
-    """The lane and the session it was started by; two claims that share one are not two workers."""
-    return {name for name in (claim.lane, claim.parent) if name}
+def _names_of(
+    record: ModelAuthorshipRecord | None, source: EnumAuthorshipSource
+) -> set[str]:
+    """Whom the reads of one source name; a partial read still counts against the reader."""
+    if record is None:
+        return set()
+    return {n for r in record.reads if r.source is source for n in r.names}
+
+
+def _read_of(
+    record: ModelAuthorshipRecord | None,
+    source: EnumAuthorshipSource,
+    last: datetime,
+) -> set[str] | None:
+    """Whom one source names, when it was read completely, to a revision and after the last merge; else None."""
+    found = [r for r in (record.reads if record else ()) if r.source is source]
+    if not found or any(
+        not r.complete or not r.revision or r.read_at < last for r in found
+    ):
+        return None
+    return _names_of(record, source)
 
 
 def _control_hold(
@@ -315,6 +402,25 @@ def _check_join_hold(
                 EnumLabReadingHold.OTHER_CHECK_RUN,
                 f"the reading judged {word} of the check",
             )
+    if any(len(c.lab_commands) > 1 for c in joined):
+        return (
+            EnumLabReadingHold.OTHER_CHECK_RUN,
+            "the reading judged a recorded run of one of the check's commands, not of all of them",
+        )
+    origins = dict(ev.repository_origins)
+    for check in joined:
+        identities = {i.rpartition("/")[2]: i for i in check.repository_identities}
+        for name, _ in check.revisions:
+            if name not in identities or name not in origins:
+                return (
+                    EnumLabReadingHold.REPOSITORY_ORIGIN_UNKNOWN,
+                    f"the whole name of {name} is not shown: the run or the clone's origin lacks it",
+                )
+            if identities[name].lower() != origins[name].lower():
+                return (
+                    EnumLabReadingHold.OTHER_REPOSITORY_ORIGIN,
+                    f"the recorded run fetched {identities[name]}, the clone's origin is {origins[name]}",
+                )
     if any(c.status is not EnumCheckStatus.PASS for c in joined):
         return (
             EnumLabReadingHold.AMBIGUOUS_JOIN,
@@ -489,15 +595,24 @@ def with_recorded_runs(ev: ModelTicketEvidence) -> ModelTicketEvidence:
         else:
             # The labels of one check are answered by one unit; where they are not, the check has no one run.
             ran = {
-                (found[x].run, found[x].repository, found[x].revision) for x in labels
+                (
+                    found[x].run,
+                    found[x].repository,
+                    found[x].revision,
+                    found[x].repository_identity,
+                )
+                for x in labels
             }
-            run, repository, revision = ran.pop() if len(ran) == 1 else ("", "", "")
+            run, repository, revision, identity = (
+                ran.pop() if len(ran) == 1 else ("", "", "", "")
+            )
             update = {
                 "status": EnumCheckStatus.PASS,
                 "detail": "",
                 "test_commands": check.lab_commands,
                 "run": run,
                 "revisions": ((repository, revision),) if revision else (),
+                "repository_identities": (identity,) if identity else (),
                 "words_digest": check_words_digest(check.lab_commands),
             }
         checks.append(check.model_copy(update=update))
@@ -544,6 +659,18 @@ def _second_hold_of(
     reading: ModelCriterionReading | None,
     checks: tuple[str, ...],
 ) -> tuple[EnumLabReadingHold, str] | None:
+    bound = [c for c in ev.checks if c.evidence_id in checks and label in c.binds]
+    lab_ids = {c.evidence_id for c in bound if c.lab_commands}
+    named = {c.evidence_id for c in bound} - lab_ids
+    # No reading of a check the closer ran itself can count, so it is not asked for.
+    closer_only = bool(named) and (
+        not lab_ids or (reading is not None and reading.bound_check in named)
+    )
+    if closer_only and ev.readings_error is None and ev.readings is not None:
+        return (
+            EnumLabReadingHold.NEEDS_RECORDED_RUN,
+            "needs a recorded lab run: a check the closer runs itself gets a new run id on every pass",
+        )
     held = _hold_of(ev, label, reading)
     if held is not None or reading is None:
         return held
@@ -633,10 +760,54 @@ def readings_owed(
             if h.label in askable
             else EnumReadingKind.READ_RUNNING_SYSTEM,
             checks=askable.get(h.label, ()),
+            recorded_runs_needed=_runs_needed(ev, h.label, askable.get(h.label, ())),
         )
         for h in holds
         if h.label in ev.criterion_hashes
     )
+
+
+def _runs_needed(
+    ev: ModelTicketEvidence, label: str, checks: tuple[str, ...]
+) -> tuple[ModelRecordedRunNeeded, ...]:
+    """What a lab host has to run for the named checks the closer ran itself."""
+    return tuple(
+        dict.fromkeys(
+            ModelRecordedRunNeeded(
+                check=check.evidence_id,
+                command=command,
+                repository=repository,
+                revision=revision,
+            )
+            for check in ev.checks
+            if check.evidence_id in checks
+            and label in check.binds
+            and not check.lab_commands
+            for command in check.test_commands
+            for repository, revision in check.revisions
+        )
+    )
+
+
+def repository_origins(
+    home: Path | None, overlay: ModelCloseoutScopeOverlay | None
+) -> tuple[tuple[str, str], ...]:
+    """Each declared repository and the owner/name of its clone's origin; one that cannot be read is left out."""
+    if home is None or overlay is None:
+        return ()
+    found: list[tuple[str, str]] = []
+    for repository in overlay.pr_repositories:
+        clone = clone_path(home, repository)
+        if not clone.is_dir():
+            continue
+        try:
+            done = git(clone, "config", "--get", "remote.origin.url")
+        except SupersetError:
+            continue
+        whole = _ORIGIN.search(done.stdout.decode().strip())
+        if whole and whole.group("name") == repository.name:
+            found.append((repository.name, f"{whole.group('owner')}/{repository.name}"))
+    return tuple(found)
 
 
 def read_criterion_readings(
@@ -758,17 +929,17 @@ def merged_changes_of(
     return tuple(changes[key] for key in sorted(changes))
 
 
-def contract_changed_at(
+def _contract_files(
     ticket_id: str,
     contract_ref: str | None,
     check_ids: Sequence[str],
     home: Path | None,
     overlay: ModelCloseoutScopeOverlay | None,
-) -> datetime | None:
-    """When the contract dod_verify ran, ``<owner>/<repo>@<sha>:<path>``, last changed on its default branch.
+) -> list[tuple[Path, str, str]] | None:
+    """(clone, branch, file) of each contract of the ticket behind the verifier's run; None when one has no clone.
 
-    A check id ``<repo>:<id>`` says that repository holds a contract of the ticket too; the latest change counts.
-    None when any of them could not be read.
+    ``contract_ref`` is ``<owner>/<repo>@<sha>:<path>``. A check id ``<repo>:<id>`` says that repository holds a
+    contract of the ticket too.
     """
     if contract_ref is None or home is None or overlay is None:
         return None
@@ -784,7 +955,7 @@ def contract_changed_at(
         if separator
     )
     declared = {r.name: r for r in overlay.pr_repositories}
-    times: list[datetime] = []
+    found: list[tuple[Path, str, str]] = []
     for repository, file in sorted(files):
         if repository in declared:
             clone = clone_path(home, declared[repository])
@@ -793,12 +964,70 @@ def contract_changed_at(
             clone, branch = home / repository, "origin/HEAD"
         else:
             return None
+        found.append((clone, branch, file))
+    return found
+
+
+def contract_changed_at(
+    ticket_id: str,
+    contract_ref: str | None,
+    check_ids: Sequence[str],
+    home: Path | None,
+    overlay: ModelCloseoutScopeOverlay | None,
+) -> datetime | None:
+    """When the ticket's contract files last changed on their default branches; the latest change counts.
+
+    None when any of them could not be read.
+    """
+    files = _contract_files(ticket_id, contract_ref, check_ids, home, overlay)
+    if files is None:
+        return None
+    times: list[datetime] = []
+    for clone, branch, file in files:
         try:
             done = git(clone, "log", "-1", "--format=%cI", branch, "--", file)
             times.append(datetime.fromisoformat(done.stdout.decode().strip()))
         except (SupersetError, ValueError):
             return None
     return max(times)
+
+
+def contract_proposers(
+    ticket_id: str,
+    contract_ref: str | None,
+    check_ids: Sequence[str],
+    home: Path | None,
+    overlay: ModelCloseoutScopeOverlay | None,
+    now: datetime,
+) -> ModelAuthorshipRead:
+    """The lanes the ticket's contracts name as proposer of a binding; incomplete when one could not be read."""
+    files = _contract_files(ticket_id, contract_ref, check_ids, home, overlay)
+    names: set[str] = set()
+    heads: list[str] = []
+    complete = files is not None
+    for clone, branch, file in files or ():
+        try:
+            head = git(clone, "rev-parse", "--verify", branch).stdout.decode().strip()
+            text = git(clone, "show", f"{head}:{file}").stdout.decode()
+            document = yaml.safe_load(text)
+            context = document.get("context") or {}
+            for bindings in (context.get("ac_binding_provenance") or {}).values():
+                names.update(
+                    str(b["proposed_by"]).removeprefix("lane=") for b in bindings
+                )
+            heads.append(head)
+        except Exception as exc:
+            logger.warning(
+                "%s: contract proposers unread: %s", ticket_id, type(exc).__name__
+            )
+            complete = False
+    return ModelAuthorshipRead(
+        source=EnumAuthorshipSource.CONTRACT_PROPOSERS,
+        complete=complete,
+        read_at=now,
+        revision=",".join(heads),
+        names=tuple(sorted(names)),
+    )
 
 
 def containments_of(
@@ -918,6 +1147,7 @@ __all__ = [
     "check_words_digest",
     "containments_of",
     "contract_changed_at",
+    "contract_proposers",
     "judge_lab_readings",
     "judge_second_readings",
     "lab_reading_labels",
@@ -928,6 +1158,7 @@ __all__ = [
     "read_merged_states",
     "read_tied_labels",
     "readings_owed",
+    "repository_origins",
     "second_reading_checks",
     "with_recorded_runs",
     "work_claims_of",

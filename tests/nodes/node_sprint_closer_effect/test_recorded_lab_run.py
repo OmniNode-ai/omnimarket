@@ -582,7 +582,11 @@ def _runs(
 
 def test_run_answers_or_names_why_not_from_the_receipt_of_a_lab_run() -> None:
     runs = _runs(_unit(NOW - timedelta(seconds=10)))
-    assert runs == (ModelRecordedCheckRun.model_validate(_fields()),)
+    assert runs == (
+        ModelRecordedCheckRun.model_validate(
+            _fields(repository_identity="OmniNode-ai/omnimarket")
+        ),
+    )
     (answer,) = _answers(runs)
     assert answer.reason == EnumRecordedRunReason.ANSWERED
 
@@ -594,14 +598,28 @@ def test_run_answers_or_names_why_not_from_the_receipt_of_a_lab_run() -> None:
         ({"argv": [*ARGV, "-k", "one_test"]}, {}),
         ({"argv": list(ARGV[:3])}, {}),
         ({"repo": "OmniNode-ai/omnibase_infra"}, {}),
-        ({}, {"status": "refused", "exit_code": None}),
-        ({}, {"status": "infra_error", "exit_code": None}),
     ],
 )
 def test_run_answers_or_names_why_not_from_no_other_receipt(
     asked: dict[str, Any], changes: dict[str, Any]
 ) -> None:
     assert _runs(_unit(asked=asked, **changes)) == ()
+
+
+@pytest.mark.parametrize("status", ["refused", "infra_error"])
+def test_run_answers_or_names_why_not_from_a_unit_that_ran_to_no_exit_code(
+    status: str,
+) -> None:
+    """An incomplete run is kept, so that it stands ahead of an older pass, and it answers nothing."""
+    older = _unit(NOW - timedelta(seconds=60))
+    newer = _unit(
+        NOW - timedelta(seconds=10),
+        unit="lw-0000000000000002",
+        status=status,
+        exit_code=None,
+    )
+    (answer,) = _answers(_runs(older, newer))
+    assert answer.reason == EnumRecordedRunReason.INCOMPLETE_RUN
 
 
 def test_run_answers_or_names_why_not_by_the_request_of_the_same_unit() -> None:

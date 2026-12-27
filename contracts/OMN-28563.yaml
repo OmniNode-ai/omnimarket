@@ -97,6 +97,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_reading_proof.py -q -k joined_by_run_and_digest
         cwd: .
+  - id: dod-omn28563-exact-recorded-run
+    description: >-
+      Only an exact recorded lab run can be read a second time; a check the closer ran itself holds the ticket, and the
+      owed record names the command and revision to run.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_reading_proof.py -q -k joined_by_run_and_digest_a_check_of_the_closer
+        cwd: .
   - id: dod-omn28563-late-redelivery
     description: An older pass delivered again never replaces a newer reading.
     source: manual
