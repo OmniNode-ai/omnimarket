@@ -9,6 +9,60 @@ delivers: [AC1, AC2, AC3, AC4, AC5]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events]
+context:
+  ac_binding_provenance:
+    dod-omn28551-ac1:
+    - label: AC1
+      criterion_hash: 6732f1c0f2b7ad61cf194d13c6e160b29b76439bddd3674c386e10754971669d
+      proposed_by: lane=q-rsd-triesfinish-1935
+      accepted_by: lane=q-rsd-triesreader2-0030
+      accepted_at: '2026-12-27T01:08:00Z'
+    dod-omn28551-ac2:
+    - label: AC2
+      criterion_hash: 8647e9f46b2293bab3b485968777ef0c2df0f79538d823a95f7c9e547a63de34
+      proposed_by: lane=q-rsd-triesfinish-1935
+      accepted_by: lane=q-rsd-triesreader2-0030
+      accepted_at: '2026-12-27T01:08:00Z'
+    dod-omn28551-ac3:
+    - label: AC3
+      criterion_hash: 92b21c68ea1b060907d96584a2be36f870e522abc4ebfe80d1c63857530e4de0
+      proposed_by: lane=q-rsd-triesfinish-1935
+      accepted_by: lane=q-rsd-triesreader2-0030
+      accepted_at: '2026-12-27T01:08:00Z'
+    dod-omn28551-ac4:
+    - label: AC4
+      criterion_hash: bc00c3afbb977e9a8c2e8a71526392258c5567859ffe6befdb4701159196766f
+      proposed_by: lane=q-rsd-triesfinish-1935
+      accepted_by: lane=q-rsd-triesreader2-0030
+      accepted_at: '2026-12-27T01:08:00Z'
+    dod-omn28551-ac5:
+    - label: AC5
+      criterion_hash: efa92098da9cf96e9cdc594c3374a7b4f525123f7d9403ee98a0bc5ec754ccff
+      proposed_by: lane=q-rsd-triesfinish-1935
+      accepted_by: lane=q-rsd-triesreader2-0030
+      accepted_at: '2026-12-27T01:08:00Z'
+    dod-omn28551-run-identity:
+    - label: AC1
+      criterion_hash: 6732f1c0f2b7ad61cf194d13c6e160b29b76439bddd3674c386e10754971669d
+      proposed_by: lane=q-rsd-triesident-2125
+      accepted_by: lane=q-rsd-triesreader2-0030
+      accepted_at: '2026-12-27T01:08:00Z'
+    - label: AC3
+      criterion_hash: 92b21c68ea1b060907d96584a2be36f870e522abc4ebfe80d1c63857530e4de0
+      proposed_by: lane=q-rsd-triesident-2125
+      accepted_by: lane=q-rsd-triesreader2-0030
+      accepted_at: '2026-12-27T01:08:00Z'
+    dod-omn28551-whole-numbers:
+    - label: AC1
+      criterion_hash: 6732f1c0f2b7ad61cf194d13c6e160b29b76439bddd3674c386e10754971669d
+      proposed_by: lane=q-rsd-triesstrict-2345
+      accepted_by: lane=q-rsd-triesreader2-0030
+      accepted_at: '2026-12-27T01:08:00Z'
+    - label: AC3
+      criterion_hash: 92b21c68ea1b060907d96584a2be36f870e522abc4ebfe80d1c63857530e4de0
+      proposed_by: lane=q-rsd-triesstrict-2345
+      accepted_by: lane=q-rsd-triesreader2-0030
+      accepted_at: '2026-12-27T01:08:00Z'
 requirements:
   - id: req-omn28551-ac1
     statement: >-
