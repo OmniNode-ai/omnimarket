@@ -1932,3 +1932,39 @@ def test_only_its_own_result_ends_the_row_and_no_null_key_is_serialized() -> Non
         assert "request_digest" not in model.model_dump(mode="json")
         assert "request_digest" not in model.model_dump_json()
     assert "target_host" not in ModelLabWorkCommandFailure().model_dump_json()
+
+
+def test_other_request_is_refused_also_when_the_two_digests_begin_alike(
+    tmp_path: Path,
+) -> None:
+    from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_unit_claim import (
+        FileUnitClaims,
+    )
+
+    claims = FileUnitClaims(tmp_path / "claims")
+    claims.claim(_UNIT, "a" * 63 + "0", "first")
+
+    assert claims.claim(_UNIT, "a" * 63 + "1", "second").answer == "different"
+
+
+def test_first_caller_gets_its_result_and_no_refusal_for_its_changed_redelivery(
+    tmp_path: Path,
+) -> None:
+    first = _command(_request())
+    changed = first.model_copy(
+        update={
+            "payload": _request(timeout_seconds=61).model_dump(
+                mode="json", exclude_none=True
+            )
+        }
+    )
+
+    async def scenario() -> _Serve:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(first, changed)
+        return serve
+
+    serve = asyncio.run(scenario())
+    # A refusal parented to the first command would end its caller's wait.
+    assert serve.answers() == []
+    assert serve.results() == [("success", str(first.envelope_id))]

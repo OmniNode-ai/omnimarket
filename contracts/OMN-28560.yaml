@@ -8,7 +8,7 @@ summary: >-
   later command for the id runs nothing: it gets the stored result, or a named answer on the taken topic. A claimed unit
   whose process died is recorded as outcome unknown. The lab-fill unit row keeps the first host and request digest, is
   ended only by a result naming that request, and the unit key no longer holds the host. The recovery and morning senders still choose the host again on a replay.
-delivers: [AC1, AC2, AC3, AC5, AC6, AC9]
+delivers: [AC1, AC2, AC3, AC4, AC5, AC6, AC9]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: []
@@ -48,6 +48,41 @@ context:
         proposed_by: "lane=q-rsd-unitoncefix-2125"
         accepted_by: "lane=q-rsd-unitoncereader2-0115"
         accepted_at: "2026-12-27T01:47:00Z"
+    dod-omn28560-host-claim:
+      - label: AC1
+        criterion_hash: "1fc451c4c08ee41990558a934e12f38ab5a194b7cd529eb47a8b2c8025654008"
+        proposed_by: "lane=q-rsd-unitonce-1915"
+        accepted_by: "lane=q-unitoncereader4-0615"
+        accepted_at: "2026-12-27T06:38:00Z"
+    dod-omn28560-senders-named:
+      - label: AC6
+        criterion_hash: "98fee3a0de279643315f695ee58a860e6256090445812337fabee3952b7f79f3"
+        proposed_by: "lane=q-rsd-unitonce-1915"
+        accepted_by: "lane=q-unitoncereader4-0615"
+        accepted_at: "2026-12-27T06:38:00Z"
+    dod-omn28560-refused-wrong-versions:
+      - label: AC1
+        criterion_hash: "1fc451c4c08ee41990558a934e12f38ab5a194b7cd529eb47a8b2c8025654008"
+        proposed_by: "lane=q-rsd-unitoncefix3-0215"
+        accepted_by: "lane=q-unitoncereader4-0615"
+        accepted_at: "2026-12-27T06:38:00Z"
+      - label: AC6
+        criterion_hash: "98fee3a0de279643315f695ee58a860e6256090445812337fabee3952b7f79f3"
+        proposed_by: "lane=q-rsd-unitoncefix3-0215"
+        accepted_by: "lane=q-unitoncereader4-0615"
+        accepted_at: "2026-12-27T06:38:00Z"
+    dod-omn28560-every-abandoned:
+      - label: AC5
+        criterion_hash: "793056b164fce28c952f1e10f4211349043280334a9126ed0072e063057bc7f4"
+        proposed_by: "lane=q-rsd-unitoncefix4-0430"
+        accepted_by: "lane=q-unitoncereader4-0615"
+        accepted_at: "2026-12-27T06:38:00Z"
+    dod-omn28560-own-result:
+      - label: AC9
+        criterion_hash: "9801aef331a940e7e0e70de440d2bc10b57cab01908ec3894b3b6ad1a7fe5d18"
+        proposed_by: "lane=q-rsd-unitoncefix4-0430"
+        accepted_by: "lane=q-unitoncereader4-0615"
+        accepted_at: "2026-12-27T06:38:00Z"
 requirements:
   - id: req-omn28560-host-claim
     statement: A serving host takes one unit id once.
@@ -231,6 +266,17 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k only_its_own_result_ends_the_row
+        cwd: .
+  - id: dod-omn28560-reader4-clauses
+    description: >-
+      Proposed. Two digests that begin alike are two requests, and a changed redelivery of the claiming command gets no
+      refusal that would end its caller's wait.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2, AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k "begin_alike or its_changed_redelivery"
         cwd: .
   - id: dod-omn28560-deploy-head-content
     description: >-
