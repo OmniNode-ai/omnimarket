@@ -122,6 +122,7 @@ def _fields(**changes: Any) -> dict[str, Any]:
         "ended_at": NOW - timedelta(seconds=10),
         "exit_code": 0,
         "producer_lane": "recorder-lane",
+        "work_unit_id": "lw-0000000000000001",
         **changes,
     }
 

@@ -19,7 +19,6 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
-from uuid import uuid4
 
 import pytest
 import yaml
@@ -30,8 +29,10 @@ from omnimarket.handlers.declared_repositories import PACKAGED_OVERLAY
 from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
 from omnimarket.models.model_dod_verify_state import (
     EnumEvidenceCheckStatus,
+    EnumProductCloneFreshness,
     ModelDodVerifyState,
     ModelEvidenceCheckResult,
+    ModelProductCloneResolution,
 )
 from omnimarket.models.model_ticket_io import ModelTicketStateTransition
 from omnimarket.models.runtime_proof.model_runtime_proof_close import (
@@ -60,6 +61,9 @@ from tests.nodes.node_sprint_closer_effect import closer_seam
 
 TICKET = "OMN-1"
 CLOSER_ACTOR = "closer-actor"
+# The verifier run whose check a second reading judges, and the words of that check.
+CHECK_RUN = "5b0e5a4c-1111-4222-8333-444455556666"
+CHECK_WORDS = "uv run pytest tests/test_one.py -q"
 MERGED_REF = "OmniNode-ai/omnimarket#7"
 DESCRIPTION = closer_seam.one_criterion()
 VERDICT_FILE = "closer-done-verdicts.json"
@@ -140,7 +144,7 @@ class Dod:
     def __init__(self, revision: str, *, state_unread: bool = False) -> None:
         now = datetime.now(UTC)
         self.state = ModelDodVerifyState(
-            correlation_id=uuid4(),
+            correlation_id=CHECK_RUN,
             ticket_id=TICKET,
             status=EnumDodVerifyStatus.VERIFIED,
             contract_repository="OmniNode-ai/omnimarket",
@@ -155,7 +159,14 @@ class Dod:
                     status=EnumEvidenceCheckStatus.VERIFIED,
                     binds_ac=("AC1",),
                     proof_class="behavior",
-                    test_commands=("uv run pytest tests/test_one.py -q",),
+                    test_commands=(CHECK_WORDS,),
+                    product_clones=(
+                        ModelProductCloneResolution(
+                            repo_root="omnimarket",
+                            freshness=EnumProductCloneFreshness.FRESH,
+                            head_sha=revision,
+                        ),
+                    ),
                 )
             ],
             readback_proving_count=1,

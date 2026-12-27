@@ -110,6 +110,10 @@ class ModelCriterionReading(_Frozen):
     reader_started_at: datetime
     # evidence_id of the contract's check the reading judged; empty for a reading of a running system.
     bound_check: str = ""
+    # The run of that check the reading judged, and the digest of the check's words as that run held them. The label
+    # and the revisions above complete the join. A row stored before the fields existed stays readable and is held.
+    check_run: str = ""
+    check_digest: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
 
     @model_validator(mode="after")
     def _shape(self) -> ModelCriterionReading:

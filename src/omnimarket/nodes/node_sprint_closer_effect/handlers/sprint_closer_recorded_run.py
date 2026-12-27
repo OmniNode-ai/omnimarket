@@ -342,6 +342,7 @@ def read_recorded_runs(
                 ended_at=ended,
                 exit_code=code,
                 producer_lane=receipt.lane,
+                work_unit_id=receipt.work_unit_id,
             )
             for check, command in wanted[(request.repo, tuple(request.argv))]
             for label in check.lab_labels
@@ -424,24 +425,33 @@ def recorded_run_answers(
                 if run is not None and run.command in check.lab_commands
                 else check.lab_commands[0]
             )
+            answered = answer_recorded_run(
+                ModelRecordedRunQuestion(
+                    ticket_id=ticket_id,
+                    label=label,
+                    evidence_id=check.evidence_id,
+                    command=command,
+                    run=run,
+                    records_error=records_error,
+                    changes=seen,
+                    max_age_s=None
+                    if settings is None
+                    else settings.recorded_run_max_age_s,
+                    limit_error=limit_error,
+                    contract_merged=None if contract is None else contract.merged,
+                    revision_merged=None if ran is None else ran.merged,
+                    now=now,
+                )
+            )
             answers.append(
-                answer_recorded_run(
-                    ModelRecordedRunQuestion(
-                        ticket_id=ticket_id,
-                        label=label,
-                        evidence_id=check.evidence_id,
-                        command=command,
-                        run=run,
-                        records_error=records_error,
-                        changes=seen,
-                        max_age_s=None
-                        if settings is None
-                        else settings.recorded_run_max_age_s,
-                        limit_error=limit_error,
-                        contract_merged=None if contract is None else contract.merged,
-                        revision_merged=None if ran is None else ran.merged,
-                        now=now,
-                    )
+                answered
+                if run is None
+                else answered.model_copy(
+                    update={
+                        "run": run.work_unit_id,
+                        "repository": run.repository,
+                        "revision": run.revision,
+                    }
                 )
             )
     return tuple(answers)

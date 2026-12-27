@@ -88,6 +88,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_falsifier
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_reading import (
     ProtocolWorkRecord,
+    check_words_digest,
     containments_of,
     contract_changed_at,
     lab_reading_labels,
@@ -96,6 +97,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_readi
     read_containments,
     read_criterion_readings,
     read_merged_states,
+    read_tied_labels,
     readings_owed,
     second_reading_checks,
 )
@@ -223,6 +225,20 @@ def _check_repositories(
     return tuple(dict.fromkeys(r.rstrip("/").split("/")[-1] for r in roots if r))
 
 
+def _check_revisions(item: Mapping[str, object]) -> tuple[tuple[str, str], ...]:
+    """The trees the verifier says a check ran against; none when it names none."""
+    clones = item.get("product_clones")
+    found = (
+        (
+            str(c.get("repo_root") or "").rstrip("/").split("/")[-1],
+            str(c.get("head_sha") or ""),
+        )
+        for c in (clones if isinstance(clones, list) else [])
+        if isinstance(c, Mapping)
+    )
+    return tuple(dict.fromkeys((name, sha) for name, sha in found if name and sha))
+
+
 class DodReading(tuple[str | None, str | None, tuple[ModelCheckResult, ...]]):
     """(contract ref, contract error, checks) of one dod_verify run, and why that run could not read the ticket."""
 
@@ -304,6 +320,14 @@ def map_dod_checks(state: dict[str, object]) -> DodReading:
                 if item.get("lab_commands") and isinstance(binds, list)
                 else (),
                 contract_revision=_contract_revision(item, state),
+                # A lab check has no run of the verifier's; its recorded run fills the three fields.
+                run=""
+                if item.get("lab_commands")
+                else str(state.get("correlation_id") or ""),
+                revisions=_check_revisions(item),
+                words_digest=""
+                if item.get("lab_commands") or not isinstance(commands, list)
+                else check_words_digest(commands),
             )
         )
     if checks and all(c.evidence_id == "contract" for c in checks):
@@ -790,13 +814,17 @@ class LiveSprintCloserSources:
         tuple[ModelMergedChange, ...] | None,
         tuple[ModelChangeContainment, ...],
         tuple[ModelMergedState, ...],
+        tuple[str, ...],
     ]:
         """The ticket's readings or why they were not read, its merged changes, and what each revision is and contains."""
         readings: tuple[ModelCriterionReading, ...] | None = None
         error: str | None = None
+        tied: tuple[str, ...] = ()
         if self.criterion_readings is not None:
             try:
-                readings = read_criterion_readings(ticket_id, self.criterion_readings())
+                publications = self.criterion_readings()
+                readings = read_criterion_readings(ticket_id, publications)
+                tied = read_tied_labels(ticket_id, publications)
             except Exception as exc:
                 logger.warning(
                     "%s: lab readings unreadable: %s: %s",
@@ -810,7 +838,7 @@ class LiveSprintCloserSources:
         changes = merged_changes_of(ticket_id, merged_prs, home, self.overlay)
         states = read_merged_states(readings or (), changes or (), home, self.overlay)
         contains = read_containments(states, changes or (), home, self.overlay)
-        return readings, error, changes, contains, states
+        return readings, error, changes, contains, states, tied
 
     def _work_facts(
         self, ticket_id: str, readings: Sequence[ModelCriterionReading]
@@ -1061,9 +1089,10 @@ class LiveSprintCloserSources:
         states: tuple[ModelMergedState, ...] = ()
         claims: tuple[ModelWorkClaim, ...] | None = None
         claims_error: str | None = None
+        tied: tuple[str, ...] = ()
         if lab_reading_labels(falsifiers):
-            readings, readings_error, changes, containments, states = self._lab_facts(
-                ticket_id, merged_prs
+            readings, readings_error, changes, containments, states, tied = (
+                self._lab_facts(ticket_id, merged_prs)
             )
             claims, claims_error = self._work_facts(ticket_id, readings or ())
         recorded = self._recorded_facts(ticket_id, checks, merged_prs)
@@ -1081,6 +1110,7 @@ class LiveSprintCloserSources:
             criterion_hashes=contract_pin_hashes(issue.description),
             readings=readings,
             readings_error=readings_error,
+            readings_tied=tied,
             merged_changes=changes,
             containments=containments,
             merged_states=states,
@@ -1097,7 +1127,7 @@ class LiveSprintCloserSources:
         )
         if second_reading_checks(evidence):
             if not lab_reading_labels(falsifiers):
-                readings, readings_error, changes, containments, states = (
+                readings, readings_error, changes, containments, states, tied = (
                     self._lab_facts(ticket_id, merged_prs)
                 )
                 claims, claims_error = self._work_facts(ticket_id, readings or ())
@@ -1111,6 +1141,7 @@ class LiveSprintCloserSources:
             update = {
                 "readings": readings,
                 "readings_error": readings_error,
+                "readings_tied": tied,
                 "merged_changes": changes,
                 "containments": containments,
                 "merged_states": states,

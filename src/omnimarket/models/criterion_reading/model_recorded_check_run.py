@@ -37,6 +37,8 @@ class ModelRecordedCheckRun(_Frozen):
     ended_at: AwareDatetime
     exit_code: int
     producer_lane: str = Field(min_length=1)
+    # The id of the lab unit that ran it, which joins the request and the receipt.
+    work_unit_id: str = Field(min_length=1)
 
     @model_validator(mode="after")
     def _names_things(self) -> ModelRecordedCheckRun:
@@ -114,6 +116,10 @@ class ModelRecordedRunAnswer(_Frozen):
     label: str
     reason: EnumRecordedRunReason
     detail: str
+    # The run that was looked at: its unit id, repository and revision; empty when there was none.
+    run: str = ""
+    repository: str = ""
+    revision: str = ""
 
 
 __all__ = [

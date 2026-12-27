@@ -87,6 +87,15 @@ class EnumLabReadingHold(StrEnum):
     CONTROL_PASSES = "control_passes"
     REVISION_NOT_MERGED = "revision_not_merged"
     AMBIGUOUS_JOIN = "ambiguous_join"
+    # Readings stored at one time with opposite verdicts: held, neither is chosen.
+    READINGS_TIED = "readings_tied"
+    # The four fields a second reading is joined to a check result by, on each side.
+    READING_NAMES_NO_RUN = "reading_names_no_run"
+    READING_NAMES_NO_DIGEST = "reading_names_no_digest"
+    CHECK_RUN_UNKNOWN = "check_run_unknown"
+    CHECK_REVISION_UNKNOWN = "check_revision_unknown"
+    CHECK_DIGEST_UNKNOWN = "check_digest_unknown"
+    OTHER_CHECK_RUN = "other_check_run"
 
 
 class EnumReadingKind(StrEnum):
@@ -240,6 +249,19 @@ class ModelCheckResult(BaseModel):
         description="The labels the contract's lab check names, drafts included: the labels its recorded runs carry.",
     )
 
+    run: str = Field(
+        default="",
+        description="The run that gave this result: the lab unit, else the verifier's run; empty when unknown.",
+    )
+    revisions: tuple[tuple[str, str], ...] = Field(
+        default=(),
+        description="Repository and full commit of each tree the check ran against; empty when unknown.",
+    )
+    words_digest: str = Field(
+        default="",
+        description="The digest of the check's command words; empty when it names none.",
+    )
+
     @property
     def lab_labels(self) -> tuple[str, ...]:
         """The labels a recorded run of this check is looked up under.
@@ -307,6 +329,10 @@ class ModelTicketEvidence(BaseModel):
     readings_error: str | None = Field(
         default=None,
         description="Why the declared source of readings could not be read.",
+    )
+    readings_tied: tuple[str, ...] = Field(
+        default=(),
+        description="Labels whose newest readings were stored at one time with opposite verdicts.",
     )
     merged_changes: tuple[ModelMergedChange, ...] | None = Field(
         default=None,

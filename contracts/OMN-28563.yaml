@@ -88,6 +88,15 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_reading_proof.py -q -k late_redelivery_changes_nothing
         cwd: .
+  - id: dod-omn28563-one-stored-time
+    description: Readings stored at one time with opposite verdicts hold the ticket and neither is chosen.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_reading_proof.py -q -k late_redelivery_changes_nothing_one_stored_time
+        cwd: .
   - id: dod-omn28563-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the

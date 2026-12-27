@@ -61,6 +61,7 @@ with workflow.unsafe.imports_passed_through():
     from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources import (
         clone_path,
     )
+    from omnimarket.occ_contract_pin import criterion_hash
 
 # Control lines that show no observation.
 _NO_OBSERVATION = frozenset({"none", "n/a", "na", "tbd", "-", "x", "unknown"})
@@ -72,6 +73,9 @@ _NOT_OWED = frozenset(
         EnumLabReadingHold.NO_MERGED_CHANGE,
         EnumLabReadingHold.WORK_RECORD_UNREAD,
         EnumLabReadingHold.AUTHOR_UNKNOWN,
+        EnumLabReadingHold.CHECK_RUN_UNKNOWN,
+        EnumLabReadingHold.CHECK_REVISION_UNKNOWN,
+        EnumLabReadingHold.CHECK_DIGEST_UNKNOWN,
     }
 )
 
@@ -98,6 +102,11 @@ def work_claims_of(rows: Iterable[str]) -> tuple[ModelWorkClaim, ...]:
             for ticket in event.tickets
         )
     return tuple(found)
+
+
+def check_words_digest(words: Sequence[object]) -> str:
+    """The digest of a check's command words, by the digest the requirement's text is pinned with; empty for none."""
+    return criterion_hash("\n".join(str(w) for w in words)) if words else ""
 
 
 def lab_reading_labels(
@@ -157,13 +166,18 @@ def _identity_hold(
         return None
     last = max(merged_times)
 
+    # Every claim of the ticket is an author's, whenever it was made, except the claim the reading's own run opened
+    # after the last merge: that is the reading job itself.
     author_claims = [
-        c for c in ev.work_claims if c.ticket_id == ev.ticket_id and c.opened_at <= last
+        c
+        for c in ev.work_claims
+        if c.ticket_id == ev.ticket_id
+        and (c.run != reading.reader_run or c.opened_at <= last)
     ]
     if not author_claims:
         return (
             EnumLabReadingHold.AUTHOR_UNKNOWN,
-            "no author of the change is recorded: no CLAIM of the ticket before its merge",
+            "no author of the change is recorded: no CLAIM of the ticket but the reading's own",
         )
 
     author_runs = {c.run for c in author_claims}
@@ -179,6 +193,11 @@ def _identity_hold(
         return (
             EnumLabReadingHold.READER_SHARES_AUTHOR_SESSION,
             "the reader shares the session of an author: another job of it, or the session itself",
+        )
+    if not any(c.parent for c in reader_claims):
+        return (
+            EnumLabReadingHold.READER_UNKNOWN,
+            "the reader cannot be looked up: the CLAIM of its run names no parent session",
         )
     return None
 
@@ -209,7 +228,7 @@ def _control_hold(
 def _join_hold(
     ev: ModelTicketEvidence, reading: ModelCriterionReading
 ) -> tuple[EnumLabReadingHold, str] | None:
-    """Readings are joined by run, label, revision and the digest of the words at the present text.
+    """Whether the readings of one text and check agree.
 
     A run's last stored reading speaks for it. Two runs that read one revision of one text and disagree leave the
     requirement open, as does a check name that two check results carry and that did not all pass.
@@ -240,6 +259,70 @@ def _join_hold(
     return None
 
 
+def _check_join_hold(
+    ev: ModelTicketEvidence, label: str, reading: ModelCriterionReading
+) -> tuple[EnumLabReadingHold, str] | None:
+    """A second reading is joined to a check result by run, label, revision and the digest of the check's words.
+
+    Each of the four is wanted from both sides; the label is required of a reading by its model, and of a check
+    result by its binding. The text of the requirement is matched before this, by ``criterion_hash``.
+    """
+    if not reading.check_run:
+        return (
+            EnumLabReadingHold.READING_NAMES_NO_RUN,
+            "the reading names no run of the check",
+        )
+    if not reading.check_digest:
+        return (
+            EnumLabReadingHold.READING_NAMES_NO_DIGEST,
+            "the reading names no digest of the check's words",
+        )
+    named = [
+        c
+        for c in with_recorded_runs(ev).checks
+        if c.evidence_id == reading.bound_check and label in c.binds
+    ]
+    for missing, reason, word in (
+        (
+            any(not c.run for c in named),
+            EnumLabReadingHold.CHECK_RUN_UNKNOWN,
+            "run",
+        ),
+        (
+            any(not c.revisions for c in named),
+            EnumLabReadingHold.CHECK_REVISION_UNKNOWN,
+            "revision",
+        ),
+        (
+            any(not c.words_digest for c in named),
+            EnumLabReadingHold.CHECK_DIGEST_UNKNOWN,
+            "digest of its words",
+        ),
+    ):
+        if missing:
+            return reason, f"the check result carries no {word}"
+    read = {(r.repository, r.commit) for r in reading.revisions}
+    same_run = [c for c in named if c.run == reading.check_run]
+    same_words = [c for c in same_run if c.words_digest == reading.check_digest]
+    joined = [c for c in same_words if set(c.revisions) <= read]
+    for found, word in (
+        (same_run, "another run"),
+        (same_words, "other words"),
+        (joined, "another revision"),
+    ):
+        if not found:
+            return (
+                EnumLabReadingHold.OTHER_CHECK_RUN,
+                f"the reading judged {word} of the check",
+            )
+    if any(c.status is not EnumCheckStatus.PASS for c in joined):
+        return (
+            EnumLabReadingHold.AMBIGUOUS_JOIN,
+            f"{reading.bound_check} did not pass in every result of the run the reading judged",
+        )
+    return None
+
+
 def _hold_of(
     ev: ModelTicketEvidence, label: str, reading: ModelCriterionReading | None
 ) -> tuple[EnumLabReadingHold, str] | None:
@@ -254,6 +337,11 @@ def _hold_of(
         return (
             EnumLabReadingHold.NO_READING,
             "there is no lab reading of this requirement",
+        )
+    if label in ev.readings_tied:
+        return (
+            EnumLabReadingHold.READINGS_TIED,
+            "readings stored at one time disagree, so none of them is the newest",
         )
     if reading.criterion_hash != ev.criterion_hashes.get(label):
         return (
@@ -393,17 +481,26 @@ def with_recorded_runs(ev: ModelTicketEvidence) -> ModelTicketEvidence:
             if label not in found
             or found[label].reason is not EnumRecordedRunReason.ANSWERED
         )
-        checks.append(
-            check.model_copy(
-                update={"status": EnumCheckStatus.NOT_RUN, "detail": "; ".join(reasons)}
-                if reasons
-                else {
-                    "status": EnumCheckStatus.PASS,
-                    "detail": "",
-                    "test_commands": check.lab_commands,
-                }
-            )
-        )
+        if reasons:
+            update: dict[str, object] = {
+                "status": EnumCheckStatus.NOT_RUN,
+                "detail": "; ".join(reasons),
+            }
+        else:
+            # The labels of one check are answered by one unit; where they are not, the check has no one run.
+            ran = {
+                (found[x].run, found[x].repository, found[x].revision) for x in labels
+            }
+            run, repository, revision = ran.pop() if len(ran) == 1 else ("", "", "")
+            update = {
+                "status": EnumCheckStatus.PASS,
+                "detail": "",
+                "test_commands": check.lab_commands,
+                "run": run,
+                "revisions": ((repository, revision),) if revision else (),
+                "words_digest": check_words_digest(check.lab_commands),
+            }
+        checks.append(check.model_copy(update=update))
     return ev.model_copy(update={"checks": tuple(checks)})
 
 
@@ -455,6 +552,9 @@ def _second_hold_of(
             EnumLabReadingHold.CHECK_NOT_NAMED,
             f"the reading names no passing behaviour check bound to it (it may name {', '.join(checks)})",
         )
+    unjoined = _check_join_hold(ev, label, reading)
+    if unjoined is not None:
+        return unjoined
     if ev.contract_changed_at is None:
         return (
             EnumLabReadingHold.CONTRACT_TIME_UNREAD,
@@ -550,17 +650,7 @@ def read_criterion_readings(
     Raises when a publication cannot be read and may be the ticket's: skipping it would report an unread reading as
     absent, or let an older one stand for a newer one.
     """
-    stored: dict[ModelCriterionReading, datetime] = {}
-    for raw in publications:
-        published = json.loads(raw)
-        row = published["row"]
-        if row["ticket_id"] != ticket_id:
-            continue
-        reading = ModelCriterionReading.model_validate(row)
-        at = datetime.fromisoformat(published["stored_at"])
-        if at.tzinfo is None:
-            raise ValueError("stored_at carries its time zone")
-        stored[reading] = min(at, stored.get(reading, at))
+    stored = _stored_times(ticket_id, publications)
     return tuple(
         sorted(
             stored,
@@ -572,6 +662,38 @@ def read_criterion_readings(
             ),
         )
     )
+
+
+def read_tied_labels(ticket_id: str, publications: Sequence[bytes]) -> tuple[str, ...]:
+    """The labels whose newest stored time carries both a met and a not-met reading."""
+    stored = _stored_times(ticket_id, publications)
+    tied = []
+    for label in sorted({r.label for r in stored}):
+        newest = max(at for r, at in stored.items() if r.label == label)
+        verdicts = {
+            r.verdict for r, at in stored.items() if r.label == label and at == newest
+        }
+        if {EnumReadingVerdict.MET, EnumReadingVerdict.NOT_MET} <= verdicts:
+            tied.append(label)
+    return tuple(tied)
+
+
+def _stored_times(
+    ticket_id: str, publications: Sequence[bytes]
+) -> dict[ModelCriterionReading, datetime]:
+    """Each of the ticket's readings with the time it was first stored."""
+    stored: dict[ModelCriterionReading, datetime] = {}
+    for raw in publications:
+        published = json.loads(raw)
+        row = published["row"]
+        if row["ticket_id"] != ticket_id:
+            continue
+        reading = ModelCriterionReading.model_validate(row)
+        at = datetime.fromisoformat(published["stored_at"])
+        if at.tzinfo is None:
+            raise ValueError("stored_at carries its time zone")
+        stored[reading] = min(at, stored.get(reading, at))
+    return stored
 
 
 def _git_log(clone: Path, branch: str) -> list[tuple[str, datetime, str]] | None:
@@ -793,6 +915,7 @@ def read_containments(
 __all__ = [
     "LabJudgment",
     "ProtocolWorkRecord",
+    "check_words_digest",
     "containments_of",
     "contract_changed_at",
     "judge_lab_readings",
@@ -803,6 +926,7 @@ __all__ = [
     "read_containments",
     "read_criterion_readings",
     "read_merged_states",
+    "read_tied_labels",
     "readings_owed",
     "second_reading_checks",
     "with_recorded_runs",

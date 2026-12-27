@@ -20,8 +20,10 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserPlan,
     ModelTicketOutcome,
 )
-from omnimarket.occ_contract_pin import contract_pin_hashes
+from omnimarket.occ_contract_pin import contract_pin_hashes, criterion_hash
 from tests.nodes.node_sprint_closer_effect.closeout_seam import (
+    CHECK_RUN,
+    CHECK_WORDS,
     TICKET,
     Dod,
     Linear,
@@ -90,6 +92,8 @@ def reading(world: World, description: str, **changed: Any) -> dict[str, Any]:
         "reader_run": "run-reader",
         "reader_started_at": at(2),
         "bound_check": "c1",
+        "check_run": CHECK_RUN,
+        "check_digest": criterion_hash(CHECK_WORDS),
         **changed,
     }
 
