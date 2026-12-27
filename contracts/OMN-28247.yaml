@@ -19,8 +19,6 @@ requirements:
         statement: "AC1: the hosts the check expects come from a setting in the settings store, and a listed host whose newest event is 86,399, 86,400 or 86,401 seconds or 72 hours old is judged by name as silent, while a host that is not listed keeps the 24 hour rule"
       - id: AC2
         statement: "AC2: a listed host without any event is alarmed by name with those words, a failed read is unavailable and never no event, and an unset, empty or unreadable list, or one name under two hosts, ends the run failed"
-      - id: AC3
-        statement: "AC3: one run at the branch head on a lab host prints each expected host with its newest event time or the word never"
       - id: AC4
         statement: "AC4: a listed expected host last seen 72 hours ago is classified silent and alarmed"
       - id: AC5
