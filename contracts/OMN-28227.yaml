@@ -16,6 +16,14 @@ delivers: [AC5, AC6]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28227-strict-json-types:
+    - label: AC6
+      criterion_hash: "sha256:13f29ab60a762c8b0b38288b84e7016cda9419299b3f27004873381aba4a17ca"
+      proposed_by: lane=q-rsd-trialreplay-0155
+      accepted_by: lane=q-rsd-trialreader-0335
+      accepted_at: "2026-12-27T07:15:36Z"
 requirements:
   - id: req-omn28227-scenario-runner
     statement: Contract scenarios judge a small node that answers with several events.
