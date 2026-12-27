@@ -34,6 +34,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick imp
     ModelLaneFillTickRequest,
     ModelLaneFillTickResult,
     ModelPreviousPass,
+    ModelQueueLow,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_tick import (
     ProtocolFloorKeeper,
@@ -80,6 +81,16 @@ def _ended_since(
     return len([lane for lane in gone if not _not_a_worker(lane, not_workers)])
 
 
+def _placed_since(
+    lanes: ModelLaneRows, since: datetime, not_workers: tuple[str, ...]
+) -> int:
+    """The remote worker lanes whose newest CLAIM is after ``since``: the placements of that time."""
+    return sum(
+        claim.at > since and not _not_a_worker(claim.lane, not_workers)
+        for claim in lanes.remote_claims
+    )
+
+
 def _left(lane: str, reason: str) -> str:
     """One P0 line left unplaced, on one line of the pass's output."""
     return f"{lane}: {' '.join(reason.split())[:REASON_CHARS]}"
@@ -112,6 +123,8 @@ class HandlerLaneFillTick:
         runner_fit: Callable[[], int | None] = lambda: None,
         stored_min_lanes: int | None = None,
         stored_max_lanes: int | None = None,
+        queue_low_seconds: int | None = None,
+        read_stored: Callable[[], int | None] = lambda: None,
         not_workers: tuple[str, ...] = (),
     ) -> None:
         self._read_settings = read_settings
@@ -135,6 +148,8 @@ class HandlerLaneFillTick:
         self._runner_fit = runner_fit
         self._stored_min_lanes = stored_min_lanes
         self._stored_max_lanes = stored_max_lanes
+        self._queue_low_seconds = queue_low_seconds
+        self._read_stored = read_stored
         self._not_workers = not_workers
 
     def _placeable(self) -> tuple[int, float]:
@@ -143,6 +158,19 @@ class HandlerLaneFillTick:
         if left < 0:
             return 0, left
         return self._wave_size * (1 + int(left // self._placement_seconds)), left
+
+    def _queue_low(self, lanes: ModelLaneRows, placed: int) -> ModelQueueLow | None:
+        """The warning, when the lines left stored are fewer than the lanes placed in the warning time."""
+        if self._queue_low_seconds is None:
+            return None
+        # The lane rows reach no further back than the lookback, so a longer time would count short.
+        seconds = min(self._queue_low_seconds, self._lookback_seconds)
+        since = self._now - timedelta(seconds=seconds)
+        placements = placed + _placed_since(lanes, since, self._not_workers)
+        stored = self._read_stored()
+        if stored is None or stored >= placements:
+            return None
+        return ModelQueueLow(stored=stored, placements=placements, seconds=seconds)
 
     def handle(self, request: ModelLaneFillTickRequest) -> ModelLaneFillTickResult:
         # The settings store's floor and ceiling win; the command line holds only for a bound the store holds none of.
@@ -331,6 +359,8 @@ class HandlerLaneFillTick:
         return result.model_copy(
             update={
                 "floor": floor,
+                # Read after the floor step, so the lines it stored count.
+                "queue_low": self._queue_low(lanes, launched.placed),
                 "queue_empty": result.queue_empty and not floor.stored,
             }
         )
