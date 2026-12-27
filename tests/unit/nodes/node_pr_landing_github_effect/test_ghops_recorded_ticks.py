@@ -32,6 +32,7 @@ from omnimarket.nodes.node_pr_landing_github_effect.handlers.ghops_rows import (
     merge_row,
 )
 from omnimarket.nodes.node_pr_landing_github_effect.models import (
+    EnumPrLandingGithubFailureReason,
     EnumPrLandingGithubMode,
     EnumPrLandingGithubOperation,
     ModelPrLandingGithubCompleted,
@@ -515,3 +516,20 @@ async def test_merge_row_claims_no_merge_that_was_not_sent(
     result = await _merge_write(scenario, mode=mode)
     assert isinstance(result, ModelPrLandingGithubCompleted)
     assert merge_row(result) == ModelGhopsRow(kind="merge", outcome="deferred")
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        EnumPrLandingGithubFailureReason.HELD,
+        EnumPrLandingGithubFailureReason.DRAFT,
+        EnumPrLandingGithubFailureReason.QUOTA_FLOOR,
+    ],
+)
+async def test_every_merge_hold_before_the_write_reads_deferred(
+    reason: EnumPrLandingGithubFailureReason,
+) -> None:
+    withheld = await _merge_write(_CLEAN, FixedGateFacts())
+    assert isinstance(withheld, ModelPrLandingGithubFailed)
+    row = merge_row(withheld.model_copy(update={"reason": reason}))
+    assert row == ModelGhopsRow(kind="merge", outcome="deferred")
