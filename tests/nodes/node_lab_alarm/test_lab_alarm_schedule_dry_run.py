@@ -145,6 +145,33 @@ def test_schedule_dry_run_acts_on_nothing_and_names_no_absent_file_on_uninstall(
     assert not (tmp_path / "home").exists()
 
 
+@pytest.mark.parametrize("host", _HOSTS)
+def test_schedule_dry_run_acts_on_nothing_over_an_installed_unit(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    recorder: _Runner,
+    host: str,
+) -> None:
+    assert _main(tmp_path, "install", host, None, dry_run=False) == 0
+
+    unit_files = _unit_files(tmp_path)
+    assert unit_files
+    for path in unit_files:
+        Path(path).write_text("older unit\n", encoding="utf-8")
+
+    recorder.commands.clear()
+    capsys.readouterr()
+    before = _snapshot(tmp_path)
+
+    assert _main(tmp_path, "install", host, None, dry_run=True) == 0
+
+    assert recorder.commands == []
+    assert _snapshot(tmp_path) == before
+    out = capsys.readouterr().out
+    for path in unit_files:
+        assert f"would write: {path}\n" in out
+
+
 @pytest.mark.parametrize("action", ["install", "uninstall", "run-now"])
 def test_schedule_dry_run_acts_on_nothing_and_still_refuses_an_unknown_host(
     tmp_path: Path,
