@@ -45,6 +45,18 @@ from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_ro
 from omnimarket.nodes.node_claude_token_pool_effect.runtime_claude_token_pool import (
     main,
 )
+from tests.nodes.node_claude_token_pool_effect.test_claude_token_exclusive_login import (
+    FIRST,
+    LATER,
+    SHARED,
+    FakeBoard,
+    on,
+    rig_for,
+)
+from tests.nodes.node_claude_token_pool_effect.test_claude_token_spread import (
+    setup_spreadable,
+    spread_rig,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -281,3 +293,28 @@ def test_the_command_line_retired_verb_sets_and_removes_the_mark(
     assert f"retired={LABEL}" in capsys.readouterr().out
     assert main(["retire", "--label", LABEL, "--off"], handler=pool) == 0
     assert "retired=" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("move", ["swap", "spread", "shared"])
+def test_the_tick_never_moves_a_login_onto_a_retired_label(
+    tmp_path: Path, move: str
+) -> None:
+    """Each of the tick's three moves has only retired labels to move to, so the login stays."""
+    if move == "shared":
+        rig = rig_for(tmp_path, LATER, FakeBoard(on(FIRST, SHARED)))
+        rig.login(SHARED)
+    elif move == "spread":
+        rig = spread_rig(tmp_path)
+        setup_spreadable(rig)
+    else:
+        rig = spread_rig(tmp_path, enabled=False)
+        rig.login(SHARED)
+        rig.revoke(SHARED)
+    for label in ("acct-b", "caia", "onexbot"):
+        rig.pool.handle(ModelClaudeTokenPoolRequest(operation="retire", label=label))
+
+    result = rig.tick()
+
+    assert result.outcome == ("no_usable" if move == "swap" else "kept")
+    assert result.to_label is None
+    assert rig.in_use() == SHARED
