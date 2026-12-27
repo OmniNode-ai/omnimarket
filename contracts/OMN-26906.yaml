@@ -7,6 +7,26 @@ interface_change: false
 interfaces_touched: []
 delivers:
 - AC4
+context:
+  ac_binding_provenance:
+    dod-omn26906-running-image-settings:
+      - label: AC4
+        criterion_hash: bda58bf9e0760e2c0d58ad8f0cebcb44384be2af7c2fe3672e46d7180c2e790c
+        proposed_by: lane=q-rsd-runsettings-0445
+        accepted_by: lane=q-rsd-settingsreader2-1325
+        accepted_at: '2026-12-27T14:36:20Z'
+    dod-omn26906-unread-holds-beside-lab-pass:
+      - label: AC4
+        criterion_hash: bda58bf9e0760e2c0d58ad8f0cebcb44384be2af7c2fe3672e46d7180c2e790c
+        proposed_by: lane=q-rsd-runsettingsfix-0850
+        accepted_by: lane=q-rsd-settingsreader2-1325
+        accepted_at: '2026-12-27T14:36:20Z'
+    dod-omn26906-running-image-env-reads:
+      - label: AC4
+        criterion_hash: bda58bf9e0760e2c0d58ad8f0cebcb44384be2af7c2fe3672e46d7180c2e790c
+        proposed_by: lane=q-rsd-runsettingsfix2-1145
+        accepted_by: lane=q-rsd-settingsreader2-1325
+        accepted_at: '2026-12-27T14:36:20Z'
 requirements:
 - id: req-omn26906-receipts
   statement: Each proof request the closer builds for a merged ticket carries the passing lab-pass receipts of the running dev build.
