@@ -28,6 +28,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
+    HandlerQueuePlaces,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     intake_problems,
 )
@@ -191,7 +194,13 @@ def test_a_refused_line_already_in_the_store_takes_no_slot_of_the_run() -> None:
         max_restarts=1,
     )
     plan = lane_queue.plan_tick(
-        queue, placer="run-1", room=1, claimed=set(), now=NOW, bounds=bounds
+        queue,
+        placer="run-1",
+        room=1,
+        claimed=set(),
+        now=NOW,
+        bounds=bounds,
+        places=HandlerQueuePlaces(),
     )
     assert plan.take == ("q-5wsecoptional-0520c",)
     assert set(plan.malformed) == {
@@ -293,7 +302,13 @@ def test_stored_line_without_proves_is_refused() -> None:
         max_restarts=1,
     )
     plan = lane_queue.plan_tick(
-        queue, placer="run-1", room=1, claimed=set(), now=NOW, bounds=bounds
+        queue,
+        placer="run-1",
+        room=1,
+        claimed=set(),
+        now=NOW,
+        bounds=bounds,
+        places=HandlerQueuePlaces(),
     )
     assert plan.take == ("q-fitted-0001c",)
     assert set(plan.malformed) == {"q-nofit-0001c"}

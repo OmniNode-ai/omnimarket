@@ -21,6 +21,9 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
     InMemoryFloorStateStore,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import gone_pr, lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
+    HandlerQueuePlaces,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -77,6 +80,7 @@ def _plan(
         now=T0,
         bounds=BOUNDS,
         draft_pr=gone_pr.watcher_drafts(state),
+        places=HandlerQueuePlaces(),
     )
     return set(plan.take)
 

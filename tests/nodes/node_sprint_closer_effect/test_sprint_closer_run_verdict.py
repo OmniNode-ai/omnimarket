@@ -93,7 +93,7 @@ async def closer_worker(
         linear=cast(Any, linear),
         dod=cast(Any, dod),
         read_order=TicketReadOrder(tmp_path),
-        limits_reader=lambda: limits(batch_width=2, run_budget_s=budget),
+        limits_reader=lambda _own: limits(batch_width=2, run_budget_s=budget),
         ticket_read_limits=stored_limits(),
     )
 

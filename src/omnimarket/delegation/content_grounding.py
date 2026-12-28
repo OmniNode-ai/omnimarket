@@ -265,7 +265,7 @@ def _source_values(source: str, policy: ModelNumericGroundingPolicy) -> set[str]
     values: set[str] = set()
     splitter = _compiled(policy.source_part_separators)
     for match in _compiled(policy.source_pattern).finditer(source):
-        run = match.group(0).rstrip(",")
+        run = match[0].rstrip(",")
         values.add(_canonical(run))
         for part in splitter.split(run):
             if part:
@@ -284,9 +284,7 @@ def _source_values(source: str, policy: ModelNumericGroundingPolicy) -> set[str]
 def _claim_text(content: str, policy: ModelNumericGroundingPolicy) -> str:
     """The answer with its declared non-claim spans blanked, offsets kept."""
     for pattern in policy.excluded_answer_spans:
-        content = _compiled(pattern, re.DOTALL).sub(
-            lambda m: " " * len(m.group(0)), content
-        )
+        content = _compiled(pattern, re.DOTALL).sub(lambda m: " " * len(m[0]), content)
     return content
 
 
@@ -295,8 +293,9 @@ def evaluate_numeric_grounding(
     content: str,
     grounding_source: str | None,
     policy: ModelNumericGroundingPolicy,
+    files_read: tuple[str, ...] = (),
 ) -> ModelNumericGroundingVerdict:
-    """Check every number ``content`` states against ``grounding_source``.
+    """Check every number ``content`` states against the source and ``files_read``.
 
     ``None`` -- a gate input that carried no source -- yields an unevaluated
     verdict. A source that states no number does too when the contract says to
@@ -311,23 +310,25 @@ def evaluate_numeric_grounding(
         and policy.failure_policy.on_source_without_numbers == "skip_and_record"
     ):
         return ModelNumericGroundingVerdict(evaluated=False)
+    # OMN-28676: below the skip above, so a file decides nothing but what is given.
+    for text in files_read:
+        grounded |= _source_values(text, policy)
 
     terminator = (
         resolve_identifier_grounding_policy().answer_segment.stray_trace_terminator
     )
     answer = _claim_text(answer_segment(content, terminator=terminator), policy)
     checked = 0
-    seen: set[str] = set()
     ungrounded: list[ModelUngroundedNumber] = []
 
     def _consider(value: str, as_written: str, end: int) -> None:
         nonlocal checked
         checked += 1
-        if value in grounded or value in seen:
+        if value in grounded or is_accounted_for(
+            value, grounding_source, answer, end, policy
+        ):
             return
-        if is_accounted_for(value, grounding_source, answer, end, policy):
-            return
-        seen.add(value)
+        grounded.add(value)  # reported once
         ungrounded.append(ModelUngroundedNumber(value=value, as_written=as_written))
 
     for match in _compiled(policy.claim_pattern).finditer(answer):

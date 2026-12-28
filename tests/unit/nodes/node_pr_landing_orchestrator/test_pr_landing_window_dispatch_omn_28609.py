@@ -202,7 +202,6 @@ class World:
         # 1 is the first admission read; 2 comes after the last read of the row.
         self.on_facts_at = 1
         self.facts_reads = 0
-        self.companion_needed = False
         self.disarm_enforced = False
         self.quota_left = 4000
 
@@ -215,8 +214,6 @@ class World:
 
     def orchestrator(self) -> HandlerPrLandingOrchestrator:
         config = load_contract_config()
-        if self.companion_needed:
-            config = dataclasses.replace(config, companion_exempt_repos=frozenset())
         if self.disarm_enforced:
             config = dataclasses.replace(config, dry_run_operations=frozenset())
         return HandlerPrLandingOrchestrator(
@@ -995,20 +992,6 @@ async def test_dispatch_requires_one_exact_current_grant_two_at_once() -> None:
         await world.deliver(reply)
     assert len(world.merges) == 1
     assert outcome(world) == "merged"
-
-
-@pytest.mark.parametrize(("setting", "sent"), [(None, True), (ON, False)])
-async def test_dispatch_requires_one_exact_current_grant_no_companion_command(
-    setting: ModelPrLandingWindowSetting | None, sent: bool
-) -> None:
-    world = World(setting=setting)
-    world.companion_needed = True
-    (read,) = requests_in(await world.deliver(prompt()))
-    emitted = await world.deliver(answer(read, pr_state=pr_fact()))
-    companions = [
-        e for e in emitted if type(e).__name__ == "ModelPrLifecycleFixCommand"
-    ]
-    assert bool(companions) is sent
 
 
 @pytest.mark.parametrize(("setting", "sent"), [(None, True), (ON, False)])

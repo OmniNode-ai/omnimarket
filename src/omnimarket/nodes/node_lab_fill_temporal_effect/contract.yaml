@@ -54,6 +54,10 @@ handler_routing:
       handler:
         name: HandlerQueueEmptyEndings
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_empty_endings
+    - operation: queue_places
+      handler:
+        name: HandlerQueuePlaces
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places
     - operation: start_look
       handler:
         name: HandlerStartLook
