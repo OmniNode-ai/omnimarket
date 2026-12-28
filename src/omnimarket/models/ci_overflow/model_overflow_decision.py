@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""ModelOverflowDecision of the CI overflow decision."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict
+
+from omnimarket.models.ci_overflow.enum_overflow_reason import EnumOverflowReason
+from omnimarket.models.ci_overflow.enum_overflow_signal import EnumOverflowSignal
+from omnimarket.models.ci_overflow.model_overflow_job import ModelOverflowJob
+
+
+class ModelOverflowDecision(BaseModel):
+    """ModelOverflowDecision record."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ask_id: UUID
+    goes: bool
+    reason: EnumOverflowReason
+    job: ModelOverflowJob | None
+    overload: EnumOverflowSignal
+    held_up: EnumOverflowSignal
+    day_limit: int
+    overtaxed_since: AwareDatetime | None
+
+
+__all__ = ["ModelOverflowDecision"]
