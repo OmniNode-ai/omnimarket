@@ -7,12 +7,18 @@ The old lab alarm's second condition, ported with its rule unchanged: each servi
 ALARM. A container that cannot be read (absent, docker unreachable, an answer that is not ``<count> <status>``) is
 INDETERMINATE and dominates: a partial read that found nothing wrong says nothing about the containers it could not reach.
 A lane with no declared bound is INDETERMINATE too, never healthy.
+
+With a ``kubernetes`` block in the settings, every declared namespace's containers are read as well. A container killed for
+its memory limit is named at once, and one restarted more often than its declared bound is named. A namespace that cannot
+be read is INDETERMINATE, never healthy. What was read and found wrong is still an ALARM when another source cannot be
+read, so a memory kill is not hidden by an unreadable container; an ALARM clears no episode.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from typing import NamedTuple
 
 import yaml
 
@@ -31,8 +37,10 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_container_restarts i
 from omnimarket.nodes.node_lab_alarm.overlay import ModelContainerRestartsSettings
 from omnimarket.nodes.node_lab_alarm.protocols import (
     ContainerUnreadableError,
+    PodsUnreadableError,
     ProtocolAlarmDelivery,
     ProtocolContainerRestartReader,
+    ProtocolPodRestartReader,
     ProtocolRestartBoundSource,
     RestartBoundsUnreadableError,
 )
@@ -40,6 +48,18 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
 CONTRACT = Path(__file__).resolve().parents[1] / "contract.yaml"
 
 CONDITION = "container_restarts"
+
+#: The termination reason Kubernetes gives a container killed for its memory limit.
+_MEMORY_KILL = "OOMKilled"
+
+
+class _Read(NamedTuple):
+    """What one source gave: the alarm lines, the readings, why parts were not read, and the evidence text."""
+
+    alarms: tuple[str, ...]
+    readings: tuple[str, ...]
+    reasons: tuple[str, ...]
+    evidence: str
 
 
 def load_topics(path: Path = CONTRACT) -> dict[str, str]:
@@ -57,12 +77,14 @@ class HandlerContainerRestarts:
         settings: ModelContainerRestartsSettings,
         bounds: ProtocolRestartBoundSource,
         reader: ProtocolContainerRestartReader,
+        pods: ProtocolPodRestartReader | None,
         delivery: ProtocolAlarmDelivery | None = None,
     ) -> None:
         self._settings = settings
         self._bounds = bounds
         self._reader = reader
         self._delivery = delivery
+        self._pods = pods
 
     def handle(
         self, request: ModelContainerRestartsCommand
@@ -70,37 +92,60 @@ class HandlerContainerRestarts:
         try:
             bounds = self._bounds.bounds()
         except RestartBoundsUnreadableError as exc:
-            return self._finish(
-                request,
-                EnumContainerRestartsOutcome.INDETERMINATE,
+            docker = _Read(
                 (),
                 (),
                 ("bounds-unreadable",),
                 f"the restart bounds could not be read: {exc}",
             )
+        else:
+            if (
+                bounds
+                and request.fault is EnumContainerRestartsFault.RESTARTS_OVER_BOUND
+            ):
+                return self._drill(request, bounds)
+            docker = self._read_docker(bounds)
+        reads = (docker, *self._read_namespaces())
+        alarms = tuple(line for read in reads for line in read.alarms)
+        readings = tuple(line for read in reads for line in read.readings)
+        reasons = tuple(line for read in reads for line in read.reasons)
+        evidence = "; ".join(read.evidence for read in reads)
+        if alarms:
+            outcome = EnumContainerRestartsOutcome.ALARM
+        elif reasons:
+            outcome = EnumContainerRestartsOutcome.INDETERMINATE
+        else:
+            outcome = EnumContainerRestartsOutcome.OK
+            if len(reads) == 1:
+                evidence = f"{evidence}; every container is inside its declared bound"
+        return self._finish(request, outcome, alarms, readings, reasons, evidence)
+
+    def _drill(
+        self, request: ModelContainerRestartsCommand, bounds: Mapping[str, int]
+    ) -> ModelContainerRestartsResult:
+        container = sorted(bounds)[0]
+        restarts = bounds[container] + 1
+        line = self._alarm_line(
+            container, restarts, bounds[container], "running", "injected"
+        )
+        return self._finish(
+            request,
+            EnumContainerRestartsOutcome.ALARM,
+            (line,),
+            (f"{container}={restarts}/{bounds[container]} running",),
+            ("injected: restarts-over-bound",),
+            f"restart counts read: {container}={restarts}/{bounds[container]} running (injected)",
+        )
+
+    def _read_docker(self, bounds: Mapping[str, int]) -> _Read:
+        """The lane's docker containers; an unreadable one drops the alarms of the others, as the old script did."""
         if not bounds:
-            return self._finish(
-                request,
-                EnumContainerRestartsOutcome.INDETERMINATE,
+            return _Read(
                 (),
                 (),
                 ("no-bounds",),
                 "no container carries a declared restart bound, so nothing was "
                 "checked; an empty subject list is not a healthy lane",
-            )
-        if request.fault is EnumContainerRestartsFault.RESTARTS_OVER_BOUND:
-            container = sorted(bounds)[0]
-            restarts = bounds[container] + 1
-            line = self._alarm_line(
-                container, restarts, bounds[container], "running", "injected"
-            )
-            return self._finish(
-                request,
-                EnumContainerRestartsOutcome.ALARM,
-                (line,),
-                (f"{container}={restarts}/{bounds[container]} running",),
-                ("injected: restarts-over-bound",),
-                f"restart counts read: {container}={restarts}/{bounds[container]} running (injected)",
             )
         alarms: list[str] = []
         unreadable: list[str] = []
@@ -124,31 +169,71 @@ class HandlerContainerRestarts:
                 )
         evidence = f"restart counts read: {', '.join(readings) or 'none'}"
         if unreadable:
-            return self._finish(
-                request,
-                EnumContainerRestartsOutcome.INDETERMINATE,
+            return _Read(
                 (),
                 tuple(readings),
                 tuple(f"unreadable:{line.partition(' (')[0]}" for line in unreadable),
                 f"{evidence}; UNREADABLE: {'; '.join(unreadable)}",
             )
-        if alarms:
-            return self._finish(
-                request,
-                EnumContainerRestartsOutcome.ALARM,
-                tuple(alarms),
-                tuple(readings),
-                (),
-                evidence,
+        return _Read(tuple(alarms), tuple(readings), (), evidence)
+
+    def _read_namespaces(self) -> list[_Read]:
+        """One read per declared Kubernetes namespace; none when the settings declare no cluster."""
+        cluster = self._settings.kubernetes
+        if cluster is None:
+            return []
+        reads: list[_Read] = []
+        for declared in cluster.namespaces:
+            namespace = declared.namespace
+            try:
+                if self._pods is None:
+                    raise PodsUnreadableError("no pod reader is wired")
+                containers = self._pods.read(namespace, cluster.timeout_seconds)
+            except PodsUnreadableError as exc:
+                reads.append(
+                    _Read(
+                        (),
+                        (),
+                        (f"unreadable:{namespace}",),
+                        f"UNREADABLE: {namespace} ({exc})",
+                    )
+                )
+                continue
+            alarms: list[str] = []
+            readings: list[str] = []
+            for read in containers:
+                bound = declared.container_bounds.get(
+                    read.container, declared.restart_bound
+                )
+                subject = f"{namespace}/{read.pod}/{read.container}"
+                if read.restarts or read.termination_reason:
+                    readings.append(
+                        f"{subject}={read.restarts}/{bound} {read.termination_reason}".rstrip()
+                    )
+                named = (
+                    f"{subject}: container {read.container} of pod {read.pod} "
+                    f"in namespace {namespace}"
+                )
+                if read.termination_reason == _MEMORY_KILL:
+                    alarms.append(
+                        f"{named} was killed for its memory limit ({_MEMORY_KILL}); "
+                        f"restarted {read.restarts} times, declared bound {bound}"
+                    )
+                elif read.restarts > bound:
+                    alarms.append(
+                        f"{named} has restarted {read.restarts} times, past its declared "
+                        f"bound of {bound}; last termination "
+                        f"{read.termination_reason or 'none recorded'}"
+                    )
+            reads.append(
+                _Read(
+                    tuple(alarms),
+                    tuple(readings),
+                    (),
+                    f"{namespace}: {len(containers)} containers read",
+                )
             )
-        return self._finish(
-            request,
-            EnumContainerRestartsOutcome.OK,
-            (),
-            tuple(readings),
-            (),
-            f"{evidence}; every container is inside its declared bound",
-        )
+        return reads
 
     @staticmethod
     def _alarm_line(

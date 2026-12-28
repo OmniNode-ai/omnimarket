@@ -3,12 +3,18 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18925"
 title: "A delegation whose provider returns nothing is an unscored typed failure"
 summary: "Hand-authored OCC companion for OmniNode-ai/omnimarket#3444."
-delivers: ["AC30"]
+delivers: ["AC28"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn18925-writer-refused-before-dispatch:
+      - label: AC28
+        criterion_hash: "ff56ea3881dba17063080f49181b84bf119f355bcd4f69bc3c60657b74f90cb8"
+        proposed_by: "lane=devhealth-2225"
+        accepted_by: "lane=q-rd9298-2013"
+        accepted_at: "2026-12-28T00:49:07Z"
     dod-omn18925-every-ending-reason:
       - label: AC19
         criterion_hash: "b2a843e1278f067aa8c9e4a4a825ef0b3fd3eb378876a3ddbcc9bb9b578972eb"
@@ -184,6 +190,11 @@ requirements:
       - id: "AC20"
         statement: |-
           AC20: isolated: the delegation completion rate reader counts failures_without_reason for the day from the declared projection exposure, over every page of the window, and counts a failed run whose cause or text is absent -- falsifier: uv run pytest tests/nodes/node_delegation_completion_rate_effect/test_projection_source_omn18925.py -q fails at the merge base and passes on the change
+  - id: "req-gateway-row-closes-on-refusal-before-dispatch"
+    statement: "A run the orchestrator refused before dispatch does not leave its gateway row open."
+    acceptance:
+      - id: "AC28"
+        statement: "AC28: isolated: the gateway terminal writer closes the row of a run refused before dispatch as failed and leaves every other answer of the orchestrator alone -- falsifier: uv run pytest tests/nodes/node_gateway_workflow_terminal_effect/test_refused_before_dispatch_omn18925.py -q fails at the merge base and passes on the change"
   - id: "req-bad-ending-names-cause"
     statement: |-
       A delegation run that ends badly names what ended it.
@@ -571,6 +582,15 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-every-ending-omn18925 --kind test -- uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_every_ending_names_its_reason_omn18925.py tests/nodes/node_delegation_completion_rate_effect/test_projection_source_omn18925.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-writer-refused-before-dispatch"
+    description: "The declared part only: the gateway terminal writer closes a run refused before dispatch as failed and leaves every other answer of the orchestrator alone. No running writer is read by this check."
+    source: "manual"
+    binds_ac: ["AC28"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_gateway_workflow_terminal_effect/test_refused_before_dispatch_omn18925.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
   - id: "dod-omn18925-bad-ending-names-cause"
     description: "A routing refusal ends with its own code and no attempt, and a run cut by its request time limit names that limit and the model that ran last."
     source: "manual"
