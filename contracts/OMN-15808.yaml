@@ -44,7 +44,7 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/unit/delegation/test_pinned_lead_after_quality_miss_omn15808.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
   - id: "dod-omn15808-pinned-lead-deploy"
-    description: "Deploy-gate evidence: the orchestrator handler the runtime builds, run at the checked-out head, retries the pinned lead and names the failed checks. No topic, migration or image is added."
+    description: "Deploy-gate evidence: the orchestrator handler the runtime builds and the in-process dispatch port, run at the checked-out head, retry the pinned lead and name the failed checks. No topic, migration or image is added."
     source: "manual"
     binds_ac: ["AC1"]
     execution_scope: "hosted_and_local"

@@ -5,12 +5,15 @@
 A lead rung the caller did not pin is left out of the same-tier retry
 (OMN-23329). One the caller pinned is the only backend the run may use, so it
 stays routable. When routing then refuses a retry, the failed terminal still
-names the checks the refused attempt failed.
+names the checks the refused attempt failed. Both rules hold on the bus
+orchestrator and on the in-process dispatch port.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
 from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
 
 import pytest
@@ -22,6 +25,9 @@ from omnibase_infra.runtime.boundary_failure_terminal import (
 )
 
 from omnimarket.handlers.routing.pin_refusal import PIN_REFUSED_CODE
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
+    port_local_delegation_dispatch as port_mod,
+)
 from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
     TOPIC_ID_ROUTING_REQUEST,
 )
@@ -50,6 +56,11 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
+)
+from tests.unit.nodes.node_delegate_skill_orchestrator.test_local_rung_route_escalation_omn23329 import (
+    _Effect,
+    _install,
+    _run,
 )
 
 pytestmark = [
@@ -221,3 +232,44 @@ def test_control_a_routing_refusal_with_no_attempt_names_no_check() -> None:
     _start(handler, cid, pin=_LEAD)
 
     assert "failed_checks=" not in _refuse_routing(handler, cid)
+
+
+def test_in_process_a_pinned_lead_is_redrafted_on_itself_after_its_miss(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One draft and the tier's two retries, all on the pin."""
+    _install(monkeypatch, lead=frozenset({_LEAD}))
+    effect = _Effect()
+
+    result = _run(tmp_path, effect, backend_id=_LEAD)
+
+    assert effect.calls == [_LEAD, _LEAD, _LEAD]
+    assert result["terminal_failure_reason"] == "pinned_backend_failed"
+
+
+def test_in_process_a_routing_refusal_names_the_refused_attempts_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The retry is refused at routing, here on a provider quota seen late."""
+    _install(monkeypatch, lead=frozenset({_LEAD}))
+    effect = _Effect()
+    block = SimpleNamespace(
+        disposition="quota_exhausted",
+        provider_id="fixture-provider",
+        blocked_until="2030-01-01T00:00:00Z",
+        reason="window spent",
+    )
+    monkeypatch.setattr(
+        port_mod,
+        "quota_block_for_backend",
+        lambda *_a, **_k: block if effect.calls else None,
+    )
+
+    result = _run(tmp_path, effect, backend_id=_LEAD)
+
+    assert effect.calls == [_LEAD]
+    reason = str(result["error_message"])
+    assert "provider quota exhausted" in reason
+    assert reason.endswith("; failed_checks=no_refusal,methodical_analysis")
+    assert "I'm sorry" not in reason
+    assert result["quality_gates_failed"] == [reason]

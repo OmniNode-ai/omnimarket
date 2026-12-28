@@ -290,6 +290,9 @@ from omnimarket.models.delegation.delegation_attempt_lineage import (
 from omnimarket.models.delegation.delegation_caller_lane import (
     DELEGATION_CALLER_LANE_METADATA_KEY,
 )
+from omnimarket.models.delegation.delegation_failed_check_names import (
+    failed_check_names,
+)
 from omnimarket.models.delegation.delegation_lineage import LINEAGE_KEYS
 from omnimarket.models.delegation.delegation_ticket_id import (
     DELEGATION_TICKET_METADATA_KEY,
@@ -3326,6 +3329,8 @@ class LocalDelegationDispatchPort:
         state_acceptance_directives = True
         # OMN-28277: set once, when the last rung spent its budget thinking.
         thinking_off = False
+        # OMN-15808: the checks the latest attempt the gate refused had failed.
+        refused_checks: tuple[str, ...] = ()
         while True:
             reached.add(identity(backend))
             attempt_temperature, attempt_max_tokens = temperature, max_tokens
@@ -3522,6 +3527,8 @@ class LocalDelegationDispatchPort:
                 if skip_rule == "earlier_answers":
                     sent = [a for a in attempts if "input_token_budget" not in a]
                     why = str(sent[-1]["error_message"] or why) if sent else why
+                if refused_checks:
+                    why = f"{why}; failed_checks={','.join(refused_checks)}"
                 _settle_final_rung_as_terminate(attempts)
                 run_steps.terminal(
                     succeeded=False,
@@ -4940,6 +4947,10 @@ class LocalDelegationDispatchPort:
 
             # --- Quality-gate FAIL: evaluate escalation (mirror bus loop) -------
             gate_failure_message = "; ".join(gate_result.failure_reasons)
+            refused_checks = failed_check_names(
+                rule_evaluations=gate_result.rule_evaluations,
+                failure_reasons=gate_result.failure_reasons,
+            )
             current_tier = attempt_tier
 
             # OMN-19016: a veto that is a deterministic function of the
@@ -4999,7 +5010,12 @@ class LocalDelegationDispatchPort:
                 and redraft_leaves_reserve()
                 # OMN-23329: a lead rung's miss is not redrafted on itself; the
                 # exclusion below moves the tier on to its next rung.
-                and backend.backend_id not in lead_backend_refs()
+                # OMN-15808: a pinned run has no next rung, so a lead rung the
+                # caller pinned keeps the tier's redraft budget.
+                and (
+                    backend.backend_id == pinned_backend_id
+                    or backend.backend_id not in lead_backend_refs()
+                )
                 else 0
             )
             quality_transition = self._decide_transition(
