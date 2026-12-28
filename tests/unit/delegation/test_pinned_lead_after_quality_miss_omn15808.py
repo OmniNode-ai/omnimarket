@@ -14,6 +14,9 @@ from datetime import UTC, datetime
 from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
 
 import pytest
+from omnibase_core.enums.enum_quality_rule_enforcement import (
+    EnumQualityRuleEnforcement,
+)
 from omnibase_infra.runtime.boundary_failure_terminal import (
     ModelBoundaryFailureTerminal,
 )
@@ -43,6 +46,7 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_routing_intent i
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_gate_result import (
     ModelQualityGateResult,
+    ModelQualityRuleEvaluation,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
@@ -83,7 +87,12 @@ def _start(
     )
 
 
-def _miss_on_lead(handler: HandlerDelegationWorkflow, cid: UUID) -> ModelRoutingIntent:
+def _miss_on_lead(
+    handler: HandlerDelegationWorkflow,
+    cid: UUID,
+    *,
+    rule_evaluations: tuple[ModelQualityRuleEvaluation, ...] = (),
+) -> ModelRoutingIntent:
     """Route to the lead rung, answer, and fail the gate; return the retry."""
     handler.handle_routing_decision(
         ModelRoutingDecision(
@@ -119,6 +128,7 @@ def _miss_on_lead(handler: HandlerDelegationWorkflow, cid: UUID) -> ModelRouting
             quality_score=0.4,
             failure_reasons=(f"{_FAILED_CHECK}: {_ANSWER_TEXT}",),
             fallback_recommended=True,
+            rule_evaluations=rule_evaluations,
         )
     )
     routing = [i for i in intents if isinstance(i, ModelRoutingIntent)]
@@ -173,6 +183,35 @@ def test_a_routing_refusal_after_a_refused_attempt_names_its_failed_checks() -> 
     reason = _refuse_routing(handler, cid)
 
     assert reason.endswith(f"; failed_checks={_FAILED_CHECK}")
+    assert _ANSWER_TEXT not in reason
+
+
+def test_a_routing_refusal_names_the_failed_rule_of_the_refused_attempt() -> None:
+    """A recorded rule verdict names the check ahead of the reason category."""
+    handler = HandlerDelegationWorkflow(workflows={})
+    cid = uuid4()
+    _start(handler, cid, pin=_LEAD)
+    _miss_on_lead(
+        handler,
+        cid,
+        rule_evaluations=(
+            ModelQualityRuleEvaluation(
+                rule="concise",
+                enforcement=EnumQualityRuleEnforcement.BLOCKING,
+                passed=False,
+                detail=_ANSWER_TEXT,
+            ),
+            ModelQualityRuleEvaluation(
+                rule="accurate",
+                enforcement=EnumQualityRuleEnforcement.BLOCKING,
+                passed=True,
+            ),
+        ),
+    )
+
+    reason = _refuse_routing(handler, cid)
+
+    assert reason.endswith("; failed_checks=concise")
     assert _ANSWER_TEXT not in reason
 
 
