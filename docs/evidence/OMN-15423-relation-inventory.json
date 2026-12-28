@@ -5539,7 +5539,6 @@
       "indexes": [
         "idx_delegation_events_caller_lane",
         "idx_delegation_events_context_pack_hash",
-        "idx_delegation_events_correlation_id",
         "idx_delegation_events_created_at",
         "idx_delegation_events_delegated_to",
         "idx_delegation_events_parent_correlation_id",
