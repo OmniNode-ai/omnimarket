@@ -50,7 +50,11 @@ class _FailureFields(Protocol):
 
 
 NO_REQUEST_REASONS = frozenset(
-    {Reason.LANDING_IDENTITY_NOT_APP, Reason.MINTED_PERMISSIONS_INSUFFICIENT}
+    {
+        Reason.LANDING_IDENTITY_NOT_APP,
+        Reason.MINTED_PERMISSIONS_INSUFFICIENT,
+        Reason.WINDOW_NOT_THIS_CHANGE,
+    }
 )
 
 
@@ -79,6 +83,8 @@ def check_failure_reason_rules(f: _FailureFields) -> None:
             f"a {f.reason.value} refusal made no request and carries neither "
             "an http_status nor a quota reading"
         )
+    if f.reason is Reason.WINDOW_NOT_THIS_CHANGE and f.pr_state is not None:
+        raise ValueError("window_not_this_change carries no policy read")
     if f.pr_state is not None and f.operation not in (
         EnumPrLandingGithubOperation.ARM_AUTO_MERGE,
         EnumPrLandingGithubOperation.ENQUEUE,
@@ -97,4 +103,6 @@ def check_failure_reason_rules(f: _FailureFields) -> None:
             f.head_sha,
         ):
             raise ValueError("gate_withheld needs the policy read for this PR and head")
-        EnumPrLandingWithheldReason(f.detail)
+        withheld = EnumPrLandingWithheldReason(f.detail)
+        if withheld is EnumPrLandingWithheldReason.WINDOW_NOT_THIS_CHANGE:
+            raise ValueError("window_not_this_change has a failure reason of its own")

@@ -16,6 +16,7 @@ class EnumPrLandingWindowRefusal(StrEnum):
     NOT_MINE = "not_mine"
     NOT_THE_WINDOWS_CHANGE = "not_the_windows_change"
     BINDING_UNREADABLE = "binding_unreadable"
+    WINDOW_NOT_OPEN = "window_not_open"
     NO_GRANT = "no_grant"
     SECOND_GRANT = "second_grant"
     MALFORMED_GRANT = "malformed_grant"

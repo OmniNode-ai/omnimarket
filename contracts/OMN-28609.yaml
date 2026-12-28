@@ -4,18 +4,19 @@ schema_version: "1.0.0"
 ticket_id: OMN-28609
 title: "The replacement lander can be limited to one granted pull request at one head"
 summary: >-
-  The writing part of the limited mode. With the stored setting landing_window active or unreadable, an enforced write
-  without a window number is refused. A window command takes the bound window row and its dispatch record in one
-  transaction, matches exactly one current grant, reads the admission facts again, marks "may be sent" together with the
-  workflow row's version and sends one squash at most once. Off without the setting. The orchestrator does not yet issue
-  window commands or settle their outcomes, so AC1 and AC5 stay open.
-delivers: [AC2, AC3, AC4]
+  The limited mode of the lander, off unless the stored setting landing_window is active. The orchestrator sends the one
+  squash its window names only while exactly one current grant matches the change, withholds every other arm with its
+  reason, sends no other enforced write, remembers the dispatch in a field no stale recovery clears and settles it from
+  the window row and the dispatch record. The writing part takes the window row and the dispatch record in one
+  transaction, reads the admission facts and the actual base tip again and sends one squash at most once. The integrated
+  run on a lab host is a later criterion of the ticket and is not part of this change.
+delivers: [AC1, AC2, AC3, AC4]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events]
 requirements:
   - id: req-omn28609-limited-writes
-    statement: The writing part of the lander can be limited to one granted change at one head.
+    statement: The lander can be limited to one granted change at one head.
     acceptance:
       - id: AC1
         statement: "AC1: in the limited mode a merge is sent out only while exactly one current grant matches the change"
@@ -25,8 +26,6 @@ requirements:
         statement: "AC3: at the moment of sending the admission facts are read again, and a change or an unreadable value sends nothing and names its reason"
       - id: AC4
         statement: "AC4: a grant is used up in one step before the last reads, so that races, lost answers, restarts and repeats give at most one request"
-      - id: AC5
-        statement: "AC5: integrated on a lab host, one granted change of two is merged once and an independent reader agrees"
 evidence_requirements:
   - kind: tests
     description: Run the writing part's tests.
@@ -36,6 +35,17 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: dod-omn28609-one-current-grant
+    description: >-
+      A merge goes out only while exactly one current grant matches; a missing, second, malformed, future or expired
+      grant and another change with the same head send nothing, and the kill switch, policy and quota still refuse.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator -q -k dispatch_requires_one_exact_current_grant
+        cwd: .
   - id: dod-omn28609-other-writes-refused
     description: One immediate squash is allowed and every other write is refused, direct and repeated commands included.
     source: manual
@@ -73,10 +83,10 @@ dod_evidence:
         check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_pr_landing_github_effect/handlers/handler_pr_landing_github.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'async def _window_merge(' > /dev/null"
         cwd: .
   - id: dod-omn28609-integration-proof
-    description: Run the writing part's tests at the pushed revision on a lab worker. It binds no criterion.
+    description: Run both parts' tests at the pushed revision on a lab worker. It binds no criterion.
     source: manual
     execution_scope: local_done_gate
     checks:
       - check_type: command
-        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28609 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect -q --no-cov -n 0 -p no:randomly'
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28609 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator tests/unit/nodes/node_pr_landing_github_effect -q --no-cov -n 0 -p no:randomly'
         cwd: .

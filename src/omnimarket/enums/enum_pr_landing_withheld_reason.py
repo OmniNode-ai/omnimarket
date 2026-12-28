@@ -27,6 +27,11 @@ class EnumPrLandingWithheldReason(StrEnum):
     GOAL_HELD = "goal_held"
     # No goal judgment of this head, or one older than its bound.
     GOAL_UNKNOWN = "goal_unknown"
+    # The one-target window is open for another change (OMN-28609). Named only by
+    # the failure reason of its own; a gate_withheld event may not carry it.
+    WINDOW_NOT_THIS_CHANGE = "window_not_this_change"
+    # The window dispatch ended without a request.
+    WINDOW_UNSENT = "window_unsent"
 
 
 __all__: list[str] = ["EnumPrLandingWithheldReason"]

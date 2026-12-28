@@ -41,6 +41,9 @@ class EnumPrLandingGithubFailureReason(StrEnum):
     # The limited mode of the one-target window sent nothing or claims no merge;
     # the detail is one EnumPrLandingWindowRefusal value.
     WINDOW_REFUSED = "window_refused"
+    # The window row is open for another change, or its binding cannot be read.
+    # No request was made: no quota, HTTP status or policy read rides on it.
+    WINDOW_NOT_THIS_CHANGE = "window_not_this_change"
     PR_NOT_OPEN = "pr_not_open"
     # The base the command was decided on moved, or cannot be read (OMN-28008).
     BASE_MOVED = "base_moved"

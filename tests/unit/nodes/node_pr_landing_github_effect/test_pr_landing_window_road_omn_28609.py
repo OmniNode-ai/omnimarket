@@ -419,6 +419,14 @@ def plain(operation: str, **extra: object) -> ModelPrLandingGithubRequest:
     )
 
 
+def mismatch(result: object) -> str:
+    """A refusal of a change the window row is not open for has its own reason."""
+    assert isinstance(result, ModelPrLandingGithubFailed), result
+    assert result.reason.value == "window_not_this_change", result
+    assert (result.http_status, result.quota, result.pr_state) == (None, None, None)
+    return result.detail
+
+
 def open_window(store: Any, node: str = NODE, **grant_over: object) -> None:
     """A person's event: the grant row and the bound, open window row."""
     at_issue = ModelPrLandingWindowAdmission(
@@ -709,7 +717,7 @@ async def test_grant_survives_race_crash_and_replay_two_workers(store: Any) -> N
     assert [refusal(r) for r in lost] == ["not_mine"]
     assert refusal(await world.handler().handle(command())) == "not_mine"
     assert (
-        refusal(await world.handler().handle(command(dispatch_id="d-2")))
+        mismatch(await world.handler().handle(command(dispatch_id="d-2")))
         == "not_the_windows_change"
     )
     assert len(world.merges) == 1
@@ -722,7 +730,7 @@ async def test_grant_survives_race_crash_and_replay_other_change_first(
     world = World(store)
     before = store.load(ROW_KEY)
     other = command(pr_number=8, pr_node_id="PR_8", dispatch_id="d-8")
-    assert refusal(await world.handler().handle(other)) == "not_the_windows_change"
+    assert mismatch(await world.handler().handle(other)) == "not_the_windows_change"
     assert store.load(ROW_KEY) == before
     record = store.load(f"landing_window|dispatch|{REPO}|1|d-8").payload
     assert json.loads(record)["outcome"] == "refused"
@@ -735,7 +743,7 @@ async def test_grant_survives_race_crash_and_replay_unreadable_binding(
     store: Any,
 ) -> None:
     world = World(store)
-    assert refusal(await world.handler().handle(command())) == "binding_unreadable"
+    assert mismatch(await world.handler().handle(command())) == "binding_unreadable"
     open_window(store)
     assert refusal(await world.handler().handle(command())) == "not_mine"
     assert row(store).state.value == "open"

@@ -630,7 +630,8 @@ class HandlerPrLandingGithubEffect:
         gate_facts_factory: GateFactsFactory = ProjectionGateFactsReader,
         command_pending: Callable[
             [ModelPrLandingGithubRequest, ModelGithubPrStateFact], Awaitable[bool]
-        ] = is_command_pending,
+        ]
+        | None = None,
         window_setting: WindowSettingReader = read_window_setting,
         window_store: Callable[
             [ModelPrLandingWindowSetting], ProtocolPrLandingWindowStore
@@ -657,7 +658,7 @@ class HandlerPrLandingGithubEffect:
         )
         self._clock = clock
         self._gate_facts_factory = gate_facts_factory
-        self._command_pending = command_pending
+        self._command_pending = command_pending or self._pending_by_row
         self.identity = contract_secret_ref(_CONTRACT_PATH, _SECRET_NAME)
         self.quota_readings = (
             GithubQuotaReadings() if quota_readings is None else quota_readings
@@ -796,6 +797,36 @@ class HandlerPrLandingGithubEffect:
             quota=None,
         )
 
+    def _window_not_this_change(
+        self,
+        command: ModelPrLandingGithubRequest,
+        reason: EnumPrLandingWindowRefusal,
+    ) -> ModelPrLandingGithubFailed:
+        return self._window_refused(command, reason).model_copy(
+            update={
+                "reason": EnumPrLandingGithubFailureReason.WINDOW_NOT_THIS_CHANGE,
+            }
+        )
+
+    async def _pending_by_row(
+        self,
+        command: ModelPrLandingGithubRequest,
+        policy_read: ModelGithubPrStateFact,
+    ) -> bool:
+        """The pending check, plus membership: a window dispatch never goes ordinary."""
+        stored = await self._load_landing(
+            landing_key(command.repository, command.pr_number)
+        )
+        if stored is not None and command.window_number is None:
+            member = decode_row(stored[0]).window
+            if member is not None and member.correlation_id == command.correlation_id:
+                return False
+
+        async def loaded(_key: str) -> tuple[str, int] | None:
+            return stored
+
+        return await is_command_pending(command, policy_read, load=loaded)
+
     async def _send_write(
         self, exchange: _Exchange, request: ModelGithubHttpRequest
     ) -> ModelGithubHttpResponse:
@@ -874,9 +905,8 @@ class HandlerPrLandingGithubEffect:
         if outcome == "duplicate":
             raise _RefusedError(refused(command, reasons.NOT_MINE))
         if outcome == "lost" or consumed is None:
-            raise _RefusedError(
-                refused(command, cause or reasons.NOT_THE_WINDOWS_CHANGE)
-            )
+            why = cause or reasons.NOT_THE_WINDOWS_CHANGE
+            raise _RefusedError(self._window_not_this_change(command, why))
 
         # The owner: every refusal from here to the mark ends the row unsent.
         version = stored.version + 1

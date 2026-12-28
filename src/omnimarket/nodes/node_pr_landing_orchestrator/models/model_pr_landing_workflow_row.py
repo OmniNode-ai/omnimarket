@@ -37,6 +37,9 @@ from omnimarket.models.pr_landing_github.model_landing_frozen_triple import (
     ModelLandingFrozenTriple,
 )
 from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
+from omnimarket.models.pr_landing_window.model_pr_landing_window_membership import (
+    ModelPrLandingWindowMembership,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_agent_reason import (
     EnumPrLandingAgentReason,
 )
@@ -140,6 +143,10 @@ class ModelPrLandingWorkflowRow(BaseModel):
         ),
     )
     effect_in_flight: ModelPrLandingInFlight | None = Field(default=None)
+    # Absent from the stored row unless a dispatch was made under a window.
+    window: ModelPrLandingWindowMembership | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     agent_needed_sent: tuple[ModelPrLandingAgentNeededKey, ...] = Field(default=())
     conflict_requested: tuple[ModelPrLandingConflictKey, ...] = Field(
         default=(),
