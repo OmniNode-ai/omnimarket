@@ -303,6 +303,7 @@ _STEPS = {
     (State.OPEN, Event.CONSUME): State.CONSUMED,
     (State.CONSUMED, Event.MARK): State.MAY_BE_SENT,
     (State.CONSUMED, Event.REFUSE): State.UNSENT,
+    (State.MAY_BE_SENT, Event.WITHHOLD): State.UNSENT,
     (State.CONSUMED, Event.RECOVER): State.UNSENT,
     (State.MAY_BE_SENT, Event.ANSWER_MERGED): State.RECONCILED,
     (State.MAY_BE_SENT, Event.ANSWER_UNKNOWN): State.UNCERTAIN,

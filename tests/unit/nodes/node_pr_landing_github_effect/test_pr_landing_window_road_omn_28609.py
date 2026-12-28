@@ -81,6 +81,11 @@ PG_DSN = os.environ.get("WINDOW_SCRATCH_PG_DSN", "")
 KINDS = ["memory", "postgres"] if PG_DSN else ["memory"]
 
 
+@pytest.fixture
+def _ordinary_merge_lane() -> None:
+    """These run the contract as shipped, ``windowed``."""
+
+
 class Crash(BaseException):
     """The process dies: nothing may handle it."""
 

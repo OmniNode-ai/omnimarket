@@ -96,6 +96,11 @@ OFF = ModelPrLandingWindowSetting(active=False, store_connect_timeout_seconds=5)
 DISPATCH = window_dispatch_id(KEY, 1, HEAD)
 
 
+@pytest.fixture
+def _ordinary_merge_lane() -> None:
+    """These run the contract as shipped, ``windowed``."""
+
+
 class Crash(BaseException):
     """The process dies: nothing may handle it."""
 

@@ -14,3 +14,9 @@ class ModelPrLandingWindowSetting(BaseModel):
 
     active: bool
     store_connect_timeout_seconds: int = Field(gt=0, description="Unit: seconds.")
+
+
+class ModelPrLandingWindowStrictSetting(ModelPrLandingWindowSetting):
+    """The same record as a merge reads it: no word or number stands for another."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)

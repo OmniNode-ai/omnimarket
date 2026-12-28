@@ -13,6 +13,7 @@ class EnumPrLandingWindowEvent(StrEnum):
     OPEN = "open"
     CONSUME = "consume"
     REFUSE = "refuse"
+    WITHHOLD = "withhold"
     MARK = "mark"
     ANSWER_MERGED = "answer_merged"
     ANSWER_UNKNOWN = "answer_unknown"
