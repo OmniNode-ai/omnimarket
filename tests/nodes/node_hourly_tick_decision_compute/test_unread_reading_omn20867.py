@@ -4,12 +4,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
+from omnibase_infra.event_bus.mixin_kafka_broadcast import MixinKafkaBroadcast
 from pydantic import ValidationError
 
 import omnimarket.nodes.node_hourly_tick_decision_compute as node_package
@@ -111,3 +115,64 @@ def test_unread_reading_named_and_queued_refuses_a_reading_without_name_or_cause
 ) -> None:
     with pytest.raises(ValidationError, match=message):
         run(**payload)
+
+
+TICKET_CONTRACT = yaml.safe_load(
+    (Path(__file__).parents[3] / "contracts" / "OMN-20867.yaml").read_text()
+)
+(PROOF_COMMAND,) = (
+    check["check_value"]
+    for item in TICKET_CONTRACT["dod_evidence"]
+    if item["id"] == "dod-omn20867-unread-integration-proof"
+    for check in item["checks"]
+)
+
+
+class _CapturingBus:
+    """Stand-in transport that keeps the bytes the runtime publish method sends."""
+
+    _environment = "test"
+    value = b""
+
+    async def publish(
+        self, topic: str, key: bytes | None, value: bytes, headers: object
+    ) -> None:
+        self.value = value
+
+
+@pytest.mark.parametrize(
+    ("payload", "found"),
+    [
+        (
+            {"unreadReadings": [{"name": "running lanes", "cause": "timed out"}]},
+            True,
+        ),
+        (
+            {
+                "checkpoint_text": "- 2026-09-16T21:27:48Z 60m checkpoint: earlier\n",
+                "sweep_pointer_text": "2026-09-16T21:20:00Z\n",
+                "ledger_text": "2026-09-16T21:30:00Z | CLAIM | lane=a | b\n",
+            },
+            False,
+        ),
+    ],
+)
+def test_unread_reading_named_and_queued_record_check_reads_the_published_bytes(
+    tmp_path: Path, payload: dict[str, Any], found: bool
+) -> None:
+    bus = _CapturingBus()
+    envelope = ModelEventEnvelope[Any](payload=run(**payload))
+    asyncio.run(MixinKafkaBroadcast.publish_envelope(bus, envelope, "completed"))
+    record = tmp_path / "record.json"
+    record.write_bytes(bus.value + b"\n")
+    stub = tmp_path / "kubectl"
+    stub.write_text(f"#!/bin/sh\nexec cat '{record}'\n")
+    stub.chmod(0o755)
+
+    completed = subprocess.run(
+        ["bash", "-o", "pipefail", "-c", PROOF_COMMAND],
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin"},
+        check=False,
+    )
+
+    assert completed.returncode == (0 if found else 1)

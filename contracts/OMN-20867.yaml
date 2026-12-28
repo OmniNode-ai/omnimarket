@@ -253,7 +253,7 @@ dod_evidence:
         check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_pr_lifecycle_orchestrator/contract.yaml?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -cF 'env.ONEX_CI_RED_TRIAGE_ACT_RUNNER:true'"
         cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn20867-unread-reading-queued"
-    description: "The hourly tick decision names each unread reading with its cause and gives one repair line. The test file is added by this pull request; it fails on the merge base."
+    description: "The hourly tick decision names each unread reading with its cause and gives one repair line, and the lab record check reads that decision as the runtime publish method serializes it. The test file is added by this pull request; it fails on the merge base."
     source: "manual"
     checks:
       - check_type: "test_passes"
@@ -273,5 +273,5 @@ dod_evidence:
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
-        check_value: "command -v kubectl >/dev/null || exit 127; kubectl -n lab-bus exec deployment/dev-bus-redpanda -- rpk topic consume onex.evt.omnimarket.hourly-tick-decision-completed.v1 -o :end -f '%v\\n' | grep -q '\"unread_lines\":[[]\"unread '"
+        check_value: "command -v kubectl >/dev/null || exit 127; kubectl -n lab-bus exec deployment/dev-bus-redpanda -- rpk topic consume onex.evt.omnimarket.hourly-tick-decision-completed.v1 -o :end -f '%v\\n' | grep -Eq '\"unread_lines\": ?[[] ?\"unread '"
         cwd: "${OMNI_HOME}/omnimarket"
