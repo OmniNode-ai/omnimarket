@@ -23,7 +23,6 @@ from omnibase_infra.runtime.state_io.state_store_adapter import (
 
 from omnimarket.models.model_lab_fill_fire_headroom import ModelLabFillDecidedRecord
 from omnimarket.models.model_lab_fill_work_unit import (
-    ModelLabFillUnitCheckDue,
     ModelLabFillUnitState,
 )
 from omnimarket.nodes.node_lab_fill_orchestrator.handlers.handler_lab_fill_fire_headroom import (
@@ -50,6 +49,9 @@ from omnimarket.nodes.node_lab_fill_waiting_effect.handlers.handler_lab_fill_wai
 )
 from omnimarket.nodes.node_lab_fill_waiting_effect.handlers.waiting_unit_reader import (
     PostgresWaitingUnitReader,
+)
+from omnimarket.nodes.node_lab_fill_waiting_effect.models import (
+    ModelLabFillUnitCheckDue,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
     EnumLabWorkUnitStatus,

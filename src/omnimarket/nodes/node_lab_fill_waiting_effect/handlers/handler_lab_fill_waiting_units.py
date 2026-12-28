@@ -17,11 +17,11 @@ from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
 )
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
-from omnimarket.models.model_lab_fill_work_unit import ModelLabFillUnitCheckDue
 from omnimarket.models.overlay_documents.model_lab_fill_orchestrator_overlay import (
     ModelLabFillOrchestratorOverlay,
 )
 
+from ..models import ModelLabFillUnitCheckDue
 from .waiting_unit_reader import PostgresWaitingUnitReader
 
 _SETTINGS_RECORD = "node_lab_fill_orchestrator"

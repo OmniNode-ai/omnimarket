@@ -74,16 +74,6 @@ class ModelLabFillUnitState(BaseModel):
     command: ModelLabWorkUnitRequest | None = None
 
 
-class ModelLabFillUnitCheckDue(BaseModel):
-    """One runtime tick asks whether one sent unit has waited past the stored limit."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    work_unit_id: str
-    tick_now: int
-    limit_seconds: int = Field(..., ge=1)
-
-
 class ModelLabFillUnitRefused(BaseModel):
     """One planned item got no unit command, and why."""
 
@@ -97,7 +87,6 @@ class ModelLabFillUnitRefused(BaseModel):
 
 
 __all__: list[str] = [
-    "ModelLabFillUnitCheckDue",
     "ModelLabFillUnitDispatched",
     "ModelLabFillUnitPlanned",
     "ModelLabFillUnitRefused",
