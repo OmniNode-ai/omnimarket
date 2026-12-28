@@ -152,6 +152,15 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_queue_wait impo
 from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_queue_wait import (
     load_topics as delegation_queue_wait_load_topics,
 )
+from omnimarket.nodes.node_lab_alarm.handlers.handler_deployment_not_ready import (
+    HandlerDeploymentNotReady,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_deployment_not_ready import (
+    events_for as deployment_not_ready_events_for,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_deployment_not_ready import (
+    load_topics as deployment_not_ready_load_topics,
+)
 from omnimarket.nodes.node_lab_alarm.handlers.handler_failed_jobs import (
     HandlerFailedJobs,
 )
@@ -279,6 +288,10 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_queue_wai
     EnumDelegationQueueWaitOutcome,
     ModelDelegationQueueWaitCommand,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_deployment_not_ready import (
+    EnumDeploymentNotReadyOutcome,
+    ModelDeploymentNotReadyCommand,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_failed_jobs import (
     EnumFailedJobsOutcome,
     ModelFailedJobsCommand,
@@ -337,8 +350,10 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_stale_indeterminate 
     ModelStaleIndeterminateCommand,
 )
 from omnimarket.nodes.node_lab_alarm.overlay import (
+    DEPLOYMENT_NOT_READY_RECORD,
     ModelContainerRestartsSettings,
     ModelDelegationQueueWaitSettings,
+    ModelDeploymentNotReadySettings,
     ModelFailedJobsSettings,
     ModelHandoffRefusalUnansweredSettings,
     ModelHostDownAlarmSettings,
@@ -352,11 +367,14 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelNodeUnreachableSettings,
     ModelOnexDevImageStaleSettings,
     ModelStaleIndeterminateSettings,
+    load_deployment_not_ready_bound,
 )
 from omnimarket.nodes.node_lab_alarm.protocols import (
+    NotReadyBoundUnreadableError,
     ProtocolContainerRestartReader,
     ProtocolDelegationPickupSource,
     ProtocolDelegationReceiptSource,
+    ProtocolDeploymentReader,
     ProtocolDevImageSource,
     ProtocolGrowthStreakStore,
     ProtocolHouseRouteRowReader,
@@ -397,9 +415,11 @@ __all__ = [
     "build_onex_dev_image_stale_ports",
     "build_stale_indeterminate_handler",
     "journal_exit",
+    "read_store_not_ready_bound",
     "run_condition_verb",
     "run_container_restarts",
     "run_delegation_queue_wait",
+    "run_deployment_not_ready",
     "run_failed_jobs",
     "run_handoff_refusal_unanswered",
     "run_house_route_drift",
@@ -746,6 +766,101 @@ def build_failed_jobs_reader(
 ) -> ProtocolJobReader:
     """The Job reader of the overlay's backend: kubectl through the overlay's prefix on the runtime backend, fixtures in memory."""
     return _JOB_READERS[overlay.bus.backend](settings)
+
+
+def read_store_not_ready_bound() -> int:
+    """The deployment-not-ready bound from the settings store; an unset or unread one is named."""
+    key = f"{DEPLOYMENT_NOT_READY_RECORD}.max_not_ready_seconds"
+    try:
+        record = load_deployment_not_ready_bound()
+    except Exception as exc:  # every failure is one fact: the bound was not read
+        raise NotReadyBoundUnreadableError(
+            f"{key} was not read: {type(exc).__name__}"
+        ) from None
+    if record is None:
+        raise NotReadyBoundUnreadableError(f"{key} is unset in the settings store")
+    return record.max_not_ready_seconds
+
+
+def _inmemory_not_ready_bound() -> int:
+    raise NotReadyBoundUnreadableError("no fixture bound")
+
+
+#: Backend to (Deployment reader, bound source).
+_DEPLOYMENT_NOT_READY_PORTS: dict[
+    str,
+    Callable[
+        [ModelDeploymentNotReadySettings],
+        tuple[ProtocolDeploymentReader, Callable[[], int]],
+    ],
+] = {
+    "inmemory": lambda _settings: (InMemoryJobReader(), _inmemory_not_ready_bound),
+    "runtime": lambda settings: (
+        SshKubectlJobReader(settings.kubectl_command),
+        read_store_not_ready_bound,
+    ),
+}
+
+_DEPLOYMENT_NOT_READY_EXIT: dict[EnumDeploymentNotReadyOutcome, int] = {
+    EnumDeploymentNotReadyOutcome.OK: 0,
+    EnumDeploymentNotReadyOutcome.ALARM: 2,
+    EnumDeploymentNotReadyOutcome.INDETERMINATE: 3,
+}
+
+
+def run_deployment_not_ready(
+    verb: str,
+    *,
+    overlay: ModelLabAlarmOverlay,
+    handler: HandlerDeploymentNotReady | None = None,
+    out: Callable[[str], object] = sys.stdout.write,
+) -> int:
+    """One deployment-not-ready tick."""
+    settings = overlay.deployment_not_ready
+    if settings is None:
+        sys.stderr.write(
+            "LAB-ALARM-REFUSED deployment_not_ready: the overlay has no deployment_not_ready block; "
+            "the other verbs do not need it\n"
+        )
+        return 1
+    if handler is None:
+        reader, bound = _DEPLOYMENT_NOT_READY_PORTS[overlay.bus.backend](settings)
+        handler = HandlerDeploymentNotReady(
+            settings=settings,
+            reader=reader,
+            bound=bound,
+            since=FileGrowthStreaks(
+                resolve_state_path(
+                    settings.state_path,
+                    purpose="lab deployment-not-ready first-seen store",
+                )
+            ),
+            clock=lambda: datetime.now(UTC),
+            delivery=_delivery_for(overlay),
+        )
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    result = handler.handle(
+        ModelDeploymentNotReadyCommand(
+            correlation_id=f"lab-alarm-deployment-not-ready-{now}",
+            write=not verb.endswith("-probe"),
+        )
+    )
+    for topic, body in deployment_not_ready_events_for(
+        result, deployment_not_ready_load_topics()
+    ):
+        out(f"EVENT topic={topic} correlation_id={body['correlation_id']}\n")
+    out(
+        f"DEPLOYMENT-NOT-READY outcome={result.outcome.value} alarms={len(result.alarms)} "
+        f"reasons={','.join(result.reasons) or 'none'}\n"
+    )
+    out(f"READ {result.evidence}\n")
+    for alarm in result.alarms:
+        out(f"ALARM {alarm}\n")
+    for entry in result.delivery:
+        out(f"DELIVERY {entry}\n")
+    if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
+        return _DEPLOYMENT_NOT_READY_EXIT[EnumDeploymentNotReadyOutcome.ALARM]
+    return _DEPLOYMENT_NOT_READY_EXIT[result.outcome]
 
 
 def _inmemory_k3s_datastore_reader(
@@ -1924,6 +2039,8 @@ CONDITION_VERBS: tuple[str, ...] = (
     "k3s-datastore-probe",
     "node-unreachable",
     "node-unreachable-probe",
+    "deployment-not-ready",
+    "deployment-not-ready-probe",
     "host-down",
     "host-down-probe",
     "delegation-consumer-live",
@@ -2006,6 +2123,10 @@ def add_condition_parsers(
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
         )
+    for verb in ("deployment-not-ready", "deployment-not-ready-probe"):
+        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
+            fault="none"
+        )
     for verb in ("host-down", "host-down-probe"):
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
@@ -2083,6 +2204,8 @@ def run_condition_verb(
         )
     if base == "node-unreachable":
         return run_node_unreachable(verb, overlay=overlay)
+    if base == "deployment-not-ready":
+        return run_deployment_not_ready(verb, overlay=overlay)
     if base == "host-down":
         return run_host_down(verb, overlay=overlay)
     if base == "handoff-refusal-unanswered":

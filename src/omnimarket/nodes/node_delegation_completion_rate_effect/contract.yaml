@@ -17,7 +17,8 @@ runtime_profiles: [effects]
 
 description: >
   The delegation completion rate of the last window as a ledger row, with the unfinished share and the failed runs with
-  no reason over the overlay's day window. A NOT WORKING reading still writes its row (the row is the
+  no reason over the overlay's day window. The day share leaves runs of traffic class synthetic out, shows how many it
+  left out, and counts a run the quality gate refused as unfinished. A NOT WORKING reading still writes its row (the row is the
   reading); rows that cannot be read write an UNKNOWN row naming why, and a row that cannot be appended is a failed run.
 
 handler:

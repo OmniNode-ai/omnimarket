@@ -158,6 +158,10 @@ class ModelCriterionFalsifier(BaseModel):
     reason: str = Field(
         default="", description="Why the kind is undetermined; empty for a test run."
     )
+    settings: str = Field(
+        default="",
+        description="The raw text in front of the test command: the settings it asks for.",
+    )
 
 
 class ModelCheckResult(BaseModel):

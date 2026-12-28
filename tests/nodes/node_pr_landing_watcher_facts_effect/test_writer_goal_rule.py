@@ -30,9 +30,9 @@ from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.goal_admissi
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.handler_pr_landing_watcher_facts import (
     HandlerPrLandingWatcherFacts,
+    InMemoryLandingFactsSink,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_ports import (
-    InMemoryLandingFactsSink,
     InMemoryWatcherStateSource,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts import (
@@ -162,7 +162,7 @@ def _live(*, rule: ModelGoalTicketRule | None) -> LiveGoalAdmissionSource:
 
 def test_writer_goal_rule_an_unusable_scope_leaves_the_rule_deciding() -> None:
     request = _live(rule=RULE).admission_request({})
-    assert request is not None
+    assert isinstance(request, ModelGoalScopeAdmissionRequest)
     assert (request.rule, request.scope) == (RULE, None)
 
 
