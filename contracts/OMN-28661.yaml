@@ -39,6 +39,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/delegated_code_edit/test_refused_answer.py -q --no-cov -n 0 -p no:randomly -k refused_answer_writes_nothing
         cwd: .
+  - id: dod-omn28661-ungraded-receipt-refused
+    description: >-
+      Through the code-edit command, a receipt without a graded response is refused by name and the file is left
+      as it was.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/cli/test_cli_code_edit.py -q --no-cov -n 0 -p no:randomly -k without_a_graded_response
+        cwd: .
   - id: dod-omn28661-loop-ends-right
     description: >-
       The loop over a real worktree: a refused first answer writes nothing in its turn and a later answer ends the
