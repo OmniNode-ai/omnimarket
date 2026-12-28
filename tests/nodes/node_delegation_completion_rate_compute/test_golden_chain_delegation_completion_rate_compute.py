@@ -52,9 +52,7 @@ NAMED_MUTATIONS: dict[str, tuple[str, str]] = {
 def run_golden_chain() -> None:
     """The golden assertions: contract routing, the above-bound hour, a row older than the window."""
     bus = contract()["event_bus"]
-    assert bus["subscribe_topics"] == [
-        "onex.cmd.omnimarket.delegation-completion-rate-requested.v1"
-    ]
+    assert bus["subscribe_topics"] == []
     assert bus["publish_topics"] == [
         "onex.evt.omnimarket.delegation-completion-rate-read.v1"
     ]

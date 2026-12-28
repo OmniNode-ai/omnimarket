@@ -20,7 +20,8 @@ description: >
   failed_rate is the share of real, non-shadow rows that did not end terminal_ok. WORKING while R_all and R_dep are at or over
   their bounds and failed_rate is at or under its bound. NOT WORKING when any bound is broken, an empty window included. UNKNOWN
   when the rows could not be read. Where the overlay sets a day window, the reading also carries
-  unfinished_share and failures_without_reason over it and reads NOT WORKING when either breaks its bound. The reading is carried as one STATUS ledger row that the floor's ledger_shadows rule reads
+  unfinished_share and failures_without_reason over it and reads NOT WORKING when either breaks its bound, and shows the share
+  with synthetic runs counted beside it. The reading is carried as one STATUS ledger row that the floor's ledger_shadows rule reads
   under piece 15. No clock read, no state, no I/O.
 
 handler_routing:
@@ -52,27 +53,21 @@ output_model:
   module: omnimarket.models.model_delegation_completion_rate
   description: The verdict, R_all, R_dep, failed_rate, the broken bounds and the ledger row that carries them to the floor.
 
-input_subscriptions:
-  - topic: "onex.cmd.omnimarket.delegation-completion-rate-requested.v1"
-    operation: "delegation_completion_rate"
-
 terminal_event: onex.evt.omnimarket.delegation-completion-rate-read.v1
 
 event_bus:
-  subscribe_topics:
-    - onex.cmd.omnimarket.delegation-completion-rate-requested.v1
+  subscribe_topics: []
   publish_topics:
     - onex.evt.omnimarket.delegation-completion-rate-read.v1
 
-# node_delegation_completion_rate_effect reads the rows, builds the request and appends the row through its own CLI (it takes its
-# source, appender and clock as constructor parameters), so neither topic below is a bus hop yet.
-externally_produced_topics:
-  - topic: onex.cmd.omnimarket.delegation-completion-rate-requested.v1
-    producer: "node_delegation_completion_rate_effect, which reads the hour's rows; it calls the handler directly"
-# OMN-23108 AC4: nothing on the bus publishes the command topic yet; the criterion that adds the caller is named here.
-caller_owed:
-  ticket: OMN-23108
-  criterion: AC4
+# OMN-23108 AC4: the node subscribes to no topic. node_delegation_completion_rate_effect reads the rows, builds the request
+# and calls the handler; the host installer's hourly unit starts that effect node.
+lab_proof_surface:
+  runs_by: command
+  reason: "The node subscribes to no topic: node_delegation_completion_rate_effect calls its handler from the hourly unit."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, and one probe pass of the effect node against the lab dev lane"
+    host_classes: [lab]
 
 externally_consumed_topics:
   - onex.evt.omnimarket.delegation-completion-rate-read.v1
