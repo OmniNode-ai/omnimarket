@@ -9,6 +9,18 @@ interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn18925-bare-method-answer:
+      - label: AC37
+        criterion_hash: "9c12c9f44a1bbfbdd0d5b7b28da80d5ea833478a5965ec8f0f425b7cfbc63d93"
+        proposed_by: "lane=q-barecodeb18925-0820"
+        accepted_by: "lane=q-rd9491-1330"
+        accepted_at: "2026-12-28T14:39:00Z"
+    dod-omn18925-bare-method-deploy:
+      - label: AC37
+        criterion_hash: "9c12c9f44a1bbfbdd0d5b7b28da80d5ea833478a5965ec8f0f425b7cfbc63d93"
+        proposed_by: "lane=q-barecodeb18925-0820"
+        accepted_by: "lane=q-rd9491-1330"
+        accepted_at: "2026-12-28T14:39:00Z"
     dod-omn18925-writer-refused-before-dispatch:
       - label: AC28
         criterion_hash: "ff56ea3881dba17063080f49181b84bf119f355bcd4f69bc3c60657b74f90cb8"
