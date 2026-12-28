@@ -98,6 +98,7 @@ def test_a_planted_helper_is_refused_from_the_git_history(repo: Path) -> None:
     _git(repo, "commit", "-q", "-m", "feat: a helper")
     facts = _facts(repo)
     assert (facts.status, facts.changes_read) == ("completed", 1)
+    assert facts.output == "out/facts.json"
     assert facts.merge_base == _git(repo, "rev-parse", "dev").strip()
     result = _judged(repo)
     assert [(f.path, f.rule) for f in result.findings] == [

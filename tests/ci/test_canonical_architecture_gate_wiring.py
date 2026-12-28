@@ -52,20 +52,28 @@ def test_a_job_that_ci_summary_needs_runs_the_check_against_the_merge_base() -> 
     assert checkout["with"]["fetch-depth"] == 0
 
 
-def test_the_pre_commit_hooks_read_the_staged_change_and_only_check() -> None:
+def _hook() -> dict[str, object]:
     config = yaml.safe_load(
         (REPO_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
     )
-    hooks = [hook for repo in config["repos"] for hook in repo["hooks"]]
-    ids = [hook["id"] for hook in hooks]
-    facts = ids.index("canonical-architecture-facts")
-    check = ids.index("canonical-architecture-check")
-    assert check == facts + 1
-    assert hooks[facts]["entry"].endswith(f" node {FACTS}")
-    assert f" node {CHECK} --input " in hooks[check]["entry"]
-    for hook in (hooks[facts], hooks[check]):
-        assert hook["stages"] == ["pre-commit"]
-        assert hook["pass_filenames"] is False
+    (hook,) = [
+        hook
+        for repo in config["repos"]
+        for hook in repo["hooks"]
+        if hook["id"].startswith("canonical-architecture-")
+    ]
+    return hook
+
+
+def test_one_pre_commit_hook_reads_the_staged_change_then_checks_it() -> None:
+    """One hook: a runner that starts hooks side by side would judge a facts file not yet written."""
+    hook = _hook()
+    entry = str(hook["entry"])
+    assert entry.index(f" node {FACTS} ") < entry.index(f" node {CHECK} ")
+    assert f'{FACTS} "$@" && ' in entry
+    assert "|| true" not in entry
+    assert hook["stages"] == ["pre-commit"]
+    assert hook["pass_filenames"] is False
 
 
 def test_the_hooks_run_where_the_workspace_holds_another_omnimarket(
@@ -88,27 +96,17 @@ def test_the_hooks_run_where_the_workspace_holds_another_omnimarket(
     subprocess.run([*git, str(repo), "add", "-A"], check=True, env=env)
     request = tmp_path / "request.json"
     request.write_text(json.dumps({"root": str(repo), "base": "dev"}), encoding="utf-8")
-    facts, check = (
-        shlex.split(hook["entry"])
-        for repo_entry in yaml.safe_load(
-            (REPO_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
-        )["repos"]
-        for hook in repo_entry["hooks"]
-        if hook["id"].startswith("canonical-architecture-")
+    command = shlex.split(str(_hook()["entry"]))
+    command[2] = command[2].replace(
+        "--input .onex_state/", f"--input {repo}/.onex_state/"
     )
-    facts += ["--input", str(request)]
-    check[-1] = str(repo / check[-1])
-    done = [
-        subprocess.run(
-            command,
-            cwd=REPO_ROOT,
-            env={**env, "OMNIBASE_PATH": str(clone.parent)},
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        for command in (facts, check)
-    ]
-    assert done[0].returncode == 0, done[0].stderr
-    assert done[1].returncode == 1
-    assert "pick.py:1: [logic-outside-nodes] pick " in done[1].stderr
+    done = subprocess.run(
+        [*command, "--input", str(request)],
+        cwd=REPO_ROOT,
+        env={**env, "OMNIBASE_PATH": str(clone.parent)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 1, done.stderr
+    assert "pick.py:1: [logic-outside-nodes] pick " in done.stderr

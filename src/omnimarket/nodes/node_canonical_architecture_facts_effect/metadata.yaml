@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 name: node_canonical_architecture_facts_effect
 version: "1.0.0"
+pack: operator_tooling
+display_name: "Canonical Architecture Facts Effect"
 description: "Reads one change or a stretch of commits from git for the architecture check"
 entry_points:
   onex.nodes:

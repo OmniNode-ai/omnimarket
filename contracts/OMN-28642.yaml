@@ -4,8 +4,8 @@ schema_version: 1.0.0
 ticket_id: OMN-28642
 title: New logic lives only in node handlers and declarations only in contracts, checked against the merge base
 summary: A compute node judges each changed file that can hold code against its merge base and refuses new or grown logic
-  outside a handler; an effect node reads the change from git. omnimarket runs both in a job CI Summary needs and as check-only
-  hooks. The criteria for the other two repositories and the hosted refusal stay open.
+  outside a handler; an effect node reads the change from git. omnimarket runs both in a job CI Summary needs and as a check-only
+  hook. The criteria for the other two repositories and the hosted refusal stay open.
 delivers:
 - AC1
 - AC2
@@ -108,7 +108,7 @@ dod_evidence:
       -k accepted
     cwd: .
 - id: dod-omn28642-wiring
-  description: The CI job CI Summary needs runs the check against the merge base, and the two hooks only check.
+  description: The CI job CI Summary needs runs the check against the merge base, and the one hook only checks.
   source: manual
   execution_scope: hosted_and_local
   binds_ac:
