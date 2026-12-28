@@ -121,7 +121,9 @@ def _declared_model_ids(tier_name: str) -> tuple[str, ...]:
     return tuple(sorted(ids))
 
 
-_LAB_MODELS = _declared_model_ids("local")
+# The lab's Muse rung comes from a lane overlay, not the packaged tiers, so its
+# served id is spelled here.
+_LAB_MODELS = (*_declared_model_ids("local"), "Muse-Glimmer-1.5-30B")
 _CLOUD_MODELS = _declared_model_ids("cheap_cloud")
 
 
