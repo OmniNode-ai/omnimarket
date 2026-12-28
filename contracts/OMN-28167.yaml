@@ -4,9 +4,10 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC64: the settings command declares customer_reserved_slots of node_llm_delegation_call_effect, so
-  the first set creates the record a delegation reads and a count the reader cannot use is refused.
-delivers: ["AC64"]
+  This change delivers AC62: the GPU power cap node takes each card's limit from the settings record gpu_power_limits,
+  the record the net unit installer reads, over any number the units file carries, and refuses a card with no stored
+  limit before any write.
+delivers: ["AC62"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,6 +18,11 @@ context:
         criterion_hash: 'sha256:889b23ac797a1c49842c138052fd94b4cd4d26b98f30e117ef5c3a9f61226fdb'
         accepted_by: 'lane=reader-0518'
         accepted_at: '2026-12-27T06:53:08Z'
+    dod-omn28167-cap-node-stored-limit:
+      - label: AC62
+        criterion_hash: 'sha256:1c90cd6935d5229acf4bf27a6e3ab59bda008b35b8501c0f932b56ca2b69a3a2'
+        accepted_by: 'lane=q-rd9261b-0944'
+        accepted_at: '2026-12-27T10:15:33Z'
     dod-omn28167-reserve-settable:
       - label: "AC64"
         criterion_hash: "sha256:132e5160009f5c3c073a05ccd0afa11b07a9882ae7f2084a055b443cfa8affd6"
@@ -113,12 +119,28 @@ requirements:
     acceptance:
       - id: "AC42"
         statement: "AC42: isolated: the consumer flow stall alert logs a publish that fails once per idempotency key, and once when publishing for that consumer and topic succeeds again, while the terminal event still records every delivery -- falsifier: uv run pytest tests/test_omn19998_stall_alert_attaches_without_channel.py -q -k once_per_key in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-cap-node-reads-the-stored-limit"
+    statement: "A run of the power cap node holds each card to the limit the settings store holds."
+    acceptance:
+      - id: "AC62"
+        statement: "AC62: isolated: node_gpu_power_caps_effect takes each card's limit from the settings record gpu_power_limits, over any number the units file carries, and refuses a card with no stored limit before any write -- falsifier: uv run pytest tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn28167-cap-node-stored-limit"
+    description: >-
+      A units file that carries 500 and a store that holds 300 sets 300; a unit with no number takes the store's; a card
+      or host with no stored limit, an unanswered store and a limit outside the card's range write nothing; the default
+      reader is the installer's. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC62"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn28167-backup-must-succeed"
     description: >-
       A required CronJob that is stale, never succeeded or absent alarms once; a recent success and a new CronJob not
@@ -300,7 +322,8 @@ dod_evidence:
           tests/nodes/node_failure_alarm_router_effect/test_host_unit_restarts_omn28167.py tests/nodes/node_host_installer_net_units/test_host_net_units_card_budget_omn28167.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_low_battery_omn28167.py
-          tests/nodes/node_host_installer_net_units/test_host_net_units_power_limits_omn28167.py -q --no-cov
+          tests/nodes/node_host_installer_net_units/test_host_net_units_power_limits_omn28167.py
+          tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py -q --no-cov
         cwd: "."
   - id: "dod-omn28167-volume-walk-kept"
     description: "A finished run folder is walked once; a held or changed one again; the unit reads at the idle io class."

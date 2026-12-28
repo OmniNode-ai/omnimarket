@@ -145,7 +145,14 @@ def test_full_read_runs_when_the_contract_allows_it(tmp_path: Path) -> None:
     allowed = tmp_path / "contract.yaml"
     allowed.write_text(yaml.safe_dump(contract), encoding="utf-8")
     store = Store()
-    answer = _ask(_handler(store, allowed), full=True)
+    whole = _ask(_handler(store, allowed), full=True)
+    # the flag does not widen a read past the declared window maximum (OMN-26609)
+    assert whole.refusal is not None
+    assert whole.refusal.code == "window_over_bound"
+    assert store.rows_handed_back == 0
+    answer = _ask(
+        _handler(store, allowed), full=True, since=UNTIL - timedelta(days=DAYS_HELD)
+    )
     assert answer.status == "ok"
     assert store.rows_handed_back == DAYS_HELD * PER_DAY
 

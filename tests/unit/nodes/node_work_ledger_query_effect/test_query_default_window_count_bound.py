@@ -136,7 +136,7 @@ def test_query_default_window_caps_the_count_and_full_reads_every_row(
     document = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
     document["work_ledger_query"]["rows_full_read_allowed"] = True
     allowed.write_text(yaml.safe_dump(document), encoding="utf-8")
-    full = _ask(big_store, allowed, full=True)
+    full = _ask(big_store, allowed, full=True, since=UNTIL - timedelta(days=1))
     assert full.error is None
     assert len(full.rows) == ROWS
     assert full.truncated is False
