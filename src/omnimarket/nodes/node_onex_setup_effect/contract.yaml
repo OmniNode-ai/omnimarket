@@ -253,6 +253,16 @@ metadata:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command"
         class: "HandlerOnexCommand"
       description: "Runs the installed onex for the TUI: palette commands, delegations and setup, streamed or captured; a cancelled run stops its process."
+    - operation: "tui_add_models"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_add_models"
+        class: "HandlerSetupAddModels"
+      description: "Adds models with onex models add, which tests each, and says how it ended."
+    - operation: "tui_cloud_key"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_cloud_key"
+        class: "HandlerSetupCloudKey"
+      description: "OMN-27629 AC16: offers a provider key that passed its test for the cloud too, and sends it on a yes."
 
 # OMN-23413: the HTTP this node makes. Every URL comes from the user's setup
 # choice or a loopback service setup started; none is written here.

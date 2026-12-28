@@ -27,7 +27,7 @@ requirements:
       - id: "AC15"
         statement: "AC15: onex login --create-token keeps the sign-in after 35 minutes unused and after the short access token expires, and the onex TUI and onex setup offer it -- falsifier: uv run pytest tests/nodes/node_onex_sign_in_effect/test_create_token_keeps_sign_in_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_create_token_keeps_sign_in_tui_omn27629.py -k create_token_keeps_sign_in -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
       - id: "AC16"
-        statement: "AC16: the onex CLI and the onex TUI offer the same ten providers, Local Provider and OpenAI-Compatible apart, and Hopscotch and models.dev providers are refused -- falsifier: uv run pytest tests/unit/cli/test_provider_lists_agree_omn27629.py -k provider_lists_agree -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
+        statement: "AC16: the onex CLI and the onex TUI offer the same ten providers, Local Provider and OpenAI-Compatible apart, and Hopscotch and models.dev providers are refused; after a hosted provider's key passes its test, /config offers to use it in the cloud too -- falsifier: uv run pytest tests/unit/cli/test_provider_lists_agree_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_key_in_cloud_too_omn27629.py -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
       - id: "AC39"
         statement: "AC39: onex cloud delegate without --task-type picks the type from the prompt with the task-class authority and says which -- falsifier: uv run pytest tests/unit/cli/test_cli_cloud.py -k cloud_autotype_submission and ac39 -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
       - id: "AC40"
@@ -155,6 +155,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/cli/test_provider_lists_agree_omn27629.py -k provider_lists_agree -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-ac16-cloud-too"
+    description: "Binds AC16's cloud offer: the tests run the real register-tenant-key command against a gateway on this machine, and fail at the merge base, where nothing offers it; -x, because there most tests wait for a box that never comes."
+    source: "manual"
+    binds_ac: ["AC16"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_key_in_cloud_too_omn27629.py -x -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
   - id: "dod-omn27629-ac39"
     description: "Binds AC39: its tests pass at the head and fail on onex 0.0.5 as released."

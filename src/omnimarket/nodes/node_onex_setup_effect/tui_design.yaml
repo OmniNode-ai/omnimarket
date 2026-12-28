@@ -995,7 +995,8 @@ words:
   config_hidden: "•••••••• hidden"
   # Where a key is kept and where it goes (OMN-26620 AC62).
   config_stored: "Stored"
-  config_stored_here: "this computer only"
+  # Not "only": a key may be in the cloud too (OMN-27629 AC16).
+  config_stored_here: "this computer"
   config_stored_team: "in your team's secret store"
   config_sent_to: "Sent to"
   config_address: "Address"
@@ -1175,6 +1176,20 @@ words:
   cloud_not_set_up: "{where} needs a cloud key: choose Set up cloud in /settings and paste one."
   cloud_off_signed_out: "You are not signed in to {where}, so tasks run on this computer: type /login to use cloud again."
   cloud_key_rejected: "{where} did not accept your cloud key: choose Set up cloud in /settings and paste a new one."
+  # OMN-27629 AC16: a provider key that passed its test, for cloud tasks too (YES BOX-27629).
+  in_cloud_question: "Also use this key in the cloud?"
+  in_cloud_about: "Tasks you send to OmniNode Cloud can then use your {provider} models."
+  # The cloud keeps one provider per team (YES BOX2-27629).
+  in_cloud_team: "This becomes the provider for your team's cloud tasks."
+  in_cloud_not_now: Not now
+  in_cloud_yes: "Yes, use it in the cloud too"
+  in_cloud_sending: "Saving your {provider} key in the cloud..."
+  in_cloud_done: "Your {provider} key now works in the cloud too."
+  in_cloud_sign_in: "Sign in with /login to use this key in the cloud too."
+  in_cloud_refused: "The cloud did not take your {provider} key: {reason}. It still works on this computer."
+  in_cloud_no_answer: "it did not answer"
+  in_cloud_problem: "it had a problem"
+  in_cloud_key_rejected: "{where} refused your cloud key"
   settings_cloud_button: Set up cloud
   cloud_setup_title: Set up cloud
   cloud_setup_about: "Cloud tasks run on {where}. Paste an API key from your OmniNode dashboard. onex checks it with the cloud and keeps it safe on this computer."
