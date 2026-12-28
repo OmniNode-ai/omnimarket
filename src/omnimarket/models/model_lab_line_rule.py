@@ -5,6 +5,8 @@
 A line counts only when it records a pass and no failure or unfinished word. What a Lab line records runs on over the
 lines directly under it, to a blank line or the next Lab line, so a result written under the head counts. The landing decision facts reader and the
 landing proof gate both judge a line with it; the patterns are ``lab_line_rule.json`` beside this module.
+
+The same rule says which later commit keeps a line's proof: one that only records an acceptance (OMN-27903).
 """
 
 from __future__ import annotations
@@ -34,6 +36,40 @@ class ModelLabLineRule(BaseModel):
     lab_baseline: (
         str  # a regex; a failed clause about the base or the state before the change
     )
+    lab_record_path: str  # a regex a whole changed path matches: a ticket contract
+    lab_record_line: str  # a regex a whole changed line matches: an acceptance record
+
+    def record_only(self, patch: str) -> bool:
+        """Whether one commit's patch changes nothing but the acceptance record of a ticket contract.
+
+        The patch is ``git diff-tree -p --no-renames --unified=0``. Every changed path is a ticket contract and every
+        changed line is an acceptance line. A new, deleted, binary or mode-changed file, or any line this does not
+        recognise, answers False.
+        """
+        changed: list[int] = []  # changed lines counted per file
+        in_hunk = False
+        for line in patch.removesuffix("\n").split("\n"):
+            if line.startswith("diff --git "):
+                named = re.fullmatch(r"diff --git a/(.+) b/\1", line)
+                if named is None or not re.fullmatch(self.lab_record_path, named[1]):
+                    return False
+                changed.append(0)
+                in_hunk = False
+            elif not changed:
+                return False
+            elif line.startswith("@@"):
+                in_hunk = True
+            elif in_hunk and line.startswith(("+", "-")):
+                if not re.fullmatch(self.lab_record_line, line[1:]):
+                    return False
+                changed[-1] += 1
+            elif not (
+                line.startswith("\\")
+                if in_hunk
+                else line.startswith(("index ", "--- ", "+++ "))
+            ):
+                return False
+        return bool(changed) and all(changed)
 
     def records(self, lines: Sequence[str], at: int) -> str:
         """The Lab line at ``lines[at]`` with the lines that continue it."""

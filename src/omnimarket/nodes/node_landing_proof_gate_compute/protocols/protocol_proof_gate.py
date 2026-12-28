@@ -32,3 +32,10 @@ class ProtocolPatchIdReader(Protocol):
     def patch_id(self, repo: str, base: str, sha: str) -> str | None:
         """The patch id of ``base...sha``, or None when the commit or the base cannot be read."""
         ...
+
+    def commit_patches(self, after: str, head: str) -> tuple[str, ...] | None:
+        """The patch of every commit after ``after`` up to ``head``.
+
+        None when unread, when ``after`` is not an ancestor of ``head``, or when one of the commits is a merge.
+        """
+        ...

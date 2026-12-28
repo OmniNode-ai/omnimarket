@@ -94,9 +94,7 @@ class ModelProofGateResult(BaseModel):
     answer: EnumProofAnswer
     reasons: tuple[ModelProofReason, ...] = Field(default_factory=tuple)
     exempt: str = ""  # why no Lab line was asked for: docs, test_durations or both joined by a plus
-    proof: str = (
-        ""  # how the proof matched: head (a Lab commit is the head) or patch_id
-    )
+    proof: str = ""  # how the proof matched: head (a Lab commit is the head), patch_id or record_only
     ledger_checked: bool = True
 
     @property
