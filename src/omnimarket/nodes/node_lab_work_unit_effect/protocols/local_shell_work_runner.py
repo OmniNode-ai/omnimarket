@@ -20,6 +20,9 @@ Before it looks for the sha, the bare repository borrows the objects of the
 host's canonical clone under ``OMNI_HOME``, when there is one (OMN-28212). It
 then takes that clone's tags from its path, because the fetch from GitHub asks
 for none and a test may read a release tag (OMN-28415).
+
+Pytest units keep only failed tests' ``tmp_path`` folders by default, unless
+the repository sets ``tmp_path_retention_policy`` itself.
 """
 
 from __future__ import annotations
@@ -122,6 +125,31 @@ def _tail(path: Path) -> str:
     except OSError:
         return ""
     return text[-MAX_TAIL_CHARS:]
+
+
+_PYTEST_CONFIG_FILES = (
+    "pytest.toml",
+    ".pytest.toml",
+    "pytest.ini",
+    ".pytest.ini",
+    "pyproject.toml",
+    "tox.ini",
+    "setup.cfg",
+)
+
+
+def _apply_pytest_tmp_retention(tree: Path, env: dict[str, str]) -> None:
+    for name in _PYTEST_CONFIG_FILES:
+        try:
+            text = (tree / name).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if "tmp_path_retention_policy" in text:
+            return
+    existing = env.get("PYTEST_ADDOPTS", "").strip()
+    env["PYTEST_ADDOPTS"] = "-o tmp_path_retention_policy=failed" + (
+        f" {existing}" if existing else ""
+    )
 
 
 def draft_correlation_id(work_unit_id: str) -> uuid.UUID:
@@ -569,6 +597,7 @@ class LocalShellLabWorkExecutor:
                 LAB_WORK_REPO=request.repo,
                 LAB_WORK_LANE=request.lane,
             )
+            _apply_pytest_tmp_retention(tree, env)
             if request.code_draft is not None:
                 for seed in request.code_draft.seed_files:
                     target = tree / seed.path
