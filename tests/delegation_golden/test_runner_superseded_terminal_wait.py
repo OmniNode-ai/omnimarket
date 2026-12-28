@@ -217,3 +217,45 @@ def test_served_bound_holds_the_wait_past_the_contract_deadline(
     lane = _SlowLane(_Clock(monkeypatch))
     row = asyncio.run(runner_module.wait_for_row(lane, CORRELATION))
     assert runner_module.evaluate_row(_i8(), row) == []
+
+
+class _SilentLane(_Readings):
+    """A lane with stored readings on which no terminal row ever lands."""
+
+    async def fetch(self, query: str, keys: list[str]) -> list[dict[str, Any]]:
+        if "delegation_events" in query:
+            return []
+        return await super().fetch(query, keys)
+
+    async def close(self) -> None:
+        return None
+
+
+def test_served_bound_is_the_deadline_the_corpus_run_waits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ONEX_E2E_POLL_TIMEOUT_S", raising=False)
+    monkeypatch.delenv("ONEX_E2E_PROJECTION_MARGIN_S", raising=False)
+    clock = _Clock(monkeypatch)
+    corpus = load_corpus()
+    cases = list(corpus.integration_cases())
+    lane = _SilentLane({case.task_type: 540 for case in cases})
+
+    async def _publish(topic: str, case: ModelCorpusCase, correlation_id: str) -> None:
+        return None
+
+    async def _connect() -> _SilentLane:
+        return lane
+
+    monkeypatch.setattr(runner_module, "publish_case", _publish)
+    monkeypatch.setattr(runner_module, "_command_topic", lambda: "topic")
+    monkeypatch.setattr(runner_module, "connect_lane_postgres", _connect)
+    scoreboard = asyncio.run(runner_module.run_corpus(corpus))
+    waves = runner_module.corpus_waves(cases, runner_module.lane_serving_concurrency())
+    # 540s reading + 60s terminal delivery margin + 60s projection margin
+    assert clock.now == pytest.approx(660 * len(waves))
+    assert len(scoreboard.results) == len(cases)
+    for result in scoreboard.results:
+        assert result.error is not None
+        assert "within 660.0s" in result.error
+        assert "600s" in result.error
