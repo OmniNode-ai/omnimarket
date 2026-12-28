@@ -51,9 +51,18 @@ def test_stop_runs_compose_down_and_keeps_volumes(
         seen.append(cmd)
         return 0, "", ""
 
+    asked: list[str] = []
+
+    def engine(operation: str, timeout: int = 30) -> tuple[int, str, str]:
+        asked.append(operation)
+        return 0, "", ""
+
+    # Without this the test passes only where a real Docker runs.
+    monkeypatch.setattr(cli_stack, "_engine", engine)
     monkeypatch.setattr(cli_stack, "run_compose", fake)
     result = CliRunner().invoke(cli_stack.stack_group, ["stop"])
     assert result.exit_code == 0, result.output
+    assert asked == ["state", "compose_version"]
     assert seen[0][-1] == "down"
     assert "-v" not in seen[0]
     assert "--volumes" not in seen[0]

@@ -1,7 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-26962
 title: The lab fill runs as a Temporal workflow on the lab Temporal server
-summary: 'node_lab_fill_temporal_effect: a Temporal workflow whose plan and launch steps are activities (the lab-fill tick in plan mode, then the tick entry), a schedule that declares an execution timeout, activities that declare schedule-to-start and start-to-close timeouts, and a lab-fill queue the lab Temporal worker serves. The AC1 change delivered AC1; the placement ack-loop change delivered AC4; the queue-retire change delivers AC5 only.'
+summary: 'node_lab_fill_temporal_effect: a Temporal workflow whose plan and launch steps are activities (the lab-fill tick in plan mode, then the tick entry), a schedule that declares an execution timeout, activities that declare schedule-to-start and start-to-close timeouts, and a lab-fill queue the lab Temporal worker serves. The AC1 change delivered AC1; the placement ack-loop change delivered AC4; the queue-retire change delivered AC5; the ordinary-place change delivers AC6 only.'
 is_seam_ticket: false
 context:
   ac_binding_provenance:
@@ -16,7 +16,13 @@ context:
       proposed_by: lane=q-gp26962-1215c
       accepted_by: lane=orchestrator-31d9-swarm
       accepted_at: '2026-12-05T22:05:00Z'
-delivers: ["AC5"]
+    dod-omn26962-ac6-ordinary-place:
+    - label: AC6
+      criterion_hash: 0a8789018e0fe93c779cda7aa319f0d8ee2f907631123aae0d1c659880a66301
+      proposed_by: lane=q-queueage26962-0450
+      accepted_by: lane=q-rd9472-0635
+      accepted_at: '2026-12-28T11:36:44Z'
+delivers: ["AC6"]
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -33,6 +39,8 @@ requirements:
     statement: 'AC4: a placement repair never adds back a ticket-state-ack the same line had refused as stale, and a line refused both ways records both reasons -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k ack_loop sees the ack added after it was refused as stale'
   - id: AC5
     statement: 'AC5: isolated: a queue-retire verb of the lane queue closes one named stored line with a required reason naming what replaced it, and refuses a name that is not stored or a line a lane holds claimed -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_retire_one_omn26962.py -q fails at the merge base and passes on the change.'
+  - id: AC6
+    statement: 'AC6: isolated: an ordinary line is not passed over for ever: with a stored count of ordinary places a run places the oldest free ordinary line although P0 lines wait, and each line a run does not take because its ticket or change is held carries that reason -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_ordinary_place_omn26962.py -q fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The lab fill workflow tests pass at the pushed head.
@@ -223,3 +231,18 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py?ref=$(git rev-parse HEAD)" -H "Accept:application/vnd.github.raw" | grep -F "args.verb == \"queue-retire\"" > /dev/null'
+- id: dod-omn26962-ac6-ordinary-place
+  description: 'AC6: with a stored count of ordinary places the oldest free ordinary line is placed in the first run although P0 lines arrive, with the count unset it is not, and a line held by its ticket or pull request carries that reason with no attempt counted and no second write.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_ordinary_place_omn26962.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26962-ac6-deploy-probe
+  description: 'Deploy check: the lane queue plan step at the pull request head reads the stored count of ordinary places, read from GitHub.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/lane_queue.py?ref=$(git rev-parse HEAD)" -H "Accept:application/vnd.github.raw" | grep -F "bounds.ordinary_places" > /dev/null'
