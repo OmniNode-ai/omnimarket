@@ -62,6 +62,12 @@ entries:
   not_checked: true
 - node: node_job_log_filler_effect
   not_checked: true
+- node: node_lab_fill_waiting_effect
+  file: handlers/waiting_unit_reader.py
+  line: 24
+  code: return connect_read_only(secret.get_secret_value())
+  verdict: reads
+  why: The secret opens a read-only connection; a second run reads the rows and writes nothing outside.
 - node: node_lab_receipt_check_effect
   not_checked: true
 - node: node_lab_sli_alert_effect
