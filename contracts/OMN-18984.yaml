@@ -6,7 +6,7 @@ ticket_id: OMN-18984
 title: "A canonical clone carrying .git/shallow silently returns wrong ancestry, and every local git answer read off it is wrong with no error (2nd occurrence)"
 summary: "The test fetched a missing commit with a depth limit into its own checkout, which marks a shared repository shallow for every worktree. The fetch now runs in a throwaway repository."
 delivers:
-  - AC9
+  - AC13
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -21,6 +21,11 @@ requirements:
     acceptance:
       - id: AC9
         statement: "AC9: no step of omnimarket's ci.yml fetches with a depth when the base commit is in the clone already, so the hosted steps run word for word in a worktree never mark a shared clone shallow, and a clone that lacks the commit still gets it -- falsifier: `uv run pytest -q tests/ci -k ci_steps_never_cut_shared_clone` fails at the merge base"
+  - id: req-omn18984-reconcile-restores-history
+    statement: "the hourly host reconcile finds a shared clone whose history is cut short and restores it"
+    acceptance:
+      - id: AC13
+        statement: "AC13: the hourly host reconcile finds a shared clone whose history is cut short, writes one line with the clone's name, the time the cut was made and the boundary commits, and restores the full history itself under the clone's own lock, changing no branch, worktree or file; when it cannot, it refuses by name; this takes AC11's place, since the file AC11 names may only shrink -- falsifier: `uv run pytest -q -k reconcile_restores_cut_history` in omnimarket fails at the merge base"
 evidence_requirements:
   - kind: tests
     description: The cases fail at the merge base and pass with the change.
@@ -42,6 +47,34 @@ dod_evidence:
       - check_type: test_passes
         check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_dep_health_debanked_fetch_omn18984.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: .
+  - id: dod-omn18984-reconcile-restores-history
+    description: The cases use real git in invented repositories, fail at the merge base and pass with the change.
+    source: manual
+    binds_ac:
+      - AC13
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: test_passes
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/test_host_reconcile_cut_history.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: .
+  - id: dod-omn18984-reconcile-repair-changes-nothing-else
+    description: The repair moves no ref under the clone's own settings, leaves an unlisted folder alone and stays true while another process writes. Fails at the merge base.
+    source: manual
+    binds_ac:
+      - AC13
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: test_passes
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/test_host_reconcile_cut_history.py -k 'nothing_else or listed_clones_only or another_process or half_repair' -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: .
+  - id: dod-omn18984-integration-proof
+    description: Run the reconcile tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-18984 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_host_reconcile_cut_history.py tests/test_host_reconcile_effect.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn18984-ci-base-fetch
     description: The steps taken from the workflow files run with real git, fail at the merge base and pass with the change.
     source: manual
@@ -59,3 +92,15 @@ context:
         proposed_by: lane=q-rsd-cidepth-1805
         accepted_by: lane=q-cidepthreader-2030
         accepted_at: '2026-12-27T22:55:02Z'
+    dod-omn18984-reconcile-restores-history:
+      - label: AC13
+        criterion_hash: sha256:ff17624a2c04b6651122fb64d7fffb4608744b39591a30407b1b05b588b98e79
+        proposed_by: lane=q-rsd-reconcilefix2-0500
+        accepted_by: lane=q-rsd-reconcilereader2-0835
+        accepted_at: '2026-12-28T10:01:54Z'
+    dod-omn18984-reconcile-repair-changes-nothing-else:
+      - label: AC13
+        criterion_hash: sha256:ff17624a2c04b6651122fb64d7fffb4608744b39591a30407b1b05b588b98e79
+        proposed_by: lane=q-rsd-reconcilefix2-0500
+        accepted_by: lane=q-rsd-reconcilereader2-0835
+        accepted_at: '2026-12-28T10:01:54Z'

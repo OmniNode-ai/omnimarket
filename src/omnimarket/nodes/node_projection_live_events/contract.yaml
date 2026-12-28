@@ -102,6 +102,13 @@ handler_routing:
         name: LiveEventsProjectionWriter
         module: omnimarket.nodes.node_projection_live_events.handlers.handler_runtime_writer
       handler_module: omnimarket.nodes.node_projection_live_events.handlers.handler_runtime_writer
+    - topic: onex.evt.omnimarket.quality-gate-record.v1
+      message_category: event
+      operation: live_events_projection_writer
+      handler:
+        name: LiveEventsProjectionWriter
+        module: omnimarket.nodes.node_projection_live_events.handlers.handler_runtime_writer
+      handler_module: omnimarket.nodes.node_projection_live_events.handlers.handler_runtime_writer
     - topic: onex.evt.omnibase-infra.delegation-completed.v1
       message_category: event
       operation: live_events_projection_writer
@@ -224,6 +231,7 @@ event_bus:
     - onex.evt.omnibase-infra.routing-decision.v1
     - onex.evt.omnibase-infra.inference-response.v1
     - onex.evt.omnibase-infra.quality-gate-result.v1
+    - onex.evt.omnimarket.quality-gate-record.v1
     - onex.evt.omnibase-infra.delegation-completed.v1
     - onex.evt.omnibase-infra.delegation-failed.v1
     # Node-generation lifecycle
@@ -314,3 +322,10 @@ consumer_group_handover:
   from_node: live-events-writer
   from_version: v1
   from_auto_offset_reset: earliest
+
+# OMN-18925: the gate record has its own topic; the live-events consumer reads it.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.quality-gate-record.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.quality-gate-record.v1, operation: DESCRIBE}

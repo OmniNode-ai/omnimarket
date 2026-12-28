@@ -49,6 +49,18 @@ HEADLINE_STATUSES = frozenset(
 )
 
 
+class ModelLoopSettings(BaseModel):
+    """The stored settings of the loop (OMN-28665)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    question_max_bytes: int | None = Field(
+        default=None,
+        gt=0,
+        description="UTF-8 bytes a whole repair question may hold.",
+    )
+
+
 class ModelLoopMutation(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -91,6 +103,12 @@ class ModelDelegatedTestLoopRequest(BaseModel):
         "the written test with each fixed-ref run; findings on a passing test "
         "buy exactly one repair call that carries the gate digest verbatim.",
     )
+    question_max_bytes: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="OMN-28665: the stored bound on a whole repair question, as "
+        "the loop read it once at the start of this run. The loop sets it.",
+    )
 
     @field_validator("correlation_id")
     @classmethod
@@ -117,6 +135,11 @@ class ModelDelegateReply(BaseModel):
     tokens_in: int = 0
     tokens_out: int = 0
     model: str = ""
+    question_fallback: str = Field(
+        default="",
+        exclude=True,
+        description="OMN-28665: why the old question was sent after all.",
+    )
 
 
 class ModelRunDigest(BaseModel):
@@ -133,6 +156,13 @@ class ModelRunDigest(BaseModel):
     top_frame: str = ""
     failing_node_id: str = ""
     fingerprint: str = ""
+    # OMN-28665: carried to the question only; excluded from every dump.
+    whole_message: str | None = Field(default=None, exclude=True)
+    whole_message_length: int | None = Field(default=None, exclude=True)
+    whole_frames: str | None = Field(default=None, exclude=True)
+    whole_frames_length: int | None = Field(default=None, exclude=True)
+    problem_count: int | None = Field(default=None, exclude=True)
+    input_cut: bool = Field(default=False, exclude=True)
 
 
 class ModelGateDigestSeam(BaseModel):
@@ -145,6 +175,9 @@ class ModelGateDigestSeam(BaseModel):
     finding_count: int = Field(default=0, ge=0)
     digest_text: str = Field(default="", max_length=2000)
     fingerprint: str = ""
+    whole_digest_text: str | None = Field(default=None, exclude=True)
+    whole_digest_length: int | None = Field(default=None, exclude=True)
+    input_cut: bool = Field(default=False, exclude=True)
 
 
 class ModelControlVerdict(BaseModel):
@@ -216,6 +249,7 @@ __all__ = [
     "ModelGateDigestSeam",
     "ModelLoopControl",
     "ModelLoopMutation",
+    "ModelLoopSettings",
     "ModelRunDigest",
     "RunOutcome",
 ]
