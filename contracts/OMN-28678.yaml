@@ -37,6 +37,9 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_prior_delivery_comparison_compute -q --no-cov -n 0 -p no:randomly -k shared_prior_delivery_comparison
         cwd: .
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_read_first_effect -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn28678-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
@@ -44,7 +47,7 @@ dod_evidence:
     source: manual
     checks:
       - check_type: command
-        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/prior_delivery/handler_prior_delivery_comparison.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class HandlerPriorDeliveryComparison' > /dev/null"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_prior_delivery_comparison_compute/handlers/handler_prior_delivery_comparison.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class HandlerPriorDeliveryComparison' > /dev/null"
         cwd: .
   - id: dod-omn28678-integration-proof
     description: >-
