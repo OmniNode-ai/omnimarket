@@ -61,6 +61,15 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26609 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_request_deadline_omn26609.py tests/unit/nodes/node_work_ledger_reader_effect/test_reader_request_deadline_omn26609.py tests/nodes/node_lab_alarm/test_lab_alarm_lag_ceiling_omn26609.py -q --no-cov
+- id: dod-omn26609-ac9-stored-maximum
+  description: 'AC9: the maximum the settings store declares is settable: a set of the query node rows window publishes the record, the query handler reading that record refuses a longer window naming the stored number, and a document without its required key writes nothing.'
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_rows_window_omn26609.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn26609-ac9-window-bound
   description: 'AC9: a window longer than the declared maximum, and a read with no start, is refused naming the maximum before any store read; a window of exactly the maximum is read, and the settings document replaces the contract maximum.'
   source: manual

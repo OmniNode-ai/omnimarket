@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""One tick of the lab hook forwarder (OMN-27000 phase 2), the registry unit ``hook-cloud-forward-systemd``.
+"""One tick of the lab hook forwarder (OMN-27000 phase 2), run by the Kubernetes Deployment ``hook-forward``.
 
 Reads the ``hook_cloud_forward`` settings and the developer machine's ``hook_cloud_capture`` route (each from
 the store first, then the last read, then the bootstrap file), reads the lab broker's hook event topic from
