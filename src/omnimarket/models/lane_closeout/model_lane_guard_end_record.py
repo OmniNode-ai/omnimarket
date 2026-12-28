@@ -35,6 +35,19 @@ class ModelLaneGuardEndTree(BaseModel):
     error: str = ""
 
 
+class ModelLaneGuardEndProcess(BaseModel):
+    """One process name in the unit's largest processes at the highest reading."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str
+    count: int = Field(ge=1)
+    rss_bytes: int = Field(
+        ge=0,
+        description="The sum of the resident set sizes; shared pages count once per process.",
+    )
+
+
 class ModelLaneGuardEndRecord(BaseModel):
     """The record the guard writes on a kill: read-only facts about the dead lane."""
 
@@ -57,3 +70,7 @@ class ModelLaneGuardEndRecord(BaseModel):
     runtime_limit_s: int
     ended_at: str
     trees: tuple[ModelLaneGuardEndTree, ...] = Field(default=())
+    top_processes: tuple[ModelLaneGuardEndProcess, ...] = Field(
+        default=(),
+        description="The unit's largest processes by name at the highest reading the guard saw; empty unless the cause is oom_kill and the guard sampled the unit.",
+    )
