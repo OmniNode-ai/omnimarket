@@ -6,7 +6,13 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
 
 PrState = Literal["OPEN", "MERGED", "CLOSED"]
 
@@ -20,6 +26,60 @@ class ModelPrNodeState(BaseModel):
     state: PrState
     merged_at: str | None = None
     closed_at: str | None = None
+    # What GitHub says it answered for (OMN-28672).
+    repository: str | None = None
+    pr_number: int | None = None
+    base_ref_name: str | None = None
+
+
+class ModelPrNodeStatesAsk(BaseModel):
+    """The node ids of one read, in order."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    node_ids: tuple[str, ...]
+
+
+class ModelPrNodeStatesAnswered(BaseModel):
+    """One typed state per asked id; None when nothing usable answers for it.
+
+    Also accepts the raw ``nodes(ids:)`` list beside the asked ids: each node is
+    read by its own identity, never by its place, and a node that names another
+    id, or is malformed, leaves only its own id unread (OMN-28672).
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    states: dict[str, ModelPrNodeState | None]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_by_identity(cls, data: object) -> object:
+        if not isinstance(data, dict) or "nodes" not in data:
+            return data
+        states: dict[str, ModelPrNodeState | None] = {}
+        for node_id, node in zip(data["node_ids"], data["nodes"], strict=True):
+            states[node_id] = None
+            if not isinstance(node, dict) or node.get("id") != node_id:
+                continue
+            repository = node.get("repository")
+            if repository is not None and not isinstance(repository, dict):
+                continue
+            try:
+                states[node_id] = ModelPrNodeState.model_validate(
+                    {
+                        "node_id": node_id,
+                        "state": node.get("state"),
+                        "merged_at": node.get("mergedAt"),
+                        "closed_at": node.get("closedAt"),
+                        "repository": (repository or {}).get("nameWithOwner"),
+                        "pr_number": node.get("number"),
+                        "base_ref_name": node.get("baseRefName"),
+                    }
+                )
+            except ValidationError:
+                continue
+        return {"states": states}
 
 
 class ModelPrWatcherClosureReconcileRequest(BaseModel):
@@ -73,6 +133,8 @@ class ModelPrWatcherClosureReconcileResult(BaseModel):
 __all__ = [
     "ModelClosureFlip",
     "ModelPrNodeState",
+    "ModelPrNodeStatesAnswered",
+    "ModelPrNodeStatesAsk",
     "ModelPrWatcherClosureReconcileRequest",
     "ModelPrWatcherClosureReconcileResult",
     "PrState",

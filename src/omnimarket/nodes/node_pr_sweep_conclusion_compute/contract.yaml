@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: "node_pr_sweep_conclusion_compute"
+node_type: "COMPUTE_GENERIC"
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: "1.0.0"
+description: >-
+  Pure compute: for each candidate of one merge round, whether the sweep may conclude it as landed. Confirmed only
+  when the merge step's own result may have landed it and the read after the round says merged, with a valid merge
+  time with a zone, for the same repository, number and expected target branch; otherwise it names the reason.
+lifecycle: experimental
+input_model:
+  name: "ModelPrSweepConclusionRequest"
+  module: "omnimarket.nodes.node_pr_sweep_conclusion_compute.models.model_pr_sweep_conclusion"
+  description: "The candidates of one round, the merge step's outcomes, the reads and whether it is a preview."
+output_model:
+  name: "ModelPrSweepConclusionResult"
+  module: "omnimarket.nodes.node_pr_sweep_conclusion_compute.models.model_pr_sweep_conclusion"
+  description: "One conclusion per candidate, in candidate order."
+handler_routing:
+  routing_strategy: "operation_match"
+  handlers:
+    - operation: "conclude_pr_sweep"
+      handler:
+        name: "HandlerPrSweepConclusion"
+        module: "omnimarket.nodes.node_pr_sweep_conclusion_compute.handlers.handler_pr_sweep_conclusion"
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: called in process by the PR lifecycle orchestrator once per merge round.
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  runtime_profiles: []
+metadata:
+  transport_type: local
+  description: "PR sweep conclusion compute node"
+  author: "OmniNode Team"
+  created: "2026-12-28"
+  tags:
+    - "compute"
+    - "pr-lifecycle"

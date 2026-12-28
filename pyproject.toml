@@ -1401,6 +1401,7 @@ node_pr_semantic_grader_llm_effect = "omnimarket.nodes.node_pr_semantic_grader_l
 node_pr_snapshot_effect = "omnimarket.nodes.node_pr_snapshot_effect"
 node_pr_state_emit_effect = "omnimarket.nodes.node_pr_state_emit_effect"
 node_pr_state_read_effect = "omnimarket.nodes.node_pr_state_read_effect"
+node_pr_sweep_conclusion_compute = "omnimarket.nodes.node_pr_sweep_conclusion_compute"
 node_pr_title_check_compute = "omnimarket.nodes.node_pr_title_check_compute"
 node_pr_watch_orchestrator = "omnimarket.nodes.node_pr_watch_orchestrator"
 node_pr_watcher_closure_reconcile_effect = "omnimarket.nodes.node_pr_watcher_closure_reconcile_effect"
@@ -2122,6 +2123,9 @@ code_entity_repository = "omnimarket.plugins.plugin_code_entity_repository:Plugi
 bus_record_reader = "omnimarket.handlers.plugin_bus_record_reader:PluginBusRecordReader"
 # Registers ProtocolMcpRegistryReader, which the /mcp mount (node_mcp_server_effect) declares as a dependency.
 mcp_registry_reader = "omnimarket.nodes.node_mcp_server_effect.plugin:PluginMcpToolReader"
+# Registers the merged-state reader, the batched read and the conclusion the PR lifecycle orchestrator resolves
+# from the container (OMN-28672). Without it a sweep run ends before it merges anything.
+pr_sweep_providers = "omnimarket.nodes.node_pr_lifecycle_orchestrator.plugin:PluginPrSweepProviders"
 
 # The runtime-bus forwarder omnibase_core's RuntimeLocal calls after a run on a runtime-local in-memory bus
 # (OMN-24003). Exactly one provider may register: two would let install order pick.

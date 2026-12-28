@@ -85,6 +85,7 @@ from omnimarket.nodes.node_repo_health_repair_effect.handlers.handler_repo_healt
 from omnimarket.nodes.node_repo_health_repair_effect.models.model_repair_command import (
     ModelRepoHealthRepairCommand,
 )
+from tests.helpers.pr_merge_round import sweep_container
 
 pytestmark = pytest.mark.usefixtures("lane_intake_gate")
 
@@ -312,6 +313,7 @@ def _build_orchestrator(
         merge=_MockMerge(),
         fix=fix,
         event_bus=bus,
+        container=sweep_container(),
     )
 
 

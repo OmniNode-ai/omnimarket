@@ -49,6 +49,7 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.protocols.protocol_sub_hand
 )
 
 # Reuse the golden-chain harness (mock sub-handlers + gh-CLI-bypassing subclass).
+from tests.helpers.pr_merge_round import LandedReads, sweep_container
 from tests.test_golden_chain_pr_lifecycle_orchestrator import (
     MockFix,
     MockInventory,
@@ -71,6 +72,7 @@ _PR_GREEN = PrRecord(
     review_status="approved",
     is_draft=False,
     merge_state_status="CLEAN",
+    base_ref="main",
 )
 # A red PR whose failed required check was classified GITHUB_API_OUTAGE — this is
 # the sweep-wide outage signal that trips the breaker. It carries a FIX intent so
@@ -130,6 +132,7 @@ async def _build_orch(
         event_bus=bus,
         pr_evidence_readback=_LandedStampReadback(),
         outage_recovery_probe=outage_recovery_probe,
+        container=sweep_container(LandedReads()),
     )
 
 
@@ -277,6 +280,7 @@ class TestNoOutageIsUnchanged:
             review_status="approved",
             is_draft=False,
             merge_state_status="CLEAN",
+            base_ref="main",
         )
         red = PrRecord(
             pr_number=102,
