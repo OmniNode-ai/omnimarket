@@ -141,6 +141,8 @@ _PROTECTED_MARKERS: tuple[str, ...] = (
     "migration",
 )
 
+UNBOUND_ALARM = "retention-cleanup-database-unbound"
+
 _CONTRACT_PATH = Path(__file__).resolve().parent.parent / "contract.yaml"
 
 
@@ -287,7 +289,6 @@ _RETENTION_TARGETS: list[RetentionTarget] = _load_targets()
 class EnumCleanupStatus(StrEnum):
     OK = "ok"
     DRY_RUN = "dry_run"
-    NO_DB = "no_db"
     ERROR = "error"
 
 
@@ -353,6 +354,10 @@ class RetentionCleanupResult(BaseModel):
     total_deleted: int = Field(default=0)
     dry_run: bool = Field(default=False)
     message: str = Field(default="")
+    alarm: str = Field(
+        default="",
+        description="Named alarm when the run had no database and cleaned no table",
+    )
     backlog_remaining: bool = Field(
         default=False, description="Any table ended its run on a full batch"
     )
@@ -492,10 +497,6 @@ class NodeRetentionCleanup:
             )
             tree_failed = [i for i in trees.items if i.status == "error"]
         status = result.status
-        if status == EnumCleanupStatus.NO_DB:
-            status = (
-                EnumCleanupStatus.DRY_RUN if request.dry_run else EnumCleanupStatus.OK
-            )
         if failed or tree_failed:
             status = EnumCleanupStatus.ERROR
         verb = "eligible" if request.dry_run else "retired"
@@ -556,12 +557,10 @@ class NodeRetentionCleanup:
         )
 
     def _run(self, request: RetentionCleanupRequest) -> RetentionCleanupResult:
-        if not request.db_url:
-            return RetentionCleanupResult(
-                status=EnumCleanupStatus.NO_DB,
-                message="No db_url provided — skipping retention cleanup",
-                dry_run=request.dry_run,
-            )
+        address = request.db_url.strip()
+        # Blank, or a ``${NAME}`` placeholder nothing expanded.
+        if not address or address.startswith("$"):
+            return self._without_database(request)
 
         try:
             import psycopg2  # type: ignore[import-untyped]
@@ -621,6 +620,26 @@ class NodeRetentionCleanup:
                 if request.dry_run
                 else f"Deleted {total_deleted} rows"
             ),
+        )
+
+    def _without_database(
+        self, request: RetentionCleanupRequest
+    ) -> RetentionCleanupResult:
+        """A files-only host run takes no database; any other run is an alarm."""
+        if request.include_files:
+            return RetentionCleanupResult(
+                status=EnumCleanupStatus.DRY_RUN
+                if request.dry_run
+                else EnumCleanupStatus.OK,
+                message="No database address; tables not cleaned (files run)",
+                dry_run=request.dry_run,
+            )
+        _log.error("ALARM %s: no database address; nothing was cleaned", UNBOUND_ALARM)
+        return RetentionCleanupResult(
+            status=EnumCleanupStatus.ERROR,
+            alarm=UNBOUND_ALARM,
+            message=f"{UNBOUND_ALARM}: no database address; nothing was cleaned",
+            dry_run=request.dry_run,
         )
 
     def _run_single(
@@ -882,6 +901,7 @@ def raise_alarm(
             event_type="retention_cleanup_failed",
             payload={
                 "status": result.status.value,
+                "alarm": result.alarm,
                 "message": result.message,
                 "failed_entries": entries,
             },

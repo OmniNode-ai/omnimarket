@@ -115,6 +115,8 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_requireme
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
     RunningImageLabels,
+    read_registry_address,
+    read_running_image_settings,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_proof import (
     with_declared_sources,
@@ -1046,6 +1048,10 @@ class LiveSprintCloserSources:
             f"set Done did not read back as Done: the ticket reads {read_back or 'no state'}",
         )
 
+    def _marked_order(self, plan: ModelSprintCloserPlan) -> TicketReadOrder | None:
+        """The order this run marks: none when its plan is dry, so a preview leaves the next live run's order as it was."""
+        return None if plan.dry_run else self.read_order
+
     def _unread(
         self,
         plan: ModelSprintCloserPlan,
@@ -1053,10 +1059,10 @@ class LiveSprintCloserSources:
         reason: str,
         assignee: str | None = None,
     ) -> ModelTicketOutcome:
-        """The ticket was not read: it is not judged, nothing is written, and the next run takes it first."""
+        """The ticket was not read: it is not judged, nothing is written, and after a live run the next takes it first."""
         logger.warning("%s: ticket not read: %s", ticket_id, reason)
-        if self.read_order:
-            self.read_order.mark_unread(ticket_id)
+        if order := self._marked_order(plan):
+            order.mark_unread(ticket_id)
         return ModelTicketOutcome(
             ticket_id=ticket_id,
             assignee=assignee,
@@ -1075,14 +1081,15 @@ class LiveSprintCloserSources:
             self.use_limits(plan.limits)
         started = time.monotonic()
         # Numbered before the read, so a ticket whose activity fails does not stay first.
-        if self.read_order:
-            self.read_order.mark(ticket_id)
+        order = self._marked_order(plan)
+        if order:
+            order.mark(ticket_id)
         try:
             issue = self.linear.read_issue(ticket_id)
         except RuntimeError as exc:
             return self._unread(plan, ticket_id, str(exc))
-        if self.read_order:
-            self.read_order.mark_read(ticket_id)
+        if order:
+            order.mark_read(ticket_id)
         reading: tuple[str | None, str | None, tuple[ModelCheckResult, ...]] | None = (
             None
         )
@@ -1268,8 +1275,18 @@ def _declared_running_receipts() -> dict[str, dict[str, str]]:
     return declared
 
 
+def _registry_address_name() -> str:
+    """The settings-store name the lab rollout's contract declares for its registry address: one stored value."""
+    text = (
+        resources.files("omnimarket.nodes.node_lab_rollout_scheduled_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    return str(yaml.safe_load(text)["settings_store"]["registry_url"])
+
+
 def _running_image_declared() -> dict[str, Any]:
-    """The pod the node's contract says runs the runtime, for ``RunningImageLabels``."""
+    """The pod the node's contract says runs the runtime, and the folder the rollout's setting is held in."""
     text = (
         resources.files("omnimarket.nodes.node_sprint_closer_effect")
         .joinpath("contract.yaml")
@@ -1279,6 +1296,7 @@ def _running_image_declared() -> dict[str, Any]:
     return {
         "deployment": str(declared["deployment"]),
         "timeout_seconds": int(declared["timeout_seconds"]),
+        "registry_setting_folder": str(declared["registry_setting_folder"]),
     }
 
 
@@ -1360,6 +1378,9 @@ def live_sources_from_env(
 
     closeout = None
     if closeout_node is not None and verifier_receipt is not None:
+        running_image = _running_image_declared()
+        registry_folder = running_image.pop("registry_setting_folder")
+        registry_name = _registry_address_name()
         closeout = CloseoutDecision(
             node=closeout_node,
             verifier_receipt=verifier_receipt,
@@ -1368,10 +1389,11 @@ def live_sources_from_env(
             verdicts=DoneVerdictStore(state_dir),
             receipts=build_runtime_receipts(process_environment()),
             image_labels=RunningImageLabels(
-                kubectl=setting("ONEX_SPRINT_CLOSER_KUBECTL"),
-                registry_url=setting("ONEX_SPRINT_CLOSER_REGISTRY_URL"),
-                namespace=setting("ONEX_SPRINT_CLOSER_RUNTIME_NAMESPACE"),
-                **_running_image_declared(),
+                settings=read_running_image_settings,
+                registry_address=lambda: read_registry_address(
+                    registry_name, registry_folder
+                ),
+                **running_image,
             ),
             plugin_record=Path(
                 setting("ONEX_SPRINT_CLOSER_PLUGIN_RECORD")
