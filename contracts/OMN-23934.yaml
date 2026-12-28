@@ -1,10 +1,19 @@
 schema_version: 1.0.0
 ticket_id: OMN-23934
+delivers:
+- AC4
 title: The lab alarm node raises container_restarts when a container restarts more often than its declared bound
 summary: node_lab_alarm gains the container_restarts condition ported from the old lab alarm script; it reads the docker restart count of every container the lane manifest gives a restart_bound for the overlay's census lane, reads ALARM for each container past its own bound and INDETERMINATE when a container or the manifest cannot be read, and hands its verdict to node_lab_alarm_deliver_effect.
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23934-ac4:
+      - label: AC4
+        criterion_hash: "sha256:897b175bc9c762066f744be1a140b986a1c57bb81ecb59f377a22182f71bda25"
+        accepted_by: lane=q-rd9384-1329
+        accepted_at: "2026-12-27T14:01:29Z"
 requirements:
 - id: req-omn23934-container-restarts
   statement: Container restart counts are watched by node_lab_alarm with the old script's reading, the lane, the manifest, the docker command and the read bound come from the overlay, and an unreadable source never reads as healthy.
@@ -15,6 +24,8 @@ requirements:
     statement: "AC2: an unreadable source reads INDETERMINATE with its reason and never reads as healthy, and the reader is a protocol with an in-memory and a runtime adapter as HandlerBrokerLag has -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_container_restarts.py -q -k indeterminate"
   - id: AC3
     statement: "AC3: integrated: the alarm is seen raised and delivered by node_lab_alarm on the Mac unit (a drilled fact posts to the notifications channel and writes one FRICTION row), and container_restarts is removed from scripts/lab_alarm.py in omnibase_infra and its config -- falsifier: read the channel post and the ledger FRICTION row after the drill, and grep -c container_restarts scripts/lab_alarm.py returns 0"
+  - id: AC4
+    statement: "AC4: isolated: the container-restarts condition of node_lab_alarm also reads the declared lab Kubernetes namespaces and names a container that was killed for its memory limit or restarted more often than its declared bound, and an unreadable cluster read is indeterminate -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_container_restarts.py -q -k kubernetes fails at the merge base and passes on the change"
 evidence_requirements:
 - kind: tests
   description: The lab alarm node's and the delivery node's focused tests pass at the pushed head.
@@ -50,6 +61,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_lab_alarm tests/nodes/node_lab_alarm_deliver_effect -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn23934-ac4
+  description: 'AC4: the kubernetes tests pass, including the real kubectl reader against a stand-in executable; at the merge base the test file fails to import the pod reader.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_container_restarts.py -q -n 0 --no-cov -p no:cacheprovider -k kubernetes
     cwd: .
 - id: dod-omn23934-integration-proof
   description: the lab alarm node's focused tests run on a lab host at the pushed head, including the container_restarts tests that fail at the merge base; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
