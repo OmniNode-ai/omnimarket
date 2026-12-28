@@ -19,6 +19,14 @@ delivers: ["AC7"]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: ["public_api"]
+context:
+  ac_binding_provenance:
+    dod-omn27599-away-answer-says-so:
+      - label: AC7
+        criterion_hash: "sha256:22a12d8b682617e86afc9c874620f54f1d695cc415780abadbcd7be355fdf928"
+        proposed_by: lane=q-awayanswer-2322
+        accepted_by: lane=q-rd9445-0100
+        accepted_at: "2026-12-28T01:12:01Z"
 requirements:
   - id: "req-omn27599-destination"
     statement: >-
