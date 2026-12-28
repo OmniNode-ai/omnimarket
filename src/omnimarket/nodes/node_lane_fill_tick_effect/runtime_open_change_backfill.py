@@ -39,8 +39,10 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     split_lines,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    TICKET_UNREAD,
     WATCHER_STATE_ENV,
     build_producer_row,
+    head_delivers_reader,
     watcher_open_changes_reader,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
@@ -219,6 +221,9 @@ def open_change_step(
             return max(1.0, min(git_s, (until - now()).total_seconds()))
 
         clones = _Clones(Path(root).resolve(), bound)
+        head_delivers = head_delivers_reader(
+            env, Path(root).resolve(), max(1, int(git_s)), ""
+        )
         stored: list[str] = []
         unread: list[str] = []
         notices: tuple[str, ...] = ()
@@ -257,9 +262,13 @@ def open_change_step(
                 open_changes=open_changes,
                 environ=env,
                 base=change.base,
+                head_delivers=head_delivers,
             )
             if row.status != "write":
-                skipped[f"no-line-{row.status}"] += 1
+                unread_ticket = row.reason == TICKET_UNREAD
+                skipped[
+                    TICKET_UNREAD if unread_ticket else f"no-line-{row.status}"
+                ] += 1
                 return
             line = "\t".join(
                 (
@@ -281,7 +290,10 @@ def open_change_step(
             if refused:
                 skipped["intake-refused"] += 1
                 return
-            queue.enqueue_documents(taken)
+            if not queue.insert_documents(taken):
+                # Stored since the choice was made; a claimed job keeps the list it claimed.
+                skipped["already-stored"] += 1
+                return
             queue.put_document(LOADED_AT_PREFIX + change.lane, stamp)
             stored.append(change.lane)
 

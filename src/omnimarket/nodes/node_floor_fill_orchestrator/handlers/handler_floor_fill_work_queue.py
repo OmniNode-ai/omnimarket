@@ -94,7 +94,9 @@ class HandlerFloorFillWorkQueue:
 
     def _lease_row(self, item: str) -> tuple[dict[str, Any] | None, int]:
         read = self._store.load(LEASE_PREFIX + item)
-        return (json.loads(read.payload) if read.payload else None), read.version
+        row = json.loads(read.payload) if read.payload else None
+        # An empty row is what a reservation of a key with no row leaves behind: it reads as no row.
+        return row or None, read.version
 
     def enqueue(self, items: Iterable[str]) -> int:
         """Add keys not yet queued; answers how many were new. Re-importing the same keys adds nothing."""
@@ -204,6 +206,32 @@ class HandlerFloorFillWorkQueue:
                 return
         raise RuntimeError("queue-document-contended")
 
+    def document_version(self, item: str) -> int:
+        """The stored version of the item's work, 0 when it carries none: what ``put_document_at`` writes against."""
+        return self._store.load(DOCUMENT_PREFIX + item).version
+
+    def put_document_at(self, item: str, text: str, version: int) -> int | None:
+        """Write the item's work only over the ``version`` that was read; the version it then has, or None."""
+        read = self._store.load(DOCUMENT_PREFIX + item)
+        if read.version != version:
+            return None
+        if read.payload is not None and json.loads(read.payload) == text:
+            return version
+        written = self._store.compare_and_set(
+            DOCUMENT_PREFIX + item, version, version + 1, json.dumps(text)
+        )
+        return version + 1 if written else None
+
+    def _fence(self, item: str) -> None:
+        """Move the item's work to a new version, same text, so a write against an earlier read cannot land."""
+        for _ in range(_MAX_ATTEMPTS):
+            read = self._store.load(DOCUMENT_PREFIX + item)
+            if read.payload is None or self._store.compare_and_set(
+                DOCUMENT_PREFIX + item, read.version, read.version + 1, read.payload
+            ):
+                return
+        raise RuntimeError("queue-document-contended")
+
     def enqueue_documents(
         self,
         documents: Mapping[str, str],
@@ -233,6 +261,21 @@ class HandlerFloorFillWorkQueue:
             elif gate is not None:
                 self._gate(item, gate)
         return self.enqueue(documents)
+
+    def insert_documents(self, documents: Mapping[str, str]) -> tuple[str, ...]:
+        """Load keys with their work, never over work already stored; answers the keys this call wrote.
+
+        Each document is one insert-if-absent write, so a line another writer stored, and a placer claimed, since the
+        caller chose its keys keeps its text. Every key is listed, so a load that stopped half way is still completed."""
+        written = tuple(
+            item
+            for item, text in documents.items()
+            if self._store.compare_and_set(
+                DOCUMENT_PREFIX + item, 0, 1, json.dumps(text)
+            )
+        )
+        self.enqueue(documents)
+        return written
 
     @staticmethod
     def hold_row(
@@ -304,7 +347,9 @@ class HandlerFloorFillWorkQueue:
         return changed
 
     def lease(self, item: str, placer: str) -> bool:
-        """Take the one lease of ``item`` for ``placer``; False when another holds it live, it waits or it is closed."""
+        """Take the one lease of ``item`` for ``placer``; False when another holds it live, it waits or it is closed.
+
+        A lease that lands ends every earlier read of the item's work: a load whose reservation lapsed cannot write it."""
         row, version = self._lease_row(item)
         now = self._now()
         if row is not None:
@@ -313,7 +358,7 @@ class HandlerFloorFillWorkQueue:
             until = row.get("expires_at") or row.get("not_before")
             if until and datetime.fromisoformat(str(until)) > now:
                 return False
-        return self._write(
+        leased = self._write(
             item,
             version,
             {
@@ -323,6 +368,9 @@ class HandlerFloorFillWorkQueue:
                 "expires_at": self._lapses_at(),
             },
         )
+        if leased:
+            self._fence(item)
+        return leased
 
     def held_by(
         self, placer: str, rows: Mapping[str, Mapping[str, Any]] | None = None
@@ -337,6 +385,50 @@ class HandlerFloorFillWorkQueue:
             and row.get("holder") == placer
             and datetime.fromisoformat(str(row["expires_at"])) > now
         )
+
+    def reserve(
+        self, item: str, holder: str, also: Sequence[str] = ()
+    ) -> tuple[bool, dict[str, Any] | None, str]:
+        """Take ``item``'s row for ``holder`` while its work is rewritten: won, the row as it was, who holds it.
+
+        It is the one lease, written on the row read, so no placer takes the key meanwhile. A key no placer can take (done,
+        refused, still held) keeps its state. A live lease or reservation of another is never taken over. A reservation
+        that lands ends every earlier read of the work of ``item`` and of the ``also`` keys."""
+        for _ in range(_MAX_ATTEMPTS):
+            row, version = self._lease_row(item)
+            until = (row or {}).get("expires_at")
+            if row and until and datetime.fromisoformat(str(until)) > self._now():
+                return False, row, str(row.get("holder"))
+            taken = {**(row or {}), "holder": holder, "expires_at": self._lapses_at()}
+            if row is None or not self._is_closed(row):
+                taken["state"] = STATE_LEASED
+            if self._write(item, version, taken):
+                for key in (item, *also):
+                    self._fence(key)
+                return True, row, ""
+        raise RuntimeError("queue-row-contended")
+
+    def keep(self, item: str, holder: str) -> bool:
+        """Start ``holder``'s reservation again from now; False when anyone wrote the row since."""
+        row, version = self._lease_row(item)
+        if row is None or row.get("holder") != holder or "expires_at" not in row:
+            return False
+        return self._write(item, version, {**row, "expires_at": self._lapses_at()})
+
+    def let_go(
+        self,
+        item: str,
+        holder: str,
+        before: Mapping[str, Any] | None,
+        hold: Mapping[str, str] | None = None,
+    ) -> bool:
+        """End ``holder``'s reservation: the row is ``before`` again, or ``hold`` on a new or already held key."""
+        row, version = self._lease_row(item)
+        if row is None or row.get("holder") != holder:
+            return False
+        if hold is not None and (before is None or before.get("state") == STATE_HELD):
+            return self._write(item, version, {**_carried(before), **hold})
+        return self._write(item, version, before or {})
 
     def mark_started(self, item: str, placer: str) -> bool:
         """Record that ``placer`` is about to send ``item``; False when it lost the lease or a send was attempted."""
@@ -439,9 +531,12 @@ class HandlerFloorFillWorkQueue:
             return None
         return str(row.get("holder"))
 
-    def reopen(self, item: str, reason: str, *, counted: bool = True) -> bool:
+    def reopen(
+        self, item: str, reason: str, *, counted: bool = True, keep_start: bool = False
+    ) -> bool:
         """Put a placed ``item`` back on the queue: its lane never started. Adds one to its restarts, or, when
-        ``counted`` is false (the host refused the start), one to its host_state_ends instead."""
+        ``counted`` is false (the host refused the start), one to its host_state_ends instead. ``keep_start`` keeps the
+        send's start time, for a job that did claim."""
         row, version = self._lease_row(item)
         if row is None or row.get("state") != STATE_DONE:
             return False
@@ -455,6 +550,11 @@ class HandlerFloorFillWorkQueue:
                 + (0 if counted else 1),
                 "state": STATE_RELEASED,
                 "reason": reason,
+                **(
+                    {"started_at": row["started_at"]}
+                    if keep_start and "started_at" in row
+                    else {}
+                ),
             },
         )
 
