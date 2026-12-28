@@ -90,6 +90,11 @@ def test_an_unparseable_bare_answer_is_still_refused(answer: str) -> None:
     assert any("does not compile" in reason for reason in reasons)
 
 
+def test_an_answer_cut_off_inside_its_fence_is_refused() -> None:
+    reasons = _result("```python\ndef f() -> int:\n    return 1\nx = 2").failure_reasons
+    assert any("does not compile" in reason for reason in reasons)
+
+
 def test_names_in_a_bare_method_answer_are_still_resolved() -> None:
     answer = "# One.\n    def f(self) -> int:\n        return vanished_helper()\n"
     reasons = _result(
