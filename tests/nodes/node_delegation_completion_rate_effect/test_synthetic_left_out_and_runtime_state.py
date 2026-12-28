@@ -13,12 +13,24 @@ import pytest
 from omnimarket.models.model_delegation_completion_rate import (
     ModelDelegationEventFact,
 )
+from omnimarket.nodes.node_delegation_completion_rate_effect import (
+    runtime_delegation_rate,
+)
+from omnimarket.nodes.node_delegation_completion_rate_effect.adapters.events_source import (
+    InMemoryEventSource,
+)
 from omnimarket.projection.envelope import DATA_SOURCE_EXPERIMENT
 from tests.nodes.node_delegation_completion_rate_compute.completion_rate_support import (
+    NOW,
     above_bound_hour,
     event,
+    overlay,
+)
+from tests.nodes.node_delegation_completion_rate_effect.rate_run_support import (
+    effect_overlay,
 )
 from tests.nodes.node_delegation_completion_rate_effect.test_day_unfinished_without_reason import (
+    DAY,
     run,
 )
 
@@ -46,6 +58,22 @@ def test_synthetic_left_out_and_runtime_state() -> None:
     assert result.synthetic_left_out == 2
     assert "synthetic_left_out=2 " in result.row
     assert result.failures_without_reason == 0
+
+
+def test_synthetic_left_out_and_runtime_state_probe_prints_the_count(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(runtime_delegation_rate, "load_overlay", effect_overlay)
+    monkeypatch.setattr(
+        runtime_delegation_rate, "load_rate_overlay", lambda: overlay(day=DAY)
+    )
+    monkeypatch.setattr(
+        runtime_delegation_rate,
+        "build_source",
+        lambda _overlay, _environ: InMemoryEventSource(now=NOW, events=_planted()),
+    )
+    assert runtime_delegation_rate.main(["probe"]) == 0
+    assert " synthetic_left_out=2 " in capsys.readouterr().out
 
 
 def test_synthetic_left_out_and_runtime_state_refusal_without_words() -> None:

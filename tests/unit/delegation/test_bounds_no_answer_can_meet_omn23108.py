@@ -62,6 +62,7 @@ def _send(contract: dict[str, Any]) -> tuple[Any, _CountingPort]:
         _object({"type": "integer", "minimum": 4, "exclusiveMaximum": 4}),
         _object({"type": "string", "minLength": 5, "maxLength": 4}),
         _object({"type": "array", "minItems": 2, "maxItems": 1}),
+        _object({"type": "object", "minProperties": 2, "maxProperties": 1}),
         _object(
             {
                 "type": "array",
