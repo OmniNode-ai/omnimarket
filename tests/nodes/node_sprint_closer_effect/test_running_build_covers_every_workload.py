@@ -26,9 +26,6 @@ from tests.nodes.node_sprint_closer_effect import (
     closeout_seam,
     closer_seam,
 )
-from tests.nodes.node_sprint_closer_effect import (
-    test_sprint_closer_running_proof as proof_cases,
-)
 
 pytestmark = pytest.mark.unit
 
@@ -754,6 +751,9 @@ def _built_on_holds(
     )
     from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build import (
         ModelRunningBuildObservation,
+    )
+    from tests.nodes.node_sprint_closer_effect import (
+        test_sprint_closer_running_proof as proof_cases,
     )
 
     core, spi = tmp_path / "omnibase_core", tmp_path / "omnibase_spi"
