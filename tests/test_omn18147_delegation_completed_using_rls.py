@@ -274,9 +274,7 @@ class TestDelegationCompletedSameCorrelationUnderForceRls:
         """OMN-28615: the row key is (tenant_id, correlation_id).
 
         A terminal of another tenant with beta's run number lands as that
-        tenant's own row, and beta's row is left as it was. The later schema
-        step takes the key on correlation_id alone away; the test takes it away
-        itself, so it holds with or without that step.
+        tenant's own row, and beta's row is left as it was.
         """
         async with _rls_enforced_local_runner(local_postgres) as (
             runner,
@@ -285,10 +283,6 @@ class TestDelegationCompletedSameCorrelationUnderForceRls:
             writer_role,
         ):
             await _assert_force_rls_premises(admin, schema, writer_role)
-            await admin.execute(
-                "ALTER TABLE delegation_events "
-                "DROP CONSTRAINT IF EXISTS delegation_events_correlation_id_key"
-            )
             correlation_id = str(uuid4())
             await _seed_beta_delegation_row(admin, correlation_id)
             select = (
