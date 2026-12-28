@@ -17,6 +17,8 @@ context:
       - label: AC1
         criterion_hash: "sha256:f8889b0a3af9aaa2bdd53aa2e9ea9b9743e913dec409b0df252fa7ec11209486"
         proposed_by: lane=q-tenantkey28615-1001
+        accepted_by: lane=q-rd9383-2145
+        accepted_at: '2026-12-28T22:15:30Z'
 requirements:
   - id: req-delegation-row-key
     statement: "The delegation row and its conflict key are the pair of tenant and run number."
