@@ -61,16 +61,20 @@ def _done(ticket_id: str = "OMN-1", **fields: Any) -> ModelTicketWriteRequest:
 
 def _comment(ticket_id: str, **fields: Any) -> ModelTicketWriteRequest:
     return _request(
-        EnumTicketOperation.COMMENT, ticket_id=ticket_id, body="x", **fields
+        EnumTicketOperation.COMMENT, ticket_id=ticket_id, **{"body": "x", **fields}
     )
 
 
 class _SlowVerifier:
-    """A core whose Done writes stay inside ``handle`` until the test releases them."""
+    """A core whose Done writes stay inside ``handle`` until the test releases them.
+
+    A write whose body is ``hold`` also stays there until the test sets ``hold``.
+    """
 
     def __init__(self, *, refuses: bool = False) -> None:
         self.refuses = refuses
         self.release = threading.Event()
+        self.hold = threading.Event()
         self.entered = threading.Semaphore(0)
         self.ran: list[tuple[str, str]] = []
 
@@ -84,6 +88,9 @@ class _SlowVerifier:
                 raise DoneWriteRefusedError(
                     ticket, ModelDoneWriteDecision(allowed=False, reason="AC1 failed")
                 )
+        if request.body == "hold":
+            self.entered.release()
+            assert self.hold.wait(_STUCK_AFTER_S * 2)
         return ModelCreateTicketResult(
             status="transitioned" if request.state else "commented",
             operation=request.operation,
@@ -130,6 +137,8 @@ async def test_writes_to_the_same_ticket_keep_their_order() -> None:
     done = asyncio.create_task(node.handle(_done()))
     assert await _entered(core)
     comment = asyncio.create_task(node.handle(_comment("OMN-1")))
+    # The node has the held comment before the other ticket's write arrives.
+    await asyncio.sleep(_SETTLE_S)
     try:
         # A write held for its ticket holds no lock that another ticket needs.
         await asyncio.wait_for(node.handle(_comment("OMN-2")), _STUCK_AFTER_S)
@@ -206,5 +215,120 @@ async def test_one_key_on_two_tickets_is_still_a_conflict() -> None:
     await first
     conflict = await second
     assert isinstance(conflict, ModelTicketWriteFailed)
+    assert conflict.reason == "idempotency_conflict"
+    assert core.ran == [("Done", "OMN-1")]
+
+
+async def test_a_done_write_keeps_its_place_between_writes_to_its_ticket() -> None:
+    core = _SlowVerifier()
+    node = _node(core)
+    before = asyncio.create_task(node.handle(_comment("OMN-1", body="hold")))
+    assert await _entered(core)
+    done = asyncio.create_task(node.handle(_done()))
+    after: asyncio.Task[Any] | None = None
+    try:
+        await asyncio.sleep(_SETTLE_S)
+        assert core.ran == [("comment", "OMN-1")]
+        core.hold.set()
+        assert await _entered(core)
+        # The earlier comment is finished; the Done write is still the newest.
+        after = asyncio.create_task(node.handle(_comment("OMN-1")))
+        await asyncio.sleep(_SETTLE_S)
+        assert core.ran == [("comment", "OMN-1"), ("Done", "OMN-1")]
+    finally:
+        core.hold.set()
+        core.release.set()
+    assert after is not None
+    await asyncio.gather(before, done, after)
+    assert core.ran[-1] == ("comment", "OMN-1")
+
+
+async def test_other_writes_still_run_one_at_a_time() -> None:
+    core = _SlowVerifier()
+    node = _node(core)
+    first = asyncio.create_task(node.handle(_comment("OMN-1", body="hold")))
+    assert await _entered(core)
+    second = asyncio.create_task(node.handle(_comment("OMN-2")))
+    try:
+        await asyncio.sleep(_SETTLE_S)
+        assert core.ran == [("comment", "OMN-1")]
+    finally:
+        core.hold.set()
+    await asyncio.gather(first, second)
+    assert core.ran == [("comment", "OMN-1"), ("comment", "OMN-2")]
+
+
+@pytest.mark.parametrize("refuses", [False, True], ids=["passing", "refused"])
+async def test_a_done_write_after_a_finished_one_runs_the_verifier_again(
+    refuses: bool,
+) -> None:
+    core = _SlowVerifier(refuses=refuses)
+    core.release.set()
+    node = _node(core)
+    await node.handle(_done())
+    again = await node.handle(_done())
+    assert core.ran == [("Done", "OMN-1"), ("Done", "OMN-1")]
+    assert not isinstance(again, tuple)
+    if isinstance(again, ModelTicketWriteCompleted):
+        assert not again.replayed
+
+
+async def test_a_comment_does_not_stop_a_repeat_from_joining() -> None:
+    core = _SlowVerifier()
+    node = _node(core)
+    first = asyncio.create_task(node.handle(_done()))
+    assert await _entered(core)
+    later = [
+        asyncio.create_task(node.handle(request))
+        for request in (_comment("OMN-1"), _done())
+    ]
+    await asyncio.sleep(_SETTLE_S)
+    core.release.set()
+    await asyncio.gather(first, *later)
+    assert [state for state, _ in core.ran] == ["Done", "comment"]
+
+
+async def test_a_repeat_joins_only_the_done_write_that_asked_the_same() -> None:
+    core = _SlowVerifier()
+    node = _node(core)
+    first = asyncio.create_task(node.handle(_done()))
+    assert await _entered(core)
+    other = asyncio.create_task(node.handle(_done(body="hold")))
+    repeat: asyncio.Task[Any] | None = None
+    try:
+        await asyncio.sleep(_SETTLE_S)
+        core.release.set()
+        # The first run is finished and the one that asked something else runs.
+        assert await _entered(core)
+        repeat = asyncio.create_task(node.handle(_done(body="hold")))
+        await asyncio.sleep(_SETTLE_S)
+    finally:
+        core.release.set()
+        core.hold.set()
+    assert repeat is not None
+    answers = await asyncio.gather(first, other, repeat)
+    assert core.ran == [("Done", "OMN-1"), ("Done", "OMN-1")]
+    joined = answers[2]
+    assert isinstance(joined, ModelTicketWriteCompleted), joined
+    assert joined.replayed
+
+
+async def test_another_transition_under_a_running_done_writes_key_conflicts() -> None:
+    core = _SlowVerifier()
+    node = _node(core)
+    first = asyncio.create_task(node.handle(_done("OMN-1", idempotency_key="same")))
+    assert await _entered(core)
+    cancel = _request(
+        EnumTicketOperation.TRANSITION,
+        ticket_id="OMN-2",
+        state="Canceled",
+        idempotency_key="same",
+    )
+    second = asyncio.create_task(node.handle(cancel))
+    await asyncio.sleep(_SETTLE_S)
+    core.release.set()
+    await first
+    conflict = await second
+    assert isinstance(conflict, ModelTicketWriteFailed), conflict
     assert conflict.reason == "idempotency_conflict"
     assert core.ran == [("Done", "OMN-1")]
