@@ -26,15 +26,24 @@ from omnimarket.nodes.node_work_ledger_reader_effect.models.model_detail_capture
 _CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 
 
+def load_contract_section(
+    name: str, contract_path: Path = _CONTRACT_PATH
+) -> dict[str, object]:
+    """One top-level mapping of the node's contract; a missing section raises."""
+    with contract_path.open(encoding="utf-8") as handle:
+        section = (yaml.safe_load(handle) or {}).get(name)
+    if not isinstance(section, dict):
+        raise ValueError(f"contract declares no {name} section")
+    return section
+
+
 def load_detail_capture_settings(
     contract_path: Path = _CONTRACT_PATH,
 ) -> ModelDetailCaptureSettings:
     """The contract's ``detail_capture`` section; a missing or invalid section raises."""
-    with contract_path.open(encoding="utf-8") as handle:
-        section = (yaml.safe_load(handle) or {}).get("detail_capture")
-    if not isinstance(section, dict):
-        raise ValueError("contract declares no detail_capture section")
-    return ModelDetailCaptureSettings.model_validate(section)
+    return ModelDetailCaptureSettings.model_validate(
+        load_contract_section("detail_capture", contract_path)
+    )
 
 
 def _marker(total: int, dropped: int, settings: ModelDetailCaptureSettings) -> bytes:

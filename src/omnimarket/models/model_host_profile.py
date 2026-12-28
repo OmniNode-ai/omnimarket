@@ -143,6 +143,13 @@ class ModelHostProfile(_Frozen):
             "carries the pr-watcher-state-sync unit that copies the watcher state from it"
         ),
     )
+    watcher_venv: str | None = Field(
+        default=None,
+        description=(
+            "the virtual environment the PR watcher runs from, absolute or via $OMNI_HOME/; the drift check reports "
+            "a half installed package in it"
+        ),
+    )
     clones: tuple[ModelProfileClone, ...]
     overlay_clone: ModelProfileOverlayClone | None = None
     plugin_hooks_path: str | None = Field(
@@ -219,6 +226,7 @@ class EnumDriftKind(StrEnum):
     SESSION_HOOKS_STALE = "session_hooks_stale"
     STALE_WATCHER_STATE = "stale_watcher_state"
     UNIT_LIMIT_DIFFERS = "unit_limit_differs"
+    DAMAGED_PACKAGE = "damaged_package"
 
 
 class ModelClaudeSession(_Frozen):
@@ -241,6 +249,10 @@ class ModelHostMeasurement(_Frozen):
     )
     present_venvs: tuple[str, ...] = Field(
         description="resolved venv paths with an interpreter"
+    )
+    damaged_packages: tuple[str, ...] = Field(
+        default=(),
+        description="install records of the watcher's environment that lack METADATA or RECORD, one line each",
     )
     workroot_present: bool = False
     prepush_rows: dict[str, tuple[str, ...]] = Field(

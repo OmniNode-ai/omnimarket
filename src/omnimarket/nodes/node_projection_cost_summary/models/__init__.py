@@ -6,5 +6,8 @@
 from omnimarket.nodes.node_projection_cost_summary.models.model_cost_summary_event import (
     ModelCostSummaryProjectionEvent,
 )
+from omnimarket.nodes.node_projection_cost_summary.models.model_cost_summary_snapshot import (
+    ModelCostSummarySnapshot,
+)
 
-__all__ = ["ModelCostSummaryProjectionEvent"]
+__all__ = ["ModelCostSummaryProjectionEvent", "ModelCostSummarySnapshot"]

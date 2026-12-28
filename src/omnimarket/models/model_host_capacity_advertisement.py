@@ -45,3 +45,12 @@ class ModelHostCapacityAdvertisement(BaseModel):
     def load_per_core(self) -> float:
         """Load per core, counting the units this host already runs."""
         return (self.load1 + self.running_units) / self.cores
+
+    def describe(self) -> str:
+        """One line for `onex lab-work hosts`."""
+        return (
+            f"{self.host_name}: load/core={self.load_per_core:.2f} (load1={self.load1:.1f}"
+            f"+{self.running_units} running on {self.cores} cores) "
+            f"free={self.mem_available_bytes / 1024**3:.1f}GB tools={','.join(self.tools)} "
+            f"at {self.advertised_at:%H:%M:%SZ}"
+        )

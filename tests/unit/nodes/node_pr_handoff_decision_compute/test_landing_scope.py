@@ -21,6 +21,7 @@ from omnimarket.models.pr_handoff import (
     EnumPrHandoffVerdict,
     ModelPrHandoffDecision,
     ModelPrHandoffDecisionRequest,
+    ModelPrHandoffLandingScopeOverlay,
 )
 from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
@@ -44,21 +45,13 @@ E = EnumPrHandoffErrorCode
 REPO = "acme-widgets"
 KEY = f"{REPO}#{b.PR}"
 
-# Two deployments' ``landing_scope`` overlays, as the caller reads them.
-OVERLAY_LANDING_THE_REPO: dict[str, Any] = {
-    "landing_scope": {"repos": ["acme-widgets", "acme-gadgets"]}
-}
-OVERLAY_NOT_LANDING_THE_REPO: dict[str, Any] = {
-    "landing_scope": {"repos": ["acme-gadgets"]}
-}
-
-
-def _scope(overlay: dict[str, Any]) -> tuple[str, ...]:
-    return tuple(overlay["landing_scope"]["repos"])
+# Two deployments' records: one excludes another repository, one excludes this one.
+SCOPE_LANDING_THE_REPO = b.landing_scope("acme-gadgets")
+SCOPE_NOT_LANDING_THE_REPO = b.landing_scope(REPO)
 
 
 def _decide(
-    landing_scope: tuple[str, ...] | None = None,
+    landing_scope: ModelPrHandoffLandingScopeOverlay | None = None,
     *,
     observed: bool = True,
     now_offset: int = 60,
@@ -79,7 +72,7 @@ def _decide(
 
 
 def test_out_of_scope_repository_is_refused_with_the_named_reason() -> None:
-    decision = _decide(_scope(OVERLAY_NOT_LANDING_THE_REPO))
+    decision = _decide(SCOPE_NOT_LANDING_THE_REPO)
     assert decision.verdict is EnumPrHandoffVerdict.REFUSE
     assert decision.error_code is E.REPO_OUT_OF_LANDING_SCOPE
     assert E.REPO_OUT_OF_LANDING_SCOPE.value == "repo-out-of-landing-scope"
@@ -90,35 +83,32 @@ def test_out_of_scope_repository_is_refused_with_the_named_reason() -> None:
 def test_the_same_request_is_refused_under_one_overlay_and_ready_under_another() -> (
     None
 ):
-    refused = _decide(_scope(OVERLAY_NOT_LANDING_THE_REPO))
-    ready = _decide(_scope(OVERLAY_LANDING_THE_REPO))
+    refused = _decide(SCOPE_NOT_LANDING_THE_REPO)
+    ready = _decide(SCOPE_LANDING_THE_REPO)
     assert refused.error_code is E.REPO_OUT_OF_LANDING_SCOPE
     assert ready.verdict is EnumPrHandoffVerdict.READY
 
 
-def test_in_scope_decision_equals_the_decision_with_a_wider_scope() -> None:
-    assert _decide((REPO,)) == _decide(_scope(OVERLAY_LANDING_THE_REPO))
-    assert _decide((REPO,)).verdict is EnumPrHandoffVerdict.READY
-
-
-def test_valid_scope_is_not_a_refusal_and_an_empty_scope_lands_nothing() -> None:
-    assert _decide((REPO,)).error_code is None
-    assert _decide(()).error_code is E.REPO_OUT_OF_LANDING_SCOPE
+def test_a_record_excluding_nothing_equals_one_excluding_another_repository() -> None:
+    assert _decide(b.landing_scope()) == _decide(SCOPE_LANDING_THE_REPO)
+    assert _decide(b.landing_scope()).verdict is EnumPrHandoffVerdict.READY
 
 
 def test_scope_match_is_exact_not_a_prefix() -> None:
-    assert _decide(("acme-widget",)).error_code is E.REPO_OUT_OF_LANDING_SCOPE
-    assert _decide(("acme-widgets-extra",)).error_code is E.REPO_OUT_OF_LANDING_SCOPE
+    assert _decide(b.landing_scope("acme-widget")).error_code is None
+    assert _decide(b.landing_scope("acme-widgets-extra")).error_code is None
 
 
 def test_out_of_scope_is_refused_without_waiting_for_an_observation() -> None:
-    decision = _decide(_scope(OVERLAY_NOT_LANDING_THE_REPO), observed=False)
+    decision = _decide(SCOPE_NOT_LANDING_THE_REPO, observed=False)
     assert decision.error_code is E.REPO_OUT_OF_LANDING_SCOPE
-    assert _decide((REPO,), observed=False).verdict is EnumPrHandoffVerdict.WAIT
+    assert (
+        _decide(b.landing_scope(), observed=False).verdict is EnumPrHandoffVerdict.WAIT
+    )
 
 
 def test_refusal_row_is_data_on_the_decision_and_the_decision_writes_nothing() -> None:
-    decision = _decide(_scope(OVERLAY_NOT_LANDING_THE_REPO))
+    decision = _decide(SCOPE_NOT_LANDING_THE_REPO)
     stamp = b.stamp(b.at(0))
     assert decision.refusal_row == (
         f"{stamp} | STATUS | lane={b.LANE} | repo={REPO} | pr={KEY} | "
@@ -128,12 +118,12 @@ def test_refusal_row_is_data_on_the_decision_and_the_decision_writes_nothing() -
         "scope the caller supplied, so the controller will not land it. "
         f"Decided at {b.stamp(b.at(60))} by node_pr_handoff_decision_compute.\n"
     )
-    assert _decide(_scope(OVERLAY_LANDING_THE_REPO)).refusal_row is None
+    assert _decide(SCOPE_LANDING_THE_REPO).refusal_row is None
     assert _decide(None).refusal_row is None
 
 
 def test_refusal_row_is_appended_by_the_work_ledger_append_effect() -> None:
-    decision = _decide(_scope(OVERLAY_NOT_LANDING_THE_REPO))
+    decision = _decide(SCOPE_NOT_LANDING_THE_REPO)
     assert decision.refusal_row is not None
     ledger = b.InMemoryLedgerFile()
     request_id = uuid4()
@@ -180,7 +170,7 @@ def test_contract_declares_no_protocol_dependency() -> None:
 
 
 def test_decisions_are_byte_identical_across_evaluations() -> None:
-    scope = _scope(OVERLAY_NOT_LANDING_THE_REPO)
+    scope = SCOPE_NOT_LANDING_THE_REPO
     assert _decide(scope).model_dump_json() == _decide(scope).model_dump_json()
-    ready = _scope(OVERLAY_LANDING_THE_REPO)
+    ready = SCOPE_LANDING_THE_REPO
     assert _decide(ready).model_dump_json() == _decide(ready).model_dump_json()

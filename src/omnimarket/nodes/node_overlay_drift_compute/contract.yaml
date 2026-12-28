@@ -49,8 +49,12 @@ output_model:
 
 terminal_event: onex.evt.omnimarket.overlay-consumer-join-run-completed.v1
 
+# The declared producer is node_overlay_drift_compute_scheduled_effect: on the runtime tick it calls this node's handler
+# through the module named under callers (OMN-24990).
 runtime_dispatch:
-  external_trigger: python -m omnimarket.nodes.node_overlay_drift_compute from a host timer, with the overlay, file source, environment, appender and clock supplied by its own command line.
+  external_trigger: node_overlay_drift_compute_scheduled_effect on the runtime tick, or python -m omnimarket.nodes.node_overlay_drift_compute by hand.
+  callers:
+    - path: src/omnimarket/handlers/overlay_consumer_join_scheduled_tick.py
 
 # The topics by role; the handler's event mapping reads these and holds no topic string.
 topics:

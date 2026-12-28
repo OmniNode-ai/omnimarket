@@ -16,12 +16,19 @@ from typing import Literal
 from omnimarket.events.model_ledger_row_event import work_ledger_row_id
 from omnimarket.handlers import ledger_row_grammar as grammar
 from omnimarket.handlers import ledger_running_path_cell as running_path_cell
+from omnimarket.handlers.ledger_fixture_row_refusal import (
+    DECLARED_FIXTURE_ROW_POLICY,
+    fixture_row_refusal,
+)
 from omnimarket.handlers.ledger_host_reads import without_worktree_disk
 from omnimarket.handlers.relay_admission import (
     CoreRelayAdmission,
     load_relay_requires_rule,
     relay_admission_refusals,
     relay_rows,
+)
+from omnimarket.models.model_ledger_fixture_row_policy import (
+    ModelLedgerFixtureRowPolicy,
 )
 from omnimarket.models.model_relay_admission import ModelRelayRequiresRule
 from omnimarket.models.work_ledger_append import (
@@ -157,6 +164,7 @@ class HandlerWorkLedgerAppendEffect:
         append_if_absent: ModelAppendIfAbsentPolicy | None = None,
         relay_admission: ProtocolRelayAdmission | None = None,
         relay_rule: ModelRelayRequiresRule | None = None,
+        fixture_policy: ModelLedgerFixtureRowPolicy = DECLARED_FIXTURE_ROW_POLICY,
         acceptance_recorder: ProtocolJudgeAcceptanceRecorder | None = None,
         sequence_source: ProtocolJudgeSequenceSource | None = None,
         fence: LedgerFlipFence | None = None,
@@ -181,6 +189,7 @@ class HandlerWorkLedgerAppendEffect:
         self._runner = runner
         self._relay_admission = relay_admission or CoreRelayAdmission()
         self._relay_rule = relay_rule or load_relay_requires_rule()
+        self._fixture_policy = fixture_policy
         self._reader = reader
         # The runtime boot resolver constructs a declared handler from injectable
         # params alone; the serve command supplies the real runner and reader, and
@@ -366,6 +375,12 @@ class HandlerWorkLedgerAppendEffect:
                     65,
                     f"row {row_number}: {running_refusal}",
                 )
+        # OMN-28426: a test fixture row is refused before the lock (the rule is its own module).
+        fixture_refusal = fixture_row_refusal(
+            request.rows, authenticated_principal, self._fixture_policy
+        )
+        if fixture_refusal is not None:
+            return receipt(EnumWorkLedgerAppendStatus.REFUSED, 65, fixture_refusal)
         if any(row_type in _AUTHORITY_TYPES for row_type in rows) and (
             authenticated_principal != self._operator_principal
         ):
