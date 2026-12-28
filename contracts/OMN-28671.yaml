@@ -12,6 +12,20 @@ delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28671-delegated-exchange-whole:
+      - label: AC1
+        criterion_hash: "sha256:e6cf04f9dca3ab646951cd086daad9d4d14f3c09eb7a8cace062a119c8c59027"
+        proposed_by: lane=q-rsd-answerkeep-0540
+        accepted_by: lane=q-rsd-answerkeepreader-0755
+        accepted_at: '2026-12-28T10:18:54Z'
+    dod-omn28671-delegated-exchange-kept:
+      - label: AC2
+        criterion_hash: "sha256:d5fb901b4f0a102b1b2ac32b2b0041337f8a10b1b6c388fb1eaa1295928f816f"
+        proposed_by: lane=q-rsd-answerkeep-0540
+        accepted_by: lane=q-rsd-answerkeepreader-0755
+        accepted_at: '2026-12-28T10:18:54Z'
 requirements:
   - id: req-omn28671-answer-kept-whole
     statement: A delegated exchange reaches Claude whole and is consumed only after it was written out.
