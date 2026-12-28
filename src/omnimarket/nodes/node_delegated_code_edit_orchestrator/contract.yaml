@@ -66,6 +66,11 @@ handler_routing:
       handler:
         name: "HandlerDelegatedCodeEditOrchestrator"
         module: "omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegated_code_edit_orchestrator"
+    # OMN-28661: the one decision whether a delegate run's answer may change the worktree; no topic reaches it.
+    - operation: "judge_delegate_answer"
+      handler:
+        name: "HandlerDelegateAnswer"
+        module: "omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegate_answer"
 descriptor:
   node_archetype: orchestrator
   purity: effectful
