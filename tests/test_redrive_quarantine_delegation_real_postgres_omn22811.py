@@ -10,11 +10,12 @@ without a server.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from typing import Any
 from unittest.mock import AsyncMock
 from urllib.parse import urlsplit, urlunsplit
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import asyncpg
 import pytest
@@ -25,6 +26,7 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation imp
 )
 from omnimarket.nodes.node_projection_dlq_redrive_effect.handlers._delegation_boundary import (
     DelegationRedriveBoundary,
+    _RedriveWriter,
 )
 from omnimarket.nodes.node_projection_dlq_redrive_effect.handlers._quarantine_delegation import (
     DelegationQuarantineProjection,
@@ -97,16 +99,10 @@ async def _stored(dsn: str) -> dict[str, list[dict[str, Any]]]:
         await admin.close()
 
 
-async def test_real_postgres_delegation_replay_twice_changes_nothing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    for module in (
-        "node_projection_delegation.handlers.handler_delegation",
-        "node_projection_dlq_redrive_effect.handlers._quarantine_delegation",
-    ):
-        monkeypatch.setattr(
-            f"omnimarket.nodes.{module}.resolve_tier_cost", lambda _tier: _CAPPED
-        )
+@asynccontextmanager
+async def _delegation_database() -> AsyncIterator[tuple[str, str]]:
+    """A migrated throwaway database with one registered tenant; yields the
+    admin DSN and the DSN of a login that row-level security binds."""
     async with _throwaway_database() as dsn:
         await _migrate(dsn, "node_projection_tenant_registry")
         await _migrate(dsn, "node_projection_delegation")
@@ -121,7 +117,35 @@ async def test_real_postgres_delegation_replay_twice_changes_nothing(
         finally:
             await admin.close()
         role = f"omn22811_w_{uuid4().hex[:12]}"
-        database = AsyncpgAdapter(await _writer_dsn(dsn, role, uuid4().hex))
+        writer = await _writer_dsn(dsn, role, uuid4().hex)
+        try:
+            yield dsn, writer
+        finally:
+            # The role holds grants in the throwaway database, so they go first.
+            admin = await asyncpg.connect(dsn)
+            try:
+                await admin.execute(f"DROP OWNED BY {role}")
+                await admin.execute(f"DROP ROLE {role}")
+            finally:
+                await admin.close()
+
+
+def _capped_tier(monkeypatch: pytest.MonkeyPatch) -> None:
+    for module in (
+        "node_projection_delegation.handlers.handler_delegation",
+        "node_projection_dlq_redrive_effect.handlers._quarantine_delegation",
+    ):
+        monkeypatch.setattr(
+            f"omnimarket.nodes.{module}.resolve_tier_cost", lambda _tier: _CAPPED
+        )
+
+
+async def test_real_postgres_delegation_replay_twice_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _capped_tier(monkeypatch)
+    async with _delegation_database() as (dsn, writer_dsn):
+        database = AsyncpgAdapter(writer_dsn)
         await database.connect()
         runner = DelegationProjectionRunner(publish_fn=AsyncMock())
         monkeypatch.setattr(runner, "_db", database)
@@ -173,10 +197,46 @@ async def test_real_postgres_delegation_replay_twice_changes_nothing(
             assert await _stored(dsn) == written
         finally:
             await database.close()
-            # The role holds grants in the throwaway database, so they go first.
-            admin = await asyncpg.connect(dsn)
-            try:
-                await admin.execute(f"DROP OWNED BY {role}")
-                await admin.execute(f"DROP ROLE {role}")
-            finally:
-                await admin.close()
+
+
+@pytest.mark.integration
+async def test_real_postgres_replay_on_its_own_boundary_stops_its_producers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The handler's own boundary opens and closes real pools for each record;
+    only the broker client is a double."""
+    _capped_tier(monkeypatch)
+    producers: list[Any] = []
+
+    def build(**_: Any) -> Any:
+        producer = AsyncMock()
+        producers.append(producer)
+        return producer
+
+    runs = [str(uuid5(NAMESPACE_URL, f"run-{n}")) for n in range(5)]
+    async with _delegation_database() as (dsn, writer_dsn):
+
+        async def _open(writer: _RedriveWriter) -> None:
+            database = AsyncpgAdapter(writer_dsn)
+            await database.connect()
+            vars(writer)["_db"] = database
+
+        monkeypatch.setattr(_RedriveWriter, "open_databases", _open)
+        monkeypatch.setattr(
+            _RedriveWriter,
+            "kafka_bootstrap_servers",
+            property(lambda _writer: "broker.invalid:9092"),
+        )
+        monkeypatch.setattr("omnimarket.projection.runner.AIOKafkaProducer", build)
+        result = await HandlerProjectionDlqRedrive(
+            quarantine_reader=lambda: Quarantine(
+                [_quarantined(FAILED_TOPIC, _terminal(cid)) for cid in runs]
+            )
+        ).handle(ModelProjectionDlqRedriveRequest(from_quarantine=True, write=True))
+
+        assert result.verdict is EnumRedriveVerdict.REDRIVEN, result.quarantine
+        stored = await _stored(dsn)
+        assert sorted(r["correlation_id"] for r in stored[EVENTS]) == sorted(runs)
+    started = sum(p.start.await_count for p in producers)
+    assert started > 0
+    assert sum(p.stop.await_count for p in producers) == started
