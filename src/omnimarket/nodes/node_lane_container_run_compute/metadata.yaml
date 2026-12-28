@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_lane_container_run_compute
+version: 0.1.0
+description: Judge one lab lane docker command so a test container uses the shared package store, is removed and installs nothing into its own layer
+pack: core
+node_role: compute
+display_name: Lane Container Run Compute
+omnibase_core_compat: '>=0.47.73,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_lane_container_run_compute: omnimarket.nodes.node_lane_container_run_compute
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: none
+dependencies:
+- omnibase_core>=0.47.73
+authors:
+- OmniNode Platform Team
+license: MIT
+tags:
+- compute
+- guard

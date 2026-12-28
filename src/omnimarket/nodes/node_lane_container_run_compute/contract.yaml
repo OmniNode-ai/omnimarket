@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_lane_container_run_compute
+contract_name: node_lane_container_run_compute
+node_name: node_lane_container_run_compute
+lifecycle: experimental
+node_type: COMPUTE_GENERIC
+runtime_profiles: []
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version: 0.1.0
+description: >-
+  Judges one docker command of a lab lane before it runs. A test container that is run or created mounts the host's
+  shared package store and is removed when it ends; a restart policy, which would keep it, is refused. An install
+  whose destination is the container's own layer, in a run, create or exec, is refused by name. Every other docker
+  command is returned unchanged. The caller passes in the store path and, for exec, the container's mounts and
+  working directory; the node reads no environment and calls no docker.
+input_model:
+  name: ModelLaneContainerRunRequest
+  module: omnimarket.nodes.node_lane_container_run_compute.models.model_lane_container_run
+output_model:
+  name: ModelLaneContainerRunVerdict
+  module: omnimarket.nodes.node_lane_container_run_compute.models.model_lane_container_run
+handler:
+  module: omnimarket.nodes.node_lane_container_run_compute.handlers.handler_lane_container_run
+  class: HandlerLaneContainerRun
+  input_model: omnimarket.nodes.node_lane_container_run_compute.models.model_lane_container_run.ModelLaneContainerRunRequest
+  output_model: omnimarket.nodes.node_lane_container_run_compute.models.model_lane_container_run.ModelLaneContainerRunVerdict
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_lane_container_run_compute.handlers.handler_lane_container_run:HandlerLaneContainerRun
+  handlers:
+  - operation: judge_container_run
+    handler:
+      name: HandlerLaneContainerRun
+      module: omnimarket.nodes.node_lane_container_run_compute.handlers.handler_lane_container_run
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: onex node node_lane_container_run_compute with one request as --input.
+  on_demand:
+    command: the lane docker guard runs the node with the docker arguments and the shared store path before the real docker
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 5000
+replay:
+  requires_validator_version: true
+  timestamp_authority: ingest_sequence
+  deterministic: true
+metadata:
+  transport_type: local
+  description: Lab lane test containers use the shared package store, are removed when they end and install nothing into their own layer.
+  author: OmniNode Team
+  created: '2026-12-28'
+  tags:
+  - compute
+  - guard
+  - OMN-28167
