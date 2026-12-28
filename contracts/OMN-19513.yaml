@@ -334,3 +334,11 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-19513 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn19513_declared_table_silence.py -q --no-cov"
         cwd: "."
+context:
+  ac_binding_provenance:
+    dod-omn19513-ac102-declared-table-silence:
+      - label: AC102
+        criterion_hash: sha256:97a5647ae75b8efe0b22aa5987361e2024ea7457196402f519e68579ff5745ae
+        proposed_by: lane=q-tablesilence19513-1440
+        accepted_by: lane=q-rd9404-0025
+        accepted_at: '2026-12-28T06:21:01Z'
