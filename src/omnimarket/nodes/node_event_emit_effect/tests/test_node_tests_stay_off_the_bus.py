@@ -24,6 +24,7 @@ from omnimarket.nodes.node_event_emit_effect.handlers.handler_event_emit_effect 
     event_folder,
 )
 from omnimarket.nodes.node_worktree_reconcile_effect.handlers import adapter_publisher
+from omnimarket.projection.runner import projection_runtime_binding_from_overlay_env
 
 _BROKER_NAMES = ("KAFKA_BOOTSTRAP_SERVERS", "KAFKA_BROKER", "KAFKA_BROKERS")
 
@@ -40,6 +41,9 @@ def machine_spool(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
         for name in _BROKER_NAMES:
             patch.setenv(name, "broker.invalid:9092")
         patch.setenv("ONEX_EMIT_EFFECT_SPOOL_DIR", str(live))
+        patch.setenv(
+            "OMNIMARKET_PROJECTION_RUNTIME_BINDING_OVERLAY", str(live / "binding.yaml")
+        )
         patch.delenv("ONEX_EMIT_EFFECT_SPOOL_ONLY", raising=False)
         yield live
 
@@ -102,3 +106,9 @@ def test_an_event_beside_a_node_is_kept_in_the_tests_own_folder(
     folder, _ = event_folder()
     assert folder != machine_spool
     assert tmp_path in folder.parents
+
+
+@pytest.mark.unit
+def test_no_record_store_is_configured_beside_a_node() -> None:
+    """The overlay variables are cleared here, so no record store is resolved."""
+    assert projection_runtime_binding_from_overlay_env() is None

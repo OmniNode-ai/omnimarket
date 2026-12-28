@@ -1433,6 +1433,7 @@
   "tests/nodes/node_delegation_completion_rate_effect/test_paid_rung_burn.py": 0.67,
   "tests/nodes/node_delegation_dod_verify_request_compute/test_wiring.py": 35.57,
   "tests/nodes/node_delegation_escalation_decision_compute/test_escalation_precedence.py": 0.03,
+  "tests/nodes/node_delegation_escalation_decision_compute/test_stub_rows_stay_out_of_live_record.py": 60.0,
   "tests/nodes/node_delegation_eval_orchestrator/test_lab_run_task_class.py": 3.39,
   "tests/nodes/node_delegation_eval_orchestrator/test_label_refusals.py": 0.03,
   "tests/nodes/node_delegation_eval_orchestrator/test_publish_label_record.py": 0.04,
