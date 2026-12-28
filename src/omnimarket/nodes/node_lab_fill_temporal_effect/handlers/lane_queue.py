@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import contextlib
 import re
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -1135,6 +1135,7 @@ def launch_tick(
     already_met: AlreadyMet | None = None,
     empty_endings: EmptyEndings | None = None,
     resend: ResendGuard | None = None,
+    attempt_noted: Callable[[str, int], None] | None = None,
 ) -> ModelLaneQueueLaunch:
     """Place the leased lines and settle each, until ``start_by``: no placement starts after it, and its line goes back
     uncounted. Lines start until ``fill`` are placed (every leased one when it is None), so a run may lease more lines than its
@@ -1236,6 +1237,9 @@ def launch_tick(
         if not queue.mark_started(lane, plan.placer):
             return said("lost-lease")
         started.append(lane)
+        if attempt_noted is not None:
+            with contextlib.suppress(Exception):
+                attempt_noted(lane, int(row.get("attempts", 0)) + 1)
         answer = place(line)
         if answer is None:
             return said("unsettled", "the placement gave no answer in its time")
@@ -1293,41 +1297,3 @@ def launch_tick(
             if p.lane in plan.p0_taken and p.outcome not in ("placed", ALREADY_MET)
         ),
     )
-
-
-def place_argv(
-    launch_prefix: Sequence[str],
-    python: str,
-    runner: str,
-    line: ModelLaneQueueLine,
-    task_file: str,
-    place_flags: Sequence[str],
-) -> list[str]:
-    """The remote-lane runner's ``place`` command for one line."""
-    argv = [
-        *launch_prefix,
-        python,
-        runner,
-        "place",
-        "--lane",
-        line.lane,
-        "--ticket",
-        line.ticket,
-        "--repo",
-        line.repo,
-        "--host",
-        line.host,
-        "--task-file",
-        task_file,
-        "--model",
-        line.model.partition(":")[0],
-        *place_flags,
-    ]
-    if line.pr != NO_PR:
-        argv += [
-            "--continues-pr",
-            line.pr,
-            "--start-arg=--pr",
-            f"--start-arg={line.pr}",
-        ]
-    return argv

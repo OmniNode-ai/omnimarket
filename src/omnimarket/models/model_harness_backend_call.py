@@ -21,6 +21,7 @@ from omnimarket.enums.enum_harness_rung_refusal import EnumHarnessRungRefusal
 from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
     EnumDelegationBackendSurface,
 )
+from omnimarket.models.model_answer_limit_facts import ModelAnswerLimitFacts
 
 HarnessExitCause = Literal[
     "completed",
@@ -99,7 +100,7 @@ class ModelHarnessGateVerdict(BaseModel):
     gate_kind: str = Field(min_length=1)
 
 
-class ModelHarnessAttemptRecord(BaseModel):
+class ModelHarnessAttemptRecord(ModelAnswerLimitFacts):
     """One attempt: the rung that ran, what it cost and what the gate said.
 
     One of these is written per attempt, accepted or not; it is the cost record the
@@ -142,7 +143,7 @@ class ModelHarnessRungRefusal(BaseModel):
     refusals: tuple[EnumHarnessRungRefusal, ...]
 
 
-class ModelHarnessBackendCallResult(BaseModel):
+class ModelHarnessBackendCallResult(ModelAnswerLimitFacts):
     """The call's outcome; ``attempts`` is empty only when nothing was admitted."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")

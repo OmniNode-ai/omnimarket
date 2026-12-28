@@ -1,0 +1,101 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28668
+title: "The ticket node answers how a ticket read when it was created"
+summary: >-
+  A read-only operation read_first_text of the ticket node, and the command onex ticket read-first, answer for each
+  ticket its creation time and either the comparison text of the revision written at that time or one named reason.
+  The present text is never handed out in its place. The ticket core refuses an operation it does not serve instead
+  of creating a ticket. AC3, the run against real tickets, stays open.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28668-read-first-text:
+      - label: AC1
+        criterion_hash: "812d7b0d2f85f2cff034bc800eb6dcda6d248284ea7ceecf46a36eae0c158da3"
+        proposed_by: "lane=q-rsd-ticketfirst-0150"
+        accepted_by: "lane=q-rsd-ticketfirstreader2-0750"
+        accepted_at: "2026-12-28T08:31:27Z"
+    dod-omn28668-first-text-batch:
+      - label: AC2
+        criterion_hash: "88f504a652fc56605367e1d284ee5fc74fb9e032220f2cc094b87b071a64f6fc"
+        proposed_by: "lane=q-rsd-ticketfirst-0150"
+        accepted_by: "lane=q-rsd-ticketfirstreader2-0750"
+        accepted_at: "2026-12-28T08:31:27Z"
+    dod-omn28668-first-text-batch-failures:
+      - label: AC2
+        criterion_hash: "88f504a652fc56605367e1d284ee5fc74fb9e032220f2cc094b87b071a64f6fc"
+        proposed_by: "lane=q-rsd-ticketfirstfix-0650"
+        accepted_by: "lane=q-rsd-ticketfirstreader2-0750"
+        accepted_at: "2026-12-28T08:31:27Z"
+requirements:
+  - id: req-omn28668-first-text
+    statement: The ticket node answers how a ticket read when it was created.
+    acceptance:
+      - id: AC1
+        statement: "AC1: one read-only operation of the ticket node answers a ticket's creation time and its text at exactly that time, or one named reason, and never the present text in its place"
+      - id: AC2
+        statement: "AC2: in a batch each ticket is answered in request order and one unreadable ticket changes no other answer"
+evidence_requirements:
+  - kind: tests
+    description: Run the first-text tests.
+    command: uv run --frozen pytest src/omnimarket/nodes/node_linear_ticket_write_effect/tests/test_read_first_text.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28668-read-first-text
+    description: >-
+      Through the real command, typed dispatch and ticket core with a recorded tracker: the creation text or one named
+      reason, never the present text. A second reader accepted this binding.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest src/omnimarket/nodes/node_linear_ticket_write_effect/tests/test_read_first_text.py -q --no-cov -n 0 -p no:randomly -k read_first_text
+        cwd: .
+  - id: dod-omn28668-first-text-batch
+    description: >-
+      A batch is answered in request order; one unreadable ticket changes no other answer. A second reader accepted this
+      binding.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest src/omnimarket/nodes/node_linear_ticket_write_effect/tests/test_read_first_text.py -q --no-cov -n 0 -p no:randomly -k first_text_batch
+        cwd: .
+  - id: dod-omn28668-first-text-batch-failures
+    description: >-
+      An unresolved tracker key fails the whole batch by name; one hung ticket is unread and the rest are answered. A
+      second reader accepted this binding.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest src/omnimarket/nodes/node_linear_ticket_write_effect/tests/test_read_first_text.py -q --no-cov -n 0 -p no:randomly -k "unresolved_key or hung_ticket"
+        cwd: .
+  - id: dod-omn28668-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      operation in the node's handler.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_linear_ticket_write_effect/handlers/handler_linear_ticket_write.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'async def _read_first_texts(' > /dev/null"
+        cwd: .
+  - id: dod-omn28668-integration-proof
+    description: Run the first-text tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28668 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest src/omnimarket/nodes/node_linear_ticket_write_effect/tests/test_read_first_text.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

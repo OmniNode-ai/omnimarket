@@ -96,6 +96,32 @@ def _request(root: Path, **kw: object) -> ModelDelegatedCodeEditRequest:
     return ModelDelegatedCodeEditRequest.model_validate(fields)
 
 
+def _grade(run_dir: Path) -> None:
+    """Record ``result.txt`` as the graded response, as the CLI writes both from one text."""
+    try:
+        receipt = json.loads((run_dir / "receipt.json").read_text())
+        answer = (run_dir / "result.txt").read_text()
+    except OSError:
+        return
+    except ValueError:
+        return
+    if not isinstance(receipt, dict) or not answer:
+        return
+    envelope = receipt.setdefault("receipt", {})
+    if not isinstance(envelope, dict):
+        return
+    result = envelope.setdefault("result", {})
+    if not isinstance(result, dict):
+        return
+    holder: object = result.get("terminal_payload")
+    if isinstance(holder, dict) and isinstance(holder.get("payload"), dict):
+        holder = holder["payload"]
+    if not isinstance(holder, dict):
+        holder = result
+    holder.setdefault("response", answer)
+    (run_dir / "receipt.json").write_text(json.dumps(receipt))
+
+
 def _ports(
     tmp_path: Path,
     runner: object = None,
@@ -106,8 +132,20 @@ def _ports(
         onex=Path("/bin/onex"),
         state_root=tmp_path / "state",
         delegate_flags=delegate_flags,
-        run_delegate=runner,  # type: ignore[arg-type]
+        run_delegate=_graded(tmp_path, runner) if callable(runner) else None,
     )
+
+
+def _graded(
+    tmp_path: Path, runner: Callable[[list[str]], subprocess.CompletedProcess[str]]
+) -> Callable[[list[str]], subprocess.CompletedProcess[str]]:
+    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        done = runner(argv)
+        for run_dir in (tmp_path / "state" / "runs").glob("*"):
+            _grade(run_dir)
+        return done
+
+    return run
 
 
 #: The correlation id every old-shape fake below gives its runs.
@@ -436,7 +474,7 @@ def test_a_deployed_lane_timeout_is_retried_once_in_process(
         onex=Path("/bin/onex"),
         state_root=tmp_path / "state",
         delegate_flags=flags,
-        run_delegate=runner,
+        run_delegate=_graded(tmp_path, runner),
         max_tokens=1234,
         pin=pin,
     )
@@ -1043,9 +1081,11 @@ def test_delegate_receipt_metrics_are_preserved(
         )
 
     reply = _ports(tmp_path, runner).delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
-    assert reply.ok is has_text
+    assert reply.ok is (has_text and returncode == 0)
     assert (reply.tokens_in, reply.tokens_out) == expected_tokens
     assert reply.model == "test-model"
+    if has_text and returncode:
+        assert "exited 1" in reply.invalid_reason
     if not has_text and returncode == 0:
         assert (
             reply.invalid_reason
