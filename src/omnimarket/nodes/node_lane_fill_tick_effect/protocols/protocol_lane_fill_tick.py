@@ -135,3 +135,11 @@ class ProtocolQueueBackfill(Protocol):
     def handle(
         self, request: ModelQueueBackfillRequest
     ) -> ModelQueueBackfillResult: ...
+
+
+class ProtocolRowBatch(Protocol):
+    """The pass's batch of status rows, as far as the plan step's hooks need it."""
+
+    def extend_one(self, row: str) -> None: ...
+
+    def ended(self) -> Callable[[str, str, str], None]: ...

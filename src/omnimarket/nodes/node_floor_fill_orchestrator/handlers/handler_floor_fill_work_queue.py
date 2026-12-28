@@ -30,6 +30,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
 
+from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_queue_census import (
+    ModelFloorQueueCensus,
+    ModelFloorQueueCensusRequest,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     ProtocolFloorStateBulkReader,
     ProtocolFloorStateStore,
@@ -121,6 +125,10 @@ class HandlerFloorFillWorkQueue:
         self._ttl_seconds = lease_ttl_seconds
         #: The umbrella ticket set the pass using this queue read, once; None reads it per line.
         self.umbrella_tickets: tuple[str, ...] | None = None
+
+    def handle(self, request: ModelFloorQueueCensusRequest) -> ModelFloorQueueCensus:
+        """How many queued keys are in each state."""
+        return ModelFloorQueueCensus(counts=self.counts())
 
     def _index(self) -> tuple[list[str], int]:
         read = self._store.load(INDEX_KEY)

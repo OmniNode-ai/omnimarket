@@ -55,7 +55,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     reader_from_config,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_sent_lines import (
-    HandlerSentLines,
+    plan_tick,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     AlreadyMet,
@@ -73,7 +73,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     LedgerRowBatch,
     ModelLaneRows,
     already_met_reader,
-    clear_told,
     empty_endings_reader,
     lane_rows,
     load_queue_config,
@@ -81,7 +80,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     runner_placer,
     running_prs,
     running_tickets,
-    send_reader,
     store_secrets,
     with_store_limits,
 )
@@ -311,7 +309,7 @@ def lane_planner(
     bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
 
     def plan(room: int, lanes: ModelLaneRows, /) -> ModelLaneQueuePlan:
-        return HandlerSentLines.plan_tick(
+        return plan_tick(
             queue,
             placer=placer_id,
             room=room,
@@ -319,7 +317,6 @@ def lane_planner(
             crashed=lanes.crashed_after_claim(now(), bounds.claim_lookback_seconds),
             why=lanes.why,
             notes=lanes.notes,
-            on_queue_ended=report.closing(batch.ended(), "queue-ended: "),
             now=now(),
             bounds=bounds,
             gone_pr=reader_from_config(config["pr_state"]),
@@ -330,10 +327,7 @@ def lane_planner(
             no_host=lanes.no_host,
             host_state=lanes.host_state,
             runner_refused=lanes.runner_refused,
-            send_reader=send_reader(config["lane_rows"], env, now),
-            on_transition=batch.extend_one,
-            on_send_closed=report.closed_send,
-            on_holding=report.holding,
+            **report.send_hooks(batch),
         )
 
     return plan
@@ -670,7 +664,6 @@ def main(
         )
         # Read before anything is leased: a pass that cannot read its parallel limit places nothing and says why.
         config = with_store_limits(config, env, limits_store)
-        batch = LedgerRowBatch(config, env, clock, on_accepted=clear_told(queue))
         report = WaitingReport(
             queue,
             config,
@@ -687,6 +680,7 @@ def main(
             ),
             decision=HandlerWaitingReport(),
         )
+        batch = report.row_batch()
         # Read once, before a line is leased; a later read the store does not answer cannot end the pass (OMN-28116).
         queue.umbrella_tickets = pass_umbrella_tickets()
         handler = HandlerLaneFillTick(

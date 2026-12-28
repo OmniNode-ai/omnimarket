@@ -435,6 +435,24 @@ repos:
         pass_filenames: false
         require_serial: true
         stages: [pre-commit]
+      # OMN-28642: logic lives only in node handlers, declarations only in contracts. The first hook reads the staged
+      # change against its merge base with origin/dev, the second judges it. SYNC with the CI step in lint-group-4.
+      - id: canonical-architecture-facts
+        name: Canonical architecture ratchet, read the change (OMN-28642)
+        language: system
+        entry: env -u PYTHONPATH uv run --frozen python -m omnibase_core.cli.cli_commands node node_canonical_architecture_facts_effect
+        files: \.(py|yaml)$
+        pass_filenames: false
+        require_serial: true
+        stages: [pre-commit]
+      - id: canonical-architecture-check
+        name: Canonical architecture ratchet (OMN-28642)
+        language: system
+        entry: env -u PYTHONPATH uv run --frozen python -m omnibase_core.cli.cli_commands node node_canonical_architecture_check_compute --input .onex_state/canonical_architecture/facts.json
+        files: \.(py|yaml)$
+        pass_filenames: false
+        require_serial: true
+        stages: [pre-commit]
 
   # OMN-13291 (W0): validator-requirements fleet gate. Reports ALL missing
   # required gates for omnimarket against omnibase_core's

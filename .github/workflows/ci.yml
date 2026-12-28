@@ -1062,6 +1062,20 @@ jobs:
             args+=(--base-list-dir "$RUNNER_TEMP/node-shape-base")
           fi
           uv run python -m omnimarket.nodes.node_shape_ratchet_effect.runtime_shape_ratchet check "${args[@]}"
+      # OMN-28642: logic lives only in the handlers of a node, declarations only in its contract. The facts node reads
+      # the change against its merge base, the check node refuses new or grown logic anywhere else and names the
+      # canonical place. No list and no exception. SYNC with pre-commit hooks 'canonical-architecture-facts' and
+      # 'canonical-architecture-check'.
+      - name: Canonical architecture ratchet positive control (OMN-28642)
+        run: uv run pytest tests/nodes/node_canonical_architecture_check_compute tests/nodes/node_canonical_architecture_facts_effect tests/ci/test_canonical_architecture_gate_wiring.py -q -n 0 -p no:randomly --no-cov
+      - name: Canonical architecture ratchet (OMN-28642)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || 'origin/dev' }}
+        run: |
+          mkdir -p .onex_state/canonical_architecture
+          printf '{"base": "%s", "head": "HEAD"}\n' "$BASE" > .onex_state/canonical_architecture/request.json
+          uv run python -m omnibase_core.cli.cli_commands node node_canonical_architecture_facts_effect --input .onex_state/canonical_architecture/request.json
+          uv run python -m omnibase_core.cli.cli_commands node node_canonical_architecture_check_compute --input .onex_state/canonical_architecture/facts.json
       # OMN-28340: a factory node writes no new number under a limit's name, and the list of the old ones only shrinks
       # against the merge base's copy. SYNC with pre-commit hook 'code-written-limit-list'.
       - name: Code-written limit list (OMN-28340)

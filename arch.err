@@ -1,0 +1,8 @@
+<frozen runpy>:130: RuntimeWarning: 'omnibase_core.cli.cli_commands' found in sys.modules after import of package 'omnibase_core.cli', but prior to execution of 'omnibase_core.cli.cli_commands'; this may result in unpredictable behaviour
+drift_guard: mode=off-registry omnimarket=0.4.366 anchor=omnimarket@0.4.366 pin=omnibase-infra expected=<0.39.0,>=0.38.113 installed=0.38.113 pins=4 unsatisfied=0 verdict=IN_SYNC reason=packaged_pins_satisfied
+00:01:53 INFO     omnibase_core.runtime.runtime_local — RuntimeLocal: no terminal_event but handler found — using compute execution path
+00:01:53 INFO     omnibase_core.runtime.runtime_local — RuntimeLocal: instantiated handler omnimarket.nodes.node_canonical_architecture_check_compute.handlers.handler_canonical_architecture_check_compute.HandlerCanonicalArchitectureCheckCompute
+00:01:53 INFO     omnibase_core.runtime.runtime_local — RuntimeLocal: invoking compute handler omnimarket.nodes.node_canonical_architecture_check_compute.handlers.handler_canonical_architecture_check_compute.HandlerCanonicalArchitectureCheckCompute (method=handle)
+00:01:54 INFO     omnibase_core.runtime.runtime_local — RuntimeLocal: compute handler returned, result=completed
+00:01:54 INFO     omnibase_core.runtime.runtime_local — RuntimeLocal: wrote state to .onex_state/workflow_result.json
+00:01:54 INFO     omnibase_core.runtime.runtime_local — RuntimeLocal: result=completed

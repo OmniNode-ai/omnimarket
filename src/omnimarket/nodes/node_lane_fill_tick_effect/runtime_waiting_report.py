@@ -11,7 +11,7 @@ stops a pass: a failure is named in the result.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -96,10 +96,6 @@ class WaitingReport(WaitingLineReads):
     def closed_send(self, lane: str, _ticket: str, reason: str) -> None:
         """A send the pass closed; its ledger row is owed by the queue."""
         self._closed.append((lane, reason))
-
-    def holding(self, lines: Sequence[ModelHolding]) -> None:
-        """Every line the pass is about to hold, told before the first of them is written."""
-        self._holding = tuple(lines)
 
     def timing(self, make_placer: ProtocolPlacerFactory) -> ProtocolPlacerFactory:
         """``make_placer``, noting when each placement starts."""
