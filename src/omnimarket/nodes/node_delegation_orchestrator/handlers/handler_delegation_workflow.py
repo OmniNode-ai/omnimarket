@@ -240,7 +240,11 @@ from omnimarket.models.delegation.wire.model_named_test_run_request import (
 from omnimarket.models.model_own_machine import (
     ERROR_OFFLINE,
 )
-from omnimarket.models.model_tenant_machine_model import OWN_MACHINE_ROUTE
+from omnimarket.models.model_tenant_machine_model import (
+    OWN_MACHINE_AWAY_MARKER,
+    OWN_MACHINE_AWAY_RULE,
+    OWN_MACHINE_ROUTE,
+)
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     TENANT_OVERLAY_TIER_NAME,
 )
@@ -4937,6 +4941,8 @@ class HandlerDelegationWorkflow:
                 routing_decision_id=workflow.routing_decision.selected_backend_id,
                 acceptance_decision=EnumDelegationAcceptanceDecision.TERMINATE,
                 acceptance_reason=EnumDelegationAcceptanceReason.COMPLETION_BOUND_EXPIRED,
+                # OMN-27504: no gate ran, so the receipt names the time limit.
+                failure_class=EnumDelegationFailureClass.TIMEOUT.value,
             ),
             prompt_tokens=response.prompt_tokens,
             completion_tokens=response.completion_tokens,
@@ -7080,6 +7086,26 @@ class HandlerDelegationWorkflow:
         _terminal_cls = (
             ModelDelegationCompleted if inputs.completed else ModelDelegationFailed
         )
+        # OMN-27599: routing says in its rationale that the tenant's connected
+        # machine was away; a completed terminal repeats that as a scored rule
+        # that did not pass, so the answer does not stand in silence.
+        rule_evaluations = inputs.rule_evaluations
+        rationale = (
+            workflow.routing_decision.rationale
+            if workflow is not None and workflow.routing_decision is not None
+            else ""
+        )
+        _, _, away = rationale.partition(OWN_MACHINE_AWAY_MARKER)
+        if inputs.completed and away:
+            rule_evaluations = (
+                *rule_evaluations,
+                ModelQualityRuleEvaluation(
+                    rule=OWN_MACHINE_AWAY_RULE,
+                    enforcement="scored",
+                    passed=False,
+                    detail=away,
+                ),
+            )
         run_facts = _terminal_run_facts(workflow, inputs)
         try:
             delegation_result = _terminal_cls(
@@ -7096,7 +7122,7 @@ class HandlerDelegationWorkflow:
                 required_quality_bar=inputs.required_quality_bar,
                 score_vs_required_bar=inputs.score_vs_required_bar,
                 failed_acceptance_criteria=inputs.failed_acceptance_criteria,
-                rule_evaluations=inputs.rule_evaluations,
+                rule_evaluations=rule_evaluations,
                 latency_ms=inputs.latency_ms,
                 prompt_tokens=served_input_tokens,
                 completion_tokens=served_output_tokens,

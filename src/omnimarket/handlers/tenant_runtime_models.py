@@ -35,6 +35,8 @@ class ProtocolRuntimeDirectory(Protocol):
 
     async def models_by_runtime(self, tenant_id: str) -> dict[str, tuple[str, ...]]: ...
 
+    async def away_machine(self, tenant_id: str) -> str | None: ...
+
 
 class TenantRuntimeModels:
     """Answers ``ProtocolUserRuntimeModels`` and ``ProtocolTenantServedModels`` from the machine directory."""
@@ -65,6 +67,12 @@ class TenantRuntimeModels:
             ),
             None,
         )
+
+    async def away_machine(self, tenant_id: str | None) -> str | None:
+        """The tenant's machine that went away, or None when the caller has no tenant or none went away."""
+        if tenant_id is None:
+            return None
+        return await self._directory.away_machine(tenant_id)
 
 
 async def container_tenant_runtime_models(
@@ -100,6 +108,7 @@ async def container_tenant_runtime_models(
             reader,
             topic=settings.session_topic,
             window_s=settings.attached_window_s,
+            away_window_s=settings.away_window_s,
         )
     )
 

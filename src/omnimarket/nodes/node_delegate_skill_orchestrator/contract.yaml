@@ -360,9 +360,10 @@ runtime_dispatch:
     failure: onex.evt.omnimarket.delegate-skill-failed.v1
   # One event per step of a run, numbered by this node from one counter per run.
   run_step_event: onex.evt.omnimarket.delegation-run-step.v1
-  # The port path's gate decision, in the shape the bus orchestrator's gate
-  # result uses; published only on runs this node's in-process port serves.
-  quality_gate_result_event: onex.evt.omnibase-infra.quality-gate-result.v1
+  # The port path's gate decision record; published only on runs this node's
+  # in-process port serves. Its shape is not the bus gate result's, so it has
+  # its own topic (OMN-18925).
+  quality_gate_record_event: onex.evt.omnimarket.quality-gate-record.v1
   # OMN-27504: the skill's time budget is declared once, in
   # configs/delegation_limits.v1.yaml (delegate_skill, derived from measured run
   # times; a settings record replaces it), and this value mirrors its default; a test holds the two equal. max_timeout_ms is the
@@ -626,9 +627,14 @@ event_bus:
     - onex.evt.omnimarket.delegate-skill-admission-decided.v1
     # The in-process port's gate decision per attempt; appended so the entries
     # above keep their positions.
-    - onex.evt.omnibase-infra.quality-gate-result.v1
+    - onex.evt.omnimarket.quality-gate-record.v1
     # OMN-26220: the harness-execute command this node's runtime dispatch port produces.
     - onex.cmd.omnimarket.delegation-harness-execute.v1
+
+# The gate record moved off the gate-result topic (OMN-18925). The broker reconcile gives every
+# login holding WRITE or DESCRIBE on `from` the same row on `to`, additions only.
+broker_acl_write_moves:
+  - {from: onex.evt.omnibase-infra.quality-gate-result.v1, to: onex.evt.omnimarket.quality-gate-record.v1}
 
 # OMN-26220: the runtime dispatch port produces the harness-execute command and reads the
 # handler's result; the consuming node declares its own READ and result WRITE grants.
@@ -639,6 +645,9 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.delegation-harness-execute.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-harness-completed.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-harness-completed.v1, operation: DESCRIBE}
+      # OMN-18925: the gate record the in-process port publishes, on its own topic.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.quality-gate-record.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.quality-gate-record.v1, operation: DESCRIBE}
 
 terminal_event: onex.evt.omnimarket.delegate-skill-completed.v1
 
@@ -655,8 +664,8 @@ published_events:
   - event_type: DelegateSkillAdmissionDecided
     topic: onex.evt.omnimarket.delegate-skill-admission-decided.v1
     description: Admission decision for one client call, with the effective mode, before any dispatch.
-  - event_type: omnibase-infra.quality-gate-result
-    topic: onex.evt.omnibase-infra.quality-gate-result.v1
+  - event_type: omnimarket.quality-gate-record
+    topic: onex.evt.omnimarket.quality-gate-record.v1
     description: The checks one in-process gate decision evaluated, skipped and failed, and the rule that decided.
   - event_type: omnimarket.delegation-harness-execute
     topic: onex.cmd.omnimarket.delegation-harness-execute.v1

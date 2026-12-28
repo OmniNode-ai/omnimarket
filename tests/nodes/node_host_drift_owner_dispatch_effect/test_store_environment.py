@@ -8,12 +8,23 @@ The seam is store entry -> the node's overlay -> the preparer's environment -> t
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
 from pydantic import SecretStr, ValidationError
 
+from omnimarket.handlers.handler_host_profile import parse_host_profile
+from omnimarket.handlers.handler_host_shell import HandlerHostShell
+from omnimarket.models.model_host_profile import (
+    ModelHostDriftCheckRequest,
+    ModelHostProfile,
+)
+from omnimarket.nodes.node_host_drift_check_effect import runtime_host_drift_check
+from omnimarket.nodes.node_host_drift_check_effect.handlers.handler_host_drift_check import (
+    HandlerHostDriftCheck,
+)
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.runtime_adapters import (
     LaneBriefPreparer,
 )
@@ -268,3 +279,222 @@ def test_the_runtime_backend_of_an_overlay_naming_no_claude_dir_variable_builds_
         build_handler(
             changed, root=tmp_path, environ=environ, store=FakeStore({ENV: PLANTED})
         )
+
+
+# The watcher's environment (OMN-24239): a half installed package there stopped a watcher and nothing named it.
+
+
+def _local_shell(profile: ModelHostProfile, script: str) -> str:
+    """The measurement script on this machine, against the fake registry root; the real host is never read."""
+    return subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, check=True
+    ).stdout
+
+
+def _watcher_host(root: Path, **declared: str) -> ModelHostProfile:
+    return ModelHostProfile.model_validate(
+        {
+            "host": "h-example",
+            "registry_root": str(root),
+            "python": "python3",
+            "git_remote_template": "https://example.invalid/{repo}.git",
+            "clones": [],
+            **declared,
+        }
+    )
+
+
+def _venv(root: Path, *records: tuple[str, ...]) -> Path:
+    """A fake environment: an interpreter, and one install record per tuple (its name, then the files it has)."""
+    venv = root / "market/.venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin/python").touch(mode=0o755)
+    site = venv / "lib/python3.12/site-packages"
+    site.mkdir(parents=True)
+    for name, *files in records:
+        (site / name).mkdir()
+        for file in files:
+            (site / name / file).touch()
+    return venv
+
+
+def _findings(profile: ModelHostProfile) -> list[tuple[str, str]]:
+    result = HandlerHostDriftCheck(HandlerHostShell(_local_shell)).handle(
+        ModelHostDriftCheckRequest(profile=profile)
+    )
+    return [
+        (f.kind.value, f.subject)
+        for f in result.findings
+        if f.kind.value in {"damaged_package", "missing_venv"}
+    ]
+
+
+def test_a_half_installed_package_in_the_watchers_environment_is_drift(
+    tmp_path: Path,
+) -> None:
+    venv = _venv(
+        tmp_path,
+        ("whole-1.0.dist-info", "METADATA", "RECORD"),
+        ("half-2.0.dist-info", "METADATA"),
+        ("bare-3.0.dist-info",),
+    )
+    found = _findings(_watcher_host(tmp_path, watcher_venv="$OMNI_HOME/market/.venv"))
+    assert found == [
+        ("damaged_package", f"{venv}: bare-3.0.dist-info lacks METADATA"),
+        ("damaged_package", f"{venv}: bare-3.0.dist-info lacks RECORD"),
+        ("damaged_package", f"{venv}: half-2.0.dist-info lacks RECORD"),
+    ]
+
+
+def test_a_whole_watcher_environment_is_not_drift(tmp_path: Path) -> None:
+    _venv(tmp_path, ("whole-1.0.dist-info", "METADATA", "RECORD"))
+    declared = _watcher_host(tmp_path, watcher_venv="$OMNI_HOME/market/.venv")
+    assert _findings(declared) == []
+
+
+def test_a_declared_watcher_environment_with_no_interpreter_is_missing(
+    tmp_path: Path,
+) -> None:
+    declared = _watcher_host(tmp_path, watcher_venv="$OMNI_HOME/market/.venv")
+    assert _findings(declared) == [("missing_venv", f"{tmp_path}/market/.venv")]
+
+
+def test_a_host_that_names_no_watcher_environment_is_not_checked_for_one(
+    tmp_path: Path,
+) -> None:
+    _venv(tmp_path, ("half-2.0.dist-info", "METADATA"))
+    assert _findings(_watcher_host(tmp_path)) == []
+
+
+def test_an_interpreter_that_cannot_be_executed_is_a_missing_venv(
+    tmp_path: Path,
+) -> None:
+    venv = _venv(tmp_path)
+    (venv / "bin/python").chmod(0o644)
+    declared = _watcher_host(tmp_path, watcher_venv="$OMNI_HOME/market/.venv")
+    assert _findings(declared) == [("missing_venv", str(venv))]
+
+
+def test_a_damaged_package_under_any_python_version_is_drift(tmp_path: Path) -> None:
+    venv = _venv(tmp_path)
+    (venv / "lib/python3.13/site-packages/half-2.0.dist-info").mkdir(parents=True)
+    ((venv / "lib/python3.13/site-packages/half-2.0.dist-info") / "METADATA").touch()
+    found = _findings(_watcher_host(tmp_path, watcher_venv="$OMNI_HOME/market/.venv"))
+    assert found == [("damaged_package", f"{venv}: half-2.0.dist-info lacks RECORD")]
+
+
+def test_a_directory_does_not_count_as_metadata_or_record(tmp_path: Path) -> None:
+    venv = _venv(tmp_path, ("hollow-1.0.dist-info",))
+    record = venv / "lib/python3.12/site-packages/hollow-1.0.dist-info"
+    (record / "METADATA").mkdir()
+    (record / "RECORD").mkdir()
+    found = _findings(_watcher_host(tmp_path, watcher_venv="$OMNI_HOME/market/.venv"))
+    assert found == [
+        ("damaged_package", f"{venv}: hollow-1.0.dist-info lacks METADATA"),
+        ("damaged_package", f"{venv}: hollow-1.0.dist-info lacks RECORD"),
+    ]
+
+
+def test_a_watcher_environment_under_a_path_with_a_space_is_measured(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "registry root"
+    venv = _venv(root, ("half-2.0.dist-info", "METADATA"))
+    found = _findings(_watcher_host(root, watcher_venv="$OMNI_HOME/market/.venv"))
+    assert found == [("damaged_package", f"{venv}: half-2.0.dist-info lacks RECORD")]
+
+
+def test_damaged_packages_are_listed_in_a_stable_order(tmp_path: Path) -> None:
+    def unordered(profile: ModelHostProfile, script: str) -> str:
+        return "K\tzeta lacks RECORD\nK\talpha lacks RECORD\n"
+
+    measured = HandlerHostShell(unordered).measure(_watcher_host(tmp_path))
+    assert measured.damaged_packages == ("alpha lacks RECORD", "zeta lacks RECORD")
+
+
+def test_a_watcher_environment_that_is_also_a_clones_venv_is_missing_once(
+    tmp_path: Path,
+) -> None:
+    declared = _watcher_host(
+        tmp_path,
+        clones=[
+            {
+                "repo": "example/market",
+                "ref": "main",
+                "path": "$OMNI_HOME/market",
+                "venv": True,
+            }
+        ],
+        watcher_venv="$OMNI_HOME/market/.venv",
+    )
+    assert _findings(declared) == [("missing_venv", f"{tmp_path}/market/.venv")]
+
+
+def _profiles_file(root: Path) -> Path:
+    """A profiles file for one host; the unit prefix matches no unit of the machine that runs the test."""
+    path = root / "profiles.yaml"
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "hosts": {
+                    "h-example": {
+                        "registry_root": str(root),
+                        "python": "python3",
+                        "git_remote_template": "https://example.invalid/{repo}.git",
+                        "unit_prefix": "zz-no-such-unit-",
+                        "watcher_venv": "$OMNI_HOME/market/.venv",
+                        "clones": [],
+                    }
+                }
+            }
+        )
+    )
+    return path
+
+
+def test_the_profiles_loader_keeps_the_declared_watcher_environment(
+    tmp_path: Path,
+) -> None:
+    profile = parse_host_profile(_profiles_file(tmp_path).read_text(), "h-example")
+    assert profile.watcher_venv == "$OMNI_HOME/market/.venv"
+
+
+@pytest.mark.parametrize(
+    ("files", "code", "lines"),
+    [
+        (
+            ("METADATA",),
+            1,
+            [
+                "DRIFT h-example damaged_package {venv}: half-2.0.dist-info lacks RECORD",
+                "VERDICT h-example: DRIFTED findings=1",
+            ],
+        ),
+        (("METADATA", "RECORD"), 0, ["VERDICT h-example: IN_SYNC findings=0"]),
+    ],
+)
+def test_the_check_command_judges_the_declared_watcher_environment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    files: tuple[str, ...],
+    code: int,
+    lines: list[str],
+) -> None:
+    venv = _venv(tmp_path, ("half-2.0.dist-info", *files))
+    # A systemctl that lists no unit, so the verdict does not depend on the test machine's service manager.
+    (tmp_path / "stubs").mkdir()
+    (tmp_path / "stubs/systemctl").write_text("#!/bin/sh\nexit 0\n")
+    (tmp_path / "stubs/systemctl").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}/stubs{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(
+        runtime_host_drift_check,
+        "HandlerHostShell",
+        lambda: HandlerHostShell(_local_shell),
+    )
+    profiles = _profiles_file(tmp_path)
+    argv = ["--host", "h-example", "--profiles", str(profiles), "--local"]
+    assert runtime_host_drift_check.main(argv) == code
+    assert capsys.readouterr().out.splitlines() == [
+        line.format(venv=venv) for line in lines
+    ]

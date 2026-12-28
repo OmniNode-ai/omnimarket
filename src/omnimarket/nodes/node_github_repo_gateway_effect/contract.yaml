@@ -222,6 +222,11 @@ github_identity:
     branch_protection: "Administration: Read-only (repository)"
     code_scanning_alerts: "Code scanning alerts: Read-only (repository)"
 
+# OMN-20912: the most pages of 100 status contexts one ci_checks or pr_status
+# read follows on a head; past it the answer is unread, never green.
+check_rollup:
+  max_context_pages: 50
+
 secrets:
   # GitHub token is contract-declared so the token resolver reads the ref name
   # from here — not a bare source literal. Value is resolved at the effect
