@@ -100,6 +100,8 @@ class ModelFloorBackfillRequest(BaseModel):
     #: The newest CLAIM of each remote lane, and those whose lane still runs, for the host alarm (OMN-28116 AC15).
     remote_claims: tuple[ModelOpenClaim, ...] = ()
     running_claims: tuple[ModelOpenClaim, ...] = ()
+    #: The umbrella ticket set the pass read, which the floor step's own process uses (OMN-28116).
+    umbrella_tickets: tuple[str, ...] | None = None
 
 
 class ModelFloorSnapshot(BaseModel):

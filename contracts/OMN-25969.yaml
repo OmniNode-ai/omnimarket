@@ -5,6 +5,7 @@ summary: omnibase_core#2346 made the receipt gate count config/test_file_duratio
   its first dev-merge tag is dev-20261120161913-d3ba14c48d02. This contract covers AC3 in omnimarket, the
   caller pin. AC1 and AC2 are proved by omnibase_core's own contract. The omnimarket#6429 dod-verify readback
   named in AC3 is read after this pin merges.
+delivers: [AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -19,6 +20,14 @@ requirements:
       receipt-gate.yml at dev-20261120161913-d3ba14c48d02 or a later dev-merge tag -- falsifier: uv run pytest
       tests/ci/test_receipt_gate_pin_duration_records_omn25969.py -q fails at the merge base, which pins
       dev-20261113222915-b853619df394.'
+- id: req-omn25969-ac4
+  statement: 'omnimarket reads the hosted gate''s tests-only patterns from one module, so tests plus duration
+    records are tests-only.'
+  acceptance:
+  - id: AC4
+    statement: 'AC4: isolated: omnimarket judges a diff of tests plus config/test_file_durations.d records
+      as tests-only by the same single rule the hosted gate reads -- falsifier: uv run pytest tests/unit/test_must_fail_control_duration_records_omn25969.py
+      -q fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The caller pin and the test-side copy of the pin agree and are at or after the first core tag
@@ -41,4 +50,26 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_receipt_gate_pin_duration_records_omn25969.py -q --no-cov -n 0
       -p no:randomly
+    cwd: .
+- id: dod-omn25969-ac4-one-rule
+  description: A diff of a test file, its cited contract and its duration record reads TEST_ONLY_DIFF, a
+    product path still runs the control, and the patterns equal the hosted gate's. Fails at the merge base.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/test_must_fail_control_duration_records_omn25969.py -q
+    cwd: .
+- id: dod-omn25969-integration-proof
+  description: Run the control tests at the pushed revision on a lab worker. It binds no criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket
+      --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25969 --kind test -- env PYTHONDONTWRITEBYTECODE=1
+      uv run --frozen pytest tests/unit/test_must_fail_control_duration_records_omn25969.py -q --no-cov -n
+      0 -p no:randomly'
     cwd: .

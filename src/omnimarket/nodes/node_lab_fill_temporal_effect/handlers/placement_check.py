@@ -34,7 +34,7 @@ _FIX_SITE_RE = re.compile(
 )
 
 
-def _files(clone: Path, base: str, head: str, timeout: int) -> list[str] | None:
+def _files(clone: Path, base: str, head: str, timeout: int | None) -> list[str] | None:
     """Diff local objects only. An unreadable tree is different from an empty change."""
     if not all(re.fullmatch("[0-9a-f]{40}", sha) for sha in (base, head)):
         return None
@@ -78,8 +78,8 @@ class HandlerPlacementCheck:
         child_env: Mapping[str, str] | None = None,
         watcher_state: Path = Path(),
         clone_root: Path = Path(),
-        git_timeout_seconds: int = 0,
-        time_limit_seconds: int = 0,
+        git_timeout_seconds: int | None = None,
+        time_limit_seconds: int | None = None,
         umbrella: Callable[[str], bool] = _unread_umbrella,
         now: Callable[[], datetime] = _utc_now,
     ) -> None:
@@ -94,7 +94,11 @@ class HandlerPlacementCheck:
         self.now = now
 
     def handle(self, request: ModelPlacementCheckRequest) -> ModelPlacementCheckResult:
-        if not self.argv:
+        if (
+            not self.argv
+            or self.git_timeout_seconds is None
+            or self.time_limit_seconds is None
+        ):
             raise PlacementCheckError(
                 "placement check unavailable: no program is bound to this handler"
             )

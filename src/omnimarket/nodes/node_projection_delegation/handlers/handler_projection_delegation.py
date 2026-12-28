@@ -65,6 +65,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 from omnimarket.models.boundary_failure_terminal import (
     acknowledge_boundary_failure_terminal,
 )
+from omnimarket.models.delegation.delegation_caller_lane import caller_lane_refusal
 from omnimarket.models.delegation.quality_bar_evidence import (
     extract_quality_bar_evidence,
 )
@@ -79,6 +80,10 @@ from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection 
 )
 from omnimarket.models.delegation.wire.model_quality_gate import (
     ModelQualityGateResult,
+)
+from omnimarket.models.delegation.wire.model_tests_outcome import ran_untested
+from omnimarket.models.model_harness_backend_call import (
+    HARNESS_NO_MODEL_EXIT_CAUSES,
 )
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     TENANT_OVERLAY_TIER_NAME,
@@ -128,12 +133,14 @@ from omnimarket.nodes.node_projection_delegation.models.model_attempt_reduction 
     reduce_delegation_attempts,
 )
 from omnimarket.nodes.node_projection_delegation.models.model_terminal_precedence import (
+    NOT_REACHED,
     NOT_ROUTED,
     apply_terminal_precedence,
     derived_attempt_id,
     fold_terminal_ownership,
     is_derived_attempt_history,
     is_failure_terminal,
+    keep_undetermined_verdict,
     names_no_model,
     rung_verdict_fill,
     supersedes_handler_failure,
@@ -401,6 +408,8 @@ class ModelProjectionTaskDelegatedEvent(BaseModel):
     # terminal carries no ``backend_id`` (the canonical result has no such field); this is what prices a zero-cost one.
     endpoint_url: str | None = Field(default=None)
     host: str | None = Field(default=None)
+    # OMN-23381: the lane that asked, when the terminal names it.
+    caller_lane: str | None = Field(default=None)
     # OMN-19448: the deciding terminal's stop reason and output truncation.
     finish_reason: str | None = Field(default=None)
     truncated: bool | None = Field(default=None)
@@ -1235,9 +1244,7 @@ class HandlerProjectionDelegation:
                 lineage.lineage_refusal,
             )
         row.update(lineage.row_columns())
-        if not reduction.terminal_ok:
-            # A ladder-proven failure must not project as a passing delegation.
-            row["quality_gate_passed"] = False
+        _stamp_gate_verdict(row, reduction.terminal_ok, event)
         # Same declared-tenant boundary as the canonical terminal path.
         require_tenant_id(row_model.tenant_id, table=TABLE)
         resolved_tenant_uuid = resolve_registry_tenant_uuid_or_none(
@@ -1819,7 +1826,12 @@ def _canonical_result_to_task_delegated_payload(
         "model_name": payload.get("model_used") or "",
         "quality_gate_passed": quality_passed,
         "operational_outcome": payload.get("operational_outcome"),
-        "content_verdict": payload.get("content_verdict"),
+        # OMN-28293: an accepted answer nobody tested is not a usable verdict.
+        "content_verdict": (
+            "undetermined"
+            if quality_passed and ran_untested(payload.get("rule_evaluations"))
+            else payload.get("content_verdict")
+        ),
         # OMN-19448: the terminal's own cause; the converter used to drop it.
         "terminal_failure_cause": payload.get("terminal_failure_cause"),
         # A canonical-only failure must participate in failed-row readbacks,
@@ -1837,6 +1849,7 @@ def _canonical_result_to_task_delegated_payload(
         "backend_id": _blank_to_none(payload.get("backend_id")),
         "endpoint_url": _blank_to_none(payload.get("endpoint_url")),
         "host": _blank_to_none(payload.get("host")),
+        "caller_lane": _blank_to_none(payload.get("caller_lane")),
         "finish_reason": finish_reason,
         "truncated": truncated,
         # Canonical escalation rungs name model_used, not model_id; only an
@@ -2234,7 +2247,7 @@ def _preserve_existing_evidence(
         filters["tenant_id"] = row["tenant_id"]
     existing_rows = db.query(TABLE, filters)
     if not existing_rows:
-        apply_terminal_precedence({}, row)
+        _settle_first_write(row)
         return False
     existing = existing_rows[0]
     # First, while the row holds only this event's own evidence: the merges
@@ -2312,9 +2325,7 @@ def _preserve_existing_evidence(
     ):
         row["compliance_attempts"] = existing["compliance_attempts"]
     _preserve_terminal_failure(existing, row)
-    # OMN-19448: after precedence, so a model inherited from the stored row
-    # never makes an unevidenced handler failure read as evidenced.
-    _preserve_run_attribution(existing, row)
+    _settle_stored_write(existing, row)
     return stored_ran_inference
 
 
@@ -2325,6 +2336,36 @@ def _is_unnamed_model(value: object) -> bool:
         or str(value).strip().lower() in _UNNAMED_MODELS
         or names_no_model(value)
     )
+
+
+def _stamp_gate_verdict(
+    row: dict[str, object],
+    terminal_ok: bool,
+    event: ModelDelegateSkillTerminalProjection,
+) -> None:
+    """Stamp what the attempt ladder and the named tests say about the gate."""
+    if not terminal_ok:
+        # A ladder-proven failure must not project as a passing delegation.
+        row["quality_gate_passed"] = False
+    elif event.quality_gate_passed and ran_untested(event.rule_evaluations):
+        # OMN-28293: the preserve step stores this as undetermined.
+        row["content_verdict"] = "undetermined"
+
+
+def _settle_first_write(row: dict[str, object]) -> None:
+    """Reconcile a row that has no stored predecessor (OMN-19448, OMN-28293)."""
+    apply_terminal_precedence({}, row)
+    keep_undetermined_verdict({}, row)
+
+
+def _settle_stored_write(
+    existing: Mapping[str, object], row: dict[str, object]
+) -> None:
+    """The last merge steps over a stored row; run after every other merge."""
+    # OMN-19448: after precedence, so a model inherited from the stored row
+    # never makes an unevidenced handler failure read as evidenced.
+    _preserve_run_attribution(existing, row)
+    keep_undetermined_verdict(existing, row)
 
 
 def _preserve_run_attribution(
@@ -2442,7 +2483,8 @@ def _stamp_not_routed(
     neither this event nor an earlier one named a model, the row reads
     ``not routed (<cause>)`` for the model and ``not routed`` for the backend and
     host, so a failed run never reads unknown. A run that was routed names its
-    routed model and backend instead and is not touched here.
+    routed model and backend instead; only its blank host may be stamped, with
+    ``no model reached`` (OMN-23381).
 
     OMN-18534: such a run, or one refused before dispatch, made no inference
     call, so its turn count is stamped 0 only when no terminal reported a count
@@ -2469,6 +2511,7 @@ def _stamp_not_routed(
     ):
         row["turn_count"] = 0
     if not not_routed:
+        _stamp_no_model_reached(row)
         return
     reason = str(cause) if not _is_blank(cause) else "no routing decision recorded"
     row["model_name"] = f"{NOT_ROUTED} ({reason})"
@@ -2479,6 +2522,36 @@ def _stamp_not_routed(
     for key in ("backend_id", "host"):
         if _is_blank(row.get(key)):
             row[key] = NOT_ROUTED
+
+
+def _stamp_caller_lane(row: dict[str, object], lane: str | None) -> None:
+    """Store a well-formed caller lane (OMN-23381).
+
+    A terminal with no lane, or a malformed one, names no column.
+    """
+    if lane is not None and caller_lane_refusal(lane) is None:
+        row["caller_lane"] = lane
+
+
+def _stamp_no_model_reached(row: dict[str, object]) -> None:
+    """Say no model was reached where a routed run would name no host (OMN-23381).
+
+    A harness rung has no endpoint, so a call that was refused before any model
+    answered left the host blank. The row keeps the model and backend that were
+    asked and reads ``no model reached (<cause>)`` for the host. A named host, a
+    run that did not fail, or any try that may have reached a model is left alone.
+    """
+    if row.get("terminal_ok") is not False or not _is_blank(row.get("host")):
+        return
+    history = row.get("attempt_history")
+    if not isinstance(history, list) or not history:
+        return
+    causes = [
+        str(attempt.get("failure_class") or "") if isinstance(attempt, Mapping) else ""
+        for attempt in history
+    ]
+    if all(cause in HARNESS_NO_MODEL_EXIT_CAUSES for cause in causes):
+        row["host"] = f"{NOT_REACHED} ({causes[-1]})"
 
 
 def _deciding_rung_stop_reason(rungs: object) -> tuple[str | None, bool | None]:
@@ -2545,6 +2618,7 @@ def _stamp_terminal_trace_and_routing(
     # OMN-26623 AC9: both typed writers (sync and asyncpg) stamp terminals here,
     # before their merge, so the derived attempt history rides the same step.
     _stamp_canonical_attempt_history(row, event)
+    _stamp_caller_lane(row, event.caller_lane)
 
 
 def _nonnegative_int_or_none(value: object) -> int | None:

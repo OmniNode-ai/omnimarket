@@ -40,6 +40,9 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_failed_
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_rollout_scheduled import (
     HandlerLabRolloutScheduled,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_record_proven_build import (
+    HandlerRecordProvenBuild,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelLabRolloutSettings,
 )
@@ -50,6 +53,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.protocols.protocol_lab_r
     ProtocolPinAlarmHold,
     ProtocolProvenBuild,
     ProtocolRollHold,
+    ProtocolRollWait,
 )
 
 
@@ -100,6 +104,29 @@ def load_lab_branch_deploy_settings() -> dict[str, Any]:
     return {str(key): value for key, value in block.items()}
 
 
+def create_record_proven_handler(
+    *,
+    reader: ProtocolLabSettingsReader,
+    runner: ProtocolCommandRunner,
+    proven: ProtocolProvenBuild,
+    clock: Callable[[], datetime] | None = None,
+) -> HandlerRecordProvenBuild | None:
+    """The hand-record handler over the same reads and check a roll uses, or ``None`` with no namespace bound."""
+    keys = load_lab_rollout_keys()
+    namespace = (reader.read(keys["namespace"]) or "").strip()
+    if not namespace:
+        return None
+    ctx = LabRolloutContext(reader, keys, runner)
+    return HandlerRecordProvenBuild(
+        namespace=namespace,
+        registry=ImageTagReader(ctx),
+        workloads=WorkloadReader(ctx),
+        check=DeclaredCheck(ctx),
+        proven=proven,
+        clock=clock or (lambda: datetime.now(UTC)),
+    )
+
+
 def create_handler(
     *,
     reader: ProtocolLabSettingsReader,
@@ -117,6 +144,7 @@ def create_handler(
     alarm_send: Callable[[str], str] | None = None,
     alarm_gate_file: Path | None = None,
     alarm_owner_row: Callable[[str, uuid.UUID], tuple[bool, str]] | None = None,
+    wait: ProtocolRollWait | None = None,
 ) -> HandlerLabRolloutScheduled:
     """The handler with all five ports and its settings read from the store.
 
@@ -187,6 +215,7 @@ def create_handler(
         lag_alarm=lag_alarm,
         runtime_lag_alarm=runtime_lag_alarm,
         alarm=alarm,
+        wait=wait,
     )
     namespace = reader.read(keys["namespace"])
     defaults = dict(config["lab_rollout"])
@@ -220,6 +249,7 @@ def create_handler(
 
 __all__: list[str] = [
     "create_handler",
+    "create_record_proven_handler",
     "load_lab_alarm_channel_settings",
     "load_lab_branch_deploy_settings",
     "load_lab_rollout_keys",

@@ -12,7 +12,17 @@ from omnimarket.models.lab_alarm_delivery import (
     ModelLabAlarmDeliveryRequest,
     ModelLabAlarmDeliveryResult,
 )
+from omnimarket.models.model_host_down import (
+    ModelHostDownReading,
+    ModelHostDownRequest,
+)
 from omnimarket.models.model_repo_write_io import ModelRepoWriteRunner
+from omnimarket.models.work_ledger_query.model_work_ledger_query import (
+    ModelWorkLedgerLateWriter,
+)
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_container_restarts import (
+    ModelPodContainerRead,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby import (
     ModelDbPrimaryReading,
     ModelDbStandbySettings,
@@ -265,23 +275,44 @@ class ProtocolCanaryRunSource(Protocol):
         ...
 
 
-class LedgerUnreadableError(Exception):
-    """The ledger file could not be read, or its tail holds no canonical row."""
+class ProtocolLabHostRow(Protocol):
+    """One row of the lab host table, as far as the host-down condition reads it."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def target(self) -> str: ...
+
+    @property
+    def available(self) -> bool: ...
+
+
+class ProtocolLabHostTable(Protocol):
+    @property
+    def hosts(self) -> Sequence[ProtocolLabHostRow]: ...
+
+
+class ProtocolHostDownCompute(Protocol):
+    def handle(self, request: ModelHostDownRequest) -> ModelHostDownReading:
+        """Each observed host's state under the down rule."""
+        ...
 
 
 class ProjectionUnreadableError(Exception):
     """The projection's newest row could not be read."""
 
 
-class ProtocolLedgerNewestReader(Protocol):
-    def newest(self) -> tuple[datetime, str]:
-        """The timestamp and row type of the ledger's newest canonical row; raises LedgerUnreadableError."""
-        ...
-
-
 class ProtocolProjectionNewestReader(Protocol):
     def newest(self, since: datetime) -> datetime | None:
         """The newest row_ts at or after ``since``, None when there is none; raises ProjectionUnreadableError."""
+        ...
+
+    def late_writers(
+        self, since: datetime, over_seconds: float
+    ) -> tuple[ModelWorkLedgerLateWriter, ...]:
+        """Per writer, the rows stored since ``since`` more than ``over_seconds`` after their own stamp;
+        raises ProjectionUnreadableError."""
         ...
 
 
@@ -329,8 +360,27 @@ class ProtocolContainerRestartReader(Protocol):
         ...
 
 
+class PodsUnreadableError(Exception):
+    """kubectl could not read a namespace's pods, or its answer is not a pod list with containers."""
+
+
+class ProtocolPodRestartReader(Protocol):
+    def read(self, namespace: str, timeout: float) -> tuple[ModelPodContainerRead, ...]:
+        """Every container of the namespace's pods, or raise PodsUnreadableError; never an empty tuple."""
+
+
 class JobsUnreadableError(Exception):
     """The cluster could not answer for a namespace, or the answer is not a Kubernetes Job list."""
+
+
+class NotReadyBoundUnreadableError(Exception):
+    """The settings store gave no bound for the deployment-not-ready condition; the message names the key."""
+
+
+class ProtocolDeploymentReader(Protocol):
+    def read_deployments(self, namespace: str, timeout: float) -> str:
+        """The namespace's Deployments as one ``kubectl get deployments -o json`` document, or raise JobsUnreadableError."""
+        ...
 
 
 class ProtocolJobReader(Protocol):
@@ -507,13 +557,14 @@ __all__ = [
     "JobsUnreadableError",
     "K3sDatastoreUnreadableError",
     "LaneDispatchError",
-    "LedgerUnreadableError",
     "ListenerRefusedError",
     "ListenerUnresolvableError",
     "ManifestUnreachableError",
     "ManifestUnreadableError",
     "NodeKubeletUnreadableError",
+    "NotReadyBoundUnreadableError",
     "OpenPrsUnreadableError",
+    "PodsUnreadableError",
     "ProjectionUnreadableError",
     "ProtocolAlarmDelivery",
     "ProtocolCanaryRunSource",
@@ -523,6 +574,7 @@ __all__ = [
     "ProtocolDbPrimaryReader",
     "ProtocolDbStandbySettingsSource",
     "ProtocolDeliveredShaSource",
+    "ProtocolDeploymentReader",
     "ProtocolDevImageSource",
     "ProtocolDigestStore",
     "ProtocolEffectsGroupReader",
@@ -531,18 +583,21 @@ __all__ = [
     "ProtocolHandoffRowReader",
     "ProtocolHeartbeatSource",
     "ProtocolHeldStateStore",
+    "ProtocolHostDownCompute",
     "ProtocolHouseRouteRowReader",
     "ProtocolHygieneLastRunSource",
     "ProtocolJobReader",
     "ProtocolK3sDatastoreReader",
+    "ProtocolLabHostRow",
+    "ProtocolLabHostTable",
     "ProtocolLabPassReceiptSource",
     "ProtocolLaneDispatcher",
-    "ProtocolLedgerNewestReader",
     "ProtocolListenerProbe",
     "ProtocolManifestCache",
     "ProtocolManifestSource",
     "ProtocolNodeKubeletReader",
     "ProtocolOpenPrReader",
+    "ProtocolPodRestartReader",
     "ProtocolProjectionNewestReader",
     "ProtocolQueuedJobReader",
     "ProtocolRestartBoundSource",

@@ -37,7 +37,12 @@ from omnimarket.cloud.model_cloud_delegation import (
 from omnimarket.cloud.transport_cloud_delegation import TransportCloudDelegation
 from omnimarket.handlers import task_context
 from omnimarket.handlers.gateway_prompt import TOO_LONG
-from omnimarket.handlers.task_context import ChosenFile, Exchange, TaskContext
+from omnimarket.handlers.task_context import (
+    ChosenFile,
+    Exchange,
+    Passage,
+    TaskContext,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -1514,6 +1519,23 @@ def test_ac201_an_earlier_answer_is_measured_as_the_gateway_measures_it(
     assert "first" in sent.prompt
     assert "second" in sent.prompt
     assert task_context.LEFT_OUT not in sent.output
+
+
+@pytest.mark.parametrize("limit", [None, 2_000])
+@pytest.mark.parametrize("mark", ["", "[pasted 40 lines]"], ids=["ac208", "ac207"])
+def test_a_text_that_came_with_the_task_goes_to_the_cloud(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mark: str, limit: int | None
+) -> None:
+    """Piped in or pasted, whole, and before the earlier tasks when room is short."""
+    text = "".join(f"line {number} of the log\n" for number in range(40))
+    along = TaskContext(
+        (Exchange("first", "word " * 300),), texts=(Passage(text, mark),)
+    )
+    monkeypatch.setattr(task_context, "given", lambda: along)
+    sent = _sent_with_a_limit(tmp_path, limit)
+    assert sent.exit_code == 0, sent.output
+    assert text.strip() in sent.prompt
+    assert ("word word" in sent.prompt) is (limit is None)
 
 
 def test_ac202_a_chosen_file_is_never_left_out_in_silence(

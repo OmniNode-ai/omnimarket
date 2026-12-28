@@ -46,20 +46,16 @@ from __future__ import annotations
 import copy
 import os
 import re
-import ssl
 import subprocess
 import sys
 import threading
-import time
-import urllib.request
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
-from http.client import IncompleteRead
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 
 import pytest
 import yaml
@@ -92,6 +88,7 @@ from omnimarket.handlers.handler_wire_consumer_pin import (
     consumer_files,
 )
 from omnimarket.models.model_wire_consumer_pin import ModelWireConsumerPinRequest
+from tests.ci.outside_download import download_outside_file
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -116,10 +113,6 @@ READINESS_HOME = "src/omnimarket/models/evidence_pipeline/wire/types.py"
 READINESS_HOME_COMMIT = "ebb006955dd0301ecbd29974fa321682c359f5f8"
 #: Where the CI gate step reads each consumer's own pin files from, per consumer.
 CONSUMER_PIN_URL = "https://raw.githubusercontent.com/OmniNode-ai/{consumer}/dev/{name}"
-#: The waits before each further try of one pin file download: eight, growing.
-PIN_FETCH_WAITS_S = (1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0)
-#: The answers of a file host that is briefly unable to serve.
-TRANSIENT_PIN_FETCH_CODES = frozenset({429, 500, 502, 503, 504})
 WIRE_MODULE_DOTTED = "omnimarket.models.delegation.wire.model_delegate_skill_request"
 READINESS_HOME_MODULE = "omnimarket.models.evidence_pipeline.wire.types"
 READINESS_IMPORTER = "src/omnimarket/events/runtime_deployment.py"
@@ -1527,40 +1520,9 @@ def _fetch_consumer_pin_files(consumer: str, into: Path) -> tuple[Path, Path]:
     for name in ("pyproject.toml", "uv.lock"):
         target = into / f"{consumer}.{name}"
         url = CONSUMER_PIN_URL.format(consumer=consumer, name=name)
-        target.write_bytes(_download_pin_file(url))
+        target.write_bytes(download_outside_file(url))
         paths.append(target)
     return paths[0], paths[1]
-
-
-def _download_pin_file(url: str) -> bytes:
-    """One pin file, tried again past a short outage of the file host.
-
-    A passing answer (``TRANSIENT_PIN_FETCH_CODES``) or a lost connection is tried
-    again after each wait in ``PIN_FETCH_WAITS_S``. Every other failure, and the
-    last one, is raised as it came, with a note naming the address.
-    """
-    waits = iter(PIN_FETCH_WAITS_S)
-    while True:
-        try:
-            with urllib.request.urlopen(url, timeout=60) as response:
-                body: bytes = response.read()
-                return body
-        except (OSError, IncompleteRead) as exc:
-            wait = next(waits, None) if _is_transient_fetch_failure(exc) else None
-            if wait is None:
-                exc.add_note(f"pin file address: {url}")
-                raise
-            time.sleep(wait)
-
-
-def _is_transient_fetch_failure(exc: BaseException) -> bool:
-    """Whether another request may be answered where this one was not."""
-    if isinstance(exc, HTTPError):
-        return exc.code in TRANSIENT_PIN_FETCH_CODES
-    cause = exc.reason if isinstance(exc, URLError) else exc
-    return isinstance(
-        cause, (ConnectionError, TimeoutError, IncompleteRead, ssl.SSLEOFError)
-    )
 
 
 def _assert_every_required_consumers_pinned_tag_imports(

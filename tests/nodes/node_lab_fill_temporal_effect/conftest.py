@@ -38,6 +38,17 @@ def _queue_limits(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _resend_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """queue-place reads each line's newest TERMINAL from the ledger store; here the store holds none (OMN-28304)."""
+    monkeypatch.setattr(
+        runtime_lane_queue_fill,
+        "resend_reader",
+        lambda *_: None,
+        raising=False,
+    )
+
+
+@pytest.fixture(autouse=True)
 def _placement_clear(monkeypatch: pytest.MonkeyPatch) -> None:
     """The placement check answers clear; test_intake_placement_parity turns this off."""
 

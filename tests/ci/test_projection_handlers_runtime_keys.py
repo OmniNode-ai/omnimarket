@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""OMN-28344: three projection handlers accept the runtime's injected keys.
+"""OMN-28344: projection handlers accept the runtime's injected keys.
 
 The runtime's projection arm hands ``handle`` the payload plus every key in
 ``RUNTIME_INJECTED_KEYS``. Each handler must write what it writes for the bare
@@ -10,14 +10,20 @@ record.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import pytest
+from omnibase_infra.runtime.auto_wiring import handler_wiring
+from omnibase_infra.runtime.auto_wiring.discovery import discover_contracts_from_paths
+from pydantic import BaseModel, ConfigDict, ValidationError
 
+from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
 from omnimarket.models.evidence_pipeline.wire.model_evidence_validation_result import (
     ModelEvidenceValidationResult,
 )
@@ -35,6 +41,7 @@ from omnimarket.nodes.node_projection_delegation_capability_map.lab_run import (
 )
 from omnimarket.projection.handler_shim import RUNTIME_INJECTED_KEYS
 from omnimarket.projection.protocol_database import InmemoryDatabaseAdapter
+from omnimarket.projection.runner import BaseProjectionRunner
 from tests.node_overlay_support import CAPABILITY_MAP_OVERLAY, install_node_overlay
 
 pytestmark = pytest.mark.unit
@@ -216,3 +223,186 @@ def test_evidence_dashboard_reducer_accepts_runtime_keys() -> None:
 
     assert _written(bare_db)
     assert _written(injected_db) == _written(bare_db)
+
+
+_NODES = Path(__file__).resolve().parents[2] / "src" / "omnimarket" / "nodes"
+
+# Projection-arm handlers this test cannot construct with no argument, so it
+# cannot hand them a record. Entries only leave.
+_CANNOT_CONSTRUCT = frozenset(
+    {
+        "consumer_flow_stall_alert_effect:HandlerConsumerFlowStallAlert",
+        "node_delegation_routing_reducer:HandlerRoutingIntent",
+        "node_llm_delegation_call_effect:HandlerDelegationTarget",
+        "node_llm_delegation_call_effect:HandlerLabJobDelegation",
+        "node_llm_delegation_call_effect:HandlerTenantInferenceIntent",
+    }
+)
+
+
+def _projection_handlers() -> tuple[list[tuple[str, Any, tuple[str, ...]]], set[str]]:
+    """Every handler the runtime wires to its projection arm, and the unbuildable.
+
+    The runtime's own rule: a contract with ``db_io.db_tables`` and no
+    ``state_io``, for each routed handler that is not a typed def-B handler.
+    """
+    manifest = discover_contracts_from_paths(sorted(_NODES.glob("*/contract.yaml")))
+    assert not manifest.errors
+    built: list[tuple[str, Any, tuple[str, ...]]] = []
+    unbuildable: set[str] = set()
+    for contract in manifest.contracts:
+        if contract.db_io is None or not contract.db_io.db_tables:
+            continue
+        if handler_wiring._read_state_io(contract.contract_path):
+            continue
+        routing = contract.handler_routing
+        refs = (
+            {(e.handler.module, e.handler.name) for e in routing.handlers}
+            if routing
+            else set()
+        )
+        topics = (
+            tuple(contract.event_bus.subscribe_topics) if contract.event_bus else ()
+        )
+        for module, name in sorted(refs):
+            label = f"{contract.name}:{name}"
+            try:
+                handler = handler_wiring._import_handler_class(module, name)()
+            except Exception:
+                unbuildable.add(label)
+                continue
+            if handler_wiring._typed_def_b_input_model(handler) is None:
+                built.append((label, handler, topics))
+    return built, unbuildable
+
+
+class _AnyStore(InmemoryDatabaseAdapter):
+    """Answers every call a runner makes on its own database, holding nothing."""
+
+    async def connect(self) -> None:
+        return None
+
+    async def close(self) -> None:
+        return None
+
+    async def execute(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        return []
+
+    async def fetch(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        return []
+
+
+def _bind_fake_databases(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let a runner that opens its own database reach its parsing."""
+
+    async def _no_op(self: object) -> None:
+        return None
+
+    monkeypatch.setenv("OMNIDASH_ANALYTICS_DB_URL", "postgresql://unused@localhost/db")
+    for method in ("connect", "close", "execute", "execute_in_transaction"):
+        monkeypatch.setattr(
+            AsyncpgAdapter,
+            method,
+            getattr(_AnyStore, method, _AnyStore.execute),
+            raising=False,
+        )
+    monkeypatch.setattr(BaseProjectionRunner, "_connect_standalone_databases", _no_op)
+    monkeypatch.setattr(BaseProjectionRunner, "_close_standalone_databases", _no_op)
+
+    def _own_database(runner: BaseProjectionRunner, *_: object, **__: object) -> Any:
+        return runner.db
+
+    monkeypatch.setattr(BaseProjectionRunner, "db_for", _own_database)
+
+
+def _refused_keys(error: BaseException | None) -> set[str]:
+    """Injected keys a validation error anywhere in the chain calls extra."""
+    refused: set[str] = set()
+    while error is not None:
+        if isinstance(error, ValidationError):
+            refused |= {
+                str(part)
+                for detail in error.errors()
+                if detail["type"] in {"extra_forbidden", "unexpected_keyword_argument"}
+                for part in detail["loc"]
+                if part in RUNTIME_INJECTED_KEYS
+            }
+        if isinstance(error, TypeError) and "unexpected keyword argument" in str(error):
+            refused |= {k for k in RUNTIME_INJECTED_KEYS if f"'{k}'" in str(error)}
+        error = error.__cause__ or error.__context__
+    return refused
+
+
+def _logged_refusals(messages: list[str]) -> set[str]:
+    """Injected keys a handler that swallows its validation error named in a log."""
+    return {
+        key
+        for message in messages
+        for key in RUNTIME_INJECTED_KEYS
+        if f"{key}\n  Extra inputs are not permitted" in message
+    }
+
+
+def _refusals(
+    handler: Any, topics: tuple[str, ...], caplog: pytest.LogCaptureFixture
+) -> set[str]:
+    """Hand ``handler`` the injected record once per subscribed topic."""
+    refused: set[str] = set()
+    for topic in topics or ("",):
+        delivery = _injected(InmemoryDatabaseAdapter())
+        delivery["_topic"] = topic
+        delivery["_event_type"] = handler_wiring._derive_projection_event_type(
+            topic, None, topics
+        )
+        caplog.clear()
+        try:
+            result = handler.handle(delivery)
+            if inspect.isawaitable(result):
+                asyncio.run(asyncio.wait_for(result, timeout=20))
+        except Exception as error:
+            # Any other failure is the thin record's, not a refused key.
+            refused |= _refused_keys(error)
+        refused |= _logged_refusals(
+            [
+                f"{r.getMessage()} {r.exc_info[1] if r.exc_info else ''}"
+                for r in caplog.records
+            ]
+        )
+    return refused
+
+
+def test_every_projection_handler_accepts_runtime_keys(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _bind_fake_databases(monkeypatch)
+    # The stall alert builds only where this names a database; hold one reading.
+    monkeypatch.delenv("OMNINODE_INTERNAL_DB_URL", raising=False)
+    caplog.set_level(logging.DEBUG)
+    handlers, unbuildable = _projection_handlers()
+
+    refused = {
+        label: sorted(keys)
+        for label, handler, topics in handlers
+        if (keys := _refusals(handler, topics, caplog))
+    }
+
+    assert refused == {}
+    assert handlers
+    assert unbuildable == _CANNOT_CONSTRUCT
+
+
+def test_every_projection_handler_check_sees_a_refusing_handler(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class _Strict(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+    class _Refusing:
+        def handle(self, input_data: dict[str, object]) -> None:
+            _Strict.model_validate({k: v for k, v in input_data.items() if k != "_db"})
+
+    assert _refusals(
+        _Refusing(), ("onex.evt.a.b.v1",), caplog
+    ) == (  # onex-topic-allow: test value
+        set(RUNTIME_INJECTED_KEYS) - {"_db"}
+    )

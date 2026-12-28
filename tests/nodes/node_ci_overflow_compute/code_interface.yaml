@@ -1,0 +1,154 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Declared interface of node_ci_overflow_compute, in the shape of ModelCodeInterface (OMN-28667).
+# Names, signatures, field order and meaning only. All records are frozen pydantic models that
+# refuse unknown fields; every datetime carries a time zone. A StrEnum member's value is its
+# name in lower case. No field of ModelOverflowLimits or of its sub-records has a default,
+# except that host_pressure_bar may be None. The package omnimarket.models.ci_overflow exports
+# every record and enum named below.
+summary: >
+  The pure decision of the test overflow. One request carries the question, the readings and the
+  limits; one decision comes back. No outside work, no clock read, nothing kept between calls.
+names:
+  - name: EnumOverflowMode
+    signature: "class EnumOverflowMode(StrEnum): OFF, SHADOW, ON"
+    requirement: The stored switch of the overflow.
+    node_kind: compute
+    path: src/omnimarket/models/ci_overflow/enum_overflow_mode.py
+  - name: EnumOverflowSignal
+    signature: "class EnumOverflowSignal(StrEnum): OVER, FREE, UNKNOWN"
+    requirement: What one reading says.
+    node_kind: compute
+    path: src/omnimarket/models/ci_overflow/enum_overflow_signal.py
+  - name: EnumOverflowRead
+    signature: "class EnumOverflowRead(StrEnum): COMPLETE, CUT, FAILED"
+    requirement: How far the reading of the waiting runs got.
+    node_kind: compute
+    path: src/omnimarket/models/ci_overflow/enum_overflow_read.py
+  - name: EnumOverflowReason
+    signature: >
+      class EnumOverflowReason(StrEnum): SWITCHED_OFF, SETTINGS_UNUSABLE, JOB_NOT_APPROVED,
+      TRIGGER_NOT_APPROVED, RUNNERS_FREE, READING_UNKNOWN, DAY_LIMIT, SHADOW_ONLY, NO_DECISION,
+      MACHINES_OVERLOADED, RUNS_HELD_UP, OVERLOADED_AND_HELD_UP, START_REFUSED, START_TOO_LATE,
+      FINISH_TOO_LATE, NO_RESULT, NO_REPORT, SUPERSEDED, CALLER_GONE
+    requirement: Why a question is answered as it is.
+    node_kind: compute
+    path: src/omnimarket/models/ci_overflow/enum_overflow_reason.py
+  - name: ModelOverflowAsk
+    signature: >
+      ask_id: UUID; repository: str; job_key: str; pull_request: int; workflow_run_id: int;
+      workflow_run_attempt: int; asked_at: datetime; is_pull_request: bool;
+      is_same_repository: bool; is_draft: bool; ref: str; head_commit: str; tested_commit: str
+    requirement: One waiting job's question. The two commits are 40 hex characters.
+    node_kind: compute
+    path: src/omnimarket/models/ci_overflow/model_overflow_ask.py
+  - name: ModelOverflowJob
+    signature: "repository: str; job_key: str; workflow_file: str; report_prefix: str"
+    requirement: One approved job.
+    node_kind: compute
+    path: src/omnimarket/models/ci_overflow/model_overflow_job.py
+  - name: ModelOverflowWorkflowLimits
+    signature: >
+      sleep_seconds: int; question_limit_seconds: int; limit_minutes: int;
+      stop_margin_minutes: int; outside_limit_minutes: int
+    requirement: >
+      The numbers of the group workflow. sleep_seconds and question_limit_seconds are above 0;
+      stop_margin_minutes is 1 or more.
+    node_kind: compute
+    path: src/omnimarket/models/ci_overflow/model_overflow_workflow_limits.py
+  - name: ModelOverflowLimits
+    signature: >
+      mode: EnumOverflowMode; jobs: tuple[ModelOverflowJob, ...]; runner_hosts: tuple[str, ...];
+      host_load_bar: float; host_pressure_bar: float | None; min_overloaded_hosts: int;
+      overload_hold_seconds: int; host_reading_max_age_seconds: int; held_up_minutes: int;
+      held_up_oldest_minutes: int; held_up_runs: int; outside_runs_per_day: int;
+      start_limit_seconds: int; finish_limit_seconds: int; caller_gone_seconds: int;
+      outside_lifetime_minutes: int; look_every_seconds: int; price_micro_usd_per_minute: int;
+      keep_minutes: int; workflow: ModelOverflowWorkflowLimits
+    requirement: >
+      The settings overlay ci_overflow, validated as a whole. Repository and job key together are
+      unique in jobs; report_prefix is unique. runner_hosts is unique and not empty.
+      host_load_bar and host_pressure_bar are above 0. min_overloaded_hosts is 1 up to the number
+      of runner hosts. overload_hold_seconds is 0 or more. host_reading_max_age_seconds,
+      held_up_minutes, start_limit_seconds, finish_limit_seconds are above 0.
+      held_up_oldest_minutes is above held_up_minutes. held_up_runs is 1 or more.
+      outside_runs_per_day is 0 to 100. caller_gone_seconds is above twice the sum of
+      workflow.sleep_seconds and workflow.question_limit_seconds. outside_lifetime_minutes is
+      more than a day plus workflow.outside_limit_minutes plus the start limit.
+      look_every_seconds is 60 or more. price_micro_usd_per_minute is 0 or more. keep_minutes is
+      longer than the start limit. workflow.limit_minutes is at least twice the stop margin plus
+      twice the start limit plus the finish limit plus three looks plus one sleep and one
+      question. workflow.outside_limit_minutes is at least the finish limit.
+    node_kind: compute
+    path: src/omnimarket/models/ci_overflow/model_overflow_limits.py
+  - name: ModelOverflowHost
+    signature: "host: str; is_over: bool; seen_at: datetime"
+    requirement: One host's latest reading, already judged against the bars.
+    node_kind: compute
+    path: src/omnimarket/models/ci_overflow/model_overflow_host.py
+  - name: ModelOverflowLoad
+    signature: >
+      hosts: tuple[ModelOverflowHost, ...]; overtaxed_since: datetime | None;
+      last_recovery_at: datetime | None
+    requirement: The host readings and since when they have been overtaxed.
+    node_kind: compute
+    path: src/omnimarket/models/ci_overflow/model_overflow_load.py
+  - name: ModelOverflowBacklog
+    signature: "read: EnumOverflowRead; held_up_runs: int | None"
+    requirement: The waiting runs. held_up_runs is missing exactly when read is FAILED.
+    node_kind: compute
+    path: src/omnimarket/models/ci_overflow/model_overflow_backlog.py
+  - name: ModelOverflowDecision
+    signature: >
+      ask_id: UUID; goes: bool; reason: EnumOverflowReason; job: ModelOverflowJob | None;
+      overload: EnumOverflowSignal; held_up: EnumOverflowSignal; day_limit: int;
+      overtaxed_since: datetime | None
+    requirement: >
+      The answer. overtaxed_since is copied from the load it was decided on; day_limit is the
+      limit in force.
+    node_kind: compute
+    path: src/omnimarket/models/ci_overflow/model_overflow_decision.py
+  - name: ModelOverflowDecisionRequest
+    signature: >
+      ask: ModelOverflowAsk; backlog: ModelOverflowBacklog; load: ModelOverflowLoad;
+      runs_today: int; limits: ModelOverflowLimits; now: datetime
+    requirement: Everything one decision is made from.
+    node_kind: compute
+    path: src/omnimarket/models/ci_overflow/model_overflow_decision_request.py
+  - name: read_overload
+    signature: "def read_overload(load: ModelOverflowLoad, request: ModelOverflowDecisionRequest) -> EnumOverflowSignal"
+    requirement: Design section 6, C1.
+    node_kind: compute
+    path: src/omnimarket/nodes/node_ci_overflow_compute/handlers/handler_ci_overflow_compute.py
+  - name: read_held_up
+    signature: "def read_held_up(backlog: ModelOverflowBacklog, limit: int) -> EnumOverflowSignal"
+    requirement: Design section 6, C2.
+    node_kind: compute
+    path: src/omnimarket/nodes/node_ci_overflow_compute/handlers/handler_ci_overflow_compute.py
+  - name: refuse_ask
+    signature: "def refuse_ask(ask: ModelOverflowAsk, limits: ModelOverflowLimits) -> EnumOverflowReason | None"
+    requirement: Design section 6, C3.
+    node_kind: compute
+    path: src/omnimarket/nodes/node_ci_overflow_compute/handlers/handler_ci_overflow_compute.py
+  - name: choose_reason
+    signature: "def choose_reason(overload: EnumOverflowSignal, held_up: EnumOverflowSignal) -> EnumOverflowReason"
+    requirement: Design section 6, C4.
+    node_kind: compute
+    path: src/omnimarket/nodes/node_ci_overflow_compute/handlers/handler_ci_overflow_compute.py
+  - name: decide
+    signature: "def decide(request: ModelOverflowDecisionRequest) -> ModelOverflowDecision"
+    requirement: Design section 6, C5.
+    node_kind: compute
+    path: src/omnimarket/nodes/node_ci_overflow_compute/handlers/handler_ci_overflow_compute.py
+    calls: [read_overload, read_held_up, refuse_ask, choose_reason]
+  - name: HandlerCiOverflowCompute
+    signature: "class HandlerCiOverflowCompute: def handle(self, request: ModelOverflowDecisionRequest) -> ModelOverflowDecision"
+    requirement: The node's handler, constructible with no arguments; it answers with decide(request).
+    node_kind: compute
+    path: src/omnimarket/nodes/node_ci_overflow_compute/handlers/handler_ci_overflow_compute.py
+    calls: [decide]
+  - name: ProtocolCiOverflowCompute
+    signature: "class ProtocolCiOverflowCompute(Protocol): def handle(self, request: ModelOverflowDecisionRequest) -> ModelOverflowDecision"
+    requirement: The protocol of the node, one protocol per node.
+    node_kind: compute
+    path: src/omnimarket/nodes/node_ci_overflow_compute/protocols/protocol_ci_overflow_compute.py

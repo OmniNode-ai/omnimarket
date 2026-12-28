@@ -59,6 +59,10 @@ event_bus:
     - onex.evt.omnimarket.throughput-tick-facts-read.v1
 terminal_event: onex.evt.omnimarket.throughput-tick-facts-read.v1
 runtime_dispatch:
+  # No schedule or unit starts the command yet; a person or lane runs it on demand (OMN-26490).
+  on_demand:
+    command: uv run onex node node_throughput_tick_facts_effect --input <request.json> --output receipt
+    owner: OmniNode Platform Team
   command_topic: onex.cmd.omnimarket.throughput-tick-facts-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.throughput-tick-facts-read.v1

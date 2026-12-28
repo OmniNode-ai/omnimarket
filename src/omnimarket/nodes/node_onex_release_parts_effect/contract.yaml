@@ -1,0 +1,101 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - onex Release Parts Effect (OMN-26620 AC238)
+#
+# The release run of omninode-onex: writes the exact list of the parts that goes into the package, looks that the built
+# wheel holds it, and installs and updates to the new release before anything is published. Any refusal stops the release.
+name: node_onex_release_parts_effect
+contract_name: node_onex_release_parts_effect
+node_name: node_onex_release_parts_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: []
+
+description: >
+  Writes the list of the parts of one onex release from the package index and uv's choice for each system, checks that
+  the built wheel holds exactly that list, and tries the release in empty homes: install.sh, an install from the listed
+  files alone, and an update of the release before. Anything wrong or missing refuses the release.
+
+handler:
+  module: omnimarket.nodes.node_onex_release_parts_effect.handlers.handler_onex_release_parts_write
+  class: HandlerOnexReleasePartsWrite
+  input_model: omnimarket.nodes.node_onex_release_parts_effect.models.model_onex_release_parts.ModelOnexPartsWriteRequest
+  output_model: omnimarket.nodes.node_onex_release_parts_effect.models.model_onex_release_parts.ModelOnexPartsWriteResult
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: write_onex_parts
+      handler:
+        name: HandlerOnexReleasePartsWrite
+        module: omnimarket.nodes.node_onex_release_parts_effect.handlers.handler_onex_release_parts_write
+      input_model: omnimarket.nodes.node_onex_release_parts_effect.models.model_onex_release_parts.ModelOnexPartsWriteRequest
+      output_model: omnimarket.nodes.node_onex_release_parts_effect.models.model_onex_release_parts.ModelOnexPartsWriteResult
+    - operation: check_onex_parts_wheel
+      handler:
+        name: HandlerOnexReleasePartsCheckWheel
+        module: omnimarket.nodes.node_onex_release_parts_effect.handlers.handler_onex_release_parts_check_wheel
+      input_model: omnimarket.nodes.node_onex_release_parts_effect.models.model_onex_release_parts.ModelOnexPartsCheckWheelRequest
+      output_model: omnimarket.nodes.node_onex_release_parts_effect.models.model_onex_release_parts.ModelOnexPartsCheckWheelResult
+    - operation: try_onex_release
+      handler:
+        name: HandlerOnexReleaseTry
+        module: omnimarket.nodes.node_onex_release_parts_effect.handlers.handler_onex_release_try
+      input_model: omnimarket.nodes.node_onex_release_parts_effect.models.model_onex_release_parts.ModelOnexReleaseTryRequest
+      output_model: omnimarket.nodes.node_onex_release_parts_effect.models.model_onex_release_parts.ModelOnexReleaseTryResult
+
+# Run by the release workflow through the runtime module, never over the bus.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: The release workflow of omninode-onex runs write, check-wheel and try of runtime_onex_release_parts.
+  callers:
+    - path: .github/workflows/release-omninode-onex.yml  # the client release workflow file, not a topic
+
+# How long the release run waits while it writes the list of the parts and tries the release: for uv's choice of one
+# system, for a page of the package index, for one file, which it asks for so many times, and for one command of the try.
+# Also how many files and pages are loaded at once, how many bytes a load reads at a time, and how many lines of
+# install.log a refusal shows.
+release_bounds:
+  choice_seconds: 600
+  page_seconds: 60
+  file_seconds: 120
+  file_attempts: 3
+  command_seconds: 900
+  loading_hands: 8
+  piece_bytes: 1048576
+  log_lines: 40
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 2700000
+
+input_model:
+  name: ModelOnexPartsWriteRequest
+  module: omnimarket.nodes.node_onex_release_parts_effect.models.model_onex_release_parts
+  description: The package folder, the folder the files are loaded to, the index and the release notes.
+output_model:
+  name: ModelOnexPartsWriteResult
+  module: omnimarket.nodes.node_onex_release_parts_effect.models.model_onex_release_parts
+  description: The parts and megabytes of each system.
+
+env_dependencies:
+  UV_PYTHON_INSTALL_DIR:
+    required: false
+    default: ""
+    description: "Where uv keeps its Pythons, handed to the empty homes of the try so none is loaded again. Unset: uv's own folder in each home."
+  RUNNER_TEMP:
+    required: false
+    default: ""
+    description: "The release runner's folder for files that go away; the try's homes are made there. Unset: the system's temporary folder."
+
+metadata:
+  transport_type: local
+  author: OmniNode Team
+  tags: [effect, onex-release-parts]

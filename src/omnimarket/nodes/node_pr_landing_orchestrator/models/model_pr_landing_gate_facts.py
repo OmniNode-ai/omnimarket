@@ -20,24 +20,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from omnimarket.enums.enum_pr_landing_withheld_reason import (
     EnumPrLandingWithheldReason,
 )
+from omnimarket.models.model_pr_landing_ledger_hold import ModelPrLandingLedgerHold
 from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_fact_state import (
     EnumPrLandingFactState,
 )
-
-
-class ModelPrLandingLedgerHold(BaseModel):
-    """One open HOLD entity of the ledger projection, as its opening row states it."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    hold_id: str = Field(..., min_length=1, description="The row's id= cell.")
-    repo: str | None = Field(default=None, description="The repo= cell.")
-    pr: str | None = Field(default=None, description="The pr= cell, as written.")
-    surface: str | None = Field(default=None, description="The surface= cell.")
-    until_at: datetime | None = Field(default=None, description="The until= cell.")
-    raw_row: str = Field(
-        default="", description="The opening row's first line ('' when unread)."
-    )
 
 
 class ModelPrLandingLabPass(BaseModel):

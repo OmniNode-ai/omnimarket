@@ -25,7 +25,7 @@ pytestmark = pytest.mark.unit
 
 REPO = Path(__file__).resolve().parents[3]
 FIXTURES = REPO / "tests" / "fixtures"
-FIXTURE_ROWS = next((FIXTURES / "session_recovery").glob("*.md"))
+FIXTURE_ROWS = FIXTURES / "session_recovery" / "work_ledger_rows.md"
 
 
 def _request(tmp_path: Path, **fields: Any) -> ModelSessionResumeRequest:

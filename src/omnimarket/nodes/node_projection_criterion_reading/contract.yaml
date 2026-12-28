@@ -1,0 +1,108 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+
+name: projection_criterion_reading
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: reducer
+input_model: omnimarket.models.criterion_reading.ModelCriterionReadingRecorded
+lifecycle: experimental
+description: >
+  The one writer of omninode_internal.criterion_readings (OMN-28328). Each recorded reading is inserted once, keyed by
+  ticket, criterion and the request that brought it in, and every stored row is published on the snapshot topic under
+  that key. The sprint closer reads that topic and takes the newest reading per ticket and label.
+handler:
+  module: omnimarket.nodes.node_projection_criterion_reading.handlers.handler_criterion_reading_writer
+  class: CriterionReadingProjectionWriter
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: criterion_reading_projection_writer
+      handler:
+        name: CriterionReadingProjectionWriter
+        module: omnimarket.nodes.node_projection_criterion_reading.handlers.handler_criterion_reading_writer
+      handler_module: omnimarket.nodes.node_projection_criterion_reading.handlers.handler_criterion_reading_writer
+terminal_event: onex.evt.omnimarket.projection-criterion-reading-applied.v1
+db_io:
+  db_tables:
+    - name: criterion_readings
+      database_ref: application
+      schema: omninode_internal
+      migration: "0000_create_criterion_readings.sql"
+      access: write
+      role: criterion_readings
+  dedupe_key:
+    - ticket_id
+    - criterion_label
+    - correlation_id
+  ordering_key: read_at
+event_bus:
+  subscribe_topics:
+    - onex.evt.omnimarket.criterion-reading-recorded.v1
+  publish_topics:
+    - onex.evt.omnimarket.projection-criterion-reading-applied.v1
+    - onex.snapshot.projection.criterion-readings.v1  # onex-topic-allow: projection snapshot topics use onex.snapshot.* prefix by convention
+  dlq_topics:
+    - onex.dlq.omnimarket.projection-criterion-reading-malformed.v1
+externally_consumed_topics:
+  - onex.evt.omnimarket.projection-criterion-reading-applied.v1
+  - onex.snapshot.projection.criterion-readings.v1  # onex-topic-allow: projection snapshot topics use onex.snapshot.* prefix by convention
+projection_api:
+  expose: true
+  exposures:
+    - topic: onex.snapshot.projection.criterion-readings.v1  # onex-topic-allow: projection snapshot topics use onex.snapshot.* prefix by convention
+      topic_config:
+        kafka_config:
+          cleanup.policy: compact
+      key_grain: mutable
+      table: criterion_readings
+      # The loader's schema field records the DATABASE the relation lives in.
+      schema: omnidash_analytics
+      columns:
+        - ticket_id
+        - criterion_label
+        - correlation_id
+        - criterion_hash
+        - verdict
+        - revisions
+        - running_path
+        - running_line
+        - command
+        - expected
+        - read_at
+        - reader_lane
+        - reader_run
+        - reader_started_at
+        - projected_at
+        - bound_check
+      json_columns:
+        - revisions
+        - expected
+      order_by: "read_at DESC"
+      freshness_column: projected_at
+      cursor_column: correlation_id
+      limit: 500
+      bus_backed: true
+      key_columns:
+        - ticket_id
+        - criterion_label
+        - correlation_id
+      consumers: none
+      consumers_reason: >-
+        The sprint closer (node_sprint_closer_effect) reads this topic from the bus. No omnidash component, local page
+        or typed status-page reader does.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.criterion-reading-recorded.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.criterion-reading-recorded.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.projection-criterion-reading-applied.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.projection-criterion-reading-applied.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.criterion-readings.v1, operation: WRITE}  # onex-topic-allow: projection snapshot topics use onex.snapshot.* prefix by convention
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.criterion-readings.v1, operation: DESCRIBE}  # onex-topic-allow: projection snapshot topics use onex.snapshot.* prefix by convention
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.dlq.omnimarket.projection-criterion-reading-malformed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.dlq.omnimarket.projection-criterion-reading-malformed.v1, operation: DESCRIBE}
+
+metadata:
+  transport_type: kafka
+  ticket: OMN-28328

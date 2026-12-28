@@ -1,0 +1,99 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28659
+title: "The measured size limit of a code job is handed on with the revision of the record it came from"
+summary: >-
+  The reading of the measured limit of a code job carries the revision and the digest of the settings record it was read
+  from, taken in the one read of that record. A record that names another overlay, or whose revision or digest does not
+  fit, reads as an unknown limit. The identity rule is a validator of a typed record model. The hosted check of
+  AC3 compares with the answer of a store class; the live read on a lab host is recorded in the pull request. A second
+  worker accepted AC1, AC2 and AC3 at head 656caa43a806750f4f30ecf6ec532413e0b4d40b.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28659-limit-revision:
+      - label: AC1
+        criterion_hash: "sha256:7975caf9f2f80fdccc53db6b5feaf710f0d57fd653236f8df7037bf11dde7104"
+        proposed_by: lane=q-rsd-limitrev-0045
+        accepted_by: lane=q-rsd-limitrevreader-0210
+        accepted_at: "2026-12-28T02:56:00Z"
+    dod-omn28659-record-identity:
+      - label: AC2
+        criterion_hash: "sha256:8661d0030dc861e2aa4d60d00f5abbf468bc50e133c5112e42b9b889d4efe6a2"
+        proposed_by: lane=q-rsd-limitrev-0045
+        accepted_by: lane=q-rsd-limitrevreader-0210
+        accepted_at: "2026-12-28T02:56:00Z"
+    dod-omn28659-store-answer:
+      - label: AC3
+        criterion_hash: "sha256:396916601668ea098fc8cfbd4fc560a99f4682f6813fc5ba82d13f6dcee99e2b"
+        proposed_by: lane=q-rsd-limitrev-0045
+        accepted_by: lane=q-rsd-limitrevreader-0210
+        accepted_at: "2026-12-28T02:56:00Z"
+requirements:
+  - id: req-omn28659-limit-revision
+    statement: A code job's measured limit says which stored revision it came from.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the reading of the measured limit carries the revision and the digest of the record it came from, taken in the same single store read; with no revision in the record both fields are empty and the limit counts as before"
+      - id: AC2
+        statement: "AC2: a record that names another overlay, or whose revision is malformed, or whose digest is missing or is not the digest of its document, gives state unknown with record_invalid and the fit LIMIT_UNKNOWN, and an unknown reading never carries a revision"
+      - id: AC3
+        statement: "AC3: integrated: on a lab host the live limit is read once and its limit, model, revision and digest equal the settings store's own answer for that record"
+evidence_requirements:
+  - kind: tests
+    description: Run the tests of the limit reading.
+    command: uv run --frozen pytest tests/nodes/node_routing_complexity_compute/test_limit_record.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28659-limit-revision
+    description: The reading carries the revision and digest of the record read once, and none when the record states none.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_routing_complexity_compute/test_limit_record.py -q --no-cov -n 0 -p no:randomly -k code_limit_revision
+        cwd: .
+  - id: dod-omn28659-record-identity
+    description: A record that does not fit reads as an unknown limit, through state, reason and fit.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_routing_complexity_compute/test_limit_record.py -q --no-cov -n 0 -p no:randomly -k code_limit_record_identity
+        cwd: .
+  - id: dod-omn28659-store-answer
+    description: >-
+      Limit, model, revision and digest of the reading equal the answer of a store class that wrote the record. It does
+      not read a live store.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_routing_complexity_compute/test_limit_record.py -q --no-cov -n 0 -p no:randomly -k code_limit_store_answer
+        cwd: .
+  - id: dod-omn28659-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the record model.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/code_answer_limits.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'ModelCodeLimitRecord.model_validate(' > /dev/null"
+        cwd: .
+  - id: dod-omn28659-integration-proof
+    description: Run the tests of the limit reading at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28659 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_routing_complexity_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .

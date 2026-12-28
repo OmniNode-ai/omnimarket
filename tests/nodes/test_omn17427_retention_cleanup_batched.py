@@ -265,7 +265,7 @@ def test_runtime_tick_runs_once_per_interval(monkeypatch: pytest.MonkeyPatch) ->
     assert second.total_deleted == 4
 
 
-def test_runtime_tick_without_database_reports_no_db(
+def test_runtime_tick_without_database_raises_the_alarm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv(mod.contract_schedule().database_url_env, raising=False)
@@ -273,7 +273,8 @@ def test_runtime_tick_without_database_reports_no_db(
         _tick(dt.datetime(2026, 10, 16, tzinfo=dt.UTC))
     )
     assert result is not None
-    assert result.status is EnumCleanupStatus.NO_DB
+    assert result.status is EnumCleanupStatus.ERROR
+    assert result.alarm == "retention-cleanup-database-unbound"
 
 
 # ---------------------------------------------------------------------------

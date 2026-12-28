@@ -16,6 +16,9 @@ from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
+from omnibase_core.enums.enum_delegation_terminal_failure_cause import (
+    EnumDelegationTerminalFailureCause,
+)
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_infra.runtime.dispatch_envelope_context import bind_dispatch_envelope
 
@@ -226,7 +229,23 @@ async def test_a_dispatch_raising_the_zero_attempt_error_ends_naming_the_stage()
     assert "stage reached: dispatch" in message
 
 
-async def test_a_raise_while_building_the_terminal_ends_the_claim() -> None:
+async def test_a_raise_while_building_the_terminal_ends_the_claim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _refused_by_the_model(
+        request: ModelDelegateSkillRequest, *_args: Any, **_kwargs: Any
+    ) -> object:
+        return ModelDelegateSkillFailed(
+            status="failed",
+            correlation_id=request.correlation_id,
+            task_type=request.task_type,
+            error_message="harness call refused",
+            attempts_count=0,
+        )
+
+    monkeypatch.setattr(
+        handler_delegate_skill, "_response_from_result", _refused_by_the_model
+    )
     claims = _Claims()
 
     terminal, delivery_id = await _deliver(_ZeroAttemptPort(), claims, _request())
@@ -236,6 +255,19 @@ async def test_a_raise_while_building_the_terminal_ends_the_claim() -> None:
     assert "stage=terminal_build" in message
     assert "attempts_count (0)" in message
     assert "input_value" not in message
+
+
+async def test_a_zero_attempt_result_ends_the_claim_as_a_refusal() -> None:
+    claims = _Claims()
+
+    terminal, delivery_id = await _deliver(_ZeroAttemptPort(), claims, _request())
+
+    assert isinstance(terminal, ModelDelegateSkillFailed)
+    message = _assert_one_failed_ending(claims, delivery_id)
+    assert terminal.terminal_failure_cause is (
+        EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+    )
+    assert message == "harness call refused"
 
 
 async def test_a_budget_that_cannot_be_read_still_ends_the_claim(

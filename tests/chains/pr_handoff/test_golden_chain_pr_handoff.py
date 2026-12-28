@@ -361,7 +361,7 @@ async def test_repository_outside_the_landing_scope_is_refused() -> None:
     run = await b.drive(
         [],
         [(b.request(cid), cid)],
-        landing_scope=ModelPrHandoffLandingScopeReading(repos=("acme-gadgets",)),
+        landing_scope=ModelPrHandoffLandingScopeReading(scope=b.landing_scope(b.REPO)),
     )
     assert_error_chain(
         run.events,

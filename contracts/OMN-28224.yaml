@@ -7,10 +7,36 @@ summary: >-
   not set Done. The state changes first, is read back as Done, and only then one comment is written. The replay over the
   recorded tickets (AC5) is run on a lab host and is not bound here. A merged pull request naming the ticket finds it
   and proves no criterion, so it closes nothing.
-delivers: ["AC1", "AC2", "AC3", "AC4"]
+delivers: ["AC1"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28224-falsifier-kind:
+      - label: AC1
+        criterion_hash: "sha256:6b937b7eb7a7bd6be8ecf0649c9620552e43b42847815686371c943bb5a1d0a2"
+        proposed_by: lane=q-sprint-omn-28224
+        accepted_by: lane=q-rsd-wrapreader2-1735
+        accepted_at: "2026-12-27T19:03:00Z"
+    dod-omn28224-settings-prefix:
+      - label: AC1
+        criterion_hash: "sha256:6b937b7eb7a7bd6be8ecf0649c9620552e43b42847815686371c943bb5a1d0a2"
+        proposed_by: lane=q-rsd-wrapretry-1115
+        accepted_by: lane=q-rsd-wrapreader2-1735
+        accepted_at: "2026-12-27T19:03:00Z"
+    dod-omn28224-shell-blanks:
+      - label: AC1
+        criterion_hash: "sha256:6b937b7eb7a7bd6be8ecf0649c9620552e43b42847815686371c943bb5a1d0a2"
+        proposed_by: lane=q-rsd-wrapfix-1600
+        accepted_by: lane=q-rsd-wrapreader2-1735
+        accepted_at: "2026-12-27T19:03:00Z"
+    dod-omn28224-pinned-reading:
+      - label: AC1
+        criterion_hash: "sha256:6b937b7eb7a7bd6be8ecf0649c9620552e43b42847815686371c943bb5a1d0a2"
+        proposed_by: lane=q-rsd-wrappins-1935
+        accepted_by: lane=q-rsd-wrapreader2-2120
+        accepted_at: "2026-12-27T22:20:00Z"
 requirements:
   - id: "req-omn28224-falsifier-kind"
     statement: "A criterion is met only by evidence of the kind its falsifier asks for."
@@ -103,4 +129,48 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_done_before_comment.py -k applied_done -q --no-cov"
+        cwd: "."
+  - id: "dod-omn28224-settings-prefix"
+    description: >-
+      The settings in front of a test command are read, and a run whose settings differ or cannot be read does not
+      answer the falsifier.
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_settings_prefix.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn28224-settings-prefix-deploy-head-content"
+    description: >-
+      Deploy-gate evidence: the closer's handlers change and no topic, migration or image is added. The closer at the
+      checked-out head compares the settings of a run with the asked ones, read from GitHub at that sha; the base does
+      not.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "bash -o pipefail -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/sprint_closer_falsifier.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -F \"_targets_run_as_asked(command, asked_settings)\"'"
+        cwd: "."
+  - id: "dod-omn28224-shell-blanks"
+    description: >-
+      A character Python takes for a blank and a shell does not (a no-break space, a carriage return and the like) is
+      never read as a break between settings or words, so a run or a criterion line that holds one does not close its
+      criterion; inside quotes it stays an ordinary character.
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_settings_prefix.py -k 'blank or character' -q --no-cov"
+        cwd: "."
+  - id: "dod-omn28224-pinned-reading"
+    description: >-
+      The reading of a command that ran holds a dollar quote form, an escaped separator and a name unset then set, and
+      counts only a passing check bound to the criterion.
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_settings_prefix.py -k 'quote_form or non_passing_check or bound_to or unset_then_set or operator_sequence' -q --no-cov"
         cwd: "."

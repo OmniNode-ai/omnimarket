@@ -139,7 +139,7 @@ def build_real(
                 draw_timeout_seconds=settings.login_draw_timeout_seconds,
             ),
             # Account steering (OMN-23636): off unless the pool node's overlay switches it on.
-            login_steer=lane_start_steer(ledger_file),
+            login_steer=lane_start_steer(),
         )
         return RemoteLaneStartOrchestrator(
             settings=settings,

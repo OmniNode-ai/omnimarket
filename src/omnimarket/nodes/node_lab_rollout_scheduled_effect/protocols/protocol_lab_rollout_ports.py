@@ -21,6 +21,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelFailedRollAlarmRequest,
     ModelFailedRollAlarmResult,
     ModelLabBranchPin,
+    ModelLabRollWait,
     ModelMergedChange,
     ModelPinAlarm,
     ModelProvenBuild,
@@ -87,6 +88,10 @@ class ProtocolMergedHistory(Protocol):
         """Every merged change under the paths that the commit lacks, oldest first."""
         ...
 
+    def holds(self, commit: str, wanted: str) -> bool:
+        """True when ``commit`` holds ``wanted``; raises when they cannot be compared."""
+        ...
+
 
 class ProtocolFactoryImage(Protocol):
     """The factory image of one build: its reference, or why there is none to pass to the apply."""
@@ -124,6 +129,14 @@ class ProtocolBranchPin(Protocol):
     def read(self) -> ModelLabBranchPin | None: ...
 
     def write(self, pin: ModelLabBranchPin | None) -> None: ...
+
+
+class ProtocolRollWait(Protocol):
+    """The recorded roll hold; none is ``None`` and a record that does not load raises."""
+
+    def read(self) -> ModelLabRollWait | None: ...
+
+    def clear(self) -> None: ...
 
 
 class ProtocolProvenBuild(Protocol):
@@ -173,6 +186,7 @@ class LabRolloutPorts:
     history: ProtocolMergedHistory | None = None
     lag_alarm: ProtocolPinAlarmHold | None = None
     runtime_lag_alarm: ProtocolPinAlarmHold | None = None
+    wait: ProtocolRollWait | None = None
 
 
 __all__: list[str] = [
@@ -188,6 +202,7 @@ __all__: list[str] = [
     "ProtocolProvenBuild",
     "ProtocolRegistryTagReader",
     "ProtocolRollHold",
+    "ProtocolRollWait",
     "ProtocolRolloutApplier",
     "ProtocolRolloutCheck",
     "ProtocolStatusWriter",

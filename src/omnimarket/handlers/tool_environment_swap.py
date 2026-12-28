@@ -23,7 +23,7 @@ import signal
 import threading
 import time
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -134,12 +134,73 @@ def put_in_place(new: Path, live: Path, launchers: Path) -> None:
             place.unlink()
 
 
+class _TaskRunsError(Exception):
+    """A task runs with the files that are to be exchanged."""
+
+
+def _a_task_runs() -> None:
+    raise _TaskRunsError
+
+
 @contextlib.contextmanager
-def only_installation(tools: Path, seconds: float = 0) -> Iterator[None]:
+def no_task(live: Path, look: Callable[[], None]) -> Iterator[None]:
+    """Wait until no task runs with the files in live, and let none begin meanwhile.
+
+    A run of a task holds the lock on that folder with others (hold_while_it_runs). look is
+    called between the tries: it lets some time pass, and ends the wait by raising.
+    """
+    if not live.exists():
+        yield
+        return
+    folder = os.open(live, os.O_RDONLY)
+    try:
+        while True:
+            try:
+                fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                look()
+                continue
+            except OSError:  # a file system that knows no locks
+                pass
+            yield
+            return
+    finally:
+        os.close(folder)
+
+
+@contextlib.contextmanager
+def hold_while_it_runs(live: Path) -> Iterator[bool]:
+    """Let no update exchange the files in live while a task runs with them.
+
+    An update that does it at this moment is waited for. Then this gives False: the program has
+    begun with the files of the onex before, and has to begin again.
+    """
+    folder = os.open(live, os.O_RDONLY)
+    try:
+        with contextlib.suppress(OSError):  # a file system that knows no locks
+            fcntl.flock(folder, fcntl.LOCK_SH)
+        yield os.path.samestat(os.fstat(folder), live.stat())
+    finally:
+        os.close(folder)
+
+
+def task_is_running(live: Path) -> bool:
+    """Whether a task runs with the files in live at this moment."""
+    try:
+        with no_task(live, _a_task_runs):
+            return False
+    except _TaskRunsError:
+        return True
+
+
+@contextlib.contextmanager
+def only_installation(
+    tools: Path, seconds: float = 0, look: Callable[[], None] = lambda: None
+) -> Iterator[None]:
     """Hold the lock that uv itself takes on the folder of its tools.
 
     Raises BlockingIOError when another program still has it after so many seconds, in which it
-    is tried fifty times.
+    is tried fifty times. look is called between the tries, and ends the wait by raising.
     """
     tools.mkdir(parents=True, exist_ok=True)
     until = time.monotonic() + seconds
@@ -150,9 +211,52 @@ def only_installation(tools: Path, seconds: float = 0) -> Iterator[None]:
             except BlockingIOError:
                 if time.monotonic() >= until:
                     raise
+                look()
                 time.sleep(seconds / 50)
                 continue
             except OSError:  # a file system that knows no locks
                 pass
             yield
             return
+
+
+def installation_runs(tools: Path) -> bool:
+    """Whether another program installs a tool in this folder. It is looked at for a second:
+    an onex that looks too, or switches to its new version, has the lock for a moment only."""
+    if not (tools / ".lock").exists():
+        return False
+    try:
+        with only_installation(tools, 1):
+            return False
+    except BlockingIOError:
+        return True
+    except OSError:  # it cannot be opened: what comes next says so
+        return False
+
+
+@contextlib.contextmanager
+def between_tasks(
+    live: Path,
+    seconds: float,
+    look: Callable[[], None],
+    task_runs: Callable[[], None],
+) -> Iterator[None]:
+    """Hold uv's lock, and let no task begin, from a moment on at which no task runs.
+
+    While a task runs uv's lock is given back, so other tools can be installed: that may take
+    long. task_runs is called before each new try: it lets some time pass, and ends the wait by
+    raising. seconds and look are those of only_installation.
+    """
+    while True:
+        with (
+            only_installation(live.parent, seconds, look),
+            contextlib.ExitStack() as held,
+        ):
+            try:
+                held.enter_context(no_task(live, _a_task_runs))
+            except _TaskRunsError:
+                pass
+            else:
+                yield
+                return
+        task_runs()

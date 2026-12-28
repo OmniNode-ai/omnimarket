@@ -7,6 +7,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+import textwrap
 
 import yaml
 
@@ -81,6 +82,34 @@ def _closing_fence(content: str, lang: str, body_start: int) -> re.Match[str] | 
     return first
 
 
+def _takes_the_instance(node: ast.stmt) -> bool:
+    """Whether a statement is a method: a function whose first argument is self or cls."""
+    return (
+        isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        and bool(node.args.args)
+        and node.args.args[0].arg in {"self", "cls"}
+    )
+
+
+def _class_methods_body(lang: str, body: str) -> str:
+    """The body without its common indent when it holds only methods of a class.
+
+    A request for one method of a class is answered with that method, indented as
+    it stands in the class. It is sound code but not a module, so it was refused
+    as "unexpected indent" on every attempt. Any other indented body is returned
+    as written and still fails to compile.
+    """
+    if lang not in _PYTHON_FENCE_LANG_TAGS or not body[:1].isspace():
+        return body
+    methods = textwrap.dedent(body)
+    try:
+        statements = ast.parse(methods).body
+    except SyntaxError:
+        return body
+    only_methods = bool(statements) and all(map(_takes_the_instance, statements))
+    return methods if only_methods else body
+
+
 def _fenced_code_blocks(content: str) -> list[tuple[int, int, str, str]]:
     """Return (start, end, lang, body) for every closed fence in mixed content."""
     blocks: list[tuple[int, int, str, str]] = []
@@ -90,7 +119,7 @@ def _fenced_code_blocks(content: str) -> list[tuple[int, int, str, str]]:
         closing = _closing_fence(content, lang, opening.end())
         if closing is None:
             break
-        body = content[opening.end() : closing.start()]
+        body = _class_methods_body(lang, content[opening.end() : closing.start()])
         blocks.append((opening.start(), closing.end(), lang, body))
         position = closing.end()
     return blocks

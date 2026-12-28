@@ -23,11 +23,14 @@ hold and a live record too old to trust are each refused with a typed error befo
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib
+import json
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, Protocol
 
 from pydantic import BaseModel, JsonValue, ValidationError
@@ -79,6 +82,10 @@ class OverlayNotInStoreError(OverlaySettingSetRefusedError):
     """The store holds no record of the overlay, so there is no live document to set a key of."""
 
 
+class SettingSourceUnreadError(OverlaySettingSetRefusedError):
+    """The source file a generated record is written from is absent, unreadable or malformed."""
+
+
 class SettingParentMissingError(OverlaySettingSetRefusedError):
     """The live document has no mapping at the key's parent path."""
 
@@ -97,6 +104,10 @@ class SettingWriteConflictError(OverlaySettingSetRefusedError):
 
 class SettingBaseRevisionStaleError(OverlaySettingSetRefusedError):
     """The caller named the revision its value was read from and the store holds a newer one: the value may undo it."""
+
+
+class SettingBaseDigestMismatchError(SettingBaseRevisionStaleError):
+    """The caller named the digest of the record it read and the store holds another document at that revision."""
 
 
 class SettingReplyTimeoutError(NodeOverlayError):
@@ -153,6 +164,34 @@ def _document_model(spec: ModelSettableSetting) -> type[BaseModel]:
             f"{spec.overlay_id}: {spec.document_model} is not a model"
         )
     return model
+
+
+def record_from_source_file(
+    spec: ModelSettableSetting, source: Path
+) -> dict[str, JsonValue]:
+    """The record the contract declares for ``source``: its declared keys and the hash of its bytes.
+
+    A file that is absent, unreadable, not a JSON mapping or missing a declared key is refused, never read as empty.
+    """
+    try:
+        content = source.read_bytes()
+        document = json.loads(content)
+    except (OSError, ValueError) as exc:
+        raise SettingSourceUnreadError(
+            f"{spec.overlay_id}: the source file is unreadable ({type(exc).__name__}); nothing was written"
+        ) from None
+    if not isinstance(document, dict):
+        raise SettingSourceUnreadError(
+            f"{spec.overlay_id}: the source file is not a mapping; nothing was written"
+        )
+    missing = [key for key in spec.source_file_keys if key not in document]
+    if missing or spec.source_digest_key is None:
+        raise SettingSourceUnreadError(
+            f"{spec.overlay_id}: the source file holds no {missing}; nothing was written"
+        )
+    record: dict[str, JsonValue] = {k: document[k] for k in spec.source_file_keys}
+    record[spec.source_digest_key] = hashlib.sha256(content).hexdigest()
+    return record
 
 
 def _utc_now() -> datetime:
@@ -235,7 +274,10 @@ class HandlerOverlaySettingSet:
                     attempts=attempt,
                     removed=request.remove,
                 )
-            if request.expected_revision is not None:
+            if (
+                request.expected_revision is not None
+                or request.expected_digest is not None
+            ):
                 # The caller's value was computed from the revision it named; building it again on a newer one would undo that.
                 raise SettingBaseRevisionStaleError(
                     f"{request.overlay_id}: {request.key} was read at revision {request.expected_revision} and the store "
@@ -263,9 +305,10 @@ class HandlerOverlaySettingSet:
                     f"{request.overlay_id}: the store holds no record of this overlay, so there is no value of "
                     f"{request.key} to remove; nothing was written"
                 )
-            if request.expected_revision:
+            if request.expected_revision or request.expected_digest:
                 raise SettingBaseRevisionStaleError(
-                    f"{request.overlay_id}: {request.key} was read at revision {request.expected_revision} and the read "
+                    f"{request.overlay_id}: {request.key} was read at revision {request.expected_revision}, digest "
+                    f"{request.expected_digest}, and the read "
                     "found no record of the overlay; nothing was written"
                 )
             if spec.first_document is None:
@@ -286,6 +329,14 @@ class HandlerOverlaySettingSet:
                 raise SettingBaseRevisionStaleError(
                     f"{request.overlay_id}: {request.key} was read at revision {request.expected_revision} and the store "
                     f"holds revision {held_revision}; read it again and set it again; nothing was written"
+                )
+            held_digest = str(live["digest"])
+            if request.expected_digest is not None and not held_digest.startswith(
+                request.expected_digest
+            ):
+                raise SettingBaseDigestMismatchError(
+                    f"{request.overlay_id}: {request.key} was read from digest {request.expected_digest} and the store "
+                    f"holds digest {held_digest[:12]} at revision {held_revision}; nothing was written"
                 )
             live_loaded_at = datetime.fromisoformat(str(live["loaded_at"]))
             age = (now - live_loaded_at).total_seconds()
@@ -421,11 +472,14 @@ __all__ = [
     "ProtocolOverlayBus",
     "ProtocolPendingReply",
     "ProtocolWriteReplies",
+    "SettingBaseDigestMismatchError",
     "SettingBaseRevisionStaleError",
     "SettingNotDeclaredError",
     "SettingParentMissingError",
     "SettingReplyTimeoutError",
+    "SettingSourceUnreadError",
     "SettingValueInvalidError",
     "SettingWriteConflictError",
     "load_settable_settings",
+    "record_from_source_file",
 ]
