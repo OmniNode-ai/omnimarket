@@ -829,7 +829,12 @@ def run_deployment_not_ready(
             settings=settings,
             reader=reader,
             bound=bound,
-            since=FileGrowthStreaks(Path(settings.state_path)),
+            since=FileGrowthStreaks(
+                resolve_state_path(
+                    settings.state_path,
+                    purpose="lab deployment-not-ready first-seen store",
+                )
+            ),
             clock=lambda: datetime.now(UTC),
             delivery=_delivery_for(overlay),
         )

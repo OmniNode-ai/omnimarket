@@ -411,6 +411,31 @@ def test_the_runtime_backend_keeps_the_clock_and_delivers_with_no_injected_handl
     assert any(line.startswith("DELIVERY ") for line in lines), lines
 
 
+def test_a_relative_state_path_lands_in_the_state_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A scheduled or runtime working directory holds no state: the declared state folder does."""
+    folder = tmp_path / "state"
+    monkeypatch.setenv("ONEX_STATE_DIR", str(folder))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setitem(
+        conditions_module._DEPLOYMENT_NOT_READY_PORTS,
+        "inmemory",
+        lambda _settings: (
+            InMemoryJobReader(deployments=_both(customer=(1, 0))),
+            lambda: _BOUND,
+        ),
+    )
+    overlay = _example_overlay()
+    assert overlay.deployment_not_ready is not None
+    assert overlay.deployment_not_ready.state_path.startswith(".onex_state/")
+
+    assert run_deployment_not_ready("deployment-not-ready", overlay=overlay) == 0
+
+    assert (folder / "lab-alarm/deployment-not-ready-since.json").is_file()
+    assert not (tmp_path / ".onex_state").exists()
+
+
 def test_the_contract_routes_and_schedules_the_condition() -> None:
     contract = yaml.safe_load(
         (_SRC / "node_lab_alarm/contract.yaml").read_text(encoding="utf-8")
