@@ -190,10 +190,19 @@ def test_an_ending_with_no_head_asks_nothing(tmp_path: Path) -> None:
     assert case.plan() == []
 
 
+def _with_history_read(case: _Case) -> list[dict[str, str]]:
+    """Two writer claims and an ending of an old head, which brings the writer's history into the read."""
+    return [
+        case.claim(hours=5),
+        case.claim(hours=5, text="second start"),
+        case.ending(head="0" * 40, hours=4),
+    ]
+
+
 def test_cells_inside_a_quoted_text_do_not_count(tmp_path: Path) -> None:
     case = _Case(tmp_path)
     case.rows = [
-        case.claim(),
+        *_with_history_read(case),
         case.row(
             "TERMINAL",
             WRITER,
@@ -208,12 +217,12 @@ def test_cells_inside_a_quoted_text_do_not_count(tmp_path: Path) -> None:
 def test_a_message_with_ready_cells_and_no_words_asks_nothing(tmp_path: Path) -> None:
     case = _Case(tmp_path)
     case.rows = [
-        case.claim(),
+        *_with_history_read(case),
         case.row(
             "MSG",
             WRITER,
             f"ticket=OMN-1 | pr={PR} | head={case.head} | rsd-check=READY",
-            "READY",
+            "READY, no second reader yet",
             2,
         ),
     ]
@@ -255,8 +264,10 @@ def test_an_unbound_ending_asks_nothing_and_is_named(
     if shape == "no_claim":
         case.rows = [case.ending()]
     elif shape == "claim_outside_window":
-        # The stand-in ledger ignores the window, so a claim outside it is one the read does not bring.
-        case.rows = [case.ending(result=f"closes-CLAIM={named} | rsd-check=READY")]
+        # The named claim is older than the rows read; the newer open claim of the lane is not taken in its place.
+        older = case.claim(hours=40)["raw_row"].partition(" | ")[0]
+        stamped = f"closes-CLAIM={older} | rsd-check=READY"
+        case.rows = [case.claim(), case.ending(result=stamped)]
     elif shape == "claim_already_closed":
         case.rows = [
             case.claim(),
@@ -316,10 +327,10 @@ def test_words_on_a_not_ready_ending_ask_nothing(tmp_path: Path) -> None:
 
 def test_a_claim_that_carries_the_words_asks_nothing(tmp_path: Path) -> None:
     case = _Case(tmp_path)
-    case.rows = [
-        case.claim(text=f"{PR} head {case.head} {ASK}", hours=3),
-        case.row("TERMINAL", WRITER, "ticket=OMN-1 | outcome=done", "", 2),
-    ]
+    words = f"{PR} head {case.head} {ASK}"
+    # A review claim's READY ending brings the claim itself into the history read.
+    cells = "ticket=OMN-1 | work-kind=review"
+    case.rows = [case.claim(cells=cells, text=words), case.ending()]
     assert case.plan() == []
 
 
