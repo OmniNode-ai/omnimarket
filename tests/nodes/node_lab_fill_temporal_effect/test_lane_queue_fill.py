@@ -32,6 +32,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
+    HandlerQueuePlaces,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_sent_lines import (
     CRASHED_KEY,
 )
@@ -114,6 +117,7 @@ class _Lab:
             claimed=self.claimed,
             now=self.now,
             bounds=BOUNDS,
+            places=HandlerQueuePlaces(),
         )
 
     def launch(
@@ -1553,6 +1557,7 @@ def test_a_reopened_line_that_no_longer_passes_intake_is_refused_and_does_not_st
         crashed={"q-old": T0 - timedelta(minutes=5)},
         why={"q-old": "ended-partial"},
         notes={"q-old": {"blocker": "red check"}},
+        places=HandlerQueuePlaces(),
     )
     assert plan.take == ("q-ok",)
     assert plan.malformed == ("q-old",)

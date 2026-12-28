@@ -245,6 +245,8 @@ class ModelLaneQueueBounds(BaseModel):
     #: Starts the lab's own hosts refused (exit 75) in a row before the line is sent once a ``host_state_delay_seconds``, not once a pass.
     max_host_state_ends: int = Field(default=6, ge=1)
     host_state_delay_seconds: int = Field(default=1800, ge=1)
+    #: Places of each run for the oldest free lines not marked P0, ahead of the P0 ones; None is none. From the store.
+    ordinary_places: int | None = Field(default=None, ge=0)
 
 
 class ModelLaneQueueSettings(BaseModel):
@@ -682,36 +684,6 @@ def _carry_end(
     return queue.repair_document(
         lane, send_no, end_line(_line_of(queue, lane), note).raw
     )
-
-
-def _not_taken(
-    queue: HandlerFloorFillWorkQueue,
-    lane: str,
-    *,
-    unsettled: Collection[str],
-    full: bool,
-    room: int,
-    now: datetime,
-    held_draft: Collection[str] = (),
-) -> str:
-    """Why a plan did not lease a P0 line, read from the line's row as the plan left it."""
-    row = queue.row(lane) or {}
-    said = str(row.get("reason", ""))
-    if row.get("state") == STATE_REFUSED:
-        return said
-    if lane in held_draft:
-        return "not taken: the change it repairs is a draft, waits for the ready list"
-    if lane in unsettled:
-        return "not taken: a send of it was started and has not settled"
-    until = row.get("expires_at") or row.get("not_before")
-    if until and datetime.fromisoformat(str(until)) > now:
-        return said or f"not taken: another run holds its lease until {until}"
-    if full:
-        return f"not taken: no room left (room {room})"
-    with contextlib.suppress(LaneQueueError):
-        if second_lane_prs(_line_of(queue, lane).brief):
-            return "not taken: a live lane or line holds its pull request, or took its lease"
-    return "not taken: another lane or line holds its ticket, or took its lease"
 
 
 def _in_flight(

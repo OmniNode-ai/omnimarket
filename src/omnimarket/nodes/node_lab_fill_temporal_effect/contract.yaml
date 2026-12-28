@@ -62,6 +62,10 @@ handler_routing:
       handler:
         name: HandlerRecordReading
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_record_reading
+    - operation: queue_places
+      handler:
+        name: HandlerQueuePlaces
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places
     - operation: start_look
       handler:
         name: HandlerStartLook

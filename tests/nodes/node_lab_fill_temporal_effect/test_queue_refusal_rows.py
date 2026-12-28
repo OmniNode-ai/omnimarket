@@ -23,6 +23,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
+    HandlerQueuePlaces,
+)
 from tests.nodes.node_lab_fill_temporal_effect.complete_reading import plan_tick
 from tests.nodes.node_lab_fill_temporal_effect.failed_start_reading import (
     every_start_failed,
@@ -73,6 +76,7 @@ class _Lab:
             claimed=self.claimed,
             now=self.now,
             bounds=BOUNDS,
+            places=HandlerQueuePlaces(),
         )
 
     def launch(
@@ -215,6 +219,7 @@ def test_a_stored_line_the_plan_finds_malformed_is_told_once_with_its_ticket() -
         now=T0,
         bounds=BOUNDS,
         on_refused=lambda lane, ticket, reason: told.append((lane, ticket, reason)),
+        places=HandlerQueuePlaces(),
     )
     assert [(lane, ticket) for lane, ticket, _ in told] == [("q-bad", "OMN-9")]
     assert "columns" in told[0][2]
@@ -299,6 +304,7 @@ def test_never_started_reason_carries_no_host() -> None:
             no_host=no_host,
             send_reader=every_start_failed,
             on_refused=lambda lane, ticket, reason: told.append((lane, ticket, reason)),
+            places=HandlerQueuePlaces(),
         )
 
     lab.launch(plan("run-1", 1), lambda _line: (0, "PLACED"))

@@ -52,7 +52,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     _is_analysis_line,
     _line_of,
     _lines_in_flight,
-    _not_taken,
     _repairs_draft,
     _settle_unplaced,
     _told,
@@ -69,6 +68,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict i
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.lab_fill_bounds import (
     schedule_execution_timeout,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_places import (
+    ModelQueuePlacesRequest,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_send_reading import (
     ModelFailedProof,
 )
@@ -83,6 +85,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_sent_line impor
     ModelSentLineAnswer,
     ModelSentLineRequest,
     ModelStartEvidence,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.protocols.protocol_queue_places import (
+    ProtocolQueuePlaces,
 )
 
 if TYPE_CHECKING:
@@ -821,6 +826,7 @@ class HandlerSentLines:
         busy_tickets: Collection[str] = (),
         busy_prs: Collection[str] = (),
         draft_pr: DraftPrReader | None = None,
+        places: ProtocolQueuePlaces,
         send_reader: SendReader,
         on_transition: Callable[[str], None] | None = None,
         on_send_closed: RefusedHook | None = None,
@@ -843,7 +849,9 @@ class HandlerSentLines:
         held by its pull request instead: by ``busy_prs``, the pull requests the running lanes' CLAIMs name, and by a line
         continuing it that is leased or on its way. ``draft_pr`` answers
         whether a pull request is an open draft: a repair line (``q-pr-``) continuing one is not leased and stays queued
-        until the change is ready again (OMN-27100).
+        until the change is ready again (OMN-27100). ``bounds.ordinary_places`` of this run's lines go to the oldest free
+        lines not marked P0, ahead of the P0 ones; a second start takes none of them. A line held by its ticket or pull
+        request carries that reason on its row, with no attempt counted.
 
         A line sent before sends were numbered keeps the rule it was sent under (``plan_old_sends``).
 
@@ -1067,9 +1075,27 @@ class HandlerSentLines:
         second = {lane for lane, row in rows.items() if queue.second_start(row)}
         waiting = tuple(sorted(queue.pending(rows), key=lambda lane: lane in second))
         marked = [lane for lane in (*gave_up, *waiting) if queue.is_p0(lane)]
-        for lane in waiting:
-            if lane in take:
+        order = places.handle(
+            ModelQueuePlacesRequest(
+                waiting=waiting,
+                marked=marked,
+                take=take,
+                places=bounds.ordinary_places,
+            )
+        )
+        # An ordinary place goes to a first start only: a second start gets only what is left.
+        ahead, looked = set(order.ahead) - second, set[str]()
+        for lane, reserved in order.turns:
+            if (
+                lane in take
+                or lane in looked
+                or (
+                    reserved
+                    and (lane in second or len(ahead) >= (bounds.ordinary_places or 0))
+                )
+            ):
                 continue
+            looked.add(lane)
             row = rows.get(lane) or {}
             if lane in open_sends:
                 unsettled.append(lane)
@@ -1101,39 +1127,60 @@ class HandlerSentLines:
             if draft_pr is not None and _repairs_draft(queue, lane, draft_pr):
                 held_draft.append(lane)
                 continue
-            if len(take) >= room:
-                continue
+            full = len(take) >= room
             try:
                 line = _line_of(queue, lane)
             except LaneQueueError as exc:
-                if queue.lease(lane, placer) and queue.refuse(lane, placer, str(exc)):
+                if (
+                    not full
+                    and queue.lease(lane, placer)
+                    and queue.refuse(lane, placer, str(exc))
+                ):
                     _told(on_refused, queue, lane, str(exc))
                     malformed.append(lane)
                 continue
             other = second_lane_prs(line.brief)
-            held = not prs.isdisjoint(other) if other else line.ticket in tickets
-            if held or not queue.lease(lane, placer, send_no=send_no):
+            if not prs.isdisjoint(other) if other else line.ticket in tickets:
+                places.say(
+                    queue,
+                    placer,
+                    lane,
+                    row,
+                    places.held_pr if other else places.held_ticket,
+                )
+                continue
+            if full:
+                if row.get("reason") in (places.held_ticket, places.held_pr):
+                    places.say(queue, placer, lane, row, "")
+                continue
+            if not queue.lease(lane, placer, send_no=send_no):
                 continue
             if started is not None:
                 queue.clear_started(lane, placer)
             take.append(lane)
+            if reserved:
+                ahead.add(lane)
             tickets.add(line.ticket)
             prs.update(named_prs(line.pr, line.brief), other)
         # A resumed lease of an ordinary line never starts ahead of a P0 one, nor a second start ahead of a first.
-        take.sort(key=lambda lane: (lane in second, lane not in marked))
+        # The ordinary places start first among the first starts.
+        take.sort(
+            key=lambda lane: (lane in second, lane not in ahead, lane not in marked)
+        )
         # A line another lane claimed, or whose pull request merged, is finished rather than left unplaced.
         finished = {*take, *already, *pr_merged}
         p0_unplaced = tuple(
             ModelLaneQueueUnplaced(
                 lane=lane,
-                reason=_not_taken(
+                reason=places.not_taken(
                     queue,
                     lane,
+                    refused=queue.state_refused,
                     unsettled=unsettled,
+                    held_draft=held_draft,
                     full=len(take) >= room,
                     room=room,
                     now=now,
-                    held_draft=held_draft,
                 ),
             )
             for lane in marked

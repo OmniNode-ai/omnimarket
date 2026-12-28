@@ -20,6 +20,9 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
     InMemoryFloorStateStore,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
+    HandlerQueuePlaces,
+)
 from tests.nodes.node_lab_fill_temporal_effect.complete_reading import plan_tick
 
 pytestmark = pytest.mark.unit
@@ -68,6 +71,7 @@ class _Lab:
             now=self.now,
             bounds=BOUNDS,
             busy_tickets=busy,
+            places=HandlerQueuePlaces(),
         ).take
 
 
@@ -118,6 +122,7 @@ def test_a_waiting_p0_line_held_back_by_its_ticket_says_so() -> None:
         now=lab.now,
         bounds=BOUNDS,
         busy_tickets={"OMN-1"},
+        places=HandlerQueuePlaces(),
     )
     assert plan.take == ()
     assert [(u.lane, u.reason) for u in plan.p0_unplaced] == [

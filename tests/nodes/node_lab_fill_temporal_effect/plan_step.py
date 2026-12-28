@@ -11,7 +11,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_sent_lines 
     CONFLICT_REASON,
     HELD_REASON,
     judge_sent_line,
-    plan_tick,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueueBounds,
@@ -24,6 +23,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     launch_tick as _launch_tick,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
+    plan_lines as plan_tick,
 )
 
 

@@ -21,6 +21,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
+    HandlerQueuePlaces,
+)
 from tests.nodes.node_lab_fill_temporal_effect.complete_reading import plan_tick
 
 pytestmark = pytest.mark.unit
@@ -77,6 +80,7 @@ def _run(
         claimed=set(),
         now=T0,
         bounds=bounds,
+        places=HandlerQueuePlaces(),
     )
     assert plan.take == tuple(f"q-{n}" for n in range(len(answers)))
     sent: list[str] = []

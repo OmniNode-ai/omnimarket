@@ -11,15 +11,24 @@ from typing import Any
 
 import pytest
 
+from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    HandlerFloorFillWorkQueue,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
     InMemoryFloorStateStore,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
+    HELD_TICKET,
+    HandlerQueuePlaces,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     SECOND_HELD,
 )
+from tests.nodes.node_lab_fill_temporal_effect.complete_reading import plan_tick
 from tests.nodes.node_lab_fill_temporal_effect.test_missing_claim_sends_nothing_twice_last_look import (
     _claim_at,
     _refused_start,
@@ -105,3 +114,82 @@ def test_missing_claim_sends_nothing_twice_when_the_last_look_says_no(
         )
         assert entry["outcome"] == "release"
         assert entry["reason"] == SECOND_HELD
+
+
+def _one_waiting_line(clock: list[datetime]) -> HandlerFloorFillWorkQueue:
+    queue = HandlerFloorFillWorkQueue(
+        store=InMemoryFloorStateStore(),
+        now=lambda: clock[0],
+        lease_ttl_seconds=600,
+    )
+    queue.enqueue_documents(
+        lane_queue.read_lines(
+            "q-a\tOMN-1\tomnimarket\tlab\t-\tfix q-a\\nticket-criteria: OMN-1"
+            "\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
+        )
+    )
+    return queue
+
+
+def test_missing_claim_sends_nothing_twice_when_a_reason_meets_a_later_send() -> None:
+    clock = [datetime(2026, 12, 28, 4, 0, tzinfo=UTC)]
+    queue = _one_waiting_line(clock)
+    read_before = queue.row("q-a") or {}
+    assert queue.lease("q-a", "run-1")
+    assert queue.mark_started("q-a", "run-1")
+    clock[0] += timedelta(seconds=601)
+    HandlerQueuePlaces().say(queue, "run-2", "q-a", read_before, HELD_TICKET)
+    row = queue.row("q-a") or {}
+    assert (row["start"], row["send_no"]) == ("unresolved", 1)
+    assert row["started_at"]
+    assert row.get("reason") != HELD_TICKET
+
+
+def test_missing_claim_sends_nothing_twice_and_still_says_why_on_an_unmoved_line() -> (
+    None
+):
+    queue = _one_waiting_line([datetime(2026, 12, 28, 4, 0, tzinfo=UTC)])
+    HandlerQueuePlaces().say(queue, "run-2", "q-a", queue.row("q-a") or {}, HELD_TICKET)
+    assert (queue.row("q-a") or {})["reason"] == HELD_TICKET
+
+
+def test_missing_claim_sends_nothing_twice_and_a_second_start_takes_no_ordinary_place() -> (
+    None
+):
+    now = datetime(2026, 12, 28, 4, 0, tzinfo=UTC)
+    queue = _one_waiting_line([now])
+    queue.enqueue_documents(
+        lane_queue.read_lines(
+            "q-b\tOMN-2\tomnimarket\tlab\t-\tfix q-b\\npriority: P0\\nticket-criteria: OMN-2"
+            "\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
+        )
+    )
+    read = queue._store.load("workqueue:lease:q-a")
+    second = {"send_no": 1, "ground": "failed", "at": now.isoformat()}
+    assert queue._write(
+        "q-a",
+        read.version,
+        {
+            "state": "released",
+            "send_no": 1,
+            "start": "failed",
+            "started_at": (now - timedelta(hours=1)).isoformat(),
+            "second": {**second, "code": 75, "said": "no-host"},
+        },
+    )
+    bounds = lane_queue.ModelLaneQueueBounds(
+        max_parallel=1,
+        max_attempts=3,
+        max_stop_answers_in_a_row=3,
+        pool_host="lab",
+        shortfall_percent=25,
+        settle_seconds=900,
+        claim_grace_seconds=900,
+        claim_lookback_seconds=10800,
+        max_restarts=1,
+        ordinary_places=1,
+    )
+    plan = plan_tick(
+        queue, placer="run-1", room=1, claimed=set(), now=now, bounds=bounds
+    )
+    assert plan.take == ("q-b",)

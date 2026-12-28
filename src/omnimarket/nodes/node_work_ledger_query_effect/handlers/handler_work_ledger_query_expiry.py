@@ -12,6 +12,9 @@ which the runtime's dispatch callback turns into no published answer. Every othe
 by ``HandlerWorkLedgerQuery``, unchanged. A request with no ``requested_at`` cannot be aged and is
 answered, so a client that does not send one behaves as before.
 
+Every request passes here, so this handler also holds the node's worker reading: ``health`` reads
+unhealthy while every worker is busy and requests wait past their time limit (OMN-24239).
+
 In-process readers (the reader node's point-read adapter) build ``HandlerWorkLedgerQuery`` directly
 and never go through this handler: nobody left waiting on a call in the same process.
 """
@@ -32,6 +35,11 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_contract import (
     read_contract,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_health import (
+    EnumQueryHealthStatus,
+    ModelQueryHealth,
+    member_worker_load,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_reader import (
     ProtocolWorkLedgerQueryReader,
@@ -83,12 +91,34 @@ class HandlerWorkLedgerQueryExpiry:
         self._contract_path = path
         self.expired_dropped = 0
 
+    def health(self) -> ModelQueryHealth:
+        """Unhealthy while every worker is busy and requests wait past their time limit."""
+        return member_worker_load(self._contract_path).health(self._now())
+
     def handle(
         self, request: ModelWorkLedgerQueryRequest
     ) -> ModelWorkLedgerQueryResult | None:
         """Answer the request, or return None (no answer) when its caller's bound has passed."""
         if not isinstance(request, ModelWorkLedgerQueryRequest):
             raise TypeError("work ledger query handler requires its contract payload")
+        load = member_worker_load(self._contract_path)
+        with load.serving(self._now()):
+            if request.deadline is not None and self._now() >= request.deadline:
+                load.late(self._now())
+            result = self._take(request)
+            # Read while this request still holds its worker; no runtime probe calls health().
+            health = load.health(self._now())
+            if health.status is not EnumQueryHealthStatus.HEALTHY:
+                _LOGGER.warning(
+                    "ledger-query health status=%s detail=%s",
+                    health.status.value,
+                    health.detail,
+                )
+        return result
+
+    def _take(
+        self, request: ModelWorkLedgerQueryRequest
+    ) -> ModelWorkLedgerQueryResult | None:
         # Counted when taken, so a request that expires unanswered still counts for its sender.
         member_sender_counts(self._contract_path).record(request.sender, self._now())
         if request.requested_at is not None:
@@ -100,6 +130,7 @@ class HandlerWorkLedgerQueryExpiry:
             age_s = (self._now() - request.requested_at).total_seconds()
             if age_s > max_age_s:
                 self.expired_dropped += 1
+                member_worker_load(self._contract_path).late(self._now())
                 _LOGGER.warning(
                     "work ledger query request expired, no answer published: "
                     "correlation_id=%s query=%s age_s=%d max_age_s=%d expired_dropped=%d",

@@ -172,3 +172,43 @@ def test_missing_claim_sends_nothing_twice_old_lines_and_their_pull_request() ->
     )
     lab.at(90000).read("run-2", room=2)
     assert lab.sent == ["q-a", "q-b"]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"host_state": {"q-a": (T0 - timedelta(seconds=60), "no-host")}},
+        {
+            "runner_refused": {
+                "q-a": (
+                    T0 - timedelta(seconds=60),
+                    2,
+                    "status=intake-refused exit=2\nREFUSED SITE-UNDECLARED the line",
+                )
+            }
+        },
+    ],
+    ids=["host", "runner"],
+)
+def test_missing_claim_sends_nothing_twice_on_a_failed_start_older_than_the_send(
+    kwargs: Mapping[str, Any],
+) -> None:
+    lab = _Lab()
+    lab.run("run-1")
+    lab.at(1200).read("run-2", **kwargs)
+    assert lab.sent == ["q-a"]
+    assert lab.row()["state"] == "done"
+    assert int(lab.row().get("restarts", 0)) == 0
+
+
+def test_missing_claim_sends_nothing_twice_old_lines_with_a_claim_are_not_reopened() -> (
+    None
+):
+    lab = _Lab()
+    lab.run("run-1")
+    _old(lab)
+    plan = lab.at(1200).read("run-2", claimed={"q-a"})
+    assert plan.never_started == ()
+    assert int(lab.row().get("restarts", 0)) == 0
+    assert lab.sent == ["q-a"]
+    assert lab.row()["state"] == "done"

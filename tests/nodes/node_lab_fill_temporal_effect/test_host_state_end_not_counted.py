@@ -23,6 +23,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
+    HandlerQueuePlaces,
+)
 from tests.nodes.node_lab_fill_temporal_effect.complete_reading import plan_tick
 from tests.nodes.node_lab_fill_temporal_effect.failed_start_reading import (
     every_start_failed,
@@ -89,6 +92,7 @@ class _Lab:
             now=self.now,
             bounds=BOUNDS,
             host_state=host_state,
+            places=HandlerQueuePlaces(),
         )
 
     def send(self, plan: lane_queue.ModelLaneQueuePlan) -> None:

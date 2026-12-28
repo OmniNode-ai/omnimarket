@@ -47,6 +47,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from threading import BoundedSemaphore, Lock
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, cast
@@ -102,6 +103,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_alrea
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_empty_endings import (
     HandlerQueueEmptyEndings,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
+    HandlerQueuePlaces,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_record_reading import (
     HandlerRecordReading,
@@ -362,14 +366,11 @@ def with_store_limits(
     not, go beside them.
     """
     limits = read_queue_limits(str(config["limits_overlay"]), environ, store=store)
-    return {
-        **config,
-        "bounds": {**config["bounds"], "max_parallel": limits.max_parallel},
-        "lane_bounds": limits.model_dump(
-            include={"min_lanes", "max_lanes", "queue_low_seconds"}
-        ),
-    }
+    return HandlerQueuePlaces().with_limits(config, limits)
 
+
+#: One plan of the lane queue, with the handler that shares its places out.
+plan_lines = partial(HandlerSentLines.plan_tick, places=HandlerQueuePlaces())
 
 #: The most characters of rows one append carries: under the request's 65536, with room for each row's ``req`` cell.
 APPEND_CHARS = 60000
@@ -2347,7 +2348,7 @@ def _answer(
             second_unread = (f"pass failed: {type(exc).__name__}: {exc}",)
         for why in second_unread:
             sys.stderr.write(f"lane-queue SECOND-READER-UNREAD {why}\n")
-        plan = HandlerSentLines.plan_tick(
+        plan = plan_lines(
             queue,
             placer=placer,
             room=max(0, settings.max_running_lanes - len(lanes.running)),
