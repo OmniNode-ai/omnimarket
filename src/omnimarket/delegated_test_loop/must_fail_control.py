@@ -47,6 +47,7 @@ from omnimarket.delegated_test_loop.must_fail_models import (
     ModelPrChangedFile,
     ModelPrDiffFacts,
 )
+from omnimarket.models.test_side_paths import is_test_record_path, is_test_side_path
 from omnimarket.nodes.node_delegated_test_control_compute import (
     EnumControlStatus,
     ModelControlGradeRequest,
@@ -73,10 +74,7 @@ _WAIVER_RE = re.compile(
 _DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")
 _DOC_DIRS = ("docs/", "doc/")
 _DOC_BASENAMES = frozenset({"LICENSE", "NOTICE", "CODEOWNERS", "CHANGELOG"})
-_TEST_DIRS = ("tests/", "test/")
-_TEST_BASENAMES = frozenset({"conftest.py"})
 _PRESENT_STATUSES = frozenset({"added", "modified", "renamed", "copied", "changed"})
-_LOSSY_STATUSES = frozenset({"removed"})
 
 #: The rank of a run outcome as evidence the change is what made the tests pass.
 _STRONGEST_FIRST = (
@@ -196,20 +194,6 @@ def is_doc_path(path: str) -> bool:
     )
 
 
-def is_test_side_path(path: str) -> bool:
-    """A test, a conftest, or a fixture under a test directory."""
-    name = _basename(path)
-    return (
-        path.startswith(_TEST_DIRS)
-        or "/tests/" in path
-        or name in _TEST_BASENAMES
-        or (
-            name.endswith(".py")
-            and (name.startswith("test_") or name.endswith("_test.py"))
-        )
-    )
-
-
 def aggregate_outcome(outcomes: Sequence[str]) -> str:
     """The strongest evidence across several test files' outcomes.
 
@@ -274,6 +258,7 @@ def evaluate_must_fail_control(
     runner: ProtocolMustFailTreeRunner | None,
     repo_dir: Path | None,
     timeout_seconds: int,
+    cited_tickets: Sequence[str] = (),
 ) -> ModelMustFailControl:
     """Run the control for one diff-derived item whose check passed at the head.
 
@@ -326,21 +311,16 @@ def evaluate_must_fail_control(
             "they exercised the earlier code as they exercise this",
             facts=facts,
         )
-    source_changed = [
+    cited = {f"contracts/{ticket}.yaml" for ticket in cited_tickets}
+    product_changed = [
         f
         for f in files
-        if f.status not in _LOSSY_STATUSES
-        and not is_test_side_path(f.path)
+        if not is_test_side_path(f.path)
+        and not is_test_record_path(f.path)
+        and f.path not in cited
         and not is_doc_path(f.path)
     ]
-    removed_source = [
-        f
-        for f in files
-        if f.status in _LOSSY_STATUSES
-        and not is_test_side_path(f.path)
-        and not is_doc_path(f.path)
-    ]
-    if not source_changed and not removed_source:
+    if not product_changed:
         return _impossible(
             EnumMustFailImpossibleReason.TEST_ONLY_DIFF,
             "the PR changed tests and nothing else, so there is no earlier "
@@ -362,7 +342,12 @@ def evaluate_must_fail_control(
         sorted(
             f.path
             for f in files
-            if f.status in _PRESENT_STATUSES and is_test_side_path(f.path)
+            if f.status in _PRESENT_STATUSES
+            and (
+                is_test_side_path(f.path)
+                or is_test_record_path(f.path)
+                or f.path in cited
+            )
         )
     )
     runs: list[ModelMustFailTestRun] = []

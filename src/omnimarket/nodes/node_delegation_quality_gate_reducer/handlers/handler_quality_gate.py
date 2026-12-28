@@ -144,6 +144,7 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.code_artifac
     _PYTHON_FENCE_LANG_TAGS,
     _YAML_FENCE_LANG_TAGS,
     _block_is_code_artifact,
+    _class_methods_body,
     _compiles_without_errors_is_evaluable,
     _declared_artifact_blocks,
     _extract_fenced_code_blocks,
@@ -763,7 +764,7 @@ def _check_code_artifact_present(
         return "TASK_MISMATCH: code_generation response contains no code artifact"
 
     try:
-        tree = ast.parse(_strip_markdown_code_fence(stripped))
+        tree = ast.parse(_strip_markdown_code_fence(content))
     except SyntaxError:
         return "TASK_MISMATCH: code_generation response contains no code artifact"
     if _python_tree_is_code_artifact(tree, task_prompt=task_prompt):
@@ -798,8 +799,6 @@ def _is_declared_literal_answer(content: str) -> bool:
     quotes, and a quoted filler word is still filler.
     """
     candidate = _strip_markdown_code_fence(content.strip()).strip()
-    if not candidate:
-        return False
     try:
         value = ast.literal_eval(candidate)
     except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
@@ -2019,7 +2018,7 @@ def _evaluate_deterministic_checks(
             # grounding source it is SKIPPED -- recorded, excluded from the
             # fraction, never a pass.
             names_verdict = evaluate_name_resolution(
-                content=content,
+                content=_class_methods_body("", content),
                 grounding_source=grounding_source,
                 policy=resolve_name_resolution_policy(),
             )

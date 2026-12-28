@@ -45,7 +45,7 @@ class _RecordingBus:
 def _cmd(**overrides: Any) -> ModelOvernightCommand:
     defaults: dict[str, Any] = {
         "correlation_id": "test-self-loop",
-        "dry_run": True,
+        "dry_run": False,
     }
     defaults.update(overrides)
     return ModelOvernightCommand(**defaults)
