@@ -65,6 +65,9 @@ outputs:
 terminal_event: onex.evt.omnimarket.ci-state-verdict-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.ci-state-verdict-requested.v1
+  on_demand:
+    command: onex run-node node_ci_state_verdict_compute --input '<request json>' --timeout <seconds>
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.ci-state-verdict-requested.v1
