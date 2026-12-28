@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 import yaml
 
+from omnimarket.nodes.node_lab_alarm import runtime_lab_alarm_conditions as conditions
 from omnimarket.nodes.node_lab_alarm.adapters.rollout_pod_adapters import (
     KubectlRolloutPodReader,
 )
@@ -284,6 +285,25 @@ def test_the_verb_prints_the_reading_and_exits_by_outcome() -> None:
     )
     assert code == 2
     assert any(line.startswith("ALARM lab-apps/web: ") for line in lines)
+
+
+def test_the_scheduled_verb_posts_through_the_handler_it_builds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rig = _Rig(_pods(_pod("web", age=365 * 24 * 3600)))
+    overlay = ModelLabAlarmOverlay.model_validate(
+        yaml.safe_load(
+            (_SRC / "node_lab_alarm/overlay.example.yaml").read_text(encoding="utf-8")
+        )
+    )
+    monkeypatch.setitem(
+        conditions._ROLLOUT_POD_READERS, overlay.bus.backend, lambda: rig.reader
+    )
+    monkeypatch.setattr(
+        conditions, "_delivery_for", lambda _: vars(rig.handler)["_delivery"]
+    )
+    conditions.run_condition_verb("rollout-no-room", "", overlay=overlay)
+    assert len(rig.channel.posts) == 1
 
 
 def test_the_real_reader_reads_every_namespace_through_the_prefix(
