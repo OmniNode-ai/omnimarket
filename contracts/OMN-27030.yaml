@@ -12,10 +12,14 @@ context:
       - label: AC4
         criterion_hash: 'sha256:052006a2357d4c53b34a86e55839966bad3b53b2cd35d751578c8139378e0b01'
         proposed_by: lane=q-workernotplaced27030-0736
+        accepted_by: lane=q-rd9494-1835
+        accepted_at: '2026-12-28T18:47:46Z'
     dod-omn27030-no-clone-not-sent:
       - label: AC4
         criterion_hash: 'sha256:052006a2357d4c53b34a86e55839966bad3b53b2cd35d751578c8139378e0b01'
         proposed_by: lane=q-noclonecaller27030-0800
+        accepted_by: lane=q-rd9494-1835
+        accepted_at: '2026-12-28T18:47:46Z'
 requirements:
   - id: req-omn27030-not-placed
     statement: A worker that could not be run is named as not placed with its cause.
