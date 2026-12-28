@@ -90,6 +90,8 @@ class ModelNodeResources(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    # OMN-25856: the workload is rendered only when the settings store holds an entry for the node.
+    store_record_required: bool = False
     containers: dict[ContainerName, ModelContainerResources] = Field(min_length=1)
 
 
