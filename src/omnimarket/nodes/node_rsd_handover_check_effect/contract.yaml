@@ -152,8 +152,29 @@ handover_check:
           - "--ratchet-base-ref"
           - "{base}"
           - "--scan-freestanding"
+      # The tests of tests/ci that read every contract file, without the two slowest. Measured on lab
+      # hosts on 2026-12-28 in one process: these sixteen 163 s (164 tests, one run); with the two left
+      # out, 213 s on one host and 612 s on a slower one. The whole folder is 8197 s of test time.
       tests:
         - tests/unit/scripts/test_application_relation_inventory.py::test_checked_in_inventory_is_source_derived_and_current
+        - tests/ci/test_bound_item_not_local_done_gate_omn26882.py
+        - tests/ci/test_contract_compliance_core_validator_omn20885.py
+        - tests/ci/test_contract_dod_evidence_ids_unique_omn21733.py
+        - tests/ci/test_contract_evidence_selector_names_file_omn17427.py
+        - tests/ci/test_contract_handler_routing_nested_schema.py
+        - tests/ci/test_dispatcher_route_coverage_fixtures.py
+        - tests/ci/test_login_token_contract_names_read_identity_omn28211.py
+        - tests/ci/test_node_contracts_unique_keys_omn28116.py
+        - tests/ci/test_omn24693_dev_runtime_log_check.py
+        - tests/ci/test_omn25309_local_check_assertions.py
+        - tests/ci/test_projection_handlers_runtime_keys.py
+        - tests/ci/test_reopen_dev_repin_omn26025.py
+        - tests/ci/test_repo_evidence_caller_workflow.py
+        - tests/ci/test_schema_compat_core_owner_omn20885.py
+        - tests/ci/test_setup_uv_pinned_omn27027.py
+        - tests/ci/test_ticket_contracts_schema_omn17427.py
+      not_run:
+        - "tests/ci: every file of the folder that is not named here; the whole folder does not end inside the time limit"
       pytest_args:
         - "--no-cov"
         - "-m"

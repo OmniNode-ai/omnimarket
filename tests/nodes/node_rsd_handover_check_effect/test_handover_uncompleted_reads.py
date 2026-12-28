@@ -16,12 +16,12 @@ from typing import Any
 
 import pytest
 
-from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
-    new_findings,
-)
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     EnumHandoverVerdict,
     ModelRsdHandoverCheckResult,
+)
+from omnimarket.nodes.node_rsd_handover_check_effect.runtime_rsd_handover_check import (
+    load_policy,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.services.bounded_commands import (
     BoundedCommands,
@@ -29,6 +29,7 @@ from omnimarket.nodes.node_rsd_handover_check_effect.services.bounded_commands i
 from tests.nodes.node_rsd_handover_check_effect.test_handover_check import (
     FAILS,
     PASSES,
+    REPO_ROOT,
     _check,
     _checks,
     _contract,
@@ -671,4 +672,35 @@ def test_handover_declared_folder_says_what_is_left_out_as_not_run(
 def test_handover_uncompleted_read_which_findings_are_new(
     head: str, base: str, new: tuple[str, ...]
 ) -> None:
+    # Imported here so that the other cases still run, and fail, on the earlier code.
+    from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
+        new_findings,
+    )
+
     assert new_findings(head, base, ("/t/head", "/t/base")) == new
+
+
+def test_handover_uncompleted_read_an_older_pass_record_is_not_used(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path, contract=_contract())
+    assert _check(root).verdict is READY
+    record = json.loads(_record(root).read_text(encoding="utf-8"))
+    key = record["key"].partition(" ")[2]
+    names = [json.loads(entry)[0] for entry in record["passed"]]
+    _record(root).write_text(
+        json.dumps({"key": key, "passed": names}), encoding="utf-8"
+    )
+
+    result = _check(root)
+
+    assert result.verdict is READY, result
+    assert not any("passed before" in note for note in result.notes), result
+
+
+def test_handover_declared_folder_entry_of_the_contract() -> None:
+    entry = load_policy().repositories["omnimarket"]
+
+    assert all((REPO_ROOT / test.split("::")[0]).is_file() for test in entry.tests)
+    assert len(entry.tests) > 1, "the timed tests of the folder run for every change"
+    assert entry.not_run, "what is left of the folder is said as not run"

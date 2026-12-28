@@ -7,7 +7,7 @@ summary: >-
   The hand-over check reads a file of clauses and planted faults that the ticket contract names with its digest, runs
   each bound item clean and then once per fault in a throwaway copy of the head, and prints which faults the intended
   assertion caught. It only reports. The replay over recorded refusals stays open.
-delivers: [AC1, AC2, AC3, AC4, AC5]
+delivers: [AC1, AC2, AC3, AC4, AC5, AC7]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -25,6 +25,8 @@ requirements:
         statement: "AC4: the report changes no verdict of the hand-over check, and a job of a registered arm is not judged -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k clause_report_changes_no_verdict` fails at the merge base"
       - id: AC5
         statement: "AC5: the time limit of one fault run and the largest number of faults per criterion are read from the settings store, and an unread value ends the report as not judged -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k clause_limits_come_from_the_store` fails at the merge base"
+      - id: AC7
+        statement: "AC7: the hand-over check says CANNOT-CHECK with the name of the thing whenever a read or run it needs did not complete, a confirmed red stays NOT-READY beside it, a pass is remembered only for exactly the same tests, and a repository it has no entry for is never READY -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k handover_uncompleted_read` fails at the merge base"
 evidence_requirements:
   - kind: tests
     description: Run the clause-fault tests.
@@ -162,4 +164,13 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28559 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_clause_faults.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
+  - id: dod-omn28559-ac7
+    description: "A read or run that did not complete is CANNOT-CHECK by name, a confirmed red stays NOT-READY, a pass is kept only for the same tests, and a repository with no entry is never READY. No second worker has checked this binding yet."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect -q --no-cov -n 0 -p no:randomly -k handover_uncompleted_read
         cwd: .
