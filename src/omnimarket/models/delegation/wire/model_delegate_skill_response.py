@@ -82,6 +82,10 @@ from omnimarket.models.delegation.wire.model_quality_gate_record import (
 from omnimarket.models.delegation.wire.model_response_source_attempt import (
     ModelResponseSourceAttempt,
 )
+from omnimarket.models.model_answer_limit_facts import (
+    ANSWER_LIMIT_WIRE_KEYS,
+    ModelAnswerLimitFacts,
+)
 from omnimarket.models.model_delegation_split_recombine import EnumDelegationSizeBand
 
 # OMN-19436 first accepted ``finish_reason`` and ``truncated`` on attempts,
@@ -194,6 +198,19 @@ def _without_forthcoming_keys(data: Any, keys: frozenset[str]) -> Any:
     if not isinstance(data, dict) or keys.isdisjoint(data):
         return data
     return {key: value for key, value in data.items() if key not in keys}
+
+
+def _accept_answer_limit_facts(data: Any, declared: Mapping[str, object]) -> Any:
+    """Check the two answer-limit facts, then drop the ones this class does not declare.
+
+    OMN-28664, consumer first: no producer writes them yet, and a consumer released
+    before this one forbids them. A bad or half pair is refused, never dropped.
+    """
+    if not isinstance(data, Mapping) or ANSWER_LIMIT_WIRE_KEYS.isdisjoint(data):
+        return data
+    ModelAnswerLimitFacts.model_validate(dict(data))
+    undeclared = ANSWER_LIMIT_WIRE_KEYS - declared.keys()
+    return {key: item for key, item in data.items() if key not in undeclared}
 
 
 #: The terminal key that carries the ticket a delegation worked (OMN-19514).
@@ -459,6 +476,7 @@ class ModelDelegateSkillAttemptRecord(BaseModel):
     @classmethod
     def accept_forthcoming_keys(cls, data: Any) -> Any:
         """Decode an attempt from a producer one release ahead (OMN-19436)."""
+        data = _accept_answer_limit_facts(data, cls.model_fields)
         return _without_forthcoming_keys(data, _FORTHCOMING_ATTEMPT_KEYS)
 
     @property
@@ -1093,6 +1111,7 @@ class ModelDelegateSkillResponse(BaseModel):
     @classmethod
     def accept_forthcoming_keys(cls, data: Any) -> Any:
         """Decode a terminal from a producer one release ahead (OMN-19436)."""
+        data = _accept_answer_limit_facts(data, cls.model_fields)
         return _without_forthcoming_keys(data, _FORTHCOMING_TERMINAL_KEYS)
 
     @model_validator(mode="before")

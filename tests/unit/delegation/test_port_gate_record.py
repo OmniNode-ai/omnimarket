@@ -44,7 +44,7 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegati
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.quality_gate_record_recorder import (
     publish_quality_gate_record,
-    quality_gate_result_topic,
+    quality_gate_record_topic,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect import (
     ModelLlmDelegationCallRequest,
@@ -55,7 +55,7 @@ from tests.bus_lane_guard import resolve_test_bus_broker
 pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("stub_provider_quota_reader")]
 
 _REAL_PUBLISH = EmitEffectTopicPublisher.publish
-TOPIC = "onex.evt.omnibase-infra.quality-gate-result.v1"
+TOPIC = "onex.evt.omnimarket.quality-gate-record.v1"
 ANSWER = "### ANSWER\n```python\ndef add(a, b):\n    return a + b\n```"
 _BACKEND = ModelResolvedDelegationBackend(
     backend_id="local-coder",
@@ -223,9 +223,9 @@ def test_port_gate_record_published(
     correlation_id = uuid4()
     result = _dispatch(_port(monkeypatch, tmp_path, published), correlation_id)
 
-    assert quality_gate_result_topic() == TOPIC
+    assert quality_gate_record_topic() == TOPIC
     (event,) = published.gate_events()
-    assert event["event_type"] == "omnibase-infra.quality-gate-result"
+    assert event["event_type"] == "omnimarket.quality-gate-record"
     assert event["correlation_id"] == str(correlation_id)
     (record,) = _attempt_gate_records(result)
     assert ModelQualityGateRecord.model_validate(event["payload"]) == record

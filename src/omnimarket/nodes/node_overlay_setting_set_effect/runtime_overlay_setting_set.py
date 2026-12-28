@@ -35,11 +35,13 @@ from omnimarket.models.overlay_store import (
 from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
     HandlerOverlaySettingSet,
     LiveRecordStaleError,
+    OverlaySettingSetRefusedError,
     ProtocolPendingReply,
     SettingBaseRevisionStaleError,
     SettingReplyTimeoutError,
     SettingWriteConflictError,
     load_settable_settings,
+    record_from_source_file,
 )
 from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
     ModelOverlaySettingSetRequest,
@@ -224,6 +226,11 @@ def main(argv: list[str] | None = None) -> int:
         "--value-file", type=Path, help="a file holding the new value as JSON"
     )
     value.add_argument(
+        "--value-from-source",
+        type=Path,
+        help="the source file of a setting the contract declares generated: its declared keys and its hash are written",
+    )
+    value.add_argument(
         "--remove", action="store_true", help="delete the key's stored value"
     )
     parser.add_argument("--kafka-bootstrap", default=None)
@@ -251,7 +258,30 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         change: dict[str, Any] = {"remove": True}
-        if not args.remove:
+        generated = next(
+            (
+                spec
+                for spec in load_settable_settings(_contract())
+                if spec.overlay_id == args.overlay
+                and spec.source_file_keys
+                and spec.resolve(args.key) is not None
+            ),
+            None,
+        )
+        if args.value_from_source is not None:
+            if generated is None:
+                raise OverlaySettingSetRefusedError(
+                    f"{args.overlay}: {args.key!r} is not declared as generated from a source file; nothing was written"
+                )
+            change = {
+                "value": record_from_source_file(generated, args.value_from_source)
+            }
+        elif not args.remove:
+            if generated is not None:
+                raise OverlaySettingSetRefusedError(
+                    f"{args.overlay}: {args.key!r} is written only from its source file (--value-from-source), "
+                    "never typed; nothing was written"
+                )
             text = (
                 args.value_json
                 if args.value_json is not None

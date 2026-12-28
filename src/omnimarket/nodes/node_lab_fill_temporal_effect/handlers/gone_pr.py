@@ -63,6 +63,33 @@ def named_prs(pr_cell: str, brief: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(named))
 
 
+#: The marks of a fenced example, which no reader of a brief takes for the brief's own words.
+FENCES = ("```", "~~~")
+
+
+def unfenced(brief: str) -> str:
+    """The brief without its fenced examples."""
+    kept: list[str] = []
+    fence: str | None = None
+    for line in brief.splitlines():
+        marker = line.strip()[:3]
+        if marker in FENCES:
+            fence = None if fence == marker else marker if fence is None else fence
+        elif fence is None:
+            kept.append(line)
+    return "\n".join(kept)
+
+
+#: The brief cell of a second lane, which accepts a change another lane wrote. Only a whole line of its own declares it,
+#: so a brief that quotes the cell in a sentence declares nothing (OMN-24049).
+_SECOND_LANE = re.compile(r"(?m)^[ \t]*second-lane-pr=([\w.-]+#\d+)[ \t]*$")
+
+
+def second_lane_prs(brief: str) -> tuple[str, ...]:
+    """The pull requests a brief declares itself the second lane for. A fenced example declares none."""
+    return tuple(dict.fromkeys(_SECOND_LANE.findall(unfenced(brief))))
+
+
 def first_gone(prs: Sequence[str], reader: GonePrReader) -> ModelGonePr | None:
     for pr in prs:
         gone = reader(pr)

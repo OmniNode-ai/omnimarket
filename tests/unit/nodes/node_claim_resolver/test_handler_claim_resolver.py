@@ -186,6 +186,20 @@ def test_ci_passing_fails_on_failing_check() -> None:
     assert gateway.requests[0].operation is EnumGithubGatewayOperation.CI_CHECKS
 
 
+def test_ci_passing_partial_rollup_unread_is_not_verified() -> None:
+    # No failing and no pending rows: the verdict alone must hold the claim.
+    unread = _ci(failing=[], passed=2).model_copy(update={"overall": "unread"})
+    resolver, _ = _resolver(unread)
+
+    result = resolver.handle(
+        _request(
+            ModelAgentClaim(kind=EnumAgentClaimKind.CI_PASSING, ref="omniclaude#77")
+        )
+    )
+
+    assert len(result.mismatches) == 1
+
+
 def test_ci_passing_verifies_green_rollup() -> None:
     resolver, _ = _resolver(_ci(failing=[], passed=2))
 

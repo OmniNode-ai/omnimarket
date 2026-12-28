@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT
 """The readable record of one quality-gate decision.
 
-The bus orchestrator emits ``ModelQualityGateResult`` on
-``onex.evt.omnibase-infra.quality-gate-result.v1``. The in-process dispatch
+The bus orchestrator emits ``ModelQualityGateResult`` on its gate-result
+topic. This record has a topic of its own, declared by the delegate-skill node,
+because the two shapes refuse each other. The in-process dispatch
 port decides in process, so its decision used to leave only a pass flag and a
 score on the attempt record. This record names what the decision rested on:
 the checks evaluated, the checks skipped for want of evidence, the checks

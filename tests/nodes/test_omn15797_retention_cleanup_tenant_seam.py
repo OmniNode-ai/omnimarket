@@ -134,8 +134,8 @@ def test_contract_declares_the_terminal_event() -> None:
 def test_no_db_url_short_circuits_before_resolving_a_tenant(
     recorded_statements: list[str],
 ) -> None:
-    """The no-DB path must stay a clean skip, not become a tenant failure."""
+    """The no-DB path raises its own alarm, not a tenant failure."""
     result = NodeRetentionCleanup().handle(RetentionCleanupRequest(db_url=""))
 
-    assert result.status is EnumCleanupStatus.NO_DB
+    assert result.alarm == "retention-cleanup-database-unbound"
     assert recorded_statements == []
