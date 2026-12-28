@@ -12,7 +12,8 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 # Second-worker readings of the acceptance records: AC3 at head 24dbc46042873722b49bc65c141ddd828590c83e, AC1 and AC2
-# at head 05a93ca5a8e72b57cc7f918d66c2d8402185eb0c. AC4 is not read.
+# at head 05a93ca5a8e72b57cc7f918d66c2d8402185eb0c. A third reading of AC1, AC2 and AC3, after the logic moved into
+# handler files, at head 08e3b493a69c73d9b0e488144b224bd81c82cdde. AC4 is not read.
 context:
   ac_binding_provenance:
     dod-omn28621-exact-inputs:
@@ -21,18 +22,33 @@ context:
         proposed_by: "lane=q-rsd-startseen-1225"
         accepted_by: "lane=q-rsd-startreader2-1710"
         accepted_at: "2026-12-27T18:20:00Z"
+      - label: AC1
+        criterion_hash: "e61bdce832b3e6540c26f692c87721cb3a1854555b41a8a534987a0403e7ce7b"
+        proposed_by: "lane=q-rsd-startseen-1225"
+        accepted_by: "lane=q-rsd-startmovereader2-0015"
+        accepted_at: "2026-12-28T01:13:00Z"
     dod-omn28621-changes-nothing:
       - label: AC2
         criterion_hash: "a226b8a4f74a07db97f84d1f619e8a09c430e2512d612f713f5ab208bb049799"
         proposed_by: "lane=q-rsd-startseen-1225"
         accepted_by: "lane=q-rsd-startreader2-1710"
         accepted_at: "2026-12-27T18:20:00Z"
+      - label: AC2
+        criterion_hash: "a226b8a4f74a07db97f84d1f619e8a09c430e2512d612f713f5ab208bb049799"
+        proposed_by: "lane=q-rsd-startseen-1225"
+        accepted_by: "lane=q-rsd-startmovereader2-0015"
+        accepted_at: "2026-12-28T01:13:00Z"
     dod-omn28621-names-the-difference:
       - label: AC3
         criterion_hash: "b553532c1e993056d5235df3987d6e21cf9e8943bd924ecf069d92747fe832bb"
         proposed_by: "lane=q-rsd-startseen-1225"
         accepted_by: "lane=q-rsd-startreader-1415"
         accepted_at: "2026-12-27T15:08:00Z"
+      - label: AC3
+        criterion_hash: "b553532c1e993056d5235df3987d6e21cf9e8943bd924ecf069d92747fe832bb"
+        proposed_by: "lane=q-rsd-startseen-1225"
+        accepted_by: "lane=q-rsd-startmovereader2-0015"
+        accepted_at: "2026-12-28T01:13:00Z"
 requirements:
   - id: req-omn28621-start-look
     statement: One look at the finished job text writes down what it saw and changes no start.
