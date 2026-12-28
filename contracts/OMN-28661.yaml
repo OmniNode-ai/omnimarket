@@ -8,7 +8,7 @@ summary: >-
   the answer of this run: every run and correlation id agrees, the text equals the graded response after one strict
   UTF-8 decoding, and the live delegate process exited 0. A refused answer writes nothing, keeps its reason and token
   counts and is fed back as an unusable reply. A refusal by a quality check is recorded on the turn as refused_by and
-  acts as before. The count over recorded runs (AC2) is not delivered and stays open.
+  acts as before. AC2 of the ticket, the count over recorded runs of one week, is not delivered and stays open, so it is not listed below.
 delivers: [AC1, AC3]
 is_seam_ticket: false
 interface_change: false
@@ -19,8 +19,6 @@ requirements:
     acceptance:
       - id: AC1
         statement: "AC1: a turn acts only on an answer whose own run ended with a passing verdict and whose text is exactly the graded text; any other answer writes nothing, and its reason and token counts are kept for the next question"
-      - id: AC2
-        statement: "AC2: a count over the recorded runs of one week says how many turns acted on a refused or replaced answer, with the runs that could not be judged named apart"
       - id: AC3
         statement: "AC3: integrated: on a lab host one real code-edit run whose first answer is refused writes nothing in that turn and ends right in a later one"
 evidence_requirements:
