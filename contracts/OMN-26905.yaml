@@ -6,6 +6,13 @@ is_seam_ticket: false
 interface_change: false
 delivers: [AC5, AC6]
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26905-harness-reply-read-joins-no-group:
+      - label: AC6
+        criterion_hash: "8a7f173a99c42a229142e639a5f1bdfde2afa28812d6b75cbc22ef41ef2d3641"
+        accepted_by: "lane=q-rd9510-2016"
+        accepted_at: "2026-12-28T21:14:46Z"
 requirements:
 - id: req-omn26905-routing-rung
   statement: Delegation routing reaches Qwen4-35B-A3B on the PC as an ordinary local rung. This change adds only the host-row column the rung needs; the rung itself follows.
