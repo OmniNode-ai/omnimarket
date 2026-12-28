@@ -44,8 +44,11 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelTicketChoiceRequest,
     ModelTicketListRead,
     ModelTicketListReadRequest,
+    ModelTicketOutcome,
 )
 from tests.helpers.operating_limits import limits
+from tests.nodes.node_sprint_closer_effect import closer_seam
+from tests.nodes.node_sprint_closer_effect.listed_seam import listed
 
 pytestmark = pytest.mark.unit
 
@@ -271,6 +274,36 @@ def test_ticket_list_unread_when_there_is_no_list(tmp_path: Path) -> None:
     assert "no linear-" in _unread(tmp_path, _stored_age())
 
 
+def test_ticket_list_unread_when_it_is_one_second_too_old(tmp_path: Path) -> None:
+    _write_list(tmp_path, _merged(1), age=MAX_AGE + timedelta(seconds=1))
+    assert "stale" in _unread(tmp_path, _stored_age())
+
+
+def test_whole_ticket_list_is_used_at_exactly_the_stored_age(tmp_path: Path) -> None:
+    _write_list(tmp_path, _merged(1), age=MAX_AGE)
+    assert _sources(tmp_path, _stored_age()).list_tickets(_plan()).ticket_ids == (
+        "OMN-1",
+    )
+
+
+def test_ticket_list_unread_when_it_is_dated_in_the_future(tmp_path: Path) -> None:
+    _write_list(tmp_path, _merged(1), age=-timedelta(seconds=1))
+    assert "dated in the future" in _unread(tmp_path, _stored_age())
+
+
+def test_ticket_list_unread_when_it_ends_in_the_middle(tmp_path: Path) -> None:
+    path = _write_list(tmp_path, _merged(1), _merged(2), age=timedelta())
+    whole = path.read_bytes()
+    path.write_bytes(whole[: len(whole) // 2])
+    os.utime(path, (NOW.timestamp(), NOW.timestamp()))
+    assert "unparseable" in _unread(tmp_path, _stored_age())
+
+
+def test_ticket_list_unread_when_a_ticket_is_on_it_twice(tmp_path: Path) -> None:
+    _write_list(tmp_path, _merged(1), _merged(2), _merged(1), age=timedelta())
+    assert "OMN-1 more than once" in _unread(tmp_path, _stored_age())
+
+
 def test_ticket_list_unread_when_the_list_cannot_be_parsed(tmp_path: Path) -> None:
     path = _write_list(tmp_path, _merged(1), age=timedelta())
     path.write_text('{"operator": "me-id", "issues": [{}]}', "utf-8")
@@ -359,3 +392,72 @@ def test_left_out_by_reason_is_carried_to_the_result_of_run_once(
     assert '"listed":1' in err
     assert '"no_merged_change":1' in err
     assert '"list_read_at":"2026-12-25T01:00:00Z"' in err
+
+
+def test_whole_ticket_list_takes_a_plan_recorded_with_a_project_and_drops_it() -> None:
+    recorded = _plan().model_dump() | {"project_id": "p"}
+    plan = ModelSprintCloserPlan.model_validate(recorded)
+    assert "project_id" not in plan.model_dump()
+
+
+def test_ticket_list_unread_by_a_live_run_by_hand_sends_no_owed_list(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    sent: list[object] = []
+    sources = _sources(tmp_path, _stored_age())
+    sources.readings_owed_publisher = sent.append
+    monkeypatch.setattr(runtime_sprint_closer, "live_sources", lambda _home: sources)
+    rc = runtime_sprint_closer.main(
+        ["run-once", "--live", "--omni-home", str(tmp_path)]
+    )
+    assert rc != 0
+    assert sent == []
+    assert "the ticket list was not read" in capsys.readouterr().err
+
+
+def _from_the_list_to_the_write(
+    tmp_path: Path, tracker: closer_seam.Linear
+) -> ModelTicketOutcome:
+    """A live run of one listed ticket: chosen from the list, then judged and written over the real write node."""
+    sources = LiveSprintCloserSources(
+        linear=closer_seam.linear_client(tracker, tmp_path, approved=("OMN-1",)),
+        dod=cast(Any, closer_seam.Dod(closer_seam.passing())),
+        closeout=closer_seam.AllowingCloseout(),
+        limits_reader=limits,
+        **listed(["OMN-1"]),
+    )
+    plan = _plan(dry_run=False)
+    ticket_ids = sources.list_tickets(plan).ticket_ids
+    assert ticket_ids == ("OMN-1",)
+    with pytest.MonkeyPatch.context() as environment:
+        # The write node would admit the collaborator, so only the closer's own rule keeps the state.
+        environment.setenv("ONEX_TICKET_WRITE_ADMITTED_ASSIGNEES", "Owner,Collaborator")
+        return sources.run_ticket(plan, ticket_ids[0])
+
+
+def test_whole_ticket_list_never_moves_a_collaborators_ticket(tmp_path: Path) -> None:
+    tracker = closer_seam.Linear(closer_seam.one_criterion(), assignee="Collaborator")
+    outcome = _from_the_list_to_the_write(tmp_path, tracker)
+    assert "transition" not in tracker.writes
+    assert tracker.state == "In Review"
+    assert outcome.state_set is None
+
+
+def test_whole_ticket_list_control_the_owners_listed_ticket_is_set_done(
+    tmp_path: Path,
+) -> None:
+    tracker = closer_seam.Linear(closer_seam.one_criterion())
+    outcome = _from_the_list_to_the_write(tmp_path, tracker)
+    assert outcome.state_set == "Done"
+
+
+def test_whole_ticket_list_never_writes_a_ticket_closed_since_it_was_listed(
+    tmp_path: Path,
+) -> None:
+    tracker = closer_seam.Linear(closer_seam.one_criterion())
+    tracker.state = "Canceled"
+    outcome = _from_the_list_to_the_write(tmp_path, tracker)
+    assert tracker.writes == []
+    assert outcome.state_set is None
