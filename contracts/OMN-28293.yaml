@@ -11,6 +11,13 @@ delivers: ["AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28293-replay-undetermined:
+      - label: AC3
+        criterion_hash: "sha256:94087d8eee2bf074c36dc0c9451029970a94d48f6aebbcddce9634c920dd19bf"
+        accepted_by: "lane=q-rd8983d-0410"
+        accepted_at: "2026-12-28T05:09:39Z"
 requirements:
   - id: "req-omn28293-untested-undetermined"
     statement: >-
