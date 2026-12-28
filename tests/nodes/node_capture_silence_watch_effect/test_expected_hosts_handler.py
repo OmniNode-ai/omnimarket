@@ -13,8 +13,8 @@ import pytest
 
 from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.handlers.overlay_store.store_wiring import KIND_INPUT
-from omnimarket.nodes.node_capture_silence_watch_effect.handlers.handler_capture_silence_watch import (
-    capture_exit_code,
+from omnimarket.nodes.node_capture_silence_watch_effect.handlers import (
+    handler_capture_silence_watch as handler_module,
 )
 from tests.nodes.node_capture_silence_watch_effect.support import (
     NOW,
@@ -303,7 +303,9 @@ def test_expected_list_must_be_read_and_a_failed_second_read_keeps_the_alarm(
     assert ("tally-wren", "FRESH", 10.0, False) in run.states()
     assert f"did not answer for {unanswered}" in (run.source.error or "")
     assert str(run.source.state) == "UNKNOWN", "incomplete coverage is not named"
-    assert capture_exit_code(run.evaluation) == 3, "the run did not end failed"
+    assert handler_module.capture_exit_code(run.evaluation) == 3, (
+        "the run did not end failed"
+    )
     assert any(
         record.levelname == "ERROR" and unanswered in record.getMessage()
         for record in caplog.records
@@ -323,7 +325,7 @@ def test_expected_list_must_be_read_and_a_failed_first_read_is_not_hidden(
     assert "first read broke off" in (run.source.error or "")
     assert run.hook == [], "a host is judged on a failed first read"
     assert run.alarms == []
-    assert capture_exit_code(run.evaluation) == 3
+    assert handler_module.capture_exit_code(run.evaluation) == 3
 
 
 _STATES = {"fresh": 10, "inside": SIX_HOURS, "beyond": 259200, "never": None}
@@ -389,7 +391,9 @@ def test_expected_list_must_be_read_and_no_cell_loses_an_alarm(
     failed = read != "good"
     assert (run.source.error is not None) is failed
     assert str(run.source.state) == ("UNKNOWN" if failed else "FRESH")
-    assert capture_exit_code(run.evaluation) == (3 if failed else 2 if alarmed else 0)
+    assert handler_module.capture_exit_code(run.evaluation) == (
+        3 if failed else 2 if alarmed else 0
+    )
     check_sends(run.evaluation, run.sends)
 
 
