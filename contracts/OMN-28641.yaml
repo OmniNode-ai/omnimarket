@@ -12,6 +12,14 @@ delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28641-frame-and-refusals:
+      - label: AC1
+        criterion_hash: "37088a4901f438e3fa43667fb286cf4add960a9bd7b373c455a8b69aaaf7f0f4"
+        proposed_by: "lane=q-rsd-nodeframe-1725"
+        accepted_by: "lane=q-rsd-framereader2-2350"
+        accepted_at: "2026-12-28T00:40:00Z"
 requirements:
   - id: req-omn28641-protocol-frame
     statement: A program writes the frame of a compute or reducer node from its one protocol.
