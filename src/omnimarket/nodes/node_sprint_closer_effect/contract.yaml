@@ -72,7 +72,7 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 # The list of owed readings is put on the bus by the run itself (topic in sprint_closer.readings_owed_topic). This is a
-# local invocation, so the event_bus lists stay empty and the publication is declared here.
+# local invocation, so the event_bus lists stay empty and the publication is declared here. A dry run publishes none.
 published_events:
   - topic: onex.evt.omnimarket.sprint-closer-readings-owed.v1
     event_type: ModelReadingsOwedList
@@ -115,6 +115,8 @@ sprint_closer:
   actor: "sprint-closer-workflow (no model)"
   activity_timeout_seconds: 1200
   activity_max_attempts: 3
+  # How often a worker's waiting activity slot reservation looks again.
+  slot_recheck_seconds: 0.2
   # Time limits of a ticket read, held only in the settings store: this names the record, the keys, their types and
   # units. A value that is not stored refuses the run and names the key.
   stored_limits:
@@ -135,7 +137,7 @@ sprint_closer:
   # closer answers a lab check from the newest run whose repository and command words are the check's own.
   recorded_runs_topic: onex.evt.omnimarket.lab-work-unit-completed.v1
   recorded_run_requests_topic: onex.cmd.omnimarket.lab-work-unit-requested.v1
-  # Each finished run puts its list of owed lab readings here once, keyed by one constant, with the run's finish time; the
+  # Each finished run that is not dry puts its list of owed lab readings here once, keyed by one constant, with the run's finish time; the
   # lane queue fill reads the newest (OMN-28330). The bus call is given this long.
   readings_owed_topic: onex.evt.omnimarket.sprint-closer-readings-owed.v1
   readings_owed_publish_timeout_seconds: 60
@@ -154,6 +156,11 @@ sprint_closer:
   running_image:
     deployment: omninode-runtime
     timeout_seconds: 30
+    # Where the running image is read (OMN-26906): the namespace, the cluster command and the expected workloads are the
+    # store's sprint_closer_running_image record; the registry address is the store value named by
+    # node_lab_rollout_scheduled_effect settings_store.registry_url, held in the folder below. The record's values must
+    # not be stored before the change that uses the expected workloads is merged.
+    registry_setting_folder: /shared/env
 # The closer reads SEEN RUNNING from the floor_integration_rows snapshot topic on the bus (no ledger file, no host-declared reader).
 env_dependencies:
   ONEX_PR_WATCHER_STATE:
@@ -177,10 +184,6 @@ env_dependencies:
       ticket ids, no unit). It is read from a declared store only, never from a host's copy, before every write of a
       live run: no record, an empty list or a list that does not name the ticket writes nothing, and no store, no
       answer or a record of another shape is unread and writes nothing.
-  DOD_VERIFY_CHECK_TIMEOUT_S:
-    required: false
-    default: "240"
-    description: "Seconds each dod_verify check may run before it is killed; the closer hands it to dod_verify."
   ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_TOPIC:
     required: false
     default: onex.snapshot.projection.floor-integration-rows.v1  # onex-topic-allow: the projection's snapshot topic
@@ -189,20 +192,6 @@ env_dependencies:
     required: false
     default: onex.snapshot.projection.criterion-readings.v1  # onex-topic-allow: the projection's snapshot topic
     description: "Snapshot topic of the stored lab readings the eligibility step reads."
-  ONEX_SPRINT_CLOSER_KUBECTL:
-    required: false
-    default: kubectl
-    description: "The command that reads the pods of the running runtime, words split as a shell would."
-  ONEX_SPRINT_CLOSER_RUNTIME_NAMESPACE:
-    required: false
-    default: ""
-    description: "Namespace of the running runtime's pods; unset means the running image's labels are unread."
-  ONEX_SPRINT_CLOSER_REGISTRY_URL:
-    required: false
-    default: ""
-    description: >-
-      Base address of the registry that holds the running image's labels. Unset means the labels are unread, which
-      holds every ticket with a merge that only they can prove running.
   ONEX_SPRINT_CLOSER_PLUGIN_RECORD:
     required: false
     default: "~/.claude/plugins/installed_plugins.json"
@@ -215,40 +204,10 @@ env_dependencies:
     required: false
     default: ""
     description: "Explicit broker bootstrap; empty means the lane's broker."
-  ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_WINDOW_S:
-    required: false
-    default: "5"
-    description: "Seconds one read of the projection topic to its end may take."
-  ONEX_SPRINT_CLOSER_BATCH_WIDTH:
-    required: false
-    default: "4"
-    description: >-
-      Tickets one run reads at once, and the worker's activity slots; read by the worker. Measured on the Temporal worker host 2026-12-23: one ticket takes 40 s to 210 s, the unit has a
-      CPUQuota of 800%.
-  ONEX_SPRINT_CLOSER_UNRUN_RETRY_WAIT_S:
-    required: false
-    default: "200"
-    description: >-
-      Read by the worker. Seconds before a ticket is read again when every unrun check of its verdict is unrun because
-      a product clone was behind its remote or the ticket read passed its bound, and no check failed. Measured on the
-      Temporal worker host 2026-12-23 over 183 omnimarket merges in 24 h: the clone held the merge after a median 67 s,
-      p95 171 s, longest 185 s.
-  ONEX_SPRINT_CLOSER_UNRUN_MAX_TRIES:
-    required: false
-    default: "3"
-    description: >-
-      Read by the worker. Reads of one ticket's checks in all, the first included. A further read starts only when the
-      wait and a read as long as the longest so far end inside the activity limit.
-  ONEX_SPRINT_CLOSER_UNRUN_WRITE_RESERVE_S:
-    required: false
-    default: "150"
-    description: "Read by the worker. Seconds of the activity limit no further read may use, kept for the ticket's writes."
-  ONEX_SPRINT_CLOSER_RUN_BUDGET_S:
-    required: false
-    default: "4320"
-    description: >-
-      Read by the worker. Seconds after which a run starts no new ticket: two thirds of the 6480 s execution timeout of the 2-hour
-      schedule. The tickets not reached are named in the result and read in the next run, after any unread ticket.
+
+# The limits of a run (check time, verification time, ticket call time, projection read time, tickets at once, run
+# budget, retry wait, reads per ticket, write reserve) are the settings store's sprint_closer_limits record, read at
+# the start of each run (OMN-28340). No value is declared here; unread, the run ends before any ticket is read.
 
 externally_consumed_topics:
   # The lane queue fill's plan step reads it by position, with no subscription (node_lab_fill_temporal_effect).

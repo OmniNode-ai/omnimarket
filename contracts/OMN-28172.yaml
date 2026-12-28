@@ -2,7 +2,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-28172
 title: "Every cache and work folder on a lab host has a size limit that is enforced"
 summary: The runner work class skipped every runner that was running a job, so on a busy pool the declared folder limits did nothing. The pass now measures a busy runner's folders while the job runs, waits for the gap after the job, moves the excess aside by one rename and then removes it. The Docker upkeep node also holds each running dedicated image builder to a declared cache size.
-delivers: [AC14]
+delivers: [AC16]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -37,6 +37,11 @@ requirements:
     acceptance:
       - id: AC14
         statement: "AC14: the declared temp directory retention of the first declared lab host ages out entries of /var/tmp on its window and keeps the pre-PR slot staging folder, the lane guard folder and the system private folders -- falsifier: uv run pytest tests/nodes/node_temp_retention_effect -q -k var_tmp fails when a declared row leaves an old /var/tmp entry or removes a protected one"
+  - id: req-omn28172-lab-test-run-budget
+    statement: A lab test run keeps no pytest folders, is ended when it passes its stored file-entry budget and leaves no copies behind.
+    acceptance:
+      - id: AC16
+        statement: "AC16: isolated: a lab test run passes pytest retention none and count 0 by its contract, has a file-entry budget read from the settings store, is ended with that named reason when it passes it, and its test copies are removed at its end also when it fails -- falsifier: `uv run pytest tests/nodes/node_lab_disk_hygiene_effect/test_lab_run_file_budget_omn28167.py -q` fails at the merge base"
 evidence_requirements:
   - kind: tests
     description: The two nodes' tests pass; at the merge base the new cases fail.
@@ -104,4 +109,20 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_temp_retention_effect -q -k var_tmp --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28172-lab-test-run-budget
+    description: A lab test run gets retention none and count 0, is ended with the named reason over its stored budget and leaves no temp folder; at the merge base the cases fail.
+    source: manual
+    binds_ac: [AC16]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lab_disk_hygiene_effect/test_lab_run_file_budget_omn28167.py -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28172-lab-test-run-integration-proof
+    description: On the lab host named by LAB_HOST, the serve process has made its unit temp root and holds no unit temp folder older than the longest unit. It reads that host's disk, which a hosted runner cannot, so only the local Done gate runs it and it binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: ssh "$LAB_HOST" 'test -d "$HOME/lab-run/tmp" && test -z "$(find "$HOME/lab-run/tmp" -mindepth 1 -maxdepth 1 -mmin +180)"'
         cwd: .

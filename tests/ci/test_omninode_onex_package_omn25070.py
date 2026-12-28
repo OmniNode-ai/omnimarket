@@ -129,7 +129,9 @@ def test_every_dependency_is_pinned_exactly() -> None:
     assert "omninode-claude==0.28.1" in dependencies
     # Amended 2026-12-09 (OMN-25070): omnibase-core 0.47.91, the release that frees `onex uninstall`.
     # Amended 2026-12-15 (OMN-26992): omnibase-core 0.47.93, the core omnibase-infra 0.38.105 locks.
-    assert "omnibase-core==0.47.93" in dependencies
+    # Amended 2026-12-27 (OMN-25070): omnibase-core 0.47.100 and omnibase-infra 0.38.113,
+    # the lowest releases omnimarket allows. Its pyproject.toml says what needs each.
+    assert "omnibase-core==0.47.100" in dependencies
     # Amended 2026-12-09 (OMN-25070, onex 0.0.4): the latest omnibase-infra and
     # omninode-memory releases on PyPI, and the 0.0.4 version.
     # Amended 2026-12-10 (OMN-25070, onex 0.0.5): omnibase-infra 0.38.99, the
@@ -139,7 +141,7 @@ def test_every_dependency_is_pinned_exactly() -> None:
     # Amended 2026-12-15 (OMN-26992): omnibase-infra 0.38.105, the
     # first release that vendors the tenant credentials key slot migration 0011,
     # and omninode-memory 0.18.20, which locks the same core.
-    assert "omnibase-infra==0.38.105" in dependencies
+    assert "omnibase-infra==0.38.113" in dependencies
     assert "omnibase-spi==0.23.16" in dependencies
     assert "omninode-memory==0.18.20" in dependencies
     # Amended 2026-12-15 (OMN-27629 AC10, operator): the next onex release is 0.0.5;
@@ -157,7 +159,10 @@ def test_every_dependency_is_pinned_exactly() -> None:
     # Amended 2026-12-25 (OMN-26620, operator): 0.0.9 is on PyPI (2026-12-24) and its update
     # can take away the onex that works, so the safe update and the rest of the onex CLI
     # and TUI work ship as 0.0.10.
-    assert _project()["version"] == "0.0.10"
+    # Amended 2026-12-27 (OMN-26620, operator): 0.0.10 is on PyPI (2026-12-26) pinning
+    # omnimarket 0.4.363, whose check lets some keys in a Claude Code prompt go to a model,
+    # so that fix ships as 0.0.11.
+    assert _project()["version"] == "0.0.11"
     requirements = [Requirement(str(item)) for item in dependencies]
     assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS | CAPPED_DISTRIBUTIONS
     for requirement in requirements:
@@ -756,6 +761,25 @@ def test_the_omnimarket_pin_carries_the_onex_010_code() -> None:
     assert Version(spec[0].version) >= ONEX_010_CODE_RELEASE, (
         f"omnimarket=={spec[0].version} predates the onex 0.0.10 code, "
         f"first released in {ONEX_010_CODE_RELEASE}"
+    )
+
+
+# Added 2026-12-27 (OMN-26620, onex 0.0.11): omnimarket#9285 keeps a key given to a name, and
+# keys of Groq, xAI, Perplexity, GitLab, npm and Stripe, with Claude. It is on PyPI since
+# 0.4.365; 0.4.366 is the first release that also carries the notes of onex 0.0.11, which
+# /update and the website show. onex 0.0.10 pins 0.4.363, which has neither.
+ONEX_011_CODE_RELEASE = Version("0.4.366")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_onex_011_code() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= ONEX_011_CODE_RELEASE, (
+        f"omnimarket=={spec[0].version} predates the onex 0.0.11 code, "
+        f"first released in {ONEX_011_CODE_RELEASE}"
     )
 
 

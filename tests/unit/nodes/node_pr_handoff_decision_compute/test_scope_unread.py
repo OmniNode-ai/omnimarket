@@ -13,6 +13,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from pydantic import ValidationError
 
 from omnimarket.models.pr_handoff import (
     EnumPrHandoffErrorCode,
@@ -65,18 +66,26 @@ def test_an_unreadable_scope_is_refused_scope_unread_and_never_ready() -> None:
     _unread(decision)
     assert problem in decision.detail
     # Even a scope that arrived beside a recorded read problem is not trusted.
-    _unread(_decide(landing_scope=(REPO,), landing_scope_problem=problem))
+    _unread(_decide(landing_scope=b.landing_scope(), landing_scope_problem=problem))
 
 
 @pytest.mark.parametrize(
-    "scope",
-    [("",), ("  ",), (REPO, ""), (f" {REPO}",), (f"{REPO} ",)],
-    ids=["empty", "blank", "one-empty", "leading-space", "trailing-space"],
+    "repo",
+    ["", "  ", f" {REPO}", f"{REPO} "],
+    ids=["empty", "blank", "leading-space", "trailing-space"],
 )
-def test_an_invalid_scope_is_refused_scope_unread_and_never_ready(
-    scope: tuple[str, ...],
-) -> None:
-    _unread(_decide(landing_scope=scope))
+def test_an_invalid_scope_cannot_be_supplied_to_the_decision(repo: str) -> None:
+    with pytest.raises(ValidationError):
+        b.landing_scope(repo)
+    with pytest.raises(ValidationError):
+        _decide(
+            landing_scope={
+                "out_of_scope": {repo: "invented ruling"},
+                "goal_admitted": {},
+                "goal_admitted_bot_branches": {},
+                "scope_file_sha256": "0" * 64,
+            }
+        )
 
 
 def test_a_refusal_for_an_unread_scope_carries_no_ledger_row() -> None:
@@ -84,9 +93,9 @@ def test_a_refusal_for_an_unread_scope_carries_no_ledger_row() -> None:
 
 
 def test_a_valid_scope_is_still_decided() -> None:
-    assert _decide(landing_scope=(REPO,)).verdict is EnumPrHandoffVerdict.READY
-    assert _decide(landing_scope=("other-repo",)).error_code is (
+    assert _decide(landing_scope=b.landing_scope()).verdict is (
+        EnumPrHandoffVerdict.READY
+    )
+    assert _decide(landing_scope=b.landing_scope(REPO)).error_code is (
         E.REPO_OUT_OF_LANDING_SCOPE
     )
-    # An empty scope is a valid scope that lands nothing, not an unread one.
-    assert _decide(landing_scope=()).error_code is E.REPO_OUT_OF_LANDING_SCOPE

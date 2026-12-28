@@ -26,6 +26,18 @@ class EnumContainerRestartsFault(StrEnum):
     RESTARTS_OVER_BOUND = "restarts-over-bound"
 
 
+class ModelPodContainerRead(BaseModel):
+    """One container of one pod as the cluster reports it (OMN-23934)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    pod: str = Field(min_length=1)
+    container: str = Field(min_length=1)
+    restarts: int = Field(ge=0)
+    #: The reason of the current or else the last termination; empty when it never terminated.
+    termination_reason: str = ""
+
+
 class ModelContainerRestartsCommand(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -58,4 +70,5 @@ __all__ = [
     "EnumContainerRestartsOutcome",
     "ModelContainerRestartsCommand",
     "ModelContainerRestartsResult",
+    "ModelPodContainerRead",
 ]

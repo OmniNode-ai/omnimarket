@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.365"
+version = "0.4.366"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -157,7 +157,11 @@ dependencies = [
     # OMN-26115: floor raised 0.47.60 -> 0.47.74, the first release without
     # omnibase_core.cli.cli_run_node.run_node_in_process (core#2335 removed it) and with
     # ModelRunNodeHosted.run, which the onex setup CLI calls. Raised in BOTH places.
-    "omnibase-core>=0.47.91,<0.48.0",
+    # OMN-25070: floor raised 0.47.91 -> 0.47.100, the first release with
+    # EnumDelegationTerminalFailureCause.SETTINGS_STORE_UNAVAILABLE, which the delegate
+    # response model reads on import; below it onex cloud, local, dashboard and metering
+    # cannot load. Raised in BOTH places.
+    "omnibase-core>=0.47.100,<0.48.0",
     # OMN-23518: floor raised 0.23.3 -> 0.23.15, the release whose notes list the lane process
     # wire models (omnibase_spi CHANGELOG v0.23.15, "Included Since v0.23.14": ProtocolLaneProcessRunner
     # and lane process wire models) the floor fill orchestrator imports from
@@ -253,7 +257,12 @@ dependencies = [
     # chains resolve a topic through the one fixture in omnibase_infra. 0.38.75
     # also carries migration 0003 (infra#5036), so the dev-tag git source is gone.
     # The shared MCP HTTP mount needs mcp_tool_bus_route and create_mounted_app.
-    "omnibase-infra>=0.38.105,<0.39.0",
+    # OMN-25070: floor raised 0.38.105 -> 0.38.113. onex tui imports
+    # omnibase_infra.handlers.store_delegate_run_control, first released in 0.38.112;
+    # 0.38.113 is the first release that vendors node_projection_runtime_error_fingerprints
+    # migration 0003 and node_projection_required_contexts migration 0001.
+    # Raised in BOTH places.
+    "omnibase-infra>=0.38.113,<0.39.0",
     "click>=8.1.0",
     "pydantic>=2.12.5,<3.0.0",
     "pydantic-settings>=2.0.0,<3.0.0",
@@ -479,6 +488,8 @@ node_c32_auth_boundary_probe_effect = "omnimarket.nodes.node_c32_auth_boundary_p
 node_c32_probe_scheduled_effect = "omnimarket.nodes.node_c32_probe_scheduled_effect"
 node_canary_monitoring_gate_compute = "omnimarket.nodes.node_canary_monitoring_gate_compute"
 node_canary_score_reducer = "omnimarket.nodes.node_canary_score_reducer"
+node_canonical_architecture_check_compute = "omnimarket.nodes.node_canonical_architecture_check_compute"
+node_canonical_architecture_facts_effect = "omnimarket.nodes.node_canonical_architecture_facts_effect"
 node_canonical_clone_dirty_converge_effect = "omnimarket.nodes.node_canonical_clone_dirty_converge_effect"
 node_canonical_clone_refresh_effect = "omnimarket.nodes.node_canonical_clone_refresh_effect"
 node_capsule_effectiveness_feedback_reducer = "omnimarket.nodes.node_capsule_effectiveness_feedback_reducer"
@@ -1255,6 +1266,7 @@ node_navigation_history_reducer = "omnimarket.nodes.node_navigation_history_redu
 node_network_graph_compute = "omnimarket.nodes.node_network_graph_compute"
 node_nightly_loop_controller = "omnimarket.nodes.node_nightly_loop_controller"
 node_nl_intent_pipeline = "omnimarket.nodes.node_nl_intent_pipeline"
+node_node_frame_compute = "omnimarket.nodes.node_node_frame_compute"
 node_observability_sink_effect = "omnimarket.nodes.node_observability_sink_effect"
 node_omniclaude_pin_bump_compute = "omnimarket.nodes.node_omniclaude_pin_bump_compute"
 node_omnidash_host_effect = "omnimarket.nodes.node_omnidash_host_effect"
@@ -1593,6 +1605,7 @@ node_routing_policy_engine = "omnimarket.nodes.node_routing_policy_engine"
 node_rrh_compute = "omnimarket.nodes.node_rrh_compute"
 node_rsd_arm_facts_compute = "omnimarket.nodes.node_rsd_arm_facts_compute"
 node_rsd_arm_outcomes_compute = "omnimarket.nodes.node_rsd_arm_outcomes_compute"
+node_rsd_early_check_compute = "omnimarket.nodes.node_rsd_early_check_compute"
 node_rsd_fill_compute = "omnimarket.nodes.node_rsd_fill_compute"
 node_rsd_handover_check_effect = "omnimarket.nodes.node_rsd_handover_check_effect"
 node_rsd_migration_orchestrator = "omnimarket.nodes.node_rsd_migration_orchestrator"
@@ -2358,7 +2371,11 @@ override-dependencies = [
     # OMN-26115: floor raised 0.47.60 -> 0.47.74, the first release without
     # omnibase_core.cli.cli_run_node.run_node_in_process (core#2335 removed it) and with
     # ModelRunNodeHosted.run, which the onex setup CLI calls. Raised in BOTH places.
-    "omnibase-core>=0.47.91,<0.48.0",
+    # OMN-25070: floor raised 0.47.91 -> 0.47.100, the first release with
+    # EnumDelegationTerminalFailureCause.SETTINGS_STORE_UNAVAILABLE, which the delegate
+    # response model reads on import; below it onex cloud, local, dashboard and metering
+    # cannot load. Raised in BOTH places.
+    "omnibase-core>=0.47.100,<0.48.0",
     # OMN-23518: floor raised 0.23.3 -> 0.23.15, the release whose notes list the lane process
     # wire models (omnibase_spi CHANGELOG v0.23.15, "Included Since v0.23.14": ProtocolLaneProcessRunner
     # and lane process wire models) the floor fill orchestrator imports from
@@ -2424,7 +2441,12 @@ override-dependencies = [
     # chains resolve a topic through the one fixture in omnibase_infra. 0.38.75
     # also carries migration 0003 (infra#5036), so the dev-tag git source is gone.
     # The shared MCP HTTP mount needs mcp_tool_bus_route and create_mounted_app.
-    "omnibase-infra>=0.38.105,<0.39.0",
+    # OMN-25070: floor raised 0.38.105 -> 0.38.113. onex tui imports
+    # omnibase_infra.handlers.store_delegate_run_control, first released in 0.38.112;
+    # 0.38.113 is the first release that vendors node_projection_runtime_error_fingerprints
+    # migration 0003 and node_projection_required_contexts migration 0001.
+    # Raised in BOTH places.
+    "omnibase-infra>=0.38.113,<0.39.0",
     # OMN-26984: websockets SFTY-20261030-22035 affects <17.4. realtime 2.31.0 (supabase, via omninode-memory) declares websockets<16, which
     # made the patched release unlockable and the dated exception in config/safety-policy.yml expired on 2026-12-06. The override decides
     # the resolve for that transitive consumer; the exception is not extended.

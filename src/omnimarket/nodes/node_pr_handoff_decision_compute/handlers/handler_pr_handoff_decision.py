@@ -274,13 +274,7 @@ def decide_handoff(
             "landing_scope is absent",
             None,
         )
-    if any(not repo.strip() or repo != repo.strip() for repo in scope):
-        return _refuse(
-            EnumPrHandoffErrorCode.SCOPE_UNREAD,
-            "landing_scope is invalid: entries must be non-blank and have no surrounding whitespace",
-            None,
-        )
-    if request.repo not in scope:
+    if scope.refuses(request.repo):
         return _refuse(
             EnumPrHandoffErrorCode.REPO_OUT_OF_LANDING_SCOPE,
             f"{request.repo} is outside the landing scope the caller supplied",

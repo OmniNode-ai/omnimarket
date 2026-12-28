@@ -165,6 +165,7 @@ def test_the_setting_set_contract_declares_the_write_nodes_repo_variables() -> N
     assert [(s["key"], s["path"]) for s in declared] == [
         ("repo_variables", "repo_variables"),
         ("pr_label.allowed_labels", "pr_label/allowed_labels"),
+        ("repo_secret_sets", "repo_secret_sets"),
         ("comment_author_logins", "comment_author_logins"),
         ("lab_parity", "lab_parity"),
     ]
