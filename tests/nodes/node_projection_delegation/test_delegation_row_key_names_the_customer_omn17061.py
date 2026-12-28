@@ -447,3 +447,57 @@ async def test_the_rollback_of_the_first_step_drops_only_the_added_index(
             _meta(0, cid),
         )
         assert len(await admin.fetch(_SELECT, cid)) == 1
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("holders", [1, 2], ids=["one-holder", "two-holders"])
+async def test_a_judge_verdict_with_no_sender_needs_one_tenant_behind_the_number(
+    dsn: str | None, holders: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no sender named, a number two tenants hold files the verdict under neither."""
+    cid = str(uuid4())
+    refused: list[str] = []
+    event = build_delegation_judge_verdict_event(
+        correlation_id=uuid4(),
+        task_type="research",
+        judge_model="judge-model",
+        judge_model_version="v1",
+        judge_provider="zai",
+        rubric_id="rubric-1",
+        rubric_hash="sha256:" + "a" * 64,
+        prompt="prompt text",
+        judged_input="input text",
+        temperature=0.0,
+        judge_node_version="1.0.0",
+        reasoning="reasoning text",
+        verdict=EnumDelegationJudgeVerdict.PASS,
+        actual_score=0.9,
+    ).model_dump(mode="json")
+    verdict = _delivery(_SLUG_A, {**event, "correlation_id": cid})
+    del verdict["_envelope"]["tenant_id"]
+
+    async with _runner(dsn) as (runner, admin, _schema):
+        await admin.execute(_LATER_STEP)
+
+        async def record(data: Any, reason: str, meta: Any = None) -> bool:
+            refused.append(reason)
+            return True
+
+        monkeypatch.setattr(runner, "_route_malformed_to_dlq", record)
+        for offset, tenant in enumerate([_SLUG_A, _SLUG_B][:holders]):
+            assert await runner.project_event(
+                runner._topic_delegate_skill_completed,
+                _terminal(tenant, cid, "answer"),
+                _meta(offset, cid),
+            )
+        assert await runner.project_event(
+            runner._topic_judge_verdict, verdict, _meta(2, cid)
+        )
+        filed = await admin.fetch(
+            "SELECT tenant_id::text AS tenant_id "
+            "FROM delegation_judge_verdict_events WHERE correlation_id = $1",
+            cid,
+        )
+
+    assert [r["tenant_id"] for r in filed] == ([_TENANT_A] if holders == 1 else [])
+    assert len(refused) == (0 if holders == 1 else 1), refused

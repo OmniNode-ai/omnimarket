@@ -15,6 +15,7 @@ import os
 import sqlite3
 import time
 from collections.abc import Callable, Iterator
+from operator import methodcaller
 from typing import TYPE_CHECKING
 
 import yaml
@@ -550,13 +551,6 @@ def create_hook_routing_decisions(conn: sqlite3.Connection) -> None:
 ROW_KEY_INDEX_STEP = "omn28615_delegation_events_tenant_row_key"
 
 
-def _index_delegation_row_key(conn: sqlite3.Connection) -> None:
-    conn.execute(
-        "CREATE UNIQUE INDEX IF NOT EXISTS ux_delegation_events_tenant_correlation "
-        "ON delegation_events (tenant_id, correlation_id)"
-    )
-
-
 # The run-level one-time store steps (step, apply, what it did), run by SqliteDatabaseAdapter in this order.
 LOCAL_RUN_STORE_STEPS: tuple[
     tuple[str, Callable[[sqlite3.Connection], None], str], ...
@@ -583,7 +577,11 @@ LOCAL_RUN_STORE_STEPS: tuple[
     ),
     (
         ROW_KEY_INDEX_STEP,
-        _index_delegation_row_key,
+        methodcaller(
+            "execute",
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_delegation_events_tenant_correlation "
+            "ON delegation_events (tenant_id, correlation_id)",
+        ),
         "indexed delegation_events on the tenant and run number",
     ),
 )

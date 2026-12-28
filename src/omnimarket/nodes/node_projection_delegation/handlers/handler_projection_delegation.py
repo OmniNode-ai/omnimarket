@@ -36,7 +36,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID
 
 import yaml
@@ -806,6 +806,23 @@ class HandlerProjectionDelegation:
             if message is not None:
                 published = self._resolve_publisher().publish(message) or published
         return published
+
+    @staticmethod
+    def judge_verdict_attributions(
+        rows: list[dict[str, Any]] | None, sender: str | None
+    ) -> set[str]:
+        """The tenants the stored rows of a run let a judge verdict be filed under.
+
+        OMN-28615: one run number can name a row of more than one tenant, so a
+        named sender narrows the answer to that sender's own run.
+        """
+        attributions = {
+            str(row["tenant_id"]).strip()
+            for row in rows or []
+            if isinstance(row.get("tenant_id"), str | UUID)
+            and str(row["tenant_id"]).strip()
+        }
+        return attributions & {sender} if sender else attributions
 
     def handle(self, input_data: dict[str, object]) -> dict[str, object]:
         """RuntimeLocal handler protocol shim.

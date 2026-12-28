@@ -14,7 +14,7 @@ from decimal import Decimal
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from omnibase_core.models.delegation.wire import ModelPremiumCounterfactual
 from omnibase_core.models.projection.model_upsert_plan import build_upsert_plan
@@ -86,6 +86,7 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation_tic
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
     AGGREGATE_READ_RELATIONS,
     DELEGATION_KEY_COLUMNS,
+    HandlerProjectionDelegation,
     ModelProjectionTaskDelegatedEvent,
     _canonical_result_to_task_delegated_payload,
     _deciding_rung_stop_reason,
@@ -1002,14 +1003,10 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             str(event.correlation_id),
             tenant=probe_tenant,
         )
-        attributions = {
-            str(candidate["tenant_id"]).strip()
-            for candidate in attribution_rows or []
-            if isinstance(candidate.get("tenant_id"), str | UUID)
-            and str(candidate["tenant_id"]).strip()
-        }
-        if envelope_tenant_identity(data):
-            attributions &= {probe_tenant}  # OMN-28615: that tenant's run only
+        attributions = HandlerProjectionDelegation.judge_verdict_attributions(
+            attribution_rows,
+            probe_tenant if envelope_tenant_identity(data) else None,
+        )
         if len(attributions) != 1:
             return await self._route_malformed_to_dlq(
                 data,
