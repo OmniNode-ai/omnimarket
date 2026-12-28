@@ -1,6 +1,6 @@
 ---
 name: database_sweep
-contract_version: {major: 1, minor: 0, patch: 0}
+contract_version: {major: 1, minor: 1, patch: 0}
 node_type: compute
 runtime_profiles: [main]
 node_version: {major: 1, minor: 0, patch: 0}
@@ -14,6 +14,8 @@ description: >
   (OMN-13636) detects node-owned migrations vendored into the deploy tree but
   never recorded in schema_migrations — the silent application-gap failure mode.
   Supports per-table staleness thresholds with fallback to a global default.
+  Also answers table, index and overflow table sizes of each declared database,
+  on demand and on the runtime tick (OMN-28618).
 
 handler:
   module: omnimarket.nodes.node_database_sweep.handlers.handler_database_sweep
@@ -24,9 +26,30 @@ handler_routing:
   routing_strategy: operation_match
   handlers:
     - operation: sweep
+      topic: onex.cmd.omnimarket.database-sweep-start.v1
       handler:
         name: NodeDatabaseSweep
         module: omnimarket.nodes.node_database_sweep.handlers.handler_database_sweep
+      # The handler also takes the runtime tick, so the command's model is named
+      # here: the wired runtime validates the command into it.
+      event_model: omnimarket.nodes.node_database_sweep.handlers.handler_database_sweep.DatabaseSweepRequest
+    # The table sizes schedule. Same handler class as the sweep operation: the
+    # elapsed-time stamp is per-instance state.
+    - operation: database_sweep.table_sizes_scheduled_run
+      topic: onex.intent.platform.runtime-tick.v1
+      handler:
+        name: NodeDatabaseSweep
+        module: omnimarket.nodes.node_database_sweep.handlers.handler_database_sweep
+      event_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+      event_type: platform.runtime-tick
+      description: >
+        Gate on table_size_read.run_interval_seconds elapsed since the last
+        scheduled run; when due, answer the table sizes of every declared
+        database. Reads only.
+
+input_subscriptions:
+  - topic: "onex.intent.platform.runtime-tick.v1"
+    operation: "database_sweep.table_sizes_scheduled_run"
 
 descriptor:
   node_archetype: compute
@@ -62,7 +85,16 @@ inputs:
     required: false
     description: "Delivery id (UUID); when set the run answers only the number of claim rows for it and scans nothing else"
 
+  table_sizes:
+    type: bool
+    required: false
+    default: false
+    description: "When true the run answers only table, index and overflow table sizes of the declared databases"
+
 outputs:
+  table_size_results:
+    type: list[ModelDatabaseSizes]
+    description: "Per declared database, each table's table, index and overflow table bytes; an unbound database names its alarm"
   table_results:
     type: list[ModelTableHealthResult]
     description: "Per-table health classification results"
@@ -86,11 +118,22 @@ claim_count_read:
   key_column: delivery_id
   database_url_secret_ref: env:OMNINODE_INTERNAL_DB_URL
 
+# Declared read-only catalog read of table sizes. It reads on a read-only
+# session and removes nothing.
+table_size_read:
+  run_interval_seconds: 3600
+  databases:
+    - name: analytics
+      database_url_secret_ref: env:OMNIDASH_ANALYTICS_DB_URL
+    - name: internal
+      database_url_secret_ref: env:OMNINODE_INTERNAL_DB_URL
+
 terminal_event: onex.evt.omnimarket.database-sweep-completed.v1
 
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.database-sweep-start.v1
+    - onex.intent.platform.runtime-tick.v1
   publish_topics:
     - onex.evt.omnimarket.database-sweep-table-checked.v1
     - onex.evt.omnimarket.database-sweep-completed.v1

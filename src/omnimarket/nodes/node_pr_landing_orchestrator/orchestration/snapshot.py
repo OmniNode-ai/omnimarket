@@ -36,7 +36,6 @@ from omnimarket.events.pr_landing_github.model_github_pr_state_fact import (
     ModelGithubPrStateFact,
 )
 from omnimarket.events.topics import PR_LANDING_GITHUB_COMPLETED_TOPIC_V1
-from omnimarket.merge_control.hold_marker import evaluate_merge_hold
 from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_arm_method import (
     EnumPrLandingArmMethod,
 )
@@ -72,12 +71,6 @@ def ticket_ids_in(title: str) -> tuple[str, ...]:
     return tuple(seen)
 
 
-def is_held(fact: ModelGithubPrStateFact) -> bool:
-    """A hold marker in the title or a label, by the one hold vocabulary."""
-    decision = evaluate_merge_hold(title=fact.title, labels=fact.labels)
-    return not decision.is_merge_eligible
-
-
 def snapshot_observations(
     *,
     landing: ModelPrLandingState | None,
@@ -88,7 +81,8 @@ def snapshot_observations(
     source_event_id: str,
 ) -> tuple[ModelPrLandingObservation, ...]:
     """The observations one snapshot yields for this row, in apply order."""
-    held = is_held(fact)
+    # A hold word holds nothing (OMN-28628); False also lifts an older parked row.
+    held = False
     tickets = ticket_ids_in(fact.title)
     base_seq = read_id * SEQ_STRIDE
     out: list[ModelPrLandingObservation] = []
@@ -175,7 +169,6 @@ def _same_head_changes(
 __all__: list[str] = [
     "SEQ_STRIDE",
     "TICKET_TOKEN_RE",
-    "is_held",
     "snapshot_observations",
     "ticket_ids_in",
 ]

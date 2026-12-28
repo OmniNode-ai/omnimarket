@@ -9,6 +9,7 @@ is echoed back, and a path that escapes the target root is refused.
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -72,3 +73,16 @@ class TestFileWriter:
             HandlerCodegenFileWriter().handle(_command(tmp_path, files))
         # nothing was written outside the root.
         assert not (tmp_path.parent / "escape.py").exists()
+
+    def test_reports_what_it_read_back_and_the_roots(self, tmp_path: Path) -> None:
+        files = (ModelGeneratedFile(relative_path="a.py", content="a = 1\n"),)
+        command = _command(tmp_path, files)
+        result = HandlerCodegenFileWriter().handle(command)
+        root = tmp_path.resolve()
+        (entry,) = result.entries
+        assert entry.relative_path == "a.py"
+        assert entry.absolute_path == str(root / "a.py")
+        assert entry.sha256 == "sha256:" + hashlib.sha256(b"a = 1\n").hexdigest()
+        assert result.resolved_root == str(root)
+        assert result.asked_spec_root == command.state.spec.target_root
+        assert result.resolved_spec_root == ""

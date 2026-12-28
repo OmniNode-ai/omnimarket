@@ -114,7 +114,7 @@ state_machine:
     - version: {major: 2, minor: 0, patch: 0}
       state_name: PARKED
       state_type: operational
-      description: "Draft, held (label or hold marker), no ticket token, or a base branch the workflow does not serve. An intentional wait with no completion bound (R2a)."
+      description: "Draft, no ticket token, or a base branch the workflow does not serve. An intentional wait with no completion bound (R2a)."
       timeout_ms: null
     - version: {major: 2, minor: 0, patch: 0}
       state_name: COMPANION_PENDING
@@ -716,6 +716,14 @@ landing_config:
     - OmniNode-ai/omnibase_infra
   queue_repositories:
     - OmniNode-ai/omnibase_infra
+  # OMN-28628: only a draft or a grant holds a PR. A PR into main of a
+  # repository not named here needs a grant: it is never armed or enqueued.
+  main_without_grant_repositories:
+    - OmniNode-ai/omnimarket
+    - OmniNode-ai/omnibase_infra
+    - OmniNode-ai/omnibase_core
+    - OmniNode-ai/omniclaude
+    - OmniNode-ai/omnidash
   observed_prompt_repositories:
     - OmniNode-ai/omnimarket
     - OmniNode-ai/omnibase_infra
@@ -852,7 +860,8 @@ handler_routing:
 # projections the bus already folds (orchestration/gate_facts_reader.py):
 #   * HOLD rows in force for the PR: the open HOLD entities of
 #     work_ledger_state (node_projection_work_ledger), scoped by the landing
-#     controller's canonical hold check. A held PR is never armed.
+#     controller's canonical hold check. A HOLD row is named on the decision
+#     as read and stops nothing: only a draft or a grant holds a PR (OMN-28628).
 #   * rule 24: in a lab-proof repository a PR needs a PASS lab proof for its
 #     exact head, the pr-head receipt in lab_proof_receipts
 #     (node_projection_lab_proof_receipts) or the lab pool's LAB PROOF PASS

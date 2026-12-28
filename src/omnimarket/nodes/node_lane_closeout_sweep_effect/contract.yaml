@@ -46,6 +46,8 @@ event_bus:
     - onex.evt.omnimarket.lane-closeout-sweep-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.lane-closeout-sweep-requested.v1
+  host_unit:
+    unit: lane-closeout-sweep-systemd
 externally_consumed_topics:
   - onex.evt.omnimarket.lane-closeout-sweep-completed.v1
 metadata:

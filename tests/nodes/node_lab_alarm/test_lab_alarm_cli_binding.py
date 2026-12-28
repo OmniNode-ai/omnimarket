@@ -46,6 +46,7 @@ _OPERATIONS = {
     "k3s_datastore",
     "node_unreachable",
     "rollout_no_room",
+    "deployment_not_ready",
     "host_down",
     "delegation_consumer_live",
     "handoff_refusal_unanswered",
