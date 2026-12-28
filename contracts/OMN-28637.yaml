@@ -84,6 +84,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer -q --no-cov -n 0 -p no:randomly -k own_deadline_per_call
         cwd: .
+  - id: dod-omn28637-level-check-orders-parts
+    description: >-
+      A part whose level check calls another part is joined after it and is tested again after a repair of the called
+      function.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_level_check_orders_parts.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn28637-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
