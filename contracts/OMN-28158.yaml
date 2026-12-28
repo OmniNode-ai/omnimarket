@@ -8,7 +8,7 @@ summary: >-
   lags are 1.0, 12.9, 63.8 and 92.3 seconds, so it scored correct refusals of case I8 as timeouts. The wait is now a
   declared 185 seconds, twice the longest, and the job budget counts it. Every lane but dev takes its broker and
   database address from the environment and refuses to run without them; its transport stays the lane table's. Delivers AC1, AC2 and AC3; AC4, the run on the lab, stays unbound.
-delivers: ["AC5"]
+delivers: ["AC5", "AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -25,6 +25,8 @@ requirements:
         statement: "AC3: a lane declared as taking its address from the environment refuses to run without one, naming the variable, and never falls back to a committed address -- falsifier: uv run pytest tests/delegation_golden/test_runner_superseded_terminal_wait.py -k address"
       - id: "AC5"
         statement: "AC5: a process running under pytest with no spool folder declared writes nothing to the shared emit spool and publishes nothing, with no conftest loaded -- falsifier: a child pytest run with --noconftest and an empty environment leaves a file in the default spool folder"
+      - id: "AC6"
+        statement: "AC6: isolated: when the measured lane holds a handler bound longer than the contract one, the probe deadline for a case is no shorter than that bound, and a missing row names the bound used and its source -- falsifier: uv run pytest tests/delegation_golden/test_runner_superseded_terminal_wait.py -k served_bound"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -50,6 +52,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_event_emit_effect/test_default_spool_refused_under_pytest.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28158-served-handler-bound"
+    description: >-
+      A lane reading of 540 seconds gives a deadline over 600 seconds, no reading keeps the contract deadline, and a
+      missing row names the bound and its source.
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/delegation_golden/test_runner_superseded_terminal_wait.py -k served_bound -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28158-integration-proof"
     description: >-

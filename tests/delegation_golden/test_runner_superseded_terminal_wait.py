@@ -141,3 +141,79 @@ def test_a_lane_with_an_injected_address_uses_it_and_the_overlays_transport(
 
 def test_no_database_address_of_the_injected_lane_is_committed_in_the_runner() -> None:
     assert "15436" not in Path(runner_module.__file__).read_text(encoding="utf-8")
+
+
+class _Readings:
+    """The lane's budget readings, as the probe reads them over its own connection."""
+
+    def __init__(self, seconds_by_task_type: dict[str, int] | None) -> None:
+        self._seconds = seconds_by_task_type
+
+    async def fetch(self, query: str, task_types: list[str]) -> list[dict[str, Any]]:
+        if self._seconds is None:
+            raise PermissionError("no reading relation")
+        assert "omninode_internal.delegation_budget_readings" in query
+        assert "requested_timeout_seconds IS NULL" in query
+        return [
+            {"task_type": task_type, "execution_timeout_seconds": seconds}
+            for task_type, seconds in self._seconds.items()
+            if task_type in task_types
+        ]
+
+
+def _bound(readings: _Readings) -> runner_module.HandlerBound:
+    return asyncio.run(runner_module.served_handler_bound(readings, [_i8().task_type]))
+
+
+def test_served_bound_longer_than_the_contract_sets_the_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ONEX_E2E_POLL_TIMEOUT_S", raising=False)
+    monkeypatch.delenv("ONEX_E2E_PROJECTION_MARGIN_S", raising=False)
+    bound = _bound(_Readings({_i8().task_type: 540}))
+    assert bound.seconds == 600
+    assert "delegation_budget_readings" in bound.source
+    assert runner_module.per_case_timeout_s(bound.seconds) > 600
+
+
+@pytest.mark.parametrize("readings", [{}, {"code_generation": 1}, None])
+def test_served_bound_absent_or_shorter_keeps_the_contract_deadline(
+    readings: dict[str, int] | None,
+) -> None:
+    bound = _bound(_Readings(readings))
+    assert bound.seconds == runner_module.handler_cancel_bound_s([_i8().task_type])
+    assert "contract" in bound.source
+    assert runner_module.per_case_timeout_s(bound.seconds) == (
+        runner_module.per_case_timeout_s()
+    )
+
+
+def test_served_bound_and_its_source_are_named_on_a_missing_row() -> None:
+    bound = _bound(_Readings({_i8().task_type: 540}))
+    error = runner_module._timed_out_result(_i8(), CORRELATION, 660.0, bound).error
+    assert error is not None
+    assert "600s" in error
+    assert bound.source in error
+    assert "may still be running under a larger stored bound" in error
+    assert "no runtime" not in error
+    assert "cancellation" not in error
+
+
+class _SlowLane(_Readings):
+    """A lane holding a 540s reading whose terminal row arrives 399s after publish."""
+
+    def __init__(self, clock: _Clock) -> None:
+        super().__init__({_i8().task_type: 540})
+        self._clock = clock
+
+    async def fetchrow(self, _query: str, _correlation: str) -> dict[str, Any] | None:
+        return REAL_ROW if self._clock.now >= 399 else None
+
+
+def test_served_bound_holds_the_wait_past_the_contract_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ONEX_E2E_POLL_TIMEOUT_S", raising=False)
+    lane = _SlowLane(_Clock(monkeypatch))
+    row = asyncio.run(runner_module.wait_for_row(lane, CORRELATION))
+    assert runner_module.evaluate_row(_i8(), row) == []
