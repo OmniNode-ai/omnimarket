@@ -15,8 +15,8 @@ Related:
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -34,7 +34,6 @@ from omnimarket.nodes.node_board_truth_reconcile_effect.models.model_board_recon
 from omnimarket.nodes.node_board_truth_reconcile_effect.models.model_board_reconcile_output import (
     ModelBoardReconcileOutput,
 )
-from tests.helpers.file_rows_reader import FileRowsReader
 
 _INSTANT = datetime(2026, 8, 27, 11, 30, 0, tzinfo=UTC)
 _CORRELATION = UUID("00000000-0000-4000-8000-000000016732")
@@ -78,36 +77,45 @@ _TICKETS = (
 )
 
 
-def _handler_over(ledger: Path | None) -> HandlerBoardTruthReconcile:
+def _handler_over(rows: tuple[str, ...]) -> HandlerBoardTruthReconcile:
+    def read(
+        reader: str, since: datetime, *, kinds: Sequence[str] = ()
+    ) -> tuple[str, ...]:
+        return tuple(
+            row
+            for row in rows
+            if not kinds or any(f" | {kind} | " in row for kind in kinds)
+        )
+
     handler = HandlerBoardTruthReconcile()
-    handler.rows_reader = FileRowsReader(ledger)
+    handler.rows_reader = read
     return handler
 
 
-def _reconcile(ledger_path: Path | None) -> ModelBoardReconcileOutput:
-    return _handler_over(ledger_path).handle(
+def _reconcile(rows: tuple[str, ...] | None) -> ModelBoardReconcileOutput:
+    return _handler_over(rows or ()).handle(
         ModelBoardReconcileInput(
             correlation_id=_CORRELATION,
             evaluated_at=_INSTANT,
             staleness_days=3,
-            ledger_window_hours=None if ledger_path is None else 720,
+            ledger_window_hours=None if rows is None else 720,
             tickets=_TICKETS,
         )
     )
 
 
 @pytest.fixture
-def ledger(tmp_path: Path) -> Path:
-    path = tmp_path / "ROLLING_WORK_LEDGER.md"
-    path.write_text(_LEDGER, encoding="utf-8")
-    return path
+def ledger() -> tuple[str, ...]:
+    return tuple(_LEDGER.splitlines())
 
 
 @pytest.mark.unit
 class TestBoardTruthReconcileGoldenChain:
     """Ledger + board facts in, diff table out."""
 
-    def test_chain_binds_claims_and_reaps_the_abandoned_one(self, ledger: Path) -> None:
+    def test_chain_binds_claims_and_reaps_the_abandoned_one(
+        self, ledger: tuple[str, ...]
+    ) -> None:
         output = _reconcile(ledger)
         rows = {row.ticket: row for row in output.projection.rows}
 
@@ -121,14 +129,16 @@ class TestBoardTruthReconcileGoldenChain:
         # Tickets cited only in a row's prose body still bind.
         assert rows["OMN-90003"].derived_state.value == "in_progress"
 
-    def test_chain_renders_a_table_a_person_can_act_on(self, ledger: Path) -> None:
+    def test_chain_renders_a_table_a_person_can_act_on(
+        self, ledger: tuple[str, ...]
+    ) -> None:
         report = _reconcile(ledger).report
         assert "BOARD-TRUTH DRY RUN" in report
         assert "not armed" in report
         assert "OMN-90002" in report
         assert "DISCREPANCIES" in report
 
-    def test_chain_is_idempotent(self, ledger: Path) -> None:
+    def test_chain_is_idempotent(self, ledger: tuple[str, ...]) -> None:
         """Reading the board twice must say the same thing both times."""
         assert _reconcile(ledger).report == _reconcile(ledger).report
 
@@ -138,7 +148,7 @@ class TestBoardTruthReconcileGoldenChain:
         assert output.summary.ledger_claims_parsed == 0
         assert output.summary.evaluated_count == len(_TICKETS)
 
-    def test_chain_performs_no_writes(self, ledger: Path) -> None:
+    def test_chain_performs_no_writes(self, ledger: tuple[str, ...]) -> None:
         """The output is a report and nothing else — there is no write path."""
         output = _reconcile(ledger)
         assert set(output.model_dump().keys()) == {"projection", "report", "summary"}

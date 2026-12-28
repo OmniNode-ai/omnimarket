@@ -42,3 +42,6 @@ controller_max_age_seconds: 900
 # file preceded the row by 33 s and by 53 s; 75 s keeps the pass inside the lab Job's 110 s limit.
 controller_tick_open_wait_seconds: 75
 controller_tick_open_poll_seconds: 5
+# OMN-28101: the program's own limit on one pass, counted from its start. It covers the tick-open wait and the pass's
+# own work (about 26 s on the lab cluster). An overlay that names none arms no limit.
+pass_limit_seconds: 110

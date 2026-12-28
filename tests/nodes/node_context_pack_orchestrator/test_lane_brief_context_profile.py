@@ -324,19 +324,14 @@ def test_lane_brief_context_fallback_first_rung_failure_is_recorded_with_why() -
     assert [r.calls for r in rungs] == [1, 1, 0]
 
 
-def test_lane_brief_context_fallback_walks_local_then_glm_then_sonnet() -> None:
+def test_lane_brief_context_fallback_walks_local_then_glm_then_refuses_sonnet() -> None:
     rungs = _rungs(
         local=_Rung(EnumLaneBriefRung.LOCAL, fail="a"),
         glm=_Rung(EnumLaneBriefRung.GLM, fail="b"),
     )
-    built = _handler(rungs).handle(_request())
-    exemplar = next(t for t in built.tiers if t.tier is EnumLaneBriefTier.EXEMPLAR)
-    assert [a.rung for a in exemplar.rungs] == [
-        EnumLaneBriefRung.LOCAL,
-        EnumLaneBriefRung.GLM,
-        EnumLaneBriefRung.SONNET,
-    ]
-    assert [a.outcome for a in exemplar.rungs] == ["fell_back", "fell_back", "selected"]
+    with pytest.raises(LaneBriefContextRefusedError, match="local: a; glm: b"):
+        _handler(rungs).handle(_request())
+    assert [r.calls for r in rungs] == [1, 1, 0]
 
 
 def test_lane_brief_context_fallback_an_invented_choice_falls_back() -> None:
@@ -344,12 +339,11 @@ def test_lane_brief_context_fallback_an_invented_choice_falls_back() -> None:
         local=_Rung(EnumLaneBriefRung.LOCAL, path="src/not_a_candidate.py"),
         glm=_Rung(EnumLaneBriefRung.GLM, excerpt="text the file never held"),
     )
-    built = _handler(rungs).handle(_request())
-    exemplar = next(t for t in built.tiers if t.tier is EnumLaneBriefTier.EXEMPLAR)
-    reasons = [a.reason for a in exemplar.rungs if a.outcome == "fell_back"]
-    assert len(reasons) == 2
-    assert "not a candidate" in (reasons[0] or "")
-    assert "verbatim" in (reasons[1] or "")
+    with pytest.raises(LaneBriefContextRefusedError) as refused:
+        _handler(rungs).handle(_request())
+    message = str(refused.value)
+    assert "local: chose 'src/not_a_candidate.py', which is not a candidate" in message
+    assert "glm: excerpt is not verbatim" in message
 
 
 def test_lane_brief_context_fallback_every_rung_failing_refuses_the_pack() -> None:
@@ -515,7 +509,7 @@ def test_exemplar_budget_every_rung_over_budget_refuses_the_pack() -> None:
     rungs = [_Rung(r.name, path=big.path, excerpt=big.text) for r in _rungs()]
     with pytest.raises(LaneBriefContextRefusedError, match="exemplar"):
         _handler(rungs).handle(_request(exemplar_candidates=(big,)))
-    assert [r.calls for r in rungs] == [1, 1, 1]
+    assert [r.calls for r in rungs] == [1, 1, 0]
 
 
 def test_exemplar_budget_empty_candidate_list_is_refused_before_any_rung_call() -> None:
@@ -623,7 +617,7 @@ def test_rung_timeout_on_every_rung_refuses_the_pack_typed_not_untyped() -> None
     rungs = [_RaisingRung(r.name, TimeoutError()) for r in _rungs()]
     with pytest.raises(LaneBriefContextRefusedError, match="every rung fell back"):
         _handler(rungs).handle(_request())
-    assert [r.calls for r in rungs] == [1, 1, 1]
+    assert [r.calls for r in rungs] == [1, 1, 0]
 
 
 def test_duplicate_candidate_path_is_refused_by_the_request_model() -> None:

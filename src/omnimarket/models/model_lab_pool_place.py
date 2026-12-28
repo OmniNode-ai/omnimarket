@@ -113,6 +113,8 @@ class ModelLabPoolPlaceRequest(BaseModel):
     test_environment_repo: str = ""
     need_tools: tuple[str, ...] = ()
     only_host: str | None = None
+    #: Hosts the caller asked to be left alone (OMN-28225): no unit of this request is placed on them.
+    avoid_hosts: tuple[str, ...] = ()
     #: The unit declares it writes nothing on the host (OMN-27399). Together with ``only_host`` it passes a host that
     #: is past its disk page mark; a writing unit, or a read-only unit not pinned to the host, is still refused there.
     read_only: bool = False

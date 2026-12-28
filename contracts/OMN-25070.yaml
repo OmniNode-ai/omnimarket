@@ -696,3 +696,25 @@ dod_evidence:
         check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_package_omn25070.py -k "every_dependency_is_pinned_exactly
           or carries_the_onex_005_code or carries_the_store_read_fix"
         cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-floors-load-every-command
+    description: >-
+      Every onex command loads on the lowest omnibase-core and omnibase-infra omnimarket allows. omnimarket#9100
+      used a module first released in omnibase-infra 0.38.112 and omnimarket#9290 a value first released in
+      omnibase-core 0.47.100, while omnimarket allowed 0.38.105 and 0.47.91. The installer then refused an onex
+      built from dev because onex tui could not load (onex installer run 52026730214, before #9290); after #9290
+      cloud, local, dashboard and metering could not load on the pinned versions either (reproduced on Linux).
+      The first check installs the two floors from PyPI and runs the command check of onex update on them; its
+      file is new on this branch, so it fails at the merge base. The second reads the raised pins of
+      omninode-onex. The real installs, one_package_uv_and_pipx and onex_update_for_real, need the candidate
+      wheel in ONEX_TEST_ONEX_WHEEL and run in the onex installer workflow on each launch platform, cited in the
+      pull request.
+    source: manual
+    binds_ac: [AC3, AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_onex_loads_on_lowest_allowed_omn25070.py
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_package_omn25070.py -k "every_dependency_is_pinned_exactly
+          or pins_cover_and_satisfy"
+        cwd: ${OMNI_HOME}/omnimarket
