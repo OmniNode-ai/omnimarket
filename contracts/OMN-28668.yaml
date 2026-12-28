@@ -12,6 +12,26 @@ delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28668-read-first-text:
+      - label: AC1
+        criterion_hash: "812d7b0d2f85f2cff034bc800eb6dcda6d248284ea7ceecf46a36eae0c158da3"
+        proposed_by: "lane=q-rsd-ticketfirst-0150"
+        accepted_by: "lane=q-rsd-ticketfirstreader2-0750"
+        accepted_at: "2026-12-28T08:31:27Z"
+    dod-omn28668-first-text-batch:
+      - label: AC2
+        criterion_hash: "88f504a652fc56605367e1d284ee5fc74fb9e032220f2cc094b87b071a64f6fc"
+        proposed_by: "lane=q-rsd-ticketfirst-0150"
+        accepted_by: "lane=q-rsd-ticketfirstreader2-0750"
+        accepted_at: "2026-12-28T08:31:27Z"
+    dod-omn28668-first-text-batch-failures:
+      - label: AC2
+        criterion_hash: "88f504a652fc56605367e1d284ee5fc74fb9e032220f2cc094b87b071a64f6fc"
+        proposed_by: "lane=q-rsd-ticketfirstfix-0650"
+        accepted_by: "lane=q-rsd-ticketfirstreader2-0750"
+        accepted_at: "2026-12-28T08:31:27Z"
 requirements:
   - id: req-omn28668-first-text
     statement: The ticket node answers how a ticket read when it was created.
@@ -32,7 +52,7 @@ dod_evidence:
   - id: dod-omn28668-read-first-text
     description: >-
       Through the real command, typed dispatch and ticket core with a recorded tracker: the creation text or one named
-      reason, never the present text.
+      reason, never the present text. A second reader accepted this binding.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC1]
@@ -41,7 +61,9 @@ dod_evidence:
         check_value: uv run --frozen pytest src/omnimarket/nodes/node_linear_ticket_write_effect/tests/test_read_first_text.py -q --no-cov -n 0 -p no:randomly -k read_first_text
         cwd: .
   - id: dod-omn28668-first-text-batch
-    description: A batch is answered in request order; one unreadable ticket changes no other answer.
+    description: >-
+      A batch is answered in request order; one unreadable ticket changes no other answer. A second reader accepted this
+      binding.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC2]
@@ -50,7 +72,9 @@ dod_evidence:
         check_value: uv run --frozen pytest src/omnimarket/nodes/node_linear_ticket_write_effect/tests/test_read_first_text.py -q --no-cov -n 0 -p no:randomly -k first_text_batch
         cwd: .
   - id: dod-omn28668-first-text-batch-failures
-    description: An unresolved tracker key fails the whole batch by name; one hung ticket is unread and the rest are answered.
+    description: >-
+      An unresolved tracker key fails the whole batch by name; one hung ticket is unread and the rest are answered. A
+      second reader accepted this binding.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC2]
