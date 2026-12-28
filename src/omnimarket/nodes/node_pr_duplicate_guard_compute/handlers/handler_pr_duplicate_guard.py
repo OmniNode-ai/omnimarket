@@ -61,6 +61,7 @@ from omnimarket.models.model_pr_duplicate_guard import (
     ModelReplacesRefusal,
     ModelSetAsideOverlap,
 )
+from omnimarket.models.test_side_paths import is_test_record_path
 
 NODE_ROOT: Final[Path] = Path(__file__).resolve().parents[1]
 #: A CLAIM's lane is live this long after its last ledger row (the same bar every cause reader uses).
@@ -231,7 +232,7 @@ def _is_model_companion(path: str) -> bool:
     """A file a model change carries with it: its ticket contract, its tests and its test timings."""
     return (
         (path.startswith("contracts/") and path.endswith(".yaml"))
-        or path.startswith("config/test_file_durations.d/")
+        or is_test_record_path(path)
         or (path.startswith("tests/") and path.endswith(".py"))
     )
 
