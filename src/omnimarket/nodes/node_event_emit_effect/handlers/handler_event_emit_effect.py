@@ -57,6 +57,9 @@ from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID, uuid4
 
+from omnibase_core.models.bootstrap.model_environment_bootstrap import (
+    ModelEnvironmentBootstrap,
+)
 from omnibase_infra.enums.enum_kafka_permanent_failure import EnumKafkaPermanentFailure
 from omnibase_infra.handlers.kafka_permanent_failure import (
     classify_permanent_kafka_failure,
@@ -148,6 +151,12 @@ _LOOP_HANDOFF_MARGIN_SECONDS = 1.0  # extra slack given to the background-loop
 # unset" -- see _build_default_adapter().
 _SPOOL_ONLY_ENV_VAR = "ONEX_EMIT_EFFECT_SPOOL_ONLY"
 _SPOOL_ONLY_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+
+# OMN-28158: what the handler calls its refusal of a test run, and what it reads
+# to make it. pytest sets the first two, and a child process inherits them.
+_TEST_SPOOL_REFUSAL = "emit-test-spool-refused"
+_PYTEST_SIGNALS = ("PYTEST_VERSION", "PYTEST_CURRENT_TEST")
+_SPOOL_DIR_ENV_VAR = "ONEX_EMIT_EFFECT_SPOOL_DIR"
 
 
 def _is_payload_too_large_refusal(exc: BaseException) -> bool:
@@ -541,6 +550,20 @@ def _default_spool_dir() -> tuple[Path, bool]:
     return _SHARED_PLACE / "onex-event-emit-effect-spool", _HAS_RIGHTS
 
 
+def _runs_under_pytest_with_no_spool_folder() -> bool:
+    """Whether pytest started this process, or one above it, and no folder is set.
+
+    A loaded ``pytest`` module is no sign: the long-lived runtime imports it
+    (OMN-17427).
+    """
+    env = ModelEnvironmentBootstrap.capture_process_environment(
+        declared_keys=(*_PYTEST_SIGNALS, _SPOOL_DIR_ENV_VAR)
+    ).environment
+    return not env.optional(_SPOOL_DIR_ENV_VAR) and any(
+        env.optional(name) for name in _PYTEST_SIGNALS
+    )
+
+
 def event_folder() -> tuple[Path, bool]:
     """The folder of this computer in which each event is kept, and whether onex lets
     only its owner read it (OMN-26620 AC220)."""
@@ -793,7 +816,24 @@ class HandlerEventEmitEffect:
             update={"event_id": str(event_id), "payload": payload}
         )
 
+    def _refuse_default_spool_under_pytest(self, event_type: str) -> None:
+        """A test run keeps and sends nothing unless it declares a folder (OMN-28158).
+
+        What the default folder holds is sent by the next process that has a
+        broker, so a test run without its own folder would reach the live record.
+        """
+        if self._spool is not None or self._spool_dir is not None:
+            return
+        if _runs_under_pytest_with_no_spool_folder():
+            raise ValueError(
+                f"{_TEST_SPOOL_REFUSAL}: event {event_type!r} was not stored or "
+                "published: this process runs under pytest and declares no spool "
+                f"folder. Set {_SPOOL_DIR_ENV_VAR} to a folder of the test's own, "
+                "or pass spool_dir."
+            )
+
     def handle(self, request: ModelEmitRequest) -> ModelEmitResult:
+        self._refuse_default_spool_under_pytest(request.event_type)
         request = self._work_ledger_request(request)
         spool = self._spool if self._spool is not None else self._build_default_spool()
 
