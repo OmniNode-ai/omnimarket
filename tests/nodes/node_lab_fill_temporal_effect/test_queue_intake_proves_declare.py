@@ -640,10 +640,8 @@ def test_delivers_corrected_backfill_ticket_read_without_criteria(
     assert fill.queue.document(fill.lane) is None
 
 
-# queue-load and a claim that arrives while it runs. Every case drives the real load over one in-memory store and places
-# the other actor with a barrier on a named store write, never with a waiting time.
-TEXT_KEY = "workqueue:document:q-a"
-LIST_KEY = "workqueue:document:@delivers/q-a"
+# queue-load and a claim or another load that arrives while it runs. Every case drives the real load over one in-memory
+# store and places the other actor just before the load's group write, never with a waiting time.
 ROW_KEY = "workqueue:lease:q-a"
 
 
@@ -665,18 +663,18 @@ def _plain_line(label: str, note: str = "") -> str:
     return f"q-a\t{TICKET}\tomnimarket\tlab\tnone\t{brief}\tsonnet\n"
 
 
-def _at_write(door: _Door, key: str, run: Any) -> list[Any]:
-    """Run ``run`` once, just before the first write of new text at ``key``; the returned list holds its answer."""
-    real = door.store.compare_and_set
+def _between_read_and_write(door: _Door, run: Any) -> list[Any]:
+    """Run ``run`` once, just before the first group write: the load has read and judged. The list holds its answer."""
+    real = door.store.compare_and_set_many
     answers: list[Any] = []
 
-    def write(name: str, expected: int, new: int, payload: str) -> bool:
-        if name == key and not answers and _changes(door, name, payload):
+    def write(changes: Any) -> bool:
+        if not answers:
             answers.append("running")
             answers[0] = run()
-        return real(name, expected, new, payload)
+        return real(changes)
 
-    door.store.compare_and_set = write
+    door.store.compare_and_set_many = write
     return answers
 
 
@@ -691,7 +689,7 @@ def _claim(door: _Door, *, finish: bool = True) -> bool:
 
 
 def _lapse(door: _Door) -> None:
-    """The reservation or lease on the row has run out: its end is written into the past."""
+    """The lease on the row has run out: its end is written into the past."""
     read = door.store.load(ROW_KEY)
     row = json.loads(read.payload or "{}")
     row["expires_at"] = "2000-01-01T00:00:00+00:00"
@@ -743,11 +741,11 @@ def test_delivers_corrected_load_claim_before_the_check(
     assert loaded.queue.row("q-a").get("expires_at") is None
 
 
-def test_delivers_corrected_load_claim_just_before_the_row_is_held(
+def test_delivers_corrected_load_claim_between_read_and_write_ends_needs_split(
     loaded: _Door,
 ) -> None:
-    """The claim lands after the load's first look and before its reservation: the repeated check reads it."""
-    took = _at_write(loaded, ROW_KEY, lambda: _claim(loaded))
+    """A job taken and placed after the load read it: the write fails, and the next read finds it claimed."""
+    took = _between_read_and_write(loaded, lambda: _claim(loaded))
     code, answer = loaded.load(_plain_line("AC2"))
     assert took == [True]
     assert code == fill.EXIT_LINE_REFUSED, answer
@@ -770,18 +768,19 @@ def test_delivers_corrected_load_job_a_worker_holds(
     assert loaded.queue.row("q-a")["started_at"]
 
 
-@pytest.mark.parametrize("key", [LIST_KEY, TEXT_KEY])
-def test_delivers_corrected_load_claim_between_check_and_write(
-    loaded: _Door, key: str
+def test_delivers_corrected_load_worker_takes_the_job_while_it_loads(
+    loaded: _Door,
 ) -> None:
-    """A worker that tries while the load writes is refused the job; it takes the new list afterwards."""
-    tried = _at_write(loaded, key, lambda: loaded.queue.lease("q-a", "run-1"))
+    """A worker that leases between the load's read and write keeps the job it read."""
+    before = loaded.queue.document("q-a")
+    tried = _between_read_and_write(loaded, lambda: _claim(loaded, finish=False))
     code, answer = loaded.load(_plain_line("AC2"))
-    assert tried == [False]
-    assert code == 0, answer
-    assert _stored(loaded) == (("AC2",), ("AC2",))
-    assert loaded.queue.row("q-a") is None
-    assert _claim(loaded)
+    assert tried == [True]
+    assert code == fill.EXIT_LINE_REFUSED, answer
+    assert answer["not_loaded"] == ["q-a"]
+    assert loaded.queue.document("q-a") == before
+    assert _stored(loaded) == (("AC1",), ("AC1",))
+    assert loaded.queue.row("q-a")["holder"] == "run-1"
 
 
 def test_delivers_corrected_load_claim_after_the_write(loaded: _Door) -> None:
@@ -794,57 +793,34 @@ def test_delivers_corrected_load_claim_after_the_write(loaded: _Door) -> None:
     assert loaded.queue.row("q-a")["started_at"] == started
 
 
-def test_delivers_corrected_load_reservation_runs_out(loaded: _Door) -> None:
-    before = loaded.queue.document("q-a")
-
-    def take() -> bool:
-        _lapse(loaded)
-        return _claim(loaded, finish=False)
-
-    took = _at_write(loaded, LIST_KEY, take)
-    code, answer = loaded.load(_plain_line("AC2"))
-    assert took == [True]
-    assert code == fill.EXIT_LINE_REFUSED, answer
-    assert answer["not_loaded"] == ["q-a"]
-    assert loaded.queue.document("q-a") == before
-    assert _stored(loaded) == (("AC1",), ("AC1",))
-    assert loaded.queue.row("q-a")["holder"] == "run-1"
-
-
-@pytest.mark.parametrize(
-    ("dies_at", "nth", "label"), [(TEXT_KEY, 1, "AC1"), (LIST_KEY, 2, "AC2")]
-)
-def test_delivers_corrected_load_loader_dies_holding_the_job(
-    loaded: _Door, dies_at: str, nth: int, label: str
+@pytest.mark.parametrize(("after", "label"), [(False, "AC1"), (True, "AC2")])
+def test_delivers_corrected_load_loader_dies_at_its_write(
+    loaded: _Door, after: bool, label: str
 ) -> None:
-    """The job stays reserved until the reservation runs out, and a worker then reads one list, never a mix."""
-    real = loaded.store.compare_and_set
-    seen: list[str] = []
+    """The job is one list and takeable at once, whether the process ends before or after the write."""
+    real = loaded.store.compare_and_set_many
 
-    def write(name: str, expected: int, new: int, payload: str) -> bool:
-        if _changes(loaded, name, payload):
-            seen.append(name)
-        if seen.count(dies_at) >= nth:
-            raise _LoaderDied
-        return real(name, expected, new, payload)
+    def write(changes: Any) -> bool:
+        if after:
+            assert real(changes)
+        raise _LoaderDied
 
-    loaded.store.compare_and_set = write
+    loaded.store.compare_and_set_many = write
     with pytest.raises(_LoaderDied):
         loaded.load(_plain_line("AC2"))
-    loaded.store.compare_and_set = real
-    assert not loaded.queue.lease("q-a", "run-1")
+    loaded.store.compare_and_set_many = real
     assert _stored(loaded) == ((label,), (label,))
-    _lapse(loaded)
     assert _claim(loaded)
 
 
 def test_delivers_corrected_load_two_loads_at_once(loaded: _Door) -> None:
-    second = _at_write(loaded, TEXT_KEY, lambda: loaded.load(_plain_line("AC3")))
-    assert loaded.load(_plain_line("AC2"))[0] == 0
+    """A load that goes through while another is between read and write makes that one read again."""
+    second = _between_read_and_write(loaded, lambda: loaded.load(_plain_line("AC3")))
+    code, answer = loaded.load(_plain_line("AC2"))
+    assert code == 0, answer
     ((second_code, second_answer),) = second
-    assert second_code == fill.EXIT_LINE_REFUSED, second_answer
-    assert "held by queue-load-" in second_answer["refused"][0]["reason"]
-    assert second_answer["not_loaded"] == ["q-a"]
+    assert second_code == 0, second_answer
+    assert second_answer["stored_names"] == ["q-a"]
     assert _stored(loaded) == (("AC2",), ("AC2",))
 
 
@@ -914,79 +890,6 @@ def test_delivers_corrected_load_held_line_stays_held(
         assert door.queue.row("q-a")["reason"] == reason
         assert door.queue.row("q-a")["state"] == "held"
         assert door.queue.row("q-a").get("expires_at") is None
-
-
-def _changes(door: _Door, name: str, payload: str) -> bool:
-    """Whether a write would change the row's text; a rewrite of the same text does not."""
-    return door.store.load(name).payload != payload
-
-
-def _stalled_before(door: _Door, key: str, run: Any, *, late: bool) -> list[Any]:
-    """Stall the load just before its first new text at ``key``: its reservation lapses and ``run`` goes on.
-
-    With ``late`` the stalled write lands while ``run`` is about to write ``key`` itself, otherwise after ``run``
-    ended. The returned list holds what ``run`` answered."""
-    real = door.store.compare_and_set
-    pending: list[tuple[str, int, int, str]] = []
-    landed: list[bool] = []
-    answers: list[Any] = []
-
-    def write(name: str, expected: int, new: int, payload: str) -> bool:
-        if name == key and _changes(door, name, payload):
-            if not answers:
-                answers.append(None)
-                pending.append((name, expected, new, payload))
-                _lapse(door)
-                answers[0] = run()
-                return landed[0] if landed else real(name, expected, new, payload)
-            if late and not landed:
-                landed.append(real(*pending[0]))
-        return real(name, expected, new, payload)
-
-    door.store.compare_and_set = write
-    return answers
-
-
-def _ledger_without_claims(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The ledger read of a load that finds a changed list on a row a lapsed load left: no lane has claimed."""
-    empty = fill.ModelLaneRows(frozenset(), frozenset())
-    monkeypatch.setattr(fill, "_recent_lanes", lambda *_: empty)
-
-
-@pytest.mark.parametrize("late", [False, True], ids=["after", "during"])
-@pytest.mark.parametrize("key", [LIST_KEY, TEXT_KEY])
-def test_delivers_corrected_load_lapsed_reservation_and_a_second_load(
-    loaded: _Door, monkeypatch: pytest.MonkeyPatch, key: str, late: bool
-) -> None:
-    """The second load holds the job, so its text and list stay, wherever the stalled write falls."""
-    _ledger_without_claims(monkeypatch)
-    second = _stalled_before(
-        loaded, key, lambda: loaded.load(_plain_line("AC3")), late=late
-    )
-    code, answer = loaded.load(_plain_line("AC2"))
-    ((second_code, second_answer),) = second
-    assert second_code == 0, second_answer
-    assert second_answer["stored_names"] == ["q-a"]
-    assert code == fill.EXIT_LINE_REFUSED, answer
-    assert answer["not_loaded"] == ["q-a"]
-    assert _stored(loaded) == (("AC3",), ("AC3",))
-
-
-@pytest.mark.parametrize("key", [LIST_KEY, TEXT_KEY])
-def test_delivers_corrected_load_lapsed_reservation_and_a_worker(
-    loaded: _Door, key: str
-) -> None:
-    """A worker takes the lapsed job before the stalled write: the text it took is not written over."""
-    before = loaded.queue.document("q-a")
-    took = _stalled_before(
-        loaded, key, lambda: _claim(loaded, finish=False), late=False
-    )
-    code, answer = loaded.load(_plain_line("AC2"))
-    assert took == [True]
-    assert code == fill.EXIT_LINE_REFUSED, answer
-    assert answer["not_loaded"] == ["q-a"]
-    assert loaded.queue.document("q-a") == before
-    assert _stored(loaded) == (("AC1",), ("AC1",))
 
 
 LIVE = [_ac(2), _ac(4)]
@@ -1077,9 +980,7 @@ def test_delivers_corrected_obsolete_quoted_label_at_the_producer_door(
 
 def _every_job_held(monkeypatch: pytest.MonkeyPatch) -> None:
     """Another holds each job a load asks for, so the load stores none."""
-    monkeypatch.setattr(
-        HandlerFloorFillWorkQueue, "reserve", lambda *_: (False, None, "another")
-    )
+    monkeypatch.setattr(HandlerFloorFillWorkQueue, "load_holder", lambda *_: "another")
 
 
 def test_delivers_corrected_load_owed_reading_not_loaded_stays_owed(

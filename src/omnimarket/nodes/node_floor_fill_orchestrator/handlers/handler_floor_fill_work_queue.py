@@ -15,6 +15,9 @@ and can look for its lane first. ``release`` puts a line back (after a delay, wi
 its reason, and a held line is stored with why it is held and when the hold ends: it is not placeable until that time or
 ``activate``.
 
+A load reads a job's four rows once and writes them all in one group write (``load_job``): any claim, start, close,
+hold or other load in between makes the write fail, and the job is read and judged again.
+
 A work item whose document carries ``priority: P0`` on a line of its own is pending before every item that does not;
 load order holds within each of the two.
 """
@@ -28,10 +31,13 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
+    ModelStateChange,
+    ModelStateRead,
     ProtocolFloorStateBulkReader,
+    ProtocolFloorStateGroupWriter,
     ProtocolFloorStateStore,
 )
 
@@ -51,6 +57,8 @@ _MAX_ATTEMPTS = 50
 # The paragraph the lane queue appends to a line's brief when its lane ended; the digest ignores it.
 END_MARK = "Previous end of this lane"
 _ENDED_PREFIX = "ended-"
+# The holder prefix of a load. A row it left leased, with an end that passed and no start mark, was never taken.
+LOADER_PREFIX = "queue-load-"
 # The declared P0 mark: a whole line of the work's document.
 _P0_MARK = re.compile(r"^[ \t]*priority:[ \t]*P0[ \t]*$", re.MULTILINE | re.IGNORECASE)
 
@@ -69,6 +77,16 @@ def _utc(when: datetime, name: str = "not_before") -> datetime:
             f"{name}-needs-utc-offset: a naive time is never read as host time"
         )
     return when.astimezone(UTC)
+
+
+class ModelJobRead(NamedTuple):
+    """One job's four rows as one read saw them: the lease row, the text, the list and the load time."""
+
+    keys: tuple[str, str, str, str]
+    reads: Mapping[str, ModelStateRead]
+    row: dict[str, Any] | None
+    text: str | None
+    listed: str | None
 
 
 class HandlerFloorFillWorkQueue:
@@ -95,7 +113,7 @@ class HandlerFloorFillWorkQueue:
     def _lease_row(self, item: str) -> tuple[dict[str, Any] | None, int]:
         read = self._store.load(LEASE_PREFIX + item)
         row = json.loads(read.payload) if read.payload else None
-        # An empty row is what a reservation of a key with no row leaves behind: it reads as no row.
+        # An empty row is what a load of a key with no row writes: it reads as no row.
         return row or None, read.version
 
     def enqueue(self, items: Iterable[str]) -> int:
@@ -206,31 +224,157 @@ class HandlerFloorFillWorkQueue:
                 return
         raise RuntimeError("queue-document-contended")
 
-    def document_version(self, item: str) -> int:
-        """The stored version of the item's work, 0 when it carries none: what ``put_document_at`` writes against."""
-        return self._store.load(DOCUMENT_PREFIX + item).version
+    def attempts(self) -> range:
+        """How often a write that lost to another writer is read and tried again."""
+        return range(_MAX_ATTEMPTS)
 
-    def put_document_at(self, item: str, text: str, version: int) -> int | None:
-        """Write the item's work only over the ``version`` that was read; the version it then has, or None."""
-        read = self._store.load(DOCUMENT_PREFIX + item)
-        if read.version != version:
-            return None
-        if read.payload is not None and json.loads(read.payload) == text:
-            return version
-        written = self._store.compare_and_set(
-            DOCUMENT_PREFIX + item, version, version + 1, json.dumps(text)
+    def read_job(self, item: str, list_item: str, loaded_item: str) -> ModelJobRead:
+        """The job's four rows in one read; ``list_item`` and ``loaded_item`` name the list and load-time documents."""
+        keys = (
+            LEASE_PREFIX + item,
+            DOCUMENT_PREFIX + item,
+            DOCUMENT_PREFIX + list_item,
+            DOCUMENT_PREFIX + loaded_item,
         )
-        return version + 1 if written else None
+        if isinstance(self._store, ProtocolFloorStateBulkReader):
+            found = self._store.load_many(keys)
+        else:
+            found = {key: self._store.load(key) for key in keys}
+        absent = ModelStateRead(payload=None, version=0)
+        reads = {key: found.get(key, absent) for key in keys}
+        row, text, listed = (
+            None if (payload := reads[key].payload) is None else json.loads(payload)
+            for key in keys[:3]
+        )
+        return ModelJobRead(keys, reads, row or None, text, listed)
 
-    def _fence(self, item: str) -> None:
-        """Move the item's work to a new version, same text, so a write against an earlier read cannot land."""
-        for _ in range(_MAX_ATTEMPTS):
-            read = self._store.load(DOCUMENT_PREFIX + item)
-            if read.payload is None or self._store.compare_and_set(
-                DOCUMENT_PREFIX + item, read.version, read.version + 1, read.payload
-            ):
-                return
-        raise RuntimeError("queue-document-contended")
+    def load_holder(self, row: Mapping[str, Any] | None) -> str | None:
+        """Who holds ``row`` with an end that has not passed, else None; a load leaves such a job as it is."""
+        until = (row or {}).get("expires_at")
+        if not row or not until or datetime.fromisoformat(str(until)) <= self._now():
+            return None
+        return str(row.get("holder"))
+
+    def load_job(
+        self,
+        item: str,
+        read: ModelJobRead,
+        text: str,
+        listed: str,
+        loaded_at: str,
+        hold: Mapping[str, str] | None,
+    ) -> bool:
+        """Store the whole job in one write over ``read``; False, with nothing written, when any row changed since."""
+        return self._write_job(
+            read,
+            self._row_after_load(read.row, hold, new=read.text is None),
+            text,
+            listed,
+            loaded_at,
+        )
+
+    def refuse_job(
+        self, read: ModelJobRead, placer: str, reason: str, listed: str
+    ) -> bool:
+        """End a claimed job ``refused`` and keep ``listed`` as its list, in one write over ``read``.
+
+        A line that was placed counts one host_state_ends and keeps its start time. A closed line that was not
+        placed, and one that waits out a delay, keep their row. False when any row changed since the read."""
+        loaded = read.reads[read.keys[3]].payload
+        return self._write_job(
+            read,
+            self._row_refused(read, placer, reason),
+            read.text or "",
+            listed,
+            "" if loaded is None else str(json.loads(loaded)),
+        )
+
+    def _write_job(
+        self,
+        read: ModelJobRead,
+        row: Mapping[str, Any],
+        text: str,
+        listed: str,
+        loaded_at: str,
+    ) -> bool:
+        if not isinstance(self._store, ProtocolFloorStateGroupWriter):
+            raise TypeError("queue-store-writes-no-group")
+        payloads = (
+            json.dumps(dict(row)),
+            json.dumps(text),
+            json.dumps(listed),
+            json.dumps(loaded_at),
+        )
+        return self._store.compare_and_set_many(
+            tuple(
+                ModelStateChange(
+                    key=key,
+                    expected_version=read.reads[key].version,
+                    new_version=read.reads[key].version + 1,
+                    payload=payload,
+                )
+                for key, payload in zip(read.keys, payloads, strict=True)
+            )
+        )
+
+    def _row_after_load(
+        self,
+        row: Mapping[str, Any] | None,
+        hold: Mapping[str, str] | None,
+        *,
+        new: bool,
+    ) -> Mapping[str, Any]:
+        """The lease row a loaded job is left with. An ended lease of a loader that never started it is no lease.
+
+        A job whose work was missing (``new``) is stored as new, so a held load holds it."""
+        left = (
+            row is not None
+            and row.get("state") == STATE_LEASED
+            and str(row.get("holder")).startswith(LOADER_PREFIX)
+            and "expires_at" in row
+            and datetime.fromisoformat(str(row["expires_at"])) <= self._now()
+            and "started_at" not in row
+        )
+        fresh = row is None or left
+        kept = (
+            {k: v for k, v in row.items() if k not in ("holder", "state", "expires_at")}
+            if row is not None and left
+            else {}
+        )
+        if hold is not None and (
+            fresh or new or (row or {}).get("state") == STATE_HELD
+        ):
+            # A delay the row already waits out stays: the end of the hold does not end it.
+            gate = {k: row[k] for k in ("not_before",) if row and k in row}
+            return {**_carried(row), **gate, **hold}
+        if fresh:
+            return {**kept, "state": STATE_RELEASED} if kept else {}
+        return row or {}
+
+    def _row_refused(
+        self, read: ModelJobRead, placer: str, reason: str
+    ) -> Mapping[str, Any]:
+        row = read.row or {}
+        if row.get("state") == STATE_DONE:
+            kept: dict[str, Any] = {
+                "attempts": int(row.get("attempts", 0)),
+                "restarts": int(row.get("restarts", 0)),
+                "host_state_ends": int(row.get("host_state_ends", 0)) + 1,
+                **({"started_at": row["started_at"]} if "started_at" in row else {}),
+            }
+        else:
+            until = row.get("expires_at") or row.get("not_before")
+            waiting = until and datetime.fromisoformat(str(until)) > self._now()
+            if self._is_closed(row) or waiting:
+                return row
+            kept = _carried(row)
+        return {
+            **kept,
+            "holder": placer,
+            "state": STATE_REFUSED,
+            "reason": reason,
+            "document": _digest_of(read.text),
+        }
 
     def enqueue_documents(
         self,
@@ -347,9 +491,7 @@ class HandlerFloorFillWorkQueue:
         return changed
 
     def lease(self, item: str, placer: str) -> bool:
-        """Take the one lease of ``item`` for ``placer``; False when another holds it live, it waits or it is closed.
-
-        A lease that lands ends every earlier read of the item's work: a load whose reservation lapsed cannot write it."""
+        """Take the one lease of ``item`` for ``placer``; False when another holds it live, it waits or it is closed."""
         row, version = self._lease_row(item)
         now = self._now()
         if row is not None:
@@ -358,7 +500,7 @@ class HandlerFloorFillWorkQueue:
             until = row.get("expires_at") or row.get("not_before")
             if until and datetime.fromisoformat(str(until)) > now:
                 return False
-        leased = self._write(
+        return self._write(
             item,
             version,
             {
@@ -368,9 +510,6 @@ class HandlerFloorFillWorkQueue:
                 "expires_at": self._lapses_at(),
             },
         )
-        if leased:
-            self._fence(item)
-        return leased
 
     def held_by(
         self, placer: str, rows: Mapping[str, Mapping[str, Any]] | None = None
@@ -385,50 +524,6 @@ class HandlerFloorFillWorkQueue:
             and row.get("holder") == placer
             and datetime.fromisoformat(str(row["expires_at"])) > now
         )
-
-    def reserve(
-        self, item: str, holder: str, also: Sequence[str] = ()
-    ) -> tuple[bool, dict[str, Any] | None, str]:
-        """Take ``item``'s row for ``holder`` while its work is rewritten: won, the row as it was, who holds it.
-
-        It is the one lease, written on the row read, so no placer takes the key meanwhile. A key no placer can take (done,
-        refused, still held) keeps its state. A live lease or reservation of another is never taken over. A reservation
-        that lands ends every earlier read of the work of ``item`` and of the ``also`` keys."""
-        for _ in range(_MAX_ATTEMPTS):
-            row, version = self._lease_row(item)
-            until = (row or {}).get("expires_at")
-            if row and until and datetime.fromisoformat(str(until)) > self._now():
-                return False, row, str(row.get("holder"))
-            taken = {**(row or {}), "holder": holder, "expires_at": self._lapses_at()}
-            if row is None or not self._is_closed(row):
-                taken["state"] = STATE_LEASED
-            if self._write(item, version, taken):
-                for key in (item, *also):
-                    self._fence(key)
-                return True, row, ""
-        raise RuntimeError("queue-row-contended")
-
-    def keep(self, item: str, holder: str) -> bool:
-        """Start ``holder``'s reservation again from now; False when anyone wrote the row since."""
-        row, version = self._lease_row(item)
-        if row is None or row.get("holder") != holder or "expires_at" not in row:
-            return False
-        return self._write(item, version, {**row, "expires_at": self._lapses_at()})
-
-    def let_go(
-        self,
-        item: str,
-        holder: str,
-        before: Mapping[str, Any] | None,
-        hold: Mapping[str, str] | None = None,
-    ) -> bool:
-        """End ``holder``'s reservation: the row is ``before`` again, or ``hold`` on a new or already held key."""
-        row, version = self._lease_row(item)
-        if row is None or row.get("holder") != holder:
-            return False
-        if hold is not None and (before is None or before.get("state") == STATE_HELD):
-            return self._write(item, version, {**_carried(before), **hold})
-        return self._write(item, version, before or {})
 
     def mark_started(self, item: str, placer: str) -> bool:
         """Record that ``placer`` is about to send ``item``; False when it lost the lease or a send was attempted."""
@@ -576,8 +671,7 @@ class HandlerFloorFillWorkQueue:
         )
 
     def _digest(self, item: str) -> str:
-        base = (self.document(item) or "").partition("\n\n" + END_MARK)[0]
-        return hashlib.sha256(base.encode()).hexdigest()
+        return _digest_of(self.document(item))
 
     def _mine(self, item: str, placer: str) -> tuple[dict[str, Any] | None, int]:
         """The row and its version while ``placer`` holds it, else None."""
@@ -594,6 +688,11 @@ class HandlerFloorFillWorkQueue:
         return self._store.compare_and_set(
             LEASE_PREFIX + item, version, version + 1, json.dumps(dict(row))
         )
+
+
+def _digest_of(text: str | None) -> str:
+    base = (text or "").partition("\n\n" + END_MARK)[0]
+    return hashlib.sha256(base.encode()).hexdigest()
 
 
 def _carried(row: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -614,8 +713,10 @@ def lease_next(
 
 
 __all__: list[str] = [
+    "LOADER_PREFIX",
     "HandlerFloorFillWorkQueue",
     "HoldError",
+    "ModelJobRead",
     "NotBeforeError",
     "lease_next",
 ]

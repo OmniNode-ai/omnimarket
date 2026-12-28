@@ -74,7 +74,9 @@ from omnimarket.models.lane_settlement import (
     ModelOpenClaim,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    LOADER_PREFIX,
     STATE_DONE,
+    STATE_LEASED,
     STATE_REFUSED,
     HandlerFloorFillWorkQueue,
     HoldError,
@@ -235,7 +237,7 @@ SETTINGS_KEY = "@placement-settings"
 LOADED_AT_PREFIX = "@loaded-at/"
 #: Key prefix of a job's delivers list, a JSON list of criterion labels.
 DELIVERS_PREFIX = "@delivers/"
-#: The stored list while a load rewrites a job: the stored text alone says what it delivers.
+#: A list an earlier load left while it rewrote a job: the stored text alone says what it delivers.
 LIST_UNSET = "null"
 #: The outcome of a job whose delivers list someone tried to change after its CLAIM.
 NEEDS_SPLIT = "needs-split"
@@ -1541,7 +1543,12 @@ runner_placer = HandlerLanePlacement().handle
 
 def _brief_of(queue: HandlerFloorFillWorkQueue, lane: str) -> str:
     """The stored line's brief cell, or empty."""
-    cells = (queue.document(lane) or "").split("\t")
+    return _brief_in(queue.document(lane))
+
+
+def _brief_in(text: str | None) -> str:
+    """The brief cell of a stored line, or empty."""
+    cells = (text or "").split("\t")
     return cells[5].replace("\\n", "\n") if len(cells) > 5 else ""
 
 
@@ -1560,11 +1567,19 @@ def _recent_lanes(
 def _stored_delivers(
     queue: HandlerFloorFillWorkQueue, lane: str
 ) -> tuple[str, ...] | None:
-    """The job's delivers list. A line stored before the list was kept, and one whose list a load was replacing when it
-    stopped, answers from its brief. None for a new lane."""
-    if (stored := queue.document(DELIVERS_PREFIX + lane)) not in (None, LIST_UNSET):
+    """The job's delivers list. A line stored before the list was kept, and one an earlier load left with its list
+    unset, answers from its brief. None for a new lane."""
+    stored = queue.document(DELIVERS_PREFIX + lane)
+    if stored not in (None, LIST_UNSET):
         return tuple(json.loads(stored))
-    brief = _brief_of(queue, lane)
+    return _delivers_in(stored, queue.document(lane))
+
+
+def _delivers_in(listed: str | None, text: str | None) -> tuple[str, ...] | None:
+    """``_stored_delivers`` of a list and a text already read."""
+    if listed not in (None, LIST_UNSET):
+        return tuple(json.loads(listed))
+    brief = _brief_in(text)
     return delivers_of(brief) if brief else None
 
 
@@ -1633,39 +1648,6 @@ def _holds_open_claim(
     return ended_at is None or ended_at < claimed_at
 
 
-def _write_line(
-    queue: HandlerFloorFillWorkQueue,
-    lane: str,
-    raw: str,
-    holder: str,
-    write_text: bool,
-    loaded: str,
-    read: dict[str, int],
-) -> bool:
-    """Write what belongs together under ``holder``'s reservation; False, with no later write, once it is lost.
-
-    Each write lands only over the version ``read`` under the reservation, so a load whose reservation lapsed cannot
-    write over what another pass wrote or over a job another then took. The list is unset before the text changes and
-    written after it, so a load that stops between leaves one list."""
-
-    def put(key: str, text: str) -> bool:
-        if not queue.keep(lane, holder):
-            return False
-        if (version := queue.put_document_at(key, text, read[key])) is None:
-            return False
-        read[key] = version
-        return True
-
-    listed = DELIVERS_PREFIX + lane
-    if not put(listed, LIST_UNSET):
-        return False
-    if write_text and not put(lane, raw):
-        return False
-    return put(LOADED_AT_PREFIX + lane, loaded) and put(
-        listed, json.dumps(list(delivers_of(_brief_of(queue, lane))))
-    )
-
-
 class _Stored(NamedTuple):
     """What the write of a load did with each line that passed the intake checks."""
 
@@ -1684,77 +1666,78 @@ def _store_lines(
     held: bool,
     hold: Mapping[str, str] | None,
 ) -> _Stored:
-    """Store each line while its row is reserved, so a claim cannot arrive between the check and the write.
+    """Store each job in one write over one read of it: whole, or not at all.
 
-    A line that changes a claimed job's delivers list is refused and that job's line ends ``needs-split``. A job that
-    another holds, one claimed since the load first looked (``seen``) and one whose reservation was lost are not
+    Any claim, start, close, hold or other load between the read and the write changes a row the write is over, so
+    the job is read and judged again. A line that changes a claimed job's delivers list is refused and that job's line
+    ends ``needs-split``. A job that another holds and one claimed since the load first looked (``seen``) are not
     loaded and keep their text, list and start time; a later load decides anew."""
     stored = _Stored({}, [], [])
-    holder = f"queue-load-{_stamp(now())}-{uuid.uuid4().hex}"
+    holder = f"{LOADER_PREFIX}{_stamp(now())}-{uuid.uuid4().hex}"
     loaded = _stamp(now())
     for lane, raw in lines.items():
         cells = raw.split("\t")
         ticket, wanted = cells[1], delivers_of(cells[5].replace("\\n", "\n"))
-        keys = (lane, DELIVERS_PREFIX + lane, LOADED_AT_PREFIX + lane)
-        won, before, other = queue.reserve(lane, holder, keys[1:])
-        left = "" if won else f"{lane} is held by {other}"
-        claimed_list: tuple[str, ...] | None = None
+        left = f"{lane} kept changing while this load ran"
+        refusal = ""
         wrote = False
-        if won:
-            try:
-                # Read before the list and the claim are judged: the writes below land over these and nothing newer.
-                read = {key: queue.document_version(key) for key in keys}
-                have = _stored_delivers(queue, lane)
-                if (
-                    have is not None
-                    and have != wanted
-                    and _row_claimed(config, queue, lane, before, env, now())
-                ):
-                    claimed_list = have
-                elif _taken_since(seen.get(lane), before):
-                    left = f"{lane} was claimed while this load ran"
-                elif _write_line(
-                    queue,
-                    lane,
-                    raw,
-                    holder,
-                    before is None or not held,
-                    loaded,
-                    read,
-                ):
+        for _ in queue.attempts():
+            job = queue.read_job(lane, DELIVERS_PREFIX + lane, LOADED_AT_PREFIX + lane)
+            if other := queue.load_holder(job.row):
+                left = f"{lane} is held by {other}"
+                break
+            state = (job.row or {}).get("state")
+            # Work that is missing is stored as new, unless the job is closed or a lane has it.
+            if job.text is None and (
+                state in (STATE_DONE, STATE_REFUSED)
+                or _row_taken(job.row)
+                or (
+                    state == STATE_LEASED
+                    and _row_claimed(config, queue, lane, job.row, env, now())
+                )
+            ):
+                left = f"{lane} is closed or claimed and has no stored work"
+                break
+            have = _delivers_in(job.listed, job.text)
+            if (
+                have is not None
+                and have != wanted
+                and _row_claimed(config, queue, lane, job.row, env, now())
+            ):
+                reason = (
+                    f"{NEEDS_SPLIT}: {lane} claimed with delivers={','.join(have) or UNHELD} and this load changes "
+                    f"it to {','.join(wanted) or UNHELD}; the lane ends outcome={NEEDS_SPLIT}; fix: load the other "
+                    "labels as a new line under a new name"
+                )
+                # A refused line is never sent again, so a lane that ends unfinished is not restarted on the old list.
+                if queue.refuse_job(job, holder, reason, json.dumps(list(have))):
+                    refusal = reason
+                    break
+            elif _taken_since(seen.get(lane), job.row):
+                left = f"{lane} was claimed while this load ran"
+                break
+            else:
+                # A held load never replaces stored work, and a list left unset is read from the work beside it.
+                keep = job.text is not None and (held or job.listed == LIST_UNSET)
+                text = str(job.text) if keep else raw
+                listed = json.dumps(list(delivers_of(_brief_in(text))))
+                if queue.load_job(lane, job, text, listed, loaded, hold):
                     wrote = True
-                else:
-                    left = f"the reservation of {lane} ran out and another took the job"
-            finally:
-                queue.let_go(lane, holder, before, hold if wrote else None)
+                    break
         if wrote:
             stored.lines[lane] = raw
-        elif claimed_list is None:
+        elif refusal:
+            stored.changed.append(
+                ModelLineRefusal(lane=lane, ticket=ticket, reason=refusal)
+            )
+            ended_appender(config, env, now)(lane, ticket, NEEDS_SPLIT)
+        else:
             reason = (
                 f"NOT-LOADED: {left}; this load leaves it as it is; load it again later"
             )
             stored.not_loaded.append(
                 ModelLineRefusal(lane=lane, ticket=ticket, reason=reason)
             )
-        else:
-            reason = (
-                f"{NEEDS_SPLIT}: {lane} claimed with delivers={','.join(claimed_list) or UNHELD} and this load changes "
-                f"it to {','.join(wanted) or UNHELD}; the lane ends outcome={NEEDS_SPLIT}; fix: load the other labels "
-                "as a new line under a new name"
-            )
-            stored.changed.append(
-                ModelLineRefusal(lane=lane, ticket=ticket, reason=reason)
-            )
-            queue.put_document_at(
-                DELIVERS_PREFIX + lane,
-                json.dumps(list(claimed_list)),
-                read[DELIVERS_PREFIX + lane],
-            )
-            # A refused line is never sent again, so a lane that ends unfinished is not restarted on the old list.
-            queue.reopen(lane, NEEDS_SPLIT, counted=False, keep_start=True)
-            if queue.lease(lane, holder):
-                queue.refuse(lane, holder, reason)
-            ended_appender(config, env, now)(lane, ticket, NEEDS_SPLIT)
     return stored
 
 
