@@ -254,7 +254,7 @@ async def test_no_lookups_without_changed_files_or_outside_the_landing_scope() -
     scoped = await b.drive(
         [],
         [(_request(other), other)],
-        landing_scope=ModelPrHandoffLandingScopeReading(repos=("omnibase_infra",)),
+        landing_scope=ModelPrHandoffLandingScopeReading(scope=b.landing_scope(b.REPO)),
     )
     assert _lookups(scoped) == []
 

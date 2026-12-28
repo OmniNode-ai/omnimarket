@@ -658,7 +658,7 @@ jobs:
           set -u
           args=()
           base="${PR_BASE:-${MQ_BASE:-}}"
-          if [ -n "$base" ] && git fetch --no-tags --depth=1 origin "$base"; then
+          if [ -n "$base" ] && { git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --no-tags origin "$base"; }; then
             args+=(--ratchet-base-ref "$base")
           else
             echo "no base revision on this event; checking the tree against the overlay only"
@@ -1062,6 +1062,42 @@ jobs:
             args+=(--base-list-dir "$RUNNER_TEMP/node-shape-base")
           fi
           uv run python -m omnimarket.nodes.node_shape_ratchet_effect.runtime_shape_ratchet check "${args[@]}"
+      # OMN-28642: logic lives only in the handlers of a node, declarations only in its contract. The facts node reads
+      # the change against its merge base, the check node refuses new or grown logic anywhere else and names the
+      # canonical place. No list and no exception; a change opened before the go-live day in the facts node's contract passes
+      # with its findings named. SYNC with pre-commit hooks 'canonical-architecture-facts' and
+      # 'canonical-architecture-check'.
+      - name: Canonical architecture ratchet positive control (OMN-28642)
+        run: uv run pytest tests/nodes/node_canonical_architecture_check_compute tests/nodes/node_canonical_architecture_facts_effect tests/ci/test_canonical_architecture_gate_wiring.py -q -n 0 -p no:randomly --no-cov
+      - name: Canonical architecture ratchet (OMN-28642)
+        env:
+          # A pull request is compared with its base branch as fetched here, so the merge base is the very commit the run is
+          # joined to. The event's base.sha can be older and would charge the change with other people's merged work.
+          BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.merge_group.base_sha || 'origin/dev' }}
+          OPENED_AT: ${{ github.event.pull_request.created_at }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A queue run carries no opening time; its ref names the pull request (gh-readonly-queue/dev/pr-<number>-<sha>).
+          if [ -n "$QUEUE_REF" ]; then
+            number="${QUEUE_REF##*/pr-}"
+            OPENED_AT="$(gh api "repos/$GITHUB_REPOSITORY/pulls/${number%%-*}" --jq .created_at)"
+          fi
+          mkdir -p .onex_state/canonical_architecture
+          printf '{"base": "%s", "head": "HEAD", "opened_at": "%s"}\n' "$BASE" "$OPENED_AT" > .onex_state/canonical_architecture/request.json
+          uv run python -m omnibase_core.cli.cli_commands node node_canonical_architecture_facts_effect --input .onex_state/canonical_architecture/request.json
+          uv run python -m omnibase_core.cli.cli_commands node node_canonical_architecture_check_compute --input .onex_state/canonical_architecture/facts.json
+      # OMN-28340: a factory node writes no new number under a limit's name, and the list of the old ones only shrinks
+      # against the merge base's copy. SYNC with pre-commit hook 'code-written-limit-list'.
+      - name: Code-written limit list (OMN-28340)
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          CODE_WRITTEN_LIMIT_REQUIRE_BASE: "1"
+        run: |
+          export CODE_WRITTEN_LIMIT_BASE="${PR_BASE:-${MQ_BASE:-${PUSH_BEFORE:-}}}"
+          uv run pytest tests/ci/test_code_written_limit_list.py -q -n 0 -p no:randomly --no-cov
 
   lint-group-5:
     needs: repo-evidence-preflight
@@ -1310,7 +1346,7 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
             base="$PR_BASE_SHA"
-            git fetch --no-tags --depth=1 origin "$base" || true
+            git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --no-tags origin "$base" || true
           else
             base="$(git rev-parse HEAD^ 2>/dev/null || git rev-parse HEAD)"
           fi
@@ -1322,7 +1358,7 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
             base="$PR_BASE_SHA"
-            git fetch --no-tags --depth=1 origin "$base" || true
+            git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --no-tags origin "$base" || true
           else
             base="$(git rev-parse HEAD^ 2>/dev/null || git rev-parse HEAD)"
           fi
@@ -1343,7 +1379,7 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
             base="$PR_BASE_SHA"
-            git fetch --no-tags --depth=1 origin "$base" || true
+            git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --no-tags origin "$base" || true
           else
             base="$(git rev-parse HEAD^ 2>/dev/null || git rev-parse HEAD)"
           fi
@@ -1634,7 +1670,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             base="${{ github.event.pull_request.base.sha }}"
-            git fetch --no-tags --depth=1 origin "$base" || true
+            git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --no-tags origin "$base" || true
             git diff --name-only --no-renames "$base"...HEAD > changed.txt
           else
             git diff --name-only --no-renames HEAD~1 HEAD > changed.txt || echo "" > changed.txt
@@ -3875,7 +3911,7 @@ jobs:
             echo "::notice::No base to diff for $EVENT_NAME; no node migration comparison."
             exit 0
           fi
-          git fetch --no-tags --depth=1 origin "$BASE_SHA" 2>/dev/null || true
+          git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || git fetch --no-tags origin "$BASE_SHA" 2>/dev/null || true
           files=$(git diff --name-only --diff-filter=ACMR "$BASE_SHA" "$HEAD_SHA" -- 'src/omnimarket/nodes/*/migrations/*.sql')
           if [[ -z "$files" ]]; then
             echo "::notice::No added or changed node migrations."
@@ -5310,7 +5346,7 @@ jobs:
             auth="$(printf 'x-access-token:%s' "$OVERLAYS_TOKEN" | base64 -w0)"
             echo "::add-mask::$auth"
             git -C "$OVERLAYS_CHECKOUT" -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
-              fetch -q --no-tags --depth 1 origin "+refs/pull/$pr/head:refs/pair-overlay/$pr" \
+              fetch -q --no-tags origin "+refs/pull/$pr/head:refs/pair-overlay/$pr" \
               || echo "overlay-repo PR $pr could not be fetched; the paired route will refuse it"
           done
           uv run python -m omnimarket.nodes.node_overlay_main_load_check_effect added-nodes \

@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 """The unowned reading (plan task 7.1, the G1 part): FINDING, UNREAD or OK, appended as a STATUS row (OMN-25981).
 
+A dry read returns the same verdict and appends nothing (OMN-28598).
+
 FINDING when an item that is not done has had no running lane for longer than the overlay's bound; UNREAD when the
 rows or the plan owner check could not be read (an unread source never proves an item owned or unowned); OK
 otherwise. The row is written by the node's own identity. Exit codes: 0 OK, 1 FINDING, 2 UNREAD.
@@ -59,7 +61,8 @@ class HandlerUnownedReading:
         self._appender = appender
         self._clock = clock
 
-    def read(self) -> ModelUnownedReading:
+    def read(self, *, dry_run: bool = False) -> ModelUnownedReading:
+        """Judge the items; a dry read answers the same and appends no row."""
         policy = self._overlay.policy
         now = stamp_of(self._clock().astimezone(UTC))
         bound = timedelta(minutes=policy.owner_after_minutes)
@@ -74,7 +77,7 @@ class HandlerUnownedReading:
                 items_read=0,
                 detail=f"{type(exc).__name__}: {exc}",
             )
-            return self._append(reading)
+            return reading if dry_run else self._append(reading)
         folded = fold_items(rows, rules, now, policy)
         at = moment(now)
         unowned = tuple(
@@ -96,7 +99,7 @@ class HandlerUnownedReading:
                 f"{policy.owner_after_minutes:g} minutes"
             ),
         )
-        return self._append(reading)
+        return reading if dry_run else self._append(reading)
 
     def _append(self, reading: ModelUnownedReading) -> ModelUnownedReading:
         policy = self._overlay.policy

@@ -14,6 +14,7 @@ import yaml
 from pydantic import ValidationError
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.models.model_gpu_power_limits import ModelGpuPowerLimitsOverlay
 from omnimarket.models.model_net_units_overlay import (
     ModelNetUnitDeclaration,
 )
@@ -22,7 +23,7 @@ from omnimarket.nodes.node_gpu_power_caps_effect.handlers.backend_in_memory impo
 )
 from omnimarket.nodes.node_gpu_power_caps_effect.handlers.handler_gpu_power_caps import (
     HandlerGpuPowerCaps,
-    caps_of_unit,
+    card_names_of_unit,
     select_backend,
 )
 from omnimarket.nodes.node_gpu_power_caps_effect.models.model_gpu_power_caps import (
@@ -51,7 +52,9 @@ from tests.unit.nodes.node_gpu_power_caps_effect.fixtures import (
     caps_document,
     fake_smi,
     in_memory_overlay,
+    limits_naming,
     state_limits,
+    stored_limits,
     subprocess_overlay,
     unit_entry,
     values_of,
@@ -95,10 +98,10 @@ def test_idempotent_a_second_run_changes_nothing() -> None:
 
 
 def test_a_changed_value_applies_without_a_restart() -> None:
-    doc = caps_document()
-    handler, backend = build(doc)
+    limits = stored_limits()
+    handler, backend = build(caps_document(), limits=limits)
     ask(handler)
-    values_of(doc, UNIT_A)["WATTS_1"] = "350"
+    limits["hosts"][0]["cards"][1]["watts"] = 350
     result = ask(handler)
     assert actions(result) == [Action.UNCHANGED, Action.APPLIED]
     assert result.cards[1].after_watts == 350
@@ -108,7 +111,7 @@ def test_a_changed_value_applies_without_a_restart() -> None:
 def test_a_wrong_card_name_refuses_and_nothing_is_written() -> None:
     doc = caps_document()
     values_of(doc, UNIT_A)["GPU_NAME_0"] = "No Such Card"
-    handler, backend = build(doc)
+    handler, backend = build(doc, limits=limits_naming("No Such Card", 0))
     result = ask(handler)
     assert result.outcome is Outcome.REFUSED
     assert result.refusal is Refusal.CARD_NOT_FOUND
@@ -133,9 +136,9 @@ def test_a_duplicate_card_name_on_the_host_refuses() -> None:
 
 
 def test_a_value_outside_the_card_range_refuses() -> None:
-    doc = caps_document()
-    values_of(doc, UNIT_A)["WATTS_0"] = "700"
-    handler, backend = build(doc)
+    limits = stored_limits()
+    limits["hosts"][0]["cards"][0]["watts"] = 700
+    handler, backend = build(caps_document(), limits=limits)
     result = ask(handler)
     assert (result.outcome, result.refusal) == (
         Outcome.REFUSED,
@@ -158,14 +161,6 @@ def _other_host(doc: dict[str, Any]) -> None:
     doc["units"][UNIT_A]["hosts"] = ["sim-host-b"]
 
 
-def _watts_missing(doc: dict[str, Any]) -> None:
-    del values_of(doc, UNIT_A)["WATTS_1"]
-
-
-def _watts_not_a_number(doc: dict[str, Any]) -> None:
-    values_of(doc, UNIT_A)["WATTS_1"] = "abc"
-
-
 def _repeated_name(doc: dict[str, Any]) -> None:
     values_of(doc, UNIT_A)["GPU_NAME_1"] = BIG
 
@@ -179,8 +174,6 @@ def _name_key_renamed(doc: dict[str, Any]) -> None:
     [
         _no_unit,
         _other_host,
-        _watts_missing,
-        _watts_not_a_number,
         _repeated_name,
         _name_key_renamed,
     ],
@@ -247,29 +240,24 @@ def test_the_caps_settings_are_read_on_every_request() -> None:
         reads.append(1)
         return ModelNetUnitsOverlay.model_validate(doc)
 
-    handler = HandlerGpuPowerCaps(overlay, select_backend(overlay), caps_loader=loader)
+    handler = HandlerGpuPowerCaps(
+        overlay,
+        select_backend(overlay),
+        caps_loader=loader,
+        power_limits_reader=lambda: ModelGpuPowerLimitsOverlay.model_validate(
+            stored_limits()
+        ),
+    )
     ask(handler)
     ask(handler)
     assert len(reads) == 2
 
 
-def test_caps_of_unit_returns_the_pairs_in_order_and_never_echoes_a_value() -> None:
+def test_card_names_of_unit_returns_the_names_in_order_and_reads_no_watts() -> None:
     unit = ModelNetUnitDeclaration.model_validate(
-        unit_entry(
-            "h",
-            {"GPU_NAME_0": "A", "WATTS_0": "450", "GPU_NAME_1": "B", "WATTS_1": "300"},
-        )
+        unit_entry("h", {"GPU_NAME_0": "A", "WATTS_0": "-77", "GPU_NAME_1": "B"})
     )
-    assert [(c.name, c.watts) for c in caps_of_unit(unit, "GPU_NAME_", "WATTS_")] == [
-        ("A", 450),
-        ("B", 300),
-    ]
-    bad = ModelNetUnitDeclaration.model_validate(
-        unit_entry("h", {"GPU_NAME_0": "A", "WATTS_0": "-77"})
-    )
-    with pytest.raises(ValueError, match="positive base-10") as caught:
-        caps_of_unit(bad, "GPU_NAME_", "WATTS_")
-    assert "77" not in str(caught.value)
+    assert card_names_of_unit(unit, "GPU_NAME_", "WATTS_") == ("A", "B")
 
 
 def test_the_shipped_overlays_validate() -> None:
@@ -323,7 +311,9 @@ def test_subprocess_backend_refuses_a_wrong_card_name_and_writes_nothing(
     script = fake_smi(tmp_path)
     doc = caps_document()
     values_of(doc, UNIT_A)["GPU_NAME_1"] = "No Such Card"
-    handler, _ = build(doc, subprocess_overlay(script))
+    handler, _ = build(
+        doc, subprocess_overlay(script), limits_naming("No Such Card", 1)
+    )
     assert ask(handler).refusal is Refusal.CARD_NOT_FOUND
     assert state_limits(script) == {0: 600.0, 1: 450.0}
 
