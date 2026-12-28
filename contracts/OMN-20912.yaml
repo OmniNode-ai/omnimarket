@@ -14,8 +14,8 @@ context:
       - label: AC5
         criterion_hash: "0e4274ac83f08b598ba64619cb868fd95bfa93f79715a8d9a6bb743854b67905"
         proposed_by: "lane=q-5wpartialrollup-2145c"
-        accepted_by: "lane=q-rd8440b-1540"
-        accepted_at: "2026-12-27T16:36:00Z"
+        accepted_by: "lane=q-rd8440-0430"
+        accepted_at: "2026-12-28T05:32:59Z"
 requirements:
   - id: "req-scm-node-operations"
     statement: |-
