@@ -565,6 +565,13 @@ _SHIPPED_BLOCK: dict[str, object] = {
     "dry_run_operations": ["rerun_runs", "update_branch", "disarm"],
     "companion_exempt_repositories": [CANARY, "OmniNode-ai/omnibase_infra"],
     "queue_repositories": ["OmniNode-ai/omnibase_infra"],
+    "main_without_grant_repositories": [
+        CANARY,
+        "OmniNode-ai/omnibase_infra",
+        "OmniNode-ai/omnibase_core",
+        "OmniNode-ai/omniclaude",
+        "OmniNode-ai/omnidash",
+    ],
     "observed_prompt_repositories": [CANARY, "OmniNode-ai/omnibase_infra"],
     "arm_policy": {"action_mode": "report_only", "kill_switch": False},
 }

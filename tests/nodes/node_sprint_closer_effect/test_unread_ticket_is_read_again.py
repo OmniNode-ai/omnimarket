@@ -1,22 +1,31 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 """A ticket the closer or its checker could not read is held as not read: no comment, no state change, and it is the
-first ticket the next run judges."""
+first ticket the next run judges. A dry run marks nothing, so the order is left for the next live run as it was."""
 
 from __future__ import annotations
 
 import json
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
+from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_run_verdict import (
+    CloserRunVerdict,
+)
 from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
+    READ_ORDER_FILE,
+    UNREAD_FILE,
     LiveSprintCloserSources,
     TicketReadOrder,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer import (
+    SprintCloserActivities,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models import (
     EnumCloserAction,
@@ -284,3 +293,181 @@ def test_unread_ticket_is_read_again_when_a_later_checker_read_cannot_read_it(
 
     assert len(dod.calls) == 2
     _assert_unread(outcome, tracker)
+
+
+@dataclass
+class _RecordedOrder(TicketReadOrder):
+    """The file-backed order, noting each mark asked of it."""
+
+    log: list[tuple[str, str]] = field(default_factory=list)
+
+    def mark(self, ticket_id: str) -> None:
+        self.log.append(("mark", ticket_id))
+        super().mark(ticket_id)
+
+    def mark_unread(self, ticket_id: str) -> None:
+        self.log.append(("mark_unread", ticket_id))
+        super().mark_unread(ticket_id)
+
+    def mark_read(self, ticket_id: str) -> None:
+        self.log.append(("mark_read", ticket_id))
+        super().mark_read(ticket_id)
+
+
+class _NotedTickets(_Tickets):
+    """Linear, noting each read in the same log as the marks, so their order shows."""
+
+    def __init__(self, log: list[tuple[str, str]]) -> None:
+        super().__init__()
+        self.log = log
+
+    async def get_issue(self, issue_id: str) -> SimpleNamespace:
+        self.log.append(("read", issue_id))
+        return await super().get_issue(issue_id)
+
+
+def _recorded(
+    state_dir: Path,
+) -> tuple[LiveSprintCloserSources, _NotedTickets, list[tuple[str, str]]]:
+    log: list[tuple[str, str]] = []
+    tracker = _NotedTickets(log)
+    sources = _sources(tracker, _CountedDod(_state(_skipped(None))), state_dir)
+    sources.read_order = _RecordedOrder(state_dir, log=log)
+    return sources, tracker, log
+
+
+def _marks(log: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    return [entry for entry in log if entry[0] != "read"]
+
+
+def _reads(log: list[tuple[str, str]]) -> list[str]:
+    return list(dict.fromkeys(ticket for kind, ticket in log if kind == "read"))
+
+
+def _order_files(state_dir: Path) -> dict[str, tuple[bytes, int, int]]:
+    """Each order file's bytes, time of writing and inode: a rewrite of the same bytes shows."""
+    return {
+        name: (path.read_bytes(), path.stat().st_mtime_ns, path.stat().st_ino)
+        for name in (READ_ORDER_FILE, UNREAD_FILE)
+        if (path := state_dir / name).exists()
+    }
+
+
+def _by_hand(
+    sources: LiveSprintCloserSources,
+    state_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    live: bool,
+    named: tuple[str, ...],
+) -> None:
+    monkeypatch.setattr(runtime_sprint_closer, "live_sources", lambda _root: sources)
+    argv = ["run-once", "--omni-home", str(state_dir), *(["--live"] if live else [])]
+    for ticket in named:
+        argv += ["--ticket", ticket]
+    runtime_sprint_closer.main(argv)
+
+
+def _scheduled(
+    sources: LiveSprintCloserSources,
+    state_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    live: bool,
+    named: tuple[str, ...],
+) -> None:
+    plan = PLAN.model_copy(
+        update={"dry_run": not live, "ticket_ids": named, "trigger": "schedule"}
+    )
+    activities = SprintCloserActivities(sources, CloserRunVerdict())
+    for ticket in sources.list_ticket_ids(plan):
+        activities.run_ticket(plan.model_dump_json(), ticket)
+
+
+ENTRIES = [
+    pytest.param(_by_hand, id="by_hand"),
+    pytest.param(_scheduled, id="scheduled"),
+]
+# What an earlier live run refused, what the preview is refused, and the tickets the preview names.
+PREVIEWS = [
+    pytest.param(set(), set(), (), id="reads_well"),
+    pytest.param(set(), {"OMN-3"}, (), id="refused_read"),
+    pytest.param({"OMN-2"}, set(), (), id="read_again_after_a_refusal"),
+    pytest.param({"OMN-2"}, set(), ("OMN-2",), id="named_tickets_only"),
+]
+
+
+@pytest.mark.parametrize("entry", ENTRIES)
+@pytest.mark.parametrize(("refused_before", "refused_now", "named"), PREVIEWS)
+def test_unread_ticket_dry_run_keeps_the_reading_order(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    entry: Any,
+    refused_before: set[str],
+    refused_now: set[str],
+    named: tuple[str, ...],
+) -> None:
+    sources, tracker, log = _recorded(tmp_path)
+    tracker.refused = refused_before
+    for ticket in ("OMN-1", "OMN-2", "OMN-3") if refused_before else ("OMN-1", "OMN-3"):
+        sources.run_ticket(PLAN, ticket)
+    order, files = sources.list_ticket_ids(PLAN), _order_files(tmp_path)
+    assert order != IDS
+    tracker.refused = refused_now
+    log.clear()
+
+    entry(sources, tmp_path, monkeypatch, live=False, named=named)
+
+    # the preview read its tickets, in the stored order, and marked none of them
+    assert _reads(log) == (list(named) or order)
+    assert _marks(log) == []
+    assert _order_files(tmp_path) == files
+
+    tracker.refused = set()
+    log.clear()
+    entry(sources, tmp_path, monkeypatch, live=True, named=())
+
+    assert _reads(log) == order
+
+
+@pytest.mark.parametrize("entry", ENTRIES)
+@pytest.mark.parametrize("named", [(), ("OMN-3",)], ids=["all", "named"])
+def test_unread_ticket_dry_run_keeps_the_reading_order_of_an_empty_folder(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    entry: Any,
+    named: tuple[str, ...],
+) -> None:
+    sources, tracker, log = _recorded(tmp_path)
+    tracker.refused = {"OMN-3"}
+
+    entry(sources, tmp_path, monkeypatch, live=False, named=named)
+
+    assert _reads(log) == (list(named) or IDS)
+    assert _marks(log) == []
+    assert _order_files(tmp_path) == {}
+
+
+@pytest.mark.parametrize("entry", ENTRIES)
+def test_unread_ticket_dry_run_keeps_the_reading_order_while_a_live_run_marks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: Any
+) -> None:
+    sources, tracker, log = _recorded(tmp_path)
+    tracker.refused = {"OMN-2"}
+
+    entry(sources, tmp_path, monkeypatch, live=True, named=("OMN-1", "OMN-2"))
+
+    # progress is noted before the read, a good read clears the mark, an unreadable ticket keeps its turn
+    first = [kind for kind, ticket in log if ticket == "OMN-1"]
+    assert first[:3] == ["mark", "read", "mark_read"]
+    assert [kind for kind, ticket in log if ticket == "OMN-2"] == [
+        "mark",
+        "read",
+        "mark_unread",
+    ]
+    assert sources.list_ticket_ids(PLAN)[0] == "OMN-2"
+
+    tracker.refused = set()
+    entry(sources, tmp_path, monkeypatch, live=True, named=("OMN-2",))
+
+    assert json.loads((tmp_path / UNREAD_FILE).read_text()) == {}

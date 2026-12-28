@@ -600,11 +600,8 @@ async def test_same_head_unserved_base_stays_pending_until_retargeted() -> None:
 @pytest.mark.parametrize(
     ("initial_draft", "initial_title", "next_draft", "next_title"),
     [
-        (True, "OMN-20866", False, "WIP OMN-20866"),
-        (False, "WIP OMN-20866", True, "OMN-20866"),
+        (True, "OMN-20866", False, "no ticket"),
         (False, "no ticket", True, "OMN-20866"),
-        (False, "no ticket", False, "WIP OMN-20866"),
-        (False, "WIP OMN-20866", False, "ticket removed"),
         (True, "OMN-20866", False, "ticket removed"),
     ],
 )

@@ -256,6 +256,23 @@ def test_a_nested_units_staged_script_is_the_one_in_the_outer_units_folder(
     assert os.readlink(unit_tmp.folder / "staged") == f"{outer}/staged"
 
 
+def test_a_unit_started_inside_a_unit_is_given_the_outer_folders_staged_script(
+    root: Path, tmp_path: Path
+) -> None:
+    outer = root / "u-0123456789ab"
+    outer.mkdir()
+    script = tmp_path / "hostvar" / "staged" / "run.sh"
+    script.parent.mkdir()
+    script.touch()
+    env = {"TMPDIR": str(outer), "HOME": str(tmp_path / "nohome")}
+    unit_tmp, _info, _argv = gh.give_unit_tmp(
+        UNIT, ["bash", str(script)], env, gh.MODE_SCOPE, run=_ok
+    )
+    assert unit_tmp is not None
+    assert os.readlink(unit_tmp.folder / "staged") == f"{outer}/staged"
+    assert gh.end_unit_tmp(unit_tmp) is True
+
+
 def test_the_entry_gives_the_command_the_callers_limits_groups_user_and_umask() -> None:
     """The entry runs as root; here its system calls are recorded instead of made, so the rule holds on any host."""
     spec = {
@@ -397,25 +414,56 @@ def _wait_for(path: Path) -> None:
 
 
 NO_BIND = ("    bind(spec['folder'], real)\n", "    pass\n")
+AS_TIMEOUT = ('        and facts.get("memory_controller")\n', "        and False\n")
 
 
 @live
 @pytest.mark.parametrize("fault", [None, NO_BIND])
 @pytest.mark.parametrize("top", ["/tmp", "/var/tmp"])
+@pytest.mark.parametrize("mode", [gh.MODE_SCOPE, gh.MODE_TIMEOUT])
 def test_a_literal_system_temp_path_lands_on_the_data_disk(
-    data: Path, top: str, fault: tuple[str, str] | None
+    data: Path, top: str, fault: tuple[str, str] | None, mode: str
 ) -> None:
     name = f"literal-{uuid.uuid4().hex}"
     script = f"echo x > {top}/{name}; test -e $TMPDIR/{name}; echo in-folder=$?; exit 7"
-    source = _without(*fault) if fault else SOURCE
+    source = _without(*AS_TIMEOUT) if mode == gh.MODE_TIMEOUT else SOURCE
+    if fault:
+        assert source.count(fault[0]) == 1
+        source = source.replace(*fault)
     try:
         rc, out, end = _end(_popen(data, "a", script, source=source))
         assert rc == 7
+        assert end["mode"] == mode
         assert end["tmp_removed"] is True
         assert Path(top, name).exists() is (fault is not None)
         assert out.strip() == ("in-folder=1" if fault else "in-folder=0")
     finally:
         Path(top, name).unlink(missing_ok=True)
+
+
+NO_COMMAND_WORDS = (
+    'prepare_unit_tmp(unit, root, command, env.get("TMPDIR", ""))',
+    'prepare_unit_tmp(unit, root, [], env.get("TMPDIR", ""))',
+)
+
+
+@live
+@pytest.mark.parametrize("fault", [False, True])
+def test_a_script_staged_under_tmp_and_named_as_a_command_word_runs(
+    data: Path, fault: bool
+) -> None:
+    staged = Path("/tmp") / f"staged-{uuid.uuid4().hex}"
+    staged.mkdir()
+    script = staged / "run.sh"
+    source = _without(*NO_COMMAND_WORDS) if fault else SOURCE
+    try:
+        script.write_text("#!/bin/sh\necho ran\n", encoding="utf-8")
+        script.chmod(0o755)
+        rc, out, _ = _end(_popen(data, "staged", str(script), source=source))
+        assert (rc == 0 and out.strip() == "ran") is not fault
+    finally:
+        script.unlink(missing_ok=True)
+        staged.rmdir()
 
 
 ONE_FOLDER = ("hashlib.sha256(unit.encode())", "hashlib.sha256(unit[:9].encode())")
@@ -504,7 +552,6 @@ TOLD_TWICE = (
     "_send_notice(proc.pid, mode, unit_tmp is not None)",
     "_signal_group(proc.pid, signal.SIGINT)",
 )
-AS_TIMEOUT = ('        and facts.get("memory_controller")\n', "        and False\n")
 
 
 @live

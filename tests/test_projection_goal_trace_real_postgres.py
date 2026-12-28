@@ -30,6 +30,8 @@ from uuid import UUID, uuid4
 import asyncpg
 import pytest
 
+from omnimarket.enums.enum_dod_verify_status import EnumDodVerifyStatus
+from omnimarket.models.model_dod_verdict_wire import ModelDodVerdictWire
 from omnimarket.nodes.node_projection_goal_trace.handlers.handler_goal_trace_writer import (
     GoalTraceProjectionWriter,
 )
@@ -246,7 +248,29 @@ async def test_a_runtime_failure_notice_writes_no_row() -> None:
         result = await writer._project(writer.db, "topic", notice)
         assert result["skipped"] == "runtime failure notice"
         assert result["rows_upserted"] == 0
-        assert await _count(conn) == 0
+        assert result["events_not_applicable"] == 1
+
+        # OMN-18975: a run with no goal and a dry run owe no row either.
+        unscoped = ModelDodVerdictWire(
+            correlation_id=uuid4(),
+            ticket_id="OMN-18975",
+            status=EnumDodVerifyStatus.VERIFIED,
+            started_at=T0,
+            completed_at=T0 + timedelta(minutes=1),
+            total_checks=1,
+            verified_count=1,
+            failed_count=0,
+            behavior_proving_count=1,
+        ).model_dump(mode="json")
+        rehearsal = {**unscoped, "goal_id": str(GOAL), "dry_run": True}
+        for message in (unscoped, rehearsal):
+            skipped = await writer._project(writer.db, "topic", message)
+            assert skipped["skipped"] == "not goal-scoped"
+            assert skipped["events_not_applicable"] == 1
+        stored = await conn.fetchval(
+            f"SELECT count(*) FROM {_SCHEMA}.goal_trace_events"
+        )
+        assert stored == 0
     finally:
         await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         await conn.close()
@@ -254,7 +278,6 @@ async def test_a_runtime_failure_notice_writes_no_row() -> None:
 
 @pytest.mark.integration
 def test_the_adapter_reads_the_shared_dod_verdict_wire() -> None:
-    from omnimarket.models.model_dod_verdict_wire import ModelDodVerdictWire
     from omnimarket.nodes.node_projection_dod_verdict.models import (
         ModelDodVerdictWire as NodeExport,
     )
