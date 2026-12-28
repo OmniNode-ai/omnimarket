@@ -129,6 +129,9 @@ dod_evidence:
     binds_ac: ["AC7"]
     execution_scope: "hosted_and_local"
     checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_remote_lane_compute/test_p0_waiting_placement.py -q --no-cov -p no:randomly"
+        cwd: "."
       - check_type: "command"
         check_value: "grep -q 'def _p0_holdback' src/omnimarket/nodes/node_remote_lane_compute/handlers/handler_remote_lane_placement.py && gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_remote_lane_compute/handlers/handler_remote_lane_placement.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c 'def _p0_holdback'"
         cwd: "."
