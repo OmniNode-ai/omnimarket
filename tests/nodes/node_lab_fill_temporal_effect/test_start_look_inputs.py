@@ -232,3 +232,51 @@ def test_start_look_exact_inputs_continued_follows_the_line_pull_request(
             if isinstance(finding, dict) and finding.get("question") == "difference"
         )
         assert difference["verdict"] == expected[row["lane"]]
+
+
+def test_start_look_exact_inputs_pending_additions_are_what_the_text_appends(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    run = Pass(
+        monkeypatch,
+        tmp_path / "root",
+        briefs={
+            "q-a": "Lane kind: ticket\nproves: AC1\nappends-criterion: AC3\ninvented work one",
+            "q-b": "Lane kind: ticket\nproves: AC1\ninvented work two",
+        },
+    )
+    captured: dict[str, tuple[str, ...]] = {}
+
+    def wrapper(self: HandlerStartLook, request: ModelStartLookInput) -> object:
+        captured[request.lane] = request.pending_additions
+        return _HANDLE(self, request)
+
+    monkeypatch.setattr(HandlerStartLook, "handle", wrapper)
+    run.seen()
+    rows_of(run)
+    assert captured["q-a"] == ("AC3",), "q-a pending_additions should be ('AC3',)"
+    assert captured["q-b"] == (), "q-b pending_additions should be ()"
+
+
+def test_start_look_exact_inputs_repair_declared_is_what_the_text_declares(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    run = Pass(
+        monkeypatch,
+        tmp_path / "root",
+        briefs={
+            "q-a": "Lane kind: ticket\nproves: AC1\nrepair-of: OMN-2\ninvented work one",
+            "q-b": "Lane kind: ticket\nproves: AC1\n```\nrepair-of: OMN-2\n```\ninvented work two",
+        },
+    )
+    captured: dict[str, bool] = {}
+
+    def wrapper(self: HandlerStartLook, request: ModelStartLookInput) -> object:
+        captured[request.lane] = request.repair_declared
+        return _HANDLE(self, request)
+
+    monkeypatch.setattr(HandlerStartLook, "handle", wrapper)
+    run.seen()
+    rows_of(run)
+    assert captured["q-a"] is True, "q-a repair_declared should be True"
+    assert captured["q-b"] is False, "q-b repair_declared should be False"

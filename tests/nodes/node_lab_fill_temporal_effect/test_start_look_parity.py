@@ -227,3 +227,19 @@ def test_start_look_changes_nothing_when_a_look_never_returns_and_the_pass_still
         )
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout.splitlines()[-1]) == ["q-a", "q-b", "q-c"]
+
+
+def test_start_look_changes_nothing_in_the_placers_time_limit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    root = tmp_path / "root"
+    run = Pass(monkeypatch, root)
+    run.seen()
+    expected = [int(run.config["place_timeout_seconds"])] * 3
+    assert [send["limit"] for send in run.sends] == expected, (
+        "placer time limit changed with the look"
+    )
+    plain = without_look(monkeypatch, root)
+    assert [send["limit"] for send in plain["sends"]] == expected, (
+        "placer time limit differs without the look"
+    )

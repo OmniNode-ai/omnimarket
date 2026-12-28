@@ -95,6 +95,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_start_look_difference.py -q --no-cov -n 0 -p no:randomly -k "start_look and names_the_difference"
         cwd: .
+  - id: dod-omn28621-unguarded-places
+    description: >-
+      The pass hands the look the labels the text appends and whether it declares a repair, and the placer waits the
+      declared time limit with and without the look.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1, AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_start_look_inputs.py tests/nodes/node_lab_fill_temporal_effect/test_start_look_parity.py -q --no-cov -n 0 -p no:randomly -k "pending_additions_are_what or repair_declared_is_what or placers_time_limit"
+        cwd: .
   - id: dod-omn28621-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
