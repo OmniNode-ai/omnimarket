@@ -222,7 +222,9 @@ async def _receipt(terminal: dict[str, Any]) -> Any:
     )
 
 
-async def _run_chain(bus: Bus, tenant_id: str) -> tuple[dict[str, Any], Any]:
+async def _run_chain(
+    bus: Bus, tenant_id: str, **request_fields: Any
+) -> tuple[dict[str, Any], Any]:
     from omnibase_core.models.delegation.wire import ModelInferenceResponseData
 
     from omnimarket.models.delegation.wire.model_routing_decision import (
@@ -238,6 +240,7 @@ async def _run_chain(bus: Bus, tenant_id: str) -> tuple[dict[str, Any], Any]:
         max_tokens=4096,
         emitted_at=datetime.now(UTC),
         tenant_id=tenant_id,
+        **request_fields,
     )
     workflow = HandlerDelegationWorkflow(workflows={})
     workflow.handle_delegation_request(request)
