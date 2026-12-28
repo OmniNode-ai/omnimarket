@@ -187,7 +187,7 @@ class HandlerLaneFillTick:
             kind: EnumLaneFillRefusal,
             detail: str,
             *,
-            ceiling: int = 0,
+            ceiling: int | None = None,
             running: int = 0,
         ) -> ModelLaneFillTickResult:
             return ModelLaneFillTickResult.refused_pass(
@@ -366,7 +366,7 @@ class HandlerLaneFillTick:
         self, result: ModelLaneFillTickResult, request: ModelLaneFillTickRequest
     ) -> ModelLaneFillTickResult:
         """A pass refused after it read the count still counts toward the floor alarm; it derives nothing."""
-        if result.refusal is None or request.dry_run:
+        if result.refusal is None or result.ceiling is None or request.dry_run:
             return result
         floor = self._keep_floor(
             ModelFloorBackfillRequest(

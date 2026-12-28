@@ -139,7 +139,8 @@ class ModelLaneFillTickResult(BaseModel):
     floor_source: EnumLaneBoundSource = EnumLaneBoundSource.COMMAND_LINE
     ceiling_source: EnumLaneBoundSource = EnumLaneBoundSource.COMMAND_LINE
     #: The ceiling in force: the smaller of the store's (else the request's) and the settings' ``max_running_lanes``.
-    ceiling: int = Field(ge=0)
+    #: None on a refusal made before the settings were read, which has no ceiling in force.
+    ceiling: int | None = Field(ge=0)
     running: int = Field(ge=0)
     #: The running lanes the floor does not count (the contract's ``floor_count``); the ceiling counts them too.
     not_workers: int = Field(default=0, ge=0)
@@ -171,6 +172,12 @@ class ModelLaneFillTickResult(BaseModel):
     waiting_report: tuple[str, ...] = ()
     waiting_report_failed: str = ""
 
+    @model_validator(mode="after")
+    def _ceiling_on_a_pass_that_ran(self) -> ModelLaneFillTickResult:
+        if self.ceiling is None and self.refusal is None:
+            raise ValueError("ceiling is absent on a pass that was not refused")
+        return self
+
     @classmethod
     def refused_pass(
         cls,
@@ -179,7 +186,7 @@ class ModelLaneFillTickResult(BaseModel):
         *,
         dry_run: bool,
         min_lanes: int,
-        ceiling: int,
+        ceiling: int | None,
         running: int = 0,
         floor_source: EnumLaneBoundSource = EnumLaneBoundSource.COMMAND_LINE,
         ceiling_source: EnumLaneBoundSource = EnumLaneBoundSource.COMMAND_LINE,

@@ -193,7 +193,7 @@ def _refusal_result(
 ) -> ModelLaneFillTickResult:
     """A refusal of ``main``, which has no ceiling in force to report."""
     return ModelLaneFillTickResult.refused_pass(
-        kind, detail, dry_run=dry_run, min_lanes=max(0, min_lanes), ceiling=0
+        kind, detail, dry_run=dry_run, min_lanes=max(0, min_lanes), ceiling=None
     )
 
 

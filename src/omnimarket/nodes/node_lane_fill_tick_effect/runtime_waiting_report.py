@@ -158,7 +158,10 @@ class WaitingReport:
         )
         refusal = result.refusal.kind if result.refusal else None
         # The room under the floor, before the pass's time cut it: a late pass had room and started nothing.
-        room = max(0, min(result.min_lanes, result.ceiling) - result.running)
+        # A refusal with no ceiling in force had no room to fill.
+        room = 0
+        if result.ceiling is not None:
+            room = max(0, min(result.min_lanes, result.ceiling) - result.running)
         nothing = (
             room > 0
             and result.placed == 0
