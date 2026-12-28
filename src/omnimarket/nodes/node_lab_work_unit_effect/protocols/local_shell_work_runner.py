@@ -558,7 +558,8 @@ class LocalShellLabWorkExecutor:
             env.update(unit_env)
             test_run = load_test_run_config()
             tmp_dir.mkdir(parents=True, exist_ok=True)
-            env["TMPDIR"] = str(tmp_dir)
+            # pytest reads its own temp root before TMPDIR.
+            env["TMPDIR"] = env["PYTEST_DEBUG_TEMPROOT"] = str(tmp_dir)
             env["PYTEST_ADDOPTS"] = (
                 f"{env.get('PYTEST_ADDOPTS', '')} {test_run.pytest_addopts}".strip()
             )

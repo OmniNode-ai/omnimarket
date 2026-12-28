@@ -110,6 +110,15 @@ def test_test_run_gets_retention_none_and_count_zero(tmp_path: Path) -> None:
     assert str(tmp_path / "work" / "tmp") in receipt.output_tail
 
 
+def test_pytest_temp_root_of_the_host_does_not_lead_copies_outside(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYTEST_DEBUG_TEMPROOT", str(tmp_path / "elsewhere"))
+    script = "import os\nprint(os.environ['PYTEST_DEBUG_TEMPROOT'])\n"
+    receipt = _run(tmp_path, script, budget=None)
+    assert str(tmp_path / "work" / "tmp") in receipt.output_tail, receipt
+
+
 def test_run_over_its_file_budget_is_ended_with_the_named_reason(
     tmp_path: Path,
 ) -> None:
