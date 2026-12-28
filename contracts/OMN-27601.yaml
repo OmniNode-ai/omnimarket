@@ -44,6 +44,8 @@ context:
       - label: "AC17"
         criterion_hash: "sha256:3866d7f2abcd1de76d57ab06fae4aa9b6ba73ab15c71e78567095dd947d0d22e"
         proposed_by: "lane=q-sessionread27601-1222"
+        accepted_by: "lane=q-rd9396b-2350"
+        accepted_at: "2026-12-28T00:07:00Z"
     dod-omn27601-door-own-lane-file:
       - label: "AC14"
         criterion_hash: "sha256:5b9bda2b80cc1d363ff2f2fa21b4495e805a4d900510f065bf9a3bbfb600fa58"
