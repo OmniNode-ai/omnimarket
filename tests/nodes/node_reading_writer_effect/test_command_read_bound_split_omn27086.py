@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -114,3 +115,20 @@ def test_ledger_read_smallest_window_refusal_after_the_splits_are_spent() -> Non
     assert read.rows == ()
     assert read.error is not None
     assert read.error.startswith("read-window-over-answer-bound:2026-12-")
+
+
+def test_a_refused_half_ends_the_read_without_reading_the_other_half(
+    tmp_path: Path,
+) -> None:
+    """OMN-27273 AC6: one failed half is the answer, so a window refused at every size costs one read per cut."""
+    calls = tmp_path / "calls"
+    counting = (
+        f"with open({str(calls)!r}, 'a') as f:\n    f.write('x')\n" + ALWAYS_BOUND
+    )
+    read = CommandLedgerRowSource([sys.executable, "-c", counting], 30, 20000).read(
+        _query()
+    )
+    assert read.error == (
+        "read-window-over-answer-bound:2026-12-09T18:00:00Z/2026-12-09T18:00:21Z"
+    )
+    assert len(calls.read_text()) == 13
