@@ -3,22 +3,29 @@
 """Linear writes run behind this effect; callers receive typed terminals.
 
 Like the SCM effect, replay records are bounded and in-process. A timeout is
-an unknown outcome: read before retrying across a worker restart. Writes are
-serialized so concurrent redeliveries cannot both pass the replay check. Reads
-and searches change nothing and take no lock, so they answer while a write runs:
+an unknown outcome: read before retrying across a worker restart. Reads and
+searches change nothing and take no lock, so they answer while a write runs:
 a Done write's verifier reads its own ticket through this handler (OMN-25856).
 
-The contract's ``consume_concurrency`` lets the consumer hand over a read while a
-write runs (OMN-27938). A write still waits for the reads that arrived before it,
-so no write finishes ahead of an unfinished earlier record: the consumer commits
-no further than its oldest one, and a write past it would run again after the
-process died, when its replay record is gone.
+A Done write runs that verifier inside its call, so it takes no write lock: Done
+writes queue behind each other only, one verifier run at a time, and every other
+write takes the write lock (OMN-26927). Writes naming the same ticket or the
+same replay key run in arrival order, so concurrent redeliveries cannot both pass
+the replay check. A Done write identical to one waiting or running on its ticket
+takes that run's answer, unless a later write other than a comment has arrived.
+
+The contract's ``consume_concurrency`` lets the consumer hand over a command while
+another runs (OMN-27938). A write waits for the reads that arrived before it. It
+can finish ahead of an earlier Done write to another ticket: the consumer commits
+no further than its oldest unfinished record, so if the process dies during that
+Done write, the later write is delivered again after its replay record is gone.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import hashlib
 import json
 import logging
@@ -33,6 +40,7 @@ from uuid import UUID, uuid5
 from omnibase_infra.handlers.done_write_receipt_guard import (
     VERDICT_FILE_DIRNAME,
     DoneWriteRefusedError,
+    is_done_state,
     process_state_dir,
 )
 from omnibase_infra.utils.util_dlq_credential_redaction import (
@@ -170,6 +178,29 @@ def _refusal_cause(reason: str, tail: str) -> str:
     return f"{reason[:_CAUSE_LIMIT]}\n{tail}"
 
 
+def _replay_key(request: ModelTicketWriteRequest) -> tuple[str, str, str, str]:
+    return (
+        request.team,
+        request.requested_by_lane,
+        request.operation.value,
+        request.idempotency_key,
+    )
+
+
+def _joined(first: Result, request: ModelTicketWriteRequest) -> Result:
+    """The answer of the Done write ``request`` joined, under its own identity."""
+    assert not isinstance(first, tuple)  # only a draft create answers two events
+    update: dict[str, object] = {
+        "correlation_id": request.correlation_id,
+        "idempotency_key": request.idempotency_key,
+        "requested_by_lane": request.requested_by_lane,
+        "requested_by_run": request.requested_by_run,
+    }
+    if isinstance(first, ModelTicketWriteCompleted):
+        update["replayed"] = True
+    return first.model_copy(update=update)
+
+
 class _Identity(TypedDict):
     correlation_id: UUID
     operation: EnumTicketOperation
@@ -190,6 +221,10 @@ class HandlerLinearTicketWriteEffect:
     ) -> None:
         self._factory = handler_factory
         self._lock = asyncio.Lock()
+        # The newest unfinished write of each ticket, replay key and verifier run.
+        self._newest: dict[tuple[str, ...], asyncio.Task[Result]] = {}
+        # Per ticket: the unfinished Done write a repeat of it may join.
+        self._joinable: dict[str, tuple[str, asyncio.Task[Result]]] = {}
         self._inflight: set[asyncio.Task[Result]] = set()
         self._reading: set[asyncio.Task[Result]] = set()
         self._done: OrderedDict[
@@ -200,19 +235,80 @@ class HandlerLinearTicketWriteEffect:
         # Canceling an await cannot stop the synchronous gateway thread. Keep
         # its lock and replay update alive until it finishes, so a retry waits
         # for that write instead of starting another one alongside it.
-        earlier_reads = frozenset(self._reading)
-        task = asyncio.create_task(self._execute(request, earlier_reads))
-        self._inflight.add(task)
-        task.add_done_callback(self._inflight.discard)
         if request.operation in _READ_OPERATIONS:
+            task = self._start(request, frozenset())
             self._reading.add(task)
             task.add_done_callback(self._reading.discard)
+            return await asyncio.shield(task)
+
+        ticket = (request.ticket_id or "").strip().upper()
+        done = (
+            request.operation is EnumTicketOperation.TRANSITION
+            and not request.dry_run
+            and is_done_state(name=request.state)
+        )
+        asked = ""
+        if done:
+            asked = json.dumps(
+                request.ticket_request().model_dump(
+                    mode="json", exclude={"correlation_id"}
+                ),
+                sort_keys=True,
+            )
+            running = self._joinable.get(ticket)
+            if running is not None and running[0] == asked:
+                return _joined(await asyncio.shield(running[1]), request)
+
+        order: list[tuple[str, ...]] = [("ticket", ticket)] if ticket else []
+        if not request.dry_run and request.draft is None:
+            order.append(("key", *_replay_key(request)))
+        if done:
+            order.append(("verifier",))
+        earlier = self._reading.union(
+            self._newest[entry] for entry in order if entry in self._newest
+        )
+        task = self._start(request, frozenset(earlier), done=done)
+        for entry in order:
+            self._newest[entry] = task
+        if done:
+            self._joinable[ticket] = (asked, task)
+        elif request.operation is not EnumTicketOperation.COMMENT:
+            # It may change what the next Done write is judged on.
+            self._joinable.pop(ticket, None)
+        task.add_done_callback(functools.partial(self._forget, ticket, order))
         return await asyncio.shield(task)
+
+    def _start(
+        self,
+        request: ModelTicketWriteRequest,
+        earlier: frozenset[asyncio.Task[Result]],
+        *,
+        done: bool = False,
+    ) -> asyncio.Task[Result]:
+        task = asyncio.create_task(self._execute(request, earlier, done=done))
+        self._inflight.add(task)
+        task.add_done_callback(self._inflight.discard)
+        return task
+
+    def _forget(
+        self,
+        ticket: str,
+        order: list[tuple[str, ...]],
+        task: asyncio.Task[Result],
+    ) -> None:
+        for entry in order:
+            if self._newest.get(entry) is task:
+                del self._newest[entry]
+        running = self._joinable.get(ticket)
+        if running is not None and running[1] is task:
+            del self._joinable[ticket]
 
     async def _execute(
         self,
         request: ModelTicketWriteRequest,
-        earlier_reads: frozenset[asyncio.Task[Result]],
+        earlier: frozenset[asyncio.Task[Result]],
+        *,
+        done: bool,
     ) -> Result:
         identity: _Identity = {
             "correlation_id": request.correlation_id,
@@ -239,19 +335,16 @@ class HandlerLinearTicketWriteEffect:
                 sort_keys=True,
             ).encode()
         ).hexdigest()
-        key = (
-            request.team,
-            request.requested_by_lane,
-            request.operation.value,
-            request.idempotency_key,
-        )
+        key = _replay_key(request)
         read_only = request.operation in _READ_OPERATIONS
         cacheable = not read_only and not request.dry_run and request.draft is None
-        async with contextlib.nullcontext() if read_only else self._lock:
-            # Inside the lock, so writes keep their arrival order. A Done write's
-            # own read arrives later and is not waited for.
-            if not read_only and earlier_reads:
-                await asyncio.wait(earlier_reads)
+        # Waited for before the lock, so a write held for its ticket holds no other.
+        # A Done write's own read arrives later and is not waited for.
+        if earlier:
+            await asyncio.wait(earlier)
+        # A Done write's turn is its place in the verifier queue, waited for above.
+        unlocked = read_only or done
+        async with contextlib.nullcontext() if unlocked else self._lock:
             if cacheable and key in self._done:
                 previous, cached = self._done[key]
                 if previous != fingerprint:
