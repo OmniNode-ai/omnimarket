@@ -47,10 +47,14 @@ context:
     - label: AC10
       criterion_hash: "92bf1914fc73cbfa59d3f5c229ae947805bfbf3188fd57e6a3b92cf93ee8da52"
       proposed_by: "lane=q-rdwin26609-0641"
+      accepted_by: "lane=q-rd9481-1455"
+      accepted_at: "2026-12-28T16:27:00Z"
     dod-omn26609-ac12-past-window:
     - label: AC12
       criterion_hash: "75f5ac63c6be4b740dc982866defa574b25c840a14fdcd1791a44ae0f6c3373f"
       proposed_by: "lane=q-fix9481-1240"
+      accepted_by: "lane=q-rd9481-1455"
+      accepted_at: "2026-12-28T16:27:00Z"
 dod_evidence:
 - id: dod-omn26609-ac5
   description: 'AC5: the recorded stale requests of the incident (fixture tests/unit/nodes/node_work_ledger_query_effect/fixtures/incident_stale_query_requests.jsonl, twelve requests read from the dev request topic at offsets 225221 and after) never reach the query work once stamped with the deadline their callers waited to; the same requests read while their callers wait are worked; the reader stamps the deadline; the lag ceiling alarms on the incident draining backlog that the growth rule passed.'
