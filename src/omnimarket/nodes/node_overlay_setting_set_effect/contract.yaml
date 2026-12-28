@@ -93,6 +93,13 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_concord_bridge_overlay:ModelConcordBridgeOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28665: the bound on a whole repair question of the delegated test loop; no file of record holds it.
+  - overlay_id: node_delegated_test_loop_orchestrator
+    loader_asserted: false
+    key: question_max_bytes
+    path: question_max_bytes
+    document_model: "omnimarket.nodes.node_delegated_test_loop_orchestrator.models.model_delegated_test_loop:ModelLoopSettings"
+    first_document: {}
   # OMN-28225: the shared lab admission limits. They live only in the store, so the first ``document`` set creates the
   # record with all of them; after that one limit is set on its own.
   - overlay_id: node_host_capability_compute
@@ -925,6 +932,16 @@ settable_settings:
     key: loader
     path: loader
     document_model: "omnimarket.models.ledger_rows_loader_overlay:ModelRowsLoaderOverlay"
+    first_document: {}
+    whole_document: true
+  # OMN-26609: the work ledger query node's rows window, with the longest window one read may cover (max_rows_window_days).
+  # The node reads the store's record before any file, when its process declares a store, and reads it when it starts. The
+  # overlay has a required key with no default, so the value is the whole document and the first set creates the record.
+  - overlay_id: node_work_ledger_query_effect
+    loader_asserted: false
+    key: rows_window
+    path: rows_window
+    document_model: "omnimarket.models.work_ledger_rows_window_overlay:ModelRowsWindowOverlay"
     first_document: {}
     whole_document: true
   # OMN-19998 (RULING 2026-12-10T12:18:31Z): the repository variables the GitHub write node's repo_variable_set / repo_variable_get may
@@ -2144,7 +2161,7 @@ settable_settings:
     loader_asserted: false
     key: max_rows_window_days
     path: max_rows_window_days
-    document_model: "omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_bound:ModelRowsWindowOverlay"
+    document_model: "omnimarket.models.work_ledger_rows_window_overlay:ModelRowsWindowOverlay"
   # One family row for every broker grant scope, broker_acls_<name>: the rows one change needs, validated as the scope
   # document. A new scope takes no row of its own. Storing a scope applies no row on any broker.
   - overlay_id: broker_acls_
