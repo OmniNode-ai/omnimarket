@@ -49,6 +49,10 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports i
     HostRetentionPorts,
     RetentionCleanupArchive,
 )
+from omnimarket.nodes.node_host_retention_effect.models.model_docker_container_query import (
+    CONTAINER_INSPECT_ARGV,
+    CONTAINER_LIST_ARGV,
+)
 from omnimarket.nodes.node_host_retention_effect.models.model_host_folder_read import (
     FolderResult,
     FolderScope,
@@ -438,14 +442,14 @@ def _command(argv: list[str], deadline: _Deadline) -> tuple[list[str], bool]:
 
 def _read_containers(deadline: _Deadline) -> _Reading:
     out = _Reading("containers", covers_below=True)
-    ids, listed = _command(["docker", "ps", "-aq", "--no-trunc"], deadline)
+    listing = [*CONTAINER_LIST_ARGV, "-aq", "--no-trunc"]
+    ids, listed = _command(listing, deadline)
     if not listed:
         out.not_read.append("container list")
     if not ids:
         return out
-    lines, inspected = _command(
-        ["docker", "inspect", "--format", "{{json .Mounts}}", *ids], deadline
-    )
+    inspect = [*CONTAINER_INSPECT_ARGV, "{{json .Mounts}}", *ids]
+    lines, inspected = _command(inspect, deadline)
     whole = 0
     for line in lines:
         try:

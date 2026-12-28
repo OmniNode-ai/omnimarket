@@ -342,6 +342,76 @@ def test_one_failed_inspection_keeps_the_successful_one(
     assert found.not_read == ["1 of 2 containers"]
 
 
+def test_unused_folder_list_only_lists_stopped_containers_with_whole_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = tmp_path / "asked"
+    script = f'printf "%s\\n" "$*" >> {asked}\nif [ "$1" = ps ]; then echo one; exit 0; fi\necho "[]"'
+    _docker(tmp_path, monkeypatch, script)
+
+    assert reading._read_containers(_no_end()).not_read == []
+    assert asked.read_text().splitlines() == [
+        "ps -aq --no-trunc",
+        "inspect --format {{json .Mounts}} one",
+    ]
+
+
+# A container answer that is only part of the truth, and what the reading says it did not see.
+_PARTIAL_ANSWERS = {
+    "the-listing-fails-after-its-ids": (
+        'if [ "$1" = ps ]; then printf "one\\n"; exit 1; fi\necho "[]"',
+        ["container list"],
+    ),
+    "the-listing-fails-outright": ("exit 1", ["container list"]),
+    "one-inspection-fails": (
+        'if [ "$1" = ps ]; then printf "one\\ntwo\\n"; exit 0; fi\necho "[]"\nexit 1',
+        ["1 of 2 containers"],
+    ),
+    "a-container-ends-between-both": (
+        'if [ "$1" = ps ]; then printf "one\\ntwo\\n"; exit 0; fi\n'
+        'echo "[]"\necho "Error: No such object: two" >&2\nexit 1',
+        ["1 of 2 containers"],
+    ),
+    "the-inspection-fails-after-every-line": (
+        'if [ "$1" = ps ]; then echo one; exit 0; fi\necho "[]"\nexit 1',
+        ["0 of 1 containers"],
+    ),
+    "one-answer-is-missing-and-the-command-says-well": (
+        'if [ "$1" = ps ]; then printf "one\\ntwo\\n"; exit 0; fi\necho "[]"',
+        ["1 of 2 containers"],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_PARTIAL_ANSWERS))
+def test_unused_folder_list_only_a_partial_container_answer_is_never_unused(
+    tmp_path: Path, base: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    script, unread = _PARTIAL_ANSWERS[name]
+    kid = _folder(base, "kid")
+    units = tmp_path / "units"
+    units.mkdir()
+    _docker(tmp_path, monkeypatch, script)
+    handler = reading.HandlerHostFolderRead(
+        references=ProcessReferences, proc_root=str(tmp_path / "proc")
+    )
+    request = ModelHostFolderReadRequest(
+        host_name="pool-a",
+        overlay_file=overlay_file(
+            tmp_path, unit_roots=[str(units)], **_no_path(tmp_path)
+        ),
+        parents=(str(base),),
+        class_budget_seconds=0,
+    )
+
+    assert reading._read_containers(_no_end()).not_read == unread
+    result = handler.handle(request)
+
+    assert _by_name(result)[kid.name].result == "not_seen"
+    reason = _by_name(result)[kid.name].reason
+    assert "containers" in reason.removeprefix("not_read:").split(",")
+
+
 def test_an_inspection_that_hangs_after_one_mount_ends_in_time(
     tmp_path: Path, base: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

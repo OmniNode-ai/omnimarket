@@ -402,3 +402,55 @@ def test_unused_folder_list_only_finds_each_home_path_a_row_writes() -> None:
         "~/u",
     )
     assert home_written_paths({"name": "h", "cold_store": None}) == ()
+
+
+_EXAMPLE = (
+    Path(__file__).resolve().parents[3]
+    / "src/omnimarket/nodes/node_host_retention_effect/overlay.example.yaml"
+)
+
+
+@pytest.mark.parametrize("host", ["pool-a", "pool-mac"])
+def test_unused_folder_list_only_reads_the_shipped_example_without_a_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    monkeypatch.setenv("HOST_OWNER_HOME", str(tmp_path.resolve() / "owner"))
+    parent = _scratch(tmp_path)
+    handler = HandlerHostFolderRead(
+        ports=make_ports(),
+        references=ProcessReferences,
+        proc_root=str(tmp_path / "proc"),
+    )
+
+    result = handler.handle(
+        ModelHostFolderReadRequest(
+            host_name=host,
+            overlay_file=str(_EXAMPLE),
+            parents=(str(parent),),
+            class_budget_seconds=0,
+        )
+    )
+
+    assert (result.status, result.refusals) == ("ok", ())
+    assert _paths(result) == [str(parent / "old")]
+
+
+@pytest.mark.parametrize("host", ["pool-a", "pool-mac"])
+def test_unused_folder_list_only_refuses_the_example_while_its_owner_is_unnamed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    monkeypatch.delenv("HOST_OWNER_HOME", raising=False)
+    handler = HandlerHostFolderRead(ports=make_ports(), references=ProcessReferences)
+
+    result = handler.handle(
+        ModelHostFolderReadRequest(
+            host_name=host,
+            overlay_file=str(_EXAMPLE),
+            parents=(str(tmp_path),),
+            class_budget_seconds=0,
+        )
+    )
+
+    assert result.status == "refused"
+    assert "HOST_OWNER_HOME" in result.refusals[0]
+    assert result.folders == ()
