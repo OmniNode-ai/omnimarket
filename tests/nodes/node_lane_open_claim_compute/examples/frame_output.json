@@ -1,0 +1,36 @@
+{
+  "files": [
+    {
+      "relative_path": "node_lane_open_claim_compute/__init__.py",
+      "content": "# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.\n# SPDX-License-Identifier: MIT\n\"\"\"node_lane_open_claim_compute.\"\"\"\n"
+    },
+    {
+      "relative_path": "node_lane_open_claim_compute/handlers/__init__.py",
+      "content": "# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.\n# SPDX-License-Identifier: MIT\n\"\"\"Handlers of node_lane_open_claim_compute.\"\"\"\n\nfrom omnimarket.nodes.node_lane_open_claim_compute.handlers.handler_lane_open_claim_compute import (\n    HandlerLaneOpenClaimCompute,\n)\n\n__all__ = [\"HandlerLaneOpenClaimCompute\"]\n"
+    },
+    {
+      "relative_path": "node_lane_open_claim_compute/handlers/handler_lane_open_claim_compute.py",
+      "content": "# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.\n# SPDX-License-Identifier: MIT\n\"\"\"Handler of node_lane_open_claim_compute.\"\"\"\n\nfrom __future__ import annotations\n\nfrom omnimarket.nodes.node_lane_open_claim_compute.models.model_lane_open_claim_compute import (\n    ModelLaneAdmissionFacts,\n    ModelLaneAdmissionResult,\n    ModelLaneOpenClaimComputeRequest,\n    ModelLaneOpenClaimComputeResult,\n)\n\n\nclass HandlerLaneOpenClaimCompute:\n    \"\"\"Handler of the node.\"\"\"\n\n    def handle(\n        self,\n        request: ModelLaneOpenClaimComputeRequest,\n    ) -> ModelLaneOpenClaimComputeResult:\n        admit_value = admit(\n            facts=request.facts,\n        )\n        return ModelLaneOpenClaimComputeResult(\n            admit=admit_value,\n        )\n\n\ndef admit(\n    facts: ModelLaneAdmissionFacts,\n) -> ModelLaneAdmissionResult:\n    \"\"\"Say whether a new CLAIM of one lane name may be written.\n\n    The facts of one request. rows: every CLAIM row and closing row of the\n    lane name that is stored, in the store's order, child CLAIMs included.\n    Each row has position, its place in that order (a later row has a greater\n    position); kind, CLAIM or CLOSING; stamp, the time text its writer put\n    on it; run, the run id it carries, or empty when it carries none;\n    is_runner, true for a row the lane runner wrote; is_child, true for a\n    CLAIM a lane wrote for a child ticket; closed_position, on a closing row\n    the position of the CLAIM it closes as the existing resolver of the\n    ledger says, or None when it closes none (None on every CLAIM row).\n    asked_run: the run id of the CLAIM now asked for. history_read: false\n    when the rows could not be read.\n\n    Outstanding CLAIMs. Only a row with kind CLAIM, is_runner true and\n    is_child false can be outstanding. Such a CLAIM is closed only by a row\n    that meets all of: kind CLOSING; its position greater than the CLAIM's\n    position; its closed_position equal to the CLAIM's position; and its run\n    either empty or equal to the CLAIM's run. Every other such CLAIM is\n    outstanding. One closing row closes at most the one CLAIM at\n    closed_position, also when two CLAIMs carry the same stamp. Stamps\n    decide nothing: not the order, not which CLAIM is closed, not age.\n    is_runner and is_child of a closing row decide nothing.\n\n    verdict is ACCEPT exactly when history_read is true and no CLAIM is\n    outstanding. Otherwise it is REFUSE. An outstanding CLAIM of asked_run\n    itself is a REFUSE as well: asking again gives no right to start.\n\n    outstanding_runs lists the run of each outstanding CLAIM, one entry per\n    CLAIM, in order of position, the earliest first. When history_read is\n    false it is empty.\n    \"\"\"\n    raise NotImplementedError\n"
+    },
+    {
+      "relative_path": "node_lane_open_claim_compute/models/__init__.py",
+      "content": "# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.\n# SPDX-License-Identifier: MIT\n\"\"\"Models.\"\"\"\n"
+    },
+    {
+      "relative_path": "node_lane_open_claim_compute/models/model_lane_open_claim_compute.py",
+      "content": "# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.\n# SPDX-License-Identifier: MIT\n\"\"\"Models of node_lane_open_claim_compute.\"\"\"\n\nfrom __future__ import annotations\n\nfrom enum import StrEnum\n\nfrom pydantic import BaseModel, ConfigDict\n\n\nclass EnumLaneRowKind(StrEnum):\n    \"\"\"One closed set of the protocol.\"\"\"\n\n    CLAIM = \"claim\"\n    CLOSING = \"closing\"\n\n\nclass EnumLaneAdmission(StrEnum):\n    \"\"\"One closed set of the protocol.\"\"\"\n\n    ACCEPT = \"accept\"\n    REFUSE = \"refuse\"\n\n\nclass ModelLaneRow(BaseModel):\n    \"\"\"A record of the protocol.\"\"\"\n\n    model_config = ConfigDict(frozen=True, extra=\"forbid\")\n\n    position: int\n    kind: EnumLaneRowKind\n    stamp: str\n    run: str\n    is_runner: bool\n    is_child: bool\n    closed_position: int | None\n\n\nclass ModelLaneAdmissionFacts(BaseModel):\n    \"\"\"A record of the protocol.\"\"\"\n\n    model_config = ConfigDict(frozen=True, extra=\"forbid\")\n\n    rows: tuple[ModelLaneRow, ...]\n    asked_run: str\n    history_read: bool\n\n\nclass ModelLaneAdmissionResult(BaseModel):\n    \"\"\"A record of the protocol.\"\"\"\n\n    model_config = ConfigDict(frozen=True, extra=\"forbid\")\n\n    verdict: EnumLaneAdmission\n    outstanding_runs: tuple[str, ...]\n\n\nclass ModelLaneOpenClaimComputeRequest(BaseModel):\n    \"\"\"The declared input of the node.\"\"\"\n\n    model_config = ConfigDict(frozen=True, extra=\"forbid\")\n\n    facts: ModelLaneAdmissionFacts\n\n\nclass ModelLaneOpenClaimComputeResult(BaseModel):\n    \"\"\"The declared output of the node.\"\"\"\n\n    model_config = ConfigDict(frozen=True, extra=\"forbid\")\n\n    admit: ModelLaneAdmissionResult\n"
+    }
+  ],
+  "handler_path": "node_lane_open_claim_compute/handlers/handler_lane_open_claim_compute.py",
+  "models_path": "node_lane_open_claim_compute/models/model_lane_open_claim_compute.py",
+  "models_module": "omnimarket.nodes.node_lane_open_claim_compute.models.model_lane_open_claim_compute",
+  "request_model": "ModelLaneOpenClaimComputeRequest",
+  "result_model": "ModelLaneOpenClaimComputeResult",
+  "decisions": [
+    {
+      "name": "admit",
+      "signature": "def admit(\n    facts: ModelLaneAdmissionFacts,\n) -> ModelLaneAdmissionResult:"
+    }
+  ],
+  "refusals": []
+}

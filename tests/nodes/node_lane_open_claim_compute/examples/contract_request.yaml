@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - node_lane_open_claim_compute (OMN-28694). Frame only: nothing calls it and it subscribes to no topic.
+name: node_lane_open_claim_compute
+lifecycle: experimental
+node_type: COMPUTE_GENERIC
+runtime_profiles: []
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+description: >-
+  Says whether a new CLAIM of one lane name may be written, from the lane's stored CLAIM and closing rows. Pure; the body is not written.
+
+input_model:
+  name: ModelLaneOpenClaimComputeRequest
+  module: omnimarket.models.model_lane_open_claim
+  description: The declared input of the node.
+output_model:
+  name: ModelLaneOpenClaimComputeResult
+  module: omnimarket.models.model_lane_open_claim
+  description: The declared output of the node.
+handler:
+  module: omnimarket.nodes.node_lane_open_claim_compute.handlers.handler_lane_open_claim_compute
+  class: HandlerLaneOpenClaimCompute
+  input_model: omnimarket.models.model_lane_open_claim.ModelLaneOpenClaimComputeRequest
+  output_model: omnimarket.models.model_lane_open_claim.ModelLaneOpenClaimComputeResult
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: The ledger append step asks the handler through its protocol from the container.
+  on_demand:
+    command: uv run python -c "from omnimarket.nodes.node_lane_open_claim_compute.handlers.handler_lane_open_claim_compute import HandlerLaneOpenClaimCompute"
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 600000
+metadata:
+  ticket: OMN-28694
+  transport_type: local
