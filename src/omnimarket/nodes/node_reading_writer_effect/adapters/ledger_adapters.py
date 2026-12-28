@@ -21,6 +21,7 @@ from pathlib import Path
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from omnimarket.handlers import ledger_row_grammar as grammar
+from omnimarket.handlers.work_ledger_query_topics import work_ledger_query_max_window
 from omnimarket.models.model_reading import ModelLedgerEvidenceRow
 from omnimarket.nodes.node_reading_writer_effect.overlay import (
     ModelCommandLedgerReadRoute,
@@ -247,7 +248,21 @@ class CommandLedgerRowSource:
         self._limit = row_limit
 
     def read(self, query: ModelLedgerQuery) -> ModelLedgerRead:
-        return self._read_window(query, _MAX_BOUND_SPLITS)
+        return self._read_within(query, work_ledger_query_max_window())
+
+    def _read_within(
+        self, query: ModelLedgerQuery, longest: timedelta
+    ) -> ModelLedgerRead:
+        """The query's rows, read in windows no longer than ``longest``, oldest first (OMN-26609)."""
+        pieces = _windows(query, longest)
+        if len(pieces) == 1:
+            return self._read_window(query, _MAX_BOUND_SPLITS)
+        reads: list[ModelLedgerRead] = []
+        for piece in pieces:
+            reads.append(self._read_window(piece, _MAX_BOUND_SPLITS))
+            if reads[-1].error is not None:
+                break
+        return _merge_reads(reads)
 
     def _read_window(
         self, query: ModelLedgerQuery, splits_left: int
@@ -282,6 +297,12 @@ class CommandLedgerRowSource:
         except (OSError, subprocess.TimeoutExpired) as exc:
             return ModelLedgerRead(error=f"read-command-failed:{type(exc).__name__}")
         if done.returncode != 0:
+            over = _WINDOW_BOUND.search(done.stderr)
+            if over:
+                # The node's settings may declare a shorter maximum than its contract: read at that one.
+                allowed = timedelta(days=int(over.group(1)))
+                if len(_windows(query, allowed)) > 1:
+                    return self._read_within(query, allowed)
             if _ANSWER_BOUND.search(done.stderr):
                 halves = _halves(query) if splits_left > 0 else None
                 if halves is not None:
@@ -323,6 +344,22 @@ def _halves(
     )
 
 
+def _windows(
+    query: ModelLedgerQuery, longest: timedelta
+) -> tuple[ModelLedgerQuery, ...]:
+    """The query's window as consecutive windows no longer than ``longest``, cut on whole seconds."""
+    if query.until - query.since <= longest:
+        return (query,)
+    pieces: list[ModelLedgerQuery] = []
+    start = query.since
+    cut = query.since.astimezone(UTC).replace(microsecond=0) + longest
+    while cut < query.until:
+        pieces.append(query.model_copy(update={"since": start, "until": cut}))
+        start, cut = cut, cut + longest
+    pieces.append(query.model_copy(update={"since": start, "until": query.until}))
+    return tuple(pieces)
+
+
 def _window_refused(query: ModelLedgerQuery) -> str:
     """The typed error for a window the read node refuses for its answer bound at the smallest size the source cuts."""
     since = query.since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -331,7 +368,7 @@ def _window_refused(query: ModelLedgerQuery) -> str:
 
 
 def _merge_reads(reads: Sequence[ModelLedgerRead]) -> ModelLedgerRead:
-    """The halves' rows once each (a row on the cut second is in both), or the first half's error."""
+    """The windows' rows once each (a row on a cut second may be in two), or the first window's error."""
     for read in reads:
         if read.error is not None:
             return read
@@ -382,6 +419,7 @@ _ANSWER_BOUND = re.compile(
     r"the rows answer would be \d+ bytes against the bound of \d+ bytes"
 )
 _MAX_BOUND_SPLITS = 12
+_WINDOW_BOUND = re.compile(r"one read covers at most ([1-9]\d*) days")
 _CLICK_ERROR = re.compile(r"^Error: .+$", re.MULTILINE)
 _CLICK_ERROR_CHARS = 200
 _ROW_START = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \| [^|\r\n]+ \| ")

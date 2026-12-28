@@ -163,6 +163,14 @@ class TestCiNotGreenSelfLoop:
         assert len(_of(out, ModelE2eCiReadRequest)) == 1
         assert not _of(out, ModelE2ePrLifecycleStart)
 
+    def test_partial_rollup_unread_is_not_green_and_keeps_polling(self) -> None:
+        out = HandlerE2eOrchestrator().handle(
+            _read_done(_reading("unread"), read_at=BUILT_AT + timedelta(seconds=10))
+        )
+
+        assert len(_of(out, ModelE2eCiReadRequest)) == 1
+        assert not _of(out, ModelE2ePrLifecycleStart)
+
     def test_pending_past_the_deadline_gives_up_without_starting(self) -> None:
         out = HandlerE2eOrchestrator().handle(
             _read_done(_reading("pending"), read_at=BUILT_AT + timedelta(seconds=1501))

@@ -11,6 +11,37 @@ delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28198-placement:
+      - label: AC1
+        criterion_hash: "792a5c87ac5e738794ff3fddee06bd034a0804f0a399dfed09e2ff5eb7f677ad"
+        proposed_by: "lane=codex-pool-veto-0040"
+        accepted_by: "lane=q-placerwatch-1505"
+        accepted_at: "2026-12-27T15:28:48Z"
+    dod-omn28198-refusal-bus:
+      - label: AC2
+        criterion_hash: "707dcc19a5edf24405f9f6471a7da11cc51798631bc42862909c2b2f232b0475"
+        proposed_by: "lane=codex-pool-veto-0040"
+        accepted_by: "lane=q-placerwatch-1505"
+        accepted_at: "2026-12-27T15:28:48Z"
+      - label: AC3
+        criterion_hash: "543f593768df557883bb095a779b417429f659c63c1094b68e8c6d6469fffd92"
+        proposed_by: "lane=codex-pool-veto-0040"
+        accepted_by: "lane=q-placerwatch-1505"
+        accepted_at: "2026-12-27T15:28:48Z"
+    dod-omn28198-newest-reading:
+      - label: AC1
+        criterion_hash: "792a5c87ac5e738794ff3fddee06bd034a0804f0a399dfed09e2ff5eb7f677ad"
+        proposed_by: "lane=q-rsd-placeraccept-1620"
+        accepted_by: "lane=q-placerlast-1750"
+        accepted_at: "2026-12-27T19:24:22Z"
+    dod-omn28198-advertised-only:
+      - label: AC2
+        criterion_hash: "707dcc19a5edf24405f9f6471a7da11cc51798631bc42862909c2b2f232b0475"
+        proposed_by: "lane=q-rsd-placeraccept-1620"
+        accepted_by: "lane=q-placerlast-1750"
+        accepted_at: "2026-12-27T19:24:22Z"
 requirements:
   - id: req-omn28198-capacity-refusal
     statement: A host that refuses work cannot receive a direct lab work unit.
@@ -40,13 +71,31 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/unit/lab_work/test_lab_work_placement.py -k capacity_refusal -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn28198-refusal-bus
-    description: The CLI exits 75 with the advertised reason before dispatch, including for a read-only pin. The lab runner repeats the cases at the pushed revision below.
+    description: The CLI exits 75 with the advertised reason before dispatch, including for a read-only pin. The lab runner repeats the cases at the pushed revision below. AC3's command as written on the ticket lacks --repo, --sha and --lane, so it was accepted with those three added. Unit lw-244685819aaa4a5a ran it through the dev runner at 49fc13da340a00a06e78a5aed2a1898faa83fd53, and its completed terminal reported exit 0 with 3 passed.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC2, AC3]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/lab_work/test_lab_work_host_bus.py -k capacity_refusal -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28198-newest-reading
+    description: The newest advertisement of a host decides in both orders of arrival, for a newer refusal and for a newer clear reading.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/lab_work/test_lab_work_placement.py -k capacity_refusal_newest_reading -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28198-advertised-only
+    description: When the advertised refusal is the only one, the CLI exits 75 and sends nothing, unpinned and pinned read-only.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/lab_work/test_lab_work_host_bus.py -k capacity_refusal_alone -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn28198-integration-proof
     description: Run the refusal and recovery tests on a lab host at the exact pushed revision and check its terminal receipt.

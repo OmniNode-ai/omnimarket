@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28581
+title: "The host reconcile compares every registry unit on every lab host and reports or installs what is stale"
+summary: >-
+  The host reconcile node asks each lab host to compare every unit of the registry units contract with what the installer
+  renders, sends one ledger MSG for each host with a difference or an unread unit, and installs a stale unit only when the
+  contract lets it be restarted by itself. AC2, a real run on a lab host, stays open and is not listed under requirements.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28581-every-unit:
+    - label: AC1
+      criterion_hash: "sha256:45526a148f4f73cd535217a4db2f6ff732e607e2422b5d9f7801783dd0239183"
+      proposed_by: lane=q-fwunitchild-0219
+      accepted_by: lane=q-rd9341-1955
+      accepted_at: "2026-12-27T21:48:00Z"
+requirements:
+  - id: req-omn28581-every-unit
+    statement: A merged change to a host unit reaches every lab host, or the difference reaches an inbox.
+    acceptance:
+      - id: AC1
+        statement: "AC1: isolated: the host reconcile compares every unit of the registry units contract on every lab host, reports each difference to an inbox as a ledger MSG, installs a stale unit through the declared installer only when that unit may be restarted by itself, never installs a unit that carries other work, and says unread (not equal) for a host it could not read"
+evidence_requirements:
+  - kind: tests
+    description: Run the comparison with fake hosts and a fake installer.
+    command: uv run pytest tests/nodes/node_host_installer_registry_units/test_reconcile_every_unit_omn28381.py -q
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28581-every-unit
+    description: Stale, equal, protected and unread units with fake hosts. Fails at the merge base.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_reconcile_every_unit_omn28381.py -q
+        cwd: .
+  - id: dod-omn28581-integration-proof
+    description: Run the comparison cases at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28581 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_reconcile_every_unit_omn28381.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

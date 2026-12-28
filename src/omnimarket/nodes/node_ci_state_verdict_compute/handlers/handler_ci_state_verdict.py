@@ -392,7 +392,7 @@ class HandlerCiStateVerdict:
                 out.append(
                     f"   STUCK-CHECK-SUITE app={s.app or '?'} suite={s.id} status=queued "
                     f"age={now_dt - created} names no required context (class A1): never rerun (nothing is "
-                    f"queued to rerun), never wait it out; take a fresh head (gh pr update-branch)"
+                    f"queued to rerun), never wait it out; take a fresh head with an empty commit, never a base merge"
                 )
         if verdict == "RED" and mss in ("CLEAN", "UNSTABLE", "HAS_HOOKS"):
             out.append(

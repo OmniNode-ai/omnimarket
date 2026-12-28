@@ -82,11 +82,11 @@ metadata:
   transport_type: kafka
 
 runtime_dispatch:
-  # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
-  command_topic: onex.cmd.omnimarket.delegation-escalation-decision-requested.v1
-  # OMN-28118: the bus orchestrator runs this handler in its own process and does not publish the command.
   callers:
     - path: src/omnimarket/nodes/node_delegation_orchestrator/handlers/handler_delegation_workflow.py
+    - path: src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_local_delegation_dispatch.py
+  # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
+  command_topic: onex.cmd.omnimarket.delegation-escalation-decision-requested.v1
 
 # OMN-18013 -- explicit SINK declaration (contract topic graph closure).
 # No node contract subscribes to these; they leave the ONEX node graph here.

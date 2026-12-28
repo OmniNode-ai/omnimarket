@@ -1,0 +1,99 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28620
+title: "An invalid proof entry of an RSD ticket is seen when its contract is first complete"
+summary: >-
+  The evidence-binds rule also names each entry it judged with one answer. One explicit call, "this contract is
+  complete now", is judged once per assignment revision from the exact bytes of base and head and stored. It writes
+  down what it saw and refuses nothing. AC4, the run on a real assignment, stays open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+# Second-worker reading of the acceptance records, at head a76d48730cf76c45e0523502d924c7f5f52ac16f, after the logic moved
+# into node handler files. The first such reading, by lane=q-bindingreader-1430, was at head
+# 2416a310012198943ed87b1bf82105a7aba30ae8.
+context:
+  ac_binding_provenance:
+    dod-omn28620-once:
+      - label: AC1
+        criterion_hash: "f1d9899f7dbc7d9b8c22cdd421092b1f4ddf899b75d988bd4f72fa8aae77cf82"
+        proposed_by: "lane=q-bindingseen-1225"
+        accepted_by: "lane=q-rsd-bindingreader2-2110"
+        accepted_at: "2026-12-27T22:10:00Z"
+    dod-omn28620-four-answers:
+      - label: AC2
+        criterion_hash: "b0121d158921598f1f8097ecb479202aa38e36a83da7826558507c0725ba58c9"
+        proposed_by: "lane=q-bindingseen-1225"
+        accepted_by: "lane=q-rsd-bindingreader2-2110"
+        accepted_at: "2026-12-27T22:10:00Z"
+    dod-omn28620-not-judged:
+      - label: AC3
+        criterion_hash: "f8c8f196bfb6ab739291d52efb7640bd9199551386f08df86af799f6028d7aa8"
+        proposed_by: "lane=q-bindingseen-1225"
+        accepted_by: "lane=q-rsd-bindingreader2-2110"
+        accepted_at: "2026-12-27T22:10:00Z"
+requirements:
+  - id: req-omn28620-first-look
+    statement: A bad proof entry is seen when the contract is first complete, and nothing changes because of it.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the first complete contract of an assignment is judged once, before later edits, from the exact bytes of base and head; a draft, a repeated event and a corrected contract are no further first looks, and a missing contract is no pass"
+      - id: AC2
+        statement: "AC2: the rule also returns the ids it judged, only changed entries are named, and a missing entry, an invalid entry, an entry without a hosted proof and one the rule does not cover are four different answers"
+      - id: AC3
+        statement: "AC3: an unread base, a doubled id, no judged entry and a crash of the observer are each stored as not judged, never as clean, and nothing of it changes the hand-over, its exit code or the job"
+evidence_requirements:
+  - kind: tests
+    description: Run the first look tests.
+    command: uv run --frozen pytest tests/nodes/node_rsd_early_check_compute/test_binding_first_look.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28620-once
+    description: One first look per assignment revision, from the exact bytes; drafts, repeats and corrections are no further looks.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_early_check_compute/test_binding_first_look.py -q --no-cov -n 0 -p no:randomly -k "binding_first_look and once"
+        cwd: .
+  - id: dod-omn28620-four-answers
+    description: The rule names each changed entry it judged with its own answer, violations unchanged.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_early_check_compute/test_binding_first_look.py -q --no-cov -n 0 -p no:randomly -k "binding_first_look and four_answers"
+        cwd: .
+  - id: dod-omn28620-not-judged
+    description: What cannot be judged is stored as not judged, and the hand-over's command answers as before.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_early_check_compute/test_binding_first_look.py -q --no-cov -n 0 -p no:randomly -k "binding_first_look and not_judged"
+        cwd: .
+  - id: dod-omn28620-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries
+      the first look handler.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_rsd_early_check_compute/handlers/handler_rsd_first_look.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class HandlerRsdFirstLook' > /dev/null"
+        cwd: .
+  - id: dod-omn28620-integration-proof
+    description: Run the first look and binds rule tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28620 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_early_check_compute tests/ci/test_check_dod_evidence_binds_omn20032.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
