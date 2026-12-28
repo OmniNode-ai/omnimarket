@@ -30,7 +30,6 @@ from omnimarket.models.overlay_store.model_overlay_store import document_digest
 from omnimarket.nodes.node_lane_guard_unit_effect import (
     runtime_lane_guard_host as host,
 )
-from omnimarket.nodes.node_lane_guard_unit_effect.handlers import handler_write_fence
 
 LANE = "fence-lane"
 HOST = "fencehost"
@@ -232,10 +231,15 @@ def test_a_grant_of_the_whole_disk_or_home_starts_nothing(
     lab.fenced_host(too_wide)
     done, _record = lab.guard("echo x > started")
 
-    assert done.returncode == handler_write_fence.EXIT_REFUSED, done.stderr
+    assert done.returncode == os.EX_CONFIG, done.stderr
     assert "LANE-GUARD-FENCE-REFUSED" in done.stderr
     assert not (lab.run / "started").exists()
 
 
 def test_the_lane_name_is_read_from_the_unit() -> None:
-    assert handler_write_fence.lane_of("onexlane-q-one-1630-e67b2e") == "q-one-1630"
+    # imported here, so that at the merge base the other tests run and fail on what the lane could write
+    from omnimarket.nodes.node_lane_guard_unit_effect.handlers.handler_write_fence import (
+        lane_of,
+    )
+
+    assert lane_of("onexlane-q-one-1630-e67b2e") == "q-one-1630"
