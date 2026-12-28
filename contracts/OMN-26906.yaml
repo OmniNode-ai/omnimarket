@@ -33,6 +33,18 @@ context:
         proposed_by: lane=q-rsd-settingsjoin-1505
         accepted_by: lane=q-rsd-settingsreader3-1640
         accepted_at: '2026-12-27T17:35:15Z'
+    dod-omn26906-running-build-covers-every-workload:
+      - label: AC5
+        criterion_hash: 2b292a8df825bbbe29d12e8a4ee12d61b64ed309b8bec650ce547cf13d7fd44b
+        proposed_by: lane=q-rsd-workloads-1600
+        accepted_by: lane=q-rsd-workloadsreader2-0440
+        accepted_at: '2026-12-28T05:16:30Z'
+    dod-omn26906-running-build-unguarded-places:
+      - label: AC5
+        criterion_hash: 2b292a8df825bbbe29d12e8a4ee12d61b64ed309b8bec650ce547cf13d7fd44b
+        proposed_by: lane=q-rsd-workloadsfix-0200
+        accepted_by: lane=q-rsd-workloadsreader2-0440
+        accepted_at: '2026-12-28T05:16:30Z'
 requirements:
 - id: req-omn26906-receipts
   statement: Each proof request the closer builds for a merged ticket carries the passing lab-pass receipts of the running dev build.
