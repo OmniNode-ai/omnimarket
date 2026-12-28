@@ -23,7 +23,7 @@ requirements:
   - id: AC5
     statement: 'AC5: the OMN-17353 parity suite still holds. Falsifier: tests/test_omn17353_provider_catalogue.py'
   - id: AC6
-    statement: 'AC6: the Config tab lists the ten. The live run of one of them is the separate item dod-omn26688-live-provider-run. Falsifier: tests/unit/nodes/node_onex_setup_effect/test_two_providers_omn27629.py::test_o1_config_and_models_add_offer_the_same_ten'
+    statement: 'AC6: the Config tab lists the ten. This item proves the listing only: AC6 is not met until the live run in dod-omn26688-live-provider-run has a receipt. Falsifier: tests/unit/nodes/node_onex_setup_effect/test_two_providers_omn27629.py::test_o1_config_and_models_add_offer_the_same_ten'
   - id: AC7
     statement: 'AC7: a provider outside the ten is refused before a key is read, by onex models add and by onex setup. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac7_a_provider_outside_the_ten_is_refused_before_its_key_is_read'
 evidence_requirements:
@@ -69,7 +69,7 @@ dod_evidence:
   - AC4
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/routing/test_omn26688_ten_providers.py::test_ac4_every_offered_subscription_has_a_ruling_row tests/unit/routing/test_omn26688_catalog_providers.py::test_the_rulings_file_holds_only_the_approved_plan tests/unit/routing/test_omn26688_catalog_providers.py::test_a_coding_or_token_plan_has_no_route_and_is_not_offered tests/unit/routing/test_omn26688_catalog_providers.py::test_a_plan_is_kept_only_with_a_ruling_row tests/unit/routing/test_omn26688_catalog_providers.py::test_underscore_token_plan_is_kept_only_with_a_ruling tests/unit/routing/test_omn26688_catalog_providers.py::test_the_generator_drops_an_unruled_pass_by_id_and_by_brand_name tests/unit/routing/test_omn26688_catalog_providers.py::test_a_pass_with_a_ruling_row_is_kept tests/unit/routing/test_omn26688_catalog_providers.py::test_the_shipped_passes_are_offered_nowhere_and_the_gateway_still_is -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/routing/test_omn26688_ten_providers.py::test_ac4_every_offered_subscription_has_a_ruling_row tests/unit/routing/test_omn26688_catalog_providers.py::test_the_rulings_file_holds_only_the_approved_plan tests/unit/routing/test_omn26688_catalog_providers.py::test_a_coding_or_token_plan_has_no_route_and_is_not_offered tests/unit/routing/test_omn26688_catalog_providers.py::test_a_plan_is_kept_only_with_a_ruling_row tests/unit/routing/test_omn26688_catalog_providers.py::test_underscore_token_plan_is_kept_only_with_a_ruling tests/unit/routing/test_omn26688_catalog_providers.py::test_the_generator_drops_an_unruled_pass_by_id_and_by_brand_name tests/unit/routing/test_omn26688_catalog_providers.py::test_a_pass_is_caught_by_its_id_alone_and_by_its_name_alone tests/unit/routing/test_omn26688_catalog_providers.py::test_a_pass_with_a_ruling_row_is_kept tests/unit/routing/test_omn26688_catalog_providers.py::test_the_shipped_passes_are_offered_nowhere_and_the_gateway_still_is -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-ac5
   description: 'AC5: the OMN-17353 parity suite still holds.'
@@ -81,7 +81,7 @@ dod_evidence:
     check_value: uv run pytest tests/test_omn17353_provider_catalogue.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-ac6
-  description: 'AC6: the Config tab lists the ten. The live run of one of them is the separate item dod-omn26688-live-provider-run.'
+  description: 'AC6: the Config tab lists the ten. This item proves the listing only: AC6 is not met until the live run in dod-omn26688-live-provider-run has a receipt.'
   source: manual
   binds_ac:
   - AC6
@@ -99,12 +99,12 @@ dod_evidence:
     check_value: uv run pytest tests/unit/routing/test_omn26688_ten_providers.py::test_ac7_a_provider_outside_the_ten_is_refused_before_its_key_is_read tests/unit/routing/test_omn26688_ten_providers.py::test_ac7_the_same_input_is_read_for_one_of_the_ten tests/unit/routing/test_omn26688_ten_providers.py::test_ac7_no_hidden_prompt_opens_at_a_terminal -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-live-provider-run
-  description: 'One of the ten providers is set up end to end in a manual live run with a key the operator supplies; the onex delegate receipt names the provider and its model. Not yet run: it waits for the operator''s key.'
+  description: 'One of the ten providers is set up end to end in a manual live run with a key the operator supplies; the onex delegate receipt names the provider and its model. AC6 is not met without it. Not yet run: it waits for the operator''s key. A run that another provider or a local model answered does not count: the command pins the provider, and the receipt is read.'
   source: manual
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: onex delegate "Say hello in five words" --json
+    check_value: onex delegate "Say hello in five words" --backend-id "${OMN26688_BACKEND_ID:?set it to the backend id of the provider under test}" --json
     cwd: .
 - id: dod-omn26688-integration-proof
   description: The headless run of the OMN-26688 provider tests and the OMN-17353 parity suite on a lab host at the pushed head, against the real onex command tree. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item.

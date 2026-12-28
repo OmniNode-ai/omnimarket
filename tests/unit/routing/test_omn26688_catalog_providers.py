@@ -43,8 +43,8 @@ Fakes only: the model list and the pinned delegation are stubs; no network.
   C17 a withheld row names no reason or check, or outlives its provider on
       the models.dev list, so nobody can tell why it is held or when to drop it.
   C18 a subscription pass is offered with no ruling because neither its id nor
-      its name says "plan" or "coding": ClinePass (``cline-pass``) by its id,
-      DevPass (``llmgateway``) only by its brand name.
+      its name says "plan" or "coding": ClinePass (``cline-pass``) and DevPass
+      (``llmgateway``), each by its id or by its brand name.
   C19 the pass check reaches too far: it drops LLM Gateway
       (``llmgateway-providers``), which shares DevPass's base URL, or a name
       that only contains the letters ("Compass", "Bypass").
@@ -964,6 +964,32 @@ def test_the_generator_drops_an_unruled_pass_by_id_and_by_brand_name() -> None:
         _PASS_DOC, declared_ids=frozenset(), declared_hosts=frozenset(), rulings=()
     )
     assert [p.id for p in kept] == ["bypass-labs", "compass-ai", _GATEWAY[0]]
+
+
+@pytest.mark.parametrize(
+    ("pid", "name"),
+    [
+        ("cline-pass", "Cline"),
+        ("cline", "ClinePass"),
+        ("llmgateway", "Some Other Label"),
+        ("some-gateway", "DevPass (LLM Gateway)"),
+    ],
+)
+def test_a_pass_is_caught_by_its_id_alone_and_by_its_name_alone(
+    pid: str, name: str
+) -> None:
+    """C18: models.dev may relabel a pass or move it to another id."""
+    from omnimarket.handlers.routing.byok_catalog_providers import (
+        select_catalog_providers,
+    )
+
+    kept = select_catalog_providers(
+        {pid: _row(name, "https://api.pass.example/v1")},
+        declared_ids=frozenset(),
+        declared_hosts=frozenset(),
+        rulings=(),
+    )
+    assert kept == ()
 
 
 def test_a_pass_with_a_ruling_row_is_kept() -> None:

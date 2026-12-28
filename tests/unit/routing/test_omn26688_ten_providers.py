@@ -26,8 +26,10 @@ delegation and the outbound call. The commands, the key store, the routes and th
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import json
+import sqlite3
 import threading
 from collections.abc import Iterator
 from decimal import Decimal
@@ -192,18 +194,20 @@ class _Lists:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
+        self.models = [_MODEL]
 
     def __call__(
         self, *, url: str, extra_headers: dict[str, str] | None = None, **_: Any
     ) -> Any:
         self.calls.append((url, json.dumps(extra_headers or {})))
         return {
-            "data": [{"id": _MODEL, "object": "model"}],
+            "data": [{"id": model, "object": "model"} for model in self.models],
             "models": [
                 {
-                    "name": f"models/{_MODEL}",
+                    "name": f"models/{model}",
                     "supportedGenerationMethods": ["generateContent"],
                 }
+                for model in self.models
             ],
         }
 
@@ -236,7 +240,7 @@ def lists(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, state: Path) -> _List
                 {
                     "status": "success",
                     "backend_id": backend_id,
-                    "model": model or _MODEL,
+                    "model": model or found.models[0],
                     "endpoint": endpoint(backend_id),
                 }
             ),
@@ -388,6 +392,7 @@ class _Sent(NamedTuple):
     url: str
     headers: dict[str, str]
     payload: dict[str, Any]
+    row: dict[str, Any]  #: what the run stored in delegation_events
 
 
 #: Long enough to pass the research task's own quality gate, so one call is made.
@@ -398,11 +403,11 @@ _ANSWER = (
 )
 
 
-def _delegate(backend_id: str, monkeypatch: pytest.MonkeyPatch) -> _Sent:
+def _delegate(backend_id: str, state: Path, monkeypatch: pytest.MonkeyPatch) -> _Sent:
     """One delegation pinned to ``backend_id`` through the real local dispatch: it
-    finds the route and the key itself. Only the outbound call is answered here,
-    and the records of the run are not kept."""
-    sent: list[_Sent] = []
+    finds the route and the key itself, and stores the run. Only the outbound call is
+    answered here."""
+    sent: list[tuple[str, dict[str, str], dict[str, Any]]] = []
 
     def post(
         *,
@@ -411,7 +416,7 @@ def _delegate(backend_id: str, monkeypatch: pytest.MonkeyPatch) -> _Sent:
         extra_headers: dict[str, str],
         **_: Any,
     ) -> transport.ModelTransportResponse:
-        sent.append(_Sent(endpoint_url, dict(extra_headers), dict(payload)))
+        sent.append((endpoint_url, dict(extra_headers), dict(payload)))
         native = endpoint_url.endswith("/v1/messages")
         body: dict[str, Any] = (
             {
@@ -435,19 +440,20 @@ def _delegate(backend_id: str, monkeypatch: pytest.MonkeyPatch) -> _Sent:
     monkeypatch.setattr(effect, "_is_endpoint_healthy", lambda _: True)
     monkeypatch.setattr(effect, "_get_served_model_ids", lambda _: None)
     monkeypatch.setattr(dispatch, "RunStepRecorder", Mock())
+    records = state / "records.sqlite"
+    correlation_id = uuid4()
     port = dispatch.LocalDelegationDispatchPort(
         effect_handler=effect.HandlerLlmDelegationCall(),
-        evidence_db=Mock(),
+        evidence_db_path=records,
         effect_process_boundary=False,
     )
-    monkeypatch.setattr(port, "_project_evidence", Mock())
     monkeypatch.setattr(port, "_quota_snapshot", Mock(return_value=None))
     monkeypatch.setattr(port, "_deliver_quota_observation", Mock())
     receipt = asyncio.run(
         port.dispatch(
             prompt="Explain the tradeoff and cite the evidence.",
             task_type="research",
-            correlation_id=uuid4(),
+            correlation_id=correlation_id,
             max_tokens=256,
             source_file_path=None,
             source_session_id=None,
@@ -456,13 +462,20 @@ def _delegate(backend_id: str, monkeypatch: pytest.MonkeyPatch) -> _Sent:
             terminal_delivery_margin_seconds=5,
             quality_contract_mode="extend_task_class",
             acceptance_criteria=(),
-            tenant_id="acme",
+            tenant_id="omninode",
             backend_id=backend_id,
         )
     )
     assert len(sent) == 1, receipt
     assert receipt["status"] == "completed", receipt
-    return sent[0]
+    with contextlib.closing(sqlite3.connect(records)) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT * FROM delegation_events WHERE correlation_id = ?",
+            (str(correlation_id),),
+        ).fetchone()
+    assert row is not None, "the run was not recorded"
+    return _Sent(*sent[0], row=dict(row))
 
 
 @pytest.mark.parametrize("one", KEYED, ids=lambda one: one.stored)
@@ -470,13 +483,14 @@ def test_ac2_delegation_posts_to_its_own_address_with_its_own_key(
     one: _Provider,
     lists: _Lists,
     local_server: str,
+    state: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """T3, T4, T6: all ten are set up, so another provider's key is there to be
     picked by mistake."""
     _add_all_ten(local_server)
 
-    sent = _delegate(_route(one.stored).backend_id, monkeypatch)
+    sent = _delegate(_route(one.stored).backend_id, state, monkeypatch)
 
     assert sent.url == one.chat
     carried = json.dumps(sent.headers)
@@ -494,13 +508,13 @@ def test_ac2_delegation_posts_to_its_own_address_with_its_own_key(
 
 
 def test_ac2_a_local_provider_is_called_at_its_address_with_no_key(
-    lists: _Lists, local_server: str, monkeypatch: pytest.MonkeyPatch
+    lists: _Lists, local_server: str, state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """T5, T6: nine keys are stored and none goes to the keyless server."""
     _add_all_ten(local_server)
     (route,) = registered_local_model_routes("research")
 
-    sent = _delegate(route.backend_id, monkeypatch)
+    sent = _delegate(route.backend_id, state, monkeypatch)
 
     assert sent.url == f"{local_server}/v1/chat/completions"
     carried = json.dumps(sent.headers)
@@ -549,11 +563,11 @@ def _index(prices: dict[tuple[str, str], float]) -> model_catalog.ModelsDevIndex
 
 
 @pytest.mark.parametrize(
-    ("provider", "own", "prices", "source"),
+    ("provider", "own", "cost", "source"),
     [
-        # Z.AI states a price for its own model; models.dev states another below.
-        ("glm", True, ("0.15", "0.50"), "byok_provider_backends"),
-        ("reflection", False, ("0.4", "0.4"), "models.dev"),
+        # Z.AI states $0.15 in and $0.50 out for its own model; models.dev says 9.
+        ("glm", True, "0.00001265", "byok_provider_backends"),
+        ("reflection", False, "0.0000132", "models.dev"),
         # The same model id, which models.dev prices for Reflection AI only.
         ("opencode", False, None, None),
     ],
@@ -562,37 +576,46 @@ def _index(prices: dict[tuple[str, str], float]) -> model_catalog.ModelsDevIndex
 def test_ac3_a_recorded_call_is_named_and_priced(
     provider: str,
     own: bool,
-    prices: tuple[str, str] | None,
+    cost: str | None,
     source: str | None,
+    lists: _Lists,
+    state: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """T8: own price, else models.dev, else unknown and never zero."""
-    row = resolve_byok_provider_backend(provider)
-    assert row is not None
-    model = row.model_prices[0].model_name if own else _MODEL
+    """T8: own price, else models.dev, else unknown and never zero. The call is a
+    real dispatch of 11 tokens in and 22 out, read back from where it is stored."""
+    backend = resolve_byok_provider_backend(provider)
+    assert backend is not None
+    model = backend.model_prices[0].model_name if own else _MODEL
     index = _index({("glm", model): 9, ("reflection", _MODEL): 0.4})
     monkeypatch.setattr(model_catalog, "pricing_models_dev_index", lambda: index)
+    lists.models = [model]
+    (one,) = [p for p in KEYED if p.stored == provider]
+    done = CliRunner().invoke(
+        models_group, ["add", one.typed, "--model", model], input=f"{one.key}\n"
+    )
+    assert done.exit_code == 0, done.output
 
-    named = byok_backend_provider(row.backend_id)
+    row = _delegate(backend.backend_id, state, monkeypatch).row
+
+    assert byok_backend_provider(row["backend_id"]) == provider
+    assert row["model_name"] == model
+    assert (row["tokens_input"], row["tokens_output"]) == (11, 22)
     priced = byok_model_price_with_source(
-        row.backend_id,
-        row.endpoint_url,
+        row["backend_id"],
+        backend.endpoint_url,
         model,
         models_dev_price=model_catalog.models_dev_price_with_read_time,
     )
-    spend = priced_spend(
-        {"cost_usd": "0.0021", "model_name": model, "delegated_to": row.backend_id}
-    )
-
-    assert named == provider
-    if prices is None:
+    if cost is None:
+        assert row["cost_usd"] is None, "an unknown price is stored as a number"
         assert priced is None
-        assert spend is None
+        assert priced_spend(row) is None
     else:
+        assert Decimal(str(row["cost_usd"])) == Decimal(cost)
         assert priced is not None
-        assert priced[0] == (Decimal(prices[0]), Decimal(prices[1]))
         assert priced[1] == source
-        assert spend == Decimal("0.0021")
+        assert priced_spend(row) == Decimal(cost)
 
 
 # ------------------------------------------------------------------------- AC4
