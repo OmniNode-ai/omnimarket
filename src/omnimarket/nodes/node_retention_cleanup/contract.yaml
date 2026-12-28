@@ -34,6 +34,9 @@ handler_routing:
       handler:
         name: NodeRetentionCleanup
         module: omnimarket.nodes.node_retention_cleanup.handlers.handler_retention_cleanup
+      # The handler also takes the runtime tick, so the command's model is named
+      # here: the wired runtime validates the command into it.
+      event_model: omnimarket.nodes.node_retention_cleanup.handlers.handler_retention_cleanup.RetentionCleanupRequest
     - operation: retention_cleanup.references
       handler:
         name: HandlerRetentionReferences
@@ -277,6 +280,8 @@ metadata:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.retention-cleanup-requested.v1
+  callers:
+    - path: scripts/retention/onex-retention-cleanup.service.template
 
 # OMN-18013 -- explicit SINK declaration (contract topic graph closure).
 # No node contract subscribes to these; they leave the ONEX node graph here.

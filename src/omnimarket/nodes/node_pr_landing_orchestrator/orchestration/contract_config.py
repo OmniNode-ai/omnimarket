@@ -63,6 +63,7 @@ _KEYS = frozenset(
         "served_base_refs",
         "companion_exempt_repositories",
         "queue_repositories",
+        "main_without_grant_repositories",
         "observed_prompt_repositories",
         "arm_policy",
     }
@@ -181,6 +182,7 @@ def config_from_block(block: object) -> PrLandingOrchestratorConfig:
         arm_policy=arm_policy,
         companion_exempt_repos=_repositories(block, "companion_exempt_repositories"),
         queue_repos=_repositories(block, "queue_repositories"),
+        grant_free_repos=_repositories(block, "main_without_grant_repositories"),
         observed_prompt_repos=_repositories(block, "observed_prompt_repositories"),
     )
 
