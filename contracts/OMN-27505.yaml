@@ -15,10 +15,14 @@ context:
       - label: AC7
         criterion_hash: "7dbb25c5a70869f079feb3e9df9a6c73e2656d10306c91b890b8d39d487276a9"
         proposed_by: lane=q-busexc-omn-27505
+        accepted_by: lane=q-rd9499-2137
+        accepted_at: "2026-12-28T21:53:00Z"
     dod-omn27505-ac7-publish-receipt:
       - label: AC7
         criterion_hash: "7dbb25c5a70869f079feb3e9df9a6c73e2656d10306c91b890b8d39d487276a9"
         proposed_by: lane=q-decl27505-0840
+        accepted_by: lane=q-rd9499-2137
+        accepted_at: "2026-12-28T21:53:00Z"
     dod-omn27505-ac8-request-cell:
       - label: AC8
         criterion_hash: "69317e06686c3522e35800c4676f236ffeb832ccd31cdb77a465d695ab7b0c15"
