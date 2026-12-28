@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Literal
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class ModelLlmEndpointsOverlay(BaseModel):
@@ -21,6 +21,9 @@ class ModelLlmEndpointsOverlay(BaseModel):
 
     schema_version: Literal[1]
     endpoint_urls: dict[str, str] = Field(min_length=1)
+    endpoint_models: dict[str, str] = Field(
+        default_factory=dict
+    )  # slot id -> the model id the server at that slot's URL serves
 
     @field_validator("endpoint_urls")
     @classmethod
@@ -45,6 +48,20 @@ class ModelLlmEndpointsOverlay(BaseModel):
                 )
             normalized[slot_id] = f"{parsed.scheme}://{parsed.hostname}:{parsed.port}"
         return normalized
+
+    @model_validator(mode="after")
+    def _validate_endpoint_models(self) -> ModelLlmEndpointsOverlay:
+        """Refuse endpoint_models entries for unknown slots or with empty/whitespace values."""
+        for slot_id, model_id in self.endpoint_models.items():
+            if slot_id not in self.endpoint_urls:
+                raise ValueError(
+                    f"endpoint_models slot id {slot_id!r} must be a key of endpoint_urls"
+                )
+            if not model_id or any(c.isspace() for c in model_id):
+                raise ValueError(
+                    f"endpoint_models value for slot id {slot_id!r} must be a non-empty string without whitespace"
+                )
+        return self
 
 
 __all__ = [
