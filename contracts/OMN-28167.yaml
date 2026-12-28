@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC63: a delegation that runs in its caller's own process reads the customer-slot reserve from the
-  lane's snapshot store and names a slot outside it.
-delivers: ["AC63"]
+  This change delivers AC122: on a host that switches it on, a lab worker cannot write outside its own folders and the
+  paths declared for the host; Linux refuses the write and the guard's end record names it. It is installed on no host.
+delivers: ["AC122"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -130,6 +130,11 @@ requirements:
     acceptance:
       - id: "AC62"
         statement: "AC62: isolated: node_gpu_power_caps_effect takes each card's limit from the settings record gpu_power_limits, over any number the units file carries, and refuses a card with no stored limit before any write -- falsifier: uv run pytest tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28167-write-fence"
+    statement: "A lab worker writes only where its declaration says it may."
+    acceptance:
+      - id: "AC122"
+        statement: "AC122: isolated: a lab worker unit cannot write outside the paths declared for it, a write outside is refused by the system and named in the worker end record -- falsifier: `uv run pytest tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py -q` fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -329,7 +334,8 @@ dod_evidence:
           tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_low_battery_omn28167.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_power_limits_omn28167.py
-          tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py -q --no-cov
+          tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py
+          tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py -q --no-cov
         cwd: "."
   - id: "dod-omn28167-volume-walk-kept"
     description: "A finished run folder is walked once; a held or changed one again; the unit reads at the idle io class."
@@ -368,4 +374,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/routing/test_customer_reserved_slots.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-write-fence"
+    description: >-
+      The real guard program runs a command under a real kernel fence: every write outside the declared paths is refused
+      and named in the end record, and the declared paths stay writable. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC122"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_guard_unit_effect/test_write_fence_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."

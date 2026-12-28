@@ -57,6 +57,10 @@ from typing import Any
 UNIT_PREFIX = "onexlane-"
 TAG_ENV = "ONEX_LANE_GUARD"
 DEADLINE_ENV = "ONEX_LANE_GUARD_DEADLINE"
+# OMN-28167: a JSON word list the host's lane environment puts before a lane's command (the write fence, the
+# node's handler_write_fence), and the file that program writes the names of the refused writes to.
+FENCE_ENV = "ONEX_LANE_WRITE_FENCE"
+FENCE_REPORT_ENV = "ONEX_LANE_WRITE_FENCE_REPORT"
 HARD_CAP_S = 3 * 3600
 GRACE_S = 120
 KILL_AFTER_S = 60
@@ -655,6 +659,7 @@ CAUSE_OOM_KILL = "oom_kill"
 CAUSE_RUNTIME_MAX = "runtime_max"
 CAUSE_SIGNAL = "signal"
 CAUSE_EXIT_CODE = "exit_code"
+CAUSE_WRITE_REFUSED = "write_refused"
 TREE_DEPTHS = (1, 2)
 RECORD_STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -758,40 +763,9 @@ def read_tree(
     return out
 
 
-def build_end_record(
-    *,
-    unit: str,
-    lane: str,
-    host: str,
-    mode: str,
-    cause: str,
-    rc: int,
-    signal: int | None,
-    mem_peak_bytes: int | None,
-    mem_limit_bytes: int,
-    mem_enforced: bool,
-    runtime_s: float,
-    runtime_limit_s: int,
-    ended_at: str,
-    trees: list[dict[str, object]],
-) -> dict[str, object]:
-    return {
-        "schema_version": END_RECORD_SCHEMA,
-        "unit": unit,
-        "lane": lane,
-        "host": host,
-        "mode": mode,
-        "cause": cause,
-        "exit": end_exit_code(rc),
-        "signal": signal,
-        "mem_peak_bytes": mem_peak_bytes,
-        "mem_limit_bytes": mem_limit_bytes,
-        "mem_enforced": mem_enforced,
-        "runtime_s": runtime_s,
-        "runtime_limit_s": runtime_limit_s,
-        "ended_at": ended_at,
-        "trees": trees,
-    }
+def build_end_record(*, rc: int, **facts: object) -> dict[str, object]:
+    """The record of the facts its caller names (the reader's model says which), with the exit code of ``rc``."""
+    return {"schema_version": END_RECORD_SCHEMA, "exit": end_exit_code(rc), **facts}
 
 
 def write_end_record(record_dir: str, unit: str, record: dict[str, object]) -> str:
@@ -926,13 +900,16 @@ def run_guarded(
     env = systemd_env() if mode == MODE_SCOPE else dict(os.environ)
     env[TAG_ENV] = unit
     env[DEADLINE_ENV] = str(int(deadline))
+    report = state_dir() / f"{unit}.refused.json"
+    env[FENCE_REPORT_ENV] = str(report)
+    fenced = [*json.loads(env.get(FENCE_ENV) or "[]"), *command]
     notice_s = stop_notice_s if limits.kind == "lane" else 0.0
     if mode == MODE_SCOPE:
-        argv = scope_argv(unit, limits, command, notice_s)
+        argv = scope_argv(unit, limits, fenced, notice_s)
     elif mode == MODE_TIMEOUT:
-        argv = timeout_argv(limits, command, notice_s)
+        argv = timeout_argv(limits, fenced, notice_s)
     else:
-        argv = list(command)
+        argv = fenced
     enforced = {
         "runtime": True,
         "memory": mode in (MODE_SCOPE, MODE_TIMEOUT),
@@ -961,20 +938,14 @@ def run_guarded(
         signal.signal(sig, on_signal)
     # systemd-run itself starts when the lane's program does not exist and exits 1 ("Failed to find executable"), so
     # a missing program is resolved here, the same in every mode: exit 127, as a shell would.
-    if shutil.which(command[0], path=env.get("PATH", os.defpath)) is None:
-        missing = f"cannot start {command[0]}: no such executable"
-        _emit("LANE-GUARD", {**start_info, "error": missing})
-        _emit(
-            "LANE-GUARD-END", {"unit": unit, "mode": mode, "rc": 127, "error": missing}
-        )
-        return 127
     try:
+        if shutil.which(command[0], path=env.get("PATH", os.defpath)) is None:
+            raise OSError(f"{command[0]}: no such executable")
         proc = subprocess.Popen(argv, env=env, start_new_session=True)
     except OSError as exc:
-        _emit("LANE-GUARD", {**start_info, "error": f"cannot start {argv[0]}: {exc}"})
-        _emit(
-            "LANE-GUARD-END", {"unit": unit, "mode": mode, "rc": 127, "error": str(exc)}
-        )
+        why = f"cannot start: {exc}"
+        _emit("LANE-GUARD", {**start_info, "error": why})
+        _emit("LANE-GUARD-END", {"unit": unit, "mode": mode, "rc": 127, "error": why})
         return 127
     start_info["pid"] = proc.pid
     _emit("LANE-GUARD", start_info)
@@ -1055,14 +1026,17 @@ def run_guarded(
                 "oom_kills": max(watch.oom_kills, 1 if verdict == "oom-kill" else 0),
             }
         )
+    refused = json.loads(report.read_bytes()) if report.is_file() else []
+    report.unlink(missing_ok=True)
+    named = {"refused_writes": refused} if refused else {}
     cause = classify_end(
         rc,
         verdict,
         bool(deadline_hit),
         stop_signal[0] if stop_signal else None,
         watch.oom_kills if watch else 0,
-    )
-    end_info["cause"] = cause
+    ) or (CAUSE_WRITE_REFUSED if refused else None)
+    end_info.update(named, cause=cause)
     if cause is not None and end_record is not None:
         try:
             trees = [
@@ -1078,14 +1052,15 @@ def run_guarded(
                 mode=mode,
                 cause=cause,
                 rc=rc,
-                signal=-rc if rc < 0 else None,
+                signal=end_info["signal"],
                 mem_peak_bytes=watch.peak if watch else None,
                 mem_limit_bytes=limits.mem_bytes,
                 mem_enforced=bool(enforced["memory"]),
-                runtime_s=round(ended - started, 1),
+                runtime_s=end_info["elapsed_s"],
                 runtime_limit_s=limits.runtime_s,
                 ended_at=time.strftime(RECORD_STAMP, time.gmtime(ended)),
                 trees=trees,
+                **named,
             )
             end_info["end_record"] = write_end_record(
                 str(end_record["record_dir"]), unit, record

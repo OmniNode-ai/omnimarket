@@ -76,6 +76,19 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-28167: where a fenced lab lane may write besides its own folders, and the root of its temp folder, by host. No
+  # file of record holds it; a host that is not listed runs unfenced.
+  - overlay_id: lane_write_fence
+    loader_asserted: false
+    key: hosts
+    path: hosts
+    document_model: "omnimarket.models.overlay_documents.model_lane_write_fence_overlay:ModelLaneWriteFenceOverlay"
+    first_document: {}
+  - overlay_id: lane_write_fence
+    loader_asserted: false
+    key: hosts.{host}
+    path: hosts/{host}
+    document_model: "omnimarket.models.overlay_documents.model_lane_write_fence_overlay:ModelLaneWriteFenceOverlay"
   # OMN-28167: the power limit of each GPU of a lab host, by host and card name. The net unit installer writes it into the
   # boot unit that applies the limits; no file of record holds it.
   - overlay_id: gpu_power_limits
