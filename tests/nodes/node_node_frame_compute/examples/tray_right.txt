@@ -1,0 +1,10 @@
+def apply(state: TrayState, event: TrayEvent) -> TrayStep:
+    if event.amount < 0 or event.kind not in ("sell", "fill"):
+        return TrayStep(state=state, refused=True, note="not accepted")
+    if event.kind == "fill":
+        filled = TrayState(stock=state.stock + event.amount, sold=state.sold)
+        return TrayStep(state=filled, refused=False, note="filled")
+    if event.amount > state.stock:
+        return TrayStep(state=state, refused=True, note="not enough stock")
+    left = TrayState(stock=state.stock - event.amount, sold=state.sold + event.amount)
+    return TrayStep(state=left, refused=False, note="sold")

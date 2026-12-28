@@ -6,3 +6,6 @@ default_rows_window_days: 3
 # The newest-rows count a rows read with no limit, page_size or full flag is cut to. The contract's
 # rows_default_limit is the fallback. A request carrying full: true reads everything.
 default_rows_limit: 1000
+# The longest window one read may ask for; a longer one is refused, never cut. The contract's
+# rows_max_window_days applies when this is absent.
+max_rows_window_days: 31

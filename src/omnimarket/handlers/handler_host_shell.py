@@ -67,6 +67,16 @@ def measure_script(profile: ModelHostProfile) -> str:
         lines.append(
             f'[ -x {q(v.venv_path)}/bin/python ] && printf "V\\t%s\\n" {q(v.venv_path)}; true'
         )
+    if profile.watcher_venv is not None:
+        # The rule of lock_environment.install_record_damage, in shell so it runs over the ssh transport too.
+        venv = q(profile.resolve(profile.watcher_venv))
+        lines.append(f'[ -x {venv}/bin/python ] && printf "V\\t%s\\n" {venv}; true')
+        lines.append(
+            f"for d in {venv}/lib/python*/site-packages/*.dist-info; do "
+            '[ -d "$d" ] || continue; for f in METADATA RECORD; do '
+            f'[ -f "$d/$f" ] || printf "K\\t%s: %s lacks %s\\n" {venv} "${{d##*/}}" "$f"; '
+            "done; done; true"
+        )
     if derived.prepush_workroot is not None:
         lines.append(f'[ -d {q(derived.prepush_workroot)} ] && printf "W\\n"; true')
     for target in prepush_target_files(profile):
@@ -133,6 +143,7 @@ def parse_measurement(profile: ModelHostProfile, output: str) -> ModelHostMeasur
     units: list[str] = []
     native_ids: list[str] = []
     rows: dict[str, list[str]] = {}
+    damaged: list[str] = []
     workroot = False
     overlay_measured = False
     overlay_behind = 0
@@ -151,6 +162,8 @@ def parse_measurement(profile: ModelHostProfile, output: str) -> ModelHostMeasur
             clones.append(rest)
         elif tag == "V":
             venvs.append(rest)
+        elif tag == "K":
+            damaged.append(rest)
         elif tag == "W":
             workroot = True
         elif tag == "P":
@@ -190,6 +203,7 @@ def parse_measurement(profile: ModelHostProfile, output: str) -> ModelHostMeasur
         git_dirs_in_registry=tuple(git_dirs),
         present_clone_paths=tuple(clones),
         present_venvs=tuple(venvs),
+        damaged_packages=tuple(sorted(damaged)),
         workroot_present=workroot,
         prepush_rows={k: tuple(v) for k, v in rows.items()},
         liveness_native_ids=tuple(native_ids),

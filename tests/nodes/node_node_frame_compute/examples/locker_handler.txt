@@ -1,0 +1,44 @@
+from __future__ import annotations
+
+from omnimarket.nodes.node_locker_price.models.model_locker_price import (
+    ModelLockerPriceRequest,
+    ModelLockerPriceResult,
+    Parcel,
+    SizeClass,
+)
+
+
+class HandlerLockerPrice:
+    """Handler of the node."""
+
+    def handle(
+        self,
+        request: ModelLockerPriceRequest,
+    ) -> ModelLockerPriceResult:
+        size_class_value = size_class(
+            parcel=request.parcel,
+            small_limit_cm=request.small_limit_cm,
+        )
+        price_cents_value = price_cents(
+            parcel=request.parcel,
+            size_class=size_class_value,
+        )
+        return ModelLockerPriceResult(
+            price_cents=price_cents_value,
+        )
+
+
+def size_class(
+    parcel: Parcel,
+    small_limit_cm: int,
+) -> SizeClass:
+    """A parcel whose longest side is at most the limit is small, else large."""
+    raise NotImplementedError
+
+
+def price_cents(
+    parcel: Parcel,
+    size_class: SizeClass,
+) -> int:
+    """Small costs 300 cents, large 500; fragile adds 100; each started kilogram above two adds 50."""
+    raise NotImplementedError

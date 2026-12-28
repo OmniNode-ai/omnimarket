@@ -183,6 +183,11 @@ class ModelWorkflowReceipt(BaseModel):
     target_runtime_id: str | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # OMN-27599: set when the tenant's own machine was away when the request was
+    # routed, so another model answered it; absent on every other receipt.
+    own_machine_away: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     credential_source: Literal["customer_key", "house", "none"] | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None

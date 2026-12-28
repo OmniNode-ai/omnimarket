@@ -1,8 +1,8 @@
 {
-  "scenario": "arm_auto_merge_refused_hold_label",
+  "scenario": "arm_auto_merge_hold_label_arms",
   "operation": "arm_auto_merge",
   "provenance": "documented",
-  "provenance_note": "Response shape taken from GitHub's documented GraphQL behaviour, not recorded: recording it would need a mutating call, which this lane may not make. Header values are illustrative. The landing policy read's query shape was checked against a real read-only call (arm_auto_merge_200 carries that recording).",
+  "provenance_note": "Response shape taken from GitHub's documented GraphQL behaviour, not recorded: recording it would need a mutating call, which this lane may not make. Header values are illustrative. The landing policy read's query shape was checked against a real read-only call (arm_auto_merge_200 carries that recording). OMN-28628 added the documented mutation exchange: a hold word in the label no longer stops the arm.",
   "recorded_at": null,
   "command": {
     "repository": "OmniNode-ai/omnimarket",
@@ -12,8 +12,8 @@
     "merge_method": "SQUASH"
   },
   "expected": {
-    "outcome": "failed",
-    "failure_reason": "held",
+    "outcome": "completed",
+    "failure_reason": null,
     "not_modified": false
   },
   "exchanges": [
@@ -65,6 +65,41 @@
                   ]
                 },
                 "autoMergeRequest": null
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/graphql",
+        "body": {
+          "query": "mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: $method, expectedHeadOid: $head}) { pullRequest { number } } }",
+          "variables": {
+            "id": "PR_kwDOR6jjtc8AAAABFQhbqA",
+            "method": "SQUASH",
+            "head": "c5dea513fd94a0e940938f13a798c685ab7a88cb"
+          }
+        },
+        "if_none_match": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4771",
+          "x-ratelimit-used": "229",
+          "x-ratelimit-reset": "1790465451",
+          "x-ratelimit-resource": "graphql"
+        },
+        "body": {
+          "data": {
+            "enablePullRequestAutoMerge": {
+              "pullRequest": {
+                "number": 2962
               }
             }
           }

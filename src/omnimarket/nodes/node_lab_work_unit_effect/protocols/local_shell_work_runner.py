@@ -8,6 +8,10 @@ the host itself: fetch the exact pushed sha into a bare repository under
 its output written to ``<work_root>/logs/<work_unit_id>.log``, and remove the
 worktree. The log stays, so the receipt's ``log_path`` can be read afterwards.
 
+Each unit gets its own temp folder under ``<work_root>/tmp``, removed at its end
+however it ends, with pytest told to keep no temp folders (contract ``test_run``).
+A test run with a stored file-entry budget is ended once that folder passes it.
+
 A private repository is fetched through ``gh auth git-credential``; a host with
 no ``gh`` login can fetch public repositories only, which is why a caller
 placing a private-repository unit asks for the ``gh`` tool.
@@ -22,20 +26,25 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import time
 import uuid
 from collections.abc import Iterator
+from importlib.resources import files
 from pathlib import Path
 from typing import Protocol
 
+import yaml
 from omnibase_core.enums.enum_delegation_traffic_class import (
     EnumDelegationTrafficClass,
 )
+from pydantic import BaseModel, ConfigDict
 
 from omnimarket.config.service_endpoints import service_endpoint_url
 from omnimarket.models.model_delegated_code_edit import (
@@ -54,9 +63,33 @@ _EXTRA_PATH = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")
 _GIT_TIMEOUT_SECONDS = 600
 
 
+class _TestRunBudgetSetting(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    folder: str
+    key: str
+
+
+class _TestRunConfig(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    pytest_addopts: str
+    file_entry_budget_setting: _TestRunBudgetSetting
+    budget_poll_seconds: float
+    budget_exceeded_reason: str
+
+
+def load_test_run_config() -> _TestRunConfig:
+    contract = files("omnimarket.nodes.node_lab_work_unit_effect") / "contract.yaml"
+    data = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    return _TestRunConfig.model_validate(data["test_run"])
+
+
 class ProtocolLabWorkRunner(Protocol):
     def run(
-        self, request: ModelLabWorkUnitRequest, host_name: str
+        self,
+        request: ModelLabWorkUnitRequest,
+        host_name: str,
+        *,
+        file_entry_budget: int | None = None,
     ) -> ModelLabWorkUnitReceipt: ...
 
 
@@ -347,10 +380,55 @@ class LocalShellLabWorkExecutor:
             draft.backend_id,
         ]
 
+    @staticmethod
+    def _count_entries(root: Path, budget: int) -> int:
+        count = 0
+        stack: list[Path] = [root]
+        while stack:
+            current = stack.pop()
+            try:
+                with os.scandir(current) as entries:
+                    for entry in entries:
+                        count += 1
+                        if count > budget:
+                            return count
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(Path(entry.path))
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+        return count
+
+    @staticmethod
+    def _remove_tree(path: Path) -> None:
+        """Remove a unit's temp folder, folders a test left read-only included."""
+
+        def open_up(folder: str) -> None:
+            if not os.path.islink(folder):
+                with contextlib.suppress(OSError):
+                    os.chmod(folder, stat.S_IMODE(os.stat(folder).st_mode) | 0o700)
+
+        open_up(str(path))
+        for current, folders, _ in os.walk(path):
+            for folder in folders:
+                open_up(os.path.join(current, folder))
+        shutil.rmtree(path, ignore_errors=True)
+
     def run(
-        self, request: ModelLabWorkUnitRequest, host_name: str
+        self,
+        request: ModelLabWorkUnitRequest,
+        host_name: str,
+        *,
+        file_entry_budget: int | None = None,
     ) -> ModelLabWorkUnitReceipt:
         env = _env()
+        tmp_dir = (
+            self._root
+            / "tmp"
+            / hashlib.sha1(request.work_unit_id.encode()).hexdigest()[:12]
+        )
         name = request.repo.rsplit("/", 1)[1]
         bare = self._root / "repos" / f"{name}.git"
         tree = self._root / "runs" / request.work_unit_id
@@ -478,6 +556,13 @@ class LocalShellLabWorkExecutor:
                     detail=f"{command[0]!r} is not on this host's PATH",
                 )
             env.update(unit_env)
+            test_run = load_test_run_config()
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            # pytest reads its own temp root before TMPDIR.
+            env["TMPDIR"] = env["PYTEST_DEBUG_TEMPROOT"] = str(tmp_dir)
+            env["PYTEST_ADDOPTS"] = (
+                f"{env.get('PYTEST_ADDOPTS', '')} {test_run.pytest_addopts}".strip()
+            )
             env.update(
                 LAB_WORK_UNIT_ID=request.work_unit_id,
                 LAB_WORK_SHA=request.commit_sha,
@@ -504,15 +589,45 @@ class LocalShellLabWorkExecutor:
                     env=env,
                     start_new_session=True,
                 )
-                try:
-                    code = process.wait(timeout=request.timeout_seconds)
-                except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    process.wait()
+                deadline = started + request.timeout_seconds
+
+                def over_budget() -> bool:
+                    return (
+                        file_entry_budget is not None
+                        and self._count_entries(tmp_dir, file_entry_budget)
+                        > file_entry_budget
+                    )
+
+                code: int | None = None
+                ended_over_budget = False
+                while code is None and not ended_over_budget:
+                    remaining = max(0.0, deadline - time.monotonic())
+                    step = (
+                        remaining
+                        if file_entry_budget is None
+                        else min(test_run.budget_poll_seconds, remaining)
+                    )
+                    try:
+                        code = process.wait(timeout=step)
+                    except subprocess.TimeoutExpired:
+                        ended_over_budget = over_budget()
+                        if ended_over_budget or time.monotonic() >= deadline:
+                            os.killpg(process.pid, signal.SIGKILL)
+                            process.wait()
+                            if not ended_over_budget:
+                                return receipt(
+                                    EnumLabWorkUnitStatus.TIMED_OUT,
+                                    duration=time.monotonic() - started,
+                                    detail=f"killed after {request.timeout_seconds}s",
+                                )
+                if ended_over_budget or over_budget():
                     return receipt(
-                        EnumLabWorkUnitStatus.TIMED_OUT,
+                        EnumLabWorkUnitStatus.INFRA_ERROR,
                         duration=time.monotonic() - started,
-                        detail=f"killed after {request.timeout_seconds}s",
+                        detail=(
+                            f"{test_run.budget_exceeded_reason}: the run's temp folder "
+                            f"passed {file_entry_budget} entries; ended"
+                        ),
                     )
             return receipt(
                 EnumLabWorkUnitStatus.COMPLETED,
@@ -524,6 +639,8 @@ class LocalShellLabWorkExecutor:
                 EnumLabWorkUnitStatus.INFRA_ERROR, detail=f"{type(exc).__name__}: {exc}"
             )
         finally:
+            if tmp_dir.exists():
+                self._remove_tree(tmp_dir)
             if tree.exists():
                 self._git(
                     "-C", str(bare), "worktree", "remove", "--force", str(tree), env=env

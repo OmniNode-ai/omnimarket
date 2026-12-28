@@ -3,32 +3,26 @@
 """File-backend ports of the landing watcher facts node (OMN-23507).
 
 - WatcherStateFile: the PR watcher's state file, read once per pass.
-- AtomicLandingFactsFile: the landing facts file the snapshot step's LandingFactsFileSource reads,
-  replaced whole (a temporary file in the same directory, then a rename), so a reader never sees a
-  half-written file.
 - JsonlEventJournalPublisher: appends each written or failed event, with its topic, to a journal.
 - JournalAndBusGoalPublisher: the journal, and each goal judgment sent on the bus too (OMN-20866).
 
-The overlay names every path; build_watcher_facts_ports wires them.
+The overlay names every path; build_watcher_facts_ports, in the node's handler file, wires them.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import tempfile
 from pathlib import Path
 
 from pydantic import BaseModel
 
 from omnimarket.handlers.bus_lane_event_publisher import BusLaneEventPublisher
-from omnimarket.models.landing_decision import ModelLandingFacts
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_errors import (
     WatcherFactsSourceError,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts_overlay import (
     EnumGoalJudgedPublisher,
-    EnumWatcherFactsBackend,
     ModelWatcherFactsOverlay,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.protocols.protocol_watcher_facts import (
@@ -51,27 +45,6 @@ class WatcherStateFile:
             raise WatcherFactsSourceError(
                 f"{self._path} unreadable: {type(exc).__name__}"
             ) from None
-
-
-class AtomicLandingFactsFile:
-    """The landing facts file, replaced whole on every write."""
-
-    def __init__(self, path: Path) -> None:
-        self._path = path
-
-    def write(self, facts: ModelLandingFacts) -> str:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(
-            dir=self._path.parent, prefix=f".{self._path.name}.", suffix=".tmp"
-        )
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(facts.model_dump_json())
-            os.replace(tmp, self._path)
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
-        return str(self._path)
 
 
 class JsonlEventJournalPublisher:
@@ -133,7 +106,7 @@ def _publisher_refusal(overlay: ModelWatcherFactsOverlay) -> str | None:
     return None
 
 
-def _build_publisher(
+def build_publisher(
     overlay: ModelWatcherFactsOverlay, journal: JsonlEventJournalPublisher
 ) -> ProtocolWatcherFactsPublisher:
     refusal = _publisher_refusal(overlay)
@@ -161,34 +134,11 @@ def resolve_path(value: str) -> Path:
     return Path(os.path.expanduser(os.path.expandvars(value)))
 
 
-def build_watcher_facts_ports(
-    overlay: ModelWatcherFactsOverlay,
-) -> tuple[WatcherStateFile, AtomicLandingFactsFile, ProtocolWatcherFactsPublisher]:
-    """The file backend's ports, every path from the overlay."""
-    if overlay.backend is not EnumWatcherFactsBackend.FILE:
-        raise ValueError("the in-memory backend's ports are injected, not built")
-    if not (
-        overlay.watcher_state_path and overlay.facts_path and overlay.emission_journal
-    ):
-        raise ValueError("the file backend needs its overlay fields")
-    return (
-        WatcherStateFile(resolve_path(overlay.watcher_state_path)),
-        AtomicLandingFactsFile(resolve_path(overlay.facts_path)),
-        _build_publisher(
-            overlay,
-            JsonlEventJournalPublisher(
-                resolve_path(overlay.emission_journal).with_name(EVENT_JOURNAL_NAME)
-            ),
-        ),
-    )
-
-
 __all__: list[str] = [
     "EVENT_JOURNAL_NAME",
-    "AtomicLandingFactsFile",
     "JournalAndBusGoalPublisher",
     "JsonlEventJournalPublisher",
     "WatcherStateFile",
-    "build_watcher_facts_ports",
+    "build_publisher",
     "resolve_path",
 ]

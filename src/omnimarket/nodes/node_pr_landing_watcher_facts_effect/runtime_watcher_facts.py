@@ -10,7 +10,8 @@ overlay's repositories as one tick of landing facts to facts_path, the file the 
 reads. Each pass writes one chain (start, then success or failure) to the floor's emission journal
 under the request's correlation id.
 
-Exit 0: written. Exit 1: the pass ended in the typed failed event; nothing was written. Exit 3:
+Exit 0: written. Exit 1: the pass ended in the typed failed event; nothing was written, except
+that a pass with no goal rule may already have written facts that hold every pull request. Exit 3:
 the overlay could not be read.
 """
 
@@ -49,10 +50,10 @@ from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.goal_admissi
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.handler_pr_landing_watcher_facts import (
     HandlerPrLandingWatcherFacts,
+    build_watcher_facts_ports,
     utc_now,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_sources import (
-    build_watcher_facts_ports,
     resolve_path,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts import (

@@ -4,16 +4,29 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 import yaml
 
+from omnimarket.nodes.node_landing_proof_gate_compute.handlers.handler_landing_proof_gate import (
+    load_head_lab_line_rule,
+)
 from omnimarket.nodes.node_pr_landing_decision_compute.handlers.handler_pr_landing_decision import (
     decide_landing,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.handler_pr_landing_watcher_facts import (
+    HandlerPrLandingWatcherFacts,
+    InMemoryLandingFactsSink,
     map_watcher_state,
+)
+from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_ports import (
+    InMemoryWatcherStateSource,
+)
+from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts import (
+    ModelWatcherFactsRequest,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts_overlay import (
     ModelWatcherFactsOverlay,
@@ -136,3 +149,26 @@ def test_ac7_control_a_passing_lab_line_at_the_head_is_counted(
     state = _state(f"Lab: host h1, head={HEAD}, exit 0, 12 passed, 0 failed")
     lab: dict[str, list[str]] | None = {KEY: []} if comments_read else None
     assert "merge" in _kinds(state, lab)
+
+
+@pytest.mark.parametrize(
+    ("observed", "counted"),
+    [("exit 0; exit_code=1", False), ("exit 0; 3 failed at the merge base", True)],
+)
+def test_lab_line_head_failure_is_read_by_the_rule_the_pass_is_handed(
+    observed: str, counted: bool
+) -> None:
+    """The one pass of the node writes its facts with the rule it was handed."""
+    sink = InMemoryLandingFactsSink()
+    HandlerPrLandingWatcherFacts(
+        overlay=_overlay(),
+        state_source=InMemoryWatcherStateSource(
+            _state(f"Lab: host h1, head={HEAD}, {observed}")
+        ),
+        sink=sink,
+        now=lambda: datetime(2026, 11, 20, 14, 0, tzinfo=UTC),
+        required_contexts=REQ,
+        lab_rule=load_head_lab_line_rule(),
+    ).handle(ModelWatcherFactsRequest(correlation_id=UUID(int=1)))
+    lab_line = sink.written[0].prs[0].lab_line
+    assert (lab_line is not None and lab_line.named_head == HEAD) is counted
