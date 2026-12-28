@@ -17,9 +17,9 @@ requirements:
     statement: A Lab line whose own words say that the head failed records no pass.
     acceptance:
       - id: AC1
-        statement: "AC1: a line with a failed clause about the head records no pass, whatever other clause passes"
+        statement: 'AC1: a line with a failed clause about the head records no pass, whatever other clause passes: "unit tests passed; integration tests failed before collection", "known-good passed; head=X failed alongside known-bad", "unit tests passed; base=Y head=X exit 1", "40 passed, exited 1", "40 passed; exit_code=1", "40 passed; ERROR collecting tests/test_gate.py" -- falsifier: uv run pytest tests -k lab_line_head_failure is green at the merge base or red on the change'
       - id: AC2
-        statement: "AC2: the red of a red-first proof and the refusal of the known-bad control beside a clean known-good stay excused"
+        statement: 'AC2: the red of a red-first proof ("3 failed at the merge base") and the refusal of the known-bad control beside a clean known-good stay excused -- falsifier: uv run pytest tests -k lab_line_control_red is red on the change'
 evidence_requirements:
   - kind: tests
     description: Run the head failure and control tests.
