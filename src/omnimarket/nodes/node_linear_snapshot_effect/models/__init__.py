@@ -5,11 +5,9 @@
 from .model_linear_snapshot import (
     ModelLinearSnapshotRequest,
     ModelLinearSnapshotResult,
-    ModelLinearSnapshotState,
 )
 
 __all__ = [
     "ModelLinearSnapshotRequest",
     "ModelLinearSnapshotResult",
-    "ModelLinearSnapshotState",
 ]

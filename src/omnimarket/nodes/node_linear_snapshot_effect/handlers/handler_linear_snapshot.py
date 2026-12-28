@@ -32,7 +32,9 @@ from typing import Any
 
 from omnimarket.config.service_endpoints import LINEAR_GRAPHQL_URL
 from omnimarket.models.model_linear_snapshot import (
+    STATE_FILE,
     ModelLinearSnapshot,
+    ModelLinearSnapshotState,
     ModelSnapshotAncestor,
     ModelSnapshotAttachment,
     ModelSnapshotIssue,
@@ -44,9 +46,7 @@ from omnimarket.nodes.node_linear_snapshot_effect.models.model_linear_snapshot i
     ModelLinearPage,
     ModelLinearSnapshotRequest,
     ModelLinearSnapshotResult,
-    ModelLinearSnapshotState,
 )
-from omnimarket.nodes.node_linear_snapshot_effect.snapshot_publication import STATE_FILE
 
 KEY_ENV = "LINEAR_API_KEY"
 HTTP_TIMEOUT_S = 60.0

@@ -8,6 +8,7 @@ reason and no ticket is read; the tickets the list leaves out are counted by rea
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
@@ -20,6 +21,9 @@ from omnimarket.models.model_linear_snapshot import (
     ModelLinearSnapshot,
     ModelSnapshotAttachment,
     ModelSnapshotIssue,
+)
+from omnimarket.nodes.node_linear_snapshot_effect.handlers import (
+    handler_linear_snapshot,
 )
 from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
 from omnimarket.nodes.node_sprint_closer_effect.handlers import (
@@ -47,6 +51,15 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelTicketOutcome,
 )
 from tests.helpers.operating_limits import limits
+from tests.nodes.node_linear_snapshot_effect.test_rate_limit_backoff import (
+    T0,
+    Clock,
+    Script,
+    node,
+    page,
+    run,
+    seed,
+)
 from tests.nodes.node_sprint_closer_effect import closer_seam
 from tests.nodes.node_sprint_closer_effect.listed_seam import listed
 
@@ -119,7 +132,30 @@ def _write_list(folder: Path, *issues: ModelSnapshotIssue, age: timedelta) -> Pa
     path.write_text(_snapshot(*issues).model_dump_json(by_alias=True), "utf-8")
     stamp = (NOW - age).timestamp()
     os.utime(path, (stamp, stamp))
+    _write_state(folder, good=NOW - age)
     return path
+
+
+STATE_NAME = "linear-snapshot-state.json"
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _write_state(folder: Path, *, good: datetime, **fields: object) -> None:
+    """The writer's state document beside the list, saying when the tickets were last read well."""
+    document: dict[str, object] = {
+        "schema": "omni.linear-snapshot-state/1",
+        "last_good_read_at": _stamp(good),
+        "last_full_read_at": _stamp(good),
+        "last_attempt_at": _stamp(NOW),
+        "last_attempt_status": "stale",
+        "last_attempt_reason": "",
+        "age_s": 0,
+    }
+    document.update(fields)
+    (folder / STATE_NAME).write_text(json.dumps(document), "utf-8")
 
 
 class _Store:
@@ -461,3 +497,117 @@ def test_whole_ticket_list_never_writes_a_ticket_closed_since_it_was_listed(
     outcome = _from_the_list_to_the_write(tmp_path, tracker)
     assert tracker.writes == []
     assert outcome.state_set is None
+
+
+def _minute_old_list(folder: Path) -> None:
+    _write_list(folder, _merged(1), age=timedelta(minutes=1))
+
+
+def test_ticket_list_unread_by_the_writers_state_one_second_too_old(
+    tmp_path: Path,
+) -> None:
+    """A list copied forward is written now and was read long ago: the reading is what ages."""
+    _minute_old_list(tmp_path)
+    _write_state(tmp_path, good=NOW - MAX_AGE - timedelta(seconds=1))
+    assert "stale" in _unread(tmp_path, _stored_age())
+
+
+def test_whole_ticket_list_is_used_when_last_read_exactly_the_stored_age_ago(
+    tmp_path: Path,
+) -> None:
+    _minute_old_list(tmp_path)
+    _write_state(tmp_path, good=NOW - MAX_AGE)
+    selection = _sources(tmp_path, _stored_age()).list_tickets(_plan())
+    assert selection.ticket_ids == ("OMN-1",)
+    assert selection.list_read_at == _stamp(NOW - MAX_AGE)
+
+
+def test_ticket_list_unread_by_the_writers_state_when_it_is_newer_than_the_list(
+    tmp_path: Path,
+) -> None:
+    """The state seen after a publication, the list before it: the older instant answers."""
+    _write_list(tmp_path, _merged(1), age=MAX_AGE + timedelta(seconds=1))
+    _write_state(tmp_path, good=NOW)
+    assert "stale" in _unread(tmp_path, _stored_age())
+
+
+@pytest.mark.parametrize(
+    ("damage", "reason"),
+    [
+        ("absent", "no linear-snapshot-state.json"),
+        ("unreadable", "not readable"),
+        ("cut", "Invalid JSON"),
+        ("schema", "schema"),
+        ("missing", "last_good_read_at"),
+        ("naive", "timezone"),
+        ("future", "in the future"),
+    ],
+)
+def test_ticket_list_unread_by_the_writers_state_when_it_cannot_answer(
+    tmp_path: Path, damage: str, reason: str
+) -> None:
+    _minute_old_list(tmp_path)
+    state = tmp_path / STATE_NAME
+    if damage == "absent":
+        state.unlink()
+    elif damage == "unreadable":
+        state.unlink()
+        state.mkdir()
+    elif damage == "cut":
+        state.write_bytes(state.read_bytes()[:40])
+    elif damage == "schema":
+        _write_state(tmp_path, good=NOW, schema="omni.linear-snapshot-state/2")
+    elif damage == "missing":
+        document = json.loads(state.read_text("utf-8"))
+        del document["last_good_read_at"]
+        state.write_text(json.dumps(document), "utf-8")
+    elif damage == "naive":
+        _write_state(tmp_path, good=NOW, last_good_read_at="2026-12-25T00:59:00")
+    else:
+        _write_state(tmp_path, good=NOW + timedelta(seconds=1))
+    assert reason in _unread(tmp_path, _stored_age())
+
+
+def test_ticket_list_unread_by_the_writers_state_ends_run_once_as_failed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _minute_old_list(tmp_path)
+    (tmp_path / STATE_NAME).unlink()
+    monkeypatch.setattr(
+        runtime_sprint_closer,
+        "live_sources",
+        lambda _home: _sources(tmp_path, _stored_age()),
+    )
+    rc = runtime_sprint_closer.main(["run-once", "--omni-home", str(tmp_path)])
+    assert rc != 0
+    assert f"no {STATE_NAME}" in capsys.readouterr().err
+
+
+def test_ticket_list_unread_by_the_writers_state_at_no_step_of_a_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real writer, read after each file it writes: the old instant until the new state is in place."""
+    later = T0 + timedelta(minutes=2)
+    seed(tmp_path)
+    _DECLARED.append(_stored_age())
+    monkeypatch.setattr(HandlerSprintCloserTicketListRead, "_now", lambda _self: later)
+    real = handler_linear_snapshot._write_atomic
+    # The files carry the writer's clock: the seeded list was written at T0, each new one two minutes on.
+    listed_path = tmp_path / f"linear-{T0.date()}.json"
+    os.utime(listed_path, (T0.timestamp(), T0.timestamp()))
+    seen: list[tuple[str, str | None]] = []
+
+    def write_then_read(path: Path, text: str) -> None:
+        real(path, text)
+        os.utime(path, (later.timestamp(), later.timestamp()))
+        seen.append((path.name, _read(tmp_path).written_at))
+
+    monkeypatch.setattr(handler_linear_snapshot, "_write_atomic", write_then_read)
+    run(tmp_path, Script(page([node(3)])), Clock(later))
+    names = [name for name, _ in seen]
+    assert names[0] == names[-1] == STATE_NAME
+    assert f"linear-{T0.date()}.json" in names[1:-1]
+    assert [instant for _, instant in seen[:-1]] == [_stamp(T0)] * (len(seen) - 1)
+    assert seen[-1][1] == _stamp(later)

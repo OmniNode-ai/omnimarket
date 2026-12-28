@@ -68,6 +68,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k 'ticket_list_unread_ends_the_scheduled_run or ticket_list_unread_by_a_live_run'
         cwd: .
+  - id: dod-omn28333-ticket-list-age-from-the-writer
+    description: >-
+      A list is judged by the older of the writer's last good read and the file's write time, so an old list copied
+      forward is not used, and a state document that cannot answer ends the run with its reason.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k ticket_list_unread_by_the_writers_state
+        cwd: .
   - id: dod-omn28333-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the

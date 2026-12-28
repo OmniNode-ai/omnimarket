@@ -12,7 +12,8 @@ snapshot holds the signed-in subject's open issues, so every issue's ``assignee`
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from datetime import datetime
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -24,6 +25,9 @@ from pydantic import (
 
 NonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 TicketId = Annotated[str, StringConstraints(pattern=r"^OMN-\d+$")]
+
+# The sidecar beside the snapshot files, in the same directory.
+STATE_FILE = "linear-snapshot-state.json"
 
 
 class ModelSnapshotAttachment(BaseModel):
@@ -108,3 +112,30 @@ __all__ = [
     "NonEmpty",
     "TicketId",
 ]
+
+
+class ModelLinearSnapshotState(BaseModel):
+    """The sidecar beside the snapshot: when it was last read well, and what the last attempt did."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", populate_by_name=True)
+
+    schema_id: Literal["omni.linear-snapshot-state/1"] = Field(
+        default="omni.linear-snapshot-state/1", alias="schema"
+    )
+    last_good_read_at: NonEmpty
+    last_full_read_at: NonEmpty
+    last_attempt_at: NonEmpty
+    last_attempt_status: Literal["written", "partial", "stale", "failed"]
+    last_attempt_reason: str = ""
+    age_s: int = Field(default=0, ge=0, strict=True)
+
+    @model_validator(mode="after")
+    def check_dates(self) -> ModelLinearSnapshotState:
+        for value in (
+            self.last_full_read_at,
+            self.last_good_read_at,
+            self.last_attempt_at,
+        ):
+            if datetime.fromisoformat(value).tzinfo is None:
+                raise ValueError("Snapshot observations must include a timezone")
+        return self

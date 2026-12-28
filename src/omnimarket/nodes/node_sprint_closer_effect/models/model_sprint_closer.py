@@ -332,7 +332,7 @@ class ModelSprintCloserTicketListSettings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     ticket_list_max_age_s: int = Field(
-        ge=1, description="Seconds since the ticket list was written."
+        ge=1, description="Seconds since the tickets of the list were last read well."
     )
 
 
@@ -345,7 +345,7 @@ class ModelTicketListReadRequest(BaseModel):
 
 
 class ModelTicketListRead(BaseModel):
-    """The list and when it was written, or why it was not used: exactly one of the two."""
+    """The list and the instant it is judged by, or why it was not used: exactly one of the two."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 

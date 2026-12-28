@@ -17,10 +17,12 @@ from pydantic import (
     Field,
     StringConstraints,
     field_validator,
-    model_validator,
 )
 
-from omnimarket.models.model_linear_snapshot import NonEmpty, TicketId
+from omnimarket.models.model_linear_snapshot import (
+    NonEmpty,
+    TicketId,
+)
 
 SNAPSHOT_SCHEMA = "omni.linear-snapshot/1"
 
@@ -67,33 +69,6 @@ class ModelLinearSnapshotResult(BaseModel):
     age_s: int | None = Field(default=None, ge=0)
     #: Pages the read followed; on ``partial`` it equals the declared limit and the reason says why the read stopped.
     pages_read: int = Field(default=0, ge=0)
-
-
-class ModelLinearSnapshotState(BaseModel):
-    """The sidecar beside the snapshot: when it was last read well, and what the last attempt did."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid", populate_by_name=True)
-
-    schema_id: Literal["omni.linear-snapshot-state/1"] = Field(
-        default="omni.linear-snapshot-state/1", alias="schema"
-    )
-    last_good_read_at: NonEmpty
-    last_full_read_at: NonEmpty
-    last_attempt_at: NonEmpty
-    last_attempt_status: Literal["written", "partial", "stale", "failed"]
-    last_attempt_reason: str = ""
-    age_s: int = Field(default=0, ge=0, strict=True)
-
-    @model_validator(mode="after")
-    def check_dates(self) -> ModelLinearSnapshotState:
-        for value in (
-            self.last_full_read_at,
-            self.last_good_read_at,
-            self.last_attempt_at,
-        ):
-            if datetime.fromisoformat(value).tzinfo is None:
-                raise ValueError("Snapshot observations must include a timezone")
-        return self
 
 
 class ModelChangeActor(BaseModel):
