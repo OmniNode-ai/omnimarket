@@ -1377,7 +1377,7 @@ dod_evidence:
     check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_run_never_starts_the_shipped_stack_omn26620.py -k "only_reads or replaces_path or made_itself or own_path or by_another_program" -q -n 0 --no-cov -p no:cacheprovider'
     cwd: .
 - id: dod-omn26620-literal-scan-every-file
-  description: 'AC8: the scan reads every file at the top of the setup node, a new one too, and every customer command module for signs, its help included, with a planted sign found in each file. No colour is a name of the terminal. The signs it found are now in tui_design.yaml, and each place draws what it drew before. All tests it selects are new, so the command fails at the merge base.'
+  description: 'AC8: the scan reads every file at the top of the setup node, a new one too, and every customer command module for signs, its help included, with a planted sign found in each file. No colour is a name of the terminal. The signs it found are now in tui_design.yaml, and each place draws what it drew before. The command fails at the merge base, where test_moved_signs_omn26620.py does not exist.'
   source: manual
   execution_scope: hosted_and_local
   binds_ac:

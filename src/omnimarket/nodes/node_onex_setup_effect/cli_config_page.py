@@ -113,7 +113,7 @@ def why(reason: str | None, hosted: bool, say: Say) -> str | None:
 
 
 def model_state(model: GivenModel) -> tuple[str, str, str]:
-    """A model's _DOT, the words key of its status and its colour."""
+    """A model's dot, the words key of its status and its colour."""
     if model.status == "ready":
         return (_DOT, "config_ready", "success")
     if model.status == "failed":
