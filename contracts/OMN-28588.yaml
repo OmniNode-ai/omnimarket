@@ -14,6 +14,20 @@ delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28588-queue-model:
+      - label: AC1
+        criterion_hash: "sha256:4d0df6051a9fb0cf596df0e8eb5e1791d3a83012b5cbd9cca96d2e8964a2f635"
+        proposed_by: lane=q-rsd-rowchecks-0455
+        accepted_by: lane=q-rsd-queuemodelreader2-1445
+        accepted_at: '2026-12-28T17:40:51Z'
+    dod-omn28588-exit-and-reopen:
+      - label: AC1
+        criterion_hash: "sha256:4d0df6051a9fb0cf596df0e8eb5e1791d3a83012b5cbd9cca96d2e8964a2f635"
+        proposed_by: lane=q-rsd-queuemodelfix-1255
+        accepted_by: lane=q-rsd-queuemodelreader2-1445
+        accepted_at: '2026-12-28T17:40:51Z'
 requirements:
   - id: req-omn28588-queue-model
     statement: One assigned job is started once and settled only by its own receipt.
