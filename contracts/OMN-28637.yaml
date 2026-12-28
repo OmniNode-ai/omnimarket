@@ -105,6 +105,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_level_check_orders_parts.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn28637-call-time-without-the-send-receipt
+    description: >-
+      A call whose send receipt has not arrived, or never does, counts its limit from when the loop asked for it: a
+      late reply is not taken and the wait ends no later than the limit after the sending.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_own_deadline_per_call.py -q --no-cov -n 0 -p no:randomly -k receipt
+        cwd: .
   - id: dod-omn28637-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the

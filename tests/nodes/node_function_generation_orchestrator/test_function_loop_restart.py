@@ -21,6 +21,7 @@ from omnimarket.models.function_generation import (
     ModelGenerationAnswered,
     ModelGenerationEnded,
     ModelGenerationRow,
+    ModelGenerationStateReduced,
     ModelGenerationTaskRequested,
     ModelGenerationVerdict,
     ModelTestRunRequest,
@@ -167,3 +168,28 @@ def test_a_finished_run_is_not_started_again_by_a_redelivered_event() -> None:
     assert listed.open_runs == ()
     for index in range(3):
         assert bus.deliver(tick(AT, index)) == []
+
+
+def test_a_redelivered_state_event_names_the_same_calls_and_each_ask_its_own() -> None:
+    """The receiver knows a repeat by the call id, so two asks never share one (OMN-28637)."""
+    bus = LoopBus()
+    events: list[ModelGenerationStateReduced] = []
+    real = bus._orchestrator.handle
+
+    def recording(message: Any) -> list[Any]:
+        if isinstance(message, ModelGenerationStateReduced):
+            events.append(message)
+        return list(real(message))
+
+    bus._orchestrator.handle = recording
+    drive = _Drive(bus)
+    drive.take(bus.deliver(run_request()))
+    drive.run()
+
+    commands = ModelDelegationRequest | ModelTestRunRequest
+    sent = [m.correlation_id for m in drive.sent if isinstance(m, commands)]
+    assert len(sent) == len(set(sent))
+    for event in events:
+        first = [m.correlation_id for m in real(event) if isinstance(m, commands)]
+        again = [m.correlation_id for m in real(event) if isinstance(m, commands)]
+        assert first == again

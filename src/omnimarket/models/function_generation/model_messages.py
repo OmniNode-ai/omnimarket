@@ -351,6 +351,10 @@ class ModelPendingCall(BaseModel):
         default=False, description="The run also carries the type check of the frame."
     )
     whole: bool = Field(default=False, description="Part of the whole attempt.")
+    asked_at: datetime | None = Field(
+        default=None,
+        description="When the message that made the loop send the call entered it; never after the sending.",
+    )
     waiting_since: datetime | None = Field(
         default=None,
         description="The time of the first tick that saw the call, for one with no send time.",
@@ -463,6 +467,9 @@ class ModelGenerationRunAdmitted(BaseModel):
 
     request: ModelGenerationRunRequest
     limits: ModelFunctionGenerationOverlay | None = None
+    admitted_at: datetime | None = Field(
+        default=None, description="When the run command entered the loop."
+    )
 
     @property
     def job_key(self) -> str:
@@ -599,7 +606,10 @@ class ModelGenerationReduceInput(BaseModel):
     limits: ModelFunctionGenerationOverlay | None = None
     arrived_at: datetime | None = Field(
         default=None,
-        description="When a reply entered the loop; past the call's deadline it is not taken.",
+        description=(
+            "When the message entered the loop. A reply past the deadline of its call is not taken, "
+            "and the calls sent for this message are counted from no earlier than this."
+        ),
     )
 
 

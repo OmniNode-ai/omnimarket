@@ -9,6 +9,7 @@ stored state. A test call's record is the runner's receipt of the command.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
@@ -35,6 +36,8 @@ from tests.nodes.node_function_generation_reducer.generation_fixtures import (
     RIGHT,
     RUN_ID,
     answer,
+    contract_data,
+    request_for,
     run_request,
     run_tests,
 )
@@ -259,7 +262,8 @@ def test_own_deadline_per_call_of_a_run_stored_before_it_counts_from_the_first_t
     row = loop.stored()
     assert row.run is not None
     untimed = {
-        k: c.model_copy(update={"sent_at": None}) for k, c in row.run.pending.items()
+        k: c.model_copy(update={"sent_at": None, "asked_at": None})
+        for k, c in row.run.pending.items()
     }
     loop.bus.rows[job_key_of(RUN_ID)] = row.model_copy(
         update={"run": row.run.model_copy(update={"pending": untimed})}
@@ -283,7 +287,9 @@ def test_own_deadline_per_call_answer_to_an_untimed_call_is_judged_from_its_stam
     assert row.run is not None
     seen = AT + timedelta(seconds=1000)
     stamped = {
-        k: c.model_copy(update={"sent_at": None, "waiting_since": seen})
+        k: c.model_copy(
+            update={"sent_at": None, "asked_at": None, "waiting_since": seen}
+        )
         for k, c in row.run.pending.items()
     }
     loop.bus.rows[job_key_of(RUN_ID)] = row.model_copy(
@@ -293,3 +299,150 @@ def test_own_deadline_per_call_answer_to_an_untimed_call_is_judged_from_its_stam
     loop.reply(calls[0], seen + timedelta(seconds=LIMIT + 1))
 
     assert len(loop.ran_out()) == 1
+
+
+# -- the send receipt is not there: not yet, or never ------------------------
+
+
+def _unreceipted(kind: Kind, how: str, queue: int = 0) -> tuple[Loop, list[Any]]:
+    """Calls of ``kind`` out, sent by one of the three senders, with no receipt at the reducer.
+
+    ``admission``: the run command (the planted bodies' tests, or the import test).
+    ``reply``: a test verdict (the first model tasks). ``tick``: a replacement of a call that ran out.
+    """
+    loop = Loop()
+    loop.bus.queue_seconds = queue
+    loop.bus.hold_receipts = True
+    out = loop.take(loop.bus.deliver(run_request()))
+    if how != "admission" and kind == "model":
+        for test_run in list(out):
+            if isinstance(test_run, ModelTestRunRequest):
+                loop.reply(test_run, loop.sent_at(test_run))
+    calls = loop.calls(kind)
+    if how == "tick":
+        before = len(calls)
+        loop.tick_at(max(loop.sent_at(c) for c in calls) + timedelta(seconds=LIMIT))
+        calls = loop.calls(kind)[before:]
+    assert calls
+    assert loop.bus.held
+    return loop, calls
+
+
+_UNRECEIPTED = [
+    ("test", "admission"),
+    ("test", "tick"),
+    ("model", "reply"),
+    ("model", "tick"),
+]
+
+
+@pytest.mark.parametrize(("kind", "how"), _UNRECEIPTED)
+def test_own_deadline_per_call_refuses_a_late_answer_that_beats_its_receipt(
+    kind: Kind, how: str
+) -> None:
+    loop, calls = _unreceipted(kind, how)
+    call = calls[-1]
+    before, sent_before = len(loop.ran_out()), len(loop.sent)
+
+    loop.reply(call, loop.sent_at(call) + timedelta(seconds=LIMIT + 1))
+
+    assert len(loop.ran_out()) == before + 1
+    # Nothing was judged: what left is the lapse, a replacement or the end.
+    assert not [
+        m
+        for m in loop.sent[sent_before:]
+        if getattr(m, "passed", None)
+        or getattr(m, "outcome", None) is EnumRunOutcome.TESTS_PASSED
+    ]
+
+
+@pytest.mark.parametrize(("kind", "how"), _UNRECEIPTED)
+def test_own_deadline_per_call_takes_a_timely_answer_that_beats_its_receipt(
+    kind: Kind, how: str
+) -> None:
+    loop, calls = _unreceipted(kind, how)
+    call = calls[-1]
+    before = len(loop.ran_out())
+
+    loop.reply(call, loop.sent_at(call) + timedelta(seconds=LIMIT - 1))
+
+    assert len(loop.ran_out()) == before
+    assert not loop.pending(call)
+
+
+@pytest.mark.parametrize(("kind", "how"), _UNRECEIPTED)
+def test_own_deadline_per_call_of_a_lost_receipt_ends_at_the_stored_time(
+    kind: Kind, how: str
+) -> None:
+    loop, calls = _unreceipted(kind, how)
+    sent = max(loop.sent_at(c) for c in calls)
+    loop.tick_at(sent + timedelta(seconds=LIMIT - 1))
+    assert all(loop.pending(c) for c in calls)
+
+    loop.tick_at(sent + timedelta(seconds=LIMIT))
+
+    assert not any(loop.pending(c) for c in calls)
+
+
+def test_own_deadline_per_call_of_the_import_test_needs_no_receipt() -> None:
+    data = contract_data()
+    data["imports"] = ["import math"]
+    loop = Loop()
+    loop.bus.queue_seconds = 0
+    loop.bus.hold_receipts = True
+    loop.take(loop.bus.deliver(request_for(data)))
+    (call,) = loop.calls("test")
+    loop.tick_at(loop.sent_at(call) + timedelta(seconds=LIMIT))
+    assert not loop.pending(call)
+
+
+def test_own_deadline_per_call_counts_from_the_admission_not_the_run_command() -> None:
+    """A run command that waited longer than the limit before it was read keeps its first calls."""
+    loop = Loop()
+    loop.bus.queue_seconds = 0
+    loop.bus.hold_receipts = True
+    loop.bus.now = AT + timedelta(seconds=10 * LIMIT)
+    loop.take(loop.bus.deliver(run_request()))
+    calls = loop.calls("test")
+    loop.tick_at(loop.sent_at(calls[0]) + timedelta(seconds=LIMIT - 1))
+    assert all(loop.pending(c) for c in calls)
+
+
+@pytest.mark.parametrize(("kind", "how"), _UNRECEIPTED)
+def test_own_deadline_per_call_with_no_receipt_counts_from_the_asking(
+    kind: Kind, how: str
+) -> None:
+    """The queue is not known without a receipt, so it counts: never later than from the sending."""
+    loop, calls = _unreceipted(kind, how, queue=QUEUE)
+    asked = max(loop.sent_at(c) for c in calls) - timedelta(seconds=QUEUE)
+
+    loop.tick_at(asked + timedelta(seconds=LIMIT))
+
+    assert not any(loop.pending(c) for c in calls)
+
+
+def test_own_deadline_per_call_takes_a_receipt_that_comes_after_a_tick() -> None:
+    """A late receipt still moves the start from the asking to the sending."""
+    loop, calls = _unreceipted("model", "reply", queue=QUEUE)
+    loop.tick_at(loop.sent_at(calls[0]) + timedelta(seconds=1))
+    for receipt in loop.bus.held:
+        loop.take(loop.bus.deliver(receipt))
+
+    loop.tick_at(loop.sent_at(calls[0]) + timedelta(seconds=LIMIT - 1))
+
+    assert all(loop.pending(c) for c in calls)
+
+
+def test_own_deadline_per_call_reads_a_row_written_without_the_time_of_asking() -> None:
+    """A row of an earlier release has no such key: it is read, not refused."""
+    loop, calls = _started("model")
+    row = json.loads(loop.bus.rows[job_key_of(RUN_ID)])
+    for call in row["run"]["pending"].values():
+        del call["asked_at"]
+    loop.bus.rows[job_key_of(RUN_ID)] = json.dumps(row)
+
+    loop.tick_at(loop.sent_at(calls[0]) + timedelta(seconds=1))
+
+    assert loop.stored().run is not None
+    assert all(loop.pending(c) for c in calls)
+    assert not [m for m in loop.sent if isinstance(m, ModelGenerationEnded)]

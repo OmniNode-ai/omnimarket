@@ -180,6 +180,16 @@ def ran_out(since: datetime, at: datetime, limit_seconds: int) -> bool:
     return (at - since).total_seconds() >= limit_seconds
 
 
+def counts_from(call: ModelPendingCall) -> datetime | None:
+    """The one time a call's limit counts from: its sending, else when the loop asked for it.
+
+    The receipt of the sending may be on its way or lost. The asking is known from the message that
+    made the call and is never after the sending, so no late reply passes and no lost receipt lengthens
+    the wait. A run stored without either counts from the first tick that saw the call.
+    """
+    return call.sent_at or call.asked_at or call.waiting_since
+
+
 def overdue_calls(
     waiting: Mapping[str, datetime | None], now: datetime, limit_seconds: int
 ) -> tuple[list[str], list[str]]:
@@ -1164,8 +1174,9 @@ def _digest(text: str) -> str:
 class _Run:
     """One transition: a mutable copy of the state and what it sends."""
 
-    def __init__(self, state: ModelGenerationState) -> None:
+    def __init__(self, state: ModelGenerationState, at: datetime | None = None) -> None:
         self.base = state
+        self.at = at
         self.contract = state.contract
         self.specs = state.contract.functions()
         self.part_index = state.part_index
@@ -1272,9 +1283,10 @@ class _Run:
             emitted_at=self.now,
         )
         self.pending[str(correlation_id)] = call.model_copy(
-            update={"delegation": request}
+            update={"delegation": request, "asked_at": self.at}
         )
-        part = self.contract.parts[self.part_index].name
+        # A whole ask names no function: its part is the one whose functions it asks for.
+        part = self.part_of(function or self.whole_names()[0])
         self.emissions.append(request)
         self.emissions.append(
             ModelGenerationTaskRequested(
@@ -1321,7 +1333,7 @@ class _Run:
             type_sources=types,
         )
         self.pending[str(correlation_id)] = call.model_copy(
-            update={"test_run": request}
+            update={"test_run": request, "asked_at": self.at}
         )
         self.emissions.append(request)
 
@@ -1351,6 +1363,7 @@ class _Run:
             gate=_gate_key(EnumGenerationLevel.FUNCTION, _IMPORTS),
             imports=True,
             test_run=request,
+            asked_at=self.at,
         )
         self.emissions.append(request)
 
@@ -2428,16 +2441,16 @@ class _Run:
                 update={"correlation_id": correlation_id}
             )
             self.pending[str(correlation_id)] = again.model_copy(
-                update={"test_run": request}
+                update={"test_run": request, "asked_at": self.at}
             )
             self.emissions.append(request)
 
     def on_tick(self, now: datetime) -> None:
         """End the wait of the calls past the stored time; stamp those with no send time."""
-        self.now = now
+        self.now = self.at = now
         limit = self.base.limits.max_call_wait_seconds
         to_stamp, expired = overdue_calls(
-            {key: c.sent_at or c.waiting_since for key, c in self.pending.items()},
+            {key: counts_from(c) for key, c in self.pending.items()},
             now,
             limit,
         )
@@ -2458,7 +2471,7 @@ class _Run:
 
     def missed(self, call: ModelPendingCall, arrived_at: datetime | None) -> bool:
         """Whether a reply came after the deadline of its call, whatever any tick saw."""
-        since = call.sent_at or call.waiting_since
+        since = counts_from(call)
         limit = self.base.limits.max_call_wait_seconds
         return bool(since and arrived_at and ran_out(since, arrived_at, limit))
 
@@ -2661,7 +2674,7 @@ class HandlerFunctionGenerationReducer:
         if state is not None and state.outcome is None and (reason := state.distrust()):
             return self._refuse_stored(state, reason)
         if isinstance(message, ModelGenerationRunRequest):
-            return self._start(state, message, request.limits)
+            return self._start(state, message, request.limits, request.arrived_at)
         if state is None or state.outcome is not None:
             return ModelGenerationReduceOutput(state=state, dropped="no open run")
         if isinstance(message, ModelRuntimeTick | ModelGenerationCheckDue):
@@ -2701,7 +2714,7 @@ class HandlerFunctionGenerationReducer:
                 )
         elif call.delegation is None:
             return ModelGenerationReduceOutput(state=state, dropped="not a model call")
-        run = _Run(state)
+        run = _Run(state, request.arrived_at)
         del run.pending[str(message.correlation_id)]
         if run.missed(call, request.arrived_at):
             if isinstance(message, ModelDelegationResult):
@@ -2759,6 +2772,7 @@ class HandlerFunctionGenerationReducer:
         state: ModelGenerationState | None,
         message: ModelGenerationRunRequest,
         limits: ModelFunctionGenerationOverlay | None,
+        admitted_at: datetime | None,
     ) -> ModelGenerationReduceOutput:
         if state is not None:
             # The digest of a state this code does not trust is not comparable; its run id is.
@@ -2789,7 +2803,8 @@ class HandlerFunctionGenerationReducer:
                 emitted_at=message.emitted_at,
                 limits=limits,
                 frame_source=message.frame_source,
-            )
+            ),
+            admitted_at,
         )
         if gap := message.contract.call_without_value():
             run.close(
@@ -2974,6 +2989,7 @@ class HandlerFunctionGenerationReducer:
         )
         if isinstance(request, ModelGenerationRunAdmitted):
             message, limits = request.request, request.limits
+            arrived_at = request.admitted_at
         elif isinstance(request, ModelGenerationReplyArrived):
             message, arrived_at = request.reply, request.arrived_at
         else:

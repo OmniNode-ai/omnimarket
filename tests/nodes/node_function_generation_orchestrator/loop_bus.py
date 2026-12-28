@@ -85,6 +85,7 @@ class LoopBus:
 
     ``now`` is the clock of the orchestrator. A state event waits ``queue_seconds`` before it is sent,
     and ``sent_record`` holds, per call, the moment its command left the loop, read from no stored state.
+    With ``hold_receipts`` the send receipts are kept in ``held`` and never reach the reducer by themselves.
     """
 
     def __init__(self, page_size: int = 50, start: datetime | None = None) -> None:
@@ -92,6 +93,8 @@ class LoopBus:
         self.now = start or AT
         self.queue_seconds = 0
         self.sent_record: dict[UUID, datetime] = {}
+        self.hold_receipts = False
+        self.held: list[ModelGenerationCallSent] = []
         self.page_size = page_size
         self.lose_writes: list[str] = []
         self.writes: list[str] = []
@@ -167,7 +170,7 @@ class LoopBus:
                 self.now += timedelta(seconds=self.queue_seconds)
                 for sent in self._orchestrator.handle(item):
                     if isinstance(sent, ModelGenerationCallSent):
-                        queue.append(sent)
+                        (self.held if self.hold_receipts else queue).append(sent)
                         continue
                     if isinstance(sent, ModelDelegationRequest | ModelTestRunRequest):
                         self.sent_record[sent.correlation_id] = self.now

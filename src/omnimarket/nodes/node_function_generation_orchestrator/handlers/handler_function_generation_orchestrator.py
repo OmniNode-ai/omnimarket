@@ -95,7 +95,11 @@ class HandlerFunctionGenerationOrchestrator:
 
     def handle(self, request: _Request) -> list[BaseModel]:
         if isinstance(request, ModelGenerationRunRequest):
-            return [ModelGenerationRunAdmitted(request=request, limits=self._limits())]
+            return [
+                ModelGenerationRunAdmitted(
+                    request=request, limits=self._limits(), admitted_at=self._clock()
+                )
+            ]
         if isinstance(request, ModelGenerationAnswered):
             return [
                 ModelGenerationReplyArrived(arrived_at=self._clock(), answered=request)

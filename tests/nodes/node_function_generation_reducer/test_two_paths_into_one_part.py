@@ -17,6 +17,7 @@ from omnimarket.models.function_generation import (
     TYPE_CHECK,
     EnumRunOutcome,
     ModelGenerationContract,
+    ModelGenerationTaskRequested,
     ModelTestRunRequest,
 )
 from omnimarket.nodes.node_function_generation_reducer.handlers import (
@@ -272,3 +273,61 @@ def test_two_paths_into_one_part_a_whole_answer_stales_the_shared_part(
         if isinstance(e, ModelTestRunRequest) and e.level.value == "part"
     ]
     assert asked == ["p_base"]
+
+
+def _announced(
+    data: dict[str, Any], wrong: dict[str, str], silent: Sequence[int] = ()
+) -> list[tuple[str, str]]:
+    """(function, part) of every task event of one run; ``silent`` asks get an answer refused."""
+    calls = DIAMOND
+    run = Run()
+    out = proofs(run, run.feed(request_for(data)))
+    seen: list[tuple[str, str]] = []
+    queue: list[tuple[str, Any]] = []
+    tests = run.tests(out)
+    while True:
+        queue.extend(run.tasks(out).items())
+        seen.extend(
+            (e.function, e.part)
+            for e in out.emissions
+            if isinstance(e, ModelGenerationTaskRequested)
+        )
+        if run.ended() or not (tests or queue):
+            return seen
+        if tests:
+            out = run.feed(run_tests(tests.pop(0)))
+        else:
+            name, task = queue.pop(0)
+            body = wrong.pop(name) if name in wrong else _body(name, calls, ())
+            asks = sum(1 for function, _ in seen if function == name)
+            out = run.answer(
+                task, "" if (name, asks) in {("base", i) for i in silent} else body
+            )
+        tests.extend(run.tests(out))
+
+
+def test_two_paths_into_one_part_a_later_ask_names_the_part_of_its_function() -> None:
+    """A repair and its second asking, after the loop has moved on to the last part."""
+    seen = _announced(_data(DIAMOND), {"base": _BASE_CRASHES}, silent=(2,))
+    assert [part for function, part in seen if function == "base"] == ["p_base"] * 3
+    assert all(part == f"p_{function}" for function, part in seen)
+
+
+def test_two_paths_into_one_part_a_whole_ask_names_the_part_it_asks_for() -> None:
+    """The one ask for a whole part, and its second asking, with the loop on the last part."""
+    played = Played(DIAMOND)
+    assert played.run.state is not None
+    state = played.run.state.model_copy(update={"outcome": None, "pending": {}})
+    again = reducer_module._Run(state)
+    gate = again.gates["part:p_base"].model_copy(update={"history": ("v1#part_base",)})
+    again.put_gate(gate)
+
+    again.start_whole(gate, "base")
+    (call,) = again.pending.values()
+    again.pending.clear()
+    again.unserved(call, "the call ended without an answer")
+
+    parts = [
+        e.part for e in again.emissions if isinstance(e, ModelGenerationTaskRequested)
+    ]
+    assert parts == ["p_base", "p_base"]
