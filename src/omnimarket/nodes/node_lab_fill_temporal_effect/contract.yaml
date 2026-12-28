@@ -62,6 +62,14 @@ handler_routing:
       handler:
         name: HandlerStartLookCount
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_start_look_count
+    - operation: second_reader_asked
+      handler:
+        name: HandlerSecondReaderAsked
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_second_reader_asked
+    - operation: second_reader_pass
+      handler:
+        name: HandlerSecondReaderPass
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_second_reader_pass
     - operation: place_line
       handler:
         name: HandlerLanePlacement
@@ -230,8 +238,9 @@ lane_queue:
     window_seconds: 30
     line_host: lab
     record_command: "onex ticket record-reading"
-  # A draft whose lane asked for a second reader becomes one line per head (OMN-27838): the plan step reads the MSG and
-  # TERMINAL rows of the lookback that carry the words, over the lane_rows command, and loads the line through the same load.
+  # A draft whose lane asked for a second reader, or ended READY, becomes one line per head (OMN-27838): the plan step reads
+  # the MSG and TERMINAL rows of the lookback that carry the words or a result cell, over the lane_rows command, and loads the
+  # line through the same load.
   # How far back the read looks and how many lines a pass may load are operating limits, held only by the settings store's
   # second_reader_limits record (lookback_seconds, max_lines_per_pass). With no record the pass loads no reading line and
   # says so. Set both at once: onex settings set second_reader_limits document
@@ -241,6 +250,17 @@ lane_queue:
     phrase: wants a second reader
     limits_overlay: second_reader_limits
     line_host: lab
+    # A writer that ends READY needs no words: a TERMINAL carrying pr=, head= and only the ready value in these result
+    # cells asks too, once it is bound to a CLAIM of new or continued work, and the not-ready value of the same head
+    # withdraws the request. A CLAIM with no work kind asks only if it carries the named cell, and a lane whose name ends
+    # with the suffix is a reader, whose ending never asks. The same lookback and stored limit hold.
+    ready_endings:
+      cells: [rsd-check, rsd-handover]
+      ready: READY
+      not_ready: NOT-READY
+      claim_work_kinds: [continuation]
+      claim_cell_without_work_kind: delivers
+      reader_lane_suffix: "-v"
   # The append command of a line that ends refused: the step environment's command_env, the host's name (the unit's own, else the
   # machine's), and the lane the append is made as. The STATUS row names the line, never this lane.
   ledger_append:

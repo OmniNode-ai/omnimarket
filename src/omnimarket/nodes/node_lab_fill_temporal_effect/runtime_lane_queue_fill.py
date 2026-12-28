@@ -25,6 +25,9 @@ queue-read      print the count per state and, with ``--reasons``, the reason of
 queue-retire-gone-prs
                 close each waiting line whose pull request merged (done) and refuse each whose request closed, the plan step's
                 own read; ``--dry-run`` names them and writes nothing, ``--state-file`` reads another PR watcher state
+queue-second-readers
+                ``--dry-run``, required: count the second-reader lines of every waiting head, and the number a pass would
+                load under the stored limit; loads and settles nothing
 queue-retire    ``--lane`` one stored line, ``--reason`` what replaced it: end it refused as ``retired: <reason>``; a name
                 not stored, a done line and a line a lane holds claimed are refused; ``--dry-run`` changes no line
 
@@ -104,6 +107,12 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_alrea
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_empty_endings import (
     HandlerQueueEmptyEndings,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_second_reader_asked import (
+    HandlerSecondReaderAsked,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_second_reader_pass import (
+    HandlerSecondReaderPass,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ALREADY_MET_REASON_PREFIX,
     BLOCKED_LANE_KEY,
@@ -135,10 +144,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_reading_lines import (
     owed_reading_lines,
-)
-from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_second_reader_lines import (
-    head_accepted,
-    second_reader_lines,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     RESEND_REFUSED,
@@ -201,10 +206,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings i
     ModelOwedReadingsSettings,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
-    ModelSecondReaderDraft,
     ModelSecondReaderLimits,
-    ModelSecondReaderRequest,
-    ModelSecondReaderRow,
+    ModelSecondReaderPassRequest,
+    ModelSecondReaderPassResult,
 )
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     CommandLedgerAppender,
@@ -224,6 +228,7 @@ VERBS = (
     "queue-scope",
     "queue-retire-gone-prs",
     "queue-retire",
+    "queue-second-readers",
 )
 EXIT_INPUT_UNAVAILABLE = 69
 #: A line the queue refuses at load: the text names each line and its fix, and none of the file is stored.
@@ -1004,16 +1009,21 @@ def _status_rows(
     until: datetime,
     kinds: Sequence[str] = ("STATUS",),
     term: str = _STATUS_CELL,
+    lanes: Sequence[str] = (),
+    omitted: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """The rows of a window that carry ``term`` (by default the STATUS rows with a ``status=`` cell), read page by page.
 
     A page over the byte bound is asked again smaller. A range that no page size can read is read as two halves, down to
-    one second; a second still too large is left out and named on stderr, so it never refuses the pass.
+    one second; a second still too large is left out and named on stderr, so it never refuses the pass. A caller that
+    must know the rows are whole passes ``omitted``, which takes the second of each range left out.
     """
     query = {
         **_window_query(since, until, kinds),
         "term": term,
     }
+    if lanes:
+        query["lanes"] = list(lanes)
     page_size = int(config["row_limit"])
     rows: list[dict[str, Any]] = []
     cursor: str | None = None
@@ -1025,7 +1035,9 @@ def _status_rows(
             answer = _ask(config, argv, paged)
         except _AnswerTooLargeError as exc:
             if exc.over_rows or page_size <= 1:
-                return _status_halves(config, argv, since, until, exc, kinds, term)
+                return _status_halves(
+                    config, argv, since, until, exc, kinds, term, lanes, omitted
+                )
             page_size = max(1, min(exc.offered or page_size // 2, page_size - 1))
             continue
         rows.extend(answer["rows"])
@@ -1042,6 +1054,8 @@ def _status_halves(
     refused: LaneQueueInputError,
     kinds: Sequence[str],
     term: str,
+    lanes: Sequence[str],
+    omitted: list[str] | None,
 ) -> list[dict[str, Any]]:
     # Both bounds of a ledger read are inclusive and rows are stamped to the second, so the halves share no second.
     first, last = int(since.timestamp()), int(until.timestamp())
@@ -1049,6 +1063,8 @@ def _status_halves(
         sys.stderr.write(
             f"lane-rows: {','.join(kinds)} rows of {_stamp(since)} not read: {refused}\n"
         )
+        if omitted is not None:
+            omitted.append(_stamp(since))
         return []
     middle = (first + last) // 2
     return [
@@ -1061,6 +1077,8 @@ def _status_halves(
             datetime.fromtimestamp(high, UTC),
             kinds,
             term,
+            lanes,
+            omitted,
         )
     ]
 
@@ -2074,97 +2092,31 @@ def queue_second_reader_lines(
     lanes_window: tuple[datetime, datetime],
     *,
     limits_store: ProtocolOverlayStore | None = None,
-) -> tuple[str, ...]:
-    """Load one line for each draft whose lane asked for a second reader, once per head (OMN-27838).
-
-    Answers why a change that asked loaded no line, where its head could not be read.
-    """
-    declared = config["second_reader_lines"]
-    state = config["pr_state"]
-    clone_root = Path(str(state["clone_root"]))
-    timeout = int(state["git_timeout_seconds"])
-    rows_config = config["lane_rows"]
-    argv = [
-        *shlex.split(env.get(str(rows_config["command_env"]), "")),
-        *map(str, rows_config["command_args"]),
-    ]
-    lanes_since, until = lanes_window
-    phrase = str(declared["phrase"])
-    watcher = env.get(WATCHER_STATE_ENV, "").strip() or str(state["watcher_state"])
-    prs = json.loads(Path(watcher).read_text(encoding="utf-8"))["prs"]
-    drafts = {
-        pr: ModelSecondReaderDraft.model_validate(record.get("facts") or {})
-        for pr, record in prs.items()
-    }
-    # No open draft, no one can be waiting: the ledger is not read.
-    if not any(d.draft and d.state.upper() == "OPEN" for d in drafts.values()):
-        return ()
-    limits = read_second_reader_limits(
-        str(declared["limits_overlay"]), env, store=limits_store
-    )
-    since = until - timedelta(seconds=limits.lookback_seconds)
-    asking = _status_rows(
-        rows_config, argv, since, until, ("MSG", "TERMINAL"), str(declared["term"])
-    )
-
-    @functools.cache
-    def claims() -> tuple[tuple[str, str, datetime], ...]:
-        return tuple(
-            (str(row["row_lane"]), cells.get("pr", ""), _row_time(row))
-            for row in _status_rows(
-                rows_config, argv, lanes_since, until, ("CLAIM",), "pr="
-            )
-            for cells in [_cells(row)]
+    dry_run: bool = False,
+) -> ModelSecondReaderPassResult:
+    """Load one line for each draft whose lane asked for a second reader or ended READY, once per head (OMN-27838)."""
+    decision, handler = HandlerSecondReaderAsked(), HandlerSecondReaderPass()
+    return handler.handle(
+        ModelSecondReaderPassRequest(
+            config=config,
+            queue=queue,
+            env=env,
+            now=now,
+            lanes=lanes,
+            lanes_window=lanes_window,
+            limits_store=limits_store,
+            dry_run=dry_run,
+            read_rows=_status_rows,
+            read_limits=read_second_reader_limits,
+            load=load_text,
+            decide=decision.handle,
+            row_time=_row_time,
+            read_error=LaneQueueInputError,
+            ended_states=(STATE_DONE, STATE_REFUSED),
+            watcher_env=WATCHER_STATE_ENV,
+            settled_prefix=SECOND_READER_PREFIX,
         )
-
-    def queued(pr: str) -> str:
-        for lane, row in queue.rows().items():
-            if row.get("state") in (STATE_DONE, STATE_REFUSED):
-                continue
-            cells = (queue.document(lane) or "").split("\t")
-            if len(cells) > 4 and cells[4] == pr:
-                return lane
-        return ""
-
-    def held(pr: str, asker: str) -> str:
-        if any(claim.lane == asker for claim in lanes.open_claims):
-            return asker
-        for lane, named, at in claims():
-            ended = lanes.terminal_at.get(lane)
-            if named.rpartition("/")[2] == pr and (ended is None or ended < at):
-                return lane
-        return queued(pr)
-
-    result = second_reader_lines(
-        ModelSecondReaderRequest(
-            rows=tuple(ModelSecondReaderRow.model_validate(row) for row in asking),
-            drafts=drafts,
-            read_at=now(),
-            max_lines=limits.max_lines_per_pass,
-            phrase=phrase,
-            line_host=str(declared["line_host"]),
-        ),
-        head_delivers_reader(env, clone_root, timeout, watcher),
-        head_accepted(clone_root, timeout),
-        held=held,
-        settled=lambda key: queue.document(SECOND_READER_PREFIX + key) is not None,
     )
-    if result.lines:
-        _, refused = load_text(
-            config,
-            queue,
-            env,
-            now,
-            "".join(f"{each.raw}\n" for each in result.lines),
-        )
-        for each_refused in refused:
-            sys.stderr.write(
-                f"lane-queue SECOND-READER-REFUSED {each_refused.reason}\n"
-            )
-    # A refused line has its own ledger row; it is settled too, so a head is answered once.
-    for line in result.lines:
-        queue.put_document(SECOND_READER_PREFIX + line.key, line.lane)
-    return result.unread
 
 
 def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
@@ -2184,6 +2136,8 @@ def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
     if verb == "queue-retire-gone-prs":
         parser.add_argument("--dry-run", action="store_true")
         parser.add_argument("--state-file")
+    if verb == "queue-second-readers":
+        parser.add_argument("--dry-run", action="store_true", required=True)
     if verb == "queue-retire":
         parser.add_argument("--lane", required=True)
         parser.add_argument("--reason", required=True)
@@ -2268,6 +2222,24 @@ def _answer(
     limits_store: ProtocolOverlayStore | None = None,
 ) -> str:
     bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
+    if args.verb == "queue-second-readers":
+        until = now()
+        since = until - timedelta(seconds=bounds.claim_lookback_seconds)
+        # No cache is given: a dry pass writes nothing to the shared store.
+        lanes = lane_rows(config["lane_rows"], since, until, env)
+        result = queue_second_reader_lines(
+            config,
+            queue,
+            env,
+            now,
+            lanes,
+            (since, until),
+            limits_store=limits_store,
+            dry_run=True,
+        )
+        for why in result.unread:
+            sys.stderr.write(f"lane-queue SECOND-READER-UNREAD {why}\n")
+        return f"eligible {result.eligible}, would load {result.would_load}"
     if args.verb == "queue-plan":
         placer = env.get(ENV_STEP_KEY, "").rpartition("/")[0]
         if not placer:
@@ -2321,7 +2293,7 @@ def _answer(
                 lanes,
                 (since, until),
                 limits_store=limits_store,
-            )
+            ).unread
         except (
             LaneQueueError,
             LaneQueueInputError,

@@ -1,0 +1,155 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Which ledger rows ask for a second reader of a draft (OMN-27838).
+
+Two kinds of row ask. A MSG or TERMINAL that carries the request words asks, with or without a CLAIM, as ``asked`` reads
+it. A writer's TERMINAL that carries ``pr=``, ``head=`` and only READY result cells asks too, once it is bound to the
+writer's own CLAIM of new or continued work; it is handed on as the same row with the words appended. A NOT-READY ending
+of the same head withdraws the standing request. The newest request of a change wins. A CLAIM never asks. Pure.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from datetime import UTC, datetime
+
+from omnimarket.enums.enum_closing_refusal import EnumClosingRefusal
+from omnimarket.models.model_closing_row import ModelClaimStart, ModelClosingFacts
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_second_reader_lines import (
+    asked,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
+    ModelSecondReaderAskedRequest,
+    ModelSecondReaderAskedResult,
+    ModelSecondReaderReadyEndings,
+    ModelSecondReaderRow,
+)
+from omnimarket.nodes.node_rsd_arm_outcomes_compute.handlers.closing_rows import (
+    decide_closing_row,
+)
+
+_PR_CELL = re.compile(r"(?:[\w.-]+/)?([A-Za-z][\w.-]*#\d+)")
+_HEAD_CELL = re.compile(r"[0-9a-f]{7,40}")
+_TICKET = re.compile(r"OMN-\d+")
+_CLAIM_NAME_CELLS = ("closes-CLAIM", "closes-claim", "closes")
+
+
+class _Row:
+    """A ledger row: its stamp, type, cells (the first of a name wins) and every name of the CLAIM it closes."""
+
+    def __init__(self, row: ModelSecondReaderRow) -> None:
+        self.row = row
+        parts = row.raw_row.strip().split(" | ")
+        self.stamp, self.kind = parts[0], parts[1] if len(parts) > 1 else ""
+        self.cells: dict[str, str] = {}
+        names: list[str] = []
+        for part in parts[2:]:
+            key, found, value = part.strip().partition("=")
+            if found and " " not in key:
+                self.cells.setdefault(key, value.strip())
+                if key in _CLAIM_NAME_CELLS:
+                    names.append(value.strip())
+        self.names = tuple(names)
+        self.lane = self.cells.get("lane") or self.cells.get("from", "") or row.row_lane
+        listed = self.cells.get("tickets") or self.cells.get("ticket", "")
+        self.tickets = frozenset(
+            t for t in (c.strip() for c in listed.split(",")) if _TICKET.fullmatch(t)
+        )
+
+    def order(self) -> tuple[str, int]:
+        """A CLAIM goes before an ending of its own second, so the two can bind."""
+        return self.stamp, 0 if self.kind == "CLAIM" else 1
+
+    def at(self) -> datetime:
+        return datetime.strptime(self.stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+
+
+def _bound(rows: list[_Row], covers_from: datetime) -> dict[int, _Row]:
+    """The CLAIM each TERMINAL ends, by the TERMINAL's place; no CLAIM is used twice."""
+    starts: dict[str, list[ModelClaimStart]] = defaultdict(list)
+    ends: dict[int, _Row] = {}
+    for index, row in enumerate(rows):
+        run = row.cells.get("run", "")
+        if row.kind == "CLAIM" and row.tickets:
+            starts[row.lane].append(
+                ModelClaimStart(row=index, at=row.at(), tickets=row.tickets, run=run)
+            )
+        elif row.kind == "TERMINAL":
+            facts = ModelClosingFacts(
+                at=row.at(),
+                lane=row.lane,
+                tickets=row.tickets,
+                run=run,
+                names=row.names,
+            )
+            verdict = decide_closing_row(facts, starts[row.lane], covers_from)
+            if not isinstance(verdict, EnumClosingRefusal):
+                ends[index] = rows[verdict.row]
+                starts[row.lane][starts[row.lane].index(verdict)] = verdict.model_copy(
+                    update={"closed": True}
+                )
+    return ends
+
+
+def _writers_claim(claim: _Row, endings: ModelSecondReaderReadyEndings) -> bool:
+    """A CLAIM of new or continued work, and not a reader's."""
+    if claim.lane.endswith(endings.reader_lane_suffix):
+        return False
+    kind = claim.cells.get("work-kind", "")
+    if kind:
+        return kind in endings.claim_work_kinds
+    return bool(claim.cells.get(endings.claim_cell_without_work_kind))
+
+
+class HandlerSecondReaderAsked:
+    """The standing request of each change."""
+
+    def handle(
+        self, request: ModelSecondReaderAskedRequest
+    ) -> ModelSecondReaderAskedResult:
+        endings = request.ready_endings
+        # One delivery read twice is one row.
+        rows = sorted(
+            {row.raw_row: _Row(row) for row in request.rows}.values(), key=_Row.order
+        )
+        ends = _bound(rows, request.covers_from)
+        asking: dict[str, ModelSecondReaderRow] = {}
+        heads: dict[str, str] = {}
+        unbound: dict[str, str] = {}
+        for index, row in enumerate(rows):
+            if row.kind not in ("MSG", "TERMINAL"):
+                continue
+            said = row.row
+            if row.kind == "TERMINAL":
+                results = [
+                    words[0]
+                    for name in endings.cells
+                    if (words := row.cells.get(name, "").split())
+                ]
+                named = _PR_CELL.fullmatch(row.cells.get("pr", ""))
+                head = row.cells.get("head", "")
+                pr = named[1] if named and _HEAD_CELL.fullmatch(head) else ""
+                if endings.not_ready in results:
+                    standing = heads.get(pr, "")
+                    if standing and (
+                        standing.startswith(head) or head.startswith(standing)
+                    ):
+                        del asking[pr], heads[pr]
+                    continue
+                if endings.cells_ask and pr and set(results) == {endings.ready}:
+                    claim = ends.get(index)
+                    if claim is None:
+                        unbound[pr] = (
+                            f"a READY ending of lane {row.lane} is bound to no CLAIM"
+                        )
+                    elif _writers_claim(claim, endings):
+                        said = said.model_copy(
+                            update={"raw_row": f"{said.raw_row} | {request.phrase}"}
+                        )
+            for change, (head, _, _) in asked((said,), request.phrase).items():
+                asking[change], heads[change] = said, head
+        return ModelSecondReaderAskedResult(asking=asking, unbound=unbound)
+
+
+__all__ = ["HandlerSecondReaderAsked"]
