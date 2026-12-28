@@ -15,12 +15,19 @@ saying so.
 Every dependency is injected: the pool, the overlay (``None`` when it could not be read on this
 host), the marks source, the local copy's write time and the clock. No result carries a token:
 labels, counts and states only.
+
+The status verb can run where nothing names the overlay (a non-login shell); the contract's
+``overlay.declared_place`` says how the registry root is read off the venv the command runs from.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime
+from importlib import resources
+from pathlib import Path
+
+import yaml
 
 from omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_claude_token_pool import (
     HandlerClaudeTokenPool,
@@ -36,6 +43,7 @@ from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_po
 )
 from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_rotation import (
     ModelRotationMarksRead,
+    ModelRotationMarksSource,
     ModelRotationOverlay,
 )
 from omnimarket.nodes.node_claude_token_pool_effect.protocols.protocol_rotation_ports import (
@@ -72,6 +80,29 @@ class HandlerClaudeTokenPoolStatusView:
         self._now = now
         #: Where each host's tick says which label its login is; ``None`` places no host on any label.
         self._board = login_board
+
+    @staticmethod
+    def dial_target(host: str, source: ModelRotationMarksSource) -> str | None:
+        """What ``host`` dials the marks source by; ``None`` when it is the source and reads in place."""
+        address = (source.ssh_target or "").split(".", 1)[0]
+        return None if host in (source.host, address) else source.ssh_target
+
+    @staticmethod
+    def declared_place_environ(command_prefix: Path) -> dict[str, str]:
+        """The shared reader's whole input for a command that found no overlay: the registry root it runs from.
+
+        The registry root is the directory holding the dispatch venv ``command_prefix``; an interpreter that is
+        not that venv names no root, and the reader then finds nothing.
+        """
+        contract = resources.files(
+            "omnimarket.nodes.node_claude_token_pool_effect"
+        ).joinpath("contract.yaml")
+        place = yaml.safe_load(contract.read_text(encoding="utf-8"))["overlay"][
+            "declared_place"
+        ]
+        if command_prefix.name != place["dispatch_venv"]:
+            return {}
+        return {place["registry_root_env"]: str(command_prefix.parent)}
 
     def handle(self, request: ModelPoolStatusViewRequest) -> ModelPoolStatusViewResult:
         overlay = self._overlay
@@ -121,6 +152,17 @@ class HandlerClaudeTokenPoolStatusView:
     def _limited_of(pooled: ModelClaudeTokenPoolResult) -> tuple[str, ...]:
         return tuple(entry.label for entry in pooled.tokens if entry.limited)
 
+    @staticmethod
+    def _naming_limited(pooled: ModelClaudeTokenPoolResult) -> str:
+        """The pool's line, naming the limited labels too: it names the revoked ones and only counts these."""
+        limited = ",".join(
+            entry.label
+            for entry in pooled.tokens
+            if entry.limited and not entry.revoked
+        )
+        line = pooled.status_line
+        return f"{line} limited_labels={limited}" if limited else line
+
     def _from_local_pool(
         self, request: ModelPoolStatusViewRequest
     ) -> ModelPoolStatusViewResult:
@@ -136,7 +178,7 @@ class HandlerClaudeTokenPoolStatusView:
             limited=self._limited_of(status),
             revoked=status.revoked,
             challenged=status.challenged,
-            status_line=status.status_line,
+            status_line=self._naming_limited(status),
             **self._labels(request, status, f"basis=local_pool host={request.host}"),
         )
 
@@ -169,7 +211,7 @@ class HandlerClaudeTokenPoolStatusView:
             revoked=pooled.revoked,
             challenged=pooled.challenged,
             status_line=(
-                f"{pooled.status_line} marks=source:{source_host} "
+                f"{self._naming_limited(pooled)} marks=source:{source_host} "
                 f"marks_age_s={age_seconds}"
             ),
             **self._labels(

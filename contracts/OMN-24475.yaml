@@ -25,13 +25,15 @@ evidence_requirements:
 - kind: tests
   description: The status view, mark event and seam tests pass at the pushed head.
   command: uv run pytest tests/nodes/node_claude_token_pool_effect/test_status_view.py tests/nodes/node_claude_token_pool_effect/test_status_view_seam.py tests/nodes/node_claude_token_pool_effect/test_pool_mark_events.py tests/nodes/node_claude_token_pool_effect/test_pool_mark_event_diff.py -q -p no:randomly --no-cov
+delivers:
+- AC1
 emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-omn24475-ac1
-  description: 'AC1: a host off the overlay answers from the source marks; the old status of the same stale pool names the revoke the source cleared (failing control in the same file).'
+  description: 'AC1: a host off the overlay answers from the source marks; the old status of the same stale pool names the revoke the source cleared (failing control in the same file). With no overlay variable set, the status verb reads the registry root off the dispatch venv it runs from, finds the overlay clone beside it, and stays unsynced when none is there.'
   source: manual
   binds_ac:
   - AC1
