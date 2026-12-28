@@ -1,0 +1,40 @@
+from __future__ import annotations
+
+from pydantic import BaseModel, ConfigDict
+
+
+class TrayState(BaseModel):
+    """A record of the protocol."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    stock: int
+    sold: int = 0
+
+
+class TrayEvent(BaseModel):
+    """A record of the protocol."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: str
+    amount: int
+
+
+class TrayStep(BaseModel):
+    """A record of the protocol."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    state: TrayState
+    refused: bool
+    note: str
+
+
+class ModelTraySalesRequest(BaseModel):
+    """The declared input of the node."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    state: TrayState
+    event: TrayEvent

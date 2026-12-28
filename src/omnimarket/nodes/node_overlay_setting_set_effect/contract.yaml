@@ -82,7 +82,7 @@ settable_settings:
     loader_asserted: false
     key: hosts
     path: hosts
-    document_model: "omnimarket.nodes.node_host_installer_net_units.models.model_gpu_power_limits:ModelGpuPowerLimitsOverlay"
+    document_model: "omnimarket.models.model_gpu_power_limits:ModelGpuPowerLimitsOverlay"
     first_document: {}
   # OMN-17427: the Concord bridge's settings (namespace, images, delivery and reconnect times, backup). The node's contract
   # holds the defaults; the document holds only what differs from them.
@@ -93,6 +93,13 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_concord_bridge_overlay:ModelConcordBridgeOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28665: the bound on a whole repair question of the delegated test loop; no file of record holds it.
+  - overlay_id: node_delegated_test_loop_orchestrator
+    loader_asserted: false
+    key: question_max_bytes
+    path: question_max_bytes
+    document_model: "omnimarket.nodes.node_delegated_test_loop_orchestrator.models.model_delegated_test_loop:ModelLoopSettings"
+    first_document: {}
   # OMN-28225: the shared lab admission limits. They live only in the store, so the first ``document`` set creates the
   # record with all of them; after that one limit is set on its own.
   - overlay_id: node_host_capability_compute
@@ -164,6 +171,14 @@ settable_settings:
     key: drain_seconds
     path: drain_seconds
     document_model: "omnimarket.models.overlay_documents.model_runtime_shutdown_drain_overlay:ModelRuntimeShutdownDrainOverlay"
+    first_document: {}
+  # OMN-19355: how long a listener with no record in dispatch may go without a poll before the event bus restarts it,
+  # in seconds. The bus reads the record when it starts, and with none every listener keeps the poll interval bound.
+  - overlay_id: runtime_consumer_idle_bound
+    loader_asserted: false
+    key: idle_seconds
+    path: idle_seconds
+    document_model: "omnimarket.models.overlay_documents.model_runtime_consumer_idle_bound_overlay:ModelRuntimeConsumerIdleBoundOverlay"
     first_document: {}
   # OMN-19415: the connection limit of each pool that opens the shared database, one entry per service. A pool reads the
   # record when it opens and refuses with none. The first record is set as the whole ``document``, which is also how a new
@@ -296,6 +311,31 @@ settable_settings:
     path: max_lanes
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
     first_document: {}
+  # OMN-28003 AC15: the fill-tick's warning time in seconds. With the key absent the pass prints no QUEUE-LOW. Set it only
+  # once the readers carry it, as for the two keys above.
+  - overlay_id: lane_queue_limits
+    loader_asserted: false
+    key: queue_low_seconds
+    path: queue_low_seconds
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
+    first_document: {}
+  # OMN-26962: places of each run for the oldest free lines not marked P0. With the key absent there are none. Set it only
+  # once the readers carry it, as for the keys above.
+  - overlay_id: lane_queue_limits
+    loader_asserted: false
+    key: ordinary_places
+    path: ordinary_places
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
+    first_document: {}
+  # OMN-27838: how far back the lab fill reads for a second-reader request and how many lines one pass loads. The set
+  # value replaces the record whole and the model needs both keys. With no record the fill loads no reading line.
+  - overlay_id: second_reader_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader:ModelSecondReaderLimits"
+    first_document: {}
+    whole_document: true
   # OMN-27100: the landing order and each repository's ready limit. The store holds the only values; with no record the
   # ready limit writes nothing. The first ``document`` set creates the record; after that one value is set on its own.
   - overlay_id: landing_priority
@@ -332,6 +372,45 @@ settable_settings:
     key: lookback_seconds
     path: lookback_seconds
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_empty_endings:ModelEmptyEndingsSettings"
+    first_document: {}
+  # OMN-28621: the look at each job text before its start. Off until the record holds all four keys and enabled is true.
+  - overlay_id: lane_queue_start_look
+    loader_asserted: false
+    key: enabled
+    path: enabled
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_start_look:ModelStartLookSettings"
+    first_document: {}
+  - overlay_id: lane_queue_start_look
+    loader_asserted: false
+    key: max_text_bytes
+    path: max_text_bytes
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_start_look:ModelStartLookSettings"
+    first_document: {}
+  - overlay_id: lane_queue_start_look
+    loader_asserted: false
+    key: max_look_milliseconds
+    path: max_look_milliseconds
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_start_look:ModelStartLookSettings"
+    first_document: {}
+  - overlay_id: lane_queue_start_look
+    loader_asserted: false
+    key: max_rows_file_bytes
+    path: max_rows_file_bytes
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_start_look:ModelStartLookSettings"
+    first_document: {}
+  # OMN-28330: the most lines one fill pass loads for owed lab readings, and the age past which the closer's list loads
+  # none. No line is loaded until the record holds both keys.
+  - overlay_id: lane_queue_owed_readings
+    loader_asserted: false
+    key: max_lines_per_pass
+    path: max_lines_per_pass
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings:ModelOwedReadingsSettings"
+    first_document: {}
+  - overlay_id: lane_queue_owed_readings
+    loader_asserted: false
+    key: max_list_age_seconds
+    path: max_list_age_seconds
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings:ModelOwedReadingsSettings"
     first_document: {}
   # OMN-23477: how many on-demand job-log fills a lane may spend per window. The gateway reads the record on every
   # request; with no record its contract default holds.
@@ -506,6 +585,15 @@ settable_settings:
     key: overlay
     path: overlay
     document_model: "omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_daily:ModelDailyOverlay"
+    first_document: {}
+    whole_document: true
+  # OMN-28366: the off-site database copy's bucket, region, prefix, storage class and part size. The job reads the record from the
+  # store on every run and no file holds it, so the first ``document`` set creates it. No login and no key is a part of it.
+  - overlay_id: node_work_ledger_copy_effect_offsite
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_work_ledger_copy_effect.models.model_database_offsite_copy:ModelOffsiteOverlay"
     first_document: {}
     whole_document: true
   # OMN-28222: the Concord inbox check a session start creates: on or off, schedule, the skip while Concord pushes messages and
@@ -751,6 +839,21 @@ settable_settings:
     path: smallest_answer_tokens
     document_model: "omnimarket.models.delegation.model_smallest_answer:ModelSmallestAnswer"
     first_document: {}
+  # OMN-20636: the repository scope the PR handoff workflow applies to a request. The one source is the landing
+  # controller's scope file (skills/merge-sweep/sweep_scope.json); this record is a generated copy of it, written by
+  # --value-from-source with the file's hash, and nobody types it. With no record every handoff is refused (scope
+  # unread). The handoff orchestrator reads it at composition, so a set takes effect at the next runtime start, and a
+  # later edit of the file reaches the record only when it is written again. When the file moves into omnimarket
+  # (OMN-21328) the store record becomes the source.
+  - overlay_id: landing_scope
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.pr_handoff.model_pr_handoff_landing_scope:ModelPrHandoffLandingScopeOverlay"
+    first_document: {}
+    whole_document: true
+    source_file_keys: [out_of_scope, goal_admitted, goal_admitted_bot_branches]
+    source_digest_key: scope_file_sha256
   # OMN-26903: the landing worker's clock (wait bound, engine minimum, push reserve, start minimum, lease cap, re-stamp margin, push timeout, lane memory cap). The landing
   # controller and its workers read it from the store on every tick; with no record they run the measured defaults of their own reader. The
   # document is the whole overlay (six values, no default here), so the first set creates the record.
@@ -873,6 +976,16 @@ settable_settings:
     document_model: "omnimarket.models.ledger_rows_loader_overlay:ModelRowsLoaderOverlay"
     first_document: {}
     whole_document: true
+  # OMN-26609: the work ledger query node's rows window, with the longest window one read may cover (max_rows_window_days).
+  # The node reads the store's record before any file, when its process declares a store, and reads it when it starts. The
+  # overlay has a required key with no default, so the value is the whole document and the first set creates the record.
+  - overlay_id: node_work_ledger_query_effect
+    loader_asserted: false
+    key: rows_window
+    path: rows_window
+    document_model: "omnimarket.models.work_ledger_rows_window_overlay:ModelRowsWindowOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-19998 (RULING 2026-12-10T12:18:31Z): the repository variables the GitHub write node's repo_variable_set / repo_variable_get may
   # touch. The list is operational: a new variable is set here, never added to the overlay file (its bootstrap-only check refuses).
   # An entry may carry its value inline (`value`, no `source`). A set replaces the whole repo_variables block and is validated against
@@ -886,6 +999,12 @@ settable_settings:
   - overlay_id: node_github_repo_write_effect
     key: pr_label.allowed_labels
     path: pr_label/allowed_labels
+    document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteSettableOverlay"
+  # OMN-24623: the repository secrets a repo_secret_set write may set, each a repository, a secret name and a store
+  # reference; no value. A set replaces the whole list; a removal drops it, and the write node then refuses every name.
+  - overlay_id: node_github_repo_write_effect
+    key: repo_secret_sets
+    path: repo_secret_sets
     document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteSettableOverlay"
   # OMN-27927: logins whose comments count as the pull request's own; operational, so a new login is set here, never added to the overlay file.
   - overlay_id: node_github_repo_write_effect
@@ -917,6 +1036,14 @@ settable_settings:
     key: max_retained_wal_bytes
     path: max_retained_wal_bytes
     document_model: "omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby:ModelDbStandbySettings"
+  # OMN-28596: how long a Deployment may be short of ready copies before the lab alarm names it. The bound has no
+  # default; until it is set the condition is INDETERMINATE. It is the record's only key, so the first set writes the record.
+  - overlay_id: node_lab_alarm_deployment_not_ready
+    loader_asserted: false
+    key: max_not_ready_seconds
+    path: max_not_ready_seconds
+    document_model: "omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_deployment_not_ready:ModelDeploymentNotReadyBound"
+    first_document: {}
   # OMN-27589: node_branch_deploy_command_effect's settings are no longer settable. It deployed a branch to the Docker dev
   # copy, which is removed; a branch reaches the lab dev namespace through node_lab_rollout_scheduled_effect's branch deploy.
   # OMN-27327: the bus lane of the stability refresh serve tick. The reader lays the store's serve.bus_lane over the file's
@@ -1247,6 +1374,14 @@ settable_settings:
     document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer:ModelSprintCloserLimits"
     first_document: {}
     whole_document: true
+  # OMN-28496: the tickets a live run of the sprint closer may write for, each a whole ticket id. A live run writes nothing
+  # while the store has no record, so the first set creates it; an empty list approves nothing. The row holds no secret.
+  - overlay_id: sprint_closer_live_approval
+    loader_asserted: false
+    key: approved_ticket_ids
+    path: approved_ticket_ids
+    document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer:ModelSprintCloserLiveApproval"
+    first_document: {}
   # OMN-28279: where a code job publishes its planned and ended events (one of bus_lane and kafka_bootstrap) and how long a publish may
   # take. A store without the record publishes nothing, so the first ``document`` set creates it. The document holds no secret.
   - overlay_id: node_delegated_code_edit_orchestrator_events
@@ -1263,6 +1398,40 @@ settable_settings:
     key: document
     path: document
     document_model: "omnimarket.models.criterion_reading.model_recorded_check_run:ModelRecordedRunSettings"
+    first_document: {}
+    whole_document: true
+  # OMN-26906: where the closer reads the running build (namespace, one command word, expected workloads). Set whole.
+  # Its values must not be stored before the change that uses the expected workloads is merged. No file holds a value.
+  - overlay_id: sprint_closer_running_image
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer_running_image:ModelSprintCloserRunningImage"
+    first_document: {}
+    whole_document: true
+  # OMN-28340: the operating limits of the sprint closer and of the local Done gate. The set value replaces the record
+  # whole and the models need all their keys. A closer run, and a local Done gate run, stops while its record is unread.
+  - overlay_id: sprint_closer_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelSprintCloserRunLimits"
+    first_document: {}
+    whole_document: true
+  - overlay_id: dod_verify_gate_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelDodVerifyGateLimits"
+    first_document: {}
+    whole_document: true
+  # OMN-26167, OMN-28340: how long after a full copy of the integration projection the publisher sends the next one;
+  # between them a pass sends only its changed and removed rows. With no record every pass sends a full copy.
+  - overlay_id: integration_publish_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelIntegrationPublishLimits"
     first_document: {}
     whole_document: true
   # OMN-28343: the bar a judgement trial is read against. The set value replaces the record whole, and the model needs all
@@ -1493,6 +1662,14 @@ settable_settings:
     key: claude_client_version
     path: claude_client_version
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-18925: the slots of a shared model server that factory work never names (0 keeps none). A delegation in its caller's
+  # process and the deployed effect read it from this record; the first set creates the record where the store holds none.
+  - overlay_id: node_llm_delegation_call_effect
+    loader_asserted: false
+    key: customer_reserved_slots
+    path: customer_reserved_slots
+    document_model: "omnimarket.nodes.node_llm_delegation_call_effect.own_machine_settings:ModelOwnMachineSettings"
+    first_document: {}
   # OMN-18925: the two documents of the delegation completion rate reader (the day's failures without a clear reason): where it reads
   # and writes, and its window, words and bounds. The store holds no record of either until the first ``document`` set creates it.
   - overlay_id: node_delegation_completion_rate_effect

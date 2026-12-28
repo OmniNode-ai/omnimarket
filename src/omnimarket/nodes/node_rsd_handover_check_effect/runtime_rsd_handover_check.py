@@ -7,7 +7,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import math
-import subprocess
 import sys
 from importlib.resources import files
 from pathlib import Path
@@ -16,11 +15,16 @@ from typing import TYPE_CHECKING
 
 from omnibase_core.runtime.runtime_local import RuntimeLocal
 
+from omnimarket.handlers.declared_setting import declared_setting
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
+)
+from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
+    origin_url_of,
+    repository_of,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     EnumHandoverVerdict,
@@ -28,6 +32,7 @@ from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_c
     ModelRsdHandoverCheckPolicy,
     ModelRsdHandoverCheckRequest,
     ModelRsdHandoverCheckResult,
+    ModelRsdJobRecord,
     ModelRsdRepositoryChecks,
 )
 
@@ -77,17 +82,6 @@ def resolve_policy(
     return policy.model_copy(update={**update, "repositories": repositories})
 
 
-def repository_of(worktree: Path) -> str:
-    """The repository's name from its origin, so a worktree folder may have any name."""
-    done = subprocess.run(
-        ["git", "-C", str(worktree), "remote", "get-url", "origin"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return done.stdout.strip().rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
-
-
 def build_request(
     ticket: str,
     worktree: str,
@@ -97,6 +91,7 @@ def build_request(
 ) -> ModelRsdHandoverCheckRequest:
     """The command's request, with the settings resolved from the store and the contract."""
     settings = resolve_policy(policy or load_policy(), store)
+    names = settings.job_record
     root = Path(worktree).resolve()
     return ModelRsdHandoverCheckRequest(
         ticket=ticket,
@@ -112,6 +107,11 @@ def build_request(
         checks=settings.repositories.get(
             repository_of(root), ModelRsdRepositoryChecks()
         ),
+        job_record=ModelRsdJobRecord(
+            lane=declared_setting(names.lane_env),
+            host=declared_setting(names.host_env),
+        ),
+        origin_url=origin_url_of(root),
     )
 
 
@@ -157,9 +157,15 @@ def main(argv: list[str] | None = None) -> int:
         help="Replaces the time limit. The version 2 steps, a setting, carry it to a lab host, "
         "whose jobs declare no settings store.",
     )
+    parser.add_argument(
+        "--pr",
+        default="",
+        help="This change's own pull request, [owner/]repo#n; it wins over the CLAIM's pr= cell.",
+    )
     args = parser.parse_args(argv)
     try:
         request = build_request(args.ticket, args.worktree, args.base)
+        request = request.model_copy(update={"own_pull_request": args.pr})
         if args.time_limit_s is not None:
             request = ModelRsdHandoverCheckRequest.model_validate(
                 {**request.model_dump(), "time_limit_s": args.time_limit_s}

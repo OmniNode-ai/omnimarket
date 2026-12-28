@@ -20,7 +20,7 @@ from omnimarket.nodes.node_ledger_reconcile_compute.handlers import (
 pytestmark = pytest.mark.unit
 
 NOW = datetime(2026, 10, 6, 22, 0, tzinfo=UTC)
-LEDGER_NAME = "ROLLING_WORK_LEDGER.md"
+LEDGER_NAME = "work-ledger-rows"
 
 
 def ts(text: str) -> datetime:

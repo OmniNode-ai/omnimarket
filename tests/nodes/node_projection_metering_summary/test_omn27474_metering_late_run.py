@@ -47,6 +47,12 @@ _T0 = datetime(2026, 12, 21, 8, 0, tzinfo=UTC)
 class RlsRefusingStore(FakeStore):
     """The dev store: listing tenants under the lane's own tenant is refused."""
 
+    async def execute_in_transaction(
+        self, queries: list[tuple[str, tuple[Any, ...]]], *, tenant: str | None = None
+    ) -> None:
+        for query, params in queries:
+            await self.execute(query, *params, tenant=tenant)
+
     async def execute(
         self, sql: str, *params: Any, tenant: str | None = None
     ) -> list[dict[str, Any]]:
@@ -150,6 +156,15 @@ def test_l5_a_held_back_terminal_refresh_is_folded_by_the_next_schedule() -> Non
 
 def test_l6_a_database_outage_while_listing_tenants_still_fails_the_refresh() -> None:
     class DownStore(FakeStore):
+        async def execute_in_transaction(
+            self,
+            queries: list[tuple[str, tuple[Any, ...]]],
+            *,
+            tenant: str | None = None,
+        ) -> None:
+            for query, params in queries:
+                await self.execute(query, *params, tenant=tenant)
+
         async def execute(
             self, sql: str, *params: Any, tenant: str | None = None
         ) -> list[dict[str, Any]]:

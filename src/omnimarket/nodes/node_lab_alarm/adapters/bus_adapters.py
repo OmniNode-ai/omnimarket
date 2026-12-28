@@ -39,6 +39,7 @@ from omnimarket.models.model_github_gateway_io import (
 from omnimarket.models.scm import ModelScmTerminal, ModelScmTopics
 from omnimarket.models.work_ledger_query.model_work_ledger_query import (
     EnumWorkLedgerQueryKind,
+    ModelWorkLedgerLateWriter,
     ModelWorkLedgerQueryRequest,
     ModelWorkLedgerQueryResult,
 )
@@ -210,6 +211,27 @@ class BusProjectionNewest(BusQueryCaller):
             page_size=1,
             lines_only=True,
         )
+        result = self._answer(request, correlation_id)
+        if result.freshness is None or result.freshness.newest_row_ts is None:
+            return None
+        return result.freshness.newest_row_ts
+
+    def late_writers(
+        self, since: datetime, over_seconds: float
+    ) -> tuple[ModelWorkLedgerLateWriter, ...]:
+        correlation_id = uuid.uuid4()
+        request = ModelWorkLedgerQueryRequest(
+            correlation_id=correlation_id,
+            query=EnumWorkLedgerQueryKind.LATE_ROWS,
+            since=since,
+            stored_delay_over_seconds=over_seconds,
+        )
+        return self._answer(request, correlation_id).late_writers
+
+    def _answer(
+        self, request: ModelWorkLedgerQueryRequest, correlation_id: uuid.UUID
+    ) -> ModelWorkLedgerQueryResult:
+        """The query node's answer; a refusal or an unreadable answer is never an empty one."""
         terminal = self._call(request, correlation_id)
         if terminal.failed or terminal.payload.get("status") == "failed":
             raise ProjectionUnreadableError(
@@ -225,9 +247,7 @@ class BusProjectionNewest(BusQueryCaller):
             ) from exc
         if result.error:
             raise ProjectionUnreadableError(f"the query node answered: {result.error}")
-        if result.freshness is None or result.freshness.newest_row_ts is None:
-            return None
-        return result.freshness.newest_row_ts
+        return result
 
 
 __all__ = [

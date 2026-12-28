@@ -17,7 +17,7 @@ import uuid
 from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 import yaml
 
@@ -73,19 +73,20 @@ NODE = "node_delegation_check_probe_effect"
 EVENT_TYPE = "delegation_check.probe.completed"
 
 
-def contract_topics() -> tuple[str, ...]:
-    contract = yaml.safe_load(
+def _node_contract() -> dict[str, Any]:
+    document: dict[str, Any] = yaml.safe_load(
         (Path(__file__).parent.parent / "contract.yaml").read_text(encoding="utf-8")
     )
-    return tuple(str(t) for t in contract["event_bus"]["publish_topics"])
+    return document
+
+
+def contract_topics() -> tuple[str, ...]:
+    return tuple(str(t) for t in _node_contract()["event_bus"]["publish_topics"])
 
 
 def contract_fall_through() -> ModelFallThroughSettings | None:
     """The fall-through setting the node's contract declares (OMN-26043); None when the contract declares none."""
-    contract = yaml.safe_load(
-        (Path(__file__).parent.parent / "contract.yaml").read_text(encoding="utf-8")
-    )
-    declared = contract.get("fall_through")
+    declared = _node_contract().get("fall_through")
     return (
         None if declared is None else ModelFallThroughSettings.model_validate(declared)
     )
@@ -98,6 +99,10 @@ def _new_run_id(check_id: str, now: datetime) -> str:
 #: Checks that run a delegation through the responder chain: the serving tier must be the chain's pick (OMN-26043).
 CHAIN_ROUTED_CHECKS: Final[frozenset[str]] = frozenset(
     {"C13", "C14", "C15", "C16", "C28", "C30"}
+)
+#: Checks that carry the local ladder liveness clauses, as the node's contract declares them (OMN-18925).
+LADDER_LIVENESS_CHECKS: Final[frozenset[str]] = frozenset(
+    _node_contract()["ladder_liveness"]["checks"]
 )
 #: Checks that run under the tenant's own key: only the provider the tenant chose may answer.
 OWN_KEY_CHECKS: Final[frozenset[str]] = frozenset({"C29"})
@@ -180,7 +185,8 @@ class HandlerDelegationCheckProbe:
                 )
             resolution = resolve_chain(self._responders, self._reader.read)
             chain_tier = resolution.tier
-            ladder = grade_ladder_backends(resolution.attempts)
+            if request.check_id in LADDER_LIVENESS_CHECKS:
+                ladder = grade_ladder_backends(resolution.attempts)
             if self._chain_gateway is not None:
                 client = self._chain_gateway
         elif request.check_id in OWN_KEY_CHECKS:

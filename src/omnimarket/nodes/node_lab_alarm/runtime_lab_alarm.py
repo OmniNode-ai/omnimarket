@@ -403,9 +403,9 @@ def run_schedule(
                 host, omni_root=omni_root, overlay_root=overlay_root, dry_run=dry_run
             )
     elif action == "uninstall":
-        result = scheduler.uninstall(host)
+        result = scheduler.uninstall(host, dry_run=dry_run)
     elif action == "run-now":
-        result = scheduler.run_now(host)
+        result = scheduler.run_now(host, dry_run=dry_run)
     else:
         result = scheduler.status(host)
     (out or sys.stdout.write)(result.stdout)

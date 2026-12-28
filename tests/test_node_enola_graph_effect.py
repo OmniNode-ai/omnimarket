@@ -24,6 +24,7 @@ import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 from pydantic import ValidationError
 
+from omnimarket.nodes.node_enola_graph_effect import runtime_enola_graph
 from omnimarket.nodes.node_enola_graph_effect.adapters.enola_process import (
     EnolaFailedError,
     EnolaRefusedError,
@@ -371,6 +372,159 @@ def test_install_takes_one_file_and_checks_both_digests(
             settings.model_copy(update={"release": changed}),
             lambda _url, _timeout: other,
         )
+
+
+def _no_fetch(url: str, timeout: int) -> bytes:
+    raise AssertionError(f"the network was asked for {url}")
+
+
+def _pinned_to(settings: ModelEnolaSettings, wheel: bytes) -> ModelEnolaSettings:
+    release = settings.release.model_copy(
+        update={"wheel_sha256": hashlib.sha256(wheel).hexdigest()}
+    )
+    return settings.model_copy(update={"release": release})
+
+
+@pytest.mark.parametrize("kind", ["wheel", "binary"])
+def test_install_from_file_takes_the_pinned_wheel_or_binary(
+    settings: ModelEnolaSettings, tmp_path: Path, kind: str
+) -> None:
+    wheel = _wheel(settings.release.wheel_member, BINARY)
+    pinned = _pinned_to(settings, wheel)
+    binary_path(pinned).unlink()
+    source = tmp_path / "held" / "enola-file"
+    source.parent.mkdir()
+    source.write_bytes(wheel if kind == "wheel" else BINARY)
+    path = install_binary(pinned, _no_fetch, source)
+    assert path == binary_path(pinned)
+    assert path.read_bytes() == BINARY
+    assert path.stat().st_mode & 0o777 == 0o555
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
+    assert source.is_file()
+
+
+def test_install_from_file_writes_a_new_name_and_replaces_in_one_move(
+    settings: ModelEnolaSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "enola-file"
+    source.write_bytes(BINARY)
+    target = binary_path(settings)
+    target.write_bytes(b"an older build")
+    moves: list[tuple[str, bytes, bytes]] = []
+    replace = Path.replace
+
+    def watched(staged: Path, final: Path) -> Path:
+        moves.append((staged.name, staged.read_bytes(), Path(final).read_bytes()))
+        return replace(staged, final)
+
+    monkeypatch.setattr(Path, "replace", watched)
+    install_binary(settings, _no_fetch, source)
+    ((staged_name, staged_bytes, before),) = moves
+    assert staged_name != target.name
+    assert (staged_bytes, before) == (BINARY, b"an older build")
+    assert target.read_bytes() == BINARY
+
+
+def test_install_from_file_leaves_nothing_when_the_move_fails(
+    settings: ModelEnolaSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "enola-file"
+    source.write_bytes(BINARY)
+    target = binary_path(settings)
+    target.write_bytes(b"an older build")
+
+    def broken(staged: Path, final: Path) -> Path:
+        raise OSError("no move")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "replace", broken)
+        with pytest.raises(OSError, match="no move"):
+            install_binary(settings, _no_fetch, source)
+    assert target.read_bytes() == b"an older build"
+    assert [p.name for p in target.parent.iterdir()] == [target.name]
+
+
+@pytest.mark.parametrize("kind", ["other digest", "missing", "directory"])
+def test_install_from_file_refuses_by_name_with_nothing_written(
+    settings: ModelEnolaSettings, tmp_path: Path, kind: str
+) -> None:
+    source = tmp_path / "enola-file"
+    if kind == "other digest":
+        source.write_bytes(b"another build")
+    elif kind == "directory":
+        source.mkdir()
+    tools = tmp_path / "not-yet"
+    empty = settings.model_copy(update={"tool_dir": str(tools)})
+    with pytest.raises(EnolaRefusedError) as refused:
+        install_binary(empty, _no_fetch, source)
+    assert str(source) in str(refused.value)
+    assert not tools.exists()
+
+
+def test_install_from_file_checks_the_binary_inside_the_pinned_wheel(
+    settings: ModelEnolaSettings, tmp_path: Path
+) -> None:
+    wheel = _wheel(settings.release.wheel_member, b"changed")
+    source = tmp_path / "enola.whl"
+    source.write_bytes(wheel)
+    tools = tmp_path / "not-yet"
+    empty = _pinned_to(settings, wheel).model_copy(update={"tool_dir": str(tools)})
+    with pytest.raises(EnolaRefusedError, match="the binary hashes to"):
+        install_binary(empty, _no_fetch, source)
+    assert not tools.exists()
+
+
+def _host_file(settings: ModelEnolaSettings, tmp_path: Path) -> Path:
+    raw = json.loads(settings.model_dump_json(exclude={"release"}))
+    path = tmp_path / "host.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return path
+
+
+def test_install_source_file_named_makes_no_network_call(
+    settings: ModelEnolaSettings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    calls: list[str] = []
+
+    def urlopen(url: str, timeout: int) -> io.BytesIO:
+        calls.append(url)
+        return io.BytesIO(b"")
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    monkeypatch.setattr(runtime_enola_graph, "read_settings", lambda _path: settings)
+    source = tmp_path / "enola-file"
+    source.write_bytes(BINARY)
+    host = str(_host_file(settings, tmp_path))
+    command = ["--settings", host, "install", "--from-file"]
+    assert runtime_enola_graph.main([*command, str(source)]) == 0
+    assert capsys.readouterr().out.strip() == str(binary_path(settings))
+    assert runtime_enola_graph.main([*command, str(tmp_path / "absent")]) == 1
+    assert "absent" in capsys.readouterr().err
+    assert calls == []
+
+
+def test_install_source_without_a_file_fetches_as_before(
+    settings: ModelEnolaSettings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wheel = _wheel(settings.release.wheel_member, BINARY)
+    pinned = _pinned_to(settings, wheel)
+    calls: list[tuple[str, int]] = []
+
+    def urlopen(url: str, timeout: int) -> io.BytesIO:
+        calls.append((url, timeout))
+        return io.BytesIO(wheel)
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    monkeypatch.setattr(runtime_enola_graph, "read_settings", lambda _path: pinned)
+    host = str(_host_file(pinned, tmp_path))
+    assert runtime_enola_graph.main(["--settings", host, "install"]) == 0
+    assert calls == [(pinned.wheel_url, pinned.limits.timeout_seconds)]
+    assert binary_path(pinned).read_bytes() == BINARY
 
 
 def test_the_command_is_built_from_the_settings_only(

@@ -11,7 +11,6 @@ from omnimarket.models.goal_scope_admission import (
     ModelGoalScopeAdmissionRequest,
     ModelGoalScopeAdmissionResult,
 )
-from omnimarket.models.landing_decision import ModelLandingFacts
 
 
 class InMemoryWatcherStateSource:
@@ -22,17 +21,6 @@ class InMemoryWatcherStateSource:
 
     def read_state(self) -> object:
         return self._state
-
-
-class InMemoryLandingFactsSink:
-    """Keeps every facts it is given."""
-
-    def __init__(self) -> None:
-        self.written: list[ModelLandingFacts] = []
-
-    def write(self, facts: ModelLandingFacts) -> str:
-        self.written.append(facts)
-        return "memory"
 
 
 class InMemoryWatcherFactsPublisher:
@@ -46,7 +34,10 @@ class InMemoryWatcherFactsPublisher:
 
 
 class GoalRuleOff:
-    """The in-memory default: no goal rule is installed, so nothing is kept out."""
+    """The in-memory default: the goal rule is switched off on purpose, so nothing is kept out.
+
+    No program builds it. A live source that finds no rule answers ModelGoalRuleNotLoaded.
+    """
 
     def declared_write_logins(self) -> frozenset[str]:
         return frozenset()
@@ -64,7 +55,6 @@ class GoalRuleOff:
 
 __all__: list[str] = [
     "GoalRuleOff",
-    "InMemoryLandingFactsSink",
     "InMemoryWatcherFactsPublisher",
     "InMemoryWatcherStateSource",
 ]
