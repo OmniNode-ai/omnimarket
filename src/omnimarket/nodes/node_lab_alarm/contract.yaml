@@ -103,6 +103,11 @@ description: >
   docker command). It is ALARM for each container whose count is above its own bound, OK when none is, and INDETERMINATE when a
   container or the manifest cannot be read or the lane declares no bound: an unreadable source never reads as healthy, and it
   dominates an alarm found on the containers that could be read.
+  When the overlay's container_restarts block declares kubernetes, every container of each listed lab namespace is read too
+  (kubectl get pods through the overlay's argv prefix, read only). It is ALARM for each container killed for its memory limit,
+  named at once, and for each restarted more often than its declared bound, subject <namespace>/<pod>/<container>; a namespace
+  that cannot be read or holds no container is INDETERMINATE, never healthy. Alarms read from any source are delivered even
+  when another source is unreadable, and an ALARM clears no episode. The identity behind the prefix needs get and list on pods.
 
   The db-standby condition (HandlerDbStandby, verb db-standby, OMN-28366) reads a database primary's replication slots over one
   read-only login. It is ALARM when the declared standby's slot is missing, has lost the log it needs, is not connected, or is
@@ -582,8 +587,8 @@ alarm_sources:
   - {condition: stale_indeterminate, severity: digest, review_name: none (a watched condition read INDETERMINATE on its last runs), basis: default, posts_via: router, operation: stale_indeterminate,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_stale_indeterminate.py:42}
   - {condition: container_restarts, severity: fix-cause, review_name: none (a lane container restarted above its bound; the alarm carries the crash line), basis: default, posts_via: router, operation: container_restarts,
-     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_container_restarts.py:206,
-     cause: "a lane container crashed and restarted past its declared bound (dev broker segfault in abort_old_txes, 2026-12-07T23:30:49Z); fix the crash, the alarm names its log line"}
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_container_restarts.py:301,
+     cause: "a lane container crashed and restarted past its declared bound (dev broker segfault in abort_old_txes, 2026-12-07T23:30:49Z), or a container of a lab Kubernetes namespace was killed for its memory limit; fix the crash or the limit, the alarm names the log line or the termination reason"}
   - {condition: db_standby, severity: page, review_name: none (the database standby stopped or fell behind or the primary keeps too much log for a slot), basis: default, posts_via: router, operation: db_standby,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_db_standby.py:49}
   - {condition: failed_jobs, severity: fix-cause, review_name: none (a Job of a lab Kubernetes namespace ended Failed; the alarm names the CronJob and the Job's failure reason), basis: default, posts_via: router, operation: failed_jobs,
