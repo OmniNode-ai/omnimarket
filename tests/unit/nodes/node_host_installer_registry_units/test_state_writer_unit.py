@@ -227,3 +227,54 @@ def test_state_writer_with_installed_inputs_recovers_serve_host(
     )
     recovered = with_installed_inputs(request, unit)
     assert recovered.watcher_serve_host == "host-a"
+
+
+@pytest.mark.parametrize("unit_name", UNITS)
+def test_state_writer_install_keeps_serve_host_for_a_later_status(
+    tmp_path: Path, unit_name: str
+) -> None:
+    checkout = tmp_path / "branch"
+    base.make_checkout(checkout)
+    module = load_units()[unit_name]["module"]
+    entry = checkout / "src" / f"{module.replace('.', '/')}.py"
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.write_text("print('tick')\n", encoding="utf-8")
+    git = [
+        "git",
+        "-C",
+        str(checkout),
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t.invalid",
+    ]
+    base._git([*git, "add", "-A"], check=True)
+    base._git([*git, "commit", "-q", "-m", "entry"], check=True)
+    revision = base._git(
+        [*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    handler = HandlerRegistryUnits(base.Recorder())
+    project: dict[str, Any] = {
+        "project_path": str(checkout),
+        "expected_revision": revision,
+        "host_name": "host-a",
+    }
+
+    installed = handler.handle(
+        units_request(
+            tmp_path,
+            unit_name,
+            mode="install",
+            watcher_serve_host="host-a",
+            **project,
+        )
+    )
+    assert installed.status == "success", installed.stderr
+
+    status = handler.handle(
+        units_request(tmp_path, unit_name, mode="status", **project)
+    )
+    label = load_units()[unit_name]["label"]
+    service = Path(tmp_path) / "home" / ".config/systemd/user" / f"{label}.service"
+    assert "ONEX_PR_WATCHER_SERVE_HOST=host-a" in service.read_text(encoding="utf-8")
+    assert f"UNIT TEXT IN SYNC {service}" in status.stdout, status.stdout
