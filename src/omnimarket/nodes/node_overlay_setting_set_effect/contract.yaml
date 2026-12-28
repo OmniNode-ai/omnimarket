@@ -927,6 +927,16 @@ settable_settings:
     document_model: "omnimarket.models.ledger_rows_loader_overlay:ModelRowsLoaderOverlay"
     first_document: {}
     whole_document: true
+  # OMN-26609: the work ledger query node's rows window, with the longest window one read may cover (max_rows_window_days).
+  # The node reads the store's record before any file, when its process declares a store, and reads it when it starts. The
+  # overlay has a required key with no default, so the value is the whole document and the first set creates the record.
+  - overlay_id: node_work_ledger_query_effect
+    loader_asserted: false
+    key: rows_window
+    path: rows_window
+    document_model: "omnimarket.models.work_ledger_rows_window_overlay:ModelRowsWindowOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-19998 (RULING 2026-12-10T12:18:31Z): the repository variables the GitHub write node's repo_variable_set / repo_variable_get may
   # touch. The list is operational: a new variable is set here, never added to the overlay file (its bootstrap-only check refuses).
   # An entry may carry its value inline (`value`, no `source`). A set replaces the whole repo_variables block and is validated against
