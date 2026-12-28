@@ -23,6 +23,14 @@ evidence_requirements:
   - kind: tests
     description: Run the digest, choice and loop tests of the whole failure.
     command: uv run --frozen pytest tests/nodes -q --no-cov -n 0 -p no:randomly -k whole_failure_beside_the_old_fields
+context:
+  ac_binding_provenance:
+    dod-omn28665-whole-failure:
+      - label: AC4
+        criterion_hash: a62f1cef5bf90012560c7cda015918a1690ce9947b56b35396211918a91f0211
+        proposed_by: lane=q-digestpush2-0420
+        accepted_by: lane=q-digestreader-0555
+        accepted_at: "2026-12-28T08:36:00Z"
 emergency_bypass:
   enabled: false
   justification: ""
