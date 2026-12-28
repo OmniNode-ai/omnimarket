@@ -24,7 +24,6 @@ from omnimarket.nodes.node_pr_landing_github_effect.models import (
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_facts import (
     ModelPrLandingGateFacts,
-    ModelPrLandingLedgerHold,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration import (
     gate_facts_reader,
@@ -186,24 +185,19 @@ async def test_effect_reads_projection_without_a_goal_overlay(
 @pytest.mark.parametrize(
     "scenario", ["arm_auto_merge_200", "arm_auto_merge_clean_merges", "enqueue_200"]
 )
-async def test_hold_arrives_after_policy_read(scenario: str) -> None:
+async def test_lab_proof_withdrawn_after_policy_read(scenario: str) -> None:
     cmd = _command(scenario)
     facts = FixedGateFacts(pass_every_head=True)
 
-    class HoldAfterRead(FakeGithubLandingTransport):
+    class WithdrawnAfterRead(FakeGithubLandingTransport):
         async def send(
             self, request: ModelGithubHttpRequest
         ) -> ModelGithubHttpResponse:
             result = await super().send(request)
-            facts.holds = (
-                ModelPrLandingLedgerHold(
-                    hold_id="private-id",
-                    pr=f"{cmd.repository.split('/')[-1]}#{cmd.pr_number}",
-                ),
-            )
+            facts.pass_every_head = False
             return result
 
-    transport = HoldAfterRead.for_scenario(scenario)
+    transport = WithdrawnAfterRead.for_scenario(scenario)
     result = await HandlerPrLandingGithubEffect(
         transport, gate_facts_factory=lambda _: facts
     ).handle(cmd)
@@ -211,7 +205,7 @@ async def test_hold_arrives_after_policy_read(scenario: str) -> None:
     assert facts.reads == [(cmd.repository, cmd.pr_number, cmd.head_sha)]
     assert isinstance(result, ModelPrLandingGithubFailed)
     assert result.reason.value == "gate_withheld"
-    assert result.detail == "ledger_hold_in_force"
+    assert result.detail == "lab_pass_missing"
     assert "private-id" not in result.model_dump_json()
     for invalid in (
         {"pr_state": None},
@@ -232,7 +226,6 @@ async def test_hold_arrives_after_policy_read(scenario: str) -> None:
         "arm_auto_merge_already_armed",
         "enqueue_already_queued",
         "arm_auto_merge_refused_head_moved",
-        "arm_auto_merge_refused_hold_label",
     ],
 )
 async def test_reconcile_before_rechecking(scenario: str) -> None:
@@ -359,7 +352,7 @@ async def test_case_variant_still_requires_proof() -> None:
     rules = load_contract_config().gate_facts
     assert rules is not None
     assert rules.requires_lab_proof(cmd.repository.swapcase())
-    reason = await mutation_gate.mutation_refusal(
+    reason, _ = await mutation_gate.mutation_refusal(
         cmd.repository.swapcase(),
         cmd.pr_number,
         cmd.required_head_sha(),

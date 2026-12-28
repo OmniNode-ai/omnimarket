@@ -32,6 +32,7 @@ from omnimarket.models.work_ledger_query import (
     ModelWorkLedgerRowRecord,
     ModelWorkLedgerStateQuery,
     ModelWorkLedgerStateRefusal,
+    ModelWorkLedgerWindowBoundRefusal,
 )
 from omnimarket.nodes.contract_topics import contract_publish_topics
 from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
@@ -53,6 +54,7 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_r
     PostgresWorkLedgerQueryReader,
     ProtocolWorkLedgerAppendedRowReader,
     ProtocolWorkLedgerFilteredRowReader,
+    ProtocolWorkLedgerLateRowReader,
     ProtocolWorkLedgerLatestReader,
     ProtocolWorkLedgerNarrowedNewestRowReader,
     ProtocolWorkLedgerNewestRowReader,
@@ -75,7 +77,7 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_bo
     load_full_read_allowed,
     load_rows_limit,
     load_rows_read_bound,
-    load_rows_window,
+    load_rows_windows,
     load_shape_log_over_rows,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_page import (
@@ -157,7 +159,7 @@ class HandlerWorkLedgerQuery:
         self.terminal_event = contract_publish_topics(self._contract_path)[0]
         self._answer_bound = load_work_ledger_answer_bound(self._contract_path)
         self._hold_stale_after = load_hold_stale_after(self._contract_path)
-        self._rows_window = load_rows_window(self._contract_path)
+        self._rows_window, self._max_window = load_rows_windows(self._contract_path)
         self._rows_limit = load_rows_limit(self._contract_path)
         self._full_read_allowed = load_full_read_allowed(self._contract_path)
         self._shape_log_over_rows = load_shape_log_over_rows(self._contract_path)
@@ -317,6 +319,8 @@ class HandlerWorkLedgerQuery:
                 )
         if request.query is EnumWorkLedgerQueryKind.LATEST_STATE:
             return self._latest_query(request, base)
+        if request.query is EnumWorkLedgerQueryKind.LATE_ROWS:
+            return self._late_rows(request, base, until)
         if request.query in WINDOW_POINT_KINDS:
             if cursor_error is not None:
                 return self._fail(base, str(cursor_error), page_size=request.page_size)
@@ -334,6 +338,10 @@ class HandlerWorkLedgerQuery:
                 )
         if cursor_error is not None:
             return self._fail(base, str(cursor_error), page_size=request.page_size)
+        if request.query not in POINT_QUERY_KINDS and (
+            effective_since is None or until - effective_since > self._max_window
+        ):
+            return self._refuse_over_window(base, until, effective_since)
         key = self._held_key(request, until, effective_since) if page_request else None
         held = (
             self._held_windows.get(key)
@@ -442,6 +450,35 @@ class HandlerWorkLedgerQuery:
                         f"(work_ledger_query.rows_full_read_allowed); ask without full to read the last "
                         f"{days} days capped to the newest {self._rows_limit} rows, or name since and "
                         "page_size to read a range a page at a time"
+                    ),
+                ),
+            }
+        )
+
+    def _refuse_over_window(
+        self,
+        base: ModelWorkLedgerQueryResult,
+        until: datetime,
+        since: datetime | None,
+    ) -> ModelWorkLedgerQueryResult:
+        """The typed refusal of a window over the declared maximum: no row is read, none is cut (OMN-26609)."""
+        most = self._max_window.days
+        asked = None if since is None else -((since - until) // timedelta(days=1))
+        named = (
+            "a read with no since is a read of the whole record"
+            if asked is None
+            else f"the window asked is {asked} days"
+        )
+        return base.model_copy(
+            update={
+                "status": "refused",
+                "refusal": ModelWorkLedgerWindowBoundRefusal(
+                    max_window_days=most,
+                    asked_window_days=asked,
+                    suggestion=(
+                        f"{named}; one read covers at most {most} days, so it was not read; "
+                        "name a since and an until no further apart than that. "
+                        "Repeating this request refuses again."
                     ),
                 ),
             }
@@ -729,7 +766,7 @@ class HandlerWorkLedgerQuery:
             since=since,
             until=until,
             kinds=kinds,
-            contains=(contains,) if contains else (),
+            contains=contains,
             term=term,
             stop=self._rows_read_bound + 1,
         )
@@ -844,6 +881,8 @@ class HandlerWorkLedgerQuery:
         store returns or which of them are kept, and not the window's bounds, which a hold is cut to.
         Whether a start was asked is part of the key (a start changes what the store narrows), but
         its value is not: a poller whose since moves with the clock must still find its hold.
+        A ticket or pull request is part of the key when the store narrows by it, which is a read
+        with a start, so two names never share a hold and neither evicts the unfiltered one.
         The term is part of the key only when the store narrows by it, which is a read with no start
         at all (``_narrowing``): a caller that sends a new term on every call, with a start, reads
         the same rows each time and must find its hold (OMN-26152)."""
@@ -859,6 +898,8 @@ class HandlerWorkLedgerQuery:
             bounded,
             request.lane if narrowed else None,
             tuple(request.kinds) if narrowed else (),
+            request.ticket if narrowed and started else None,
+            request.pr if narrowed and started else None,
             request.term if narrowed and not started else None,
             request.principal,
         )
@@ -873,9 +914,9 @@ class HandlerWorkLedgerQuery:
 
         ``since`` is the effective start: the request's ``since`` or the bounded window's start
         (OMN-23541), so a bounded rows read narrows in the store too. Only the rows and rulings
-        answers are narrowed. With a start the store keeps the asked row types and lane; with no
-        start it also keeps the asked term, and the parity window is then taken from the ledger's
-        oldest row (``oldest_row_ts``) so it does not depend on the rows read. Every other answer
+        answers are narrowed. With a start the store keeps the asked row types, lane, ticket and pull
+        request. With no start it keeps row types, lane and term, and the parity window is then
+        taken from the ledger's oldest row (``oldest_row_ts``) so it does not depend on the rows read. Every other answer
         reads the window whole. The narrowing is a superset of what select_rows keeps, so the
         answer is the same.
         """
@@ -895,8 +936,13 @@ class HandlerWorkLedgerQuery:
 
     def _narrowing(
         self, request: ModelWorkLedgerQueryRequest, since: datetime | None
-    ) -> tuple[tuple[str, ...], str | None, str | None]:
-        """What the store narrows a window read by: row types, lane text and term, or nothing."""
+    ) -> tuple[tuple[str, ...], tuple[str, ...], str | None]:
+        """What the store narrows a window read by: row types, texts every kept row holds, and term.
+
+        The texts are the lane and, for a read with a start, the ticket and pull request
+        (OMN-24239): each is a piece of every row ``select_rows`` keeps, so the store drops only
+        rows the handler would drop.
+        """
         no_start = self._narrowed_without_start(request)
         if (since is not None or no_start) and request.query in {
             EnumWorkLedgerQueryKind.ROWS,
@@ -904,13 +950,11 @@ class HandlerWorkLedgerQuery:
         }:
             kinds = self._narrow_kinds(request)
             term = request.term if no_start and request.term else None
-            if kinds or request.lane or term:
-                return (
-                    tuple(k.upper() for k in kinds),
-                    request.lane or None,
-                    term,
-                )
-        return (), None, None
+            named = () if since is None else (request.ticket, request.pr)
+            contains = tuple(text for text in (request.lane, *named) if text)
+            if kinds or contains or term:
+                return tuple(k.upper() for k in kinds), contains, term
+        return (), (), None
 
     @staticmethod
     def _narrow_kinds(request: ModelWorkLedgerQueryRequest) -> tuple[str, ...]:
@@ -994,6 +1038,33 @@ class HandlerWorkLedgerQuery:
             }
         )
 
+    def _late_rows(
+        self,
+        request: ModelWorkLedgerQueryRequest,
+        base: ModelWorkLedgerQueryResult,
+        until: datetime,
+    ) -> ModelWorkLedgerQueryResult:
+        """late-rows (OMN-24400): the store counts per writer the rows stored since ``since`` whose stored
+        time is over the named delay past their own stamp. A reader that cannot answers an error, never none."""
+        reader = self._reader
+        if not isinstance(reader, ProtocolWorkLedgerLateRowReader):
+            return self._fail(
+                base, "late-rows needs a reader that holds database ingest time"
+            )
+        assert request.since is not None
+        assert request.stored_delay_over_seconds is not None
+        try:
+            writers = reader.read_late_writers(
+                since=request.since,
+                until=until,
+                over_seconds=request.stored_delay_over_seconds,
+            )
+        except Exception as exc:  # the reader already redacts connection details
+            return self._fail(base, self._message(exc))
+        return base.model_copy(
+            update={"late_writers": writers, "matched": sum(w.rows for w in writers)}
+        )
+
     def _ruling_lookup(
         self,
         request: ModelWorkLedgerQueryRequest,
@@ -1071,14 +1142,14 @@ class HandlerWorkLedgerQuery:
                 assert request.repo is not None
                 held = pause_rows(
                     reader.read_rows_matching(
-                        since=None, until=until, kinds=PAUSE_KINDS, contains=None
+                        since=None, until=until, kinds=PAUSE_KINDS, contains=()
                     ),
                     since=since,
                     now=until,
                     stale_after=self._hold_stale_after,
                 )
                 named = reader.read_rows_matching(
-                    since=since, until=until, kinds=(), contains=None, term=request.repo
+                    since=since, until=until, kinds=(), contains=(), term=request.repo
                 )
                 read = len(held) + len(named)
                 ordered = repo_rows(held, named, request.repo)
@@ -1088,7 +1159,7 @@ class HandlerWorkLedgerQuery:
                     next_cursor = encode_rows_cursor(page[-1], until)
             else:
                 rows = reader.read_rows_matching(
-                    since=since, until=until, kinds=DIGEST_KINDS, contains=None
+                    since=since, until=until, kinds=DIGEST_KINDS, contains=()
                 )
                 status = (
                     reader.count_rows_up_to(

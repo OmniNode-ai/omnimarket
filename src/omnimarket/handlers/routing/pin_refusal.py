@@ -39,7 +39,7 @@ from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_tier 
     ModelRoutingTier,
 )
 
-_PIN_REFUSED_CODE = "backend_pin_refused"
+PIN_REFUSED_CODE = "backend_pin_refused"
 _logger = logging.getLogger(__name__)
 
 
@@ -145,7 +145,7 @@ def pinned_backend_refusal[BackendT: ProtocolServedBackend](
         reason.value.replace("secret_ref", "key_ref") for reason in dict.fromkeys(found)
     )
     return (
-        f"{_PIN_REFUSED_CODE}: Caller-pinned backend_id='{pinned_ref}' is not "
+        f"{PIN_REFUSED_CODE}: Caller-pinned backend_id='{pinned_ref}' is not "
         f"routable; exclusion={exclusion or 'unrecorded'}"
         + ("" if room is None else f": {room.refusal()}")
     )

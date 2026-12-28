@@ -1046,7 +1046,10 @@ class TestOmn15800ExposureParity:
         # row per tenant of weekly delegation-quality cells, bus-backed with its writer.
         # 91 after OMN-26677: onex.snapshot.projection.agent-message.v1, the agent
         # message board, bus-backed with its writer in the same change.
-        assert len(topic_map) == 91
+        # 92 after OMN-28328: onex.snapshot.projection.criterion-readings.v1, the
+        # stored lab readings.
+        assert len(topic_map) == 92
+        assert "onex.snapshot.projection.criterion-readings.v1" in topic_map
         assert "onex.snapshot.projection.done-items.v1" in topic_map
         assert "onex.snapshot.projection.floor-integration-rows.v1" in topic_map
         assert "onex.snapshot.projection.eval.experiment-results.v1" in topic_map
