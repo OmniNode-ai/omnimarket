@@ -536,3 +536,91 @@ def test_intake_placement_parity_umbrella_and_continued_pr_reach_the_request(
     assert request["revision"] == "dev"
     assert "holders" not in request["pull_requests"][0]
     assert request["pull_requests"][0]["files"] == [f"{NODES}/handler_c.py"]
+
+
+def _logging_program(log: Path, answer: str, exit_code: int) -> str:
+    """A program that appends the brief it was sent and answers ``answer``."""
+    return (
+        "import json, sys\n"
+        f"open({str(log)!r}, 'a').write(json.dumps(json.load(sys.stdin)) + '\\n')\n"
+        f"print({answer!r})\n"
+        f"raise SystemExit({exit_code})\n"
+    )
+
+
+_CLEAR = json.dumps({"verdict": "clear", "refusals": [], "unknowns": []})
+
+
+def _asked(log: Path) -> list[dict[str, Any]]:
+    return [json.loads(each) for each in log.read_text().splitlines()]
+
+
+def test_intake_placement_parity_is_not_asked_of_a_line_the_queue_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "asked.jsonl"
+    door = _Door(tmp_path, monkeypatch, _logging_program(log, _CLEAR, 0))
+    read_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    no_read_at = _line("baselined", read_at).replace(f"Read at: {read_at}\\n", "")
+    answer, refused = fill.load_text(
+        door.config,
+        door.queue,
+        door.env,
+        lambda: datetime.now(UTC),
+        no_read_at + _line("clean", read_at),
+        limits_store=door.limits,
+    )
+    assert [each["ticket"] for each in _asked(log)] == ["OMN-105"]
+    assert answer["stored_names"] == ["q-clean"]
+    assert [each.lane for each in refused] == ["q-baselined"]
+
+
+def test_intake_placement_parity_reads_the_brief_the_load_corrected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "asked.jsonl"
+    door = _Door(tmp_path, monkeypatch, _logging_program(log, _CLEAR, 0))
+    real = fill._with_head_delivers
+
+    def corrected(*args: Any) -> Any:
+        load = real(*args)
+        return load._replace(
+            text=load.text.replace("Repair the reader.", "Repair the corrected one.")
+        )
+
+    monkeypatch.setattr(fill, "_with_head_delivers", corrected)
+    door.load("clean")
+    assert "Repair the corrected one." in _asked(log)[0]["brief"]
+    assert "Repair the corrected one." in (door.queue.document("q-clean") or "")
+
+
+def test_intake_placement_parity_an_unread_line_is_stored_when_it_is_sent_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unread = json.dumps(
+        {
+            "verdict": "unknown",
+            "refusals": [],
+            "unknowns": [{"check": "open-pr", "missing": "the holders of widgets#9"}],
+        }
+    )
+    door = _Door(
+        tmp_path, monkeypatch, _logging_program(tmp_path / "one.jsonl", unread, 3)
+    )
+    answer, refused = door.load("clean")
+    assert answer["unknown_names"] == ["q-clean"]
+    assert [each.reason for each in refused] == [
+        "PLACEMENT-UNKNOWN open-pr: the holders of widgets#9"
+    ]
+    assert (door.stored("clean"), door.rows) == (False, [])
+
+    door.settings(
+        str(
+            _install(
+                tmp_path / "second",
+                _logging_program(tmp_path / "two.jsonl", _CLEAR, 0),
+            )
+        )
+    )
+    answer, refused = door.load("clean")
+    assert (door.stored("clean"), refused, door.rows) == (True, (), [])

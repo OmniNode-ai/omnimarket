@@ -592,3 +592,26 @@ def test_the_built_line_names_the_criteria_it_reads() -> None:
         lambda _pr, _ticket, _head: False,
     )
     assert "proves: AC1, AC2" in result.lines[0].raw
+
+
+def test_intake_placement_parity_a_second_reader_line_stays_owed_while_unread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    draft = _Draft(tmp_path)
+    clear = fill._placement_check
+
+    def unread(*args: Any) -> Any:
+        lines = args[4]
+        return (
+            {},
+            [],
+            [
+                fill.ModelLineRefusal(lane=lane, ticket="OMN-1", reason="unread")
+                for lane in lines
+            ],
+        )
+
+    monkeypatch.setattr(fill, "_placement_check", unread)
+    assert draft.plan() == []
+    monkeypatch.setattr(fill, "_placement_check", clear)
+    assert draft.plan() == [f"{LANE_STEM}{draft.head[:8]}-v"]

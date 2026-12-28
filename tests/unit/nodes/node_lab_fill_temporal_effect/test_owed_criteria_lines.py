@@ -13,7 +13,6 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -49,23 +48,6 @@ CRITERIA = (
 def _umbrella_tickets(monkeypatch: pytest.MonkeyPatch) -> None:
     """The queue's load reads the umbrella set from the environment before any overlay."""
     monkeypatch.setenv("ONEX_UMBRELLA_TICKETS", "OMN-1")
-
-
-@pytest.fixture(autouse=True)
-def _placement_clear(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The placement check answers clear: these tests are about which lines are owed."""
-
-    def clear(
-        config: Any,
-        queue: Any,
-        env: Any,
-        now: Any,
-        lines: Mapping[str, str],
-        limits_store: Any = None,
-    ) -> tuple[dict[str, str], list[Any], list[Any]]:
-        return dict(lines), [], []
-
-    monkeypatch.setattr(fill, "_placement_check", clear)
 
 
 def _git(clone: Path, *args: str) -> None:

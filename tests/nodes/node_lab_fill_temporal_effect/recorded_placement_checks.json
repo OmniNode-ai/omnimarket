@@ -2,7 +2,7 @@
   "baselined": {
     "line": "q-baselined\tOMN-101\twidgets\tlab\t-\tRead at: {read_at}\\nAdd 20 lines to `src/widgets/nodes/handler_big.py`.\\nfix-site: widgets@dev:src/widgets/nodes/handler_big.py\\nticket-criteria: OMN-101\\n> - [ ] AC1: the reader answers -- falsifier: a unit test\\nproves: AC1\tsonnet",
     "request": {
-      "brief": "Read at:\nAdd 20 lines to `src/widgets/nodes/handler_big.py`.\nfix-site: widgets@dev:src/widgets/nodes/handler_big.py\nticket-criteria: OMN-101\n> - [ ] AC1: the reader answers -- falsifier: a unit test\nproves: AC1\nthese checks refuse at commit, read them before writing:\n```text\nThe commit checks could not be read from widgets@dev .pre-commit-config.yaml: no clone or no such file.\n```\nrsd-version: 1.1\nqueue-age:\n",
+      "brief": "Read at:\nAdd 20 lines to `src/widgets/nodes/handler_big.py`.\nfix-site: widgets@dev:src/widgets/nodes/handler_big.py\nticket-criteria: OMN-101\n> - [ ] AC1: the reader answers -- falsifier: a unit test\nproves: AC1\nthese checks refuse at commit, read them before writing:\n```text\nThe commit checks could not be read from widgets@dev .pre-commit-config.yaml: no clone or no such file.\n```\nrsd-version: 1.1\nheld-draft: a change the ready limit or a draft order keeps as a draft is not yours to mark ready or hand off. Do the useful work on it (repair a red, prove the head, post the proof), and when waiting is all that is left end outcome=done saying 'done, waits for the ready list', never blocked or partial.\nqueue-age:\n",
       "repository": "widgets",
       "revision": "dev",
       "ticket": "OMN-101",
@@ -67,7 +67,7 @@
   "frozen": {
     "line": "q-frozen\tOMN-102\twidgets\tlab\t-\tRead at: {read_at}\\nAdd `src/widgets/nodes/handler_new.py`.\\nfix-site: widgets@dev:src/widgets/nodes/handler_a.py\\nticket-criteria: OMN-102\\n> - [ ] AC1: the reader answers -- falsifier: a unit test\\nproves: AC1\tsonnet",
     "request": {
-      "brief": "Read at:\nAdd `src/widgets/nodes/handler_new.py`.\nfix-site: widgets@dev:src/widgets/nodes/handler_a.py\nticket-criteria: OMN-102\n> - [ ] AC1: the reader answers -- falsifier: a unit test\nproves: AC1\nthese checks refuse at commit, read them before writing:\n```text\nThe commit checks could not be read from widgets@dev .pre-commit-config.yaml: no clone or no such file.\n```\nrsd-version: 1.1\nqueue-age:\n",
+      "brief": "Read at:\nAdd `src/widgets/nodes/handler_new.py`.\nfix-site: widgets@dev:src/widgets/nodes/handler_a.py\nticket-criteria: OMN-102\n> - [ ] AC1: the reader answers -- falsifier: a unit test\nproves: AC1\nthese checks refuse at commit, read them before writing:\n```text\nThe commit checks could not be read from widgets@dev .pre-commit-config.yaml: no clone or no such file.\n```\nrsd-version: 1.1\nheld-draft: a change the ready limit or a draft order keeps as a draft is not yours to mark ready or hand off. Do the useful work on it (repair a red, prove the head, post the proof), and when waiting is all that is left end outcome=done saying 'done, waits for the ready list', never blocked or partial.\nqueue-age:\n",
       "repository": "widgets",
       "revision": "dev",
       "ticket": "OMN-102",
@@ -118,7 +118,7 @@
       "refusals": [
         {
           "check": "fix-site",
-          "message": "fix-site: widgets@dev:src/widgets/nodes/handler_a.py: `widgets` runs the freeze step `--policy no-growth` and the brief adds `src/widgets/nodes/handler_new.py`; carry `RULING <timestamp>` for a row tracked under docs/tracking at 8b419c0b615c8ede3e48d91c31b60c3140ca42c5: the standing stamp is 2026-11-23T10:53:37Z (RULING 2026-11-23T10:53:37Z, scope=frozen-repos)"
+          "message": "fix-site: widgets@dev:src/widgets/nodes/handler_a.py: `widgets` runs the freeze step `--policy no-growth` and the brief adds `src/widgets/nodes/handler_new.py`; carry `RULING <timestamp>` for a row tracked under docs/tracking at c7bd6434cd253add4743e9ca1055ebedd2293173: the standing stamp is 2026-11-23T10:53:37Z (RULING 2026-11-23T10:53:37Z, scope=frozen-repos)"
         }
       ],
       "unknowns": [],
@@ -128,7 +128,7 @@
   "open-pr-on-site": {
     "line": "q-open-pr-on-site\tOMN-103\twidgets\tlab\t-\tRead at: {read_at}\\nRepair the reader.\\nfix-site: widgets@dev:src/widgets/nodes/handler_c.py\\nticket-criteria: OMN-103\\n> - [ ] AC1: the reader answers -- falsifier: a unit test\\nproves: AC1\tsonnet",
     "request": {
-      "brief": "Read at:\nRepair the reader.\nfix-site: widgets@dev:src/widgets/nodes/handler_c.py\nticket-criteria: OMN-103\n> - [ ] AC1: the reader answers -- falsifier: a unit test\nproves: AC1\nthese checks refuse at commit, read them before writing:\n```text\nThe commit checks could not be read from widgets@dev .pre-commit-config.yaml: no clone or no such file.\n```\nrsd-version: 1.1\nqueue-age:\n",
+      "brief": "Read at:\nRepair the reader.\nfix-site: widgets@dev:src/widgets/nodes/handler_c.py\nticket-criteria: OMN-103\n> - [ ] AC1: the reader answers -- falsifier: a unit test\nproves: AC1\nthese checks refuse at commit, read them before writing:\n```text\nThe commit checks could not be read from widgets@dev .pre-commit-config.yaml: no clone or no such file.\n```\nrsd-version: 1.1\nheld-draft: a change the ready limit or a draft order keeps as a draft is not yours to mark ready or hand off. Do the useful work on it (repair a red, prove the head, post the proof), and when waiting is all that is left end outcome=done saying 'done, waits for the ready list', never blocked or partial.\nqueue-age:\n",
       "repository": "widgets",
       "revision": "dev",
       "ticket": "OMN-103",
@@ -191,7 +191,7 @@
   "open-pr-on-ticket": {
     "line": "q-open-pr-on-ticket\tOMN-104\twidgets\tlab\t-\tRead at: {read_at}\\nRepair the reader.\\nfix-site: widgets@dev:src/widgets/nodes/handler_d.py\\nticket-criteria: OMN-104\\n> - [ ] AC1: the reader answers -- falsifier: a unit test\\nproves: AC1\tsonnet",
     "request": {
-      "brief": "Read at:\nRepair the reader.\nfix-site: widgets@dev:src/widgets/nodes/handler_d.py\nticket-criteria: OMN-104\n> - [ ] AC1: the reader answers -- falsifier: a unit test\nproves: AC1\nthese checks refuse at commit, read them before writing:\n```text\nThe commit checks could not be read from widgets@dev .pre-commit-config.yaml: no clone or no such file.\n```\nrsd-version: 1.1\nqueue-age:\n",
+      "brief": "Read at:\nRepair the reader.\nfix-site: widgets@dev:src/widgets/nodes/handler_d.py\nticket-criteria: OMN-104\n> - [ ] AC1: the reader answers -- falsifier: a unit test\nproves: AC1\nthese checks refuse at commit, read them before writing:\n```text\nThe commit checks could not be read from widgets@dev .pre-commit-config.yaml: no clone or no such file.\n```\nrsd-version: 1.1\nheld-draft: a change the ready limit or a draft order keeps as a draft is not yours to mark ready or hand off. Do the useful work on it (repair a red, prove the head, post the proof), and when waiting is all that is left end outcome=done saying 'done, waits for the ready list', never blocked or partial.\nqueue-age:\n",
       "repository": "widgets",
       "revision": "dev",
       "ticket": "OMN-104",
@@ -252,7 +252,7 @@
   "clean": {
     "line": "q-clean\tOMN-105\twidgets\tlab\t-\tRead at: {read_at}\\nRepair the reader.\\nfix-site: widgets@dev:src/widgets/nodes/handler_b.py\\nticket-criteria: OMN-105\\n> - [ ] AC1: the reader answers -- falsifier: a unit test\\nproves: AC1\tsonnet",
     "request": {
-      "brief": "Read at:\nRepair the reader.\nfix-site: widgets@dev:src/widgets/nodes/handler_b.py\nticket-criteria: OMN-105\n> - [ ] AC1: the reader answers -- falsifier: a unit test\nproves: AC1\nthese checks refuse at commit, read them before writing:\n```text\nThe commit checks could not be read from widgets@dev .pre-commit-config.yaml: no clone or no such file.\n```\nrsd-version: control\nqueue-age:\n",
+      "brief": "Read at:\nRepair the reader.\nfix-site: widgets@dev:src/widgets/nodes/handler_b.py\nticket-criteria: OMN-105\n> - [ ] AC1: the reader answers -- falsifier: a unit test\nproves: AC1\nthese checks refuse at commit, read them before writing:\n```text\nThe commit checks could not be read from widgets@dev .pre-commit-config.yaml: no clone or no such file.\n```\nrsd-version: control\nheld-draft: a change the ready limit or a draft order keeps as a draft is not yours to mark ready or hand off. Do the useful work on it (repair a red, prove the head, post the proof), and when waiting is all that is left end outcome=done saying 'done, waits for the ready list', never blocked or partial.\nqueue-age:\n",
       "repository": "widgets",
       "revision": "dev",
       "ticket": "OMN-105",
@@ -308,7 +308,7 @@
   "draft-holder-unread": {
     "line": "q-draft-holder-unread\tOMN-106\twidgets\tlab\t-\tRead at: {read_at}\\nRepair the reader.\\nfix-site: widgets@dev:src/widgets/nodes/handler_e.py\\nticket-criteria: OMN-106\\n> - [ ] AC1: the reader answers -- falsifier: a unit test\\nproves: AC1\tsonnet",
     "request": {
-      "brief": "Read at:\nRepair the reader.\nfix-site: widgets@dev:src/widgets/nodes/handler_e.py\nticket-criteria: OMN-106\n> - [ ] AC1: the reader answers -- falsifier: a unit test\nproves: AC1\nthese checks refuse at commit, read them before writing:\n```text\nThe commit checks could not be read from widgets@dev .pre-commit-config.yaml: no clone or no such file.\n```\nrsd-version: 1.1\nqueue-age:\n",
+      "brief": "Read at:\nRepair the reader.\nfix-site: widgets@dev:src/widgets/nodes/handler_e.py\nticket-criteria: OMN-106\n> - [ ] AC1: the reader answers -- falsifier: a unit test\nproves: AC1\nthese checks refuse at commit, read them before writing:\n```text\nThe commit checks could not be read from widgets@dev .pre-commit-config.yaml: no clone or no such file.\n```\nrsd-version: 1.1\nheld-draft: a change the ready limit or a draft order keeps as a draft is not yours to mark ready or hand off. Do the useful work on it (repair a red, prove the head, post the proof), and when waiting is all that is left end outcome=done saying 'done, waits for the ready list', never blocked or partial.\nqueue-age:\n",
       "repository": "widgets",
       "revision": "dev",
       "ticket": "OMN-106",

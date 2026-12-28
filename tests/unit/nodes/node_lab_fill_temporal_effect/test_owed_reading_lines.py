@@ -5,9 +5,13 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from typing import Any
 
 import pytest
 
+from omnimarket.nodes.node_lab_fill_temporal_effect import (
+    runtime_lane_queue_fill as fill,
+)
 from tests.unit.nodes.node_lab_fill_temporal_effect.owed_reading_seam import (
     NOW,
     Pass,
@@ -95,3 +99,25 @@ def test_the_newest_list_is_the_one_read(tmp_path: pytest.TempPathFactory) -> No
     answer = run.read()
 
     assert [n.split("-")[1:3] for n in answer["stored_names"]] == [["omn", "9002"]]
+
+
+def test_intake_placement_parity_a_reading_line_stays_owed_while_unread(
+    tmp_path: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = Pass(tmp_path, listing(owed("OMN-9001", "AC1")))
+    clear = fill._placement_check
+
+    def unread(*args: Any) -> Any:
+        return (
+            {},
+            [],
+            [
+                fill.ModelLineRefusal(lane=lane, ticket="OMN-9001", reason="unread")
+                for lane in args[4]
+            ],
+        )
+
+    monkeypatch.setattr(fill, "_placement_check", unread)
+    assert run.read()["stored_names"] == []
+    monkeypatch.setattr(fill, "_placement_check", clear)
+    assert len(run.read()["stored_names"]) == 1
