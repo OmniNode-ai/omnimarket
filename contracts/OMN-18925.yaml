@@ -13,8 +13,8 @@ context:
       - label: AC28
         criterion_hash: "ff56ea3881dba17063080f49181b84bf119f355bcd4f69bc3c60657b74f90cb8"
         proposed_by: "lane=devhealth-2225"
-        accepted_by: "lane=q-rd9298-1206"
-        accepted_at: "2026-12-27T13:36:46Z"
+        accepted_by: "lane=q-rd9298-2013"
+        accepted_at: "2026-12-28T00:49:07Z"
     dod-omn18925-every-ending-reason:
       - label: AC19
         criterion_hash: "b2a843e1278f067aa8c9e4a4a825ef0b3fd3eb378876a3ddbcc9bb9b578972eb"
