@@ -231,8 +231,15 @@ class HandlerWorkLedgerQuery:
             )
             if carried
         )
+        # The asked window's length, never its stamps: the replay gate rebuilds a read of the same
+        # length against a proposed runtime (OMN-28116). A start with no zone has no length to print.
+        window = (
+            "none"
+            if request.since is None or request.since.tzinfo is None
+            else str(max(0, int((result.window_until - request.since).total_seconds())))
+        )
         _LOG.info(
-            "ledger-query request kind=%s status=%s sender=%s scope=%s filters=%s full=%s paged=%s",
+            "ledger-query request kind=%s status=%s sender=%s scope=%s filters=%s full=%s paged=%s window_s=%s",
             request.query.value,
             result.status,
             request.sender or "none",
@@ -240,6 +247,7 @@ class HandlerWorkLedgerQuery:
             filters or "none",
             request.full,
             request.page_size is not None or request.cursor is not None,
+            window,
         )
         return result
 

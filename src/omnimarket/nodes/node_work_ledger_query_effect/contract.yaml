@@ -3,8 +3,8 @@
 ---
 name: work_ledger_query_effect
 node_type: effect
-contract_version: {major: 1, minor: 5, patch: 0}
-node_version: {major: 1, minor: 5, patch: 0}
+contract_version: {major: 1, minor: 6, patch: 0}
+node_version: {major: 1, minor: 6, patch: 0}
 # The main runtime declares ONEX_RUNTIME_LANE and carries OMNINODE_INTERNAL_DB_URL;
 # effects lacks the lane, so lane-scoped discovery fails closed there (OMN-19408).
 runtime_profiles: [main]
@@ -95,6 +95,17 @@ handler_routing:
       handler:
         name: HandlerWorkLedgerQueryExpiry
         module: omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query_expiry
+# The live read replay gate (OMN-28116), run by hand before a new image of this node is proposed and bound here,
+# not in handler_routing: it takes the running and the proposed query runtime through its constructor. No topic.
+in_process_handlers:
+  live_read_replay:
+    operation: work_ledger_live_read_replay
+    handler:
+      module: omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_live_read_replay
+      class: HandlerWorkLedgerLiveReadReplay
+    input_model: omnimarket.models.work_ledger_query.model_work_ledger_live_read.ModelWorkLedgerReplayRequest
+    output_model: omnimarket.models.work_ledger_query.model_work_ledger_live_read.ModelWorkLedgerReplayVerdict
+    description: Ask the read shapes live callers sent of both runtimes and stop on a refusal only the proposed one gives.
 terminal_event: onex.evt.omnimarket.work-ledger-query-completed.v1
 event_bus:
   subscribe_topics:
