@@ -46,6 +46,23 @@ context:
         proposed_by: lane=q-rsd-windowmerge-1325
         accepted_by: lane=q-rsd-windowreader2-1840
         accepted_at: "2026-12-28T19:48:00Z"
+      - label: AC4
+        criterion_hash: "sha256:b785d8879cbc0a9515406ae0fb0f121ba5f4b81d8dbd1bc64a126c64debcdc4f"
+        proposed_by: lane=q-rsd-windowmerge-1325
+        accepted_by: lane=q-rsd-windowac4-2225
+        accepted_at: "2026-12-28T23:15:52Z"
+    dod-omn28609-used-once:
+      - label: AC4
+        criterion_hash: "sha256:b785d8879cbc0a9515406ae0fb0f121ba5f4b81d8dbd1bc64a126c64debcdc4f"
+        proposed_by: lane=q-rsd-windowbuild2-0145
+        accepted_by: lane=q-rsd-windowac4-2225
+        accepted_at: "2026-12-28T23:15:52Z"
+    dod-omn28609-read-back-compared:
+      - label: AC4
+        criterion_hash: "sha256:b785d8879cbc0a9515406ae0fb0f121ba5f4b81d8dbd1bc64a126c64debcdc4f"
+        proposed_by: lane=q-rsd-windowtest-2005
+        accepted_by: lane=q-rsd-windowac4-2225
+        accepted_at: "2026-12-28T23:15:52Z"
 requirements:
   - id: req-omn28609-limited-writes
     statement: The lander can be limited to one granted change at one head.
