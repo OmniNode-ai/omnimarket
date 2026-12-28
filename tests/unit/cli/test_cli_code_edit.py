@@ -424,3 +424,47 @@ def test_run_refuses_a_file_list_that_leaves_the_worktree(tmp_path: Path) -> Non
     )
     assert result.exit_code == 1
     assert "invalid request" in result.output
+
+
+def test_a_receipt_without_a_graded_response_is_refused_by_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = _tree(tmp_path)
+    task = tmp_path / "task.md"
+    task.write_text("set VALUE to 1")
+    state = tmp_path / "state"
+    reply = {
+        "actions": [
+            {"tool": "edit", "path": "src/m.py", "search": "= 0", "replace": "= 1"}
+        ]
+    }
+
+    def runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        return write_run(state, argv, json.dumps(reply), graded_response=False)
+
+    monkeypatch.setattr(cli_code_edit, "delegate_runner", lambda: runner)
+    result = CliRunner().invoke(
+        cli_code_edit.code_edit_group,
+        [
+            "run",
+            "--worktree",
+            str(tree),
+            "--task-file",
+            str(task),
+            "--writable",
+            "src/*.py",
+            "--check",
+            "value=grep -q 'VALUE = 1' src/m.py",
+            "--state-root",
+            str(state),
+            "--onex",
+            "/bin/onex",
+            "--max-turns",
+            "1",
+        ],
+    )
+    assert result.exit_code == 3, result.output
+    assert (tree / "src" / "m.py").read_text() == "VALUE = 0\n"
+    line = json.loads(result.output.strip().splitlines()[-1])
+    loop = state / "runs" / line["loop_run_id"] / "loop_receipt.json"
+    assert "the receipt has no graded response" in loop.read_text()

@@ -50,14 +50,19 @@ Flow (event-driven, no in-process loop):
      real handler and failed its stubbed mutant, OMN-21153) -> emit
      ``ModelFileWriteCommand``; not accepted -> terminal
      ``ModelCodegenCompleted`` (REJECTED_HANDLER_TEST).
-  7. ``ModelFileWriteResult`` -> terminal ``ModelCodegenCompleted`` (COMPLETED).
+  7. ``ModelFileWriteResult`` -> terminal ``ModelCodegenCompleted``: COMPLETED
+     when the answer's roots, paths and digests equal the files its own state
+     describes, else REJECTED_VALIDATION (``write_receipt_mismatch``)
+     (OMN-28669). No second write is asked. The check does not tell whether the
+     answer belongs to the run that is waiting for it.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-from pathlib import Path
+from collections import Counter
+from pathlib import Path, PurePath
 from typing import assert_never
 
 import yaml
@@ -73,7 +78,6 @@ from omnimarket.codegen.models import (
     ModelCodegenValidationOutcome,
     ModelContractAssemblyRequestSeam,
     ModelFileWriteCommand,
-    ModelFileWriteResult,
     ModelGeneratedFile,
     ModelLlmGenerateCommand,
     ModelLlmGenerateResult,
@@ -81,6 +85,9 @@ from omnimarket.codegen.models import (
     ModelNodeAnalysisSeam,
     ModelValidatorExpectedSeam,
     ModelValidatorRequestSeam,
+)
+from omnimarket.models.codegen_file_write.model_file_write_result import (
+    ModelFileWriteResult,
 )
 from omnimarket.models.model_codegen_spec import ModelCodegenSpec
 from omnimarket.nodes.node_hybrid_codegen_orchestrator.handlers.program_structure import (
@@ -92,6 +99,9 @@ from omnimarket.nodes.node_hybrid_codegen_orchestrator.handlers.program_structur
 )
 
 HANDLER_ID = "hybrid-codegen-orchestrator"
+
+# The issue a terminal carries when the write answer does not match its state.
+WRITE_RECEIPT_MISMATCH = "write_receipt_mismatch"
 
 # RSD emission-side provenance stamp (OMN-15011). Every generated node ships a
 # ``.rsd_provenance.json`` sidecar co-located with the generated node package's
@@ -292,6 +302,48 @@ def _generated_files(
     )
 
 
+def _write_receipt_difference(
+    result: ModelFileWriteResult,
+) -> tuple[str, ...] | None:
+    """Compare a write answer with the files its own state describes (pure).
+
+    ``None`` means they match. Otherwise the result names the first differing
+    relative path, and is empty when no single file is at fault (run identity,
+    root, or a ``written_paths`` list that contradicts the entries). Paths are
+    compared as text; this never touches the file system.
+    """
+    state = result.state
+    spec = state.spec
+    root = result.resolved_root
+    if not state.correlation_id or spec.correlation_id != state.correlation_id:
+        return ()
+    if not spec.target_root or result.asked_spec_root != spec.target_root:
+        return ()
+    if root != result.resolved_spec_root:
+        return ()
+    if not PurePath(root).is_absolute() or ".." in PurePath(root).parts:
+        return ()
+    try:
+        asked = [
+            (
+                file.relative_path,
+                str(PurePath(root) / file.relative_path),
+                _sha256_text(file.content),
+            )
+            for file in _generated_files(state)
+        ]
+    except (ValueError, yaml.YAMLError):
+        return ()
+    read = [(e.relative_path, e.absolute_path, e.sha256) for e in result.entries]
+    # Counted, not set, comparison: a file reported twice is a difference.
+    differing = (Counter(asked) - Counter(read)) + (Counter(read) - Counter(asked))
+    if differing:
+        return (min(differing)[0],)
+    if sorted(result.written_paths) != sorted(path for _, path, _ in asked):
+        return ()
+    return None
+
+
 class HandlerHybridCodegenOrchestrator:
     """Sequence the codegen factory by emitting commands over the bus (def-B)."""
 
@@ -414,6 +466,13 @@ class HandlerHybridCodegenOrchestrator:
     def _on_files_written(
         self, result: ModelFileWriteResult
     ) -> CodegenOrchestratorOutput:
+        difference = _write_receipt_difference(result)
+        if difference is not None:
+            return self._completed(
+                result.state,
+                EnumCodegenStatus.REJECTED_VALIDATION,
+                issues=(WRITE_RECEIPT_MISMATCH, *difference),
+            )
         return ModelCodegenCompleted(
             node_name=result.state.spec.node_name,
             status=EnumCodegenStatus.COMPLETED,

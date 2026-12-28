@@ -563,6 +563,23 @@ def test_ci_green_fail_when_state_failure(monkeypatch: pytest.MonkeyPatch) -> No
     assert "lint" in result.details["detail"]
 
 
+def test_ci_green_partial_rollup_unread_is_not_a_pass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unread rollup is not green, even with no failing or pending rows."""
+
+    class _UnreadGateway(_FakeGateway):
+        def read(self, request: ModelGithubGatewayRequest) -> ModelCiChecksResult:
+            return super().read(request).model_copy(update={"overall": "unread"})
+
+    _use_gateway(monkeypatch, _UnreadGateway({"lint": "green", "test": "green"}))
+    result = _check_ci_green(
+        "OMN-99999", {"number": "42", "repo": "OmniNode-ai/omnimarket"}
+    )
+
+    assert result.status == "fail"
+
+
 # ---------------------------------------------------------------------------
 # OMN-13702 regression: Bug 3 — cross-repo PR blind spot
 # ---------------------------------------------------------------------------
