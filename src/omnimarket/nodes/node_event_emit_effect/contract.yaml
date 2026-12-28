@@ -248,6 +248,15 @@ test_run_provenance:
   traffic_class: synthetic
   source_surface: test_run
 
+# OMN-18925: onex delegate names the calling lane on each run it starts. A terminal of the two above that a process with
+# a lane name sends, naming no caller lane and no class, came from a run code started directly, such as a probe. It is
+# declared synthetic with the lane's name as its surface. A run that names its caller lane is left as sent.
+lane_run_provenance:
+  lane_signal: ONEX_LANE
+  caller_lane_key: caller_lane
+  source: lane_run
+  traffic_class: synthetic
+
 envelope_enrichment:
   # OMN-16048 ruled REPLICATE: the fields below and the partition-key
   # computation are WIRE CONTRACT, reproduced byte-for-byte from the legacy

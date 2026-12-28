@@ -71,6 +71,9 @@ from omnibase_infra.handlers.kafka_permanent_failure import (
     classify_permanent_kafka_failure,
 )
 
+from omnimarket.models.delegation.delegation_caller_lane import (
+    DELEGATION_CALLER_LANE_METADATA_KEY,
+)
 from omnimarket.nodes.contract_topics import (
     codex_topic,
     lab_alarm_delivery_requested_topic,
@@ -165,6 +168,10 @@ _SPOOL_ONLY_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 _TEST_RUN_SIGNALS = ("PYTEST_CURRENT_TEST", "ONEX_TEST_CONTEXT")
 _TEST_RUN_TERMINALS = ("delegate_skill_completed", "delegate_skill_failed")
 _TEST_RUN_SURFACE = "test_run"
+
+# OMN-18925: declared in contract.yaml's lane_run_provenance block.
+_LANE_SIGNAL = "ONEX_LANE"
+_LANE_RUN_SOURCE = "lane_run"
 
 
 def _is_payload_too_large_refusal(exc: BaseException) -> bool:
@@ -811,28 +818,38 @@ class HandlerEventEmitEffect:
         )
 
     @staticmethod
-    def _test_run_request(request: ModelEmitRequest) -> ModelEmitRequest:
-        """Declare a delegation terminal that a test run sends as synthetic (OMN-18925).
+    def _marked_run_request(request: ModelEmitRequest) -> ModelEmitRequest:
+        """Declare a delegation terminal from a test run or a lane probe synthetic (OMN-18925).
 
         pytest sets its variable for every test, with or without the repository's
         conftest, and a subprocess inherits it. An imported pytest module is not a
         signal: the runtime imports pytest (OMN-17427). The mark is set before the
         event is spooled, so a later drain sends it marked. A declared organic,
         shadow or synthetic class is kept.
+
+        ``onex delegate`` names the calling lane on each run it starts. A
+        terminal from a lane process that names none is a run code started
+        directly, such as a probe, and takes the lane's name as its surface.
         """
         payload = request.payload
-        signals = ModelEnvironmentBootstrap.capture_process_environment(
-            declared_keys=_TEST_RUN_SIGNALS
-        ).environment
         if not (
             isinstance(payload, dict)
-            and any((signals.optional(n) or "").strip() for n in _TEST_RUN_SIGNALS)
             and request.topic in {codex_topic(key) for key in _TEST_RUN_TERMINALS}
         ):
             return request
+        signals = ModelEnvironmentBootstrap.capture_process_environment(
+            declared_keys=(*_TEST_RUN_SIGNALS, _LANE_SIGNAL)
+        ).environment
+        lane = (signals.optional(_LANE_SIGNAL) or "").strip()
+        if any((signals.optional(n) or "").strip() for n in _TEST_RUN_SIGNALS):
+            source = surface = _TEST_RUN_SURFACE
+        elif lane and not payload.get(DELEGATION_CALLER_LANE_METADATA_KEY):
+            source, surface = _LANE_RUN_SOURCE, lane
+        else:
+            return request
         declared = payload.get("provenance")
         if not isinstance(declared, dict):
-            declared = {"source": _TEST_RUN_SURFACE}
+            declared = {"source": source}
         unclassified = EnumDelegationTrafficClass.UNCLASSIFIED.value
         if declared.get("traffic_class", unclassified) != unclassified:
             return request
@@ -840,7 +857,7 @@ class HandlerEventEmitEffect:
             {
                 **declared,
                 "traffic_class": EnumDelegationTrafficClass.SYNTHETIC,
-                "source_surface": declared.get("source_surface") or _TEST_RUN_SURFACE,
+                "source_surface": declared.get("source_surface") or surface,
             }
         )
         return request.model_copy(
@@ -850,7 +867,7 @@ class HandlerEventEmitEffect:
         )
 
     def handle(self, request: ModelEmitRequest) -> ModelEmitResult:
-        request = self._test_run_request(self._work_ledger_request(request))
+        request = self._marked_run_request(self._work_ledger_request(request))
         spool = self._spool if self._spool is not None else self._build_default_spool()
 
         targets, partition_key_field = self._resolve_targets(request)
