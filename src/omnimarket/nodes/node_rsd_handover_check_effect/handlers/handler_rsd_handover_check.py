@@ -493,23 +493,29 @@ class ChangeRuns:
         env: Mapping[str, str],
         *extra: str,
     ) -> tuple[int, str]:
-        return parts.runner.run(
-            [
-                parts.python,
-                "-m",
-                "pre_commit",
-                "run",
-                hook_id,
-                "--hook-stage",
-                parts.checks.hook_stage,
-                "--color",
-                "never",
-                *extra,
-            ],
-            f"hook {hook_id}",
-            cwd=tree,
-            env=env,
-        )
+        """The hook at the configured stage, or at the commit stage when it runs only there."""
+        code, output = 0, ""
+        for stage in (parts.checks.hook_stage, "pre-commit"):
+            code, output = parts.runner.run(
+                [
+                    parts.python,
+                    "-m",
+                    "pre_commit",
+                    "run",
+                    hook_id,
+                    "--hook-stage",
+                    stage,
+                    "--color",
+                    "never",
+                    *extra,
+                ],
+                f"hook {hook_id}",
+                cwd=tree,
+                env=env,
+            )
+            if "No hook with id" not in output:
+                break
+        return code, output
 
     def command(self, parts: ChangeParts, name: str, argv: Sequence[str]) -> list[Red]:
         """One check CI runs as a command of its own; ``{python}`` and ``{base}`` are filled in."""

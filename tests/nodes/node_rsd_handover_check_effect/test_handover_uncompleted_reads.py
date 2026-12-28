@@ -342,6 +342,25 @@ repos:
 
 
 @pytest.mark.parametrize(("adds", "verdict"), [(True, NOT_READY), (False, READY)])
+def test_handover_uncompleted_read_a_required_commit_stage_hook_is_run(
+    tmp_path: Path, adds: bool, verdict: EnumHandoverVerdict
+) -> None:
+    root = _repo(
+        tmp_path,
+        contract=_contract(),
+        base_files={
+            ".pre-commit-config.yaml": SCAN.replace("[manual]", "[pre-commit]"),
+            "notes/old.txt": "fine\n",
+        },
+        change_files={"notes/new.txt": "forbidden\n" if adds else "fine\n"},
+    )
+
+    result = _check(root, policy=_policy(_checks(hooks=["no-bad-word"])))
+
+    assert result.verdict is verdict, result
+
+
+@pytest.mark.parametrize(("adds", "verdict"), [(True, NOT_READY), (False, READY)])
 def test_handover_uncompleted_read_the_base_hook_excuses_only_its_own_findings(
     tmp_path: Path, adds: bool, verdict: EnumHandoverVerdict
 ) -> None:
