@@ -147,10 +147,8 @@ class HandlerLabWorkUnitEffect:
         *,
         allowed_owners: frozenset[str] = DEFAULT_ALLOWED_OWNERS,
         allowed_executables: frozenset[str] = DEFAULT_ALLOWED_EXECUTABLES,
-        ceiling: ModelProducerCeiling | None = None,
         settings_store: ProtocolSettingStore = _STORE_READER,
     ) -> None:
-        self._ceiling = ceiling
         # The pool name comes from the serve command line (a deployment fact);
         # a bare construction falls back to this machine's short host name.
         self._host = host_name or socket.gethostname().split(".", 1)[0]
@@ -169,15 +167,13 @@ class HandlerLabWorkUnitEffect:
         allowed_owners: tuple[str, ...],
         allowed_executables: tuple[str, ...],
     ) -> HandlerLabWorkUnitEffect:
-        """The handler of a serve process: its runner and its refusals share
-        the ceiling of the producer that was really opened on ``bus``."""
-        ceiling = cls.producer_ceiling(bus)
+        """The handler of a serve process: its runner holds the record limit of
+        the producer that was really opened on ``bus``."""
         return cls(
             host_name,
-            LocalShellLabWorkExecutor(work_root, ceiling=ceiling),
+            LocalShellLabWorkExecutor(work_root, ceiling=cls.producer_ceiling(bus)),
             allowed_owners=frozenset(allowed_owners),
             allowed_executables=frozenset(allowed_executables),
-            ceiling=ceiling,
         )
 
     @staticmethod

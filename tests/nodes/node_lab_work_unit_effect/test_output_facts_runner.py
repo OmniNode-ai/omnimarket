@@ -234,14 +234,49 @@ def test_an_unread_ceiling_says_so_and_gives_the_counts(
     assert "record limit could not be read" in got.detail
 
 
-def test_the_note_survives_a_full_detail() -> None:
-    built = _built(detail="d" * 2000)
-    handler = HandlerLabWorkUnitEffect
-    got = handler.bounded_detail(
-        handler.lowered_note(100, 0, None) + "; " + built.detail
+def test_the_note_survives_a_full_detail(tmp_path: Path) -> None:
+    log = tmp_path / "a.log"
+    log.write_bytes(b"a" * DEFAULT)
+    got = _output(log, DEFAULT, built=_built(detail="d" * 2000))
+    assert len(got.detail) == 2000
+    assert got.detail.startswith(f"receipt_output_bytes {DEFAULT} lowered to ")
+
+
+@pytest.mark.parametrize("size", [4096, 4100, 4104])
+def test_a_lowered_count_that_lands_inside_a_character_starts_after_it(
+    origin: tuple[Path, str], size: int
+) -> None:
+    got = run(origin, repeats("\u20ac".encode(), 600), 3000, size)
+    _, source, sent, omitted, representation = counts(got)
+    assert (source, sent + omitted, representation) == (1800, 1800, "utf-8")
+    assert got.output_tail == "\u20ac" * (sent // 3)
+    assert sent % 3 == 0
+
+
+def test_a_code_draft_run_that_names_a_count_gets_counts(
+    origin: tuple[Path, str],
+) -> None:
+    root, _ = origin
+    fake = root / "onex"
+    fake.write_text(f"#!{sys.executable}\nimport sys; sys.stdout.write('drafted')\n")
+    fake.chmod(0o755)
+    got = run(
+        origin,
+        "",
+        100,
+        argv=[str(fake)],
+        kind="code_draft",
+        code_draft={
+            "task": "t",
+            "writable_globs": ["a.py"],
+            "checks": [{"name": "c", "argv": ["true"]}],
+            "max_turns": 1,
+            "backend_id": "b",
+            "max_diff_bytes": 100,
+        },
     )
-    assert len(got) == 2000
-    assert got.startswith("receipt_output_bytes 100 lowered to 0")
+    assert counts(got) == ("started", 7, 7, 0, "utf-8"), got.detail
+    assert got.output_tail == "drafted"
 
 
 def test_without_the_field_the_message_is_the_one_of_before(
@@ -518,11 +553,8 @@ def test_the_in_memory_bus_has_no_ceiling_and_an_unknown_one_is_unread() -> None
     assert HandlerLabWorkUnitEffect.producer_ceiling(object()) is None
 
 
-@pytest.mark.parametrize("size", ["unread", DEFAULT, 64])
-def test_a_refusal_carries_facts_only_when_asked(size: int | str) -> None:
-    handler = HandlerLabWorkUnitEffect(
-        "h1", ceiling=None if size == "unread" else ceiling(int(size))
-    )
+def test_a_refusal_carries_facts_only_when_asked() -> None:
+    handler = HandlerLabWorkUnitEffect("h1")
     asked = asyncio.run(handler.handle(unit("a" * 40, asked=5, argv=["bash"])))
     assert asked.status == "refused"
     assert counts(asked) == ("not_started", None, None, None, None)
@@ -531,7 +563,7 @@ def test_a_refusal_carries_facts_only_when_asked(size: int | str) -> None:
 
 
 def test_a_refusal_of_a_very_long_name_stays_a_refusal() -> None:
-    handler = HandlerLabWorkUnitEffect("h1", ceiling=ceiling())
+    handler = HandlerLabWorkUnitEffect("h1")
     got = asyncio.run(handler.handle(unit("a" * 40, asked=5, argv=["x" * 5000])))
     assert got.status == "refused"
     assert counts(got)[0] == "not_started"
@@ -560,9 +592,7 @@ def test_one_in_memory_job_end_to_end(
         found = HandlerLabWorkUnitEffect.producer_ceiling(bus)
         host = LabWorkHost(
             bus,
-            HandlerLabWorkUnitEffect(
-                "h1", executor(root, ceiling=found), ceiling=found
-            ),
+            HandlerLabWorkUnitEffect("h1", executor(root, ceiling=found)),
             HandlerHostCapacityAdvertiseEffect(_Reader()),
         )
         await host.start(advertise=False)
