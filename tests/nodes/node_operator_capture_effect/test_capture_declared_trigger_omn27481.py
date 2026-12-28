@@ -13,10 +13,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import importlib
+import importlib.resources
 import os
 import signal
 from collections.abc import AsyncIterator, Awaitable, Callable
-from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -97,7 +97,9 @@ class _Sink:
 
 
 def _contract(node: str) -> dict[str, Any]:
-    text = resources.files(f"omnimarket.nodes.{node}").joinpath("contract.yaml")
+    text = importlib.resources.files(f"omnimarket.nodes.{node}").joinpath(
+        "contract.yaml"
+    )
     loaded: dict[str, Any] = yaml.safe_load(text.read_text())
     return loaded
 
