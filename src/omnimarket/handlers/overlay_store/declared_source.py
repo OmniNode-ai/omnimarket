@@ -15,6 +15,7 @@ overlay names under a root the process declares (OMN-23631). A customer's instal
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
@@ -27,9 +28,11 @@ from omnimarket.handlers.node_overlay_reader import (
     find_node_overlay,
     load_structured_overlay,
 )
+from omnimarket.handlers.overlay_store import customer_path_settings
 from omnimarket.handlers.overlay_store.bootstrap_file import parse_bootstrap_file
 from omnimarket.handlers.overlay_store.overlay_errors import (
     NodeOverlayNotFoundError,
+    NodeOverlayStoreUnansweredError,
 )
 from omnimarket.handlers.overlay_store.store_backend_registry import (
     ProtocolStoreBackend,
@@ -130,6 +133,43 @@ def resolve_lane_overlay_store(
     return _store_at(
         overlay.bus, overlay.bus_lane, overlay.kafka_bootstrap, workspace_root(environ)
     )
+
+
+def resolve_declared_or_lane_store(
+    overlay_id: str, environ: Mapping[str, str] | None = None
+) -> tuple[ProtocolOverlayStore | None, bool]:
+    """The store the process declares, else the lane's snapshot store, and whether it is the lane's (OMN-28167).
+
+    The lane's store is searched where ``onex settings get`` searches. A declared source, or a pointer to the lane's
+    store, that cannot be used is a store that did not answer. ``(None, False)`` when the process names neither.
+    """
+    env = os.environ if environ is None else environ
+    declared = customer_path_settings.declared_store_from_inputs(overlay_id, env)
+    if declared is not None:
+        return declared, False
+    try:
+        lane = resolve_lane_overlay_store(env, files=True)
+    except Exception as exc:  # a pointer to the store that cannot be used is a store that did not answer
+        raise NodeOverlayStoreUnansweredError(
+            f"{overlay_id}: the settings store did not answer; its bus could not be named ({type(exc).__name__})",
+            overlay_id=overlay_id,
+        ) from None
+    return (None, False) if lane is None else (lane.store, True)
+
+
+def resolve_process_overlay_store(
+    environ: Mapping[str, str] | None = None,
+) -> tuple[ProtocolOverlayStore | None, Mapping[str, str]]:
+    """The declared store, else the lane's snapshot store, and the bootstrap inputs that named it (OMN-19513).
+
+    ``environ`` defaults to the process environment. The store is None when the process declares neither.
+    """
+    env = os.environ if environ is None else environ
+    store = resolve_declared_overlay_store(env)
+    if store is None:
+        lane = resolve_lane_overlay_store(env)
+        store = None if lane is None else lane.store
+    return store, env
 
 
 @cache

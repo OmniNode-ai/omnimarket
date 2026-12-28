@@ -11,8 +11,8 @@ import yaml
 from ..models.model_test_duration_record_check import ModelTestDurationRecordPolicy
 
 
-def load_policy() -> ModelTestDurationRecordPolicy:
-    """Load and validate ``policy.yaml`` from the node directory."""
-    policy_path = Path(__file__).resolve().parents[1] / "policy.yaml"
+def load_policy(path: Path | None = None) -> ModelTestDurationRecordPolicy:
+    """Load and validate ``path``, or ``policy.yaml`` from the node directory."""
+    policy_path = path or Path(__file__).resolve().parents[1] / "policy.yaml"
     raw = yaml.safe_load(policy_path.read_text(encoding="utf-8"))
     return ModelTestDurationRecordPolicy.model_validate(raw)

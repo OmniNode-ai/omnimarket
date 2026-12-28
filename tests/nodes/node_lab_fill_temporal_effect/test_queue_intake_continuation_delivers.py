@@ -90,7 +90,9 @@ class _Door:
         facts = {"state": "OPEN", "repo": "omnimarket", "base": "dev", "head_sha": sha}
         self.state.write_text(json.dumps({"prs": {PR: {"facts": facts}}}))
 
-    def load(self, *lines: str) -> tuple[int, dict[str, Any]]:
+    def load(
+        self, *lines: str, environ: dict[str, str] | None = None
+    ) -> tuple[int, dict[str, Any]]:
         source = self.root / "queue.tsv"
         source.write_text("".join(lines), encoding="utf-8")
         parser = argparse.ArgumentParser()
@@ -101,7 +103,9 @@ class _Door:
         code = fill.run_verb(
             parser.parse_args(argv),
             store=self.store,
-            environ={"ONEX_PR_WATCHER_STATE": str(self.state)},
+            environ={"ONEX_PR_WATCHER_STATE": str(self.state)}
+            if environ is None
+            else environ,
         )
         out = self.capsys.readouterr().out
         return code, json.loads(out) if out else {}
@@ -225,3 +229,175 @@ def test_a_job_claimed_before_its_head_was_readable_keeps_its_list(
     assert code == 0, answer
     assert door.delivers() == ["AC2"]
     assert "head_delivers" not in answer
+
+
+APPENDS = (
+    "First step: `onex ticket append-criteria OMN-1 --label AC6 --line-file f`",
+    "appends-criterion: AC6",
+)
+
+
+@pytest.mark.parametrize(
+    ("said", "appended"),
+    [
+        (APPENDS, ["AC6"]),
+        ((*APPENDS, "appends-criterion: AC7, AC8"), ["AC6", "AC7", "AC8"]),
+        # No verb named: the line loaded before the head was joined to it, and still does.
+        (("appends-criterion: AC6",), ["AC6"]),
+    ],
+)
+def test_delivers_union_or_refused_keeps_every_appended_label(
+    door: _Door, said: tuple[str, ...], appended: list[str]
+) -> None:
+    door.head("delivers: [AC4]\n")
+    code, answer = door.load(_line(*said))
+    assert code == 0, answer
+    want = ["AC4", *appended]
+    assert door.delivers() == want
+    assert _proves(door.brief()) == [", ".join(want)]
+    assert answer["head_delivers"] == {"q-a": want}
+    stored = lane_queue.parse_line(door.queue.document("q-a") or "")
+    assert _proves(lane_queue.task_text(stored)) == [", ".join(want)]
+
+
+def test_delivers_union_or_refused_appended_label_is_not_exempt(door: _Door) -> None:
+    door.head("delivers: [AC4]\n")
+    quoted = "> - [ ] AC9: integrated: seen on the lab -- falsifier: read it"
+    line = _line(*APPENDS, "appends-criterion: AC9")
+    code, answer = door.load(line.replace(QUOTE[-1], f"{QUOTE[-1]}\\n{quoted}"))
+    assert code == fill.EXIT_LINE_REFUSED, answer
+    assert (
+        "`proves:` names AC9, which one lane cannot show"
+        in (answer["refused"][0]["reason"])
+    )
+
+
+def _patch(door: _Door, contract: str, path: str = "contracts/OMN-1.yaml") -> str:
+    """A saved patch under the registry root that writes ``path``; returns its relative name."""
+    base = _git(door.clone, "rev-parse", "HEAD")
+    head = door._commit(path, contract)
+    diff = _git(door.clone, "diff", base, head)
+    _git(door.clone, "reset", "-q", "--hard", base)
+    name = "saved/q-z-hook-preflight-blocked.patch"
+    target = door.root / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(diff + "\n", encoding="utf-8")
+    return name
+
+
+@pytest.mark.parametrize(
+    ("contract", "cited"),
+    [
+        ("title: t\ndelivers: [AC5]\n", "{name}"),
+        ('title: t\ndelivers:\n  - "AC5"\nticket: OMN-1\n', "$OMNI_HOME/{name}"),
+        ("delivers: [AC5]\n", "{root}/{name}"),
+        ("delivers: [AC2, AC5]\n", "patch={name}"),
+    ],
+)
+def test_delivers_union_or_refused_saved_patch_that_differs(
+    door: _Door, contract: str, cited: str
+) -> None:
+    name = _patch(door, contract)
+    said = cited.format(name=name, root=door.root)
+    code, answer = door.load(_line(f"Restore the saved patch {said} first.", pr="-"))
+    assert code == fill.EXIT_LINE_REFUSED, answer
+    (refused,) = answer["refused"]
+    assert refused["lane"] == "q-a"
+    assert name in refused["reason"]
+    assert "AC5" in refused["reason"]
+    assert "AC2" in refused["reason"]
+    assert door.queue.document("q-a") is None
+
+
+@pytest.mark.parametrize(
+    ("contract", "path", "said"),
+    [
+        (
+            "delivers: [AC2]\n",
+            "contracts/OMN-1.yaml",
+            "Restore the saved patch {name}.",
+        ),
+        (
+            "delivers: [AC5]\n",
+            "contracts/OMN-2.yaml",
+            "Restore the saved patch {name}.",
+        ),
+        ("title: t\n", "contracts/OMN-1.yaml", "Restore the saved patch {name}."),
+        (
+            "delivers: [AC5]\n",
+            "contracts/OMN-1.yaml",
+            "> Restore the saved patch {name}.",
+        ),
+        ("delivers: [AC5]\n", "contracts/OMN-1.yaml", "Evidence only: {name}"),
+        ("delivers: [AC5]\n", "contracts/OMN-1.yaml", "Restore saved/gone.patch"),
+    ],
+)
+def test_delivers_union_or_refused_loads_what_it_cannot_refuse(
+    door: _Door, contract: str, path: str, said: str
+) -> None:
+    name = _patch(door, contract, path)
+    code, answer = door.load(_line(said.format(name=name), pr="-"))
+    assert code == 0, answer["refused"]
+    assert door.delivers() == ["AC2"]
+
+
+def _root_state(door: _Door) -> Path:
+    """The watcher state under the registry root, where the contract places it."""
+    path = door.root / ".claude_scratch" / "pr-watcher" / "state.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+@pytest.mark.parametrize("environ", [{}, {"ONEX_PR_WATCHER_STATE": " "}])
+def test_head_delivers_watcher_state_falls_back_to_the_registry_root(
+    door: _Door, environ: dict[str, str]
+) -> None:
+    door.state = _root_state(door)
+    door.head("delivers: [AC4]\n")
+    code, answer = door.load(_line(), environ=environ)
+    assert code == 0, answer
+    assert door.delivers() == ["AC4"]
+    assert answer["head_delivers"] == {"q-a": ["AC4"]}
+    assert "head_delivers_unread" not in answer
+
+
+def test_head_delivers_watcher_state_variable_wins_over_the_registry_root(
+    door: _Door,
+) -> None:
+    door.head("delivers: [AC4]\n")
+    _root_state(door).write_text(json.dumps({"prs": {}}))
+    code, answer = door.load(_line())
+    assert code == 0, answer
+    assert door.delivers() == ["AC4"]
+
+
+def test_head_delivers_watcher_state_absent_prints_the_line_left_as_typed(
+    door: _Door,
+) -> None:
+    door.head("delivers: [AC4]\n")
+    code, answer = door.load(_line(), environ={})
+    assert code == 0, answer
+    assert door.delivers() == ["AC2"]
+    (unread,) = answer["head_delivers_unread"]
+    assert unread["lane"] == "q-a"
+    assert "no head" in unread["reason"]
+
+
+@pytest.mark.parametrize(
+    ("readable", "why"), [(True, "claimed before any head"), (False, "no head")]
+)
+def test_head_delivers_watcher_state_prints_a_claimed_line_left_as_typed(
+    door: _Door, readable: bool, why: str
+) -> None:
+    # Claimed on its typed list; the next load types another one, which the claimed job does not take.
+    assert door.load(_line(), environ={})[0] == 0
+    assert door.queue.lease("q-a", "run-1")
+    assert door.queue.complete("q-a", "run-1")
+    door.head("delivers: [AC4]\n")
+    if not readable:
+        door.state.write_text(json.dumps({"prs": {}}))
+    code, answer = door.load(_line(proves="AC2, AC4" if not readable else "AC2"))
+    assert "head_delivers" not in answer
+    (unread,) = answer["head_delivers_unread"]
+    assert unread["lane"] == "q-a"
+    assert why in unread["reason"], (code, answer)

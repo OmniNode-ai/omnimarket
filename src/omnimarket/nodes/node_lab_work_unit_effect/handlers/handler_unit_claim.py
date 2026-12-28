@@ -37,9 +37,10 @@ import traceback
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager, suppress
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
+from pydantic import ValidationError
 
 from omnimarket.delegated_test_loop.lab_run_bus import (
     ProtocolLabRunBus,
@@ -51,12 +52,13 @@ from omnimarket.handlers.overlay_store.customer_path_settings import (
 
 from ..models.model_lab_work_bus import ModelLabWorkCommandFailure, ModelLabWorkTopics
 from ..models.model_lab_work_unit import (
+    ModelLabCodeDraft,
     ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
     ModelLabWorkUnitTaken,
+    ModelSeedFile,
     UnitAnswer,
     request_digest,
-    split_env_prefix,
 )
 from ..models.model_unit_claim import (
     ModelLabWorkClaimRetention,
@@ -79,18 +81,35 @@ RESULT_IDENTITY_RECORD = "lab_work_result_identity"
 #: A receipt's ``detail`` is this program's text and can quote the request or an
 #: environment value, so a claim keeps this named reason in its place.
 _DETAIL_NOT_KEPT = "detail not kept on disk: it can quote the request"
-#: An environment value shorter than this is a flag, and replacing it would garble text.
-_SHORTEST_VALUE = 4
+#: An exception or receipt text can quote the request in any form, cut or escaped,
+#: so for a request that sets environment values none of that text is written.
+_WITHHELD = "withheld: the request sets environment values"
+#: The names a validation fault may be located by; any other key came with the input.
+_REQUEST_FIELDS = frozenset(
+    {
+        *ModelLabWorkUnitRequest.model_fields,
+        *ModelLabCodeDraft.model_fields,
+        *ModelSeedFile.model_fields,
+    }
+)
 
 
-def _without_env_values(text: str, request: ModelLabWorkUnitRequest) -> str:
-    """``text`` with every environment value the request sets taken out."""
-    values, _ = split_env_prefix(request.argv)
-    for name, value in values.items():
-        text = text.replace(f"{name}={value}", f"{name}=<withheld>")
-        if len(value) >= _SHORTEST_VALUE:
-            text = text.replace(value, "<withheld>")
-    return text
+def _sets_environment(request: ModelLabWorkUnitRequest) -> bool:
+    """``env`` with any assignment, also one the host does not read as such."""
+    first, *rest = request.argv
+    return PurePosixPath(first).name == "env" and any("=" in word for word in rest)
+
+
+def validation_refusal(error: ValidationError) -> str:
+    """Which field is wrong and by which error code, never what it held."""
+    faults = []
+    for fault in error.errors(include_input=False, include_url=False):
+        where = ".".join(
+            str(part) if isinstance(part, int) or part in _REQUEST_FIELDS else "<other>"
+            for part in fault["loc"]
+        )
+        faults.append(f"{where or 'request'} ({fault['type']})")
+    return f"not a lab work unit: {', '.join(faults)}"
 
 
 class FileUnitClaims:
@@ -371,12 +390,18 @@ class UnitOnce:
             return
         again = record.command_id == str(command_id)
         if verdict.answer == "different":
-            logger.warning("unit %s: another request for a claimed id, refused", unit)
+            # One digest is kept, so the digest is the field that can be named.
+            logger.warning(
+                "unit %s: another request for a claimed id (request_digest differs), "
+                "refused",
+                unit,
+            )
             if not again:
                 await self._answer(
                     unit,
                     "other_request",
-                    f"unit {unit} was already taken with another request: refused",
+                    f"unit {unit} was already taken with another request "
+                    "(request_digest differs): refused",
                     command_id,
                     correlation_id,
                     digest=digest,
@@ -428,17 +453,17 @@ class UnitOnce:
                 digest=digest,
             )
             receipt = await execute(request)
+            detail = receipt.detail
+            if detail and _sets_environment(request):
+                detail = f"detail {_WITHHELD}"
             result = receipt.model_copy(
-                update={
-                    "lane": request.lane,
-                    "kind": request.kind,
-                    "detail": _without_env_values(receipt.detail, request),
-                }
+                update={"lane": request.lane, "kind": request.kind, "detail": detail}
             ).model_dump(mode="json")
             if receipt.detail:
                 stored = {**result, "detail": _DETAIL_NOT_KEPT}
         except Exception as exc:
-            said = _without_env_values(f"{type(exc).__name__}: {exc}", request)
+            text = _WITHHELD if _sets_environment(request) else str(exc)
+            said = f"{type(exc).__name__}: {text}"
             # The traceback's last line repeats the exception text: frames only.
             frames = "".join(traceback.format_tb(exc.__traceback__))
             logger.error("lab-work handler raised %s\n%s", said, frames)
@@ -628,5 +653,6 @@ __all__: list[str] = [
     "claim_retention_seconds",
     "ends_wait",
     "unit_claim",
+    "validation_refusal",
     "writes_result_identity",
 ]

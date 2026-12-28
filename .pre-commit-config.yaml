@@ -418,11 +418,37 @@ repos:
   # only shrink. CI runs the same check in lint-group-4, against the merge base's lists.
   - repo: local
     hooks:
+      - id: code-written-limit-list
+        name: Code-written limit list (OMN-28340)
+        language: system
+        entry: env -u PYTHONPATH uv run --frozen pytest tests/ci/test_code_written_limit_list.py -q -n 0 -p no:randomly --no-cov
+        files: ^(src/omnimarket/nodes/[^/]*_(closer|landing|lander|placement|placer|fill|reading|readings|rollout)(_[^/]*)?/|tests/ci/(test_code_written_limit_list\.py|code_written_limit_list\.txt)$)
+        pass_filenames: false
+        require_serial: true
+        stages: [pre-commit]
+
       - id: node-shape-ratchet
         name: Node shape ratchet (OMN-27106)
         language: system
         entry: env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_shape_ratchet_effect.runtime_shape_ratchet check --root .
         files: ^(src/omnimarket/(nodes|handlers)/|\.onex_ratchets/node_shape_)
+        pass_filenames: false
+        require_serial: true
+        stages: [pre-commit]
+      # OMN-28642: logic lives only in node handlers, declarations only in contracts. The facts node reads the staged
+      # change against its merge base with origin/dev, then the check node judges it. SYNC with the CI step in
+      # lint-group-4. One hook, because the second node reads the file the first writes and hooks may be run side by
+      # side. Both are this checkout's own nodes, as in CI; OMNIBASE_PATH would make the node command demand the
+      # canonical clone's commit instead.
+      - id: canonical-architecture-check
+        name: Canonical architecture ratchet (OMN-28642)
+        language: system
+        entry: >-
+          bash -c 'unset PYTHONPATH OMNIBASE_PATH;
+          uv run --frozen python -m omnibase_core.cli.cli_commands node node_canonical_architecture_facts_effect "$@" &&
+          uv run --frozen python -m omnibase_core.cli.cli_commands node node_canonical_architecture_check_compute
+          --input .onex_state/canonical_architecture/facts.json' --
+        files: \.(py|yaml)$
         pass_filenames: false
         require_serial: true
         stages: [pre-commit]

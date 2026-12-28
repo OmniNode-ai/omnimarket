@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from omnimarket.nodes.node_delegated_code_edit_orchestrator import ModelDelegatePin
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_delegated_code_edit import (
+    ModelDelegatePin,
+)
 
 #: The text of a run or correlation id as the CLI writes it: a lowercase, hyphenated
 #: UUID. Anything else is never joined into a path.
@@ -48,6 +51,9 @@ class DelegateRun:
 
     run_id: str = ""
     problem: str = ""
+    correlation_id: str = ""
+    #: The one reading of the run's receipt; every later check judges this text (OMN-28661).
+    receipt_text: str = ""
 
 
 @dataclass(frozen=True)
@@ -57,7 +63,9 @@ class _RunIdentity:
     problem: str = ""
 
 
-def delegate_run(stdout: str, stderr: str, state_root: Path) -> DelegateRun:
+def delegate_run(
+    stdout: str, stderr: str, state_root: Path, read: Callable[[Path], str]
+) -> DelegateRun:
     """The run a delegate call named, verified against its receipt under ``state_root``.
 
     The id is read from the outer receipt envelope ``--json`` prints, or from the
@@ -70,14 +78,12 @@ def delegate_run(stdout: str, stderr: str, state_root: Path) -> DelegateRun:
     identity = _run_identity(stdout, stderr, state_root)
     if not identity.run_id:
         return DelegateRun(problem=identity.problem)
-    return DelegateRun(
-        run_id=identity.run_id,
-        problem=_receipt_identity_problem(
-            state_root / "runs" / identity.run_id / "receipt.json",
-            identity.run_id,
-            identity.correlation_id,
-        ),
+    path = state_root / "runs" / identity.run_id / "receipt.json"
+    snapshot = read(path)
+    problem = _receipt_identity_problem(
+        path, snapshot, identity.run_id, identity.correlation_id
     )
+    return DelegateRun(identity.run_id, problem, identity.correlation_id, snapshot)
 
 
 def _receipt_envelope(stdout: str) -> dict[str, object] | None:
@@ -145,7 +151,9 @@ def _run_identity(stdout: str, stderr: str, state_root: Path) -> _RunIdentity:
     )
 
 
-def _receipt_identity_problem(path: Path, run_id: str, correlation_id: str) -> str:
+def _receipt_identity_problem(
+    path: Path, snapshot: str, run_id: str, correlation_id: str
+) -> str:
     """Why the receipt on disk does not name this run, or an empty string.
 
     The receipt is the one record the run wrote under its own id. It must exist,
@@ -154,8 +162,8 @@ def _receipt_identity_problem(path: Path, run_id: str, correlation_id: str) -> s
     never taken for this run.
     """
     try:
-        raw = json.loads(path.read_text())
-    except (OSError, ValueError, UnicodeError, RecursionError):
+        raw = json.loads(snapshot)
+    except (ValueError, RecursionError):
         return f"the delegate receipt {path} is missing or unreadable"
     if not isinstance(raw, dict):
         return f"the delegate receipt {path} is not an object"
@@ -173,17 +181,17 @@ def _receipt_identity_problem(path: Path, run_id: str, correlation_id: str) -> s
     return ""
 
 
-def pin_violation(receipt_path: Path, pin: ModelDelegatePin) -> str:
+def pin_violation(receipt_path: Path, pin: ModelDelegatePin, snapshot: str) -> str:
     """Why a finished turn was not served by ``pin``'s backend and host, or "".
 
-    Reads the delegate receipt: the run's resolved backend, its own pin
+    Judges ``snapshot``, the one reading of the delegate receipt: the run's resolved backend, its own pin
     verdict, and the backend and host of every attempt. A turn whose receipt
     cannot be read, or names no backend, is unverifiable and counts as a
     violation, because the pin is only worth what the receipt can prove.
     """
     try:
-        raw = json.loads(receipt_path.read_text())
-    except (OSError, ValueError, UnicodeError, RecursionError):
+        raw = json.loads(snapshot)
+    except (ValueError, RecursionError):
         return f"the delegate receipt {receipt_path} is unreadable"
     if not isinstance(raw, dict):
         return f"the delegate receipt {receipt_path} is not an object"
@@ -250,7 +258,4 @@ def _attempts(receipt: dict[str, object]) -> list[dict[str, object]]:
     result = inner.get("result") if isinstance(inner, dict) else None
     if not isinstance(result, dict):
         return []
-    attempts = delegate_terminal(result).get("attempts")
-    if not isinstance(attempts, list):
-        return []
-    return [a for a in attempts if isinstance(a, dict)]
+    return _receipt_attempts(delegate_terminal(result))

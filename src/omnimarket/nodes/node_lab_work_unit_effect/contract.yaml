@@ -39,7 +39,10 @@ node_version: "0.1.0"
 description: >
   Runs one heavy command (test suite, build, lint, lab-model code draft) at one exact
   pushed commit on the pool host it is addressed to, and returns a receipt
-  with the exit code, the log path on that host and a bounded output tail.
+  with the exit code, the log path on that host and a bounded output tail; a
+  request that names a byte count gets that much of the end of the output, with
+  counts of what was left out; a count the producer's record cannot carry is
+  lowered and named in the receipt.
   Each hosting process also advertises its host's capacity on a fixed cadence
   for placement.
 input_model:
@@ -163,6 +166,7 @@ command_senders:
   - {sender: node_host_reading_effect, unit_id_from: new per run, host_from: the host under test, replay_can_change_host: false, covered: true}
   - {sender: onex lab-work run, unit_id_from: new per call, host_from: placement at call time, replay_can_change_host: false, covered: true}
   - {sender: node_session_recovery_orchestrator, unit_id_from: "rec- + session lane + compaction + name", host_from: placement at send time, replay_can_change_host: true, covered: false}
+  - {sender: node_dod_verify, unit_id_from: new per call, host_from: placement at call time, replay_can_change_host: false, covered: true}
   - {sender: node_morning_ground_state_orchestrator, unit_id_from: "mgs- + run + phase", host_from: placement at send time, replay_can_change_host: true, covered: false}
 # HOW THE CALLER READS. The caller (omnimarket.lab_work.bus.LabWorkCaller, behind
 # `onex lab-work run` and `onex lab-work hosts`) is a one-shot reader: it listens for
@@ -191,6 +195,15 @@ published_events:
   - event_type: ModelHostCapacityAdvertisement
     topic: onex.evt.omnimarket.lab-host-capacity-advertised.v1
     description: "This host's cores, load1, available memory, tools and running units."
+# Test runs get a private TMPDIR with pytest retention off, and a file-entry
+# budget read from the settings store (no budget number is declared here).
+test_run:
+  pytest_addopts: "-o tmp_path_retention_policy=none -o tmp_path_retention_count=0"
+  file_entry_budget_setting:
+    folder: "/shared/lab_work/"
+    key: LAB_TEST_RUN_FILE_ENTRY_BUDGET
+  budget_poll_seconds: 2
+  budget_exceeded_reason: file-entry-budget-exceeded
 metadata:
   transport_type: kafka
   description: "Lab work unit effect, hosted by a serve process on each pool host and reached over the bus"

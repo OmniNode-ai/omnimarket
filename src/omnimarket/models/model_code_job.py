@@ -35,6 +35,10 @@ class ModelCodeName(BaseModel):
     calls: tuple[str, ...] = Field(
         default=(), description="Other declared names this one calls."
     )
+    new_constants: tuple[str, ...] = Field(
+        default=(),
+        description="Module constants this name's requirement asks for; written by the same part.",
+    )
 
 
 class ModelCodeInterface(BaseModel):
@@ -57,6 +61,14 @@ class ModelCodeInterface(BaseModel):
         short = [name.rpartition(".")[2] for name in declared]
         if len(set(short)) != len(short):
             raise ValueError("declared names must be unique by their last part")
+        constants = [c for item in self.names for c in item.new_constants]
+        for constant in constants:
+            if not constant.isidentifier():
+                raise ValueError(f"new constant is not a Python identifier: {constant}")
+        if len(set(constants)) != len(constants) or set(constants) & set(short):
+            raise ValueError(
+                "new constants must be unique and distinct from declared names"
+            )
         for item in self.names:
             unknown = sorted(set(item.calls) - set(declared))
             if unknown:
@@ -121,6 +133,9 @@ class ModelCodeLimitReading(BaseModel):
         description="Why the limit is unknown. store_not_declared: no store could be "
         "named, so nothing was asked; no_record: a store answered and holds none.",
     )
+    #: Both from the record the limit was read from, or neither. A reader built before OMN-28659 refuses them.
+    revision: int | None = Field(default=None, ge=0)
+    digest: str | None = Field(default=None, min_length=64, max_length=64)
 
     @model_validator(mode="after")
     def _validate_state(self) -> ModelCodeLimitReading:
@@ -129,6 +144,9 @@ class ModelCodeLimitReading(BaseModel):
             self.reason
         ):
             raise ValueError("a stored limit has a value; an unknown one has a reason")
+        given = self.revision is not None
+        if given != (self.digest is not None) or (given and not stored):
+            raise ValueError("revision and digest come together, on a stored limit")
         return self
 
 

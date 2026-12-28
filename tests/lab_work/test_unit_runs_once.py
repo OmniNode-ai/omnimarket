@@ -731,7 +731,11 @@ def test_first_caller_gets_its_result_despite_duplicates_and_conflicts(
         for name, raw in serve.seen
         if name == "success"
     }
-    assert by_parent[first] == by_parent[second]
+    # The stored copy keeps every field of the first run but its free text.
+    kept = {k: v for k, v in by_parent[second].items() if k != "detail"}
+    assert kept == {k: v for k, v in by_parent[first].items() if k != "detail"}
+    assert by_parent[second]["detail"].startswith(("detail not kept", "file-entry"))
+    assert kept["work_unit_id"] == _UNIT
     assert by_parent[first]["output_tail"] == "real result"
 
 
@@ -1566,6 +1570,7 @@ def test_senders_are_named_in_the_contract() -> None:
         "node_convergence_orchestrator",
         "node_gpu_power_caps_effect",
         "node_host_reading_effect",
+        "node_dod_verify",
         "onex lab-work run",
         "node_session_recovery_orchestrator",
         "node_morning_ground_state_orchestrator",
@@ -1968,3 +1973,203 @@ def test_first_caller_gets_its_result_and_no_refusal_for_its_changed_redelivery(
     # A refusal parented to the first command would end its caller's wait.
     assert serve.answers() == []
     assert serve.results() == [("success", str(first.envelope_id))]
+
+
+# AC2: no environment value in any text
+
+#: Invented and secret-looking. Kept in a name: a logged frame quotes its source line.
+_SHORT_VALUE = "q7x"
+
+
+def test_other_request_is_refused_and_no_short_environment_value_in_an_exception_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def fail(self: Runner, request: ModelLabWorkUnitRequest, host_name: str) -> object:
+        raise ValueError(f"rejected token {_SHORT_VALUE}")
+
+    monkeypatch.setattr(Runner, "run", fail)
+    command = _command(_request(argv=["env", "TOKEN=q7x", "uv", "run", "pytest"]))
+
+    async def scenario() -> _Serve:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(command)
+        return serve
+
+    with caplog.at_level(logging.DEBUG):
+        serve = asyncio.run(scenario())
+    assert serve.results(), serve.seen
+    assert "q7x" not in json.dumps(serve.seen)
+    assert "q7x" not in caplog.text
+
+
+def test_other_request_is_refused_and_no_short_environment_value_in_a_receipt_detail(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    run = Runner.run
+
+    def describe(
+        self: Runner, request: ModelLabWorkUnitRequest, host_name: str
+    ) -> object:
+        receipt = run(self, request, host_name)
+        return receipt.model_copy(update={"detail": f"rejected token {_SHORT_VALUE}"})
+
+    monkeypatch.setattr(Runner, "run", describe)
+    command = _command(_request(argv=["env", "TOKEN=q7x", "uv", "run", "pytest"]))
+
+    async def scenario() -> _Serve:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(command)
+        return serve
+
+    with caplog.at_level(logging.DEBUG):
+        serve = asyncio.run(scenario())
+    assert serve.results(), serve.seen
+    assert "q7x" not in json.dumps(serve.seen)
+    assert "q7x" not in caplog.text
+
+
+def test_other_request_is_refused_and_an_unread_assignment_is_not_quoted_by_a_refusal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    run = Runner.run
+
+    def describe(
+        self: Runner, request: ModelLabWorkUnitRequest, host_name: str
+    ) -> object:
+        receipt = run(self, request, host_name)
+        return receipt.model_copy(update={"detail": f"lost: {request.argv}"})
+
+    monkeypatch.setattr(Runner, "run", describe)
+    command = _command(_request(argv=["env", "api-key=q7xq7x", "zq-tool"]))
+
+    async def scenario() -> _Serve:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(command)
+        return serve
+
+    with caplog.at_level(logging.DEBUG):
+        serve = asyncio.run(scenario())
+    assert serve.results(), serve.seen
+    assert "q7xq7x" not in json.dumps(serve.seen)
+    assert "q7xq7x" not in caplog.text
+
+
+def test_other_request_is_refused_and_a_validation_refusal_names_the_field_and_no_value(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    command = _command(_request(argv=["uv", "run", "pytest"]))
+    command = command.model_copy(
+        update={"payload": {**command.payload, "lane": "q7x secret!"}}
+    )
+
+    async def scenario() -> _Serve:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(command)
+        return serve
+
+    with caplog.at_level(logging.DEBUG):
+        serve = asyncio.run(scenario())
+    assert serve.results(), serve.seen
+    assert "q7x" not in json.dumps(serve.seen)
+    assert "q7x" not in caplog.text
+    said = [
+        str(raw["payload"]["error_message"])
+        for name, raw in serve.seen
+        if name == "failure"
+    ]
+    assert any("lane (value_error)" in message for message in said), said
+
+
+def test_other_request_is_refused_and_a_changed_byte_count_is_another_digest() -> None:
+    unset, small, large = (
+        _request(),
+        _request(receipt_output_bytes=1000),
+        _request(receipt_output_bytes=2000),
+    )
+
+    assert "receipt_output_bytes" not in unset.model_dump(exclude_none=True)
+    assert len({request_digest(r) for r in (unset, small, large)}) == 3
+
+
+def test_other_request_is_refused_and_an_unexpected_fault_logs_no_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from omnimarket.nodes.node_lab_work_unit_effect.handlers import handler_unit_claim
+
+    def fail(*_: object) -> None:
+        raise RuntimeError(f"rejected token {_SHORT_VALUE}")
+
+    monkeypatch.setattr(handler_unit_claim.FileUnitClaims, "claim", fail)
+
+    async def scenario() -> None:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(_command(_request()))
+
+    with caplog.at_level(logging.DEBUG):
+        asyncio.run(scenario())
+    assert "command processing failed: RuntimeError" in caplog.text
+    assert "q7x" not in caplog.text
+
+
+def test_other_request_is_refused_and_the_refusal_names_the_digest(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def scenario() -> _Serve:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(_command(_request()))
+            await serve.send(_command(_request(timeout_seconds=61)))
+        return serve
+
+    with caplog.at_level(logging.DEBUG):
+        serve = asyncio.run(scenario())
+    said = [
+        str(raw["payload"]["detail"])
+        for name, raw in serve.seen
+        if name == "taken" and raw["payload"].get("answer") == "other_request"
+    ]
+    assert len(said) == 1
+    assert "request_digest differs" in said[0]
+    assert "(request_digest differs), refused" in caplog.text
+
+
+def test_first_caller_gets_its_result_and_no_second_caller_gets_another_units(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = Runner.run
+
+    def print_the_unit(
+        self: Runner, request: ModelLabWorkUnitRequest, host_name: str
+    ) -> object:
+        receipt = run(self, request, host_name)
+        return receipt.model_copy(update={"output_tail": request.work_unit_id})
+
+    monkeypatch.setattr(Runner, "run", print_the_unit)
+    units = [f"{_UNIT}-one", f"{_UNIT}-two"]
+    commands = [_command(_request(work_unit_id=unit)) for unit in units]
+    again = [_command(_request(work_unit_id=unit)) for unit in units]
+
+    async def scenario() -> _Serve:
+        async with _Serve(tmp_path) as serve:
+            for command in (*commands, *again):
+                await serve.send(command)
+        return serve
+
+    serve = asyncio.run(scenario())
+    got = {
+        str(raw["parent_envelope_id"]): str(raw["payload"]["output_tail"])
+        for name, raw in serve.seen
+        if name == "success"
+    }
+    assert got == {
+        str(command.envelope_id): unit
+        for command, unit in zip([*commands, *again], units * 2, strict=True)
+    }

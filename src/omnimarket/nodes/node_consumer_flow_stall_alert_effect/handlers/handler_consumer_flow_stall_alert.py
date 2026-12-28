@@ -149,6 +149,9 @@ class HandlerConsumerFlowStallAlert:
         self._windows_source = load_windows_source(path)
         self._slack_topic = _slack_command_topic(path)
         self._publisher = event_publisher
+        #: Keys whose publish failed and were already logged, per consumer and
+        #: topic. Process memory: a restart says each standing failure once more.
+        self._logged_failures: dict[tuple[str, str], set[str]] = {}
         self._reader: ProtocolFlowWindowReader = (
             window_reader
             if window_reader is not None
@@ -287,7 +290,7 @@ class HandlerConsumerFlowStallAlert:
         """Put one Slack command on the declared topic, or say why it did not.
 
         A failure here is recorded on the terminal event and logged at ERROR
-        rather than raised. Raising would DLQ the whole batch onto a topic named
+        (once per idempotency key) rather than raised. Raising would DLQ the whole batch onto a topic named
         for *malformed input*, losing every other key's verdict to describe a
         delivery problem — and losing verdicts in order to report a lost verdict
         is the exact shape of failure this node exists to end.
@@ -321,16 +324,7 @@ class HandlerConsumerFlowStallAlert:
             except Exception as exc:
                 failure = f"{type(exc).__name__}: {exc}"
 
-        if failure is not None:
-            logger.error(
-                "Stall alert DECIDED but NOT published: consumer_group=%s "
-                "topic=%s outcome=%s idempotency_key=%s reason=%s",
-                decision.consumer_group,
-                decision.topic,
-                decision.outcome.value,
-                decision.idempotency_key,
-                failure,
-            )
+        self._log_delivery(decision, decision.idempotency_key, failure)
         return ModelStallAlertDelivery(
             consumer_group=decision.consumer_group,
             topic=decision.topic,
@@ -338,6 +332,46 @@ class HandlerConsumerFlowStallAlert:
             idempotency_key=decision.idempotency_key,
             published=failure is None,
             error=failure,
+        )
+
+    def _log_delivery(
+        self,
+        decision: ModelConsumerFlowStallAlertDecision,
+        idempotency_key: str,
+        failure: str | None,
+    ) -> None:
+        """Log a failed publish once per key, and once when publishing returns.
+
+        A standing condition is decided again on every window, so one missing
+        setting wrote an ERROR per key about every 30 s (OMN-28167). The terminal
+        event still records every delivery, published or not.
+        """
+        pair = (decision.consumer_group, decision.topic)
+        if failure is None:
+            logged = self._logged_failures.pop(pair, None)
+            if logged:
+                logger.warning(
+                    "Stall alert publishing again: consumer_group=%s topic=%s "
+                    "idempotency_key=%s; %d earlier key(s) were not published",
+                    decision.consumer_group,
+                    decision.topic,
+                    idempotency_key,
+                    len(logged),
+                )
+            return
+        logged = self._logged_failures.setdefault(pair, set())
+        if idempotency_key in logged:
+            return
+        logged.add(idempotency_key)
+        logger.error(
+            "Stall alert DECIDED but NOT published: consumer_group=%s "
+            "topic=%s outcome=%s idempotency_key=%s reason=%s "
+            "(logged once for this key)",
+            decision.consumer_group,
+            decision.topic,
+            decision.outcome.value,
+            idempotency_key,
+            failure,
         )
 
     def _resolve_channel(self) -> str:

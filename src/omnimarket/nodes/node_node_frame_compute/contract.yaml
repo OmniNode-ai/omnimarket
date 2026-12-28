@@ -1,0 +1,114 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_node_frame_compute
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_type: compute
+node_version:
+  major: 1
+  minor: 0
+  patch: 0
+description: Write a node's models, handler and plain typed decisions without a body from one protocol with full types and a few
+  declared fields, for the kinds compute and reducer, without I/O. A protocol it cannot express is refused by method and parameter.
+inputs:
+  node_name:
+    type: str
+    required: true
+  node_kind:
+    type: str
+    required: true
+  protocol_name:
+    type: str
+    required: true
+  protocol_source:
+    type: str
+    required: true
+  package_root:
+    type: str
+    required: false
+outputs:
+  files:
+    type: list
+  handler_path:
+    type: str
+  models_path:
+    type: str
+  models_module:
+    type: str
+  request_model:
+    type: str
+  result_model:
+    type: str
+  decisions:
+    type: list
+  refusals:
+    type: list
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+  - operation: handle
+    handler:
+      name: HandlerNodeFrameCompute
+      module: omnimarket.nodes.node_node_frame_compute.handlers.handler_node_frame_compute
+    input_model: omnimarket.nodes.node_node_frame_compute.models.model_node_frame_compute.ModelNodeFrameComputeRequest
+    output_model: omnimarket.nodes.node_node_frame_compute.models.model_node_frame_compute.ModelNodeFrameComputeResult
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  side_effects: []
+  runtime_profiles:
+  - main
+event_bus:
+  subscribe_topics:
+  - onex.cmd.omnimarket.node-frame-requested.v1
+  publish_topics:
+  - onex.evt.omnimarket.node-frame-written.v1
+terminal_event: onex.evt.omnimarket.node-frame-written.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.node-frame-requested.v1
+  on_demand:
+    command: uv run onex node node_node_frame_compute --input <request.json>
+    owner: OmniNode Platform Team
+externally_consumed_topics:
+- onex.evt.omnimarket.node-frame-written.v1
+caller_owed:
+  ticket: OMN-28363
+  criterion: AC1
+broker_acl_grants:
+- principal: ${ONEX_ACL_RUNTIME_PRINCIPAL}
+  grants:
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.cmd.omnimarket.node-frame-requested.v1
+    operation: READ
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.cmd.omnimarket.node-frame-requested.v1
+    operation: DESCRIBE
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.evt.omnimarket.node-frame-written.v1
+    operation: WRITE
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.evt.omnimarket.node-frame-written.v1
+    operation: DESCRIBE
+metadata:
+  node_name: NodeFrameCompute
+  service_name: node_frame_compute
+  namespace: omnimarket.node_frame
+  node_type: COMPUTE
+  version:
+    major: 1
+    minor: 0
+    patch: 0
+  description: Write a node's handler frame from its one protocol.
+  tags: []
+  author: OmniNode Platform Team
+  ticket: OMN-28641
+  transport_type: kafka
+lifecycle: experimental
+subcontracts: {}

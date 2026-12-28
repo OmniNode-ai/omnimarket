@@ -29,6 +29,7 @@ import contextlib
 import json
 import logging
 import time
+import traceback
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -48,14 +49,17 @@ from omnimarket.handlers.host_drain_mark import HostDrainMark
 from omnimarket.handlers.lab_bus_subscribe import subscribe_with_offset
 from omnimarket.models.model_lab_work_held_unit import ModelLabWorkHeldUnit
 from omnimarket.nodes.node_lab_placement_compute import handlers, models
-from omnimarket.nodes.node_lab_work_unit_effect.handlers import HostAdvertiser
+from omnimarket.nodes.node_lab_work_unit_effect.handlers import (
+    HandlerLabWorkUnitEffect,
+    HostAdvertiser,
+)
 from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_unit_claim import (
     claim_retention_seconds,
     ends_wait,
     unit_claim,
+    validation_refusal,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.models import (
-    EnumLabWorkUnitStatus,
     ModelHostCapacityAdvertisement,
     ModelHostCapacityProbeRequest,
     ModelLabWorkCommandFailure,
@@ -330,11 +334,13 @@ class LabWorkHost:
             )
             try:
                 await self._process(message, index)
-            except (
-                Exception
-            ):  # fallback-ok: one bad command must not stop the host; it is logged
-                logger.exception(
-                    "lab-work host %s: command processing failed", self._host
+            except Exception as exc:  # fallback-ok: one bad command must not stop the host; it is logged
+                # Type and frames only: the exception text can quote the command.
+                logger.error(
+                    "lab-work host %s: command processing failed: %s\n%s",
+                    self._host,
+                    type(exc).__name__,
+                    "".join(traceback.format_tb(exc.__traceback__)),
                 )
             finally:
                 self._held.pop(index, None)
@@ -362,8 +368,7 @@ class LabWorkHost:
                     self._host,
                 )
                 return
-            # The input is left out: it can hold an environment value.
-            refusal = f"not a lab work unit: {exc.errors(include_input=False)}"
+            refusal = validation_refusal(exc)
             await self._once.publish(
                 self._topics.failure,
                 "",
@@ -525,7 +530,7 @@ class LabWorkCaller:
             )
             topic, raw = await asyncio.wait_for(future, timeout=wait)
         except TimeoutError:
-            return _infra_error(
+            return unanswered_receipt(
                 request,
                 f"no terminal for unit {request.work_unit_id} within {wait}s; is "
                 f"{request.target_host} serving {self._topics.command}?",
@@ -534,7 +539,7 @@ class LabWorkCaller:
             self._pending.pop(envelope.envelope_id, None)
         payload = raw.get("payload")
         if topic == self._topics.taken and isinstance(payload, dict):
-            return _infra_error(
+            return unanswered_receipt(
                 request,
                 f"pool host answer {payload.get('answer')}: {payload.get('detail')}",
             )
@@ -544,27 +549,16 @@ class LabWorkCaller:
                 if isinstance(payload, dict)
                 else "no payload"
             )
-            return _infra_error(request, f"pool host failure terminal: {detail}")
+            return unanswered_receipt(request, f"pool host failure terminal: {detail}")
         try:
             return ModelLabWorkUnitReceipt.model_validate(payload)
         except ValidationError as exc:
-            return _infra_error(request, f"unreadable receipt: {exc}")
+            return unanswered_receipt(request, f"unreadable receipt: {exc}")
 
 
-def _infra_error(
-    request: ModelLabWorkUnitRequest, detail: str
-) -> ModelLabWorkUnitReceipt:
-    return ModelLabWorkUnitReceipt(
-        work_unit_id=request.work_unit_id,
-        target_host=request.target_host,
-        host="",
-        repo=request.repo,
-        commit_sha=request.commit_sha,
-        lane=request.lane,
-        kind=request.kind,
-        status=EnumLabWorkUnitStatus.INFRA_ERROR,
-        detail=detail[:2000],
-    )
+#: The receipt of a unit no receipt could be read for (OMN-28657): one
+#: constructor for every caller, kept by the node that owns the receipt.
+unanswered_receipt = HandlerLabWorkUnitEffect.unanswered
 
 
 __all__ = [
@@ -578,4 +572,5 @@ __all__ = [
     "ModelLabWorkTopics",
     "host_group_id",
     "load_lab_work_topics",
+    "unanswered_receipt",
 ]

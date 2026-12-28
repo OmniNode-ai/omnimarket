@@ -1006,6 +1006,7 @@ class ModelTuiDesign(BaseModel):
     dashboard: ModelTuiDashboard
     docker: ModelTuiDocker
     activity: ModelTuiActivity
+    terminal_tokens: dict[str, str | None]
     spinner: ModelTuiSpinner = Field(default_factory=ModelTuiSpinner)
     tabs: tuple[ModelTuiTabSpec, ...] = Field(min_length=1)
     #: The model screens' sentences, by name; ``{name}`` parts are filled in.
@@ -1014,7 +1015,7 @@ class ModelTuiDesign(BaseModel):
     drawing: ModelTuiDrawing
     prompt_placeholder: str
     #: The same with a first task that the down key puts in (OMN-26620 AC217).
-    prompt_example: str
+    prompt_examples: tuple[str, ...] = Field(min_length=1)
     #: The same once a task was answered: it says how to follow it up.
     prompt_follow_up: str
     goes_along: ModelTuiGoesAlong

@@ -17,7 +17,7 @@ node then ranks by the live-updated score.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from omnibase_core.enums.enum_context_factor import EnumContextFactor
 from omnibase_core.enums.enum_selection_reason import EnumSelectionReason
@@ -48,6 +48,7 @@ def _controlled_row(
     source_commit: str = "abc123",
     final_success_rate: float = 0.9,
     first_pass_rate: float = 0.8,
+    event_timestamp: datetime = _EVENT_TS,
 ) -> ModelScoredRuntimeRow:
     return ModelScoredRuntimeRow(
         factor=EnumContextFactor.EXEMPLAR,
@@ -61,7 +62,7 @@ def _controlled_row(
         proof_class=EnumProofClass.RUNTIME_OBSERVED_ONLY,
         attribution_class=EnumRowAttributionClass.CONTROLLED_INTERVENTION,
         routing_source="routing_tier:local-coder",
-        event_timestamp=_EVENT_TS,
+        event_timestamp=event_timestamp,
     )
 
 
@@ -124,10 +125,13 @@ class TestFeedbackEdgeWritesEffectiveness:
             EnumSelectionReason.POLICY_EFFECTIVENESS
         )
 
-        # Feed a new controlled row that lifts A above B, then re-rank.
+        # Feed a later controlled row that lifts A above B, then re-rank.
         handler.project(
             _controlled_row(
-                content="A body", source_commit="aaa", first_pass_rate=0.95
+                content="A body",
+                source_commit="aaa",
+                first_pass_rate=0.95,
+                event_timestamp=_EVENT_TS + timedelta(minutes=1),
             ),
             db,
         )
