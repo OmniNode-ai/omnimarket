@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-26927
 title: The ticket closer's Done write finishes inside the runtime verifier's time limit
 summary: The dod_verify evidence collector runs a test_passes or pytest command check once per run and records its outcome for every item that binds the same command, so a contract of many identical checks no longer pays the test run once per criterion.
-delivers: [AC6]
+delivers: [AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -123,3 +123,11 @@ dod_evidence:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26927 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/handlers/test_done_write_slow_verifier_is_retried.py -q --no-cov
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: dod-omn26927-retry-test-slack-on-loaded-host
+    description: "AC5: a transition that ends with no terminal is reported and sent once more, and the slow verifier's Done write is read from the first run. The waits leave the second send 1.5 s of slack instead of 0.5 s, which a loaded runner used up (job 162103198769, exit 75)."
+    source: manual
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/handlers/test_done_write_slow_verifier_is_retried.py -q --no-cov -p no:cacheprovider
+        cwd: .

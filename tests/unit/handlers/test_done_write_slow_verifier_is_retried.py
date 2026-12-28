@@ -48,11 +48,13 @@ from tests.nodes.node_sprint_closer_effect.closer_seam import approval_of
 
 pytestmark = pytest.mark.unit
 
-WAIT_S = 1.0
+# A loaded host spends part of each wait on the bus round trip, so the gap between
+# SLOW_S and the two waits is the slack the second send has to be answered in.
+WAIT_S = 3.0
 # Longer than one wait, shorter than two.
-SLOW_S = 1.5
+SLOW_S = 4.5
 # Longer than both waits.
-STUCK_S = 2.6
+STUCK_S = 7.8
 
 
 class Verifier:
