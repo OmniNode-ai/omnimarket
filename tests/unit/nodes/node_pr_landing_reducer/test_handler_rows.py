@@ -17,11 +17,9 @@ from pydantic import ValidationError
 from omnimarket.nodes.node_pr_landing_orchestrator.models import (
     EnumPrLandingAgentReason,
     EnumPrLandingArmMethod,
-    EnumPrLandingCompanionStatus,
     EnumPrLandingIntentKind,
     EnumPrLandingObservationKind,
     EnumPrLandingState,
-    ModelPrLandingBudgets,
     ModelPrLandingObservation,
     ModelPrLandingState,
 )
@@ -34,7 +32,6 @@ from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.enum_head_check_ve
     EnumHeadCheckVerdict,
 )
 from tests.unit.nodes.node_pr_landing_reducer._builders import (
-    OCC_PR,
     PR_NUMBER,
     REPOSITORY,
     T0,
@@ -95,90 +92,117 @@ class TestFirstSight:
         assert out.state == row
 
 
-class TestCompanionRows:
-    def _pending(self) -> ModelPrLandingState:
-        return start_row(
-            {
-                "state": "COMPANION_PENDING",
-                "head": "h1",
-                "seq": 1,
-                "companion": {"status": "pending", "command_id": "c1"},
-            }
-        )
+_OLD_STATES = ("COMPANION_PENDING", "COMPANION_OPEN")
+_OLD_WHY = "old companion state, not supported any more"
 
-    def test_row_5_derives_and_records_the_command(self) -> None:
-        row = start_row({"state": "OBSERVED", "head": "h1", "seq": 1})
-        out = _step(row, {"kind": "evaluation", "companion_required": True})
-        assert out.trigger == "evaluated_companion_required"
-        (derive,) = out.intents
-        assert derive.kind is _I.COMPANION_DERIVE
-        assert out.state.companion.command_id == derive.command_id
-        assert out.state.budgets.derive_left == 1
 
-    def test_row_9_minted_arms_the_companion_and_verifies_the_stamp(self) -> None:
-        obs = _raw(
-            EnumPrLandingObservationKind.COMPANION_OUTCOME,
-            command_id="c1",
-            companion_outcome="minted",
-            occ_pr=OCC_PR,
-            companion_stamped=False,
-            companion_armed=False,
-        )
-        out = HandlerPrLandingReducer().handle(
-            ModelPrLandingReduceInput(state=self._pending(), observation=obs)
-        )
-        assert out.trigger == "companion_minted"
-        arm, verify = out.intents
-        assert (arm.kind, arm.target_pr) == (_I.GITHUB_ARM, OCC_PR)
-        assert verify.kind is _I.COMPANION_VERIFY
-        assert out.state.companion.status is EnumPrLandingCompanionStatus.OPEN
+def _old(state: str, **extra: Any) -> ModelPrLandingState:
+    companion = (
+        {"status": "pending", "command_id": "c1"}
+        if state == "COMPANION_PENDING"
+        else {"status": "open"}
+    )
+    return start_row(
+        {"state": state, "head": "h1", "seq": 1, "companion": companion, **extra}
+    )
 
-    def test_row_10_declined_pages_with_the_reason(self) -> None:
-        out = _step(
-            self._pending(),
-            {"kind": "companion_outcome", "command_id": "c1", "outcome": "DECLINED"},
-        )
-        assert out.trigger == "companion_declined"
-        (agent,) = out.intents
-        assert agent.agent_reason is EnumPrLandingAgentReason.COMPANION_DECLINED
 
-    def test_rows_11_and_12_retry_within_the_derive_budget(self) -> None:
-        retry = _step(
-            self._pending(),
-            {"kind": "companion_outcome", "command_id": "c1", "outcome": "ERROR"},
-        )
-        assert retry.trigger == "companion_error_budget_left"
-        assert retry.state.companion.command_id not in (None, "c1")
-        spent = self._pending().model_copy(
-            update={"budgets": ModelPrLandingBudgets(derive_left=0)}
-        )
-        out = _step(
-            spent, {"kind": "companion_outcome", "command_id": "c1", "outcome": "ERROR"}
-        )
-        assert out.trigger == "companion_error_budget_spent"
-        assert out.intents[0].agent_reason is EnumPrLandingAgentReason.COMPANION_ERROR
-        assert out.state.companion.status is EnumPrLandingCompanionStatus.NONE
+def _restarted(row: ModelPrLandingState) -> ModelPrLandingState:
+    return ModelPrLandingState.model_validate_json(row.model_dump_json())
 
-    def test_rows_17_and_18_and_the_open_row(self) -> None:
+
+class TestNoCompanion:
+    """OMN-28627: no companion is asked for, and an old wait is held by name."""
+
+    @pytest.mark.parametrize("status", ["none", "declined", "open", "merged"])
+    def test_no_companion_is_asked_for_by_an_evaluation(self, status: str) -> None:
         row = start_row(
             {
-                "state": "COMPANION_OPEN",
+                "state": "OBSERVED",
                 "head": "h1",
                 "seq": 1,
-                "companion": {"status": "open"},
+                "companion": {"status": status},
             }
         )
-        conflicting = _step(row, {"kind": "companion_conflicting"})
-        assert conflicting.trigger == "companion_conflicting_budget_left"
-        assert _kinds(conflicting) == [_I.COMPANION_REGENERATE]
-        closed = _step(row, {"kind": "companion_closed"})
-        assert closed.trigger == "companion_closed_unmerged"
-        assert _kinds(closed) == [_I.COMPANION_DERIVE]
-        spent = row.model_copy(
-            update={"budgets": ModelPrLandingBudgets(regenerate_left=0)}
-        )
-        out = _step(spent, {"kind": "companion_conflicting"})
-        assert str(out.dropped_reason).startswith("budget")
+        out = _step(row, {"kind": "evaluation"})
+        assert out.trigger == "evaluated_checks_required"
+        assert _kinds(out) == [_I.GITHUB_READ_HEAD_CHECKS]
+
+    @pytest.mark.parametrize("state", _OLD_STATES)
+    @pytest.mark.parametrize(
+        "spec",
+        [
+            {"kind": "companion_outcome", "command_id": "c1", "outcome": "MINTED"},
+            {"kind": "companion_outcome", "command_id": "c1", "outcome": "DECLINED"},
+            {"kind": "companion_outcome", "command_id": "c1", "outcome": "ERROR"},
+            {"kind": "companion_merged"},
+            {"kind": "companion_conflicting"},
+            {"kind": "companion_closed"},
+            {"kind": "bound_expired", "episode": 0, "state_entry_generation": 0},
+            {"kind": "hold_applied", "head": "h1", "seq": 9},
+            {"kind": "converted_to_draft", "head": "h1", "seq": 9},
+            {"kind": "reopened", "head": "h1", "seq": 9},
+            {"kind": "title_edited", "head": "h1", "seq": 9},
+            {"kind": "head_checks", "head": "h1", "verdict": "green"},
+        ],
+        ids=lambda spec: f"{spec['kind']}-{spec.get('outcome', '')}",
+    )
+    def test_old_companion_state_is_held_by_name_also_after_a_restart(
+        self, state: str, spec: dict[str, Any]
+    ) -> None:
+        row = _old(state)
+        for stored in (row, _restarted(row)):
+            out = _step(stored, spec)
+            assert out.dropped_reason == f"companion: {_OLD_WHY}"
+            assert out.state == stored
+            assert out.intents == ()
+
+    @pytest.mark.parametrize("state", _OLD_STATES)
+    def test_old_companion_state_is_held_by_name_until_a_new_head(
+        self, state: str
+    ) -> None:
+        row = _restarted(_old(state))
+        pushed = _step(row, {"kind": "pushed", "head": "h2", "seq": 2})
+        assert pushed.state.state is _S.OBSERVED
+        assert pushed.state.companion == row.companion
+        evaluated = _step(pushed.state, {"kind": "evaluation"})
+        assert evaluated.state.state is _S.CHECKS_PENDING
+        assert _kinds(evaluated) == [_I.GITHUB_READ_HEAD_CHECKS]
+
+    @pytest.mark.parametrize("state", _OLD_STATES)
+    @pytest.mark.parametrize(
+        ("spec", "target"),
+        [
+            ({"kind": "closed", "seq": 2}, _S.CLOSED),
+            ({"kind": "merged"}, _S.MERGED),
+        ],
+    )
+    def test_old_companion_state_is_held_by_name_until_closed_or_merged(
+        self, state: str, spec: dict[str, Any], target: EnumPrLandingState
+    ) -> None:
+        assert _step(_old(state), spec).state.state is target
+
+    @pytest.mark.parametrize(
+        "state", ["PARKED", "CHECKS_PENDING", "NEEDS_AGENT", "CLOSED"]
+    )
+    def test_no_companion_is_asked_for_by_a_late_fact_in_another_state(
+        self, state: str
+    ) -> None:
+        row = start_row({"state": state, "head": "h1", "seq": 1})
+        out = _step(row, {"kind": "companion_merged"})
+        assert out.state == row
+        assert str(out.dropped_reason).startswith("companion")
+
+    def test_no_companion_is_asked_for_by_a_repeated_change_control_red(self) -> None:
+        row = start_row({"state": "CHECKS_PENDING", "head": "h1", "seq": 1})
+        spec = {"kind": "head_checks", "head": "h1", "verdict": "change_control_open"}
+        for _ in range(3):
+            out = _step(row, spec)
+            assert out.trigger == "verdict_pending"
+            assert _kinds(out) == [_I.GITHUB_READ_HEAD_CHECKS]
+            assert out.state.state_entry_generation == row.state_entry_generation
+            assert out.state.armed is None
+            row = out.state
 
 
 class TestVerdictRows:
@@ -335,7 +359,7 @@ class TestTheNewObservationFields:
                 {"command_id": "c1", "companion_outcome": "minted"},
             ),
             (EnumPrLandingObservationKind.COMPANION_MERGED, {}),
-            (EnumPrLandingObservationKind.EVALUATION, {"companion_required": True}),
+            (EnumPrLandingObservationKind.EVALUATION, {}),
             (EnumPrLandingObservationKind.MERGED, {"draft": True}),
             (EnumPrLandingObservationKind.CONVERTED_TO_DRAFT, {"draft": False}),
             (EnumPrLandingObservationKind.HOLD_LIFTED, {"held": True}),
