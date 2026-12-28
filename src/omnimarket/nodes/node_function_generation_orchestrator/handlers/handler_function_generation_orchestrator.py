@@ -32,17 +32,25 @@ from omnimarket.models.delegation.wire.model_delegation_request import (
 )
 from omnimarket.models.function_generation import (
     ModelGenerationAnswered,
-    ModelGenerationCallSent,
-    ModelGenerationReplyArrived,
-    ModelGenerationRunAdmitted,
     ModelGenerationRunRequest,
     ModelGenerationStateReduced,
+    ModelGenerationTaskRequested,
     ModelGenerationUnanswered,
+    ModelGenerationVerdict,
     ModelTestRunCompleted,
     ModelTestRunRequest,
 )
 from omnimarket.models.overlay_documents.model_function_generation_overlay import (
     ModelFunctionGenerationOverlay,
+)
+from omnimarket.nodes.node_function_generation_orchestrator.models import (
+    DelegationRequest,
+    GenerationCallSent,
+    GenerationReplyArrived,
+    GenerationRunAdmitted,
+    GenerationTaskRequested,
+    GenerationVerdict,
+    TestRunRequest,
 )
 
 # --- moved from overlay.py ---
@@ -67,6 +75,25 @@ def load_limits(
 
 _Reply = ModelGenerationAnswered | ModelGenerationUnanswered | ModelTestRunCompleted
 _Request = ModelGenerationRunRequest | ModelGenerationStateReduced | _Reply
+
+
+#: The class this node declares for each shared one the state event names.
+_DECLARED: dict[type[BaseModel], type[BaseModel]] = {
+    ModelDelegationRequest: DelegationRequest,
+    ModelTestRunRequest: TestRunRequest,
+    ModelGenerationTaskRequested: GenerationTaskRequested,
+    ModelGenerationVerdict: GenerationVerdict,
+}
+
+
+def _declared(emission: BaseModel) -> BaseModel:
+    """The same values as this node's own class; an emission without one is passed as it is."""
+    declared = _DECLARED.get(type(emission))
+    if declared is None:
+        return emission
+    return declared.model_construct(
+        _fields_set=set(emission.model_fields_set), **dict(emission)
+    )
 
 
 def _now() -> datetime:
@@ -96,34 +123,28 @@ class HandlerFunctionGenerationOrchestrator:
     def handle(self, request: _Request) -> list[BaseModel]:
         if isinstance(request, ModelGenerationRunRequest):
             return [
-                ModelGenerationRunAdmitted(
+                GenerationRunAdmitted(
                     request=request, limits=self._limits(), admitted_at=self._clock()
                 )
             ]
         if isinstance(request, ModelGenerationAnswered):
-            return [
-                ModelGenerationReplyArrived(arrived_at=self._clock(), answered=request)
-            ]
+            return [GenerationReplyArrived(arrived_at=self._clock(), answered=request)]
         if isinstance(request, ModelGenerationUnanswered):
             return [
-                ModelGenerationReplyArrived(
-                    arrived_at=self._clock(), unanswered=request
-                )
+                GenerationReplyArrived(arrived_at=self._clock(), unanswered=request)
             ]
         if isinstance(request, ModelTestRunCompleted):
-            return [
-                ModelGenerationReplyArrived(arrived_at=self._clock(), tested=request)
-            ]
+            return [GenerationReplyArrived(arrived_at=self._clock(), tested=request)]
         # The receipts go first, so a reply cannot reach the reducer ahead of its own.
         sent_at = self._clock()
         receipts = [
-            ModelGenerationCallSent(
+            GenerationCallSent(
                 run_id=request.run_id, call_id=e.correlation_id, sent_at=sent_at
             )
             for e in request.emissions
             if isinstance(e, ModelDelegationRequest | ModelTestRunRequest)
         ]
-        return [*receipts, *request.emissions]
+        return [*receipts, *map(_declared, request.emissions)]
 
     async def handle_async(self, request: _Request) -> ModelHandlerOutput[None]:
         """Runtime entrypoint: the emissions as publishable handler output."""

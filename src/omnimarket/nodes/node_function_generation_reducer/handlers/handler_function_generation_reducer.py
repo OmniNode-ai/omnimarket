@@ -111,6 +111,11 @@ from omnimarket.models.function_generation.model_messages import (
 from omnimarket.models.overlay_documents.model_function_generation_overlay import (
     ModelFunctionGenerationOverlay,
 )
+from omnimarket.nodes.node_function_generation_reducer.models import (
+    GenerationCheckDue,
+    GenerationPageDue,
+    GenerationStateReduced,
+)
 
 # --- moved from decisions.py ---
 
@@ -2847,10 +2852,10 @@ class HandlerFunctionGenerationReducer:
         if isinstance(request, ModelGenerationTick):
             return [
                 *(
-                    ModelGenerationCheckDue(run_id=run_id, now=request.now)
+                    GenerationCheckDue(run_id=run_id, now=request.now)
                     for run_id in (row.open_runs if row else ())
                 ),
-                ModelGenerationPageDue(after=row.page_after if row else ""),
+                GenerationPageDue(after=row.page_after if row else ""),
             ]
         if isinstance(request, ModelGenerationOpenRunsFound):
             self._list_found(row, request)
@@ -2863,13 +2868,13 @@ class HandlerFunctionGenerationReducer:
             asked = request.request
             reason = _clash(row.refused.run_id, row.refused.contract_hash, asked)
             ended = _refusal(asked, reason) if reason else row.refused
-            return ModelGenerationStateReduced(
+            return GenerationStateReduced(
                 run_id=ended.run_id, open=False, emissions=(ended,)
             )
         if row is not None and row.unread_run:
             # Ended once already; a tick only takes it off the list of open runs.
             if isinstance(request, ModelGenerationCheckDue):
-                return ModelGenerationStateReduced(run_id=request.run_id, open=False)
+                return GenerationStateReduced(run_id=request.run_id, open=False)
             if isinstance(request, ModelGenerationRunAdmitted):
                 return self._refuse_other(json.loads(row.unread_run), request)
             return None
@@ -2884,7 +2889,7 @@ class HandlerFunctionGenerationReducer:
         if not reason:
             return None
         ended = _refusal(request.request, reason)
-        return ModelGenerationStateReduced(
+        return GenerationStateReduced(
             run_id=ended.run_id, open=False, emissions=(ended,)
         )
 
@@ -2900,7 +2905,7 @@ class HandlerFunctionGenerationReducer:
         run_id = UUID(str(run["run_id"]))
         if row.closed:
             if isinstance(request, ModelGenerationCheckDue):
-                return ModelGenerationStateReduced(run_id=run_id, open=False)
+                return GenerationStateReduced(run_id=run_id, open=False)
             return None
         pending = run.get("pending")
         waiting = ", ".join(sorted(pending)) if isinstance(pending, dict) else ""
@@ -2925,9 +2930,7 @@ class HandlerFunctionGenerationReducer:
                 unread_run=json.dumps(run),
             )
         )
-        return ModelGenerationStateReduced(
-            run_id=run_id, open=False, emissions=(ended,)
-        )
+        return GenerationStateReduced(run_id=run_id, open=False, emissions=(ended,))
 
     def _list_run(
         self, row: ModelGenerationRow | None, run_id: UUID, is_open: bool
@@ -3006,7 +3009,7 @@ class HandlerFunctionGenerationReducer:
             and (before is None or before.outcome is not None)
         ):
             # The list still names a run that has ended: take it off.
-            return ModelGenerationStateReduced(run_id=request.run_id, open=False)
+            return GenerationStateReduced(run_id=request.run_id, open=False)
         if after is not None and not out.dropped and _changed(before, after):
             stage_row(
                 ModelGenerationRow(
@@ -3033,7 +3036,7 @@ class HandlerFunctionGenerationReducer:
             run_id = after.run_id
         else:
             return None
-        return ModelGenerationStateReduced(
+        return GenerationStateReduced(
             run_id=run_id,
             open=after is not None and after.outcome is None and after.run_id == run_id,
             emissions=out.emissions,

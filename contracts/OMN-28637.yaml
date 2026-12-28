@@ -116,6 +116,18 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_own_deadline_per_call.py -q --no-cov -n 0 -p no:randomly -k receipt
         cwd: .
+  - id: dod-omn28637-loop-events-reach-their-consumers
+    description: >-
+      The reducer's and the orchestrator's events have classes declared by their own nodes, are published on their own
+      topics, also after a restart, and are read by their consumers: the page request reaches the reader of the stored
+      runs and the due check ends a wait.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_orchestrator/test_published_event_classes.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn28637-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
