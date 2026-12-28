@@ -22,6 +22,12 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
+from omnimarket.nodes.node_hook_cloud_forward_effect.handlers.handler_sync_written_files import (
+    HandlerSyncWrittenFiles,
+)
+from omnimarket.nodes.node_hook_cloud_forward_effect.models.model_sync_written_files import (
+    ModelSyncWrittenFiles,
+)
 from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_cloud_spool import (
     CloudSpool,
 )
@@ -39,15 +45,6 @@ def _write_atomic(path: Path, data: bytes) -> None:
         handle.flush()
         os.fsync(handle.fileno())
     tmp.replace(path)
-
-
-def _fsync_dir(directory: Path) -> None:
-    with contextlib.suppress(OSError):
-        fd = os.open(directory, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
 
 
 class OutboxClaims:
@@ -89,6 +86,7 @@ class ForwardSpool:
         self.directory = directory
         self.held_dir = directory / HELD_DIRNAME
         self.outbox = CloudSpool(directory / OUTBOX_DIRNAME)
+        self._written: list[Path] = []
 
     def ensure(self) -> None:
         self.held_dir.mkdir(parents=True, exist_ok=True)
@@ -96,11 +94,11 @@ class ForwardSpool:
 
     def hold(self, partition: int, offset: int, value: bytes) -> Path:
         path = self.held_dir / f"{partition:04d}-{offset:020d}.json"
-        # No flush here: one per record cost 82 s for 3,000 records (OMN-28013). ``sync`` flushes them all,
-        # and the caller saves the offsets only after it.
+        # No flush here: one between every two writes cost 82 s for 3,000 records (OMN-28013). ``sync`` flushes
+        # them together, and the caller saves the offsets only after it.
         tmp = path.with_name(f".{path.name}.tmp")
         tmp.write_bytes(value)
-        tmp.replace(path)
+        self._written.append(tmp.replace(path))
         return path
 
     def held(self) -> list[Path]:
@@ -118,7 +116,7 @@ class ForwardSpool:
 
     def release(self, record: Path) -> None:
         """Move a held record into the outbox, under the same name."""
-        record.replace(self.outbox.directory / record.name)
+        self._written.append(record.replace(self.outbox.directory / record.name))
 
     def prune(self, record: Path) -> None:
         with contextlib.suppress(FileNotFoundError):
@@ -144,10 +142,19 @@ class ForwardSpool:
         return moved
 
     def sync(self) -> None:
-        """Put every held record on disk."""
-        os.sync()
-        _fsync_dir(self.held_dir)
-        _fsync_dir(self.outbox.directory)
+        """Put the records written or moved since the last call on disk, with the folders that name them."""
+        HandlerSyncWrittenFiles.handle(
+            ModelSyncWrittenFiles(
+                files=tuple(self._written),
+                folders=(
+                    self.outbox.directory,
+                    self.held_dir,
+                    self.directory,
+                    self.directory.parent,
+                ),
+            )
+        )
+        self._written.clear()
 
     def read_offsets(self, topic: str) -> dict[int, int] | None:
         path = self.directory / OFFSETS_FILENAME

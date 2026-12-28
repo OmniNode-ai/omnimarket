@@ -55,6 +55,14 @@ handler:
   module: omnimarket.nodes.node_hook_cloud_forward_effect.handlers.handler_hook_cloud_forward
   class: HandlerHookCloudForward
   input_model: omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay.ModelHookCloudForwardOverlay
+# The forward spool flushes what it wrote through this handler (OMN-28013).
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: sync_written_files
+      handler:
+        name: HandlerSyncWrittenFiles
+        module: omnimarket.nodes.node_hook_cloud_forward_effect.handlers.handler_sync_written_files
 # The source topic is read by partition assignment with offsets on disk, not by a consumer group, and is named in the
 # settings, so it is not a subscription of the runtime; the lab broker login needs READ on that topic only.
 secret_dependencies:
