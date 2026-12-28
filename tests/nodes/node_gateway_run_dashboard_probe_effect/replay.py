@@ -11,6 +11,8 @@ import uuid
 from enum import StrEnum
 from pathlib import Path
 
+import pytest
+
 from omnimarket.nodes.node_gateway_run_dashboard_probe_effect.handlers.handler_gateway_run_dashboard_probe_scheduled import (
     GatewayRunProber,
 )
@@ -99,6 +101,18 @@ def onex_bin_dir() -> str | None:
 
 def chrome_binary() -> str | None:
     return shutil.which("google-chrome") or shutil.which("chromium")
+
+
+#: Hosted runners have no installed onex, so the Tests job deselects these and the Release Proof job selects them. With
+#: ONEX_E2E_REQUIRE_COMPLETE=1 a missing onex or Chrome fails them instead of skipping them.
+NEEDS_ONEX_AND_CHROME = (
+    pytest.mark.release_proof,
+    pytest.mark.skipif(
+        (onex_bin_dir() is None or chrome_binary() is None)
+        and os.environ.get("ONEX_E2E_REQUIRE_COMPLETE") != "1",
+        reason="needs an installed onex (WF_ONEX or PATH) and Chrome",
+    ),
+)
 
 
 def probe(

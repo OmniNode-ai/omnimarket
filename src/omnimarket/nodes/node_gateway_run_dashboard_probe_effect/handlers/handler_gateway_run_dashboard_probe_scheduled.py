@@ -69,6 +69,7 @@ from omnimarket.models.schedule_trigger.model_schedule_trigger import (
 )
 from omnimarket.nodes.contract_topics import lab_alarm_delivery_requested_topic
 from omnimarket.nodes.node_gateway_run_dashboard_probe_effect.models.model_gateway_run_dashboard_probe import (
+    RUNS_EXPOSURE,
     EnumProbeVerdict,
     ModelGatewayRunDashboardProbeOverlay,
     ModelGatewayRunDashboardProbeResult,
@@ -445,8 +446,6 @@ def grade_absent(
     )
 
 
-#: The exposure the Runs page reads; this node does not own it.
-RUNS_EXPOSURE = "onex.snapshot.projection.delegation.decisions.v1"
 STORE_PARTS = (".omninode", "delegation", "delegation.sqlite")
 RUNS_TABLE = "delegation_events"
 #: The client's own words for a 404; the same digits in an address, an id or a gateway's detail are not a refusal.
@@ -1015,12 +1014,11 @@ class HandlerGatewayRunDashboardProbeScheduled:
         self, result: ModelGatewayRunDashboardProbeResult, said: list[str]
     ) -> bool:
         """Hand the request to the runtime's publisher; a refusal is said in the run event, never raised."""
-        if self._publish is None:
+        publish = self._publish
+        if publish is None:
             return False
         try:
-            self._publish(
-                ALARM_REQUESTS, alarm_request(result).model_dump_json().encode()
-            )
+            publish(ALARM_REQUESTS, alarm_request(result).model_dump_json().encode())
         except Exception as exc:
             _LOG.exception("%s: the alarm request was refused", NODE_NAME)
             said.append(f"the alarm request was refused: {exc}")

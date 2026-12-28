@@ -27,10 +27,10 @@ from omnibase_infra.runtime.auto_wiring.models import ModelAutoWiringManifest
 from omnibase_infra.runtime.message_dispatch_engine import MessageDispatchEngine
 
 from omnimarket.nodes.node_gateway_run_dashboard_probe_effect.handlers.handler_gateway_run_dashboard_probe_scheduled import (
-    ALARM_REQUESTS,
     NODE_NAME,
 )
 from tests.nodes.node_gateway_run_dashboard_probe_effect.replay import (
+    NEEDS_ONEX_AND_CHROME,
     OTHER_TENANT_WORKFLOW,
     RECEIPT,
     chrome_binary,
@@ -40,6 +40,7 @@ from tests.nodes.node_gateway_run_dashboard_probe_effect.replay_gateway import (
     ReplayGateway,
 )
 from tests.nodes.node_gateway_run_dashboard_probe_effect.test_probe_schedule import (
+    ALARM_TOPIC,
     T0,
     tick,
 )
@@ -80,7 +81,7 @@ async def _one_tick(within_s: float) -> dict[str, dict[str, object]]:
         if len(seen) == 2:
             both.set()
 
-    for topic in (ALARM_REQUESTS, RUN_TOPIC):
+    for topic in (ALARM_TOPIC, RUN_TOPIC):
         await bus.subscribe(topic, on_message=collect, group_id=f"seen-{topic}")
     engine = MessageDispatchEngine()
     report = await wire_from_manifest(
@@ -106,7 +107,7 @@ async def _one_tick(within_s: float) -> dict[str, dict[str, object]]:
 
 def _deploy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **probe: object) -> None:
     """Put the overlay where the runtime looks for it."""
-    held = tmp_path / "overlays" / NODE_NAME
+    held = tmp_path / "settings" / NODE_NAME
     held.mkdir(parents=True)
     (held / "overlay.yaml").write_text(
         yaml.safe_dump(
@@ -126,7 +127,7 @@ def _deploy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **probe: object) ->
             }
         )
     )
-    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "overlays"))
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "settings"))
 
 
 @pytest.mark.unit
@@ -143,8 +144,8 @@ async def test_a_tick_on_a_host_that_cannot_check_ends_in_an_alarm(
     )
     seen = await _one_tick(within_s=15)
     assert seen[RUN_TOPIC]["outcome"] == "failed"
-    assert seen[ALARM_REQUESTS]["outcome"] == "ALARM"
-    alarms = seen[ALARM_REQUESTS]["alarms"]
+    assert seen[ALARM_TOPIC]["outcome"] == "ALARM"
+    alarms = seen[ALARM_TOPIC]["alarms"]
     assert isinstance(alarms, list)
     assert {alarm["subject"] for alarm in alarms} == {
         "the customer key is in place",
@@ -157,11 +158,13 @@ async def test_a_tick_on_a_host_that_cannot_check_ends_in_an_alarm(
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(
-    onex_bin_dir() is None or chrome_binary() is None,
-    reason="needs an installed onex (WF_ONEX or PATH) and Chrome",
+@pytest.mark.parametrize(
+    "key_is_for_this_gateway",
+    [
+        pytest.param(True, marks=NEEDS_ONEX_AND_CHROME),
+        pytest.param(False, marks=NEEDS_ONEX_AND_CHROME),
+    ],
 )
-@pytest.mark.parametrize("key_is_for_this_gateway", [True, False])
 async def test_a_tick_probes_in_chrome_and_reports_on_the_bus(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key_is_for_this_gateway: bool
 ) -> None:
@@ -185,13 +188,13 @@ async def test_a_tick_probes_in_chrome_and_reports_on_the_bus(
     screenshot = tmp_path / "state" / "runs-page.png"
     if key_is_for_this_gateway:
         assert seen[RUN_TOPIC]["outcome"] == "completed", seen
-        assert seen[ALARM_REQUESTS]["outcome"] == "OK"
+        assert seen[ALARM_TOPIC]["outcome"] == "OK"
         assert paid == 1
         assert screenshot.stat().st_size > 10_000
     else:
         assert seen[RUN_TOPIC]["outcome"] == "failed"
         assert "the customer key is in place" in str(seen[RUN_TOPIC]["detail"])
-        assert seen[ALARM_REQUESTS]["outcome"] == "ALARM"
+        assert seen[ALARM_TOPIC]["outcome"] == "ALARM"
         assert paid == 0
         assert not screenshot.exists()
     assert key not in json.dumps(seen) + (tmp_path / "state/runs.jsonl").read_text()

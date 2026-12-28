@@ -70,6 +70,10 @@ event_bus:
     - "onex.evt.omnimarket.schedule-run.v1"
     - "onex.cmd.omnimarket.lab-alarm-delivery-requested.v1"
 
+# The exposure the local dashboard's Runs page reads, served from node_projection_delegation's table.
+runs_page_reading:
+  exposure: onex.snapshot.projection.delegation.decisions.v1 # onex-topic-allow: projection snapshot exposure read over the projection API
+
 published_events:
   - event_type: ModelScheduleRunEvent
     topic: onex.evt.omnimarket.schedule-run.v1

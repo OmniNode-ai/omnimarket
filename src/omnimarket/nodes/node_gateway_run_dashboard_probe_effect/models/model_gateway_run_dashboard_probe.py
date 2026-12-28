@@ -6,12 +6,24 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
+from typing import cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.handlers.handler_packaged_contract_loader import (
+    load_packaged_contract_section,
+)
 from omnimarket.models.schedule_trigger.model_schedule_trigger import (
     ModelScheduleDeclaration,
 )
+
+#: The exposure the local dashboard's Runs page reads, from this node's contract.
+RUNS_EXPOSURE = cast(
+    dict[str, str],
+    load_packaged_contract_section(
+        "node_gateway_run_dashboard_probe_effect", "runs_page_reading"
+    ),
+)["exposure"]
 
 
 class _Frozen(BaseModel):

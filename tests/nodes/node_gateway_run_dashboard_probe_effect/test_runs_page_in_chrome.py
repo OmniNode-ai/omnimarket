@@ -21,19 +21,15 @@ from omnimarket.nodes.node_gateway_run_dashboard_probe_effect.models.model_gatew
     ModelProbeReading,
 )
 from tests.nodes.node_gateway_run_dashboard_probe_effect.replay import (
+    NEEDS_ONEX_AND_CHROME,
     OTHER_TENANT_WORKFLOW,
     PlantedFault,
-    chrome_binary,
-    onex_bin_dir,
     probe,
 )
 
 pytestmark = [
     pytest.mark.integration,
-    pytest.mark.skipif(
-        onex_bin_dir() is None or chrome_binary() is None,
-        reason="needs an installed onex (WF_ONEX or PATH) and Chrome",
-    ),
+    *NEEDS_ONEX_AND_CHROME,
 ]
 
 ON_PAGE = "the run is on the Runs page once"

@@ -278,6 +278,8 @@ dependencies = [
     "python-dateutil>=2.9.0",
     "psycopg2-binary>=2.9.10",
     "httpx>=0.27.0",
+    # node_gateway_run_dashboard_probe_effect drives Chrome over a websocket. Same floor as the [tool.uv] override.
+    "websockets>=17.4",
     "mcp>=2.3.0,<3",
     "psutil>=7.2.1",
     "anthropic>=0.25.0",

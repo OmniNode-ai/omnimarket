@@ -6,7 +6,7 @@ Failure modes: a second request inside a day; a request after a runtime restart,
 that could not be sent, from a second runtime on the same tick, or with nowhere to keep the run; a request with no customer
 key; a schedule shorter than a day that stops the tick or is accepted; a damaged record that stops the check in silence; a
 run that is not a PASS with no alarm; a check that could not run reading as quiet; an alarm row on every runtime that was
-never given the overlay; a broken overlay taken for a missing one.
+never given the overlay; an alarm asked for on a topic the delivery node does not read; a broken overlay taken for a missing one.
 """
 
 from __future__ import annotations
@@ -28,7 +28,6 @@ from omnimarket.models.lab_alarm_delivery import (
     ModelLabAlarmDeliveryRequest,
 )
 from omnimarket.nodes.node_gateway_run_dashboard_probe_effect.handlers.handler_gateway_run_dashboard_probe_scheduled import (
-    ALARM_REQUESTS,
     NODE_NAME,
     HandlerGatewayRunDashboardProbeScheduled,
 )
@@ -38,6 +37,9 @@ from omnimarket.nodes.node_gateway_run_dashboard_probe_effect.models.model_gatew
 )
 
 pytestmark = pytest.mark.unit
+#: Written out, not imported: the handler's own constant would hide a wrong topic.
+ALARM_TOPIC = "onex.cmd.omnimarket.lab-alarm-delivery-requested.v1"
+NODES = Path(__file__).parents[3] / "src/omnimarket/nodes"
 T0 = datetime(2026, 12, 28, 6, 0, tzinfo=UTC)
 GOOD = ModelProbeClause(name="model equals the receipt", ok=True, detail="same")
 BAD = ModelProbeClause(name="cost equals the receipt", ok=False, detail="$9.99")
@@ -108,10 +110,10 @@ def overlay(tmp_path: Path, **changed: Any) -> dict[str, Any]:
 
 
 def environ(tmp_path: Path, **changed: Any) -> dict[str, str]:
-    held = tmp_path / "overlays" / NODE_NAME
+    held = tmp_path / "settings" / NODE_NAME
     held.mkdir(parents=True, exist_ok=True)
     (held / "overlay.yaml").write_text(yaml.safe_dump(overlay(tmp_path, **changed)))
-    return {"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "overlays")}
+    return {"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "settings")}
 
 
 def build(
@@ -307,12 +309,32 @@ async def test_every_run_asks_for_an_alarm_or_clears_it(
 ) -> None:
     handler, sent = build(tmp_path, CountingProber(answer))
     event = await handler.handle(tick(T0))
-    assert [topic for topic, _ in sent] == [ALARM_REQUESTS]
+    assert [topic for topic, _ in sent] == [ALARM_TOPIC]
     asked = ModelLabAlarmDeliveryRequest.model_validate_json(sent[0][1])
     assert asked.outcome is outcome
     assert {a.subject for a in asked.alarms} == subjects
     assert event is not None
     assert (event.outcome == "completed") is (outcome is EnumDeliveryCondition.OK)
+
+
+async def test_a_failed_run_asks_for_the_alarm_on_the_topic_the_delivery_node_reads(
+    tmp_path: Path,
+) -> None:
+    handler, sent = build(
+        tmp_path, CountingProber(ModelProbeReading(clauses=(GOOD, BAD)))
+    )
+    await handler.handle(tick(T0))
+    ((topic, payload),) = sent
+    assert topic == ALARM_TOPIC
+    asked = ModelLabAlarmDeliveryRequest.model_validate_json(payload)
+    assert asked.outcome is EnumDeliveryCondition.ALARM
+    (alarm,) = asked.alarms
+    assert alarm.subject == BAD.name
+    assert BAD.detail in alarm.detail
+    delivery = yaml.safe_load(
+        (NODES / "node_lab_alarm_deliver_effect/contract.yaml").read_text()
+    )
+    assert ALARM_TOPIC in delivery["event_bus"]["subscribe_topics"]
 
 
 def refusal_rows(state: Path) -> list[str]:

@@ -13,6 +13,8 @@ from omnimarket.nodes.node_gateway_run_dashboard_probe_effect.models.model_gatew
 
 class ProtocolGatewayRunProber(Protocol):
     @property
-    def gateway(self) -> str: ...
+    def gateway(self) -> str:
+        """The gateway a run is sent to, as the run record names it."""
 
-    def run_probe(self) -> ModelProbeReading: ...
+    def run_probe(self) -> ModelProbeReading:
+        """Send one paid request and grade what the Runs page shows of it."""
