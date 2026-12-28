@@ -55,10 +55,10 @@ description: >
   auto-merge, enqueue in a merge queue, disarm (auto-merge or queue), read the
   head's check runs and read the PR's state, each read with a conditional
   request. An arm or enqueue first reads the PR's head, draft flag, hold
-  markers, open state and the repository's live merge policy in one call, and
-  refuses on a draft, a hold, a moved head or a policy that does not fit; its
+  words (recorded only), open state and the repository's live merge policy in one call, and
+  refuses on a draft, a moved head or a policy that does not fit; its
   mutation carries the expected head. Before a new arm, immediate merge or
-  enqueue, read current ledger holds and required proof for that head.
+  enqueue, read current ledger HOLD rows (recorded, without force) and required proof for that head.
   Require that the orchestrator's authoritative state_io row is READY
   with that exact request in flight. The policy read must still report
   the same merge state as the row and pass the current arm gate (CLEAN),
@@ -95,10 +95,10 @@ operations:
     description: "PUT /repos/{owner}/{repo}/pulls/{pull_number}/update-branch with expected_head_sha."
     transport: rest
   - name: arm_auto_merge
-    description: "GraphQL landing policy read (head, draft, title, labels, state, merged, mergeStateStatus, autoMergeAllowed, isMergeQueueEnabled), then enablePullRequestAutoMerge with expectedHeadOid (merge method from the command, SQUASH by default). Refused without a mutation on a draft, a hold marker, a closed or merged PR, a moved head, auto-merge not allowed, or a merge queue on the base. No mutation when auto-merge is already armed. After all gates pass, a CLEAN head uses mergePullRequest with expectedHeadOid because GitHub refuses auto-merge for an immediately mergeable PR. UNSTABLE and HAS_HOOKS cannot pass the current arm gate (OMN-20866)."
+    description: "GraphQL landing policy read (head, draft, title, labels, state, merged, mergeStateStatus, autoMergeAllowed, isMergeQueueEnabled), then enablePullRequestAutoMerge with expectedHeadOid (merge method from the command, SQUASH by default). Refused without a mutation on a draft, a grant, a closed or merged PR, a moved head, auto-merge not allowed, or a merge queue on the base. No mutation when auto-merge is already armed. After all gates pass, a CLEAN head uses mergePullRequest with expectedHeadOid because GitHub refuses auto-merge for an immediately mergeable PR. UNSTABLE and HAS_HOOKS cannot pass the current arm gate (OMN-20866)."
     transport: graphql
   - name: enqueue
-    description: "GraphQL landing policy read, then enqueuePullRequest with expectedHeadOid into the base branch's merge queue. Refused without a mutation on a draft, a hold marker, a closed or merged PR, a moved head, or no merge queue on the base."
+    description: "GraphQL landing policy read, then enqueuePullRequest with expectedHeadOid into the base branch's merge queue. Refused without a mutation on a draft, a grant, a closed or merged PR, a moved head, or no merge queue on the base."
     transport: graphql
   - name: disarm
     description: "GraphQL disablePullRequestAutoMerge, or dequeuePullRequest when the PR was enqueued."
@@ -171,7 +171,7 @@ env_dependencies:
     description: "Read the landing orchestrator's existing state_io row before a new arm, merge or enqueue."
   OMNINODE_INTERNAL_DB_URL:
     required: true
-    description: "Read-only projection connection for holds and lab proof. Without it the effect withholds arm, merge and enqueue."
+    description: "Read-only projection connection for HOLD rows and lab proof. Without it the effect withholds arm, merge and enqueue."
   ONEX_PR_LANDING_GITHUB_MODE:
     required: false
     description: "Lane override for the repository's GitHub operations."

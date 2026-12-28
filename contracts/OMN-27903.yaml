@@ -2,28 +2,48 @@
 # SPDX-License-Identifier: MIT
 schema_version: "1.0.0"
 ticket_id: OMN-27903
-title: "The landing relay keeps the whole name of the lane it sends to"
+title: "A base merge is left for a conflict or a repaired red, and the landing relay keeps the whole receiver name"
 summary: >-
-  The landing ledger relay read the receiver of its message from a claim's parent with a pattern that allowed one
-  hyphenated part, so orchestrator-31d9-swarm became orchestrator-31d9. Only the sixth criterion is delivered here.
-delivers: [AC6]
+  The escalation triage and decide briefs, the BEHIND brief, the lane work loop's base-inherited action and the CI
+  verdict's stuck check suite line no longer order a base merge for a head with no conflict and no base repair. The
+  landing decision's stale cancelled-copy refresh sends no update-branch to a head its newest Lab line names, and the
+  next stale step reruns such a head instead when the caller passes the Lab line head. The landing decision also leaves a
+  red head its newest Lab line names out of the update from an older base unless the caller reports the base repaired
+  it after the head's failure; no reader reports that yet, so such a head is kept. The controller that builds the
+  next stale step request lives in another repository and is not changed or proven here.
+  The landing ledger relay read the receiver of its message from a claim's parent with a pattern that allowed one hyphenated part, so orchestrator-31d9-swarm became orchestrator-31d9. That is the sixth criterion.
+delivers: [AC5, AC6]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn27903-ac5-worker-instructions:
+      - label: "AC5"
+        criterion_hash: "c9091324d67c6a49433485c8a3a6f5a38a3f962923eb660634c81373b76a029a"
+        proposed_by: "lane=q-fwg27903a-0002"
+        accepted_by: "lane=q-rd9330c-0120"
+        accepted_at: "2026-12-28T07:58:50Z"
     dod-omn27903-ac6-relay:
       - label: AC6
         criterion_hash: 'sha256:cd99452c1a977efbdf3c32d6e666f41274dd3bc2beccfef916f09a963e27e741'
         accepted_by: 'lane=q-rd9261b-0944'
         accepted_at: '2026-12-27T10:34:04Z'
 requirements:
+  - id: req-omn27903-proven-head
+    statement: A worker is not told to merge the base into a head with no conflict and no base repair.
+    acceptance:
+      - id: AC5
+        statement: "AC5: in a repository whose landing branch requires no branch up to date, neither the stale refresh nor a fix worker's merge-only fix merges the base into a head that carries a Lab line, unless a failed check of that head reads success at the base tip after the head's failure; otherwise the failed jobs are rerun and the head is kept -- falsifier: `uv run pytest tests/test_landing_proven_head_kept_omn27903.py -q` fails at the merge base"
   - id: req-omn27903-alarm-receiver-name
     statement: A landing message reaches the lane that is named, however many hyphens its name has.
     acceptance:
       - id: AC6
         statement: "AC6: isolated: the landing controller's alarm carries the whole name of its receiver, a lane name with two or more hyphens included -- falsifier: uv run pytest tests/ -q -k alarm_receiver_name fails for a receiver with two hyphens at the merge base"
 evidence_requirements:
+  - kind: tests
+    description: Run the worker instruction tests.
+    command: uv run --frozen pytest tests/test_landing_proven_head_kept_omn27903.py -q --no-cov -n 0 -p no:randomly
   - kind: tests
     description: The relay's receiver name tests pass at the pushed head.
     command: uv run --frozen pytest tests/unit/nodes/node_pr_landing_ledger_relay_effect -q --no-cov -n 0 -p no:randomly -k alarm_receiver_name
@@ -32,6 +52,34 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: dod-omn27903-ac5-worker-instructions
+    description: >-
+      The instructions a fix worker is given order a base merge only for a conflict or a base repair; the old texts are
+      planted and refused.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_landing_proven_head_kept_omn27903.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27903-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      shared base merge rule of the escalation briefs.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_pr_landing_escalation_plan_compute/handlers/handler_landing_blocked_head.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'ESCALATION_BASE_MERGE_RULE' > /dev/null"
+        cwd: .
+  - id: dod-omn27903-integration-proof
+    description: Run the worker instruction tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27903 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_landing_proven_head_kept_omn27903.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
   - id: dod-omn27903-ac6-relay
     description: A relay message names a receiver with two hyphens in full.
     source: manual
@@ -41,7 +89,7 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_ledger_relay_effect -q --no-cov -n 0 -p no:randomly -k alarm_receiver_name
         cwd: .
-  - id: dod-omn27903-deploy-head-content
+  - id: dod-omn27903-deploy-head-content-relay
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
       pattern that allows any number of hyphenated parts.
@@ -50,11 +98,11 @@ dod_evidence:
       - check_type: command
         check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_pr_landing_ledger_relay_effect/handlers/handler_pr_landing_ledger_relay.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F '[A-Za-z0-9._]+)*)' > /dev/null"
         cwd: .
-  - id: dod-omn27903-integration-proof
+  - id: dod-omn27903-integration-proof-relay
     description: Run the relay's tests at the pushed revision on a lab worker. It binds no criterion.
     source: manual
     execution_scope: local_done_gate
     checks:
       - check_type: command
-        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27903 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_ledger_relay_effect -q --no-cov -n 0 -p no:randomly'
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27903-relay --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_ledger_relay_effect -q --no-cov -n 0 -p no:randomly'
         cwd: .

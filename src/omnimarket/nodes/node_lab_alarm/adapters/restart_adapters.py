@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Restart-count adapters for node_lab_alarm's container-restarts condition (OMN-23934): docker inspect, the lane manifest bounds, and in-memory doubles."""
+"""Restart-count adapters for node_lab_alarm's container-restarts condition (OMN-23934): docker inspect, kubectl get pods, the lane manifest bounds, and in-memory doubles."""
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 import subprocess
@@ -13,14 +14,22 @@ from typing import Any
 
 import yaml
 
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_container_restarts import (
+    ModelPodContainerRead,
+)
 from omnimarket.nodes.node_lab_alarm.protocols import (
     ContainerUnreadableError,
+    PodsUnreadableError,
     RestartBoundsUnreadableError,
 )
 
+_MEMORY_KILL = "OOMKilled"
+
 __all__ = [
+    "InMemoryPodRestartReader",
     "InMemoryRestartBounds",
     "InMemoryRestartReader",
+    "KubectlPodRestartReader",
     "SshDockerRestartReader",
     "YamlLaneManifestBounds",
 ]
@@ -60,6 +69,96 @@ class InMemoryRestartReader:
         if container not in self.readings:
             raise ContainerUnreadableError(f"{container} is not a fixture container")
         return self.readings[container]
+
+
+class InMemoryPodRestartReader:
+    """Fixture pod reads by namespace; a listed ``unreadable`` namespace refuses, as does an unknown one."""
+
+    def __init__(self) -> None:
+        self.pods: dict[str, tuple[ModelPodContainerRead, ...]] = {}
+        self.unreadable: dict[str, str] = {}
+
+    def read(self, namespace: str, timeout: float) -> tuple[ModelPodContainerRead, ...]:
+        if namespace in self.unreadable:
+            raise PodsUnreadableError(self.unreadable[namespace])
+        if namespace not in self.pods:
+            raise PodsUnreadableError(f"{namespace} is not a fixture namespace")
+        return self.pods[namespace]
+
+
+def _termination_reason(status: Mapping[str, Any]) -> str:
+    """The current or else the last termination reason; a memory kill in either wins."""
+    reasons = [
+        str(terminated["reason"])
+        for key in ("state", "lastState")
+        if (terminated := (status.get(key) or {}).get("terminated"))
+        and terminated.get("reason")
+    ]
+    if _MEMORY_KILL in reasons:
+        return _MEMORY_KILL
+    return reasons[0] if reasons else ""
+
+
+def _pod_containers(document: Any) -> tuple[ModelPodContainerRead, ...]:
+    """Every container and init container of a pod list; a wrong shape raises."""
+    reads: list[ModelPodContainerRead] = []
+    for item in document["items"]:
+        for key in ("containerStatuses", "initContainerStatuses"):
+            for status in item["status"].get(key, []):
+                reads.append(
+                    ModelPodContainerRead(
+                        pod=item["metadata"]["name"],
+                        container=status["name"],
+                        restarts=status["restartCount"],
+                        termination_reason=_termination_reason(status),
+                    )
+                )
+    return tuple(reads)
+
+
+class KubectlPodRestartReader:
+    """``kubectl get pods -n <ns> -o json`` through the overlay's argv prefix, read only.
+
+    Behind ssh the arguments are shell-quoted, because ssh hands the joined text to a remote shell.
+    """
+
+    def __init__(self, kubectl_command: Sequence[str]) -> None:
+        self._command = list(kubectl_command)
+
+    def read(self, namespace: str, timeout: float) -> tuple[ModelPodContainerRead, ...]:
+        args = ["get", "pods", "-n", namespace, "-o", "json"]
+        if self._command and Path(self._command[0]).name == "ssh":
+            args = [shlex.quote(part) for part in args]
+        try:
+            result = subprocess.run(
+                [*self._command, *args],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=timeout,
+            )
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            raise PodsUnreadableError(
+                f"kubectl get pods -n {namespace} failed: {type(exc).__name__}"
+            ) from None
+        if result.returncode != 0:
+            raise PodsUnreadableError(
+                f"kubectl get pods -n {namespace} exited {result.returncode}: "
+                f"{(result.stderr or '').strip()[:200]}"
+            )
+        try:
+            reads = _pod_containers(json.loads(result.stdout or ""))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            # The answer is never echoed: a pod document carries the containers' environment.
+            raise PodsUnreadableError(
+                f"kubectl get pods -n {namespace} printed an answer that is not a pod list"
+            ) from None
+        if not reads:
+            # A namespace that does not exist answers an empty list too, so nothing read is not healthy.
+            raise PodsUnreadableError(
+                f"kubectl get pods -n {namespace} read no container"
+            )
+        return reads
 
 
 _INSPECT_FORMAT = "{{.RestartCount}} {{.State.Status}}"

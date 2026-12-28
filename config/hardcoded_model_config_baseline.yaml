@@ -14304,12 +14304,6 @@ entries:
   - path: src/omnimarket/nodes/node_slack_publish_effect/handlers/handler_slack_publish_effect.py
     family: O
     content_sha1: ee1bce34238d01c0627cdd3e543360f847a72425
-  - path: src/omnimarket/nodes/node_sprint_closer_effect/handlers/sprint_closer_sources.py
-    family: O
-    content_sha1: 9768befc35e6cdf183a434b02ebe7c58b1b71e01
-  - path: src/omnimarket/nodes/node_sprint_closer_effect/handlers/sprint_closer_sources.py
-    family: O
-    content_sha1: fd5f083183b4ceef24cfc7b778d8915df01580e0
   - path: src/omnimarket/nodes/node_sprint_closer_effect/handlers/temporal_sprint_closer.py
     family: O
     content_sha1: b8f7bc2dff25d51584e0f9389ab51ddf13e37068

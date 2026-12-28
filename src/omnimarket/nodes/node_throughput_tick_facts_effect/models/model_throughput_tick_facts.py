@@ -84,6 +84,7 @@ class ModelThroughputTickFacts(BaseModel):
     floors_error: str | None = None
     policy_load_error: str | None = None
     land_like_operator: list[str] | None = None
+    our_bot_logins: list[str] | None = None
     open_history: list[dict[str, Any]] | None = None
     repo_status: dict[str, Any] | None = None
     ruling_register: ModelRulingRegisterResult | None = Field(

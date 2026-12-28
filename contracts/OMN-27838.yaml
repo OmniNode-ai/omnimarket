@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-27838
+title: A draft whose lane asked for a second reader gets one stored reading line from the lab fill
+summary: The plan step reads the ledger rows that ask for a second reader and loads one line per draft head
+  through the queue's own load. The other criteria of the ticket are delivered elsewhere or open.
+delivers:
+- AC6
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27838-ac6-second-reader-lines:
+    - label: AC6
+      criterion_hash: sha256:8feb149bd2d895d8b32b95919da210291177217e74788a6292e1d20f0e3c8049
+      proposed_by: lane=q-readerlines27838-0552
+      accepted_by: lane=q-rd9363-1020
+      accepted_at: '2026-12-27T11:16:00Z'
+requirements:
+- id: req-omn27838-second-reader-lines
+  statement: A request for a second reader becomes a queued line without a session writing it.
+  acceptance:
+  - id: AC6
+    statement: 'AC6: isolated: a finished draft whose lane asked for a second reader gets one stored reading line from the lab fill without a session writing it, at most one per head, held while a lane holds the change, and none when the head already carries the acceptance -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_second_reader_lines_omn27838.py -q fails at the merge base and passes on the change'
+evidence_requirements:
+- kind: tests
+  description: Run the second-reader line tests.
+  command: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_second_reader_lines_omn27838.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27838-ac6-second-reader-lines
+  description: The plan verb stores one line per waiting draft head, and none when held or accepted.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_second_reader_lines_omn27838.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn27838-integration-proof
+  description: The same tests run through lab placement at the pushed head.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket
+      --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27838 --kind test -- env PYTHONDONTWRITEBYTECODE=1
+      uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_second_reader_lines_omn27838.py -q --no-cov -n 0 -p no:randomly'
+    cwd: .

@@ -33,6 +33,9 @@ from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_snapshot im
 from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_store_snapshot import (
     KubeStoreDumps,
 )
+from omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_database_offsite_copy import (
+    HandlerDatabaseOffsiteCopy,
+)
 from omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_copy import (
     HandlerWorkLedgerCopy,
 )
@@ -54,6 +57,16 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models import (
     ModelDailyOverlay,
     ModelSnapshotOverlay,
 )
+from omnimarket.nodes.node_work_ledger_copy_effect.protocols import (
+    ProtocolOffsiteStore,
+    ProtocolStreamCipher,
+)
+
+
+def create_handler_database_offsite_copy(
+    store: ProtocolOffsiteStore, cipher: ProtocolStreamCipher
+) -> HandlerDatabaseOffsiteCopy:
+    return HandlerDatabaseOffsiteCopy(store=store, cipher=cipher)
 
 
 def create_handler_work_ledger_copy(
@@ -164,6 +177,7 @@ def create_handler_work_ledger_daily_freshness(
 
 
 __all__ = [
+    "create_handler_database_offsite_copy",
     "create_handler_work_ledger_copy",
     "create_handler_work_ledger_daily",
     "create_handler_work_ledger_daily_freshness",

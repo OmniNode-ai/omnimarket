@@ -54,6 +54,18 @@ handler_routing:
       handler:
         name: HandlerQueueEmptyEndings
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_empty_endings
+    - operation: start_look
+      handler:
+        name: HandlerStartLook
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_start_look
+    - operation: start_look_count
+      handler:
+        name: HandlerStartLookCount
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_start_look_count
+    - operation: place_line
+      handler:
+        name: HandlerLanePlacement
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lane_placement
 event_bus:
   subscribe_topics: []
   publish_topics: []
@@ -121,6 +133,7 @@ lane_queue:
   # max_parallel, a count of lines placed side by side, integer of 1 or more. No value is written here, and a pass that
   # cannot read the record refuses by name before it leases a line. Set it with: onex settings set lane_queue_limits max_parallel <n>.
   # Keys min_lanes and max_lanes are optional: the fill-tick's floor and ceiling on running lanes (OMN-28116).
+  # Key queue_low_seconds is optional: the fill-tick's warning time (OMN-28003 AC15).
   # What one placement in flight holds, measured in the fill pod on 2026-12-24 from six out-of-memory kills at 4 GiB with 20 in
   # flight: about 220 MiB of resident memory (the runner process about 110, its child about 40, its node call about 80),
   # over a pass process of about 200.
@@ -217,6 +230,17 @@ lane_queue:
     window_seconds: 30
     line_host: lab
     record_command: "onex ticket record-reading"
+  # A draft whose lane asked for a second reader becomes one line per head (OMN-27838): the plan step reads the MSG and
+  # TERMINAL rows of the lookback that carry the words, over the lane_rows command, and loads the line through the same load.
+  # How far back the read looks and how many lines a pass may load are operating limits, held only by the settings store's
+  # second_reader_limits record (lookback_seconds, max_lines_per_pass). With no record the pass loads no reading line and
+  # says so. Set both at once: onex settings set second_reader_limits document
+  # '{"lookback_seconds": <n>, "max_lines_per_pass": <n>}'.
+  second_reader_lines:
+    term: second reader
+    phrase: wants a second reader
+    limits_overlay: second_reader_limits
+    line_host: lab
   # The append command of a line that ends refused: the step environment's command_env, the host's name (the unit's own, else the
   # machine's), and the lane the append is made as. The STATUS row names the line, never this lane.
   ledger_append:
@@ -232,6 +256,15 @@ lane_queue:
     defaults:
       host: ""
       time_limit_seconds: 150
+  # The one look at each finished job text just before its start (OMN-28621). It writes a row and changes no start.
+  # The settings store record lane_queue_start_look switches it on, and is its only holder: keys enabled (boolean),
+  # max_text_bytes (integer, bytes of one job text), max_look_milliseconds (integer, milliseconds from the hand-over
+  # of a text to its row) and max_rows_file_bytes (integer, bytes of the row file). No value is written here, and
+  # while the record is not held whole, or enabled is false, the look is off and says so once. Set them with:
+  # onex settings set lane_queue_start_look <key> <value>.
+  start_look:
+    # One line a start, under task_dir.
+    rows_file: start-look.jsonl
   # The host's own secret-store identity; a secret value is read by reference and reaches only the runner's process.
   identity_env_file: "{home}/.omnibase/.env"
   identity_env: [INFISICAL_ADDR, INFISICAL_CLIENT_ID, INFISICAL_CLIENT_SECRET, INFISICAL_PROJECT_ID, INFISICAL_ENVIRONMENT_SLUG]

@@ -142,7 +142,7 @@ def test_positive_control_fails_loudly_when_no_claim_row_parses() -> None:
                 "- 2026-09-20T10:00:00Z | CLAIM | lane=unseen | ticket=OMN-1 | x",
                 "- 2026-09-20T10:05:00Z | CLAIM | lane=unseen-2 | ticket=OMN-2 | y",
             ],
-            ledger_name="ROLLING_WORK_LEDGER.md",
+            ledger_name="work-ledger-rows",
         )
     )
     parsed = ledger_rows.load_rows((rig.host.ledger_name, rig.host.text), [])
