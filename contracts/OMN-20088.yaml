@@ -13,6 +13,14 @@ delivers:
   - AC7
   - AC9
   - AC10
+context:
+  ac_binding_provenance:
+    dod-omn20088-ac6-retry-after:
+      - label: AC6
+        criterion_hash: "sha256:ae23e4c6bfdad08f687e270d143d77ec91ca7a6c2dd3964c573d42127cc2f4fd"
+        proposed_by: lane=q-sprint-omn-20088r
+        accepted_by: lane=q-rd8633b-2010
+        accepted_at: "2026-12-28T00:50:41Z"
 requirements:
   - id: req-ticket-criteria
     statement: The delivered acceptance criteria of the ticket, as written there.
