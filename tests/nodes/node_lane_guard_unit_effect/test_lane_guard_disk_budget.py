@@ -16,6 +16,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
@@ -77,6 +78,8 @@ class _Lab(HostLaneDiskBudgetPorts):
         self.root, self.rows, self.refuses = root, [], False
         self.runs = root / "runs"
         self.guards: dict[str, subprocess.Popen[bytes]] = {}
+        # A unit is one name on the whole host, and tests run beside each other.
+        self.tail = uuid4().hex[:6]
         self.runs.mkdir()
         self.settings({"big": {**LIMIT, "runs_dir": str(self.runs)}})
 
@@ -102,7 +105,7 @@ class _Lab(HostLaneDiskBudgetPorts):
 
     def start(self, lane: str, mib: int, folder: Path | None = None) -> str:
         """A lane that holds ``mib`` MiB in ``folder`` (its run folder when none is given) and then waits."""
-        unit = f"{host.UNIT_PREFIX}{lane}-abc123"
+        unit = f"{host.UNIT_PREFIX}{lane}-{self.tail}"
         run = self.runs / f"run-{lane}"
         run.mkdir(exist_ok=True)
         target = folder or run

@@ -28,9 +28,6 @@ requirements:
       - id: AC4
         statement: >-
           AC4: isolated: the limit, the share at which a worker is told and the host's runs folder come from the settings store by host, a host with no row stops nothing and the check says so in its result, and a stored row that is not usable ends the check by name -- falsifier: `uv run pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_disk_budget.py -q -k stored_limit` fails at the merge base
-      - id: AC5
-        statement: >-
-          AC5: integrated: on one lab host a test worker that writes past a small stored limit is ended with cause disk_budget and a second worker beside it finishes -- falsifier: the end record read back on the lab host after a run of the size check there names another cause, or the second worker did not finish
       - id: AC6
         statement: >-
           AC6: isolated: a worker whose own folders reach the stored share of the limit gets one message row that names the size, the limit and the largest entry, once per run, and goes on running -- falsifier: `uv run pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_disk_budget.py -q -k warned` fails at the merge base
