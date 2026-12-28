@@ -12,6 +12,10 @@ hosts:
       - {name: uv_cache, path: /var/lib/host-a/uv-cache, entries_subdir: archive-v0}
       - {name: worktrees, path: /var/lib/host-a/worktrees}
       - {name: lab_run, path: /var/lib/host-a/lab-run}
+      - {name: temp, path: /tmp}
+      - {name: user_cache, path: /var/lib/host-a/cache}
+      - {name: lab_database, path: /var/lib/host-a/database}
+    sudden_drop: {free_gb: 30, window_minutes: 60}  # one row when free space falls this much inside the window (OMN-28171)
     docker:
       df_command: [docker, system, df, --format, "{{json .}}"]
       exited_command: [docker, ps, -a, --filter, status=exited, --size, --format, "{{json .}}"]

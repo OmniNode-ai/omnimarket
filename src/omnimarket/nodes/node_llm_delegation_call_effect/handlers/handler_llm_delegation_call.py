@@ -131,6 +131,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     anthropic_messages,
     transport,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.claude_credit_guard import (
+    ClaudeCreditGuard,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.credential_failover import (
     run_across_credentials,
 )
@@ -404,10 +407,13 @@ def _sha256(text: str) -> str:
 
 
 def _extract_usage(response_json: dict[str, Any]) -> tuple[int, int]:
-    usage = response_json.get("usage") or {}
-    tokens_in = int(usage.get("prompt_tokens") or 0)
-    tokens_out = int(usage.get("completion_tokens") or 0)
-    return tokens_in, tokens_out
+    usage = response_json.get("usage")
+    if not isinstance(usage, dict):
+        return 0, 0
+    return (
+        anthropic_messages.token_count(usage.get("prompt_tokens")) or 0,
+        anthropic_messages.token_count(usage.get("completion_tokens")) or 0,
+    )
 
 
 def _token_usage_source(
@@ -415,14 +421,14 @@ def _token_usage_source(
 ) -> EnumUsageSource:
     """Provider counts are measured independently of whether a price is known."""
     usage = response_json.get("usage")
-    fields = (
-        ("input_tokens", "output_tokens")
-        if native
-        else ("prompt_tokens", "completion_tokens")
-    )
-    if isinstance(usage, dict) and all(usage.get(key) is not None for key in fields):
-        return EnumUsageSource.MEASURED
-    return EnumUsageSource.UNKNOWN
+    if native:
+        measured = anthropic_messages.counts_are_measured(usage)
+    else:
+        measured = isinstance(usage, dict) and all(
+            anthropic_messages.token_count(usage.get(key)) is not None
+            for key in ("prompt_tokens", "completion_tokens")
+        )
+    return EnumUsageSource.MEASURED if measured else EnumUsageSource.UNKNOWN
 
 
 _provider_reported_cost = provider_reported_cost
@@ -682,6 +688,10 @@ class HandlerLlmDelegationCall:
     HTTP call and emits exactly one terminal event.
     """
 
+    def __init__(self, *, credit_guard: ClaudeCreditGuard | None = None) -> None:
+        # OMN-27099: every call on the operator's own Claude keys passes this guard.
+        self._credit_guard = credit_guard or ClaudeCreditGuard()
+
     def _observe_quota(
         self,
         request: ModelLlmDelegationCallRequest,
@@ -894,9 +904,15 @@ class HandlerLlmDelegationCall:
         """
         if request.credential_refs:
             # OMN-27099: ordered keys for one backend, tried inside this request.
+            ordered = self._credit_guard.on_declared_accounts(request)
+            if isinstance(ordered, ModelLlmDelegationCallResult):
+                return ordered
+            within = HandlerLlmDelegationCall(
+                credit_guard=self._credit_guard.for_declared_accounts()
+            )
             return run_across_credentials(
-                request,
-                lambda slot_request: self._execute_call_attempts(
+                ordered,
+                lambda slot_request: within._execute_call_attempts(
                     slot_request, endpoint_url, event_publisher
                 ),
             )
@@ -1131,16 +1147,46 @@ class HandlerLlmDelegationCall:
         endpoint_url: str,
         event_publisher: Any,
     ) -> ModelLlmDelegationCallResult:
-        """Make one provider call and report it to the bound observer when it ends.
+        """One provider call, behind the spend limit of the operator's Claude keys (OMN-27099).
+
+        The guard looks at the answer before anything states its cost, so the counter,
+        the completed event, the cost record and the result all carry the same one.
+        """
+        attempts: list[int] = []
+
+        def post() -> ModelLlmDelegationCallResult:
+            attempts.append(next_attempt())
+            return self._post_one_call(
+                request, endpoint_url, event_publisher, attempt=attempts[-1]
+            )
+
+        result = self._credit_guard.run(request, post)
+        for attempt in attempts:  # none when the guard refused the call
+            self._report_finished(
+                request, endpoint_url, event_publisher, result, attempt
+            )
+        return result
+
+    def _report_finished(
+        self,
+        request: ModelLlmDelegationCallRequest,
+        endpoint_url: str,
+        event_publisher: Any,
+        result: ModelLlmDelegationCallResult,
+        attempt: int,
+    ) -> None:
+        """Publish an answered call and report the attempt to the bound observer.
 
         OMN-20910: the same ``finished`` observation is the cost record's
         source, so the attempt is recorded here, as it ends, whatever becomes of
         the invocation after it.
         """
-        attempt = next_attempt()
-        result = self._post_one_call(
-            request, endpoint_url, event_publisher, attempt=attempt
-        )
+        if result.success:
+            self._publish(
+                TOPIC_DELEGATION_CALL_COMPLETED,
+                self._build_completed_event(request, result),
+                event_publisher,
+            )
         observation = ModelLlmDelegationCallObservation(
             phase="finished",
             model_id=request.model_id,
@@ -1169,7 +1215,6 @@ class HandlerLlmDelegationCall:
         )
         _report_call(observation)
         record_finished_attempt(request, endpoint_url, observation, event_publisher)
-        return result
 
     def _post_one_call(
         self,
@@ -1644,7 +1689,6 @@ class HandlerLlmDelegationCall:
                 latency_ms=latency_ms,
                 secret_source=secret_source,
                 model_entry=model_entry,
-                event_publisher=event_publisher,
             )
             return native_result.model_copy(
                 update={"inference_posts": inference_posts[0]}
@@ -1758,11 +1802,7 @@ class HandlerLlmDelegationCall:
             request, endpoint_url, succeeded=True, latency_ms=latency_ms
         )
         result = result.model_copy(update={"quota_observation": observation})
-        self._publish(
-            TOPIC_DELEGATION_CALL_COMPLETED,
-            self._build_completed_event(request, result),
-            event_publisher,
-        )
+        result.record_charge_evidence(anthropic_messages.charge_evidence(response_json))
 
         return result
 
@@ -1774,7 +1814,6 @@ class HandlerLlmDelegationCall:
         *,
         latency_ms: int,
         secret_source: EnumSecretSource | None,
-        event_publisher: Any,
         model_entry: ModelCatalogEntry | None = None,
     ) -> ModelLlmDelegationCallResult:
         """Turn one native Messages reply into the typed result (OMN-20910).
@@ -1856,11 +1895,7 @@ class HandlerLlmDelegationCall:
             request, endpoint_url, succeeded=True, latency_ms=latency_ms
         )
         result = result.model_copy(update={"quota_observation": observation})
-        self._publish(
-            TOPIC_DELEGATION_CALL_COMPLETED,
-            self._build_completed_event(request, result),
-            event_publisher,
-        )
+        result.record_charge_evidence(anthropic_messages.charge_evidence(response_json))
         return result
 
     def _build_completed_event(

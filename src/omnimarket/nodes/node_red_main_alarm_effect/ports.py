@@ -35,7 +35,10 @@ from omnimarket.handlers.bus_binding.select import (
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.handlers.scm.handler_scm_dispatch import ScmBusCaller
 from omnimarket.handlers.scm.handler_scm_local_state import default_watcher_state_path
-from omnimarket.handlers.work_ledger_query_topics import work_ledger_query_topics
+from omnimarket.handlers.work_ledger_query_topics import (
+    work_ledger_query_max_window,
+    work_ledger_query_topics,
+)
 from omnimarket.models.model_github_gateway_io import (
     MAX_LIST_LIMIT,
     EnumGithubGatewayOperation,
@@ -59,6 +62,7 @@ from omnimarket.models.work_ledger_query.model_work_ledger_query import (
 )
 from omnimarket.models.work_ledger_query.model_work_ledger_refusal import (
     ModelWorkLedgerRefusal,
+    ModelWorkLedgerWindowBoundRefusal,
 )
 from omnimarket.nodes.node_red_main_alarm_effect.inventory import read_inventory
 from omnimarket.nodes.node_red_main_alarm_effect.models import (
@@ -80,8 +84,6 @@ _LEDGER_TIMEOUT_SECONDS = 90.0
 _CONFIG_ROOT_ENV = "ONEX_WORKSPACE_CONFIG_ROOT"
 # The newest push runs on a default branch; the newest names the head the scan reads.
 _HEAD_RUNS = 5
-# A request ID is stable over a head's lifetime, including a return to an old head.
-_QUERY_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # Match the throughput cause-claim read's one-day working window and
 # 45-minute liveness rule, including its exception for held work leases.
 _CLAIM_WINDOW = timedelta(days=1)
@@ -405,27 +407,50 @@ class AlarmBusPorts:
                 raise RuntimeError("work-ledger open claims returned the same page")
             cursor = answer.next_cursor
 
-    async def recorded(self, request_id: UUID) -> bool:
+    async def recorded(
+        self, request_id: UUID, red_since: datetime | None = None
+    ) -> bool:
+        """Whether the alarm pair of this request is on the ledger.
+
+        Each read covers at most the query node's declared maximum window. The newest window is
+        read first, then the ones before it until the time the alarm could first have been
+        written, ``red_since``. With no ``red_since`` only the newest window is read.
+        """
         cell = f"req={request_id}"
-        answer = await self._query(
-            ModelWorkLedgerQueryRequest(
-                correlation_id=uuid4(),
-                query=EnumWorkLedgerQueryKind.ROWS,
-                kinds=("STATUS", "MSG"),
-                term=cell,
-                since=_QUERY_EPOCH,
-                page_size=3,
-                lines_only=True,
+        window = work_ledger_query_max_window()
+        until = datetime.now(UTC)
+        matching: list[str] = []
+        while not matching:
+            since = until - window
+            answer = await self._query(
+                ModelWorkLedgerQueryRequest(
+                    correlation_id=uuid4(),
+                    query=EnumWorkLedgerQueryKind.ROWS,
+                    kinds=("STATUS", "MSG"),
+                    term=cell,
+                    since=since,
+                    until=until,
+                    page_size=3,
+                    lines_only=True,
+                )
             )
-        )
-        if answer.refusal:
-            raise RuntimeError(f"work-ledger alarm lookup: {answer.refusal.code}")
-        matching = [
-            fields[1]
-            for row in answer.lines
-            if len(fields := [cell.strip() for cell in row.split("|")]) > 2
-            and cell in fields[2:]
-        ]
+            if answer.refusal:
+                # The settings document may declare a shorter maximum than the contract.
+                if isinstance(answer.refusal, ModelWorkLedgerWindowBoundRefusal):
+                    allowed = timedelta(days=answer.refusal.max_window_days)
+                    if allowed < window:
+                        window = allowed
+                        continue
+                raise RuntimeError(f"work-ledger alarm lookup: {answer.refusal.code}")
+            matching = [
+                fields[1]
+                for row in answer.lines
+                if len(fields := [cell.strip() for cell in row.split("|")]) > 2
+                and cell in fields[2:]
+            ]
+            if red_since is None or since <= red_since:
+                break
+            until = since
         if matching and sorted(matching) != ["MSG", "STATUS"]:
             raise RuntimeError("work ledger has an incomplete or repeated alarm pair")
         return bool(matching)

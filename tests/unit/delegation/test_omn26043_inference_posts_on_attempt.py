@@ -278,3 +278,33 @@ class TestTheWireAcceptsThem:
         )
         assert len(records) == 1
         assert records[0].backend_id == "local-heavy-reasoning"
+
+    def test_the_receipt_attempt_carries_what_the_rung_sent(self) -> None:
+        """Run 51916433801 (omnimarket 0.4.363): both fields declared, neither filled."""
+        calls = [{"name": "list_dir", "path": ".", "ok": True, "error": None}]
+        [record] = _attempt_records(
+            {
+                "attempts": [
+                    self._ATTEMPT | {"inference_posts": 2, "file_tool_calls": calls}
+                ]
+            }
+        )
+        assert record.inference_posts == 2
+        assert record.file_tool_calls == calls
+
+    def test_an_unmeasured_rung_adds_neither_key_to_the_receipt(self) -> None:
+        [record] = _attempt_records({"attempts": [self._ATTEMPT]})
+        assert not {"inference_posts", "file_tool_calls"} & set(
+            record.model_dump(mode="json")
+        )
+
+    def test_a_malformed_count_never_loses_the_terminal(self) -> None:
+        [record] = _attempt_records(
+            {
+                "attempts": [
+                    self._ATTEMPT | {"inference_posts": -1, "file_tool_calls": "x"}
+                ]
+            }
+        )
+        assert record.inference_posts is None
+        assert record.file_tool_calls is None

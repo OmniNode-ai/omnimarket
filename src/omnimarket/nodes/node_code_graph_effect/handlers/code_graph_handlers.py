@@ -26,6 +26,7 @@ from omnibase_core.enums.enum_contract_graph_edge_kind import (
 )
 from omnibase_core.types import JsonType
 
+from omnimarket.handlers.libyaml_loader import load_yaml_text
 from omnimarket.models.model_code_graph_handlers import (
     EnumHandlerReference,
     EnumHandlerResolution,
@@ -57,6 +58,7 @@ class DefinitionIndex:
             if definition.kind == "class":
                 self._paths.setdefault(definition.name, []).append(definition.path)
         self._packages = {part for path in self._files for part in _top_packages(path)}
+        self._modules: dict[str, list[str]] = {}
 
     def place(self, module: str, name: str) -> _PLACED:
         """The defining file of ``module.name``, or the reason the index cannot place it."""
@@ -64,14 +66,16 @@ class DefinitionIndex:
             return None, EnumUnresolvedReason.NOT_DECLARED
         if module.split(".", 1)[0] not in self._packages:
             return None, EnumUnresolvedReason.MODULE_OUTSIDE_REPOSITORY
-        stem = module.replace(".", "/")
-        modules = [
-            path
-            for path in self._files
-            if path == f"{stem}.py"
-            or path.endswith((f"/{stem}.py", f"/{stem}/__init__.py"))
-            or path == f"{stem}/__init__.py"
-        ]
+        modules = self._modules.get(module)
+        if modules is None:
+            stem = module.replace(".", "/")
+            modules = self._modules[module] = [
+                path
+                for path in self._files
+                if path == f"{stem}.py"
+                or path.endswith((f"/{stem}.py", f"/{stem}/__init__.py"))
+                or path == f"{stem}/__init__.py"
+            ]
         if not modules:
             return None, EnumUnresolvedReason.MODULE_NOT_FOUND
         defined = sorted(path for path in self._paths.get(name, []) if path in modules)
@@ -300,7 +304,7 @@ def handler_rows_of(
         if path.endswith(".py") or not any(m.match(path) for m in matchers):
             continue
         try:
-            document = yaml.safe_load(text)
+            document = load_yaml_text(text)
         except yaml.YAMLError:
             continue
         if isinstance(document, dict) and supports_node_contract(document):

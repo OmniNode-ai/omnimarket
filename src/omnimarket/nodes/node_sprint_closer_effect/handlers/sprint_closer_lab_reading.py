@@ -23,6 +23,7 @@ from omnimarket.models.criterion_reading import (
     EnumReadingVerdict,
     ModelCriterionReading,
 )
+from omnimarket.models.readings_owed import ModelReadingOwed
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumFalsifierKind,
     EnumLabReadingHold,
@@ -31,7 +32,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelEligibility,
     ModelLabReadingHold,
     ModelMergedChange,
-    ModelReadingOwed,
+    ModelMergedState,
     ModelTicketEvidence,
 )
 
@@ -227,6 +228,8 @@ def readings_owed(
             label=h.label,
             criterion_hash=ev.criterion_hashes[h.label],
             repositories=repositories,
+            criterion_text=ev.criterion_texts.get(h.label, ""),
+            merged_changes=tuple(sorted({c.name for c in ev.merged_changes or ()})),
         )
         for h in holds
         if h.label in ev.criterion_hashes
@@ -245,6 +248,11 @@ def read_criterion_readings(
     for raw in publications:
         row = json.loads(raw)["row"]
         if row["ticket_id"] == ticket_id:
+            # The stored row (OMN-28328) names the label criterion_label and carries two columns of the store.
+            if "criterion_label" in row:
+                row["label"] = row.pop("criterion_label")
+                row.pop("correlation_id", None)
+                row.pop("projected_at", None)
             found.append(ModelCriterionReading.model_validate(row))
     return tuple(found)
 
@@ -311,25 +319,23 @@ def merged_changes_of(
     return tuple(changes[key] for key in sorted(changes))
 
 
-def read_containments(
-    readings: Sequence[ModelCriterionReading],
+def containments_of(
+    revisions: Sequence[tuple[str, str]],
     changes: Sequence[ModelMergedChange],
     home: Path | None,
     overlay: ModelCloseoutScopeOverlay | None,
 ) -> tuple[ModelChangeContainment, ...]:
-    """What each revision a met reading names contains, read from the repository's clone."""
+    """What each (repository, revision) contains of the merged changes, read from the repository's clone."""
     if home is None or overlay is None:
         return ()
     clones = {r.name: clone_path(home, r) for r in overlay.pr_repositories}
     asked = sorted(
         {
-            (change.repository, change.commit, revision.commit)
+            (change.repository, change.commit, revision)
             for change in changes
             if change.commit is not None and change.repository in clones
-            for reading in readings
-            if reading.verdict is EnumReadingVerdict.MET
-            for revision in reading.revisions
-            if revision.repository == change.repository
+            for repository, revision in revisions
+            if repository == change.repository
         }
     )
     return tuple(
@@ -345,11 +351,79 @@ def read_containments(
     )
 
 
+def _tree(clone: Path, revision: str) -> str | None:
+    """The tree of a commit; None when the clone does not hold it."""
+    try:
+        done = git(clone, "rev-parse", "--verify", f"{revision}^{{tree}}")
+    except SupersetError:
+        return None
+    return done.stdout.decode().strip() or None
+
+
+def merged_states_of(
+    revisions: Sequence[tuple[str, str]],
+    changes: Sequence[ModelMergedChange],
+    home: Path | None,
+    overlay: ModelCloseoutScopeOverlay | None,
+) -> tuple[ModelMergedState, ...]:
+    """Whether each (repository, revision) is on the base branch or has exactly the files of a merged change."""
+    if home is None or overlay is None:
+        return ()
+    known = {r.name: r for r in overlay.pr_repositories}
+    states: list[ModelMergedState] = []
+    for repository, revision in sorted(set(revisions)):
+        merged: bool | None = None
+        commit: str | None = None
+        if repository in known:
+            clone = clone_path(home, known[repository])
+            merged = GitRevisionContainment(clone).contains(
+                change_sha=revision,
+                revision=f"origin/{known[repository].default_branch}",
+            )
+            if merged:
+                commit = revision
+            elif merged is False:
+                tree = _tree(clone, revision)
+                own = [c.commit for c in changes if c.repository == repository]
+                commit = next(
+                    (c for c in own if c and tree and _tree(clone, c) == tree), None
+                )
+                merged = commit is not None if tree else None
+        states.append(
+            ModelMergedState(
+                repository=repository, revision=revision, merged=merged, commit=commit
+            )
+        )
+    return tuple(states)
+
+
+def read_containments(
+    readings: Sequence[ModelCriterionReading],
+    changes: Sequence[ModelMergedChange],
+    home: Path | None,
+    overlay: ModelCloseoutScopeOverlay | None,
+) -> tuple[ModelChangeContainment, ...]:
+    """What each revision a met reading names contains, read from the repository's clone."""
+    return containments_of(
+        [
+            (revision.repository, revision.commit)
+            for reading in readings
+            if reading.verdict is EnumReadingVerdict.MET
+            for revision in reading.revisions
+        ],
+        changes,
+        home,
+        overlay,
+    )
+
+
 __all__ = [
     "LabJudgment",
+    "containments_of",
     "judge_lab_readings",
     "lab_reading_labels",
     "merged_changes_of",
+    "merged_states_of",
     "read_containments",
     "read_criterion_readings",
     "readings_owed",
