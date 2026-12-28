@@ -29,7 +29,6 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     ModelSprintCloserRunLimits,
-    ModelTicketSelection,
 )
 from omnimarket.nodes.node_sprint_closer_effect.runtime_sprint_closer import (
     build_plan,
@@ -401,7 +400,12 @@ class _Unlisting:
         self.reached.append("limits")
         return limits()
 
-    def list_tickets(self, plan: ModelSprintCloserPlan) -> ModelTicketSelection:
+    def list_tickets(self, plan: ModelSprintCloserPlan) -> Any:
+        # Imported here: the refusals must fail for their own reason on a base that has no selection model.
+        from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+            ModelTicketSelection,
+        )
+
         self.reached.append("list")
         return ModelTicketSelection()
 
