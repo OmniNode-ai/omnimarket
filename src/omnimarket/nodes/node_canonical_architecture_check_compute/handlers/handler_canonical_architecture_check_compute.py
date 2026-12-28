@@ -8,6 +8,7 @@ import ast
 import logging
 import re
 import textwrap
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import PurePosixPath
@@ -412,11 +413,12 @@ def logic_statements(
     return results
 
 
-def embedded_python(text: str) -> list[tuple[int, str]]:
-    """Return embedded Python programs with their 1-based start lines."""
+def python_in_text(text: str) -> list[tuple[int, str]]:
+    """Return the Python programs written in a shell command inside a text, with their 1-based start lines."""
     results: list[tuple[int, str]] = []
     heredoc = re.finditer(
-        r"""python[\d.]*[^\n]*<<-?[ \t]*(['"]?)(\w+)\1[^\n]*\n(.*?)\n[ \t]*\2[ \t]*(?=\n|$)""",
+        # The heredoc of a python command, or one that cat or tee writes to a .py file.
+        r"""(?:python[\d.]*|\b(?:cat|tee)\b(?=[^\n]*\.py\b))[^\n]*<<-?[ \t]*(['"]?)(\w+)\1[^\n]*\n(.*?)\n[ \t]*\2[ \t]*(?=\n|$)""",
         text,
         re.S,
     )
@@ -440,6 +442,80 @@ def embedded_python(text: str) -> list[tuple[int, str]]:
         results.append((text.count("\n", 0, match.start()) + 1, source))
     results.sort(key=lambda item: item[0])
     return results
+
+
+def python_in_yaml_values(text: str) -> list[tuple[int, str]]:
+    """Return the Python programs of a yaml file as yaml reads its values, each with its 1-based start line."""
+    try:
+        documents = list(yaml.compose_all(text, Loader=yaml.SafeLoader))
+    except yaml.YAMLError:
+        return []
+
+    results: list[tuple[int, str]] = []
+    shell_runs: set[int] = set()
+    visited: set[int] = set()
+    stack: list[yaml.Node] = [document for document in documents if document]
+    while stack:
+        node = stack.pop()
+        if id(node) in visited:
+            continue
+        visited.add(id(node))
+        if isinstance(node, yaml.MappingNode):
+            fields = {
+                key.value: value
+                for key, value in node.value
+                if isinstance(key, yaml.ScalarNode)
+            }
+            shell, run = fields.get("shell"), fields.get("run")
+            if (
+                isinstance(shell, yaml.ScalarNode)
+                and shell.value.startswith("python")
+                and isinstance(run, yaml.ScalarNode)
+            ):
+                shell_runs.add(id(run))
+                source = re.sub(
+                    r"\$\{\{.*?\}\}", "X", textwrap.dedent(run.value), flags=re.S
+                )
+                block = 1 if run.style in ("|", ">") else 0
+                results.append((run.start_mark.line + 1 + block, source))
+            for key, value in node.value:
+                stack.extend((value, key))
+        elif isinstance(node, yaml.SequenceNode):
+            stack.extend(node.value)
+        elif (
+            isinstance(node, yaml.ScalarNode)
+            and id(node) not in shell_runs
+            and node.tag == "tag:yaml.org,2002:str"
+        ):
+            start = node.start_mark.line + 1 + (1 if node.style in ("|", ">") else 0)
+            results.extend(
+                (start + line - 1, source)
+                for line, source in python_in_text(node.value)
+            )
+    results.sort(key=lambda item: item[0])
+    return results
+
+
+def embedded_python(text: str) -> list[tuple[int, str]]:
+    """Return every Python program written inside a yaml file, with its 1-based start line."""
+    raw = python_in_text(text)
+
+    def program(source: str) -> str:
+        try:
+            return ast.dump(ast.parse(source))
+        except (SyntaxError, ValueError):
+            return source
+
+    # The raw text and the decoded values may both show a program: count it as often as it is written, not twice.
+    counts = Counter(program(source) for _, source in raw)
+    extra: list[tuple[int, str]] = []
+    for line, source in python_in_yaml_values(text):
+        key = program(source)
+        if counts[key] > 0:
+            counts[key] -= 1
+        else:
+            extra.append((line, source))
+    return sorted(raw + extra, key=lambda item: item[0])
 
 
 def logic_sizes(path: str, text: str, policy: Policy) -> list[tuple[str, int, int]]:

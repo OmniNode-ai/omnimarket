@@ -207,6 +207,11 @@ class ModelB(BaseModel):
     def pick(cls, rows):
         return [subprocess.run(["cat", r], check=False).stdout for r in rows]
 """
+# Python written inside a yaml value, in the forms only a yaml reader can see. The ticket names them as code_in_yaml.
+QUOTED_PROGRAM = "check_value: \"python3 -c 'def pick(rows):\\n    return rows[:3]\\nprint(pick([1]))'\"\n"
+SINGLE_QUOTED_PROGRAM = "command: 'python -c ''for r in range(3): print(r)'''\n"
+PYTHON_SHELL_STEP = "jobs:\n  a:\n    steps:\n      - shell: python\n        run: |\n          def pick(rows):\n              return rows[:3]\n          print(pick([1]))\n"
+PROGRAM_WRITTEN_THEN_RUN = "jobs:\n  a:\n    steps:\n      - run: |\n          cat > pick.py <<'PY'\n          def pick(rows):\n              return rows[:3]\n          PY\n          python3 pick.py\n"
 BREAKS: dict[str, tuple[str, Callable[[Checkout], None]]] = {
     "file-named-test-in-handlers": ("helper-module", _new(f"{NODE}/handlers/test_helper.py")),
     "file-named-conftest-in-services": ("logic-outside-nodes", _new("src/pkg/services/conftest_rows.py")),
@@ -219,6 +224,11 @@ BREAKS: dict[str, tuple[str, Callable[[Checkout], None]]] = {
     "pyw-file": ("logic-outside-nodes", _new("scripts/pick.pyw")),
     "shell-script": ("shell-script", _new("scripts/pick.sh", "#!/bin/bash\nfor r in $(cat rows); do echo $r; done\n")),
     "python-inside-yaml": ("embedded-python", _new(f"{NODE}/steps.yaml", "run: |\n  python - <<EOF\n" + textwrap.indent(LOGIC.strip(), "  ") + "\n  EOF\n")),
+    "code_in_yaml-double-quoted-python-c": ("embedded-python", _new(f"{NODE}/commands.yaml", QUOTED_PROGRAM)),
+    "code_in_yaml-single-quoted-python-c": ("embedded-python", _new(f"{NODE}/commands.yaml", SINGLE_QUOTED_PROGRAM)),
+    "code_in_yaml-python-c-in-a-contract": ("embedded-python", lambda c: c.replace(f"{NODE}/contract.yaml", "takes rows\n", "takes rows\n" + QUOTED_PROGRAM)),
+    "code_in_yaml-step-with-a-python-shell": ("embedded-python", _new(".github/workflows/x.yml", PYTHON_SHELL_STEP)),
+    "code_in_yaml-program-written-then-run": ("embedded-python", _new(".github/workflows/x.yml", PROGRAM_WRITTEN_THEN_RUN)),
     "declared-class-with-an-empty-handle": ("handler-not-in-contract", _declared_with_an_empty_handle),
     "class-named-like-a-tag": ("helper-module", _new(UTIL, LOGIC + "\n\nclass sample:\n    pass\n")),
     "class-named-like-the-input-model": ("helper-module", _new(UTIL, LOGIC + "\n\nclass ModelA:\n    pass\n")),
@@ -342,6 +352,8 @@ ALLOWED: dict[str, Callable[[Checkout], None]] = {
     "helper-deleted": lambda c: (c.root / f"{NODE}/handlers/old_helper.py").unlink(),
     "guarded-import": _new(SERVICE, "try:\n    import json\nexcept ImportError:\n    json = None\n"),
     "workflow-without-python": _new(".github/workflows/x.yml", "name: x\nrun: python -m pkg\n"),
+    "code_in_yaml-quoted-python-c-of-plain-statements": _new(f"{NODE}/commands.yaml", 'check_value: "python -c \'import pkg\\nprint(pkg)\'"\n'),
+    "code_in_yaml-shell-step-that-is-not-python": _new(".github/workflows/x.yml", "jobs:\n  a:\n    steps:\n      - shell: bash\n        run: echo done\n"),
 }  # fmt: skip
 
 
@@ -411,6 +423,15 @@ def test_a_handler_that_inherits_an_empty_handle_is_refused(checkout: Checkout) 
 @pytest.mark.parametrize("name", ALLOWED)
 def test_planted_form_is_accepted(checkout: Checkout, name: str) -> None:
     ALLOWED[name](checkout)
+    assert [f.message for f in checkout.judge().findings] == []
+
+
+def test_code_in_yaml_that_the_base_already_holds_may_stay(checkout: Checkout) -> None:
+    checkout.git("checkout", "-q", "dev")
+    checkout.write(f"{NODE}/commands.yaml", QUOTED_PROGRAM + "other: 1\n")
+    checkout.commit()
+    checkout.git("checkout", "-q", "-b", "edits")
+    checkout.replace(f"{NODE}/commands.yaml", "other: 1", "other: 2")
     assert [f.message for f in checkout.judge().findings] == []
 
 
