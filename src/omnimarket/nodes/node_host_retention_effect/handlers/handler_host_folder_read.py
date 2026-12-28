@@ -4,17 +4,21 @@
 
 The read writes nothing: no stamp, no record, no rename, no removal. ``unused`` rests on this one reading.
 
+Each use source is read twice, before the folders are walked and again after, and a use found either time counts.
+
 A reading of a use source says for itself whether it was complete, and keeps what it found before it failed. A source is
 complete only when every condition below was shown in this run; anything else is "not complete", and then nothing is unused.
+A unit file, receipt or process id file is read only when it is a regular file (a link to the null device holds no words).
+One container command waits no longer than the host row's own container time limit.
 
 Processes: the table's ``self`` link names the reader's own process id; the way the table is mounted was read when the table
 is a mount, and no option hides other users' processes from this reader; the table was listed; every process's status line,
 command line, environment, working folder, root, mappings and open files were read, or the process ended meanwhile; every
 reference resolved; the time did not end.
 Containers: the list of all containers, stopped ones included, was answered; one whole record per container arrived.
-Unit files: at least one unit folder is declared; every folder under it, linked drop-in folders included, was listed; every
-unit file was read; no unit names a path through the home specifier; every reference resolved.
-Lanes: at least one lane or receipt root is declared; each was listed or is absent; every process id file and every receipt
+Unit files: at least one unit folder is declared; every declared one exists; every folder under it, linked drop-in folders included,
+was listed; every unit file was read; no unit names a path through the home specifier; every reference resolved.
+Lanes: at least one lane or receipt root is declared; each declared one exists and was listed; every process id file and every receipt
 was read; a receipt holds a true or false ``final``.
 Declared runners: the row's own words; only their resolution can fail.
 """
@@ -37,7 +41,10 @@ from typing import TYPE_CHECKING, NamedTuple, Protocol, cast
 
 from pydantic import ValidationError
 
-from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    NodeOverlayError,
+    NodeOverlayNotFoundError,
+)
 from omnimarket.handlers.overlay_store.snapshot_document import (
     StoreSnapshotUnusableError,
 )
@@ -85,6 +92,7 @@ _TOKEN_SPLIT = re.compile(f"[{_DELIMITERS}]+")
 _OPEN_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 _ABSENT_ERRNOS = (errno.ENOENT, errno.ENOTDIR, errno.ENAMETOOLONG)
 _UNKNOWN_CLASS = "unknown"
+_NO_PARENTS_NOTE = "no parents declared: no setting is stored and the node's contract declares no parent folder"
 _NODE = "node_host_retention_effect"
 
 _Id = tuple[int, int]
@@ -239,6 +247,9 @@ class _Reading:
     not_read: list[str] = field(default_factory=list)
     # A mount shows what is below its source too: a source above a folder uses that folder.
     covers_below: bool = False
+    # Process readings only: which processes refused a read, and whether that is the whole count of them.
+    pids_not_read: set[int] = field(default_factory=set)
+    uncounted: bool = False
 
 
 def _ended(entry: Path) -> bool:
@@ -379,6 +390,7 @@ def _read_one_process(entry: Path, out: _Reading) -> None:
             out.paths.append(target.removesuffix(" (deleted)"))
     if refused:
         out.not_read.append(f"process {entry.name}: {', '.join(sorted(set(refused)))}")
+        out.pids_not_read.add(int(entry.name))
 
 
 def _read_processes(proc: Path, deadline: _Deadline) -> _Reading:
@@ -387,10 +399,12 @@ def _read_processes(proc: Path, deadline: _Deadline) -> _Reading:
     hidden = _table_hidden(proc, records, whole)
     if hidden:
         out.not_read.append(hidden)
+        out.uncounted = True
     try:
         entries = [proc / name for name in os.listdir(proc) if name.isdigit()]
     except OSError:
         out.not_read.append("process table unreadable")
+        out.uncounted = True
         return out
     parents = {int(entry.name): _parent_pid(entry) for entry in entries}
     own = {os.getpid()}
@@ -405,9 +419,11 @@ def _read_processes(proc: Path, deadline: _Deadline) -> _Reading:
             continue
         if deadline.spent():
             out.not_read.append("time ended")
+            out.uncounted = True
             break
         if parents[pid] is None and not _ended(entry):
             out.not_read.append(f"process {pid}: stat")
+            out.pids_not_read.add(pid)
         _read_one_process(entry, out)
     return out
 
@@ -416,20 +432,31 @@ def _from_references(refs: _ProcessReading | None) -> _Reading:
     out = _Reading("processes")
     if refs is None:
         out.not_read.append("process table unreadable")
+        out.uncounted = True
         return out
     out.texts = [*refs.blobs, *refs.commands]
     out.paths = [str(path) for path in refs.directories]
     out.not_read = [f"process {pid} refused a read" for pid in refs.unreadable]
+    out.pids_not_read = set(refs.unreadable)
     return out
 
 
-def _command(argv: list[str], deadline: _Deadline) -> tuple[list[str], bool]:
-    """The whole lines that arrived in the time left, and whether the command finished well."""
+def _command(
+    argv: list[str], deadline: _Deadline, most: float | None
+) -> tuple[list[str], bool]:
+    """The whole lines that arrived in time, and whether the command finished well.
+
+    ``most`` is the row's own limit for one container command; the run's time left can only shorten it.
+    """
     if deadline.spent():
         return [], False
+    left = deadline.left()
     try:
         done = subprocess.run(
-            argv, capture_output=True, timeout=deadline.left(), check=False
+            argv,
+            capture_output=True,
+            timeout=min((t for t in (most, left) if t is not None), default=None),
+            check=False,
         )
         data, well = done.stdout, done.returncode == 0
     except subprocess.TimeoutExpired as exc:
@@ -440,16 +467,16 @@ def _command(argv: list[str], deadline: _Deadline) -> tuple[list[str], bool]:
     return [os.fsdecode(line) for line in lines], well and not rest
 
 
-def _read_containers(deadline: _Deadline) -> _Reading:
+def _read_containers(deadline: _Deadline, most: float | None = None) -> _Reading:
     out = _Reading("containers", covers_below=True)
     listing = [*CONTAINER_LIST_ARGV, "-aq", "--no-trunc"]
-    ids, listed = _command(listing, deadline)
+    ids, listed = _command(listing, deadline, most)
     if not listed:
         out.not_read.append("container list")
     if not ids:
         return out
     inspect = [*CONTAINER_INSPECT_ARGV, "{{json .Mounts}}", *ids]
-    lines, inspected = _command(inspect, deadline)
+    lines, inspected = _command(inspect, deadline, most)
     whole = 0
     for line in lines:
         try:
@@ -462,6 +489,21 @@ def _read_containers(deadline: _Deadline) -> _Reading:
     if not inspected or whole != len(ids):
         out.not_read.append(f"{len(ids) - whole} of {len(ids)} containers")
     return out
+
+
+def _read_regular(path: str | Path) -> bytes:
+    """The bytes of a regular file; a link to the null device holds none, and anything else is an OSError.
+
+    The open does not wait, so a pipe with no writer, a socket or a device cannot hold the reader.
+    """
+    handle = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC)
+    with os.fdopen(handle, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if stat.S_ISCHR(info.st_mode) and info.st_rdev == os.stat(os.devnull).st_rdev:
+            return b""
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+        return stream.read()
 
 
 def _read_units(roots: tuple[str, ...], deadline: _Deadline) -> _Reading:
@@ -483,6 +525,8 @@ def _read_units(roots: tuple[str, ...], deadline: _Deadline) -> _Reading:
             with os.scandir(folder) as listing:
                 entries = list(listing)
         except FileNotFoundError:
+            if folder in roots:
+                out.not_read.append(f"unit folder {folder} does not exist")
             continue
         except OSError:
             out.not_read.append(f"unit folder {folder}")
@@ -494,7 +538,7 @@ def _read_units(roots: tuple[str, ...], deadline: _Deadline) -> _Reading:
                     continue
                 if not entry.name.endswith(FilesystemUnitFiles.SUFFIXES):
                     continue
-                text = os.fsdecode(Path(entry.path).read_bytes())
+                text = os.fsdecode(_read_regular(entry.path))
             except FileNotFoundError:
                 continue  # a link to nothing holds no words
             except OSError:
@@ -512,11 +556,16 @@ def _lane_of(name: str) -> str | None:
     return None if match is None else match[1]
 
 
-def _listed(root: str, out: _Reading) -> list[os.DirEntry[str]]:
+def _listed(
+    root: str, out: _Reading, *, declared: bool = False
+) -> list[os.DirEntry[str]]:
+    """The entries of a folder; a declared one that does not exist was not read, one that vanished since was."""
     try:
         with os.scandir(root) as listing:
             return list(listing)
     except FileNotFoundError:
+        if declared:
+            out.not_read.append(f"folder {root} does not exist")
         return []
     except OSError:
         out.not_read.append(f"folder {root}")
@@ -538,7 +587,7 @@ def _read_lanes(row: ModelHostRetention, deadline: _Deadline) -> _Reading:
     if not row.lane_run_roots and not row.receipt_roots:
         out.not_read.append("no lane or receipt root is declared")
     for root in row.lane_run_roots:
-        for entry in _listed(root, out):
+        for entry in _listed(root, out, declared=True):
             lane = _lane_of(entry.name)
             if lane is None:
                 continue
@@ -546,7 +595,7 @@ def _read_lanes(row: ModelHostRetention, deadline: _Deadline) -> _Reading:
                 out.not_read.append("time ended")
                 return out
             try:
-                pid = int((Path(entry.path) / "run.pid").read_bytes().strip())
+                pid = int(_read_regular(Path(entry.path) / "run.pid").strip())
             except (FileNotFoundError, NotADirectoryError):
                 continue
             except (OSError, ValueError):
@@ -557,7 +606,7 @@ def _read_lanes(row: ModelHostRetention, deadline: _Deadline) -> _Reading:
             elif _pid_runs(pid):
                 out.lanes.add(lane)
     for root in row.receipt_roots:
-        for folder in _listed(root, out):
+        for folder in _listed(root, out, declared=True):
             if not folder.is_dir():
                 continue
             for entry in _listed(folder.path, out):
@@ -567,7 +616,7 @@ def _read_lanes(row: ModelHostRetention, deadline: _Deadline) -> _Reading:
                     out.not_read.append("time ended")
                     return out
                 try:
-                    final = json.loads(Path(entry.path).read_bytes()).get("final")
+                    final = json.loads(_read_regular(entry.path)).get("final")
                 except (OSError, ValueError, AttributeError):
                     final = None
                 if final is False:
@@ -922,6 +971,18 @@ def _list_parent(
     return sorted(found, key=lambda one: one.name), reason
 
 
+def _blocked_by(facts: ModelHostFolderScopeFacts) -> list[str]:
+    """The names of the facts that block a folder, for the count of why."""
+    found = [
+        name
+        for name, value in facts
+        if name.startswith(("has_", "holds_", "is_", "overlaps_")) and value
+    ]
+    if facts.outside_alias in ("proven", "unresolved"):
+        found.append(f"outside_alias_{facts.outside_alias}")
+    return found
+
+
 def _overlaps(one: str, other: str) -> bool:
     return one == other or one.startswith(other + "/") or other.startswith(one + "/")
 
@@ -1107,6 +1168,12 @@ class HandlerHostFolderRead:
             row = next((one for one in hosts if one.name == request.host_name), None)
             declared = () if row is None else self._declared(row)
             given = tuple(_expanded(path) for path in request.parents)
+        except NodeOverlayNotFoundError as exc:
+            return ModelHostFolderReadResult(
+                host=request.host_name,
+                status="refused",
+                refusals=(str(exc), _NO_PARENTS_NOTE),
+            )
         except (_RefusedError, RefusalError, ValidationError, NodeOverlayError) as exc:
             return ModelHostFolderReadResult(
                 host=request.host_name, status="refused", refusals=(str(exc),)
@@ -1127,7 +1194,9 @@ class HandlerHostFolderRead:
             "processes": (lambda: _read_processes(proc, deadline))
             if references is None
             else (lambda: _from_references(references())),
-            "containers": (lambda: _read_containers(deadline))
+            "containers": (
+                lambda: _read_containers(deadline, row.docker_timeout_seconds)
+            )
             if ports is None
             else (lambda: _injected("containers", ports.superseded.mount_sources())),
             "units": (lambda: _read_units(row.unit_roots, deadline))
@@ -1149,7 +1218,7 @@ class HandlerHostFolderRead:
         found = [_read_runners(row)]
         for name, reader in readers.items():
             if deadline.spent():
-                found.append(_Reading(name, not_read=["time ended"]))
+                found.append(_Reading(name, not_read=["time ended"], uncounted=True))
             else:
                 found.append(reader())
         return found
@@ -1204,7 +1273,17 @@ class HandlerHostFolderRead:
             else ({}, True)
         )
 
+        # Looked at again after the walks: a use found now counts as one, and a source not read now was not read.
+        again = self._sources(row, deadline)
+        later = _resolve(again, deadline)
+        # A second look that only the time limit stopped is the same cut as a walk's.
+        second_cut = not unread and any(
+            why.startswith("time ended") for one in again for why in one.not_read
+        )
+        unread = sorted(set(unread) | {one.name for one in again if one.not_read})
+
         folders = []
+        blocked: dict[str, int] = {}
         for one in candidates.values():
             walk = one.walk or _Walk(cut=True)
             finished = one.walk is not None and not one.is_symlink and walk.finished
@@ -1214,54 +1293,56 @@ class HandlerHostFolderRead:
             identity = None
             if one.info is not None and not one.is_symlink:
                 identity = (one.info.st_dev, one.info.st_ino)
-            proven = uses.proven(
-                one.path,
-                identity,
-                one.above,
-                walk.named_inside,
-            )
+            proven = any(
+                seen.proven(one.path, identity, one.above, walk.named_inside)
+                for seen in (uses, later)
+            ) or not later.named.isdisjoint(walk.links)
             alias: OutsideAlias = "none"
             if records:
                 alias = _outside_alias(one.path, records)
                 if alias == "unresolved" and not table_read:
                     alias = "none"
-            scope = decide_scope(
-                ModelHostFolderScopeFacts(
-                    is_symlink=one.is_symlink,
-                    holds_another_parent=any(
-                        other == one.path or other.startswith(one.path + "/")
-                        for other in every_parent
-                    ),
-                    has_outside_linked_file=bool(walk.links) if finished else False,
-                    has_protected_name=walk.protected
-                    or bool(protection.names & set(Path(one.path).parts)),
-                    has_nested_git=walk.nested_git,
-                    has_special_entry=walk.special,
-                    has_mount_point_inside=walk.mount_inside
-                    or any(
-                        point == one.path or point.startswith(one.path + "/")
-                        for point in points
-                    ),
-                    overlaps_archive_destination=any(
-                        _overlaps(one.path, path) for path in archives
-                    ),
-                    outside_alias=alias,
-                    mount_table_read=table_read,
-                    archive_destinations_read=archives_read,
-                    walk_finished=finished,
-                )
+            facts = ModelHostFolderScopeFacts(
+                is_symlink=one.is_symlink,
+                holds_another_parent=any(
+                    other == one.path or other.startswith(one.path + "/")
+                    for other in every_parent
+                ),
+                has_outside_linked_file=bool(walk.links) if finished else False,
+                has_protected_name=walk.protected
+                or bool(protection.names & set(Path(one.path).parts)),
+                has_nested_git=walk.nested_git,
+                has_special_entry=walk.special,
+                has_mount_point_inside=walk.mount_inside
+                or any(
+                    point == one.path or point.startswith(one.path + "/")
+                    for point in points
+                ),
+                overlaps_archive_destination=any(
+                    _overlaps(one.path, path) for path in archives
+                ),
+                outside_alias=alias,
+                mount_table_read=table_read,
+                archive_destinations_read=archives_read,
+                walk_finished=finished,
             )
+            scope = decide_scope(facts)
+            if scope == "blocked":
+                for why in _blocked_by(facts):
+                    blocked[why] = blocked.get(why, 0) + 1
             result = decide_result(proven, not unread, finished)
             reason = ""
             if result == "not_seen":
                 if one.is_symlink:
                     reason = "symlink"
-                elif walk.cut:
+                elif walk.cut or (second_cut and walk.finished):
                     reason = "survey_cut_off"
                 elif not walk.finished:
                     reason = "mount_inside" if walk.mount_inside else "unreadable"
                 else:
                     reason = "not_read:" + ",".join(unread)
+            if reason == "survey_cut_off":
+                finished, sizes = False, count_sizes((), False)
             folders.append(
                 ModelHostFolderCandidate(
                     path=one.path,
@@ -1280,8 +1361,19 @@ class HandlerHostFolderRead:
                     outside_links_in_package_store=sizes.outside_links_in_package_store,
                 )
             )
+        looks = [one for one in (*readings, *again) if one.name == "processes"]
+        refused: set[int] = set()
+        for look in looks:
+            refused |= look.pids_not_read
         return ModelHostFolderReadResult(
-            host=host, status="ok", parents=tuple(listed), folders=tuple(folders)
+            host=host,
+            status="ok",
+            parents=tuple(listed),
+            folders=tuple(folders),
+            processes_not_read=None
+            if any(look.uncounted for look in looks)
+            else len(refused),
+            blocked_reasons=tuple(sorted(blocked.items())),
         )
 
     def _list(self, parent: str, deadline: _Deadline) -> tuple[list[_Candidate], str]:

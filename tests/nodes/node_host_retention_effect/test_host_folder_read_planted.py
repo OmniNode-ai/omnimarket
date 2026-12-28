@@ -459,7 +459,7 @@ def test_whole_unit_folders_are_complete(tmp_path: Path) -> None:
 
     found = _units(tmp_path / "units", tmp_path / "absent")
 
-    assert found.not_read == []
+    assert found.not_read == [f"unit folder {tmp_path / 'absent'} does not exist"]
     assert found.texts == ["ExecStart=/opt/a\n"]
 
 
@@ -536,6 +536,9 @@ def _run_folder(runs: Path, lane: str, pid: str) -> Path:
 
 
 def _lanes(tmp_path: Path) -> Any:
+    # A declared root that does not exist is not read, so both declared here exist.
+    for root in ("runs", "receipts"):
+        (tmp_path / root).mkdir(exist_ok=True)
     row = _lane_row(tmp_path, runs=tmp_path / "runs", receipts=tmp_path / "receipts")
     return reading._read_lanes(row, _no_end())
 

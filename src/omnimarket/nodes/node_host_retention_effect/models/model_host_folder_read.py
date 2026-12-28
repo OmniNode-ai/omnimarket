@@ -56,6 +56,10 @@ class ModelHostFolderReadResult(_Frozen):
     reading_scope: Literal["single_reading"] = "single_reading"
     parents: tuple[ModelHostFolderParent, ...] = ()
     folders: tuple[ModelHostFolderCandidate, ...] = ()
+    # How many processes refused a read; None when that could not be counted.
+    processes_not_read: int | None = None
+    # Why folders are blocked, as (fact, number of folders).
+    blocked_reasons: tuple[tuple[str, int], ...] = ()
 
 
 class ModelHostFolderScopeFacts(_Frozen):
@@ -91,3 +95,17 @@ class ModelHostFolderSizes(_Frozen):
     bytes_would_come_back: int | None
     outside_linked_files: int | None
     outside_links_in_package_store: int | None
+
+
+class ModelHostFolderReadReportRequest(_Frozen):
+    """One report of the read, after a pass. ``started`` is the monotonic second the pass began."""
+
+    host_name: str = Field(min_length=1)
+    started: float
+    entry_seconds: float = Field(gt=0)
+
+
+class ModelHostFolderReadReport(_Frozen):
+    """The line that was printed."""
+
+    line: dict[str, object]
