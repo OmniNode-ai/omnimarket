@@ -105,7 +105,7 @@ def test_set_with_a_value_that_is_not_json_shows_the_onex_sentence(
     assert "onex settings set" in _log(home)
 
 
-def test_a_failing_setter_keeps_its_exit_code_and_hides_its_stderr_line(
+def test_a_failing_setter_keeps_its_exit_code_and_shows_its_typed_refusal(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def failing(_argv: list[str]) -> int:
@@ -117,7 +117,9 @@ def test_a_failing_setter_keeps_its_exit_code_and_hides_its_stderr_line(
     assert result.exit_code == 65
     shown = _shown(result)
     assert _word("settings_setter_failed") in shown
-    for raw in ("OSError", "Errno", "Permission denied", "secret-zone"):
+    # OMN-27741 AC5: the class and the first message line follow the fixed sentence; no traceback, no home path.
+    assert f"OSError: {_RAW_OS}" in shown
+    for raw in ("Traceback", str(home)):
         assert raw not in shown
     assert "Permission denied" in _log(home)
 
@@ -132,7 +134,12 @@ def test_a_setter_that_raises_shows_the_onex_sentence(
 
     monkeypatch.setattr(settings_cli, "_set_main", raising)
     result = _settings(["set", _OVERLAY, "responders", "[]", "--actor", "x"])
-    _assert_plain(result, home, _word("settings_setter_failed"))
+    assert result.exit_code != 0, result.output
+    shown = _shown(result)
+    assert _word("settings_setter_failed") in shown
+    assert "ConnectionRefusedError: [Errno 111] Connection refused" in shown
+    for raw in ("Traceback", str(home)):
+        assert raw not in shown
     assert "broker-host-7" in _log(home)
 
 
@@ -162,7 +169,15 @@ def test_a_store_that_does_not_answer_shows_the_onex_sentence(
     home: Path, args: list[str]
 ) -> None:
     result = _settings(args, _FailingStore())
-    _assert_plain(result, home, _word("settings_store_unreachable"))
+    if args[0] == "list":
+        _assert_plain(result, home, _word("settings_store_unreachable"))
+    else:  # get also prints the typed refusal (OMN-27741 AC5)
+        shown = _shown(result)
+        assert result.exit_code != 0, shown
+        assert _word("settings_store_unreachable") in shown
+        assert "ConnectionRefusedError: [Errno 111] Connection refused" in shown
+        for raw in ("Traceback", str(home)):
+            assert raw not in shown
     assert "broker-host-7" in _log(home)
 
 
@@ -485,6 +500,10 @@ _MY_WORDS = (
     "settings_no_value",
     "settings_value_not_mapping",
     "settings_setter_failed",
+    "settings_set_no_grant",
+    "settings_set_no_answer",
+    "settings_set_revision_moved",
+    "settings_set_store_unread",
     "settings_overlay_file_shape",
     "settings_overlay_file_unusable",
     "settings_store_unreachable",

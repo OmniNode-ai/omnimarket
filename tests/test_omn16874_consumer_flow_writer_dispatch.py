@@ -416,6 +416,11 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
     # handler in those nodes also declares the capability.
     # DelegationBudgetReadingsProjectionWriter is its node's only DB writer,
     # dispatched once per consumed event by runtime auto-wiring.
+    # RunTraceRuntimeWriter (OMN-28138) is node_projection_run_trace's only routed handler: it
+    # runs RunTraceProjectionWriter once per consumed step on the node's standalone writer
+    # operation (run_trace_projection_writer), so the dev-bus runtimes that fold the profile can
+    # run it. The runner itself and the node's pure fold, HandlerProjectionRunTrace, do NOT
+    # declare the capability.
     # DelegationProjectionWriter (OMN-21288) is node_projection_delegation's
     # only routed handler: it composes DelegationProjectionRunner once per
     # delivery, and the runner itself does not declare the capability.
@@ -461,6 +466,10 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
     # only DB writer, dispatched once per consumed agent message by runtime
     # auto-wiring through the shared RuntimeProjectionWriter base; its pure fold,
     # HandlerProjectionAgentMessage, does NOT declare the capability.
+    #
+    # CriterionReadingProjectionWriter (OMN-28328) is the only writer of
+    # criterion_readings, dispatched once per consumed reading by runtime
+    # auto-wiring, with no dedicated writer deployment.
     assert declared == {
         "RequiredContextsProjectionWriter",
         "AgentActionsProjectionWriter",
@@ -474,6 +483,7 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
         "DoneItemsProjectionWriter",
         "MeteringSummaryProjectionWriter",
         "CiAttemptOutcomeProjectionWriter",
+        "CriterionReadingProjectionWriter",
         "ConsumerFlowProjectionWriter",
         "LocalEnvironmentProjectionWriter",
         "LocalAlertsProjectionWriter",
@@ -514,6 +524,7 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
         "OverlayStoreProjectionWriter",
         "EvalResultsProjectionWriter",
         "ExperimentResultProjectionWriter",
+        "RunTraceRuntimeWriter",
     }, f"unexpected {attr} declarations: {sorted(declared)}"
 
 

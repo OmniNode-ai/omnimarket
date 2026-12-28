@@ -24,6 +24,10 @@ from typing import TYPE_CHECKING, cast
 from uuid import UUID, uuid5
 
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
+
+# OMN-27474: the shared helper, not the dispatcher package's copy. Importing anything
+# under dispatchers/ runs that package's __init__, which imports this module back.
+from omnibase_infra.utils.util_topic_event_type import derive_event_type_from_topic
 from pydantic import BaseModel
 
 from omnimarket.models.model_delegation_run_step import ModelDelegationRunStep
@@ -37,9 +41,6 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.run_steps_from_terminal i
 )
 from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
     TOPIC_ID_DELEGATION_RUN_STEP,
-)
-from omnimarket.nodes.node_delegation_orchestrator.dispatchers.topic_utils import (
-    derive_event_type_from_topic,
 )
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_result import (
     ModelDelegationCompleted,
@@ -110,6 +111,8 @@ def run_steps_for_terminal(
             elapsed = latency if isinstance(latency, int) and latency >= 0 else 0
             started_at = datetime.now(UTC) - timedelta(milliseconds=elapsed)
             task_type = str(flat.get("task_type") or "unknown")
+        # OMN-27474 AC39: the terminal does not carry the route's model list.
+        candidates = handler.recorded_route_candidates(correlation_id)
         elapsed_s = max(0.0, (datetime.now(UTC) - started_at).total_seconds())
         buffer = BufferedRunStepPublisher()
         record_bus_run(
@@ -125,6 +128,7 @@ def run_steps_for_terminal(
             status=status,
             flat=flat,
             started_at=started_at,
+            candidates=candidates,
         )
         return [
             ModelDelegationRunStep.model_validate(step.payload)
@@ -155,7 +159,8 @@ async def publish_run_steps(
                 ),
                 payload=step,
                 correlation_id=correlation_id,
-                event_type=derive_event_type_from_topic(TOPIC_ID_DELEGATION_RUN_STEP),
+                event_type=derive_event_type_from_topic(TOPIC_ID_DELEGATION_RUN_STEP)
+                or TOPIC_ID_DELEGATION_RUN_STEP,
                 envelope_timestamp=datetime.now(UTC),
                 tenant_id=tenant_id,
             )

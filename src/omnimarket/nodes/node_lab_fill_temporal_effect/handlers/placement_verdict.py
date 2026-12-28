@@ -11,6 +11,7 @@ with the runner's own words, so a line is never dropped without its reason.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -39,7 +40,12 @@ _RUNNER_CAUSE = re.compile(
     r"REMOTE-LANE-[A-Z-]+|status=[\w-]+ exit=\d+|cannot resolve |cannot read the default branch"
 )
 _ACK = re.compile(r"ticket-state-ack=(OMN-\d+):(\w+)`?(?: after read|`)")
-_ACK_STALE = re.compile(r"ticket-state-ack=(OMN-\d+):\w+ is stale")
+_ACK_STALE = re.compile(
+    r"ticket-state-ack=(OMN-\d+):(\w+) is stale(?:: (OMN-\d+ reads .+? in Linear))?"
+)
+# The line's own memory of the acks refused as stale. It must not read as an ack to the runner, so it is not spelled
+# ``ticket-state-ack=``.
+_STALE_MEMORY = re.compile(r"^stale-ack-refused=(OMN-\d+):(\w+)(?: \((.*)\))?$", re.M)
 _MERGED = re.compile(r"(OMN-\d+) has a merged implementation")
 _CITES = re.compile(
     r"cites-pr=([\w.-]+#\d+): name it"
@@ -48,10 +54,10 @@ _CITES = re.compile(
 # A title may hold parentheses two deep; a plain ``[^)]*`` would stop inside it.
 _TITLE = r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
 _COVERED = re.compile(
-    rf"open pull request ([\w.-]+#\d+) {_TITLE} already covers this change by ticket"
+    rf"open (?:draft )?pull request ([\w.-]+#\d+) {_TITLE} already covers this change by ticket"
 )
 _SITE_OVERLAP = re.compile(
-    rf"open pull request ([\w.-]+#\d+) {_TITLE} already changes this brief's declared site"
+    rf"open (?:draft )?pull request ([\w.-]+#\d+) {_TITLE} already changes this brief's declared site"
 )
 # A resend refusal whose newest TERMINAL is blocked for a reason that is not a repository bar (a bar reads ``blocked on host``).
 _RESEND = re.compile(
@@ -60,6 +66,65 @@ _RESEND = re.compile(
 _RETIRED_HEAD = re.compile(
     r"([\w.-]+#\d+) is at head [0-9a-f]+ where its newest TERMINAL .{0,80}outcome=blocked"
 )
+
+
+#: A line not sent because its ticket's newest TERMINAL is blocked, and one kept back because that could not be read.
+RESEND_REFUSED = "refused-resend"
+RESEND_HELD = "held-resend-unread"
+BLOCKER_CHARS = 200
+# The line's own words that it answers a lane's block, or is another task than the one that lane was blocked on.
+_ANSWERS_BLOCK = re.compile(
+    r"(?<![\w-])(?:addresses-block|different-task-from)=([\w.-]+(?:,[\w.-]+)*)"
+)
+
+
+class ModelResendRuling(BaseModel):
+    """Why queue-place does not send a line: the outcome its pass output names, and the reason."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    outcome: Literal["refused-resend", "held-resend-unread"]
+    reason: str
+
+
+def _repo_name(cell: str) -> str:
+    """``OmniNode-ai/omnimarket``, ``omnimarket#12`` and ``omnimarket`` all name ``omnimarket``."""
+    return cell.strip().partition("#")[0].rpartition("/")[2].lower()
+
+
+def judge_resend(
+    brief: str,
+    ticket: str,
+    repo: str,
+    host: str,
+    pool_host: str,
+    terminal: Mapping[str, str],
+) -> ModelResendRuling | None:
+    """Refuses a line whose ticket's newest TERMINAL (its ledger cells) is blocked for the line's repository and host.
+
+    A TERMINAL that names no repository or no host is not shown to be about another one, so it counts; so does any host
+    beside the pool, which may place the line anywhere. A line naming that lane in ``addresses-block`` or
+    ``different-task-from`` is sent.
+    """
+    if terminal.get("outcome", "").lower() != "blocked":
+        return None
+    lane = terminal.get("lane", "")
+    named = {n.rstrip(".") for m in _ANSWERS_BLOCK.findall(brief) for n in m.split(",")}
+    if lane in named:
+        return None
+    blocked_repo = _repo_name(terminal.get("repo") or terminal.get("pr", ""))
+    if blocked_repo and blocked_repo != _repo_name(repo):
+        return None
+    blocked_host = terminal.get("host", "")
+    if blocked_host and host != pool_host and blocked_host not in (host, pool_host):
+        return None
+    blocker = " ".join(terminal.get("blocker", "").replace("|", "/").split())
+    return ModelResendRuling(
+        outcome="refused-resend",
+        reason=f"REFUSED-RESEND {ticket}: newest TERMINAL of {lane} is blocked"
+        + (f": {blocker[:BLOCKER_CHARS]}" if blocker else "")
+        + f"; answer it with addresses-block={lane}, or name different-task-from={lane}",
+    )
 
 
 class ModelPlacementVerdict(BaseModel):
@@ -73,7 +138,7 @@ class ModelPlacementVerdict(BaseModel):
     pr: str
     delay_seconds: int = 0
     counted: bool = True
-    #: The cause is the lab's, not the line's: no other line of this run can place either.
+    #: The cause is the lab's, not the line's: enough of these in a row stop the run.
     stops_run: bool = False
 
 
@@ -94,18 +159,43 @@ def refusal_text(output: str) -> str:
     return " ".join(last)
 
 
+def _asked(refusal: str) -> list[tuple[str, str]]:
+    """The acks the refusal asks the brief to carry."""
+    merged = [(ticket, "merged") for ticket in _MERGED.findall(refusal)]
+    return list(dict.fromkeys(_ACK.findall(refusal) + merged))
+
+
+def _remembered(brief: str) -> dict[tuple[str, str], str]:
+    """The acks this line had refused as stale, each with what the runner read."""
+    return {(t, s): reading for t, s, reading in _STALE_MEMORY.findall(brief)}
+
+
+def _refused_both_ways(brief: str, refusal: str) -> str:
+    """Names each ack the refusal asks for that the line has had refused as stale; empty when there is none."""
+    remembered = _remembered(brief)
+    remembered.update({(t, s): read for t, s, read in _ACK_STALE.findall(refusal)})
+    return "".join(
+        f"refused both ways: ticket-state-ack={ticket}:{state} was stale"
+        f"{f' ({reading})' if (reading := remembered[ticket, state]) else ''}"
+        " and is asked for again: "
+        for ticket, state in _asked(refusal)
+        if (ticket, state) in remembered
+    )
+
+
 def repaired(brief: str, pr: str, refusal: str) -> tuple[str, str]:
     """The brief and pull request cell with every fix the refusal names applied (unchanged when it names none)."""
-    for ticket in dict.fromkeys(_ACK_STALE.findall(refusal)):
+    stale = _ACK_STALE.findall(refusal)
+    for ticket, state, reading in stale:
         brief = re.sub(rf" ?ticket-state-ack={re.escape(ticket)}:\w+", "", brief)
-    acks = [
-        (ticket, state)
-        for ticket, state in _ACK.findall(refusal)
-        if ticket not in _ACK_STALE.findall(refusal)
-    ]
-    for ticket, state in dict.fromkeys(
-        acks + [(t, "merged") for t in _MERGED.findall(refusal)]
-    ):
+        if (ticket, state) not in _remembered(brief):
+            said = f" ({reading})" if reading else ""
+            brief += f"\nstale-ack-refused={ticket}:{state}{said}"
+    stale_tickets = {ticket for ticket, _state, _reading in stale}
+    remembered = _remembered(brief)
+    for ticket, state in _asked(refusal):
+        if ticket in stale_tickets or (ticket, state) in remembered:
+            continue
         if f"ticket-state-ack={ticket}:" not in brief:
             brief += f"\nticket-state-ack={ticket}:{state}"
     for covering in dict.fromkeys(_COVERED.findall(refusal)):
@@ -145,7 +235,10 @@ def judge(
 ) -> ModelPlacementVerdict:
     """The verdict of one placement run; ``attempts`` is how many counted tries the line already had."""
     refusal = refusal_text(output)
-    reason = refusal[:REASON_CHARS] or f"exit {exit_code} with no output"
+    # The earlier reason goes first: the ledger row keeps only the start of a reason.
+    reason = _refused_both_ways(brief, refusal) + (
+        refusal[:REASON_CHARS] or f"exit {exit_code} with no output"
+    )
 
     def verdict(
         action: Literal["placed", "release", "refuse"],
@@ -180,18 +273,49 @@ def judge(
         return verdict("release", reason, counted=False, stops_run=True)
     if CONTROLLER_KEEPS_OUT in output:
         return verdict("refuse", reason)
-    if attempts + 1 >= max_attempts:
+    # A newly cited pull request on the declared site always changes the brief, so these repairs run out on their own
+    # and spend no attempt: a line on its last one, or a site several open pull requests change, is still sent again.
+    sited = any(
+        not re.search(rf"-pr={re.escape(found)}(?!\d)", brief)
+        for found in _SITE_OVERLAP.findall(refusal)
+    )
+    if attempts + 1 >= max_attempts and not sited:
         return verdict("refuse", f"attempts={attempts + 1}: {reason}")
     if "REFUSED" not in refusal:
         return verdict("release", reason, delay_seconds=RETRY_DELAY_SECONDS)
     new_brief, new_pr = repaired(brief, pr, refusal)
-    if (new_brief, new_pr) != (brief, pr):
-        return verdict("release", f"repaired: {reason}", brief=new_brief, pr=new_pr)
+    # Remembering a stale ack is not a repair: a brief that changed in nothing else would be sent again as it was.
+    if (_STALE_MEMORY.sub("", new_brief).rstrip(), new_pr) != (
+        _STALE_MEMORY.sub("", brief).rstrip(),
+        pr,
+    ):
+        return verdict(
+            "release",
+            f"repaired: {reason}",
+            brief=new_brief,
+            pr=new_pr,
+            counted=not sited,
+        )
     if "REFUSED stale:" in refusal:
-        return verdict("release", reason)
+        return verdict("release", reason, brief=new_brief)
     if "is held by lane" in refusal:
-        return verdict("release", reason, delay_seconds=HELD_TICKET_DELAY_SECONDS)
+        return verdict(
+            "release",
+            reason,
+            brief=new_brief,
+            delay_seconds=HELD_TICKET_DELAY_SECONDS,
+        )
     return verdict("refuse", reason)
 
 
-__all__ = ["NO_HOST", "ModelPlacementVerdict", "judge", "refusal_text", "repaired"]
+__all__ = [
+    "NO_HOST",
+    "RESEND_HELD",
+    "RESEND_REFUSED",
+    "ModelPlacementVerdict",
+    "ModelResendRuling",
+    "judge",
+    "judge_resend",
+    "refusal_text",
+    "repaired",
+]

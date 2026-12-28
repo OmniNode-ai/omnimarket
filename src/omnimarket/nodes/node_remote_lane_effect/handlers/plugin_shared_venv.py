@@ -11,14 +11,16 @@ per ``uv.lock`` hash, in ``<store>/<venvs_dir>/<key>``, and gives each tree a sm
 - the tree's own project, installed editable into the tree's small ``.venv`` (the shared one is built without the project,
   because the project differs per commit while the locked dependencies do not).
 
-A shared venv that is ready is never changed: a new lock gets a new venv, and one no tree links to is pruned by the same
-retention that prunes trees. Every value (lock file name, directory names, uv, time limits) arrives from the caller; the
-host runs this text with its own ``python3`` and imports nothing installed.
+A shared venv that is ready is never changed while its interpreter starts: a new lock gets a new venv, and one no tree
+links to is pruned by the same retention that prunes trees. A ready mark alone is not trusted: the interpreter is started,
+and a venv whose interpreter does not start is rebuilt at the same path. Every value (lock file name, directory names, uv,
+time limits) arrives from the caller; the host runs this text with its own ``python3`` and imports nothing installed.
 """
 
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
 import shutil
@@ -153,6 +155,27 @@ def _site_packages(venv: Path) -> Path:
     raise SharedVenvError("shared-venv-unreadable", "no version_info in pyvenv.cfg")
 
 
+def _interpreter_starts(venv: Path, timeout: float) -> bool:
+    """True when ``<venv>/bin/python3`` starts (isolated, no code) and exits 0 within the caller's limit."""
+    try:
+        done = subprocess.run(
+            [str(venv / "bin" / "python3"), "-I", "-c", ""],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=_env(),
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise SharedVenvError("interpreter-timeout", str(venv)) from exc
+    except (FileNotFoundError, NotADirectoryError, PermissionError):
+        return False
+    except OSError as exc:
+        if exc.errno == errno.ENOEXEC:
+            return False
+        raise
+    return done.returncode == 0
+
+
 def ensure_shared(
     tree: Path,
     store: Path,
@@ -172,22 +195,26 @@ def ensure_shared(
         with contextlib.suppress(OSError):
             os.utime(shared, None)
 
-    if ready.is_file():
+    def is_ready() -> bool:
+        return ready.is_file() and _interpreter_starts(shared, build_timeout_s)
+
+    if is_ready():
         touch()
         return shared, key, False
     (store / venvs_dir).mkdir(parents=True, exist_ok=True)
     lock = shared.with_name(key + LOCK_SUFFIX)
-    if not _acquire(lock, ready.is_file, build_timeout_s):
+    if not _acquire(lock, is_ready, build_timeout_s):
         touch()
         return shared, key, False
     try:
-        if ready.is_file():
+        if is_ready():
             touch()
             return shared, key, False
+        ready.unlink(missing_ok=True)
         if shared.exists():
             _remove(
                 shared
-            )  # a crashed build: nothing links to a venv before its ready marker
+            )  # a crashed build, or a venv whose interpreter no longer starts
         try:
             _uv(
                 [uv, "sync", "--frozen", "--no-install-project", "--quiet"],
@@ -196,7 +223,7 @@ def ensure_shared(
                 timeout=build_timeout_s,
                 run=run,
             )
-            if not (shared / "bin" / "python3").exists():
+            if not _interpreter_starts(shared, build_timeout_s):
                 raise SharedVenvError("shared-venv-no-interpreter", str(shared))
             _site_packages(shared)
         except BaseException:
@@ -260,7 +287,7 @@ def link_tree(
     lock = tree / (".venv" + LOCK_SUFFIX)
 
     def settled() -> bool:
-        return marker.is_file() and (own / "bin" / "python3").exists()
+        return marker.is_file() and _interpreter_starts(own, build_timeout_s)
 
     def foreign() -> bool:
         return own.exists() and not marker.is_file() and not (own / LINKING).exists()

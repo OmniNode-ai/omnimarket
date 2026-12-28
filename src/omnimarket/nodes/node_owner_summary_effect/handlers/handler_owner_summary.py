@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Facts, shape check and send watermark for the twice-daily owner summary.
 
-Four commands, none of which reads GitHub:
+Five commands, none of which reads GitHub:
 
 * ``facts``     what the factory did in a window. Merges come from the PR watcher's local
                 state, with the canonical clones' first-parent history as a cross-check and
@@ -13,6 +13,8 @@ Four commands, none of which reads GitHub:
                 the facts. A cited id the facts do not hold is a fabricated one.
 * ``mark-sent`` records the window end as sent, so the next window starts where this one ended.
 * ``triage``    separates named omissions from actionable reviewer findings.
+* ``recipient`` decides the Slack recipient from the searches the run recorded: one exact profile
+                email or a refusal, and the status line names the method that found it.
 
 Authors are dropped from the facts on purpose: the summary refers to people by role, and a name
 that is not in the facts cannot reach the draft.
@@ -32,6 +34,9 @@ from omnimarket.handlers.ledger_rows_unreadable_error import LedgerRowsUnreadabl
 from omnimarket.handlers.ledger_rows_via_node import (
     read_ledger_rows_via_node,
     window_hours_covering,
+)
+from omnimarket.handlers.owner_summary_recipient import (
+    resolve_file,
 )
 from omnimarket.handlers.standup_p0 import (
     blocker_findings,
@@ -253,11 +258,10 @@ def read_live_p0() -> dict[str, Any]:
         read_p0,
     )
     from omnimarket.nodes.node_standup_milestone_effect.runtime_standup_milestone import (
-        ENV_KEYS,
+        inherited_env,
     )
 
-    given = process_environment()
-    env = {k: given[k] for k in ENV_KEYS if k in given}
+    env = inherited_env(process_environment())
     try:
         return read_p0(env)
     except Exception as exc:
@@ -282,6 +286,8 @@ class HandlerOwnerSummary:
         self._p0_reader = p0_reader or read_live_p0
 
     def handle(self, request: ModelOwnerSummaryRequest) -> ModelOwnerSummaryResult:
+        if request.command == "recipient":
+            return self._recipient(request)
         if request.command == "facts":
             return self._facts(request)
         if request.command == "check":
@@ -333,6 +339,16 @@ class HandlerOwnerSummary:
             end,
             f"default {DEFAULT_WINDOW_HOURS}h",
         )
+
+    @staticmethod
+    def _recipient(request: ModelOwnerSummaryRequest) -> ModelOwnerSummaryResult:
+        if request.attempts is None:
+            return ModelOwnerSummaryResult(
+                exit_code=2,
+                message="recipient needs --attempts, the recorded Slack searches",
+            )
+        code, line = resolve_file(request.attempts)
+        return ModelOwnerSummaryResult(exit_code=code, message=line)
 
     def _mark_sent(self, request: ModelOwnerSummaryRequest) -> ModelOwnerSummaryResult:
         end = _parse(request.until)

@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-27317
+title: A lab-wide placement outage raises one alarm, one push and one five whys lane
+summary: The alarm delivery reads the pool's placement attempts and raises one alarm when nothing places while one error class repeats.
+delivers:
+- AC1
+- AC2
+- AC3
+- AC4
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27317-ac1:
+    - label: AC1
+      criterion_hash: 0da55778a8129370c9cd6d28e587c62168a782539df904e7cb85ce2edbd9e28f
+      proposed_by: lane=q-lf-omn-27317
+    dod-omn27317-ac2:
+    - label: AC2
+      criterion_hash: 3a4cd9abfa9b1f80cc2e3fd4715829366769b9a546c2ef5c503c348ca35a91dd
+      proposed_by: lane=q-lf-omn-27317
+    dod-omn27317-ac3:
+    - label: AC3
+      criterion_hash: 426d84efb8aa55c583927bf7686f468b4acdaabf9757335edfcfbb3be7082511
+      proposed_by: lane=q-lf-omn-27317
+    dod-omn27317-ac4:
+    - label: AC4
+      criterion_hash: 3750563806db3e8d09d5c8aa988f2e10cd5231e5318f7de34e0921549165749f
+      proposed_by: lane=q-lf-omn-27317
+requirements:
+- id: req-omn27317-placement-outage
+  statement: A lab-wide placement outage raises one alarm.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: with no successful placement in the window while one error class repeats, the first outage replay raises one alarm row for the whole pool naming the class, hosts and first and last time -- falsifier: uv run pytest tests/nodes/node_lab_alarm_deliver_effect/test_placement_outage.py'
+  - id: AC2
+    statement: 'AC2: the second outage replay (loader KeyError on every host from 00:52Z) raises within 15 minutes of its first refusal -- falsifier: uv run pytest tests/nodes/node_lab_alarm_deliver_effect/test_placement_outage.py'
+  - id: AC3
+    statement: 'AC3: one push and one five whys lane start per outage; a still-open outage sends no second push -- falsifier: uv run pytest tests/nodes/node_lab_alarm_deliver_effect/test_placement_outage.py'
+  - id: AC4
+    statement: 'AC4: the threshold and window are overlay keys and a successful placement clears the alarm -- falsifier: uv run pytest tests/nodes/node_lab_alarm_deliver_effect/test_placement_outage.py'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27317-ac1
+  description: AC1 proven by its named tests, which fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_alarm_deliver_effect/test_placement_outage.py -k "ac1" -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27317-ac2
+  description: AC2 proven by its named tests, which fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_alarm_deliver_effect/test_placement_outage.py -k "ac2" -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27317-ac3
+  description: AC3 proven by its named tests, which fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_alarm_deliver_effect/test_placement_outage.py -k "ac3" -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27317-ac4
+  description: AC4 proven by its named tests, which fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_alarm_deliver_effect/test_placement_outage.py -k "ac4" -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27317-integration-proof
+  description: Run the outage replay on a lab host at the pushed head; the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27317 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm_deliver_effect/test_placement_outage.py -q --no-cov

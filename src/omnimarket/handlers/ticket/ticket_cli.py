@@ -14,6 +14,7 @@ import json
 import sys
 from importlib import resources
 from pathlib import Path
+from typing import NoReturn
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import click
@@ -85,7 +86,10 @@ _DEFAULT_WAIT_S = {
     "comment": 60.0,
     "transition": 570.0,
     "append_criteria": 60.0,
+    "replace_criterion": 60.0,
+    "remove_criterion": 60.0,
     "search": 60.0,
+    "list_comments": 120.0,
 }
 
 
@@ -117,6 +121,21 @@ def _command(operation: str) -> click.Command:
                 if fields.get(name):
                     raise click.UsageError(f"give --{name} or --{name}-file, not both")
                 fields[name] = Path(str(path)).read_bytes().decode("utf-8")
+        replacement_file = fields.pop("replacement_line_file", None)
+        if replacement_file is not None:
+            if fields.get("replacement_line"):
+                raise click.UsageError(
+                    "give --replacement-line or --replacement-line-file, not both"
+                )
+            fields["replacement_line"] = (
+                Path(str(replacement_file)).read_bytes().decode("utf-8")
+            )
+        if operation in ("replace_criterion", "remove_criterion"):
+            # A one-line file ends in one newline (LF or CRLF); the line is without it.
+            for name in ("line", "replacement_line"):
+                value = fields.get(name)
+                if value is not None:
+                    fields[name] = str(value).removesuffix("\n").removesuffix("\r")
         raw_ticket_ids = fields.get("ticket_ids")
         if isinstance(raw_ticket_ids, tuple):
             fields["ticket_ids"] = [str(item) for item in raw_ticket_ids]
@@ -163,6 +182,15 @@ def _command(operation: str) -> click.Command:
         except ValidationError as exc:
             raise click.UsageError(str(exc)) from exc
 
+        def no_terminal(sent: UUID) -> str:
+            return json.dumps(
+                {
+                    "status": "no_terminal",
+                    "correlation_id": str(sent),
+                    "idempotency_key": key,
+                }
+            )
+
         async def call() -> ModelScmTerminal:
             async with _open_bus(bus_opts) as opened:
                 return await ScmBusCaller(opened).call_topics(
@@ -173,26 +201,40 @@ def _command(operation: str) -> click.Command:
                     exclude_unset=True,
                 )
 
-        try:
-            terminal = asyncio.run(call())
-        except TimeoutError:
-            click.echo(
-                json.dumps(
-                    {
-                        "status": "no_terminal",
-                        "correlation_id": str(correlation_id),
-                        "idempotency_key": key,
-                    }
-                )
-            )
-            sys.exit(75)
-        except (LabRunBusError, InfraConnectionError) as exc:
+        def bus_unavailable(exc: LabRunBusError | InfraConnectionError) -> NoReturn:
             click.echo(
                 json.dumps(
                     _bus_unavailable_answer(correlation_id, exc), sort_keys=False
                 )
             )
             sys.exit(69)
+
+        def unanswered() -> NoReturn:
+            click.echo(no_terminal(correlation_id))
+            sys.exit(75)
+
+        def send_again() -> ModelScmTerminal:
+            try:
+                return asyncio.run(call())
+            except TimeoutError:
+                unanswered()
+            except (LabRunBusError, InfraConnectionError) as exc:
+                bus_unavailable(exc)
+
+        try:
+            terminal = asyncio.run(call())
+        except TimeoutError:
+            if operation != "transition":
+                unanswered()
+            # A transition can outlast the wait and still go through (OMN-26927).
+            # Report it, then send it once more under the same idempotency key:
+            # the write node answers it from the first run's record.
+            click.echo(no_terminal(correlation_id), err=True)
+            correlation_id = uuid4()
+            request = request.model_copy(update={"correlation_id": correlation_id})
+            terminal = send_again()
+        except (LabRunBusError, InfraConnectionError) as exc:
+            bus_unavailable(exc)
         click.echo(terminal.model_dump_json())
         sys.exit(1 if terminal.failed else 0)
 
@@ -257,8 +299,21 @@ def _command(operation: str) -> click.Command:
             type=click.IntRange(1, MAX_SEARCH_LIMIT),
             help="Most tickets to return.",
         )(decorated)
+    elif operation == "list_comments":
+        decorated = click.option(
+            "--since",
+            required=True,
+            help="Only comments created after this ISO instant.",
+        )(decorated)
     else:
         decorated = click.argument("ticket_id")(decorated)
+    if operation in ("read", "read_batch"):
+        decorated = click.option(
+            "--max-age-s",
+            default=None,
+            type=click.FloatRange(min=0),
+            help="Accept a copy the node read at most this many seconds ago.",
+        )(decorated)
     if operation == "comment":
         decorated = click.option("--body", default="")(decorated)
         decorated = click.option(
@@ -277,6 +332,21 @@ def _command(operation: str) -> click.Command:
             "--line-file", type=click.Path(exists=True, dir_okay=False)
         )(decorated)
         decorated = click.option("--requesting-principal", default=None)(decorated)
+    if operation in ("replace_criterion", "remove_criterion"):
+        decorated = click.option(
+            "--line", default=None, help="The exact current criterion line."
+        )(decorated)
+        decorated = click.option(
+            "--line-file", type=click.Path(exists=True, dir_okay=False)
+        )(decorated)
+        decorated = click.option("--requesting-principal", default=None)(decorated)
+    if operation == "replace_criterion":
+        decorated = click.option(
+            "--replacement-line", default=None, help="The line that takes its place."
+        )(decorated)
+        decorated = click.option(
+            "--replacement-line-file", type=click.Path(exists=True, dir_okay=False)
+        )(decorated)
     return click.command(operation.replace("_", "-"), help=_HELP[operation])(decorated)
 
 
@@ -287,7 +357,10 @@ _HELP: dict[str, str] = {
     "comment": "Add a comment to a ticket.",
     "transition": "Move a ticket to another state.",
     "append_criteria": "Append one acceptance criterion line to a ticket.",
+    "replace_criterion": "Replace one criterion line, named by its exact current text.",
+    "remove_criterion": "Remove one criterion line, named by its exact current text.",
     "search": "Search tickets by text, with optional state, parent and assignee filters; the duplicate check before a create.",
+    "list_comments": "List the comments created after --since: ticket, id and first line.",
 }
 
 for _operation in (
@@ -297,7 +370,10 @@ for _operation in (
     "comment",
     "transition",
     "append_criteria",
+    "replace_criterion",
+    "remove_criterion",
     "search",
+    "list_comments",
 ):
     ticket_group.add_command(_command(_operation))
 

@@ -46,6 +46,10 @@ from omnimarket.config.service_endpoints import LINEAR_GRAPHQL_URL
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
+from omnimarket.handlers.lab_database_psql import (
+    lab_database_psql_argv,
+    lab_database_psql_env,
+)
 from omnimarket.nodes.node_dispatch_worker import (
     EnumWorkerRole,
     ModelDispatchWorkerCommand,
@@ -356,34 +360,18 @@ def _fetch_golden_chain_rows() -> dict[str, dict[str, object]]:
             "omnidash_analytics",
         ),
     }
-    try:
-        host = _infra_host()
-        user = _infra_user()
-    except RuntimeError:
-        return {}
-
     projected: dict[str, dict[str, object]] = {}
-    pg_pass = os.environ.get("POSTGRES_PASSWORD", "")
 
     for chain_name, (table, order_col, fields, database) in chain_queries.items():
         col_list = ", ".join(fields)
         sql = f"SELECT {col_list} FROM {table} ORDER BY {order_col} DESC LIMIT 1"
-        cmd = [
-            "ssh",
-            "-o",
-            "ConnectTimeout=5",
-            "-o",
-            f"StrictHostKeyChecking={_ssh_host_key_checking()}",
-            f"{user}@{host}",
-            f"PGPASSWORD={pg_pass} docker exec omnibase-infra-postgres "
-            f"psql -U postgres -d {database} -t -A -F '|' -c \"{sql}\"",
-        ]
         try:
             res = subprocess.run(
-                cmd,
+                lab_database_psql_argv(database, ["-t", "-A", "-F", "|", "-c", sql]),
                 capture_output=True,
                 text=True,
                 timeout=_TIMEOUTS["postgres_probe_timeout_seconds"],
+                env=lab_database_psql_env(),
             )
             line = res.stdout.strip()
             if res.returncode == 0 and line:

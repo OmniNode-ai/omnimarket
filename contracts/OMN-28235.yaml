@@ -1,0 +1,57 @@
+schema_version: "1.0.0"
+ticket_id: OMN-28235
+title: "The projection reader answers its readiness check again after its database connections go silent"
+summary: The projection reader took pooled database connections with no time bound, and the rollback after a timed out statement waits for a cancel reply with no bound, so connections that went silent kept every pool holder until the process was replaced. Every pooled read now has a bound on the wait for a connection and on how long it holds one, and drops a connection that passes it.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28235-silent-connection
+    statement: A connection that stops answering does not stay in the pool.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a read whose database connection stops answering ends within a declared bound, its connection is dropped, and the next readiness check on a new connection answers ready -- falsifier: uv run pytest tests/unit/projection -k silent_connection fails at the merge base"
+  - id: req-omn28235-bounded-wait
+    statement: No read waits for a connection without end.
+    acceptance:
+      - id: AC2
+        statement: "AC2: a read that cannot get a connection within a declared bound refuses by name (503) and does not wait without end -- falsifier: uv run pytest tests/unit/projection -k exhausted_pool fails at the merge base"
+evidence_requirements:
+  - kind: tests
+    description: The bounded connection tests pass, against a pool double and against a real PostgreSQL behind a silencing proxy; at the merge base they fail.
+    command: uv run pytest tests/unit/projection/test_omn28235_bounded_connection.py tests/integration/projection/test_omn28235_silent_connection_real_postgres.py -q --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28235-silent-connection
+    description: A silent connection is terminated and the next readiness check answers ready.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/projection/test_omn28235_bounded_connection.py -k silent_connection -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28235-exhausted-pool
+    description: A read that cannot get a connection refuses by name.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/projection/test_omn28235_bounded_connection.py -k exhausted_pool -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28235-integration-proof
+    description: >-
+      The reader over a real PostgreSQL behind a proxy that stops forwarding its open connections, run on a lab host
+      at the pushed head.
+    source: manual
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: command
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
+          --lane omn-28235-proof -- uv run --frozen pytest
+          tests/integration/projection/test_omn28235_silent_connection_real_postgres.py -q -n 0 --no-cov
+        cwd: .

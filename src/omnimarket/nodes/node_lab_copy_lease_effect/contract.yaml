@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+name: node_lab_copy_lease_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+node_version: {major: 1, minor: 0, patch: 0}
+lifecycle: experimental
+
+description: >
+  One pass over the private lab test copies of a cluster. A copy is a namespace that carries a
+  lease (holder and last renewal); no other namespace is touched. When the lease expired, the work ledger was read and
+  shows no HOLD on the copy, and the copy was read and shows no use in the idle window, its
+  workloads are scaled to zero and its CronJobs suspended, with what they were recorded on the
+  namespace first. A copy with no lease, a failed reading, or a host-folder volume with no node
+  pin is left alone. A workload that keeps data in the pod stays running. Nothing is deleted.
+  Dry run by default.
+
+handler:
+  module: omnimarket.nodes.node_lab_copy_lease_effect.handlers.handler_lab_copy_lease
+  class: HandlerLabCopyLease
+  input_model: omnimarket.nodes.node_lab_copy_lease_effect.models.model_lab_copy_lease_request.ModelLabCopyLeaseRequest
+  output_model: omnimarket.nodes.node_lab_copy_lease_effect.models.model_lab_copy_lease_result.ModelLabCopyLeaseResult
+
+# Each key is a default; the node's overlay document in the settings store overrides one key at a time.
+settings_defaults:
+  lease_ttl_seconds: 86400
+  idle_window_seconds: 3600
+  hold_window_hours: 336
+  ledger_reader_name: lab-copy-lease
+  api_timeout_seconds: 30
+  cluster_hold_surfaces: [lab-cluster-k3s]
+  request_log_deployments: [onex-api, omnimarket-projection-api]
+  ignored_request_paths: [/health, /healthz, /ready, /readyz, /livez, /metrics]
+  data_volume_names: [data, state, seed-state]
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+runtime_dispatch:
+  external_trigger: Scheduled cluster CronJob running python -m omnimarket.nodes.node_lab_copy_lease_effect; no bus command topic.
+  on_demand:
+    command: python -m omnimarket.nodes.node_lab_copy_lease_effect run|renew, run by the scheduled CronJob or by a copy's holder
+    owner: OmniNode Platform Team
+
+# The runtime cannot build the handler at boot; the command line builds it with these.
+dependency_ownership:
+  kube: The command line builds the cluster client from the API server it is given and the pod's service account.
+  rows: The command line reads the ledger through the ledger rows loader node.
+  settings: The command line loads the contract defaults with the settings store record on top.
+  clock: The command line passes the UTC clock.
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: true
+  side_effects:
+    - Kubernetes reads of namespaces, workloads, CronJobs, Jobs, ReplicaSets, pod logs, claims and volumes
+    - ledger rows loader reads of HOLD, RELEASE, CLAIM and recent rows
+    - only with execute, namespace annotations, scale of Deployments and StatefulSets, and CronJob suspend
+
+metadata:
+  # The handler reads and writes the cluster API over HTTP (handlers/kube_api.py).
+  transport_type: http

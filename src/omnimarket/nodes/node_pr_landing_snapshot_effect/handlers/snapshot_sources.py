@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -273,7 +274,15 @@ class LandingCarryStateDirSource:
         tail_bytes: int,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         facts_source: LandingFactsFileSource | None = None,
+        tick_open_wait_seconds: int = 0,
+        tick_open_poll_seconds: int = 1,
+        sleep: Callable[[float], None] = time.sleep,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
+        self._tick_open_wait = tick_open_wait_seconds
+        self._tick_open_poll = tick_open_poll_seconds
+        self._sleep = sleep
+        self._monotonic = monotonic
         self._tail_bytes = tail_bytes
         self._facts = (
             facts_source
@@ -286,7 +295,8 @@ class LandingCarryStateDirSource:
         self._max_age = max_age_seconds
         self._now = now
 
-    def read_carry(self) -> ModelLandingControllerCarry:
+    def _read_finished(self) -> tuple[ModelLandingFacts, dict[str, Any]]:
+        """The facts and the tick-log row that finishes their tick, or ``ControllerTickOpenError``."""
         facts = self._facts.read_current()
         ticks, _ = _jsonl_tail_rows(self._ticks, self._tail_bytes, missing_ok=False)
         if not ticks:
@@ -298,6 +308,33 @@ class LandingCarryStateDirSource:
             raise ControllerTickOpenError(
                 f"controller facts are tick {facts.tick}, its last finished tick is {last.get('tick')}"
             )
+        return facts, last
+
+    def _read_finished_waiting(self) -> tuple[ModelLandingFacts, dict[str, Any]]:
+        """``_read_finished``, waiting out a controller tick that is open (OMN-28101).
+
+        The controller writes its facts file when a tick starts and appends the tick-log row when it finishes, and
+        the cutover pass runs on its own clock, so a pass can land between the two. That window is a race, not a
+        fault: the pass reads again every poll interval until the row that finishes the open tick appears or the
+        overlay's wait bound is spent, and then ends ``controller_tick_open`` as before. A newer tick (the facts
+        file rewritten while waiting) ends the wait at once, because the pass's facts were read for the older tick.
+        """
+        deadline = self._monotonic() + self._tick_open_wait
+        open_tick: int | None = None
+        while True:
+            try:
+                return self._read_finished()
+            except ControllerTickOpenError as exc:
+                seen = self._facts.read_current().tick
+                if open_tick is not None and seen != open_tick:
+                    raise
+                open_tick = seen
+                if self._monotonic() + self._tick_open_poll > deadline:
+                    raise exc from None
+                self._sleep(self._tick_open_poll)
+
+    def read_carry(self) -> ModelLandingControllerCarry:
+        facts, last = self._read_finished_waiting()
         try:
             at = datetime.strptime(str(last.get("ts")), _STAMP).replace(tzinfo=UTC)
         except ValueError:
@@ -538,6 +575,8 @@ def build_controller_source(
         facts_source=facts_source
         if facts_source is not None and facts_source.path == facts_path
         else None,
+        tick_open_wait_seconds=overlay.controller_tick_open_wait_seconds or 0,
+        tick_open_poll_seconds=overlay.controller_tick_open_poll_seconds or 1,
     )
 
 

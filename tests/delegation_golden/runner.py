@@ -12,10 +12,11 @@ exact LLM output (output is non-deterministic).
 
 Lane / connection config:
     ONEX_E2E_LANE                default stability-test (the designated proof lane)
-    ONEX_E2E_KAFKA_BOOTSTRAP     local-dev override only; the broker is normally
-                                 RESOLVED from config/ci_bus_lanes.yaml
-    ONEX_E2E_POSTGRES_HOST       default 192.168.86.201
-    ONEX_E2E_POSTGRES_PORT       default 15436 (stability-test) / 5436 (dev)
+    ONEX_E2E_KAFKA_BOOTSTRAP     required on every lane but dev; on dev a local
+                                 override of the broker RESOLVED from
+                                 config/ci_bus_lanes.yaml
+    ONEX_E2E_POSTGRES_HOST       required on every lane but dev
+    ONEX_E2E_POSTGRES_PORT       required on every lane but dev; default 5436
     ONEX_E2E_POSTGRES_DB         default omnidash_analytics
     ONEX_E2E_POSTGRES_USER       default postgres
     ONEX_E2E_POSTGRES_PASSWORD   required (or POSTGRES_PASSWORD)
@@ -23,8 +24,9 @@ Lane / connection config:
                                  orchestrator's CONTRACT-DECLARED handler
                                  execution budget plus the projection margin
     ONEX_E2E_PROJECTION_MARGIN_S override; how long after a terminal a row may
-                                 take to project, and how long a budget-timeout
-                                 row is given to be superseded
+                                 take to project
+    ONEX_E2E_SUPERSEDED_WAIT_S   override; how long a budget-timeout row is given
+                                 to be replaced by the delegation's real terminal
 
 WHY THE BROKER IS NOT AN ENV DEFAULT ANY MORE (OMN-18349). This module used to
 carry the stability lane bootstrap address as the default for EVERY lane,
@@ -93,8 +95,18 @@ def _env_or(name: str, default: str) -> str:
 _LANE = _env_or("ONEX_E2E_LANE", "stability-test")
 
 _DEFAULT_PG_HOST = "192.168.86.201"  # onex-allow-internal-ip OMN-13540 reason="lab Postgres host; overridden by ONEX_E2E_POSTGRES_HOST at runtime"
-_DEFAULT_PG_PORT_STABILITY = 15436
 _DEFAULT_PG_PORT_DEV = 5436
+
+# OMN-28158. Every lane but dev is given its address: its broker and projection database are values of the settings
+# store, the caller hands all three over and the runner has nothing to fall back to. The address it used to assume was
+# a stack that has been replaced, and a run against the wrong stack reads exactly like a run against the right one.
+# The transport stays the overlay's.
+_COMMITTED_ADDRESS_LANES: frozenset[str] = frozenset({"dev"})
+_INJECTED_ADDRESS_NAMES: tuple[str, ...] = (
+    "ONEX_E2E_KAFKA_BOOTSTRAP",
+    "ONEX_E2E_POSTGRES_HOST",
+    "ONEX_E2E_POSTGRES_PORT",
+)
 
 # The lane ids this runner accepts, each declared under the SAME key in the
 # overlay. `stability-test` is deliberately a different key from the overlay's
@@ -143,6 +155,15 @@ def resolve_lane_bus(lane: str | None = None) -> tuple[str, str, str]:
             f"Known lanes: {sorted(_KNOWN_LANES)}."
         )
 
+    if e2e_lane not in _COMMITTED_ADDRESS_LANES:
+        absent = [n for n in _INJECTED_ADDRESS_NAMES if not _env_or(n, "").strip()]
+        if absent:
+            raise LaneNotPublishableError(
+                f"lane {e2e_lane!r} takes its address from the environment and "
+                f"{', '.join(absent)} is not set. The caller reads the address "
+                "from the settings store; there is no address to fall back to."
+            )
+
     overlay = load_lane_overlay()
     mode, declared = resolve_lane_broker(overlay, e2e_lane)
     if mode != MODE_CONCRETE:
@@ -159,12 +180,7 @@ def resolve_lane_bus(lane: str | None = None) -> tuple[str, str, str]:
 
 
 PG_HOST = _env_or("ONEX_E2E_POSTGRES_HOST", _DEFAULT_PG_HOST)
-PG_PORT = int(
-    _env_or(
-        "ONEX_E2E_POSTGRES_PORT",
-        str(_DEFAULT_PG_PORT_DEV if _LANE == "dev" else _DEFAULT_PG_PORT_STABILITY),
-    )
-)
+PG_PORT = int(_env_or("ONEX_E2E_POSTGRES_PORT", str(_DEFAULT_PG_PORT_DEV)))
 PG_DB = _env_or("ONEX_E2E_POSTGRES_DB", "omnidash_analytics")
 PG_USER = _env_or("ONEX_E2E_POSTGRES_USER", "postgres")
 PG_PASSWORD = os.environ.get(
@@ -196,9 +212,8 @@ def _command_topic() -> str:
 POLL_INTERVAL_S = 1.0
 
 # How long a projection row is allowed to take AFTER the platform stops working
-# on a case: the terminal event still has to be consumed and projected. Also the
-# window a budget-timeout row is given to be superseded -- see `settle_row`.
-# A margin, not a second patience budget.
+# on a case: the terminal event still has to be consumed and projected. A margin,
+# not a second patience budget.
 DEFAULT_PROJECTION_MARGIN_S = 60.0
 
 
@@ -206,6 +221,21 @@ def projection_margin_s() -> float:
     """The declared projection margin, overridable for a local run."""
     return float(
         _env_or("ONEX_E2E_PROJECTION_MARGIN_S", str(DEFAULT_PROJECTION_MARGIN_S))
+    )
+
+
+# OMN-28158. How long a budget-timeout row is given to be replaced by the delegation's real terminal (`settle_row`).
+# The handler stops WAITING at its budget (300s after pickup); the workflow does not stop, it finishes the attempts it
+# has left. Sized from the lags measured between the two rows, all on case I8 and I7: 12.9s (2026-09-14), 63.8s, 1.0s
+# and 92.3s (2026-12-21, three of nine I8 runs; the other six ended before the budget). The number is twice the longest,
+# rounded up. Until now the wait was the projection margin, 60s, and scored two of those four as timeouts.
+DEFAULT_SUPERSEDED_TERMINAL_WAIT_S = 185.0
+
+
+def superseded_terminal_wait_s() -> float:
+    """The declared wait for the real terminal, overridable for a local run."""
+    return float(
+        _env_or("ONEX_E2E_SUPERSEDED_WAIT_S", str(DEFAULT_SUPERSEDED_TERMINAL_WAIT_S))
     )
 
 
@@ -345,15 +375,16 @@ def corpus_wall_clock_ceiling_s(case_count: int) -> float:
     """The worst-case wall clock for a corpus of ``case_count`` integration cases.
 
     Waves of ``lane_serving_concurrency()`` cases, each wave bounded by the
-    per-case deadline plus one settle window for a budget-timeout row that may
-    still be superseded. This is what the nightly job's ``timeout-minutes`` has
+    per-case deadline plus the longer of the two settle windows a row can be
+    given. This is what the nightly job's ``timeout-minutes`` has
     to exceed, and ``scripts/ci/check_nightly_corpus_budget.py`` asserts that it
     does -- a job budget shorter than the probe's own derived ceiling kills the
     run mid-corpus and takes the evidence artifacts down with it.
     """
     concurrency = lane_serving_concurrency()
     waves = -(-case_count // concurrency)  # ceil
-    return waves * (per_case_timeout_s() + projection_margin_s())
+    settle = max(superseded_terminal_wait_s(), projection_margin_s())
+    return waves * (per_case_timeout_s() + settle)
 
 
 # ---------------------------------------------------------------------------
@@ -592,7 +623,7 @@ async def settle_row(
     *,
     settle: float | None = None,
 ) -> dict[str, Any]:
-    """Give a budget-timeout row its declared window to be SUPERSEDED.
+    """Give a budget-timeout row its declared wait to be SUPERSEDED.
 
     ``delegation_events`` is an upsert keyed on ``correlation_id``, and the
     handler's budget cancellation does not stop the delegation workflow -- it
@@ -613,15 +644,19 @@ async def settle_row(
     later. A row with no outer outcome has not been written by its terminal
     yet, so scoring it would score a write in progress.
 
-    Only those two kinds of row are settled, and only for the declared
+    Only those two kinds of row are settled: a budget-timeout row for
+    ``superseded_terminal_wait_s()``, a row with no outer outcome for the
     projection margin. Everything else is taken as final on arrival.
     """
     if not _row_needs_settling(row):
         return row
-    settle = projection_margin_s() if settle is None else settle
+    budget_timeout = is_budget_timeout_row(row)
+    if settle is None:
+        settle = (
+            superseded_terminal_wait_s() if budget_timeout else projection_margin_s()
+        )
     deadline = time.monotonic() + settle
     first_stamp = _row_stamp(row)
-    budget_timeout = is_budget_timeout_row(row)
     while time.monotonic() < deadline:
         await asyncio.sleep(POLL_INTERVAL_S)
         later = await _fetch_row(conn, correlation_id)

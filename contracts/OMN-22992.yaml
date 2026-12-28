@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-22992
 title: 'node_floor_fill_candidates_compute marks a task ready from its Start when criterion alone, and a task whose prerequisite is not met is not ready'
 summary: The floor fill candidates compute reads the Start when line of each task into prerequisites (a piece reading WORKING on the served pieces list, a merged reference, M0 PASS), marks the task ready when they all read true, names the unmet one otherwise, and has no input that reads an operator go.
+delivers: [AC1, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -50,6 +51,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest src/omnimarket/nodes/node_floor_fill_candidates_compute -q --no-cov --tb=line -k parse_start_when_line
+    cwd: .
+- id: dod-omn22992-ac3-written-forms
+  description: AC3 the forms tickets write (a floor suffix, an M0 status note, a markdown ticket link) read as prerequisites, and a line with any other condition stays refused with its cause.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_floor_fill_candidates_compute/tests/test_parse_start_when_written_forms.py -k parse_start_when_line -q --no-cov --tb=line -p no:cacheprovider
     cwd: .
 - id: dod-omn22992-parity
   description: The golden (criterion met) and error (criterion unmet, criterion unparseable) scenarios decide the same on the in-memory bus as in process.

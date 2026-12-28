@@ -30,12 +30,14 @@ from omnimarket.models.claude_code_binding import (
     EnumAdditiveStartScope,
     EnumClientMaxMode,
     ModelAdditiveClientBinding,
+    ModelSessionRecoveryClientBinding,
 )
 from omnimarket.nodes.node_claude_code_hook_adapter_effect.handlers.additive_start_scope import (
     AdditiveStartScope,
 )
 from omnimarket.nodes.node_claude_code_hook_adapter_effect.handlers.handler_claude_code_hook_adapter import (
     HandlerClaudeCodeHookAdapter,
+    recovery_wanted,
 )
 from omnimarket.nodes.node_claude_code_hook_adapter_effect.handlers.handler_client_bindings_loader import (
     CONTRACT_PATH,
@@ -47,12 +49,17 @@ from omnimarket.nodes.node_claude_code_hook_adapter_effect.handlers.reply_princi
 from omnimarket.nodes.node_claude_code_hook_adapter_effect.models import (
     ModelClientSection,
     ModelHookAdapterRequest,
+    ModelReceiptEvent,
+)
+from omnimarket.nodes.node_claude_code_hook_adapter_effect.overlay import (
+    session_recovery_deadline_ms,
 )
 from omnimarket.nodes.node_claude_code_hook_adapter_effect.protocols import (
     ProtocolReceiptModeClient,
 )
 
 if TYPE_CHECKING:
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
     from pydantic import JsonValue
 
 CLIENT_ENV = "ONEX_HOOK_RECEIPT_CLIENT"
@@ -110,6 +117,21 @@ def _load_client() -> ProtocolReceiptModeClient:
     return factory()
 
 
+class _UnavailableClient:
+    """Stands in when the client cannot load, so the recovery row still says so."""
+
+    def publish_and_await(
+        self,
+        *,
+        topic: str,
+        command_type: str,
+        payload: dict[str, JsonValue],
+        awaited_events: tuple[str, ...],
+        deadline_ms: int,
+    ) -> tuple[ModelReceiptEvent, ...]:
+        raise OSError("receipt-mode client unavailable")
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -120,6 +142,7 @@ def main(
     section: ModelClientSection | None = None,
     clock: Callable[[], float] = time.monotonic,
     principal_resolver: Callable[[], str] | None = None,
+    settings_store: ProtocolOverlayStore | None = None,
 ) -> int:
     started = clock()
     parent_pid = os.getppid()
@@ -156,11 +179,27 @@ def main(
     ):
         # Outside the start scope the hook exits at once: no client, no request, no record.
         return 0
+    recovery = isinstance(binding, ModelSessionRecoveryClientBinding)
+    if isinstance(binding, ModelSessionRecoveryClientBinding):
+        if not recovery_wanted(binding, hook_input):
+            return 0
+        try:
+            binding = binding.model_copy(
+                update={
+                    "deadline_ms": session_recovery_deadline_ms(
+                        binding.deadline_ms, store=settings_store
+                    )
+                }
+            )
+        except (ValueError, OSError, RuntimeError) as exc:
+            err.write(f"recovery overlay unusable: {type(exc).__name__}: {exc}\n")
     try:
         receipt_client = client if client is not None else _load_client()
     except (ImportError, AttributeError) as exc:
         err.write(f"receipt-mode client unavailable: {exc}\n")
-        return EXIT_NO_CLIENT
+        if not recovery:
+            return EXIT_NO_CLIENT
+        receipt_client = _UnavailableClient()
     stop = threading.Event()
     if client is None:
         threading.Thread(
@@ -173,7 +212,9 @@ def main(
         # An additive row's budget is the whole of its wait: the process answers (or prints
         # nothing) within it, so the exit reserve is not taken from it.
         reserve_ms = (
-            0 if isinstance(binding, ModelAdditiveClientBinding) else EXIT_RESERVE_MS
+            0
+            if recovery or isinstance(binding, ModelAdditiveClientBinding)
+            else EXIT_RESERVE_MS
         )
         remaining_ms = (
             binding.deadline_ms - round((clock() - started) * 1000) - reserve_ms

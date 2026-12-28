@@ -5,7 +5,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 HookStage = Literal["pre-commit", "pre-push"]
 HookClass = Literal["ENV", "CODE"]
@@ -78,6 +78,27 @@ class ModelCodexHandoffDecision:
     notice: ModelCodexProofNotice | None = None
 
 
+class ModelCodexHookRoundsRequest(BaseModel):
+    """The caller's carried counts and the hooks that are failing now."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    failing: tuple[str, ...]
+    spent: dict[str, int] = Field(default_factory=dict)
+    rounds_used: int = Field(ge=0)
+    hook_limit: int = Field(ge=1)
+    round_ran: bool = True
+
+
+class ModelCodexHookRoundsDecision(BaseModel):
+    """The counts to carry to the next round, and the hook that ends the run, if any."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    spent: dict[str, int]
+    exhausted_hook: str | None = None
+
+
 class ModelCodexLandingRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -85,6 +106,7 @@ class ModelCodexLandingRequest(BaseModel):
     hook_plan: ModelCodexHookPlan | None = None
     hook_comparison: ModelCodexHookComparison | None = None
     handoff: ModelCodexHandoffRequest | None = None
+    hook_rounds: ModelCodexHookRoundsRequest | None = None
 
     def __init__(self, worktree: str, **data: object) -> None:
         super().__init__(worktree=worktree, **data)
@@ -98,6 +120,7 @@ class ModelCodexLandingResult(BaseModel):
     hook_argv: tuple[tuple[str, ...], ...] | None = None
     hook_decision: ModelCodexHookDecision | None = None
     handoff_decision: ModelCodexHandoffDecision | None = None
+    rounds_decision: ModelCodexHookRoundsDecision | None = None
 
     def __init__(self, clean_command: str, json_reader: str, **data: object) -> None:
         super().__init__(clean_command=clean_command, json_reader=json_reader, **data)

@@ -29,6 +29,9 @@ from omnibase_infra.runtime.auto_wiring.models import ModelAutoWiringManifest
 from omnibase_infra.runtime.message_dispatch_engine import MessageDispatchEngine
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
+from omnimarket.models.model_host_capacity_advertisement import (
+    ModelHostCapacityAdvertisement,
+)
 from omnimarket.models.model_host_disk_reading import (
     ModelDiskClassReading,
     ModelHostDiskRead,
@@ -37,6 +40,7 @@ from omnimarket.models.model_host_disk_reading import (
 )
 from omnimarket.models.model_lab_work_unit import EnumLabWorkUnitStatus
 from omnimarket.nodes.node_host_hygiene_orchestrator.handlers import (
+    HOST_ADVERTISEMENTS,
     HOST_DISK_READINGS,
 )
 from omnimarket.nodes.node_host_hygiene_orchestrator.handlers import (
@@ -60,6 +64,7 @@ ROUTES = {r["operation"]: r["topic"] for r in CONTRACT["handler_routing"]["handl
 READ_TOPIC = ROUTES["record_host_disk_read"]
 FAILED_TOPIC = ROUTES["record_host_disk_read_failed"]
 TICK_TOPIC = ROUTES["host_hygiene.scheduled_run"]
+CAPACITY_TOPIC = ROUTES["record_host_capacity"]
 # The lab work command topic is the tick route's own output; the run and schedule topics are the two these chains read.
 RUN_TOPIC, SCHEDULE_TOPIC = (
     topic
@@ -80,9 +85,11 @@ def _overlay_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[N
     (root / "overlay.yaml").write_text(yaml.safe_dump(OVERLAY))
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "overlays"))
     HOST_DISK_READINGS._entries.clear()
+    HOST_ADVERTISEMENTS.clear()
     PENDING_HOST_HYGIENE_RUNS.clear()
     yield
     HOST_DISK_READINGS._entries.clear()
+    HOST_ADVERTISEMENTS.clear()
     PENDING_HOST_HYGIENE_RUNS.clear()
 
 
@@ -131,6 +138,21 @@ def _failed() -> bytes:
             detail="the volume could not be read",
         ).model_dump(mode="json"),
         "omnimarket.host-disk-read-failed",
+    )
+
+
+def _held_advertisement() -> bytes:
+    return _wire(
+        ModelHostCapacityAdvertisement(
+            host_name=HOST,
+            cores=8,
+            load1=1.0,
+            mem_available_bytes=1,
+            advertised_at=NOW - dt.timedelta(seconds=10),
+            cadence_seconds=30,
+            capacity_refusal="heat",
+        ).model_dump(mode="json"),
+        "omnimarket.lab-host-capacity-advertised",
     )
 
 
@@ -199,6 +221,8 @@ def test_the_contract_names_the_topics_the_chain_uses() -> None:
         # The receipts of the units the tick route published (lab_work backend).
         "onex.evt.omnimarket.lab-work-unit-completed.v1",
         "onex.evt.omnimarket.lab-work-unit-failed.v1",
+        # The host capacity advertisements the held-host rule reads.
+        ROUTES["record_host_capacity"],
     }
 
 
@@ -298,3 +322,18 @@ async def test_inode_pressure_on_the_wire_dispatches_the_uv_cleanup(
         assert reasons["uv_cache"] == "inode_pressure"
     else:
         assert reasons["uv_cache"] == "below_threshold"
+
+
+async def test_golden_chain_an_advertised_hold_then_tick_sends_the_host_nothing() -> (
+    None
+):
+    """The advertisement arrives on the bus and no hold reader is injected (OMN-24610)."""
+    seen = await _drive(
+        (CAPACITY_TOPIC, _held_advertisement()),
+        (READ_TOPIC, _read(90)),
+        (TICK_TOPIC, _tick()),
+    )
+
+    (run,) = seen[RUN_TOPIC]
+    assert {d["reason"] for d in run["decided"]} == {"held"}
+    assert run["units"] == []

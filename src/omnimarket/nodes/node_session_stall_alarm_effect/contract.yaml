@@ -14,12 +14,23 @@ lifecycle: experimental
 runtime_profiles: [effects]
 
 description: >
-  Reads the queue-operation rows of the orchestrating session's newest transcript and has the session stall judge decide
+  Reads the queue-operation and scheduled_task_fire rows of the orchestrating session's newest transcript and has the session stall judge decide
   whether the oldest enqueue has had no dequeue for 15 minutes or, while a recurring tick is declared, no scheduled task
   fired for 45 minutes. A stall is delivered once through the lab alarm delivery (one channel post and one ledger row per
   episode) and not again until a tick reads the session healthy. A transcript that cannot be read is INDETERMINATE: it
   neither starts nor ends an episode. The transcript's content is never kept, logged or printed. The transcript's place,
   the bars and the tick declaration are the overlay's.
+
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The session-stall-alarm launchd unit on the operator Mac runs the node's own tick module; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one tick line read on the Mac"
+    host_classes: [lab]
+
+runtime_dispatch:
+  host_unit:
+    unit: session-stall-alarm
 
 handler:
   module: omnimarket.nodes.node_session_stall_alarm_effect.handlers.handler_session_stall_alarm

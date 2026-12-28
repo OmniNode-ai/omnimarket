@@ -4,7 +4,7 @@
 
 The reaper proves a stack's ownership from the ledger, the compose listing and the declared
 lane census. Every helper here is a pure function over text, except the runner, which is the one
-seam through which a docker command or a ledger append leaves the process.
+seam through which a docker command leaves the process; a ledger row leaves over the bus append.
 """
 
 from __future__ import annotations
@@ -13,14 +13,18 @@ import getpass
 import json
 import os
 import re
-import shlex
 import subprocess
-import sys
-from collections.abc import Callable, Mapping, Sequence
+import uuid
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
+
+from omnimarket.handlers.ledger_append_via_node import (
+    append_row_via_bus,
+    request_id_for,
+)
 
 from ..models import ModelLabStackReaperRequest
 
@@ -29,8 +33,9 @@ CONFIG_CENSUS_REL = Path("config/lab/lane-census/lane-manifest.yaml")
 CONFIG_ROOT_ENV = "ONEX_WORKSPACE_CONFIG_ROOT"
 CENSUS_ENV = "ONEX_LANE_MANIFEST"
 DECLARED_PROJECTS_ENV = "ONEX_LAB_DECLARED_PROJECTS"
-APPEND_TOOL_ENV = "ONEX_LEDGER_APPEND_TOOL"
-APPEND_COMMAND_ENV = "ONEX_LEDGER_COMMAND"
+APPEND_COMMAND_ENV = "ONEX_WORK_LEDGER_COMMAND"
+APPEND_LANE = "lab-stack-reaper"
+APPEND_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "node_lab_stack_reaper_effect")
 DOCKER_TIMEOUT_S = 600
 PROJECT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 PROJECT_LABEL = "com.docker.compose.project"
@@ -50,6 +55,7 @@ class Completed:
 
 
 Runner = Callable[[Sequence[str]], Completed]
+Appender = Callable[[str], tuple[bool, str]]
 
 
 def run_process(argv: Sequence[str]) -> Completed:
@@ -69,22 +75,14 @@ def run_process(argv: Sequence[str]) -> Completed:
     return Completed(proc.returncode, proc.stdout, proc.stderr)
 
 
-def append_argv(
-    ledger: Path, row: str, env: Mapping[str, str] | None = None
-) -> list[str]:
-    """The argv that appends ``row`` to ``ledger``.
-
-    ``ONEX_LEDGER_APPEND_TOOL`` names a replacement script taking the same
-    ``<ledger> --append <row>`` arguments, run on the current interpreter; it is a test seam.
-    Otherwise ``ONEX_LEDGER_COMMAND`` (default ``onex-ledger``) is the writer.
-    """
-    source = os.environ if env is None else env
-    tool = source.get(APPEND_TOOL_ENV, "").strip()
-    if tool:
-        head = [sys.executable, tool]
-    else:
-        head = shlex.split(source.get(APPEND_COMMAND_ENV, "").strip() or "onex-ledger")
-    return [*head, str(ledger), "--append", row]
+def append_over_bus(row: str) -> tuple[bool, str]:
+    """Send one row over the bus append path; no ledger file is named (OMN-26525)."""
+    return append_row_via_bus(
+        row,
+        lane=APPEND_LANE,
+        request_id=request_id_for(APPEND_NAMESPACE, row),
+        command_env=APPEND_COMMAND_ENV,
+    )
 
 
 def cells_of(line: str) -> list[str]:

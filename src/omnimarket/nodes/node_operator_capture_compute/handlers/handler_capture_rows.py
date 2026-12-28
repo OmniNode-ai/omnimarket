@@ -14,8 +14,12 @@ byte for byte: a line break becomes `` / ``, a pipe becomes a broken bar and a d
 becomes two single quotes. A row that needed any of these says ``verbatim=normalized``; the
 untouched text stays in the local capture store under ``capture=<id>``.
 
+A decision or preference whose earlier rulings were not read says ``drift=unknown``; a row with no
+``drift=`` cell was compared and matched nothing.
+
 Every row carries ``actor=script:handler-capture-process``: the ruling audit counts a mechanism acting
-only by a row whose ``actor=`` names it, and these rows carried none (OMN-19854).
+only by a row whose ``actor=`` names it, and these rows carried none (OMN-19854).  When the earlier
+rulings were not read the row carries ``drift=unknown`` instead of a re-ruled cell.
 """
 
 from __future__ import annotations
@@ -82,7 +86,9 @@ class HandlerCaptureRows:
             if item.subject:
                 cells.append(f"subject={_cell(item.subject)}")
             drift = request.drift.get(item.item_id)
-            if drift is not None and drift.matches:
+            if drift is not None and drift.unread:
+                cells.append("drift=unknown")
+            elif drift is not None and drift.matches:
                 relation = "contradicts" if drift.contradicts else "reaffirms"
                 prior = ",".join(m.stamp for m in drift.matches)
                 cells += ["drift=re-ruled", f"relation={relation}", f"prior={prior}"]

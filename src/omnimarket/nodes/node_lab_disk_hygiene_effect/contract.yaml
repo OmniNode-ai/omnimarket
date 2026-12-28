@@ -35,9 +35,14 @@ descriptor:
   - docker image prune of unused images older than the configured bar
   - docker builder prune down to the configured build cache cap
   - docker volume prune of anonymous volumes (Docker 23 and later only)
+  - crictl rmi --prune of the lab cluster's unused images once its store is over the cap
 metadata:
   ticket: OMN-20712
   origin_tickets:
   - OMN-17427
   transport_type: in_process
+# The host timer of node_host_installer_registry_units runs the tick every six hours on each pool host.
+runtime_dispatch:
+  host_unit:
+    unit: lab-disk-hygiene-systemd
 lifecycle: experimental

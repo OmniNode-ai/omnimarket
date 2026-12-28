@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import fcntl
 import json
-import logging
 import os
 import subprocess
 from collections.abc import Iterator
@@ -25,6 +24,7 @@ from typing import NoReturn
 import click
 from omnibase_core.cli.cli_user_config import user_config_path
 
+from omnimarket.handlers.cli_failure import log_detail
 from omnimarket.handlers.delegation_hook_history import move_old_prompt_history
 from omnimarket.handlers.delegation_hook_switch import (
     delegation_switch_enabled,
@@ -51,8 +51,6 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
 from omnimarket.nodes.node_onex_setup_effect.protocols.protocol_setup_step import (
     SetupStepRefusedError,
 )
-
-_LOG = logging.getLogger(__name__)
 
 #: The mask bit the delegation hooks read (OMN-22498).
 _SWITCH = "POST_SKILL_DELEGATION_ENFORCER"
@@ -372,6 +370,10 @@ def delegation_group(ctx: click.Context) -> None:
 
 #: S2 (YES OMN27629-CLAUDE-CLOUD): the onex CLI's own words; it may name commands.
 _CLOUD_REFUSED = {
+    "cloud_own_models_only": (
+        "Only your own models may get a task now, so Cloud stays off. To allow cloud "
+        "models again, run: onex models only --clear"
+    ),
     "cloud_sign_in_first": "Cloud needs you to sign in to {where} first: run onex{flag} login.",
     "cloud_not_set_up": (
         "{where} needs a cloud key: run onex{flag} cloud login --api-key-stdin "
@@ -469,7 +471,7 @@ def log_command(json_output: bool) -> None:
     try:
         counts = routing_counts()
     except (OSError, sqlite3.Error) as exc:
-        _LOG.warning("The local routing log could not be read: %r", exc, exc_info=exc)
+        log_detail("onex delegation log", repr(exc))
         raise click.ClickException(_design_message("routing_log_unreadable")) from None
     # The CLI exposes only these aggregates, even if the reader gains diagnostics.
     groups = {

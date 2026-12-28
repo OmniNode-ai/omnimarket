@@ -26,6 +26,18 @@ class _CredentialRowReader(Protocol):
     ) -> list[dict[str, object]]: ...
 
 
+def usable_model_list(models: object) -> tuple[str, ...]:
+    """A key's stored choices when a request can run on them, else ``()``."""
+    if (
+        isinstance(models, list)
+        and models
+        and all(isinstance(m, str) and m.strip() and len(m) <= 200 for m in models)
+        and len(set(models)) == len(models)
+    ):
+        return tuple(str(model) for model in models)
+    return ()
+
+
 def selected_key_models(
     db: _CredentialRowReader,
     *,
@@ -64,12 +76,4 @@ def selected_key_models(
         return (fallback,)
     if not rows:
         return (fallback,)
-    models = rows[0].get("models")
-    if (
-        isinstance(models, list)
-        and models
-        and all(isinstance(m, str) and m.strip() and len(m) <= 200 for m in models)
-        and len(set(models)) == len(models)
-    ):
-        return tuple(str(model) for model in models)
-    return (BYOK_MODEL_UNRESOLVED,)
+    return usable_model_list(rows[0].get("models")) or (BYOK_MODEL_UNRESOLVED,)

@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 """OMN-26620 Amendment 23 item 22 (AC134): the sign-in screen.
 
-Failure modes this catches: the screen never says a browser opens or that a
-person with no account can make one; the line asking to sign in sits outside the
-box at column 0; no keys line; every failure, whatever its cause, reads "The
+Failure modes this catches: the screen does not say what onex is for, or what
+leaves the computer; a line sits at the edge and not in the middle; no keys line;
+every failure, whatever its cause, reads "The
 sign-in did not finish.", so no connection, a cancel in the browser and a server
 error all look the same.
 """
@@ -17,6 +17,7 @@ import pytest
 from textual.pilot import Pilot
 
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui, SignInScreen
+from tests.unit.nodes.node_onex_setup_effect.dplus_support import choose
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_sign_in_gate_omn25070 import (
     _app,
     _Disk,
@@ -29,9 +30,11 @@ __all__ = ["disk"]
 
 pytestmark = pytest.mark.unit
 
-# OMN-27629 (ruling 2026-12-15): sign-in is for the cloud; local work needs none.
-ASK = "Sign in to use the OmniNode cloud and your dashboard."
-NO_ACCOUNT = "Just working on this computer? You don't need an account."
+# Amended 2026-12-24 (AC216): the screen asks how to start, and work on this
+# computer, which needs no account, comes first.
+ABOUT = "onex sends each task to the model that fits it and shows what you saved."
+TITLE = "How do you want to start?"
+STAYS = "Your work stays on this computer until you add a model or sign in."
 KEYS = "↑↓ move · enter choose · ctrl+c quit"
 
 
@@ -39,13 +42,8 @@ def _lines(app: OnexTui) -> list[str]:
     return [s.text for s in app.screen._compositor.render_strips()]
 
 
-def _column(lines: list[str], words: str) -> int:
-    row = next(line for line in lines if words in line)
-    return row.index(words)
-
-
 @pytest.mark.parametrize("size", [(80, 24), (120, 34)])
-async def test_the_screen_says_a_browser_opens_and_offers_an_account(
+async def test_the_screen_asks_how_to_start_in_the_middle(
     disk: _Disk,
     size: tuple[int, int],
 ) -> None:
@@ -57,21 +55,12 @@ async def test_the_screen_says_a_browser_opens_and_offers_an_account(
         assert isinstance(app.screen, SignInScreen)
         lines = _lines(app)
         shown = "\n".join(lines)
-        for words in (
-            "Welcome to onex",
-            # The rest of the sentence wraps inside the box at 80 columns.
-            "onex sends your coding work to the model that fits it",
-            ASK,
-            NO_ACCOUNT,
-            KEYS,
-        ):
-            assert any(words in line for line in lines), f"{words!r}\n{shown}"
-        # Under the box, indented to its text: nothing at column 0.
-        inside = _column(lines, "Welcome to onex")
-        assert inside > 0
-        assert _column(lines, ASK) == inside, shown
-        assert _column(lines, NO_ACCOUNT) == inside, shown
-        assert _column(lines, KEYS) == inside, shown
+        for words in (ABOUT, TITLE, STAYS, KEYS):
+            row = next((line for line in lines if words in line), None)
+            assert row, f"{words!r}\n{shown}"
+            before, after = row.split(words)
+            assert not before.strip() + after.strip(), row
+            assert abs(len(before) - len(after)) <= 1, shown
         assert "OmniNode sends" not in shown
 
 
@@ -91,7 +80,7 @@ def _failing(disk: _Disk, said: str) -> _Onex:
 
 
 async def _choose_sign_in(pilot: Pilot[int], app: OnexTui) -> None:
-    await pilot.press("enter")
+    await choose(pilot, app, "sign-in")
     await pilot.pause(0.3)
     await app.workers.wait_for_complete()
     await pilot.pause()
@@ -99,9 +88,14 @@ async def _choose_sign_in(pilot: Pilot[int], app: OnexTui) -> None:
 
 # Amended 2026-12-06 (OMN-26620 Amendment 23, item 5): one name for the service,
 # OmniNode, in the onex TUI and the onex CLI.
-OFFLINE = "Could not reach OmniNode. Check your connection, then choose Sign in."
-CANCELLED = "The sign-in was cancelled. Choose Sign in to try again."
-SERVER = "OmniNode could not sign you in just now. Wait a minute, then choose Sign in."
+OFFLINE = (
+    "Could not reach OmniNode. Check your connection, then choose “With OmniNode”."
+)
+CANCELLED = "The sign-in was cancelled. Choose “With OmniNode” to try again."
+SERVER = (
+    "OmniNode could not sign you in just now. "
+    "Wait a minute, then choose “With OmniNode”."
+)
 
 
 @pytest.mark.parametrize(

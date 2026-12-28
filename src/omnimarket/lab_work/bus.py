@@ -537,29 +537,13 @@ class LabWorkCaller:
         await asyncio.sleep(window)
         return self.advertisements()
 
-    def place(
-        self,
-        *,
-        max_load_per_core: float = models.DEFAULT_MAX_LOAD_PER_CORE,
-        min_free_bytes: int = models.DEFAULT_MIN_FREE_BYTES,
-        need_tools: tuple[str, ...] = (),
-        only_host: str | None = None,
-        read_only: bool = False,
-        repo: str = "",
-        kind: str = "other",
-    ) -> models.ModelPlacement:
-        request = models.ModelLabPoolPlaceRequest(
-            advertisements=tuple(self._ads),
-            evaluated_at=self._now(),
-            repo=repo,
-            kind=kind,
-            max_load_per_core=max_load_per_core,
-            min_free_bytes=min_free_bytes,
-            need_tools=need_tools,
-            only_host=only_host,
-            read_only=read_only,
+    def place(self, **stated: object) -> models.ModelPlacement:
+        """Place a unit over the advertisements heard so far. ``stated`` is the caller's fields of the placement
+        request; a bar it leaves out is the shared admission limit (OMN-28225)."""
+        heard = {"advertisements": tuple(self._ads), "evaluated_at": self._now()}
+        return self._placer.handle(
+            models.ModelLabPoolPlaceRequest.model_validate({**stated, **heard})
         )
-        return self._placer.handle(request)
 
     def _terminal(self, topic: str) -> Callable[[ProtocolBusMessage], Awaitable[None]]:
         async def on_message(message: ProtocolBusMessage) -> None:

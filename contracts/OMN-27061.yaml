@@ -39,3 +39,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_feedback_review_omn26620.py -q --no-cov -n 0 -p no:randomly -k "slow"
         cwd: .
+  - id: dod-omn27061-chip-removal-and-spinner-polled
+    description: "AC1: the slow-dashboard chip test now polls for the chip to go after the start, the chip poll waits for chip text, and the delegation switch test polls for the spinner against a 5 s stub; the test file passes at the pushed head (the ten-run repeat is read on a lab host and carried on the PR's Lab line)."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_feedback_review_omn26620.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

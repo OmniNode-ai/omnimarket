@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: MIT
 """Typed settings, manifest and results of the daily work-ledger database snapshot (OMN-27588).
 
-The overlay holds host names, never a password: the dump runs inside the database container on the
-database host and is streamed over that host's own ssh link to the store host, so no database
-credential exists for this unit on either host.
+The overlay holds host names and the name of the environment variable that carries the database login, never
+the login: the unit's ``store_environment`` fills that variable from the settings store at start, and the dump
+streams from the database over the network to the store host over ssh (OMN-24239: the database is a lab
+Kubernetes pod, no container on a database host).
 """
 
 from __future__ import annotations
@@ -13,11 +14,25 @@ import re
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import PurePosixPath
-from typing import Annotated
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    StringConstraints,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
+
+from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_store_snapshot import (
+    ModelDailyStoreDumps,
+)
 
 _Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+KUBECTL_ENGINE = "kubectl"
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
 
 #: The ledger tables the snapshot holds, each with the SQL that names its newest row. The key of a
@@ -55,17 +70,25 @@ class EnumFreshnessOutcome(StrEnum):
     FRESH = "copy-fresh"
     STALE = "copy-stale"
     NONE_VERIFIED = "copy-none-verified"
+    # A store's state when the overlay declares no stores; no copy of it can exist.
+    NOT_DECLARED = "store-not-declared"
+    # The ledger's copy is fresh and at least one store's is not.
+    STORES_STALE = "stores-stale"
 
 
 class ModelDailySource(BaseModel):
-    """The database host (an ssh destination) and the container that holds the database."""
+    """The database the dump is cut from, reached over the network with a login the settings store holds.
+
+    ``host`` is the database host's address: the same-host refusals compare it with the store and replica hosts, and the
+    dump refuses a login whose own host differs from it. ``dsn_env`` names the process environment variable that
+    carries the database URL (user, password, host, port and database). The unit's ``store_environment`` fills it from
+    a settings-store key at start, so this overlay names a variable and holds no login and no password.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    ssh_target: str = Field(min_length=1)
-    container: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
-    database: str = Field(pattern=r"^[a-z_][a-z0-9_]*$")
-    db_user: str = Field(pattern=r"^[a-z_][a-z0-9_]*$")
+    host: str = Field(min_length=1)
+    dsn_env: str = Field(pattern=r"^[A-Z][A-Z0-9_]*$")
     schema_name: str = Field(pattern=r"^[a-z_][a-z0-9_]*$")
     timeout_seconds: int = Field(ge=1)
 
@@ -118,6 +141,19 @@ class ModelDailyReport(BaseModel):
     actor: str = Field(min_length=1)
 
 
+class ModelDailyKubernetes(BaseModel):
+    """Where the restore drill runs when the engine is kubectl: the lab wrapper and a namespace.
+
+    The wrapper is a program name on the store host; it holds the cluster login itself, so no credential
+    is named here. The dump never uses it: it reaches the database over the network.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    wrapper: str = Field(pattern=r"^[a-z][a-z0-9_-]*$")
+    namespace: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
+
+
 class ModelDailyOverlay(BaseModel):
     """Every deployment fact of the daily snapshot. No key has a default and none is a password."""
 
@@ -129,9 +165,30 @@ class ModelDailyOverlay(BaseModel):
     report: ModelDailyReport
     # A verified copy older than this is stale and raises the alert (the ticket's bar is 26 hours).
     freshness_max_age_hours: int = Field(ge=1)
-    # The program that enters and starts containers on both hosts is a deployment fact, like the host names.
+    # The program that starts the scratch restore container on the store host is a deployment fact, like the host names.
     container_engine: str = Field(pattern=r"^[a-z][a-z0-9_-]*$")
+    # Required when the engine is kubectl: the restore drill runs through this wrapper.
+    kubernetes: ModelDailyKubernetes | None = None
     timeout_seconds: int = Field(ge=1)
+    # OMN-27588 AC4: the settings store and both key stores. A run without this part raises the alert.
+    stores: ModelDailyStoreDumps | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_parts(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        """An overlay without ``kubernetes`` or ``stores`` serialises as it did before they existed."""
+        data: dict[str, Any] = handler(self)
+        for key in ("kubernetes", "stores"):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
+
+    @model_validator(mode="after")
+    def _kubectl_names_its_target(self) -> ModelDailyOverlay:
+        if self.container_engine == KUBECTL_ENGINE and self.kubernetes is None:
+            raise ValueError("a kubectl engine needs the kubernetes namespace")
+        return self
 
 
 class ModelTableFacts(BaseModel):
@@ -235,6 +292,16 @@ class ModelFreshnessRequest(BaseModel):
         return value
 
 
+class ModelStoreFreshness(BaseModel):
+    """What the freshness pass read for one store's newest verified copy."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    store: str
+    outcome: EnumFreshnessOutcome
+    newest_verified: str | None
+
+
 class ModelFreshnessResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -242,6 +309,7 @@ class ModelFreshnessResult(BaseModel):
     newest_verified: str | None
     age_seconds: int | None
     detail: str
+    stores: tuple[ModelStoreFreshness, ...] = ()
 
     @property
     def alert(self) -> bool:

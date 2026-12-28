@@ -23,6 +23,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_rol
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     EnumRolloutVerdict,
+    ModelDeploymentReadiness,
     ModelLabRolloutSettings,
     ModelRolloutCheck,
     ModelRolloutStatusRow,
@@ -83,6 +84,8 @@ class FakeWorkloads:
     def __init__(self, images: tuple[ModelWorkloadImage, ...] = ()) -> None:
         self._images = images
         self.calls: list[str] = []
+        self.readiness: tuple[ModelDeploymentReadiness, ...] = ()
+        self.containers: tuple[Any, ...] = ()
 
     def converge(self, tag: str, *, leaving: frozenset[str] = frozenset()) -> None:
         """What an apply does: every workload the overlay carries takes the tag; those named stay."""
@@ -94,6 +97,12 @@ class FakeWorkloads:
     def read_images(self, namespace: str) -> tuple[ModelWorkloadImage, ...]:
         self.calls.append(namespace)
         return self._images
+
+    def read_runtime_containers(self, namespace: str) -> tuple[Any, ...]:
+        return self.containers
+
+    def read_readiness(self, namespace: str) -> tuple[ModelDeploymentReadiness, ...]:
+        return self.readiness
 
 
 class FakeApplier:

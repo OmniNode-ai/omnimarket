@@ -1,0 +1,71 @@
+{
+  "factory:20261222T1915Z-28116-cbc9e010c-6a097da4": {
+    "config": {
+      "config": {
+        "Labels": {
+          "com.omninode.build_source": "release",
+          "com.omninode.omnimarket_vcs_ref": "6a097da4258f1b078895838e2de75c0b21aef3d9"
+        }
+      }
+    },
+    "index": {
+      "manifests": [
+        {
+          "digest": "sha256:19fbb2926c15d89ffc65592489cb4cefc743f29c978c609b6c88604b3a1f3914",
+          "mediaType": "application/vnd.oci.image.manifest.v1+json",
+          "platform": {
+            "architecture": "amd64",
+            "os": "linux"
+          }
+        },
+        {
+          "digest": "sha256:4b4792e407a9007ef0195ccdb96e859786fca7ef2b4cc25cd47c7095469931e6",
+          "mediaType": "application/vnd.oci.image.manifest.v1+json",
+          "platform": {
+            "architecture": "unknown",
+            "os": "unknown"
+          }
+        }
+      ],
+      "mediaType": "application/vnd.oci.image.index.v1+json"
+    },
+    "manifest": {
+      "config": {
+        "digest": "sha256:4ed7935e727c2bba861444e9e90f62ba06a60ec6715905691c08a835beff5174"
+      },
+      "mediaType": "application/vnd.oci.image.manifest.v1+json"
+    }
+  },
+  "runtime:20261218T202539Z-1439b3c6": {
+    "config": {
+      "config": {
+        "Labels": {
+          "com.omninode.build_source": "workspace",
+          "com.omninode.omnimarket_vcs_ref": "unknown"
+        }
+      }
+    },
+    "manifest": {
+      "config": {
+        "digest": "sha256:0b1b2da120dac002339f576dd5e78d335efbb80dae6a710b07c2bc1e72787fbd"
+      },
+      "mediaType": "application/vnd.oci.image.manifest.v1+json"
+    }
+  },
+  "runtime:20261222T192005Z-89c44e31": {
+    "config": {
+      "config": {
+        "Labels": {
+          "com.omninode.build_source": "release",
+          "com.omninode.omnimarket_vcs_ref": "89c44e313f431c0a8924dbf0c66e4e8a723cb16b"
+        }
+      }
+    },
+    "manifest": {
+      "config": {
+        "digest": "sha256:03d384a752debf9e6d652e65ed3deadd4efa97a3c4acc936cbc655350ceda85a"
+      },
+      "mediaType": "application/vnd.docker.distribution.manifest.v2+json"
+    }
+  }
+}

@@ -1,0 +1,68 @@
+schema_version: 1.0.0
+ticket_id: OMN-28240
+title: onex keeps its event files, some with task and answer text, where only their owner can read them
+summary: >-
+  Without a message server onex stores each event as a file, and some of them hold the text of a task and of its answer. Every account
+  on the computer could read them. The folder that onex chooses itself is now for its owner only, what an older onex left in it is
+  closed as well, and a folder of another account or a link in its place is never used. A folder that somebody set stays as it is.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers:
+- AC1
+- AC2
+- AC3
+requirements:
+- id: req-omn28240-only-the-owner-reads-events
+  statement: Only their owner can read the event files that onex stores in the folder it chooses itself.
+  acceptance:
+  - id: AC1
+    statement: "AC1: without a message server only the owner can open the folder (0700) and read each file (0600), also when the folder was there with wider rights -- falsifier: the rights of the folder and of each file after an event is stored"
+  - id: AC2
+    statement: "AC2: when onex stores an event, files left by an older onex lose access for other accounts, and none is deleted or lost -- falsifier: older files with wider rights, and one that another onex takes in the same moment"
+  - id: AC3
+    statement: "AC3: an event is never stored in a folder that another account owns or through a link in its place, and the task still gets its answer -- falsifier: such a folder and such a link, with the publisher that a task uses"
+evidence_requirements:
+- kind: tests
+  description: The rights of new and older files in both default places, another account's folder, links, and a folder set by hand.
+  command: uv run pytest tests/unit/nodes/node_event_emit_effect/test_private_event_files.py -q
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28240-ac1
+  description: "The folder is 0700 and every file 0600 from its first moment, in both default places and with any mask."
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_event_emit_effect/test_private_event_files.py -q -k rights
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28240-ac2
+  description: "What an older onex left is closed to others, and every file keeps its name and content."
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_event_emit_effect/test_private_event_files.py -q -k older_files
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28240-ac3
+  description: "A folder of another account and a link in its place are refused, and the publisher of a task says so without an error."
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_event_emit_effect/test_private_event_files.py -q -k other_owner
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28240-integration-proof
+  description: "The pushed head, run on a lab host, passes every test of the event files' rights. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28240 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_event_emit_effect/test_private_event_files.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .

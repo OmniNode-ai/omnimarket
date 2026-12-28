@@ -13,6 +13,8 @@ requirements:
         statement: 'AC1: the add is run on aligned versions (omnimarket dev with the omnibase-core, omnibase-spi and omnibase-infra versions it pins, installed from the branch and not from PyPI) against a stub that requires a bearer key, and the exit code and any traceback are recorded in a comment on this ticket -- falsifier: the comment is missing the installed versions or the exit code'
       - id: AC2
         statement: 'AC2: if AC1 reproduces the crash, `onex models add openai_compatible` registers the endpoint, `onex models list` shows it as set up, and `onex models test openai_compatible` passes, with no traceback -- falsifier: `uv run pytest tests/nodes/node_projection_tenant_credentials -q` with a SQLite store whose write returns a row holding no id fails today with TypeError and passes on the fix'
+      - id: AC3
+        statement: 'AC3: if AC1 does not reproduce, the ticket closes as version skew with the aligned run''s output and no code change, and AC4 does not apply -- falsifier: a close with no aligned-run output in the comment'
       - id: AC4
         statement: 'AC4: a regression test built from the incident''s recorded data (the traceback above, saved as a fixture under `tests/fixtures/onboarding_walk_2026_11_02/`) fails on the broken code and passes on the fix -- falsifier: `uv run pytest tests/nodes/node_projection_tenant_credentials -q -k walk_2026_11_02`'
 evidence_requirements:
@@ -25,21 +27,21 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
   - id: dod-omn22182-fixture
-    description: The recorded traceback fixture names the aligned-version NULL crash, and the legacy-store register cases exercise that failure through write_credential_row; this combined check fails on the broken handler even when the fixture is unchanged.
+    description: The legacy-store register cases are built from the recorded 2026-11-02 traceback. Each recorded frame's statement must still be in its recorded function, the recorded exception must be what the recorded statement raises on the recorded trigger, every legacy store must reproduce that trigger, and a write that raises the recorded exception fails as the incident coming back. This check fails on the broken handler even when the fixture is unchanged, and fails when the fixture no longer matches the code.
     source: manual
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_projection_tenant_credentials/test_walk_2026_11_02_credential_version.py -q --no-cov -k 'traceback or legacy_store_register'
         cwd: .
-    binds_ac: [AC1]
+    binds_ac: [AC4]
   - id: dod-omn22182-legacy-store
-    description: A SQLite store whose credential table predates the version column registers and revokes a key with versions 1 then 2 and never raises TypeError; the same cases failed with the TypeError on the merge base.
+    description: A SQLite store whose credential table predates the version column registers and revokes a key with versions 1 then 2 and never raises TypeError; the same cases failed with the TypeError on the merge base. For AC3 that failure is the proof that AC1 reproduces the crash, so the ticket is a defect and not version skew, and the version-skew close AC3 describes does not apply.
     source: manual
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_projection_tenant_credentials -q --no-cov -k walk_2026_11_02
         cwd: .
-    binds_ac: [AC2, AC4]
+    binds_ac: [AC2, AC3, AC4]
   - id: dod-omn22182-deploy-probe
     description: 'Deploy probe: the credential row write handler GitHub serves at the checked-out commit raises the version with COALESCE, which the merge base does not.'
     source: manual
@@ -47,12 +49,19 @@ dod_evidence:
       - check_type: command
         check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_projection_tenant_credentials/handlers/handler_credential_route_write.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "COALESCE({_CREDENTIALS}.version, 0) + 1" > /dev/null'
         cwd: .
-  - id: dod-omn22182-integration-proof
-    description: The pushed head ran the legacy-store credential cases on a lab host through the bus and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+  - id: dod-omn22182-cli-round-trip
+    description: On a store whose credential table predates its version column, onex models add openai_compatible registers the key against a local endpoint that requires a bearer key, onex models list reports it set up, and onex models test openai_compatible completes, all with exit 0 and no traceback. For AC1 this is the add run on the versions the checkout's lock pins, installed from the branch and not from PyPI, against an endpoint that requires a bearer key, with its exit code and output checked for a traceback; the ticket's comments record the aligned runs' installed versions and exit codes. The pinned test delegation inside add and test is a stub that answers success, so this proves the add and list path and the command wiring, not a live delegation. The same test fails with the incident's TypeError on the handler before the fix.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/cli/test_models_add_legacy_store_round_trip_omn22182.py -q --no-cov
+        cwd: .
+    binds_ac: [AC1, AC2]
+  - id: dod-omn22182-round-trip-unit
+    description: The local Done gate runs the same command-line round trip (add, list, test, with the pinned test delegation stubbed) on a store from before the version column. It replaces an item that ran on the one-off lab lane of 2026-11-02, which no longer exists. It is a unit-level check, not a live runtime probe or an integration proof.
     source: manual
     execution_scope: local_done_gate
     checks:
       - check_type: command
-        check_value: |-
-          uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane ob-addcrash-22182-31d9 -- uv run --frozen pytest tests/nodes/node_projection_tenant_credentials -q --no-cov -k walk_2026_11_02
+        check_value: uv run --frozen pytest tests/unit/cli/test_models_add_legacy_store_round_trip_omn22182.py -q --no-cov
         cwd: .

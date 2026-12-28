@@ -1,0 +1,22 @@
+name: node_shape_ratchet_effect
+version: "0.1.0"
+description: "Node shape ratchet: a new node in the wrong shape is refused, and the list of old breaks only shrinks"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_shape_ratchet_effect: "omnimarket.nodes.node_shape_ratchet_effect"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: true
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_only
+dependencies: []
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "ratchet", "node-shape"]
+pack: "pr_lifecycle"
+display_name: "Node Shape Ratchet"
+node_role: "effect"

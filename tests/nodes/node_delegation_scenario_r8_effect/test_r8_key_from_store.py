@@ -92,12 +92,12 @@ def test_control_missing_key_refuses_http_lane(tmp_path: Path) -> None:
     assert KEY_NAME in str(excinfo.value)
 
 
-def test_committed_overlay_names_exactly_one_setting() -> None:
+def test_committed_overlay_names_exactly_the_key_and_the_readiness_host() -> None:
     overlay = load_settings_overlay(
         CONTRACT_PATH.parent / "inputs/settings_overlay.yaml"
     )
     assert overlay.folder == "/shared/env"
-    assert len(overlay.settings) == 1
-    setting = overlay.settings[0]
-    assert setting.env == KEY_NAME
-    assert setting.secret == KEY_NAME
+    assert [(s.env, s.secret) for s in overlay.settings] == [
+        (KEY_NAME, KEY_NAME),
+        ("ONEX_DEV_READINESS_HOST", "ONEX_DEV_READINESS_HOST"),
+    ]

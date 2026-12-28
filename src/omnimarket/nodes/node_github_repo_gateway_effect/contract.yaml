@@ -13,7 +13,8 @@ node_version: {major: 1, minor: 3, patch: 0}
 lifecycle: experimental
 
 # The bytes already streamed for the first view are shared by all subsequent
-# windows of this job id. Deployment may override via github_job_logs/overlay.yaml.
+# windows of this job id. A settings-store record of github_job_logs overrides this
+# block on the running gateway; github_job_logs/overlay.yaml is the bootstrap fallback.
 job_log_cache:
   root: null
   ttl_seconds: 86400
@@ -23,7 +24,7 @@ job_log_cache:
   lane_reads_cache_only: true
   # OMN-23378: a lane's miss fills that one job on demand, at most that many fills per window;
   # the explicit job_log_fill verb is not counted.
-  lane_miss_fill_max: 30
+  lane_miss_fill_max: 120
   lane_miss_fill_window_seconds: 3600
   # A request that cannot get the per-job lock, or whose download does not finish, answers a
   # typed refusal inside these bounds; it is never left without a terminal reply.
@@ -53,7 +54,8 @@ description: >
   discriminated by `operation`. A read GitHub answers HTTP 404 (a job log not
   cached, a missing run or workflow) terminalizes as a not_found result carrying
   the http_status and the name; the node raises only for transport failures and
-  5xx. List reads page inside the node up to the
+  5xx, except code_scanning_alerts, which answers those available=false with
+  reason transport_failure. List reads page inside the node up to the
   request's limit (at most 300) and say when they were cut; job_log_tail keeps
   at most 64 KiB of the log's end, or with offset_bytes or step a window of at
   most 64 KiB from that offset of the log or of the named step's region;
@@ -78,8 +80,9 @@ description: >
   cache, or on a miss downloads that one job's log into the cache and returns it
   (OMN-23308).
   Missing ranges and uncached step metadata remain misses; a partial cached
-  answer is never represented as a whole log. A github_job_logs/overlay.yaml
-  under ONEX_SKILL_OVERLAY_ROOTS can set root and ttl_seconds. Shared gateway
+  answer is never represented as a whole log. A settings-store record of
+  github_job_logs, else a github_job_logs/overlay.yaml under
+  ONEX_SKILL_OVERLAY_ROOTS, can set the job_log_cache fields. Shared gateway
   replicas require the same persistent root. Downloads are streamed to private
   files under a per-job lock and atomically published only when complete;
   length and SHA-256 are checked on reads. Quota headers are retained without

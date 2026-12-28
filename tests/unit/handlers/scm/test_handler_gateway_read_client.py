@@ -11,15 +11,27 @@ never comes is a typed refusal, never a ``gh`` read.
 from __future__ import annotations
 
 import contextlib
-from collections.abc import AsyncIterator
+import json
+import time
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
+from pydantic import SecretStr
 
 from omnimarket.delegated_test_loop import lane_bus
+from omnimarket.handlers.github_app_installation_token import (
+    TOKEN_CACHE,
+    MintedToken,
+    ModelGithubIdentityChoice,
+)
+from omnimarket.handlers.github_usage_log import record_github_call
 from omnimarket.handlers.scm import handler_gateway_read_client
 from omnimarket.handlers.scm.handler_gateway_read_client import (
     GatewayReadError,
+    HandlerGatewayReadClient,
+    read_in_process,
     read_over_bus,
 )
 from omnimarket.nodes.node_github_repo_gateway_effect.models.model_gateway_io import (
@@ -33,6 +45,10 @@ from tests.unit.handlers.scm.test_onex_scm_command import GATEWAY, HEAD, MOVED, 
 pytestmark = pytest.mark.unit
 
 REPO = "OmniNode-ai/omnimarket"
+_CONTRACT = (
+    Path(lane_bus.__file__).resolve().parents[1]
+    / "nodes/node_github_repo_gateway_effect/contract.yaml"
+)
 
 
 def _install(monkeypatch: pytest.MonkeyPatch, bus: FakeBus) -> list[str | None]:
@@ -158,3 +174,101 @@ async def test_a_token_that_resolves_is_seen_from_inside_a_running_event_loop(
     monkeypatch.setenv("GITHUB_TOKEN", "test-token-not-a-secret")
 
     assert handler_gateway_read_client._token_resolves()
+
+
+_APP_TOKEN = "app-token-not-a-secret"
+_PERSONAL_TOKEN = "personal-token-not-a-secret"
+
+
+@pytest.fixture
+def sent_tokens(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[list[str]]:
+    """The tokens in-process reads are sent with, through the gateway's real resolver.
+
+    The reader App's token is seeded into the resolver's own cache, so nothing is
+    minted; each stubbed dispatch writes one usage row under ``tmp_path``.
+    """
+    sent: list[str] = []
+
+    def dispatch(request: ModelGithubGatewayRequest, transport: str) -> object:
+        sent.append(transport)
+        record_github_call(
+            method="POST",
+            path="/graphql",
+            status=200,
+            headers=None,
+            transport="graphql",
+        )
+        return ModelMergedPrResult(
+            repo=request.repo,
+            pr_number=77,
+            merged=True,
+            state="MERGED",
+            head_ref="topic",
+            base_ref="dev",
+            head_sha=HEAD,
+            merge_commit_sha=MOVED,
+        )
+
+    monkeypatch.setenv("GITHUB_TOKEN", _PERSONAL_TOKEN)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setattr(
+        handler_gateway_read_client, "RealGitHubReadTransport", lambda token: token
+    )
+    monkeypatch.setattr(handler_gateway_read_client, "dispatch_typed", dispatch)
+    app = ModelGithubIdentityChoice.from_contract(_CONTRACT).app
+    TOKEN_CACHE.clear()
+    TOKEN_CACHE.get(
+        (app.app_id_secret, app.installation_id_secret, "omninode-ai", "*"),
+        lambda: MintedToken(SecretStr(_APP_TOKEN), time.time() + 3600),
+        600,
+    )
+    yield sent
+    TOKEN_CACHE.clear()
+
+
+def _merged_pr() -> ModelGithubGatewayRequest:
+    return ModelGithubGatewayRequest(
+        operation=EnumGithubGatewayOperation.MERGED_PR, repo=REPO, pr_number=77
+    )
+
+
+def test_reader_app_token_is_sent_by_the_read_client(sent_tokens: list[str]) -> None:
+    HandlerGatewayReadClient().read(_merged_pr())
+
+    assert sent_tokens == [_APP_TOKEN]
+
+
+async def test_reader_app_token_is_sent_from_inside_a_running_event_loop(
+    sent_tokens: list[str],
+) -> None:
+    read_in_process(_merged_pr())
+
+    assert sent_tokens == [_APP_TOKEN]
+
+
+def test_reader_app_leaves_a_personal_operation_on_the_personal_token(
+    sent_tokens: list[str],
+) -> None:
+    read_in_process(
+        ModelGithubGatewayRequest(
+            operation=EnumGithubGatewayOperation.BRANCH_PROTECTION,
+            repo=REPO,
+            branch="dev",
+        )
+    )
+
+    assert sent_tokens == [_PERSONAL_TOKEN]
+
+
+def test_reader_app_call_is_attributed_to_the_calling_node_and_operation(
+    sent_tokens: list[str], tmp_path: Path
+) -> None:
+    # A caller whose frame reads as a node module, as dod_verify's does.
+    caller: dict[str, Any] = {"__name__": "omnimarket.nodes.node_dod_verify.x"}
+    exec("def call(read, request):\n    return read(request)", caller)
+
+    caller["call"](read_in_process, _merged_pr())
+
+    [log] = (tmp_path / "omni" / "gh-usage").glob("*.jsonl")
+    row = json.loads(log.read_text().splitlines()[-1])
+    assert (row["node"], row["operation"]) == ("node_dod_verify", "merged_pr")

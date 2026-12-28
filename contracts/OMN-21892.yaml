@@ -75,7 +75,7 @@ dod_evidence:
           trap 'rm -rf "$probe_dir"' EXIT;
           runtime_bin="$(uv run --locked python -c 'import sys; from pathlib import Path; print(Path(sys.executable).parent)')";
           printf '%s' '{"host": "probe-host", "docker_ps": "{\"Names\": \"probe-a-1\", \"State\": \"running\", \"Labels\": \"com.docker.compose.project=probe\"}\n{\"Names\": \"probe-b-1\", \"State\": \"running\", \"Labels\": \"com.docker.compose.project=probe\"}", "declarations": [{"host": "probe-host", "lane": "probe-lane", "compose_project": "probe", "application_container_budget": 1}]}' > "$probe_dir/input.json";
-          env ONEX_LANE=omn21892-deploy-probe "$runtime_bin/onex" node node_lane_container_budget_compute --input "$probe_dir/input.json" --state-root "$probe_dir/state" --backend event_bus=inmemory --timeout 30 --output receipt --omnibase-path "$PWD" > "$probe_dir/receipt.json";
+          env ONEX_LANE=omn21892-deploy-probe "$runtime_bin/python" -m omnibase_core.cli.cli_commands node node_lane_container_budget_compute --input "$probe_dir/input.json" --state-root "$probe_dir/state" --backend event_bus=inmemory --timeout 30 --output receipt --omnibase-path "$PWD" > "$probe_dir/receipt.json";
           uv run --locked python -c '
           import json
           import sys

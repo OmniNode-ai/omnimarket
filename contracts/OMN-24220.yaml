@@ -3,7 +3,8 @@ ticket_id: OMN-24220
 title: Declare a resource-limited machine slice and a request path to refresh the h051 stability lane
 summary: node_host_installer_net_units installs a systemd slice declared as data and reads its limits back, and node_stability_lane_refresh_effect answers refresh requests read from the bus through a serve tick that the host registry installs as a timer unit, so a collaborator's login requests a refresh that the operator account runs. This contract binds the evidence so dod-verify can judge the pull request that adds them.
 delivers:
-- AC5
+- AC2
+- AC3
 is_seam_ticket: true
 interface_change: true
 interfaces_touched:
@@ -41,7 +42,7 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_host_installer_net_units/test_host_net_units_slice.py -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn24220-serve-chain
-  description: Runs the serve tick tests over in-memory reader and publisher fakes. The golden pass publishes pin-accepted then completed under one correlation id and writes the unit heartbeat; the error passes end on the failed or refused topic with the runner never called for a dev tag or a differing set; a named break (a dropped terminal event) turns the golden assertion red. Absent at the merge base, so the command fails there.
+  description: Runs the serve tick tests over in-memory reader and publisher fakes. The golden pass publishes pin-accepted then completed under one correlation id and writes the unit heartbeat; the a requested dev tag, sha or branch and a differing set end on the refused topic under the request id with the runner never called; a bad payload ends on the failed topic; a named break (a dropped terminal event) turns the golden assertion red. Absent at the merge base, so the command fails there.
   source: manual
   binds_ac:
   - AC2

@@ -14,14 +14,28 @@ from omnimarket.nodes.node_compaction_loss_compute.models.model_compaction_loss 
     ModelLossExpected,
     ModelMustCarryItem,
 )
+from omnimarket.nodes.node_compaction_loss_compute.models.model_compaction_restore import (
+    EnumRestoreStatus,
+    ModelCompactionRestoredEvent,
+    ModelCompactionRestoreLedgerRow,
+    ModelCompactionRestoreMeasured,
+    ModelCompactionRestoreOverlay,
+    ModelCompactionRestoreRequest,
+)
 
 __all__ = [
     "EnumMustCarryKind",
+    "EnumRestoreStatus",
     "ModelCompactionLossRequest",
     "ModelCompactionLossResult",
     "ModelCompactionLossWeights",
     "ModelCompactionPairs",
     "ModelCompactionPairsRequest",
+    "ModelCompactionRestoreLedgerRow",
+    "ModelCompactionRestoreMeasured",
+    "ModelCompactionRestoreOverlay",
+    "ModelCompactionRestoreRequest",
+    "ModelCompactionRestoredEvent",
     "ModelKindRecall",
     "ModelLossEvalCase",
     "ModelLossExpected",

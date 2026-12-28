@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_pr_landing_worker_release_effect
+version: 1.0.0
+description: Release a landing worker lease under one idempotent key and discard a worker result.
+pack: pr_lifecycle
+node_role: effect
+display_name: PR Landing Worker Release Effect
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_pr_landing_worker_release_effect: omnimarket.nodes.node_pr_landing_worker_release_effect
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: database_write
+dependencies: []
+authors:
+- OmniNode Platform Team
+license: MIT
+tags:
+- effect
+- pr-landing
+- worker-release

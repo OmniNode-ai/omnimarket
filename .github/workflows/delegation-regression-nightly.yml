@@ -156,15 +156,17 @@ name: Delegation Regression (nightly)
 # note names all three readers, so the gap cannot be deleted without a test edit.
 # The pinned Delegation Health Check also admits a dispatched run only on a title
 # naming the stability lane, so a dispatch of this file never clears it until
-# that reader's config and the caller pin move; the scheduled run is the only
-# source that can. tests/test_delegation_nightly_placement.py asserts the
-# `lane=dev` title.
+# that reader's config and the caller pin move. With no scheduled run here
+# (OMN-22949, below), this file gives that reader no new verdict.
+# tests/test_delegation_nightly_placement.py asserts the `lane=dev` title.
 run-name: Delegation Regression (nightly) lane=dev
 
+# NO SCHEDULE (OMN-22949). This repository is public and the lab runner groups
+# take no public repository, so a scheduled run of this file could never start.
+# The daily run of the golden-task corpus is delegation-regression-lab.yml in the
+# private CI overlay repository. Restore no `schedule:` here; the routing scan
+# refuses a scheduled job of a public repository that is not on a hosted runner.
 on:
-  schedule:
-    # 07:30 UTC nightly — after the dev/stability redeploy window settles.
-    - cron: '30 7 * * *'
   workflow_dispatch:
 
 permissions:

@@ -30,18 +30,12 @@ The order the rows are applied in:
 7. Every other observation must name the row's head (the head-match drop
    rule), and a snapshot must be newer by the ordering key (row 2, F2).
 
-Row bookkeeping: ``seq`` advances by one on every applied row;
-``state_entry_generation`` advances, and ``entered_state_at`` is taken from
-the observation, whenever the state, the head or the episode changes (R2b).
-The row's in-row outbox takes every intent, and a disarm removes an unsent
-arm of the product PR while an arm removes an unsent disarm (F6). ``armed`` is
-set when the arm intent is written and cleared when the disarm is (R4).
-
-A snapshot that leaves the row draft or held, or on a new head, while it is
-armed always writes a disarm: the row model refuses an armed draft or held
-row (P1), and F3 and R4 both say the arm goes. The only row where that adds
-an intent the table does not list is a reopen (row 3) whose snapshot reads a
-draft or hold on an armed row.
+Each applied row increments seq. Changes to state, head or episode advance
+state_entry_generation and set entered_state_at from the observation (R2b).
+The outbox cancels opposite unsent arm and disarm intents (F6). Drafts,
+holds and head changes disarm even on reopen (P1, F3, R4). A pre-write
+gate refusal clears the pending arm and schedules a new read. It sends
+no disarm because GitHub never received the mutation.
 
 Decisions for inputs the table does not cover (``open_rows`` in the fixture)
 drop the observation and leave the escalation to the completion bound, never
@@ -213,7 +207,7 @@ def _decide(row: ModelPrLandingState, obs: ModelPrLandingObservation) -> _Step:
     if kind in (_K.COMPANION_CONFLICTING, _K.COMPANION_CLOSED):
         return _companion_open_fact(row, obs)
     if kind is _K.MERGED:
-        return _Move("merged", _S.MERGED, _seq_changes(row, obs))
+        return _Move("merged", _S.MERGED, _merged_changes(row, obs))
     if kind is _K.CLOSED:
         if not _newer(row, obs):
             return _Drop("2", "closed not newer by the ordering key")
@@ -244,6 +238,11 @@ def _decide(row: ModelPrLandingState, obs: ModelPrLandingObservation) -> _Step:
         return _verdict(row, obs)
     if kind is _K.ARMED_CONFIRMED and row.state is _S.READY:
         return _Move("armed_confirmed", _S.ARMED)
+    if kind is _K.GATE_WITHHELD and row.state is _S.READY and row.armed is not None:
+        # The writer refused before mutation. Recheck this head after the poll
+        # interval, without disarming GitHub or retrying the original command.
+        read = _intent(row, _I.GITHUB_READ_HEAD_CHECKS, detail=_POLL)
+        return _Move("gate_withheld", _S.CHECKS_PENDING, {"armed": None}, (read,))
     if kind is _K.DISARMED and row.state is _S.ARMED:
         return _Move("disarmed", _S.CHECKS_PENDING, {"armed": None})
     return _Drop(DROP_NO_ROW, f"no row for {kind} in {row.state}")
@@ -261,7 +260,7 @@ def _closed_episode(row: ModelPrLandingState, obs: ModelPrLandingObservation) ->
         trigger = CLOSED_EPISODE_TRIGGERS["16"]
         return _Move(trigger, _S.CLOSED, _record_companion_merged(obs))
     if kind is _K.MERGED:
-        changes = {**_seq_changes(row, obs), "episode": row.episode + 1}
+        changes = {**_merged_changes(row, obs), "episode": row.episode + 1}
         return _Move(CLOSED_EPISODE_TRIGGERS["41"], _S.MERGED, changes)
     if kind is _K.BOUND_EXPIRED:
         return _Drop("43", "no completion bound in CLOSED")
@@ -520,12 +519,13 @@ def _in_flight(row: ModelPrLandingState, obs: ModelPrLandingObservation) -> bool
     )
 
 
-def _seq_changes(
+def _merged_changes(
     row: ModelPrLandingState, obs: ModelPrLandingObservation
 ) -> dict[str, Any]:
-    if _newer(row, obs):
-        return {"source_seq": obs.source_seq}
-    return {}
+    """Only a newer PR snapshot can supply a different head at merge."""
+    if not _newer(row, obs):
+        return {}
+    return {"source_seq": obs.source_seq, "head_sha": obs.head_sha or row.head_sha}
 
 
 def _read_flags(
@@ -558,7 +558,8 @@ def _snapshot_move(
         "draft": draft,
         "held": held,
     }
-    if obs.ticket_ids:
+    # A full PR snapshot can remove the last ticket. Sparse prompts may omit it.
+    if obs.ticket_ids or (obs.draft is not None and obs.held is not None):
         changes["ticket_ids"] = obs.ticket_ids
     new_head = obs.head_sha is not None and obs.head_sha != row.head_sha
     if new_head:
@@ -678,23 +679,21 @@ def _intent(
     )
 
 
+_CANCELS = {
+    _I.GITHUB_DISARM: _PRODUCT_ARMS,
+    **{kind: frozenset({_I.GITHUB_DISARM}) for kind in _PRODUCT_ARMS},
+}
+
+
 def _enqueue(
     outbox: tuple[ModelPrLandingIntent, ...], intents: Iterable[ModelPrLandingIntent]
 ) -> tuple[ModelPrLandingIntent, ...]:
-    """F6: a disarm removes an unsent arm of the product PR, and an arm a disarm."""
+    """F6: opposing intents cancel only unsent commands for the product PR."""
     queued = list(outbox)
     for new in intents:
-        if new.target_pr is None and new.kind is _I.GITHUB_DISARM:
+        if new.target_pr is None and (cancel := _CANCELS.get(new.kind)):
             queued = [
-                q
-                for q in queued
-                if not (q.target_pr is None and q.kind in _PRODUCT_ARMS)
-            ]
-        elif new.target_pr is None and new.kind in _PRODUCT_ARMS:
-            queued = [
-                q
-                for q in queued
-                if not (q.target_pr is None and q.kind is _I.GITHUB_DISARM)
+                q for q in queued if q.target_pr is not None or q.kind not in cancel
             ]
         queued.append(new)
     return tuple(queued)
@@ -714,7 +713,13 @@ def _apply(
     if entered:
         data["state_entry_generation"] = row.state_entry_generation + 1
         data["entered_state_at"] = obs.observed_at
-    data["outbox"] = _enqueue(row.outbox, move.intents)
+    queued = row.outbox
+    if obs.kind is _K.GATE_WITHHELD:
+        # A fresh PR read may revoke authorization before the command is sent.
+        queued = tuple(
+            i for i in queued if i.target_pr is not None or i.kind not in _PRODUCT_ARMS
+        )
+    data["outbox"] = _enqueue(queued, move.intents)
     return ModelPrLandingState.model_validate(data)
 
 

@@ -23,6 +23,8 @@ capabilities:
   side_effect_class: read_write
 dependencies:
 - pydantic>=2.0
+- omnibase_infra
+- omnibase-spi
 authors:
 - OmniNode Platform Team
 license: MIT

@@ -3,6 +3,10 @@ ticket_id: OMN-23153
 title: One exact UTC daily receipt compares the ledger table with the accepted-row topic only, and a row planted in the projection alone turns it red
 summary: The work-ledger projection node gains a pure daily receipt. For a UTC day it lists the table rows and the accepted-row topic rows, reports missing, extra and mismatched, reads red on one row planted in the projection alone, carries the verb comparison, and takes its fixed cutoff and 10 minute close from the node contract.
 is_seam_ticket: false
+delivers:
+- AC1
+- AC2
+- AC3
 interface_change: false
 interfaces_touched: []
 requirements:

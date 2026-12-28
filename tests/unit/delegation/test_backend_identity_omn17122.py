@@ -16,18 +16,18 @@ from omnibase_core.models.delegation.wire import (
 from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
     handler_delegation_routing as routing,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    HandlerRoutingIntent,
-)
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_delegation_config import (
     parse_delegation_config_yaml,
+)
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("stub_provider_quota_reader")]
 
 
 @pytest.fixture
-def handler(monkeypatch: pytest.MonkeyPatch) -> HandlerRoutingIntent:
+def handler(monkeypatch: pytest.MonkeyPatch) -> RoutingIntentDecider:
     config = parse_delegation_config_yaml(
         """
         tiers:
@@ -68,14 +68,14 @@ def handler(monkeypatch: pytest.MonkeyPatch) -> HandlerRoutingIntent:
     monkeypatch.setattr(routing, "_load_bifrost_endpoints", lambda: backends)
     monkeypatch.setattr(routing, "_backend_secret_available", lambda _backend: True)
     # Isolate unrelated DB readers while exercising the contract's real handler.
-    from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
-        handler_routing_intent as consumer,
+    from omnimarket.nodes.node_delegation_routing_reducer import (
+        routing_intent_decider as consumer,
     )
 
     monkeypatch.setattr(consumer, "resolve_tenant_overlay_db", lambda: None)
     monkeypatch.setattr(consumer, "resolve_dod_outcome_reader", lambda: None)
     monkeypatch.setattr(consumer, "resolve_eval_line_reader", lambda: None)
-    return HandlerRoutingIntent()
+    return RoutingIntentDecider()
 
 
 def _intent(
@@ -98,10 +98,10 @@ def _intent(
 
 
 def test_same_model_on_different_backend_rungs_has_distinct_identity(
-    handler: HandlerRoutingIntent,
+    handler: RoutingIntentDecider,
 ) -> None:
-    primary = handler.handle(_intent())
-    secondary = handler.handle(_intent(excluded_backend_refs=("local-primary",)))
+    primary = handler.decide(_intent())
+    secondary = handler.decide(_intent(excluded_backend_refs=("local-primary",)))
 
     assert primary.selected_model == secondary.selected_model == "shared-local-model"
     assert primary.selected_backend_ref == "local-primary"
@@ -112,12 +112,12 @@ def test_same_model_on_different_backend_rungs_has_distinct_identity(
 
 @pytest.mark.parametrize("backend_ref", ["local-primary", "local-secondary"])
 def test_backend_identity_is_stable_across_requests_and_selection_paths(
-    handler: HandlerRoutingIntent, backend_ref: str
+    handler: RoutingIntentDecider, backend_ref: str
 ) -> None:
     excluded = ("local-primary",) if backend_ref == "local-secondary" else ()
-    automatic = handler.handle(_intent(excluded_backend_refs=excluded))
-    pinned = handler.handle(_intent(backend_id=backend_ref))
-    repeated = handler.handle(_intent(backend_id=backend_ref))
+    automatic = handler.decide(_intent(excluded_backend_refs=excluded))
+    pinned = handler.decide(_intent(backend_id=backend_ref))
+    repeated = handler.decide(_intent(backend_id=backend_ref))
 
     assert automatic.selected_backend_ref == pinned.selected_backend_ref == backend_ref
     assert automatic.selected_backend_id == pinned.selected_backend_id
@@ -126,7 +126,7 @@ def test_backend_identity_is_stable_across_requests_and_selection_paths(
 
 
 def test_tenant_overlay_identity_remains_tenant_qualified(
-    handler: HandlerRoutingIntent,
+    handler: RoutingIntentDecider,
 ) -> None:
     class TenantReader:
         def query(
@@ -146,11 +146,11 @@ def test_tenant_overlay_identity_remains_tenant_qualified(
             ]
 
     # Construct the same consumer with a protocol-conforming tenant DB reader.
-    tenant_handler = HandlerRoutingIntent(tenant_overlay_db=TenantReader())
+    tenant_handler = RoutingIntentDecider(tenant_overlay_db=TenantReader())
     first_tenant, second_tenant = str(uuid4()), str(uuid4())
-    first = tenant_handler.handle(_intent(tenant_id=first_tenant))
-    second = tenant_handler.handle(_intent(tenant_id=second_tenant))
-    platform = handler.handle(_intent())
+    first = tenant_handler.decide(_intent(tenant_id=first_tenant))
+    second = tenant_handler.decide(_intent(tenant_id=second_tenant))
+    platform = handler.decide(_intent())
 
     # Keep the previous tenant UUID derivation stable through this fix.
     assert first.selected_backend_id == uuid5(

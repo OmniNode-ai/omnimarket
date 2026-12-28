@@ -10,14 +10,12 @@ table of a scratch restore matches the manifest. Any other end is a typed outcom
 
 from __future__ import annotations
 
-from omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_snapshot import (
-    host_key,
-)
 from omnimarket.nodes.node_work_ledger_copy_effect.models import (
     EnumDailyOutcome,
     ModelDailyRequest,
     ModelDailyResult,
     find_mismatches,
+    host_key,
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.protocols import (
     CopyStepError,

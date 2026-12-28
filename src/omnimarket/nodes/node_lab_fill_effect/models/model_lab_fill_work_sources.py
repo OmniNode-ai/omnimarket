@@ -33,7 +33,7 @@ class ModelLabFillWorkSource(BaseModel):
 
 
 class ModelLabFillProjectionSource(BaseModel):
-    """A bus source: the snapshot topic of a projection, the bound on its pass's ``as_of`` and the read window."""
+    """A bus source: the snapshot topic of a projection, the bound on its pass's ``as_of`` and on one read of it."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 

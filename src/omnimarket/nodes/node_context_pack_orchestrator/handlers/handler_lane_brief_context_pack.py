@@ -3,11 +3,13 @@
 """Build the lane-brief context pack: seven tiers, each inside its own budget, one hash, every rung recorded.
 
 Six tiers are read by code and never call a model: graph answers and tests and required CI contexts through
-injected readers (the graph query nodes, the repository), review findings from the posted review text (whole,
+injected readers (the graph query nodes, the repository; the graph answers also carry the request's Enola part
+reading as file and line ranges), review findings from the posted review text (whole,
 never cut: one that outgrows its budget refuses the pack), the files to touch, the lane history from the
 ledger rows that name the ticket or a file, and the risks from ``lane_brief_risks.yaml``. The exemplar is
-model-selected: the rungs run local first, then GLM, then Sonnet, and each fallback is recorded on the pack
-with the rung and why. A choice a rung makes is checked against the candidates it was given: a path that is
+model-selected: the rungs run local first, then GLM, and each fallback is recorded on the pack
+with the rung and why. Sonnet closes the chain and is never called: a judgement tier is never assembled by a
+Claude rung, so a walk that reaches it refuses the pack before the pack hash is computed. A choice a rung makes is checked against the candidates it was given: a path that is
 not a candidate, or an excerpt the file never held, falls back like a failed call.
 """
 
@@ -22,6 +24,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from omnimarket.enums.enum_lane_brief_tier import (
+    CLAUDE_LANE_BRIEF_RUNGS,
     EnumLaneBriefRung,
     EnumLaneBriefTier,
     EnumLaneBriefTierMode,
@@ -56,6 +59,25 @@ _REQUIRED_RISK_CLASSES = frozenset(
 
 class LaneBriefContextRefusedError(ValueError):
     """The pack is refused: a tier, a reader, a rung, a budget or the profile is missing or wrong."""
+
+
+class LaneBriefClaudeRungRefusedError(LaneBriefContextRefusedError):
+    """A judgement tier would have been assembled by a Claude rung; no pack is hashed or returned."""
+
+    def __init__(
+        self,
+        tier: EnumLaneBriefTier,
+        rung: EnumLaneBriefRung,
+        attempts: Sequence[ModelLaneBriefRungAttempt],
+    ) -> None:
+        self.tier = tier
+        self.rung = rung
+        self.attempts = tuple(attempts)
+        fell_back = "; ".join(f"{a.rung.value}: {a.reason}" for a in self.attempts)
+        super().__init__(
+            f"tier {tier.value}: {rung.value} is a Claude rung and never assembles "
+            f"a judgement tier; every rung fell back before it: {fell_back}"
+        )
 
 
 class LaneBriefRungError(Exception):
@@ -130,6 +152,55 @@ def _lane_history(request: ModelLaneBriefContextRequest) -> str:
     )
 
 
+def _contract_ranges(request: ModelLaneBriefContextRequest) -> str:
+    """The contracts of the parts the named files work with, as ranges to read, never copied text.
+
+    A name the graph did not link and a named file it did not read are marked, so the worker
+    still reads them.
+    """
+    reading = request.contract_reading
+    if reading is None:
+        return (
+            "contracts of the parts: no Enola reading was supplied; "
+            "read what the named files import"
+        )
+    if reading.repo != request.repository:
+        raise LaneBriefContextRefusedError(
+            f"contract reading of {reading.repo}, the brief's files are in "
+            f"{request.repository}"
+        )
+    named = {
+        f.removeprefix("./").removeprefix(f"{request.repository}/"): None
+        for f in request.files_to_touch
+    }
+    ranges: dict[str, None] = {}
+    unlinked: dict[str, list[str]] = {}
+    for part in reading.parts:
+        if part.imported_by not in named:
+            continue
+        if part.linked:
+            # The path already says the module, so only the name itself is added.
+            symbol = part.name.rpartition(".")[2]
+            ranges[f"- {part.path}:{part.line}-{part.end_line} {symbol}"] = None
+        else:
+            unlinked.setdefault(part.name, []).append(part.imported_by)
+    lines = [
+        f"contracts of the parts the named files work with (Enola reading of "
+        f"{reading.repo} at {reading.sha}; read these ranges):",
+        *ranges,
+        *(
+            f"- NOT LINKED {name}, imported by {', '.join(files)}: read it"
+            for name, files in unlinked.items()
+        ),
+        *(
+            f"- NOT READ {path}: read what it imports"
+            for path in named
+            if path not in reading.files_read
+        ),
+    ]
+    return "\n".join(lines)
+
+
 def _fit(text: str, budget: int, what: str) -> str:
     if (tokens := _tokens(text)) > budget:
         raise ValueError(f"{what} needs {tokens} tokens, over its budget {budget}")
@@ -185,7 +256,9 @@ class HandlerLaneBriefContextPack:
         for spec in profile.tier_specs:
             rungs: tuple[ModelLaneBriefRungAttempt, ...] = ()
             if spec.mode is EnumLaneBriefTierMode.MODEL_SELECTED:
-                text, rungs = self._select_exemplar(request, spec.token_budget)
+                text, rungs = self._select_exemplar(
+                    request, spec.tier, spec.token_budget
+                )
             else:
                 text = self._read(spec.tier, request)
             if not text.strip():
@@ -239,10 +312,16 @@ class HandlerLaneBriefContextPack:
             raise LaneBriefContextRefusedError(
                 f"no reader is bound for tier {tier.value}"
             )
-        return reader.read(request)
+        text = reader.read(request)
+        if tier is EnumLaneBriefTier.GRAPH_ANSWERS:
+            return "\n".join(filter(None, (text.strip(), _contract_ranges(request))))
+        return text
 
     def _select_exemplar(
-        self, request: ModelLaneBriefContextRequest, budget: int
+        self,
+        request: ModelLaneBriefContextRequest,
+        tier: EnumLaneBriefTier,
+        budget: int,
     ) -> tuple[str, tuple[ModelLaneBriefRungAttempt, ...]]:
         if not request.exemplar_candidates:
             raise LaneBriefContextRefusedError(
@@ -251,6 +330,9 @@ class HandlerLaneBriefContextPack:
         by_path = {c.path: c.text for c in request.exemplar_candidates}
         attempts: list[ModelLaneBriefRungAttempt] = []
         for rung in self._rungs:
+            # Outside the try: the refusal is a ValueError and must not count as a fallback.
+            if rung.name in CLAUDE_LANE_BRIEF_RUNGS:
+                raise LaneBriefClaudeRungRefusedError(tier, rung.name, attempts)
             try:
                 choice = rung.select(request, request.exemplar_candidates)
                 self._check_choice(choice, by_path, budget)
@@ -289,6 +371,7 @@ class HandlerLaneBriefContextPack:
 
 __all__ = [
     "HandlerLaneBriefContextPack",
+    "LaneBriefClaudeRungRefusedError",
     "LaneBriefContextRefusedError",
     "LaneBriefRungError",
     "ModelLaneBriefRisk",

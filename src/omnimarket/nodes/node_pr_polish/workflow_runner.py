@@ -8,7 +8,7 @@ module owns that live path:
 
 - compile a bounded fixer worker using the dispatch-worker canary
 - execute that spec through the dispatch-worker execution effect
-- optionally publish the resulting delegation payload when Kafka is configured
+- send the resulting delegation request and wait for the coordinator's answer
 - persist ``result.json`` and dispatch artifacts under the run directory
 - run explicit-worktree local checks only when a worktree path is provided
 """
@@ -20,13 +20,21 @@ import json
 import os
 import re
 import subprocess
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TypedDict
+from typing import TypedDict, cast
 from uuid import uuid4
 
+from omnimarket.handlers.delegation_scenario_runtime import process_environment
+from omnimarket.handlers.handler_packaged_contract_loader import (
+    load_packaged_contract_section,
+)
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.handlers.scm.handler_gateway_read_client import (
     GatewayReadError,
     HandlerGatewayReadClient,
@@ -52,6 +60,9 @@ from omnimarket.nodes.node_dispatch_worker_execution_effect import (
 from omnimarket.nodes.node_dispatch_worker_execution_effect.handlers.handler_dispatch_worker_execution import (
     HandlerDispatchWorkerExecution,
 )
+from omnimarket.nodes.node_pr_polish.handlers.repair_requests import (
+    handle_repair_requests,
+)
 from omnimarket.nodes.node_pr_polish.models.model_pr_polish_completed_event import (
     ModelPrPolishCompletedEvent,
 )
@@ -64,8 +75,23 @@ from omnimarket.nodes.node_pr_polish.models.model_pr_polish_start_command import
 from omnimarket.nodes.node_pr_polish.models.model_pr_polish_state import (
     EnumPrPolishPhase,
 )
+from omnimarket.nodes.node_pr_polish.models.model_repair_request import (
+    ModelPrPolishSettings,
+    ModelRepairRequestBatch,
+    ModelRepairRequestOutcome,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
+_NODE = "node_pr_polish"
+
+
+def _timeout_s(name: str) -> int:
+    """The named time bound, in seconds, from the node's contract ``timeouts`` section (OMN-28038)."""
+    timeouts = cast(
+        "Mapping[str, int]", load_packaged_contract_section(_NODE, "timeouts")
+    )
+    return int(timeouts[name])
+
 
 _PRECOMMIT_OUTPUT_TAIL_CHARS = 4000
 
@@ -104,6 +130,7 @@ class RepairDispatchEvidence(TypedDict):
     repair_workers_rejected: int
     repair_workers_failed: int
     delegation_publish_status: str
+    repair_failure: str
 
 
 def run_live_pr_polish(
@@ -149,15 +176,26 @@ def run_live_pr_polish(
                 started_at=started_at,
             )
         payload["repair_worker_dispatch"] = dispatch_evidence
+        repair_failure = dispatch_evidence["repair_failure"]
+        final_phase = (
+            EnumPrPolishPhase.FAILED if repair_failure else EnumPrPolishPhase.DONE
+        )
+        final_state = "FAILED" if repair_failure else "COMPLETE"
+        if repair_failure:
+            payload["error_message"] = repair_failure
 
         if not command.worktree_path:
-            phase_results = _delegated_phase_results(command)
+            phase_results = _delegated_phase_results(command, repair_failure)
             payload["phase_results"] = phase_results
-            payload["push_status"] = "deferred_to_repair_worker"
-            payload["auto_merge_status"] = "deferred_to_repair_worker"
+            deferred = (
+                "not_delegated" if repair_failure else "deferred_to_repair_worker"
+            )
+            payload["push_status"] = deferred
+            payload["auto_merge_status"] = deferred
             completed = ModelPrPolishCompletedEvent(
                 correlation_id=command.correlation_id,
-                final_phase=EnumPrPolishPhase.DONE,
+                final_phase=final_phase,
+                error_message=repair_failure or None,
                 started_at=started_at,
                 completed_at=datetime.now(tz=UTC),
                 pr_number=command.pr_number,
@@ -185,7 +223,7 @@ def run_live_pr_polish(
             )
             payload.update(
                 {
-                    "final_state": "COMPLETE",
+                    "final_state": final_state,
                     "worktree_path": None,
                     "completed_at": completed.completed_at.isoformat(),
                 }
@@ -198,7 +236,7 @@ def run_live_pr_polish(
         expected_branch = _resolve_pr_head_branch(command.repo, command.pr_number)
         branch_before = _git_stdout(
             ["git", "-C", str(worktree), "rev-parse", "--abbrev-ref", "HEAD"],
-            timeout=15,
+            timeout=_timeout_s("git_read_s"),
         )
         if branch_before != expected_branch:
             if command.dry_run:
@@ -207,11 +245,11 @@ def run_live_pr_polish(
                 )
             _run_checked(
                 ["git", "-C", str(worktree), "checkout", expected_branch],
-                timeout=30,
+                timeout=_timeout_s("git_checkout_s"),
             )
         branch_after = _git_stdout(
             ["git", "-C", str(worktree), "rev-parse", "--abbrev-ref", "HEAD"],
-            timeout=15,
+            timeout=_timeout_s("git_read_s"),
         )
         if branch_after != expected_branch:
             raise RuntimeError(
@@ -219,7 +257,11 @@ def run_live_pr_polish(
             )
 
         if not command.dry_run:
-            _run_checked(["pre-commit", "install"], cwd=worktree, timeout=60)
+            _run_checked(
+                ["pre-commit", "install"],
+                cwd=worktree,
+                timeout=_timeout_s("pre_commit_install_s"),
+            )
         phase_results = _run_market_polish_phases(
             command,
             worktree=worktree,
@@ -234,13 +276,13 @@ def run_live_pr_polish(
             push_branch = _resolve_pr_head_branch(command.repo, command.pr_number)
             _run_checked(
                 ["git", "-C", str(worktree), "push", "origin", f"HEAD:{push_branch}"],
-                timeout=300,
+                timeout=_timeout_s("git_push_s"),
             )
             payload["push_status"] = "pushed"
             payload["push_branch"] = push_branch
             local_sha = _git_stdout(
                 ["git", "-C", str(worktree), "rev-parse", "HEAD"],
-                timeout=15,
+                timeout=_timeout_s("git_read_s"),
             )
             remote_sha = _resolve_pr_head_sha(command.repo, command.pr_number)
             payload["local_head_sha"] = local_sha
@@ -258,7 +300,8 @@ def run_live_pr_polish(
 
         completed = ModelPrPolishCompletedEvent(
             correlation_id=command.correlation_id,
-            final_phase=EnumPrPolishPhase.DONE,
+            final_phase=final_phase,
+            error_message=repair_failure or None,
             started_at=started_at,
             completed_at=datetime.now(tz=UTC),
             pr_number=command.pr_number,
@@ -284,7 +327,7 @@ def run_live_pr_polish(
         )
         payload.update(
             {
-                "final_state": "COMPLETE",
+                "final_state": final_state,
                 "worktree_path": str(worktree),
                 "expected_branch": expected_branch,
                 "actual_branch": branch_after,
@@ -357,6 +400,7 @@ def _skipped_repair_dispatch_evidence() -> RepairDispatchEvidence:
         "repair_workers_rejected": 0,
         "repair_workers_failed": 0,
         "delegation_publish_status": _SKIPPED_REPAIR_DISPATCH_STATUS,
+        "repair_failure": "",
     }
 
 
@@ -455,8 +499,14 @@ def _prepare_repair_worker_dispatch(
         )
     )
 
-    publish_status, published_count = _publish_delegation_payloads(
-        execution_result.delegation_payloads
+    answer = _send_repair_requests(execution_result.delegation_payloads)
+    unbuilt = "; ".join(
+        outcome.error for outcome in execution_result.outcomes if outcome.error
+    )
+    repair_failure = answer.failure or (
+        f"repair request could not be built: {unbuilt}"
+        if execution_result.total_failed
+        else ""
     )
     return {
         "dispatch_worker_command_path": str(command_path),
@@ -466,16 +516,17 @@ def _prepare_repair_worker_dispatch(
         "delegation_payloads_path": str(payloads_path),
         "dispatch_receipt_dir": str(receipt_dir),
         "repair_worker_payloads_prepared": execution_result.total_delegated,
-        "repair_workers_dispatched": published_count,
+        "repair_workers_dispatched": answer.requests_sent,
         "repair_workers_skipped": execution_result.total_skipped,
         "repair_workers_rejected": execution_result.total_rejected,
         "repair_workers_failed": execution_result.total_failed,
-        "delegation_publish_status": publish_status,
+        "delegation_publish_status": answer.status,
+        "repair_failure": repair_failure,
     }
 
 
 def _delegated_phase_results(
-    command: ModelPrPolishStartCommand,
+    command: ModelPrPolishStartCommand, repair_failure: str
 ) -> list[dict[str, object]]:
     dispatch_status = (
         "dry_run_dispatch_spec_compiled"
@@ -484,6 +535,8 @@ def _delegated_phase_results(
     )
     if command.no_push and not command.dry_run:
         dispatch_status = "dispatch_spec_compiled_no_push"
+    if repair_failure:
+        dispatch_status = "repair_request_failed"
     return [
         {"phase": "resolve_conflicts", "status": dispatch_status},
         {"phase": "fix_ci", "status": dispatch_status},
@@ -535,35 +588,51 @@ def _resolve_workspace_root() -> Path:
     return _REPO_ROOT.parent
 
 
-def _publish_delegation_payloads(
-    payloads: Sequence[ModelDispatchWorkerDelegationPayload],
-) -> tuple[str, int]:
+def _send_repair_requests(
+    payloads: tuple[ModelDispatchWorkerDelegationPayload, ...],
+) -> ModelRepairRequestOutcome:
+    """Send each payload and wait, or say why nothing could be sent."""
     if not payloads:
-        return "skipped_no_payloads", 0
+        return ModelRepairRequestOutcome(status="skipped_no_payloads")
     if os.environ.get("ONEX_PR_POLISH_DISABLE_DELEGATION_PUBLISH"):
-        return "skipped_disabled", 0
+        return _not_sent(
+            "skipped_disabled", "ONEX_PR_POLISH_DISABLE_DELEGATION_PUBLISH is set"
+        )
+    environment = process_environment().get("ONEX_ENVIRONMENT")
+    if not environment:
+        return _not_sent("skipped_no_environment", "ONEX_ENVIRONMENT is not set")
     if not os.environ.get("KAFKA_BOOTSTRAP_SERVERS"):
-        return "skipped_no_kafka_bootstrap", 0
+        return _not_sent(
+            "skipped_no_kafka_bootstrap", "KAFKA_BOOTSTRAP_SERVERS is not set"
+        )
+    try:
+        settings = load_store_setting(_NODE, ModelPrPolishSettings)
+    except NodeOverlayError as exc:
+        return _not_sent(
+            "skipped_no_wait_setting",
+            f"setting {_NODE} delegation_answer_wait_seconds is not readable: {exc}",
+        )
+    event_bus = cast(
+        "Mapping[str, object]", load_packaged_contract_section(_NODE, "event_bus")
+    )
+    batch = ModelRepairRequestBatch.model_validate(
+        {
+            "payloads": payloads,
+            "config": event_bus["request_response"],
+            "environment": environment,
+            "wait_seconds": settings.delegation_answer_wait_seconds,
+        }
+    )
+    from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka
 
-    async def _publish() -> int:
-        from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka
+    bus = EventBusKafka.default()
+    return asyncio.run(handle_repair_requests(batch, bus))
 
-        bus = EventBusKafka.default()
-        await bus.start()
-        try:
-            for payload in payloads:
-                await bus.publish(
-                    payload.topic,
-                    key=None,
-                    value=json.dumps(payload.payload).encode(),
-                    headers=None,
-                )
-        finally:
-            await bus.close()
-        return len(payloads)
 
-    published = asyncio.run(_publish())
-    return f"published:{published}", published
+def _not_sent(status: str, reason: str) -> ModelRepairRequestOutcome:
+    return ModelRepairRequestOutcome(
+        status=status, failure=f"repair request not sent: {reason}"
+    )
 
 
 def _resolve_worktree_path(command: ModelPrPolishStartCommand) -> Path:
@@ -580,7 +649,7 @@ def _resolve_worktree_path(command: ModelPrPolishStartCommand) -> Path:
     output = _run_checked(
         ["git", "worktree", "list", "--porcelain"],
         cwd=_REPO_ROOT,
-        timeout=15,
+        timeout=_timeout_s("git_read_s"),
     )
     for block in output.split("\n\n"):
         raw_path = ""
@@ -617,7 +686,7 @@ def _run_market_polish_phases(
     else:
         unmerged = _git_stdout(
             ["git", "-C", str(worktree), "diff", "--name-only", "--diff-filter=U"],
-            timeout=30,
+            timeout=_timeout_s("git_read_s"),
         )
         if unmerged:
             raise RuntimeError(
@@ -691,7 +760,7 @@ def _run_precommit_all_files(worktree: Path) -> None:
         capture_output=True,
         text=True,
         check=False,
-        timeout=1800,
+        timeout=_timeout_s("polish_phase_s"),
     )
     if proc.returncode == 0:
         return
@@ -797,7 +866,7 @@ def _resolve_pr_node_id(repo: str, pr_number: int) -> str:
             "id",
         ],
         cwd=_REPO_ROOT,
-        timeout=30,
+        timeout=_timeout_s("gh_read_s"),
     )
     try:
         payload = json.loads(output)
@@ -833,7 +902,7 @@ def _enable_auto_merge(repo: str, pr_number: int) -> None:
             f"query={graphql}",
         ],
         cwd=_REPO_ROOT,
-        timeout=30,
+        timeout=_timeout_s("gh_graphql_s"),
     )
 
 

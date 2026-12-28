@@ -9,8 +9,9 @@ runtime's ``state_io`` dispatch seam loads the ``projector``-keyed row before
 database call of any kind — its module imports no database driver.
 
 The panel's binding (which overlay entry governs this fold) comes from the node's
-overlay, loaded lazily; the subscribed topic comes from the node's contract, read
-lazily at first call. A key mismatch writes nothing.
+overlay, loaded lazily, or from the contract's ``default_panel`` when the process
+supplies no overlay at all; the subscribed topic comes from the node's contract,
+read lazily at first call. A key mismatch writes nothing.
 """
 
 from __future__ import annotations
@@ -24,7 +25,10 @@ from typing import Any, Literal
 
 import yaml
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayNotFoundError,
+    load_structured_overlay,
+)
 from omnimarket.models.work_state_panel.model_work_state_panel_entry import (
     ModelWorkStatePanelEntry,
 )
@@ -78,6 +82,16 @@ def _contract_subscribe_topic() -> str:
     return topic
 
 
+def _contract_default_overlay() -> ModelWorkStatePanelOverlay:
+    """The one-panel overlay the contract declares for a process that supplies none."""
+    panel = _contract().get("default_panel")
+    if not isinstance(panel, dict):
+        raise ValueError(f"{_CONTRACT} default_panel must be a mapping")
+    return ModelWorkStatePanelOverlay.model_validate(
+        {"panels": [panel | {"topic": _contract_subscribe_topic()}]}
+    )
+
+
 class HandlerWorkStatePanelReducer:
     """Fold one projected event into the panel row the runtime persists.
 
@@ -110,15 +124,22 @@ class HandlerWorkStatePanelReducer:
         return "COMPUTE"
 
     def _resolve_overlay(self) -> ModelWorkStatePanelOverlay:
-        """The injected overlay, or the lazily loaded one when none was injected."""
+        """The injected overlay, else the loaded one, else the contract's default panel.
+
+        Only an absent overlay reads the default: a broken one, or a settings store
+        that does not answer, raises and nothing is folded.
+        """
         if self._overlay is not None:
             return self._overlay
-        return load_structured_overlay(
-            "node_work_state_panel_reducer",
-            ModelWorkStatePanelOverlay,
-            self._environ,
-            file_env="ONEX_WORK_STATE_PANEL_OVERLAY",
-        )
+        try:
+            return load_structured_overlay(
+                "node_work_state_panel_reducer",
+                ModelWorkStatePanelOverlay,
+                self._environ,
+                file_env="ONEX_WORK_STATE_PANEL_OVERLAY",
+            )
+        except NodeOverlayNotFoundError:
+            return _contract_default_overlay()
 
     def _resolve_entry(self) -> ModelWorkStatePanelEntry:
         overlay = self._resolve_overlay()

@@ -83,6 +83,10 @@ ANCESTOR_DEPTH = 12  # a chain this long may be longer than the read can report
 LINEAR_CHUNK = 40
 
 
+#: The lines that end the output: the newest RSD version row of the ledger (OMN-28205), as the container binds them.
+RsdVersions = Callable[[ModelStandupMilestoneRequest, datetime], list[str]]
+
+
 class LinearUnavailableError(RuntimeError):
     """Linear did not answer the ancestry read."""
 
@@ -355,14 +359,11 @@ def _check_http(check: Item, fetch: Fetch, read_at: str) -> Item:
 
 
 def _check_workflow(check: Item, runner: Runner, now: datetime, read_at: str) -> Item:
-    query = f"status=completed&per_page=5&branch={check.get('branch') or 'dev'}"
-    if check.get("event"):
-        query += f"&event={check['event']}"
+    base_query = f"status=completed&per_page=5&branch={check.get('branch') or 'dev'}"
+    event = check.get("event")
+    path = f"repos/{check['repo']}/actions/workflows/{check['workflow']}/runs"
     code, out, error = runner(
-        [
-            "api",
-            f"repos/{check['repo']}/actions/workflows/{check['workflow']}/runs?{query}",
-        ]
+        ["api", f"{path}?{base_query}" + (f"&event={event}" if event else "")]
     )
     if code and "404" in error:
         return _result(
@@ -384,6 +385,28 @@ def _check_workflow(check: Item, runner: Runner, now: datetime, read_at: str) ->
         return _result(
             check, "error", "workflow runs unreadable: not the expected JSON", read_at
         )
+    hand_run = False
+    if not runs and event:
+        # The declared event lists nothing: a hand run (workflow_dispatch) is
+        # invisible to the filter, so read the branch's newest run without it.
+        code, out, error = runner(["api", f"{path}?{base_query}"])
+        if code:
+            return _result(
+                check,
+                "error",
+                f"workflow runs unread: {error.splitlines()[0] if error else code}",
+                read_at,
+            )
+        try:
+            runs = json.loads(out)["workflow_runs"]
+        except (ValueError, KeyError, TypeError):
+            return _result(
+                check,
+                "error",
+                "workflow runs unreadable: not the expected JSON",
+                read_at,
+            )
+        hand_run = True
     if not runs:
         return _result(
             check,
@@ -403,6 +426,27 @@ def _check_workflow(check: Item, runner: Runner, now: datetime, read_at: str) ->
             check,
             "error",
             f"newest run at {stamp} is older than {check.get('max_age_hours') or 12} hours",
+            read_at,
+            run_at=stamp,
+        )
+    if hand_run:
+        # Only a failure is a reading; a hand run that passed is not the
+        # declared event's run, so it never makes the step work.
+        ran = f"{run.get('event') or 'unknown'} run at {stamp}"
+        if run.get("conclusion") == "success":
+            return _result(
+                check,
+                "not_built",
+                f"workflow {check['workflow']} has no completed {event} run on the branch"
+                f" (newest run is a {ran} and passed)",
+                read_at,
+                run_at=stamp,
+            )
+        plain = check.get("plain_fail") or "the check did not pass"
+        return _result(
+            check,
+            "fails",
+            f"{plain} (no {event} run yet; newest run is a {ran}: {run.get('conclusion')})",
             read_at,
             run_at=stamp,
         )
@@ -713,6 +757,13 @@ def render_lines(
     return lines
 
 
+def unbound_rsd_versions(
+    request: ModelStandupMilestoneRequest, now: datetime
+) -> list[str]:
+    """The RSD version lines of a handler the container did not bind a reader to: unread, never "no row"."""
+    return ["rsd versions: unread, no reader is bound"]
+
+
 def read_p0(
     setting: dict[str, Any] | None,
     env: dict[str, str],
@@ -750,11 +801,13 @@ class HandlerStandupMilestone:
         fetch: Fetch | None = None,
         linear: LinearFetch | None = None,
         ledger: LedgerFetch | None = None,
+        rsd_versions: RsdVersions | None = None,
     ) -> None:
         self._runner = runner or gh_runner
         self._fetch = fetch or http_fetch
         self._linear = linear or linear_ancestry
         self._ledger = ledger or ledger_runner
+        self._rsd_versions = rsd_versions or unbound_rsd_versions
 
     def _rulings(
         self, request: ModelStandupMilestoneRequest, setting: dict[str, Any]
@@ -766,6 +819,20 @@ class HandlerStandupMilestone:
             list(request.ledger_reader), f"milestone={setting['milestone_key']}"
         )
         return ModelLedgerReading(code=code, out=out, error=error)
+
+    def _read_check(
+        self,
+        check: Item,
+        request: ModelStandupMilestoneRequest,
+        now: datetime,
+        read_at: str,
+    ) -> Item:
+        """One check's reading, by its kind: a read-only GET, a workflow's newest run, or a board probe."""
+        if check["kind"] == "http":
+            return _check_http(check, self._fetch, read_at)
+        if check["kind"] == "workflow_run":
+            return _check_workflow(check, self._runner, now, read_at)
+        return _check_board(check, request.board_probes, read_at)
 
     def handle(
         self, request: ModelStandupMilestoneRequest
@@ -807,18 +874,16 @@ class HandlerStandupMilestone:
                 milestone_work=work,
                 blockers=blockers,
                 errors=errors,
-                lines=render_lines(current, work, blockers, p0),
+                lines=[
+                    *render_lines(current, work, blockers, p0),
+                    *self._rsd_versions(request, now),
+                ],
             )
         steps = []
         for step in setting["steps"]:
             results = []
             for check in step.get("checks") or []:
-                if check["kind"] == "http":
-                    result = _check_http(check, self._fetch, read_at)
-                elif check["kind"] == "workflow_run":
-                    result = _check_workflow(check, self._runner, now, read_at)
-                else:
-                    result = _check_board(check, request.board_probes, read_at)
+                result = self._read_check(check, request, now, read_at)
                 if result["state"] == "error":
                     errors.append(
                         f"milestone step {step['id']}: {check['id']}: {result['reason']}"
@@ -859,13 +924,25 @@ class HandlerStandupMilestone:
             "read_at": read_at,
         }
         work = link_work(setting, request, self._linear, env, errors)
-        p0 = with_states(
-            read_p0(
-                setting if request.overlay or env.get(MILESTONE_OVERLAY_ENV) else None,
-                env,
-            ),
-            steps,
+        p0_read = read_p0(
+            setting if request.overlay or env.get(MILESTONE_OVERLAY_ENV) else None,
+            env,
         )
+        step_check_ids = {c["id"] for s in steps for c in s["checks"]}
+        p0_results = []
+        for check in p0_read.get("checks") or []:
+            result = self._read_check(check, request, now, read_at)
+            if check["id"] in step_check_ids:
+                result = _result(
+                    check,
+                    "error",
+                    f"the id {check['id']} is also a check of a milestone step",
+                    read_at,
+                )
+            if result["state"] == "error":
+                errors.append(f"P0 check {check['id']}: {result['reason']}")
+            p0_results.append(result)
+        p0 = with_states(p0_read, steps, p0_results)
         if not p0["configured"]:
             errors.append(f"P0 LIST UNREAD: {p0['problem']}")
         for item in p0["items"]:
@@ -877,5 +954,8 @@ class HandlerStandupMilestone:
             milestone_work=work,
             blockers=blockers,
             errors=errors,
-            lines=render_lines(current, work, blockers, p0),
+            lines=[
+                *render_lines(current, work, blockers, p0),
+                *self._rsd_versions(request, now),
+            ],
         )

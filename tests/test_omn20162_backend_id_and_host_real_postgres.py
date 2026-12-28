@@ -116,6 +116,11 @@ class TestTheRowCarriesBackendIdAndHost:
         self, dsn: str | None
     ) -> None:
         bare = _quota_terminal()
+        # OMN-27474 r6: a cloud terminal names the host of its endpoint; the wire a terminal
+        # carries without the two fields is the case this test proves, so drop them.
+        bare_payload = _wire(bare)
+        bare_payload.pop("backend_id", None)
+        bare_payload.pop("host", None)
         blank = _quota_terminal()
         blank_payload = _wire(blank)
         blank_payload["backend_id"] = "  "
@@ -123,7 +128,7 @@ class TestTheRowCarriesBackendIdAndHost:
 
         async with _runner(dsn) as (runner, admin_conn, _schema):
             for offset, payload, terminal in (
-                (1, _wire(bare), bare),
+                (1, bare_payload, bare),
                 (2, blank_payload, blank),
             ):
                 cid = str(terminal.correlation_id)

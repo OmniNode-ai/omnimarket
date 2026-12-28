@@ -33,7 +33,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import yaml
-from omnibase_core.models.event_bus.model_event_headers import ModelEventHeaders
+from omnibase_infra.event_bus.models import ModelEventHeaders
+from omnibase_infra.models.runtime import ModelRuntimeNodeSelection
 from omnibase_infra.runtime.contract_topic_router import (
     build_topic_router_from_contract,
 )
@@ -46,6 +47,7 @@ from omnibase_infra.runtime.protocol_domain_plugin import (
 )
 from omnibase_infra.utils.util_error_sanitization import sanitize_error_message
 
+from omnimarket.models.model_tenant_machine_model import OWN_MACHINE_ROUTE
 from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
     TOPIC_ID_INFERENCE_REQUEST,
 )
@@ -114,6 +116,12 @@ class _TenantAddressingBus:
         model = getattr(payload, "model", None)
         destination = None
         if (
+            topic == TOPIC_ID_INFERENCE_REQUEST
+            and getattr(payload, "route", None) == OWN_MACHINE_ROUTE
+        ):
+            # OMN-28107: the routing decision already names the machine.
+            destination = getattr(payload, "provider", None)
+        elif (
             topic == TOPIC_ID_INFERENCE_REQUEST
             and tenant_id is not None
             and isinstance(model, str)
@@ -189,6 +197,24 @@ class PluginDelegation:
         self._wiring: EventBusSubcontractWiring | None = None
         self._handler_wiring_succeeded: bool = False
         self._dispatcher_wiring_succeeded: bool = False
+
+    async def tenant_runtime_models(
+        self, config: ModelDomainPluginConfig
+    ) -> ProtocolUserRuntimeModels | None:
+        """The tenant machine model list the result applier addresses requests with (OMN-28105).
+
+        An injected list wins. Otherwise the list is built from the gateway session events, read through the bus
+        record reader the container holds, with the session topic and window of the batch pull node's settings. The
+        kernel constructs this plugin before the reader is registered, so the list is built here, at consumer start,
+        and not in the constructor. With no reader registered there is no list and requests are published unaddressed.
+        """
+        if self._user_runtimes is not None:
+            return self._user_runtimes
+        from omnimarket.handlers.tenant_runtime_models import (
+            container_tenant_runtime_models,
+        )
+
+        return await container_tenant_runtime_models(config.container)
 
     @property
     def plugin_id(self) -> str:
@@ -336,6 +362,21 @@ class PluginDelegation:
                 ),
             )
 
+        # A runtime member that does not load the orchestrator contract has no
+        # dispatcher for these topics, so whatever it subscribes is dead-lettered
+        # (OMN-28296). The check sits here because the kernel can register this
+        # plugin through entry-point discovery whatever the node selection says.
+        if not ModelRuntimeNodeSelection.from_env().admits_delegation_plugin():
+            logger.info(
+                "Skipping delegation orchestration consumer startup: this runtime "
+                "does not load node_delegation_orchestrator (correlation_id=%s)",
+                correlation_id,
+            )
+            return ModelDomainPluginResult.skipped(
+                plugin_id=self.plugin_id,
+                reason="runtime does not load node_delegation_orchestrator",
+            )
+
         if not (self._handler_wiring_succeeded and self._dispatcher_wiring_succeeded):
             logger.warning(
                 "Skipping consumer startup: handler/dispatcher wiring did not succeed "
@@ -426,7 +467,7 @@ class PluginDelegation:
                 output_topic=config.output_topic,
                 published_events_map=published_events_map,
                 publish_topics=subcontract.publish_topics,
-                user_runtimes=self._user_runtimes,
+                user_runtimes=await self.tenant_runtime_models(config),
             )
 
             if config.container.service_registry is not None:

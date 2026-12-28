@@ -28,6 +28,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation with injected bus, clock and state store.
+  on_demand:
+    command: a caller builds HandlerHostDriftFleet in process with an injected bus, clock and state store and awaits handle; nothing schedules it
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful
@@ -62,3 +65,24 @@ externally_produced_topics:
     producer: the scheduled host drift check on each host once its producer publishes to this topic; the superseded check publishes under a different producer segment, so a bridge or a producer move is a retirement prerequisite
   - topic: onex.evt.omnimarket.host-drift-resolved.v1
     producer: the scheduled host drift check on each host once its producer publishes to this topic; the superseded check publishes under a different producer segment, so a bridge or a producer move is a retirement prerequisite
+retirement_step: >-
+  This node replaces the `fold_host_drift_fleet` operation of the launchd drift
+  node, which lives in a separate repository and is still in place. This package
+  ships no scheduled caller. Retire the superseded reader only after all of these
+  hold: (1) this node is installed with an overlay and has a scheduled caller that
+  injects a bus; (2) the drift check's records reach
+  onex.evt.omnimarket.host-drift-heartbeat.v1 and
+  onex.evt.omnimarket.host-drift-resolved.v1, by moving the producer or by a
+  bridge, because the superseded check publishes under a different producer
+  segment; (3) a live read returns `read_ok` with a heartbeat for each required
+  host and the broker shows one consumer group per reader host. Then, in that
+  repository, remove the `fold_host_drift_fleet` operation from the launchd drift
+  node's contract together with its handler and callers, in one change. That
+  includes the drift check run's own fleet bus read, which is where the old path
+  mints a new consumer group on replay. The drift check itself stays.
+lab_proof_surface:
+  runs_by: command
+  reason: "A caller invokes the handler in process with an injected bus, clock and state store; the node subscribes to no topic and ships no scheduled caller."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, the Redpanda case against a broker of the declared test lane's port"
+    host_classes: [lab]

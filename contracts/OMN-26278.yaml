@@ -6,8 +6,12 @@ summary: 'The selector policy carried target_shard_seconds 360 under a comment t
   (the durations file p90) and record_tolerance_ratio, and a policy test reads the durations file and fails when target_shard_seconds * full_split_count differs from the recorded total by more than the
   tolerance. The shard mapping ceil(selected_seconds / target_shard_seconds), the cap and the bound live in the selector handler, a test file with no duration entry costs untimed_file_seconds, and a new
   operation calculate_policy_bound derives the shard count, the share of replayed merges over each candidate bound, the test-seconds each saves, the full-run crossover and the per-merge runner-cost columns
-  from policy.yaml, the durations file and the replay inputs, and lists every file without an entry and every entry without a file by path. Not in this change: the replay counts under the root conftest cut
-  (17 of 53 over 1,800 s, 12 of 53 over 5,400 s) and the measured per-shard setup seconds, which wait for the replay baseline receipt and the file-level closure; the operator answer on the bound.'
+  from policy.yaml, the durations file and the replay inputs, and lists every file without an entry and every entry without a file by path. The replay counts and the measured per-shard setup are asserted by test_policy_bound_replay.py; the operator answer on the bound stays open.'
+delivers:
+- AC1
+- AC2
+- AC3
+- AC4
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -42,13 +46,13 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_test_selection_selector_compute/test_policy_bound.py -q --no-cov -n 0 -p no:randomly -k "policy_bound_target_times or policy_bound_tolerance or policy_bound_untimed_file_seconds or policy_bound_the_provisional"
     cwd: .
 - id: dod-omn26278-ac2
-  description: 'AC2, partly met and said so: the calculation counts merges over each candidate bound (policy 1,800 s, comparison 1,800 and 5,400 s, and the crossover once setup is measured) and the fixture tests pin those counts against merges built from real durations. The counts 17 of 53 and 12 of 53 are not rechecked: the merged replay baseline receipt (config/test_selection_replay_receipt.json) counts 60 merges, 10 narrowed and 50 full-suite under its frozen stage 0 policy and carries neither figure, and the file-level closure that produces the 53 is not built; the counts wait for that closure and are not asserted here.'
+  description: 'AC2: the pinned 60-merge replay at stage 3 with the root conftest edge cut is priced by HandlerPolicyBound; of the 29 merges with a selection to price, 7 are over 1,800 s and 4 over 5,400 s, and a different count fails. The plan figures 17 of 53 and 12 of 53 came from an uncommitted prototype and are not what the replay gives.'
   source: manual
   binds_ac:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_test_selection_selector_compute/test_policy_bound.py -q --no-cov -n 0 -p no:randomly -k "calculation_derives_counts"
+    check_value: uv run --frozen pytest tests/nodes/node_test_selection_selector_compute/test_policy_bound_replay.py -q --no-cov -n 0 -p no:randomly -k "counts_over_each_bound"
     cwd: .
 - id: dod-omn26278-ac3
   description: 'AC3: shard count is ceil(selected_seconds / target_shard_seconds) capped at max_narrowed_shards and bounded by narrowed_bound_seconds; a deleted duration entry costs untimed_file_seconds (selected seconds become the rest plus exactly untimed_file_seconds), and a listed file with no entry adds exactly untimed_file_seconds. One calculation, HandlerPolicyBound, derives the shard count and the full-run crossover from policy.yaml and the replay inputs, checked against a brute-force search in the test.'
@@ -60,13 +64,13 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_test_selection_selector_compute/test_policy_bound.py -q --no-cov -n 0 -p no:randomly -k "shard_count or deleted_entry or listed_file or explicit_file or crossover"
     cwd: .
 - id: dod-omn26278-ac4
-  description: 'AC4, partly met and said so: the per-merge cost columns exist (narrowed and full runner seconds from a measured per-shard setup and collection gate) and a narrowed merge whose cost is not below the full run is named, with a control that names one. The measured setup seconds are not available: the replay baseline receipt records them as unavailable, so the columns stay empty and the check reports cost_columns_measured false until a measurement is supplied. The replay-wide assertion waits for that measurement and is not asserted here.'
+  description: 'AC4: the per-merge cost columns are filled from a measured per-shard setup (median 48 s over 59 nightly full-suite shard jobs, config/test_selection_setup_measurement.json) and a collection gate of the 86 s collection recorded in ci.yml plus one setup; no replayed narrowed merge costs as much as the full run, and a control with an oversized gate names every one.'
   source: manual
   binds_ac:
   - AC4
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_test_selection_selector_compute/test_policy_bound.py -q --no-cov -n 0 -p no:randomly -k "narrowed_merge or full_suite_merge or unknown_until_setup"
+    check_value: uv run --frozen pytest tests/nodes/node_test_selection_selector_compute/test_policy_bound_replay.py -q --no-cov -n 0 -p no:randomly -k "costs_less_than_full or outweighs or measurement_matches"
     cwd: .
 - id: dod-omn26278-node-chain
   description: the new operation is routed in contract.yaml and its golden and error chain events pass over the in-memory bus

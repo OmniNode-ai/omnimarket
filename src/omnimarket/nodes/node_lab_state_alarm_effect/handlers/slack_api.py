@@ -11,19 +11,24 @@ delivery. The read-back is ``conversations.history`` on the returned timestamp (
 "delivered" means the channel itself returns the message.
 
 Credential resolution mirrors the shared alert-channel library's alarm class: the process environment first, then the
-one named key read (never sourced) from the operator's bootstrap env file whose path an environment variable names.
+one named key read (never sourced) from the operator's bootstrap env file whose path an environment variable names,
+then the settings store by reference, signed in with the identity under ``HOME`` (OMN-27751).
 A credential that cannot be resolved is a typed refusal, so the alarm goes to the second channel.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Protocol
+
+from pydantic import SecretStr
 
 from omnimarket.nodes.node_lab_state_alarm_effect.handlers.channels import (
     AlarmSendRefusedError,
@@ -62,8 +67,37 @@ def read_named_key(path: Path, key: str) -> str | None:
     return last or None
 
 
+#: The store folder of the house's environment keys, the one the alert-channel library reads.
+_STORE_FOLDER = "/shared/env"
+
+
+def read_store_key(home: Path, key: str) -> str | None:
+    """The house key ``key`` from the settings store, read by reference; ``None`` when it cannot be had.
+
+    The machine's own ``secret_store`` block is asked first, the identity in the host env file second. The read runs on
+    its own thread, so a caller inside an event loop resolves the same way.
+    """
+    # Imported where used: the hosted canary (pydantic and yaml only) has no settings package.
+    from omnimarket.handlers.delegation_scenario_settings import (
+        SecretStoreSettingsReader,
+    )
+
+    reader = SecretStoreSettingsReader(home=home, onex_home=home / ".onex")
+
+    def read() -> SecretStr | None:
+        return asyncio.run(reader.read(_STORE_FOLDER, key))
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            held = pool.submit(read).result()
+    except Exception:
+        # The sender reports the unresolved name; a store error never stops the alarm.
+        return None
+    return (held.get_secret_value() or None) if held is not None else None
+
+
 class OperatorEnvCredentials:
-    """The process environment, then the named key of the operator's bootstrap env file."""
+    """The process environment, the named key of the operator's bootstrap env file, then the settings store."""
 
     def __init__(self, environ: Mapping[str, str], env_file_env: str | None) -> None:
         self._environ = environ
@@ -76,7 +110,9 @@ class OperatorEnvCredentials:
         if not self._env_file_env:
             return None
         path = self._environ.get(self._env_file_env, "").strip()
-        return read_named_key(Path(path), name) if path else None
+        held = read_named_key(Path(path), name) if path else None
+        home = self._environ.get("HOME", "").strip()
+        return held or (read_store_key(Path(home), name) if home else None)
 
 
 Http = Callable[[str, bytes, Mapping[str, str], int], tuple[int, bytes]]

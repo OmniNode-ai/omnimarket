@@ -274,13 +274,7 @@ def decide_handoff(
             "landing_scope is absent",
             None,
         )
-    if any(not repo.strip() or repo != repo.strip() for repo in scope):
-        return _refuse(
-            EnumPrHandoffErrorCode.SCOPE_UNREAD,
-            "landing_scope is invalid: entries must be non-blank and have no surrounding whitespace",
-            None,
-        )
-    if request.repo not in scope:
+    if scope.refuses(request.repo):
         return _refuse(
             EnumPrHandoffErrorCode.REPO_OUT_OF_LANDING_SCOPE,
             f"{request.repo} is outside the landing scope the caller supplied",
@@ -373,6 +367,16 @@ def decide_handoff(
                 f"new-work PR: {reading.detail}",
                 head,
             )
+    if request.needs is EnumPrHandoffNeeds.LAND and observation.ci_verdict == "RED":
+        # OMN-28126: omnimarket#8411 was handed off at 17:27:02Z with four checks red since 17:22Z; the lane ended and
+        # the red had no owner. A needs=land hand-off of a red head stays with the lane, with the checks named.
+        named = ", ".join(observation.red_contexts) or "no check named"
+        return _refuse(
+            EnumPrHandoffErrorCode.CI_RED,
+            f"the PR watcher read {head[:7]} RED at {observation.ci_read_at}: {named}; "
+            "fix the red (or hand off needs=companion) and hand off again",
+            head,
+        )
     msg_id, rows = _rows(request, observation, ticket, source, decision_request.now)
     return ModelPrHandoffDecision(
         verdict=EnumPrHandoffVerdict.READY,

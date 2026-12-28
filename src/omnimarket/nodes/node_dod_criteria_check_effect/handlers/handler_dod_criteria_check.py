@@ -18,6 +18,9 @@ One request names a pull request and the head sha the caller will merge. The han
    the verifier's own ``extract_criteria_pins``), reads the live ticket through the project
    tracker the ticketing nodes use, twice, and compares with the verifier's own
    ``evaluate_criteria``: the rule is not restated here.
+4. when a head statement does not hold the ticket's text, reads the contract at the pull
+   request's merge base and judges again, so only a statement the change adds or edits
+   refuses. A merge base that cannot be read blocks.
 
 A contract that records no criteria, or a ticket with no contract at the head, is
 ``NOT_ENGAGED``: the hosted gate already refuses the missing contract, and there is nothing to
@@ -40,6 +43,7 @@ from urllib.parse import quote
 
 import yaml
 
+from omnimarket.enums.enum_criteria_drift_kind import EnumCriteriaDriftKind
 from omnimarket.enums.enum_dod_verify_unresolved_cause import (
     EnumDodVerifyUnresolvedCause,
 )
@@ -58,6 +62,7 @@ from omnimarket.github_landing.model_github_http_exchange import (
 from omnimarket.inference.secret_store_resolver import resolve_api_key_async
 from omnimarket.models.model_criteria_pins import (
     ModelCriteriaPins,
+    ModelCriterionStatement,
 )
 from omnimarket.nodes.contract_topics import (
     contract_publish_topics,
@@ -153,7 +158,8 @@ class HandlerDodCriteriaCheck:
         self, request: ModelDodCriteriaCheckRequest
     ) -> tuple[ModelDodCriteriaTicketVerdict, ...]:
         transport = self._transport or await _live_transport()
-        title = await self._read_title(transport, request)
+        title, base_sha = await self._read_title(transport, request)
+        merge_base: str | None = None
         ticket_ids = sorted(set(_TICKET.findall(title)))
         if not ticket_ids:
             return ()
@@ -162,7 +168,9 @@ class HandlerDodCriteriaCheck:
         try:
             for ticket_id in ticket_ids:
                 path = f"contracts/{ticket_id}.yaml"
-                text = await self._read_contract(transport, request, path)
+                text = await self._read_contract(
+                    transport, request, path, request.head_sha
+                )
                 if text is None:
                     verdicts.append(
                         _verdict(
@@ -195,7 +203,25 @@ class HandlerDodCriteriaCheck:
                     tracker = await self._open_tracker()
                 before = await read_ticket_through_tracker(tracker, ticket_id)
                 after = await read_ticket_through_tracker(tracker, ticket_id)
-                check = evaluate_criteria(pins, ticket_id, before, after)
+                # Strictest first: every statement counts as this change's. Only when
+                # one fails is the merge base read, to set aside what it already wrote.
+                check = evaluate_criteria(
+                    pins, ticket_id, before, after, base_statements=()
+                )
+                if any(d.kind is EnumCriteriaDriftKind.RESTATED for d in check.drift):
+                    if merge_base is None:
+                        merge_base = await self._read_merge_base(
+                            transport, request, base_sha
+                        )
+                    check = evaluate_criteria(
+                        pins,
+                        ticket_id,
+                        before,
+                        after,
+                        base_statements=await self._read_base_statements(
+                            transport, request, path, merge_base
+                        ),
+                    )
                 if check.unavailable_reason:
                     verdicts.append(
                         _verdict(
@@ -250,7 +276,8 @@ class HandlerDodCriteriaCheck:
         self,
         transport: ProtocolCriteriaGithubTransport,
         request: ModelDodCriteriaCheckRequest,
-    ) -> str:
+    ) -> tuple[str, str]:
+        """The title and the base sha of the pull request at the requested head."""
         response = await _send(
             transport, pull_request_request(request.repo, request.pr_number)
         )
@@ -271,20 +298,60 @@ class HandlerDodCriteriaCheck:
         title = body.get("title")
         if not isinstance(title, str):
             raise _UnreadableError("the pull request carries no title")
-        return title
+        base = body.get("base")
+        base_sha = base.get("sha") if isinstance(base, dict) else None
+        return title, base_sha if isinstance(base_sha, str) else ""
+
+    async def _read_merge_base(
+        self,
+        transport: ProtocolCriteriaGithubTransport,
+        request: ModelDodCriteriaCheckRequest,
+        base_sha: str,
+    ) -> str:
+        if not base_sha:
+            raise _UnreadableError("the pull request names no base sha")
+        owner, name = split_repository(request.repo)
+        response = await _send(
+            transport,
+            ModelGithubHttpRequest(
+                method="GET",
+                path=f"/repos/{owner}/{name}/compare/{base_sha}...{request.head_sha}?per_page=1",
+            ),
+        )
+        body = response.body
+        commit = body.get("merge_base_commit") if isinstance(body, dict) else None
+        sha = commit.get("sha") if isinstance(commit, dict) else None
+        if response.status != _OK or not isinstance(sha, str) or not sha:
+            raise _UnreadableError(
+                f"the merge base could not be read (HTTP {response.status})"
+            )
+        return sha
+
+    async def _read_base_statements(
+        self,
+        transport: ProtocolCriteriaGithubTransport,
+        request: ModelDodCriteriaCheckRequest,
+        path: str,
+        merge_base: str,
+    ) -> tuple[ModelCriterionStatement, ...]:
+        """The merge base contract's acceptance statements; () when it has no contract."""
+        text = await self._read_contract(transport, request, path, merge_base)
+        pins = None if text is None else _pins(text)
+        return pins.statements if isinstance(pins, ModelCriteriaPins) else ()
 
     async def _read_contract(
         self,
         transport: ProtocolCriteriaGithubTransport,
         request: ModelDodCriteriaCheckRequest,
         path: str,
+        ref: str,
     ) -> str | None:
         owner, name = split_repository(request.repo)
         response = await _send(
             transport,
             ModelGithubHttpRequest(
                 method="GET",
-                path=f"/repos/{owner}/{name}/contents/{quote(path)}?ref={request.head_sha}",
+                path=f"/repos/{owner}/{name}/contents/{quote(path)}?ref={ref}",
             ),
         )
         if response.status == _NOT_FOUND:

@@ -28,7 +28,7 @@ The invariant under test, per class:
     (``fail_category="fail_deterministic"``); both terminate as
     ``quality_gate_passed=false`` and never emit ``delegation-completed``.
 
-The chain is exercised over the REAL handlers (HandlerRoutingIntent,
+The chain is exercised over the REAL handlers (RoutingIntentDecider,
 HandlerQualityGateIntent, HandlerDelegationWorkflow); the inference effect's OUTPUT
 event is constructed as a controlled internal DTO (the model/HTTP boundary is not
 faked — same downstream-DTO seam the OMN-13409 suite uses), and the judge inference
@@ -53,9 +53,11 @@ from omnibase_core.models.delegation.wire import (
 )
 from pydantic import BaseModel
 
+import omnimarket
 from omnimarket.events.delegation_judge_verdict import (
     ModelDelegationJudgeVerdictEvent,
 )
+from omnimarket.nodes.contract_topics import contract_topic
 from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
     TOPIC_ID_DELEGATION_COMPLETED,
     TOPIC_ID_DELEGATION_FAILED,
@@ -84,12 +86,21 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_gate_result import (
     ModelQualityGateResult,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    TOPIC_ROUTING_DECISION,
-    HandlerRoutingIntent,
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_inference_intent import (
     TOPIC_INFERENCE_RESPONSE,
+)
+
+_ROUTING_CONTRACT = (
+    Path(omnimarket.__file__).parent
+    / "nodes"
+    / "node_delegation_routing_reducer"
+    / "contract.yaml"
+)
+TOPIC_ROUTING_DECISION = contract_topic(
+    _ROUTING_CONTRACT, "publish_topics", "routing-decision.v1"
 )
 
 pytestmark = pytest.mark.usefixtures("stub_provider_quota_reader")
@@ -463,7 +474,7 @@ class TestCodeGenerationRefusalRealDispatchPath:
         judge-combine path over the recorded GLM replay (concrete model id pinned).
         """
         publisher = _CapturingPublisher()
-        routing_handler = HandlerRoutingIntent()
+        routing_handler = RoutingIntentDecider()
         gate_handler = HandlerQualityGateIntent()
 
         # Hop 1: orchestrator emits routing intent.
@@ -472,7 +483,7 @@ class TestCodeGenerationRefusalRealDispatchPath:
         assert isinstance(routing_intents[0], ModelRoutingIntent)
 
         # Hop 2: routing reducer -> ModelRoutingDecision (REAL resolution).
-        decision = routing_handler.handle(routing_intents[0])
+        decision = routing_handler.decide(routing_intents[0])
         publisher.publish(TOPIC_ROUTING_DECISION, decision)
 
         # Hop 3: orchestrator emits inference intent.
@@ -588,14 +599,14 @@ class TestResearchRefusalRealDispatchPath:
         llm_content: str,
     ) -> tuple[ModelQualityGateResult, list[BaseModel]]:
         publisher = _CapturingPublisher()
-        routing_handler = HandlerRoutingIntent()
+        routing_handler = RoutingIntentDecider()
         gate_handler = HandlerQualityGateIntent()
 
         routing_intents = workflow.handle_delegation_request(request)
         assert len(routing_intents) == 1
         assert isinstance(routing_intents[0], ModelRoutingIntent)
 
-        decision = routing_handler.handle(routing_intents[0])
+        decision = routing_handler.decide(routing_intents[0])
         publisher.publish(TOPIC_ROUTING_DECISION, decision)
 
         inference_intents = workflow.handle_routing_decision(decision)

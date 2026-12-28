@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""``python -m omnimarket.nodes.node_omnidash_host_effect <verb>``: install, update and inspect the omnidash host."""
+"""``python -m omnimarket.nodes.node_omnidash_host_effect <verb>``: install, uninstall, update and inspect the omnidash host."""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def _parser() -> argparse.ArgumentParser:
     verbs = parser.add_subparsers(dest="verb", required=True, parser_class=_Parser)
     check = verbs.add_parser("check")
     check.add_argument("--against-lab-table", action="store_true")
-    for verb in ("install", "update", "run-now", "status"):
+    for verb in ("install", "uninstall", "update", "run-now", "status"):
         sub = verbs.add_parser(verb)
         sub.add_argument("--host", required=True, help="the host's name in the overlay")
         if verb == "install":
@@ -74,6 +74,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         elif args.verb == "install":
             result = installer.install(args.host, dry_run=args.dry_run)
+        elif args.verb == "uninstall":
+            result = installer.uninstall(args.host)
         elif args.verb == "run-now":
             result = installer.run_now(args.host)
         elif args.verb == "status":

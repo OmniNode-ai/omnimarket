@@ -1,0 +1,86 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - CI Red Decision Train Effect (OMN-26909)
+#
+# Trains and calibrates the red-check decision model on one GPU:
+#
+#   handle(ModelCiRedDecisionTrainRequest) -> ModelCiRedDecisionTrainReceipt
+#
+# Every host value and bound arrives in the request's overlay. The trainer runs in its own locked
+# environment, named by the overlay; this package takes no dependency on it. Nothing is uploaded.
+name: "node_ci_red_decision_train_effect"
+contract_name: "node_ci_red_decision_train_effect"
+node_name: "node_ci_red_decision_train_effect"
+lifecycle: experimental
+node_type: "EFFECT_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version: "0.1.0"
+description: >-
+  Verifies the dataset manifest and split hashes, refuses below the free-memory floor, runs a readiness smoke,
+  refuses the full run when the measured throughput says the train split will not finish inside the window,
+  then trains, calibrates and saves the decision model locally and returns a receipt.
+# No overlay file: every host value arrives in the request's "overlay" field, and overlay.example.yaml shows its shape.
+overlay:
+  required: false
+input_model:
+  name: "ModelCiRedDecisionTrainRequest"
+  module: "omnimarket.nodes.node_ci_red_decision_train_effect.models.model_ci_red_decision_train_request"
+  description: "The operation, the dataset directory and manifest hash, and the run's overlay values."
+output_model:
+  name: "ModelCiRedDecisionTrainReceipt"
+  module: "omnimarket.nodes.node_ci_red_decision_train_effect.models.model_ci_red_decision_train_receipt"
+  description: "The run's receipt, or a typed refusal."
+handler:
+  module: "omnimarket.nodes.node_ci_red_decision_train_effect.handlers.handler_ci_red_decision_train"
+  class: "HandlerCiRedDecisionTrain"
+  input_model: "omnimarket.nodes.node_ci_red_decision_train_effect.models.model_ci_red_decision_train_request.ModelCiRedDecisionTrainRequest"
+  output_model: "omnimarket.nodes.node_ci_red_decision_train_effect.models.model_ci_red_decision_train_receipt.ModelCiRedDecisionTrainReceipt"
+handler_routing:
+  routing_strategy: "payload_type_match"
+  handlers:
+    - handler:
+        name: "HandlerCiRedDecisionTrain"
+        module: "omnimarket.nodes.node_ci_red_decision_train_effect.handlers.handler_ci_red_decision_train"
+      event_model:
+        name: "ModelCiRedDecisionTrainRequest"
+        module: "omnimarket.nodes.node_ci_red_decision_train_effect.models.model_ci_red_decision_train_request"
+terminal_event: "onex.evt.omnimarket.ci-red-decision-train-completed.v1"
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.ci-red-decision-train-requested.v1"
+  external_trigger: "onex run-node node_ci_red_decision_train_effect on the GPU host."
+  on_demand:
+    command: "onex run-node node_ci_red_decision_train_effect on the GPU host, with the typed train request as input"
+    owner: "OmniNode Platform Team"
+event_bus:
+  subscribe_topics:
+    - "onex.cmd.omnimarket.ci-red-decision-train-requested.v1"
+  publish_topics:
+    - "onex.evt.omnimarket.ci-red-decision-train-completed.v1"
+externally_consumed_topics:
+  - "onex.evt.omnimarket.ci-red-decision-train-completed.v1"
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.ci-red-decision-train-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.ci-red-decision-train-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-red-decision-train-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-red-decision-train-completed.v1, operation: DESCRIBE}
+runtime_profiles: [effects]
+descriptor:
+  node_archetype: effect
+  purity: impure
+  runtime_profiles: [effects]
+  side_effects: [filesystem-read, filesystem-write, subprocess, gpu]
+  idempotent: false
+  timeout_ms: 14400000
+metadata:
+  transport_type: kafka
+  description: "Train and calibrate the red-check decision model in a locked trainer environment."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-22"
+  tags: ['effect', 'ci-red', 'training', 'OMN-26909']
+  related_tickets: ['OMN-26909']

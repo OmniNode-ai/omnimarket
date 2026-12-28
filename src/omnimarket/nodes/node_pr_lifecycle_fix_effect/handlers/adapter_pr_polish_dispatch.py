@@ -5,6 +5,11 @@
 Spawns detached workers for PR review-fix flows.
 Review-fix now dispatches the real ``node_pr_polish`` CLI so the node owns
 repo/worktree resolution and result persistence. Related: OMN-9284, OMN-10180.
+
+The number of live workers is capped (OMN-27589): each one is a separate Python
+process, so an uncapped sweep can exhaust the memory of the container that runs
+it. The cap is ``config.max_live_workers`` of the node contract, overridden by
+the ``pr_polish_dispatch`` document of the settings store.
 """
 
 from __future__ import annotations
@@ -14,12 +19,80 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
+from importlib.resources import files
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
+
+import yaml
+
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
+from omnimarket.nodes.node_pr_lifecycle_fix_effect.models.model_polish_dispatch import (
+    ModelPolishDispatchRefused,
+    ModelPolishDispatchSettings,
+    ModelPolishDispatchSettingsOverride,
+)
+
+if TYPE_CHECKING:
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 logger = logging.getLogger(__name__)
+
+OVERLAY_ID = "pr_polish_dispatch"
+NODE_PACKAGE = "omnimarket.nodes.node_pr_lifecycle_fix_effect"
+
+
+def load_polish_dispatch_settings(
+    store: ProtocolOverlayStore | None = None,
+) -> ModelPolishDispatchSettings:
+    """The settings in force now. Read on every call, so a changed setting needs no deploy."""
+    contract = files(NODE_PACKAGE) / "contract.yaml"
+    document = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    default = ModelPolishDispatchSettings.model_validate(document["config"])
+    override = load_store_setting(
+        OVERLAY_ID,
+        ModelPolishDispatchSettingsOverride,
+        store=store,
+        default=ModelPolishDispatchSettingsOverride(),
+    )
+    return ModelPolishDispatchSettings.model_validate(
+        {**default.model_dump(), **override.model_dump(exclude_none=True)}
+    )
+
+
+class PolishWorkerPool:
+    """The handles of the worker processes started and not yet seen to have ended."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._handles: list[object] = []
+
+    def start(self, cap: int, spawn: Callable[[], object]) -> int | None:
+        """Call ``spawn`` when under ``cap``; else return the live count and start nothing."""
+        with self._lock:
+            # poll() also reaps an ended child, so no zombie is left behind.
+            self._handles = [h for h in self._handles if _is_running(h)]
+            if len(self._handles) >= cap:
+                return len(self._handles)
+            handle = spawn()
+            if callable(getattr(handle, "poll", None)):
+                self._handles.append(handle)
+            return None
+
+
+def _is_running(handle: object) -> bool:
+    poll = getattr(handle, "poll", None)
+    return callable(poll) and poll() is None
+
+
+# One pool per process: a new adapter is built for each sweep, and the workers of
+# an earlier sweep still hold memory.
+_PROCESS_WORKER_POOL = PolishWorkerPool()
 
 
 def _terminate_spawned(proc_handle: object) -> None:
@@ -97,6 +170,8 @@ class PrPolishDispatchAdapter:
       * Spawns an ``omnimarket.nodes.*`` module detached (``start_new_session=True``,
         stdout/stderr redirected to a log file inside the state dir). The
         orchestrator does not block on the worker.
+      * Starts nothing, and returns ``ModelPolishDispatchRefused``, when the
+        cap on live workers is reached.
     """
 
     def __init__(
@@ -105,12 +180,15 @@ class PrPolishDispatchAdapter:
         python_bin: str | None = None,
         state_dir: Path | None = None,
         spawner: ProtocolSubprocessSpawner | None = None,
+        settings_store: ProtocolOverlayStore | None = None,
     ) -> None:
         self._python_bin = python_bin or sys.executable
         self._state_dir = state_dir or self._resolve_state_dir()
         self._repo_root = Path(__file__).resolve().parents[5]
         self._src_root = self._repo_root / "src"
         self._spawner: ProtocolSubprocessSpawner = spawner or _default_spawner
+        self._settings_store = settings_store
+        self._pool = _PROCESS_WORKER_POOL
 
     @staticmethod
     def _resolve_state_dir() -> Path:
@@ -124,15 +202,30 @@ class PrPolishDispatchAdapter:
 
     async def dispatch_review_fix(
         self, repo: str, pr_number: int, ticket_id: str | None
-    ) -> str:
-        return self._spawn_review_fix(repo, pr_number, ticket_id)
+    ) -> str | ModelPolishDispatchRefused:
+        cap = load_polish_dispatch_settings(self._settings_store).max_live_workers
+        dispatched: list[str] = []
+
+        def _spawn() -> object:
+            message, handle = self._spawn_review_fix(repo, pr_number, ticket_id)
+            dispatched.append(message)
+            return handle
+
+        live_workers = self._pool.start(cap, _spawn)
+        if live_workers is None:
+            return dispatched[0]
+        refusal = ModelPolishDispatchRefused(
+            repo=repo, pr_number=pr_number, cap=cap, live_workers=live_workers
+        )
+        logger.warning("pr_polish_dispatch: %s", refusal.describe())
+        return refusal
 
     def _spawn_review_fix(
         self,
         repo: str,
         pr_number: int,
         ticket_id: str | None,
-    ) -> str:
+    ) -> tuple[str, object]:
         run_id = uuid.uuid4().hex[:12]
         run_dir = self._make_run_dir(repo, pr_number, run_id)
         log_path = run_dir / "worker.log"
@@ -156,7 +249,7 @@ class PrPolishDispatchAdapter:
             if existing_pythonpath
             else str(self._src_root)
         )
-        self._spawn_process(
+        handle = self._spawn_process(
             kind="review-fix",
             repo=repo,
             pr_number=pr_number,
@@ -168,7 +261,8 @@ class PrPolishDispatchAdapter:
             env=env,
             cwd=str(self._repo_root),
         )
-        return f"dispatched review-fix agent on {repo}#{pr_number} run_id={run_id}"
+        message = f"dispatched review-fix agent on {repo}#{pr_number} run_id={run_id}"
+        return message, handle
 
     def _spawn_process(
         self,
@@ -183,7 +277,7 @@ class PrPolishDispatchAdapter:
         argv: list[str],
         env: dict[str, str] | None,
         cwd: str | None,
-    ) -> None:
+    ) -> object:
         # Spawn first; only write the breadcrumb after the child has actually
         # started. Writing dispatch.json before the spawn would recreate the
         # exact false-positive OMN-9284 set out to eliminate — a later tick
@@ -236,6 +330,7 @@ class PrPolishDispatchAdapter:
             run_id,
             run_dir,
         )
+        return proc_handle
 
     def _make_run_dir(self, repo: str, pr_number: int, run_id: str) -> Path:
         slug = repo.replace("/", "-")
@@ -267,4 +362,9 @@ class PrPolishDispatchAdapter:
         (run_dir / "dispatch.json").write_text(json.dumps(payload, indent=2))
 
 
-__all__ = ["PrPolishDispatchAdapter", "ProtocolSubprocessSpawner"]
+__all__ = [
+    "PolishWorkerPool",
+    "PrPolishDispatchAdapter",
+    "ProtocolSubprocessSpawner",
+    "load_polish_dispatch_settings",
+]

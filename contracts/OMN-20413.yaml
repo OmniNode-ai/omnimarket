@@ -47,7 +47,7 @@ requirements:
       - id: AC8
         statement: 'AC8: the census counts 186 files against the ratchet row of 186 -- falsifier: uv run pytest tests/unit/validators/test_ledger_file_census.py -q --no-cov -k at_or_under_its_ratchet_row fails at the base head with ratchet-grew omnimarket=188>186'
   - id: req-omn20413-blocked-head-hold
-    statement: A landing worker that ends blocked at a head holds that head, naming the red checks and the reason, and no new worker is dispatched there until the head or its red set changes.
+    statement: Two landing workers in a row that end blocked at one head and red set park that head with a named owner, naming the red checks and the reason, and no new worker is dispatched there until the head or its red set changes. The first blocked result sends the next worker.
     acceptance:
       - id: AC9
         statement: 'AC9: two consecutive blocked results at one head with the same red set produce zero further dispatches and one hold row, and a changed head or red set dispatches again -- falsifier: uv run pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_blocked_head_hold.py -q fails at the merge base'
@@ -167,7 +167,7 @@ dod_evidence:
     binds_ac:
       - AC8
   - id: dod-omn20413-ac9-blocked-head-hold
-    description: The landing decision node records a blocked worker result with its head and red set and dispatches no further worker at that head while both are unchanged; the hold row names the red checks and the reason, and a new head or red set dispatches again.
+    description: The landing decision node sends the next worker after one blocked result, and parks the head after a second in a row at the same head and red set; the hold row names the red checks and the reason, every tick of the park names its owner, and a new head or red set dispatches again.
     source: manual
     checks:
       - check_type: test_passes

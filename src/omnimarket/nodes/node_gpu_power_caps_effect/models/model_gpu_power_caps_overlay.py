@@ -14,6 +14,9 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.models.bus_binding.model_node_event_bus import ModelNodeEventBus
+from omnimarket.models.model_contract_section_layering import (
+    lay_contract_section_under,
+)
 from omnimarket.nodes.node_gpu_power_caps_effect.models.model_gpu_power_caps import (
     EnumGpuPowerCapsBackend,
     ModelGpuCard,
@@ -99,6 +102,14 @@ class ModelGpuPowerCapsOverlay(BaseModel):
     lab_work: ModelGpuPowerCapsLabWork | None = None
     # The bus `onex run-node` reads to reach this node (OMN-24201)
     event_bus: ModelNodeEventBus | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _contract_timeouts(cls, data: object) -> object:
+        """The read and set bounds are the node contract's ``timeouts`` unless the overlay names one."""
+        return lay_contract_section_under(
+            "node_gpu_power_caps_effect", "timeouts", data
+        )
 
     @model_validator(mode="after")
     def _consistent(self) -> ModelGpuPowerCapsOverlay:

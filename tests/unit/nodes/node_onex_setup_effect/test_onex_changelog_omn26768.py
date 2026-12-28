@@ -10,7 +10,9 @@ page in front of customers with nobody touching the docs. Failure modes:
       kind other than key or cmd, or leaves a marker unclosed;
   G3  two entries share a version, or the entries are not newest first, so the
       docs page reads out of order;
-  G4  the export the website reads leaves the changelog out.
+  G4  the export the website reads leaves the changelog out;
+  G5  a version that /update can offer has no short news, which the release run would
+      refuse on the day of the release (OMN-26620 AC232, AC238).
 """
 
 from __future__ import annotations
@@ -97,6 +99,16 @@ def test_versions_are_unique_and_newest_first() -> None:
     versions = [entry.version for entry in tui_design().changelog]
     assert len(set(versions)) == len(versions), versions
     assert versions == sorted(versions, key=_version_key, reverse=True), versions
+
+
+def test_every_version_that_update_offers_has_news() -> None:
+    """G5: from 0.0.10 on a release brings the list of its parts, and its news with it."""
+    without = [
+        entry.version
+        for entry in tui_design().changelog
+        if _version_key(entry.version) >= (0, 0, 10) and not entry.news
+    ]
+    assert without == []
 
 
 def test_the_export_carries_the_changelog() -> None:

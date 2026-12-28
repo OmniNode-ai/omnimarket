@@ -31,15 +31,21 @@ PACKAGE = (
 class FakeOpener:
     def __init__(self, *, open_heads: tuple[str, ...] = (), rc: int = 0) -> None:
         self.open_heads, self.rc = open_heads, rc
-        self.created: list[tuple[str, str, str | None, str, str]] = []
+        self.created: list[tuple[str, str, str | None, str, str, str]] = []
 
     def has_open_pr(self, repo: str, branch: str) -> bool:
         return branch in self.open_heads
 
     def create_pr(
-        self, repo: str, branch: str, base: str | None, title: str, body_file: str
+        self,
+        repo: str,
+        branch: str,
+        base: str | None,
+        title: str,
+        body_file: str,
+        lane: str,
     ) -> tuple[int, str]:
-        self.created.append((repo, branch, base, title, body_file))
+        self.created.append((repo, branch, base, title, body_file, lane))
         return self.rc, "boom" if self.rc else "ok"
 
 
@@ -80,9 +86,10 @@ def test_a_needs_pr_open_row_opens_its_pull_request(tmp_path: Path) -> None:
         (
             "OmniNode-ai/omnibase_infra",
             "omn-27110-retire-legacy-member",
-            None,
+            "dev",
             "OMN-27110: omn-27110-retire-legacy-member",
             str(body),
+            "q-5wmemberretire-0520c",
         )
     ]
 

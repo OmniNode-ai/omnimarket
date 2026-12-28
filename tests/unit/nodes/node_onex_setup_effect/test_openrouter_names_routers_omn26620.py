@@ -27,6 +27,7 @@ Failure modes:
 from __future__ import annotations
 
 import json
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -262,8 +263,10 @@ def _selection(router_status: str = "ready", answered: str | None = PICKED_NAME)
 
 
 def _inside(line: str) -> str:
-    """A screen line's text with panel borders taken out."""
-    return " ".join(line.replace("│", " ").replace("┃", " ").split())
+    """A screen line's text with panel borders and the scrollbar taken out."""
+    # Amended 2026-12-23 (OMN-26620 AC192): at 80x24 the Details can have a scrollbar.
+    line = re.sub(r"[│┃]|[▁▂▃▄▅▆▇█](?=│|$)", " ", line)
+    return " ".join(line.split())
 
 
 async def _views(pilot, read, keys: tuple[str, ...]) -> list[str]:

@@ -212,6 +212,20 @@ def test_absent_overlay_declares_no_ceiling_and_broken_overlay_raises(
     assert not isinstance(error.value, NodeOverlayNotFoundError)
 
 
+def test_unreadable_overlay_is_a_typed_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A present overlay that cannot be parsed refuses: no default, no packaged number."""
+    root = tmp_path / "unreadable_roots"
+    target = root / "node_delegation_code_budget_compute" / "overlay.yaml"
+    target.parent.mkdir(parents=True)
+    target.write_text("input_ceilings: [unclosed", encoding="utf-8")
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(root))
+
+    with pytest.raises(NodeOverlayError, match="unreadable"):
+        ceiling_module.measured_correct_ceiling(_CODER, _TASK)
+
+
 def test_an_unnamed_backend_has_no_ceiling_where_the_overlay_names_one() -> None:
     """An empty backend reference declares no ceiling and does not raise; the fixture overlay is in force here.
 

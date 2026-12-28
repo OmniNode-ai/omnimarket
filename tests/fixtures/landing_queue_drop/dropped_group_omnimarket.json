@@ -1,0 +1,197 @@
+{
+ "provenance": {
+  "runs_and_jobs": "OmniNode-ai/omnimarket merge_group runs and jobs of 2026-11-10, read through the gateway",
+  "log_without_failed_line": "the pytest result and exit lines at the end of job 130053414165's test run",
+  "failed_log_lines": "digest lines of OmniNode-ai/omniclaude job 155284701501: a different job, since the recorded groups' own logs carry no failed test line"
+ },
+ "runs": [
+  {
+   "id": 42879805777,
+   "name": "CI",
+   "head_branch": "gh-readonly-queue/dev/pr-5689-87c92f204d38576ba05727ea1d905201543e9b71",
+   "head_sha": "eb5cd6ea464eed6db5495d05ccb757367e2216fb",
+   "event": "merge_group",
+   "status": "completed",
+   "conclusion": "failure",
+   "run_attempt": 1,
+   "created_at": "2026-11-10T18:53:51Z",
+   "updated_at": "2026-11-10T20:24:45Z"
+  },
+  {
+   "id": 42879810452,
+   "name": "CI",
+   "head_branch": "gh-readonly-queue/dev/pr-5561-eb5cd6ea464eed6db5495d05ccb757367e2216fb",
+   "head_sha": "bcedb12fab967d4aee5f090f157a18ee12ea7388",
+   "event": "merge_group",
+   "status": "completed",
+   "conclusion": "failure",
+   "run_attempt": 1,
+   "created_at": "2026-11-10T18:53:52Z",
+   "updated_at": "2026-11-10T20:24:52Z"
+  },
+  {
+   "id": 42879814429,
+   "name": "CI",
+   "head_branch": "gh-readonly-queue/dev/pr-5764-bcedb12fab967d4aee5f090f157a18ee12ea7388",
+   "head_sha": "3a2fce0aac64e2922f5828fbabdf7db2f6918893",
+   "event": "merge_group",
+   "status": "completed",
+   "conclusion": "failure",
+   "run_attempt": 1,
+   "created_at": "2026-11-10T18:53:54Z",
+   "updated_at": "2026-11-10T19:20:10Z"
+  },
+  {
+   "id": 42879817165,
+   "name": "CI",
+   "head_branch": "gh-readonly-queue/dev/pr-5763-3a2fce0aac64e2922f5828fbabdf7db2f6918893",
+   "head_sha": "150f80670607a294c8891f3dc7b7353c1affa962",
+   "event": "merge_group",
+   "status": "completed",
+   "conclusion": "failure",
+   "run_attempt": 1,
+   "created_at": "2026-11-10T18:53:55Z",
+   "updated_at": "2026-11-10T19:21:28Z"
+  },
+  {
+   "id": 42879821375,
+   "name": "CI",
+   "head_branch": "gh-readonly-queue/dev/pr-5745-150f80670607a294c8891f3dc7b7353c1affa962",
+   "head_sha": "3c00a2467a798c278cf35f7054d01911ab25556d",
+   "event": "merge_group",
+   "status": "completed",
+   "conclusion": "failure",
+   "run_attempt": 1,
+   "created_at": "2026-11-10T18:53:56Z",
+   "updated_at": "2026-11-10T20:25:18Z"
+  },
+  {
+   "id": 42884275831,
+   "name": "CI",
+   "head_branch": "gh-readonly-queue/dev/pr-5738-3c00a2467a798c278cf35f7054d01911ab25556d",
+   "head_sha": "3ca8997933114d1b02afe1d4784ef6d7fca2d20a",
+   "event": "merge_group",
+   "status": "completed",
+   "conclusion": "failure",
+   "run_attempt": 1,
+   "created_at": "2026-11-10T19:20:29Z",
+   "updated_at": "2026-11-10T20:51:23Z"
+  },
+  {
+   "id": 42884332933,
+   "name": "CI",
+   "head_branch": "gh-readonly-queue/dev/pr-5746-3ca8997933114d1b02afe1d4784ef6d7fca2d20a",
+   "head_sha": "019745c78dcd5a9977a5c467982df1406555dc26",
+   "event": "merge_group",
+   "status": "completed",
+   "conclusion": "failure",
+   "run_attempt": 1,
+   "created_at": "2026-11-10T19:20:48Z",
+   "updated_at": "2026-11-10T20:51:39Z"
+  }
+ ],
+ "jobs": {
+  "42879810452": [
+   {
+    "id": 130052747071,
+    "name": "CI Summary",
+    "conclusion": "failure",
+    "run_attempt": 1,
+    "completed_at": "2026-11-10T20:24:50Z"
+   },
+   {
+    "id": 130052745825,
+    "name": "Direct Model Call Gate (OMN-20287)",
+    "conclusion": "success",
+    "run_attempt": 1,
+    "completed_at": "2026-11-10T19:06:16Z"
+   },
+   {
+    "id": 130052746107,
+    "name": "no-noncanonical-lifecycle-classes",
+    "conclusion": "success",
+    "run_attempt": 1,
+    "completed_at": "2026-11-10T18:54:35Z"
+   }
+  ],
+  "42879814429": [
+   {
+    "id": 130052756266,
+    "name": "CI Summary",
+    "conclusion": "failure",
+    "run_attempt": 1,
+    "completed_at": "2026-11-10T19:20:10Z"
+   },
+   {
+    "id": 130053463641,
+    "name": "Tests (Split 6/20)",
+    "conclusion": "failure",
+    "run_attempt": 1,
+    "completed_at": "2026-11-10T19:19:31Z"
+   },
+   {
+    "id": 130067791827,
+    "name": "Coverage Sweep Gate",
+    "conclusion": "failure",
+    "run_attempt": 1,
+    "completed_at": "2026-11-10T19:20:03Z"
+   },
+   {
+    "id": 130052755355,
+    "name": "Shape-Gate Independence (OMN-20298)",
+    "conclusion": "success",
+    "run_attempt": 1,
+    "completed_at": "2026-11-10T18:54:28Z"
+   },
+   {
+    "id": 130052755723,
+    "name": "Merge Reason-Code Gate",
+    "conclusion": "success",
+    "run_attempt": 1,
+    "completed_at": "2026-11-10T18:54:23Z"
+   }
+  ],
+  "42879817165": [
+   {
+    "id": 130052768234,
+    "name": "CI Summary",
+    "conclusion": "failure",
+    "run_attempt": 1,
+    "completed_at": "2026-11-10T19:20:25Z"
+   },
+   {
+    "id": 130053414165,
+    "name": "Tests (Split 6/20)",
+    "conclusion": "failure",
+    "run_attempt": 1,
+    "completed_at": "2026-11-10T19:20:14Z"
+   },
+   {
+    "id": 130052767044,
+    "name": "Shape-Gate Independence (OMN-20298)",
+    "conclusion": "success",
+    "run_attempt": 1,
+    "completed_at": "2026-11-10T18:54:33Z"
+   },
+   {
+    "id": 130052767433,
+    "name": "State Coverage Baseline One-way (OMN-19677) / anti-growth-baseline",
+    "conclusion": "success",
+    "run_attempt": 1,
+    "completed_at": "2026-11-10T18:54:39Z"
+   }
+  ]
+ },
+ "log_without_failed_line": [
+  "tests/validation/test_leaked_literals_gate_topology_patterns.py::TestLeakedLiteralsGateTopologyPatterns::test_advisory_mode_never_fails_on_new_classes PASSED [100%]",
+  "##[error]Process completed with exit code 1."
+ ],
+ "failed_log_lines": [
+  "tests/unit/nodes/node_ambiguity_gate/test_ambiguity_gate.py::TestAmbiguityGateError::test_error_message_includes_unit_id PASSED [ 11%]",
+  "tests/unit/nodes/node_ambiguity_gate/test_ambiguity_gate.py::TestAmbiguityGateError::test_error_message_includes_ambiguity_type PASSED [ 11%]",
+  "tests/unit/nodes/node_ambiguity_gate/test_ambiguity_gate.py::TestAmbiguityGateError::test_error_is_subclass_of_value_error PASSED [ 11%]",
+  "tests/unit/nodes/node_lane_github_read_guard_effect/test_bare_gh_route.py::test_subagent_start_block_does_not_send_lanes_to_bare_gh_writes FAILED [ 19%]",
+  "tests/unit/test_consumer_group_guard.py::TestFatalStartupError::test_attributes_set_correctly PASSED [ 67%]",
+  "tests/unit/test_consumer_group_guard.py::TestFatalStartupError::test_is_exception PASSED [ 67%]"
+ ]
+}

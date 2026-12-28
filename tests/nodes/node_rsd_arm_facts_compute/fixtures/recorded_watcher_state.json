@@ -1,0 +1,2851 @@
+{
+ "last_tick": "2026-12-21T03:15:54Z",
+ "merges": {
+  "omnibase_core#2449": {
+   "base": "dev",
+   "head_sha": "65eb4cd2ec7484fb6913cc31ae198632efb4d12f",
+   "merged_at": "2026-12-20T14:00:13Z",
+   "number": 2449,
+   "repo": "omnibase_core",
+   "title": "OMN-27799: CI Summary treats a listed App's checks as advisory"
+  },
+  "omnibase_core#2450": {
+   "base": "dev",
+   "head_sha": "404762f3a8317c24c3d9eb581065a3b6a90da22c",
+   "merged_at": "2026-12-19T13:47:48Z",
+   "number": 2450,
+   "repo": "omnibase_core",
+   "title": "OMN-27884: release publishes to PyPI with trusted publishing, no token"
+  },
+  "omnibase_core#2451": {
+   "base": "dev",
+   "head_sha": "2cb0fd4c4753b409b8314ade09e3325cf8ff6d8a",
+   "merged_at": "2026-12-19T16:18:42Z",
+   "number": 2451,
+   "repo": "omnibase_core",
+   "title": "feat(OMN-27474): the delegation wire carries a cloud run's run facts and its provider-reported charge"
+  },
+  "omnibase_core#2453": {
+   "base": "dev",
+   "head_sha": "f883b1fe82a177512b43ba7984240b1a65e9a857",
+   "merged_at": "2026-12-19T13:21:54Z",
+   "number": 2453,
+   "repo": "omnibase_core",
+   "title": "OMN-27771: resolve generic node types in both no-I/O checkers"
+  },
+  "omnibase_infra#6820": {
+   "base": "dev",
+   "head_sha": "1509ba42b755576bb9d1c836c7bba7e4551326c9",
+   "merged_at": "2026-12-20T00:46:48Z",
+   "number": 6820,
+   "repo": "omnibase_infra",
+   "title": "OMN-27952: a gateway-lane volume whose gateway_workflows predates the token split gets the three columns, so the C16 submit stops answering 500"
+  },
+  "omnibase_infra#6826": {
+   "base": "dev",
+   "head_sha": "f2372b742bb43201f50a276fb01d1b8d78e987cc",
+   "merged_at": "2026-12-20T01:55:59Z",
+   "number": 6826,
+   "repo": "omnibase_infra",
+   "title": "OMN-27953: the work-ledger query client stamps its sender from the caller's lane, launchd label or process"
+  },
+  "omnibase_infra#6841": {
+   "base": "dev",
+   "head_sha": "b716f3ee89f4c0c7659daf5e236bbe26eb85100c",
+   "merged_at": "2026-12-20T20:46:13Z",
+   "number": 6841,
+   "repo": "omnibase_infra",
+   "title": "OMN-27865: the runner entrypoint hands every bind-mounted cache directory to the runner user"
+  },
+  "omnimarket#6392": {
+   "base": "dev",
+   "head_sha": "8a9f18694e1410f5ac2b804c61e3f203e588e1f0",
+   "merged_at": "2026-12-19T17:41:27Z",
+   "number": 6392,
+   "repo": "omnimarket",
+   "title": "OMN-20800: run each orchestrator round from its own launchd unit, one run at a time"
+  },
+  "omnimarket#7801": {
+   "base": "dev",
+   "head_sha": "9628f34b9ab7978ed040952c2eb7662d9c73a1f6",
+   "merged_at": "2026-12-19T23:18:37Z",
+   "number": 7801,
+   "repo": "omnimarket",
+   "title": "OMN-23497: the secret reading row names the store's reason and an unreadable planted dummy"
+  },
+  "omnimarket#8050": {
+   "base": "dev",
+   "head_sha": "eb08d3e1ce113b8b885c78cb03ed55b760968156",
+   "merged_at": "2026-12-19T17:43:03Z",
+   "number": 8050,
+   "repo": "omnimarket",
+   "title": "OMN-23258: work-ledger-parity-receipt unit declares a systemd block"
+  },
+  "omnimarket#8149": {
+   "base": "dev",
+   "head_sha": "157c717247b0c700fd243cbaf9ec47b1c3bde12f",
+   "merged_at": "2026-12-20T20:32:10Z",
+   "number": 8149,
+   "repo": "omnimarket",
+   "title": "OMN-23172: the R2 scenario child runs in the scenario's fresh home, not the unit's working directory"
+  },
+  "omnimarket#8150": {
+   "base": "dev",
+   "head_sha": "60f023034a78a704ace79ec52ca743ecf08ca029",
+   "merged_at": "2026-12-19T18:25:01Z",
+   "number": 8150,
+   "repo": "omnimarket",
+   "title": "OMN-27751: the silent-failure alarm names one lab-wide sender, resolved through the host table aliases"
+  },
+  "omnimarket#8157": {
+   "base": "dev",
+   "head_sha": "ed1986a807c5985a6a57faff7305389033871d4a",
+   "merged_at": "2026-12-20T19:56:49Z",
+   "number": 8157,
+   "repo": "omnimarket",
+   "title": "evidence(OMN-27467): accepted acceptance-criterion bindings (2026-12-18T0328Z)"
+  },
+  "omnimarket#8183": {
+   "base": "dev",
+   "head_sha": "06fc05376b87ee7e01ca69972d5c65da95faa77c",
+   "merged_at": "2026-12-19T18:16:36Z",
+   "number": 8183,
+   "repo": "omnimarket",
+   "title": "OMN-27858: the ledger point reads are timed at the live store's row counts"
+  },
+  "omnimarket#8188": {
+   "base": "dev",
+   "head_sha": "d7c0cf8667c1145f84bd1add3af1b42db772c810",
+   "merged_at": "2026-12-19T20:11:45Z",
+   "number": 8188,
+   "repo": "omnimarket",
+   "title": "OMN-27465: batch 2 of the customer-path nodes reads settings from the injected store"
+  },
+  "omnimarket#8198": {
+   "base": "dev",
+   "head_sha": "8b6ba68557dd5140b1ace266d02c65558b0681ab",
+   "merged_at": "2026-12-19T17:40:45Z",
+   "number": 8198,
+   "repo": "omnimarket",
+   "title": "OMN-27871: the operator ask register matches an ask and an answer by the row they name"
+  },
+  "omnimarket#8221": {
+   "base": "dev",
+   "head_sha": "2c922f379eb09c4f7feb02830f9f124946b4abc8",
+   "merged_at": "2026-12-19T21:02:07Z",
+   "number": 8221,
+   "repo": "omnimarket",
+   "title": "OMN-24239: the host drift owner dispatch reads its live lanes from one open-claims point read and stamps each read's deadline"
+  },
+  "omnimarket#8232": {
+   "base": "dev",
+   "head_sha": "63339de1874d4e37d108211753d5e0ad108b02ad",
+   "merged_at": "2026-12-20T16:57:47Z",
+   "number": 8232,
+   "repo": "omnimarket",
+   "title": "OMN-26906: one usage row per GitHub call the runtime makes"
+  },
+  "omnimarket#8236": {
+   "base": "dev",
+   "head_sha": "0337bfe2a7f319613fd4ff691566327670065934",
+   "merged_at": "2026-12-19T17:34:59Z",
+   "number": 8236,
+   "repo": "omnimarket",
+   "title": "fix(OMN-27474): a cloud run's required quality bar reaches its runs row"
+  },
+  "omnimarket#8237": {
+   "base": "dev",
+   "head_sha": "6c5c001ec18a786bc65a1a06716224e7d720a832",
+   "merged_at": "2026-12-20T17:06:26Z",
+   "number": 8237,
+   "repo": "omnimarket",
+   "title": "feat(OMN-27474): a cloud run carries its run facts, the charge the provider reported, and its usage by model"
+  },
+  "omnimarket#8239": {
+   "base": "dev",
+   "head_sha": "b9d42f2e097f82857d9c1fb257f7693885592f43",
+   "merged_at": "2026-12-20T17:16:38Z",
+   "number": 8239,
+   "repo": "omnimarket",
+   "title": "OMN-27723: the owner verdict reads one ticks.jsonl line and refuses a stale ticks.jsonl copy"
+  },
+  "omnimarket#8250": {
+   "base": "dev",
+   "head_sha": "a8262bc22c480b2c003cb4fb9e8dd2e250187982",
+   "merged_at": "2026-12-19T22:10:43Z",
+   "number": 8250,
+   "repo": "omnimarket",
+   "title": "OMN-27926: the merged-change full read takes the dev runtime log and start from Kubernetes and records the log window"
+  },
+  "omnimarket#8271": {
+   "base": "dev",
+   "head_sha": "86f25b2b46e8731e3cde17aebda2a2e2f35a1a68",
+   "merged_at": "2026-12-19T22:28:02Z",
+   "number": 8271,
+   "repo": "omnimarket",
+   "title": "OMN-27896: repo-rows is answered in keyset pages whose cursor pins the window end"
+  },
+  "omnimarket#8286": {
+   "base": "dev",
+   "head_sha": "67fca92204c19d9b5fe6016673029370938c1b5a",
+   "merged_at": "2026-12-19T22:37:50Z",
+   "number": 8286,
+   "repo": "omnimarket",
+   "title": "OMN-19998: a repository variable entry of the GitHub write node may carry its value inline, set in the settings store"
+  },
+  "omnimarket#8288": {
+   "base": "dev",
+   "head_sha": "0e2acc4d4e8521aa54751707dd50fb8b3f541eb0",
+   "merged_at": "2026-12-19T19:00:48Z",
+   "number": 8288,
+   "repo": "omnimarket",
+   "title": "OMN-27589: the lab rollout leaves out a Deployment the overlay declares as staying on its own build"
+  },
+  "omnimarket#8291": {
+   "base": "dev",
+   "head_sha": "212e8c2dff217dd51961690691fc082bc1694712",
+   "merged_at": "2026-12-19T22:04:04Z",
+   "number": 8291,
+   "repo": "omnimarket",
+   "title": "OMN-26044: the golden delegation commands declare the house tenant, so the stability lane check is not refused for a missing tenant"
+  },
+  "omnimarket#8296": {
+   "base": "dev",
+   "head_sha": "e5eaa5c6d2aca5ecbfc5e5d8cc358072fa4f67de",
+   "merged_at": "2026-12-19T19:47:08Z",
+   "number": 8296,
+   "repo": "omnimarket",
+   "title": "feat(OMN-21161): usage_by_model_day keys by route (contract migration 0005)"
+  },
+  "omnimarket#8297": {
+   "base": "dev",
+   "head_sha": "d35c5b3e438257f8bbdd073b1e8304ab32b4eca1",
+   "merged_at": "2026-12-19T17:42:41Z",
+   "number": 8297,
+   "repo": "omnimarket",
+   "title": "OMN-26044: omninode-onex 0.0.8 pins omnimarket==0.4.357, which carries the C14 local routing fix"
+  },
+  "omnimarket#8299": {
+   "base": "dev",
+   "head_sha": "c991ff856970251761d155688d832a848ba91658",
+   "merged_at": "2026-12-19T21:08:36Z",
+   "number": 8299,
+   "repo": "omnimarket",
+   "title": "OMN-27896: the rows loader's overlay is a declared setting, so a pod holds it from the store"
+  },
+  "omnimarket#8300": {
+   "base": "dev",
+   "head_sha": "67a239feae770dc8849e214e29b31d12fde0ee32",
+   "merged_at": "2026-12-19T18:03:06Z",
+   "number": 8300,
+   "repo": "omnimarket",
+   "title": "OMN-27896: the ledger-query member logs one counting line per request, naming its kind, status and shape"
+  },
+  "omnimarket#8301": {
+   "base": "dev",
+   "head_sha": "07bf04ee5348967f4ea3b008016ae1925bdea1cf",
+   "merged_at": "2026-12-20T16:26:57Z",
+   "number": 8301,
+   "repo": "omnimarket",
+   "title": "fix(OMN-27927): a PR ready flip and the draft toggle go out on the personal token; no write operation reaches the writer App without a recorded live proof"
+  },
+  "omnimarket#8303": {
+   "base": "dev",
+   "head_sha": "710ce30ae7b9661093953f44f109d96ab24d17e7",
+   "merged_at": "2026-12-20T00:20:55Z",
+   "number": 8303,
+   "repo": "omnimarket",
+   "title": "evidence(OMN-27740): accepted acceptance-criterion bindings (2026-12-19T2145Z)"
+  },
+  "omnimarket#8368": {
+   "base": "dev",
+   "head_sha": "92a4c1076c5bfa3931c24358b4c2b4f7b3fdbd3a",
+   "merged_at": "2026-12-20T20:22:27Z",
+   "number": 8368,
+   "repo": "omnimarket",
+   "title": "OMN-26097: the Mac uv cache retention unit runs the uv_cache class alone"
+  },
+  "omnimarket#8369": {
+   "base": "dev",
+   "head_sha": "387198208f2679e3a42a817e89e75baa1f506564",
+   "merged_at": "2026-12-20T19:42:48Z",
+   "number": 8369,
+   "repo": "omnimarket",
+   "title": "OMN-27999: Messages-API body drops rejected sampling keys; a provider 400 keeps its error type"
+  },
+  "omnimarket#8370": {
+   "base": "dev",
+   "head_sha": "e952e5163f782c63d452fb3aaddd58d116cf1ab9",
+   "merged_at": "2026-12-20T20:59:26Z",
+   "number": 8370,
+   "repo": "omnimarket",
+   "title": "OMN-27992: Use trusted publishing in omnimarket release workflows"
+  },
+  "omnimarket#8371": {
+   "base": "dev",
+   "head_sha": "4a7db607e7536c628b2a99c5b7e365c9c254c851",
+   "merged_at": "2026-12-20T20:39:24Z",
+   "number": 8371,
+   "repo": "omnimarket",
+   "title": "OMN-27589: the lab roll reads Deployment readiness before it applies and changes nothing when one is not Ready"
+  },
+  "omnimarket#8373": {
+   "base": "dev",
+   "head_sha": "80faea3a03e20cb5c3cefb40a6886cb326628900",
+   "merged_at": "2026-12-21T03:03:23Z",
+   "number": 8373,
+   "repo": "omnimarket",
+   "title": "OMN-28003: the lab fill-tick pass runs as an omnimarket node"
+  }
+ },
+ "prs": {
+  "omnibase_core#2449": {
+   "ci": {
+    "read_at": "2026-12-20T13:51:56Z",
+    "runs": [
+     [
+      "AST Risk Labeler",
+      "completed",
+      "success",
+      "2026-12-20T13:09:47Z"
+     ],
+     [
+      "CI Naming Convention",
+      "completed",
+      "success",
+      "2026-12-20T13:08:22Z"
+     ],
+     [
+      "CI Summary",
+      "completed",
+      "success",
+      "2026-12-20T13:46:38Z"
+     ],
+     [
+      "Canonical Inference Gate",
+      "completed",
+      "success",
+      "2026-12-20T13:08:32Z"
+     ],
+     [
+      "Check architecture handshake",
+      "completed",
+      "success",
+      "2026-12-20T13:08:32Z"
+     ],
+     [
+      "CodeQL",
+      "completed",
+      "success",
+      "2026-12-20T13:17:22Z"
+     ],
+     [
+      "CodeQL / CodeQL Analysis (python)",
+      "completed",
+      "success",
+      "2026-12-20T13:17:27Z"
+     ],
+     [
+      "Decommissioned Pattern Scanner (OMN-4801)",
+      "completed",
+      "success",
+      "2026-12-20T13:08:26Z"
+     ],
+     [
+      "Dep Provenance Gate",
+      "completed",
+      "success",
+      "2026-12-20T13:08:29Z"
+     ],
+     [
+      "Ecosystem Integration Validation",
+      "completed",
+      "success",
+      "2026-12-20T13:08:24Z"
+     ],
+     [
+      "Legacy Compatibility Check",
+      "completed",
+      "success",
+      "2026-12-20T13:08:24Z"
+     ],
+     [
+      "No Faked Boundary Gate",
+      "completed",
+      "success",
+      "2026-12-20T13:08:35Z"
+     ],
+     [
+      "ONEX Architecture Compliance",
+      "completed",
+      "success",
+      "2026-12-20T13:08:26Z"
+     ],
+     [
+      "Precommit Parity Gate",
+      "completed",
+      "success",
+      "2026-12-20T13:08:30Z"
+     ],
+     [
+      "Skip Count Ratchet (OMN-18776)",
+      "completed",
+      "success",
+      "2026-12-20T13:45:47Z"
+     ],
+     [
+      "Stale TODO Gate",
+      "completed",
+      "success",
+      "2026-12-20T13:08:22Z"
+     ],
+     [
+      "URL Authority Gate",
+      "completed",
+      "success",
+      "2026-12-20T13:08:39Z"
+     ],
+     [
+      "call-reject-skip-token / scan / reject-skip-gate-token",
+      "completed",
+      "success",
+      "2026-12-20T13:08:21Z"
+     ],
+     [
+      "contract-validation",
+      "completed",
+      "success",
+      "2026-12-20T13:08:31Z"
+     ],
+     [
+      "deploy-gate / deploy-gate",
+      "completed",
+      "success",
+      "2026-12-20T13:08:35Z"
+     ],
+     [
+      "fsm-handler-drift",
+      "completed",
+      "success",
+      "2026-12-20T13:08:34Z"
+     ],
+     [
+      "kb-doc-gate / kb-doc-gate",
+      "completed",
+      "success",
+      "2026-12-20T13:08:34Z"
+     ],
+     [
+      "lint (shadow)",
+      "completed",
+      "success",
+      "2026-12-20T13:08:36Z"
+     ],
+     [
+      "main-target-guard",
+      "completed",
+      "success",
+      "2026-12-20T13:08:24Z"
+     ],
+     [
+      "no-plugin-daemon-classes",
+      "completed",
+      "success",
+      "2026-12-20T13:08:43Z"
+     ],
+     [
+      "no-unguarded-git-subprocess",
+      "completed",
+      "success",
+      "2026-12-20T13:09:08Z"
+     ],
+     [
+      "pr-title / check-title",
+      "completed",
+      "success",
+      "2026-12-20T13:08:27Z"
+     ],
+     [
+      "product-readiness / evaluate",
+      "completed",
+      "success",
+      "2026-12-20T13:09:41Z"
+     ],
+     [
+      "reason-graph",
+      "completed",
+      "success",
+      "2026-12-20T13:09:43Z"
+     ],
+     [
+      "receipt-honesty",
+      "completed",
+      "success",
+      "2026-12-20T13:08:34Z"
+     ],
+     [
+      "required-check-skip-guard / check-skip-vectors",
+      "completed",
+      "success",
+      "2026-12-20T13:08:30Z"
+     ],
+     [
+      "runtime-profiles",
+      "completed",
+      "success",
+      "2026-12-20T13:08:57Z"
+     ],
+     [
+      "tests+coverage (shadow)",
+      "completed",
+      "success",
+      "2026-12-20T13:08:30Z"
+     ],
+     [
+      "typecheck (shadow)",
+      "completed",
+      "success",
+      "2026-12-20T13:09:24Z"
+     ]
+    ],
+    "sha": "65eb4cd2ec7484fb6913cc31ae198632efb4d12f"
+   },
+   "facts": {
+    "head_sha": "65eb4cd2ec7484fb6913cc31ae198632efb4d12f",
+    "merged_at": "2026-12-20T14:00:13Z",
+    "number": 2449,
+    "repo": "omnibase_core",
+    "state": "MERGED",
+    "title": "OMN-27799: CI Summary treats a listed App's checks as advisory"
+   }
+  },
+  "omnibase_infra#6841": {
+   "ci": {
+    "read_at": "2026-12-20T20:15:47Z",
+    "runs": [
+     [
+      "CI Summary",
+      "completed",
+      "success",
+      "2026-12-20T20:14:00Z"
+     ]
+    ],
+    "sha": "b716f3ee89f4c0c7659daf5e236bbe26eb85100c"
+   },
+   "facts": {
+    "head_sha": "b716f3ee89f4c0c7659daf5e236bbe26eb85100c",
+    "merged_at": "2026-12-20T20:46:13Z",
+    "number": 6841,
+    "repo": "omnibase_infra",
+    "state": "MERGED",
+    "title": "OMN-27865: the runner entrypoint hands every bind-mounted cache directory to the runner user"
+   }
+  },
+  "omnimarket#5003": {
+   "facts": {
+    "head_sha": "2308bfa0abd45e63b410571609709afe02369eaf",
+    "merged_at": null,
+    "number": 5003,
+    "repo": "omnimarket",
+    "state": "OPEN",
+    "title": "feat(OMN-22389): a dev push opens one PR that records the unrecorded test files before the freshness cap fails every open PR"
+   }
+  },
+  "omnimarket#6291": {
+   "facts": {
+    "head_sha": "c4ec8187ef88c95a8b8522f785d779c31c864c67",
+    "merged_at": null,
+    "number": 6291,
+    "repo": "omnimarket",
+    "state": "OPEN",
+    "title": "OMN-24579: remove the lab fill implementations that no installed unit or tick runs"
+   }
+  },
+  "omnimarket#6311": {
+   "facts": {
+    "head_sha": "d043a2a109fa29e982e8c4193b783905d1ad5e31",
+    "merged_at": null,
+    "number": 6311,
+    "repo": "omnimarket",
+    "state": "OPEN",
+    "title": "OMN-24651: Hold GLM out of the lane delegation ladders while the Coding Plan's limit is exhausted"
+   }
+  },
+  "omnimarket#8106": {
+   "facts": {
+    "head_sha": "2bf3907b26427d903c1170deb1803eba4b190a7c",
+    "merged_at": null,
+    "number": 8106,
+    "repo": "omnimarket",
+    "state": "CLOSED",
+    "title": "OMN-27778: the local response parse keeps the exact graded span and refuses an ambiguous answer on the first parse"
+   }
+  },
+  "omnimarket#8149": {
+   "ci": {
+    "read_at": "2026-12-20T20:12:51Z",
+    "runs": [
+     [
+      "Architectural Compliance Lint",
+      "completed",
+      "success",
+      "2026-12-20T19:32:18Z"
+     ],
+     [
+      "CI Naming Convention",
+      "completed",
+      "success",
+      "2026-12-20T19:31:50Z"
+     ],
+     [
+      "CI Summary",
+      "completed",
+      "success",
+      "2026-12-20T20:11:21Z"
+     ],
+     [
+      "Canonical Inference Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:32:30Z"
+     ],
+     [
+      "Customer Path Boundary (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-20T19:34:18Z"
+     ],
+     [
+      "Dep Provenance Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:32:18Z"
+     ],
+     [
+      "Ecosystem Integration Validation",
+      "completed",
+      "success",
+      "2026-12-20T19:31:54Z"
+     ],
+     [
+      "Enforce validator-requirements.yaml (OMN-13291)",
+      "completed",
+      "success",
+      "2026-12-20T19:32:05Z"
+     ],
+     [
+      "JS Toolchain Hermetic (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-20T19:33:06Z"
+     ],
+     [
+      "Leaked Literals Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:35:34Z"
+     ],
+     [
+      "Legacy Compatibility Check",
+      "completed",
+      "success",
+      "2026-12-20T19:31:52Z"
+     ],
+     [
+      "No Faked Boundary Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:32:55Z"
+     ],
+     [
+      "Omni Standards Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:32:06Z"
+     ],
+     [
+      "PR Arch Review Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:32:30Z"
+     ],
+     [
+      "Precommit Fail-Loud Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:32:00Z"
+     ],
+     [
+      "Projection Exposure Drift Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:32:44Z"
+     ],
+     [
+      "Repository Structure Validation",
+      "completed",
+      "success",
+      "2026-12-20T19:31:51Z"
+     ],
+     [
+      "Resolve Bot Token",
+      "completed",
+      "success",
+      "2026-12-20T19:31:43Z"
+     ],
+     [
+      "Stale TODO Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:32:02Z"
+     ],
+     [
+      "URL Authority Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:32:51Z"
+     ],
+     [
+      "Wire Compatibility Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:32:52Z"
+     ],
+     [
+      "call / validate-docs",
+      "completed",
+      "success",
+      "2026-12-20T19:32:16Z"
+     ],
+     [
+      "dispatcher-route-coverage",
+      "completed",
+      "success",
+      "2026-12-20T19:32:20Z"
+     ],
+     [
+      "imperative-contract-guard / Imperative Contract Guard",
+      "completed",
+      "success",
+      "2026-12-20T19:33:25Z"
+     ],
+     [
+      "main-target-guard",
+      "completed",
+      "success",
+      "2026-12-20T19:31:41Z"
+     ],
+     [
+      "non-dev-base-guard",
+      "completed",
+      "success",
+      "2026-12-20T19:31:41Z"
+     ],
+     [
+      "pr-title / check-title",
+      "completed",
+      "success",
+      "2026-12-20T19:31:50Z"
+     ],
+     [
+      "repo-evidence / dod-verify",
+      "completed",
+      "success",
+      "2026-12-20T19:33:58Z"
+     ],
+     [
+      "required-check-skip-guard / check-skip-vectors",
+      "completed",
+      "success",
+      "2026-12-20T19:31:58Z"
+     ],
+     [
+      "state-coverage-gate",
+      "completed",
+      "success",
+      "2026-12-20T19:32:35Z"
+     ]
+    ],
+    "sha": "157c717247b0c700fd243cbaf9ec47b1c3bde12f"
+   },
+   "facts": {
+    "head_sha": "157c717247b0c700fd243cbaf9ec47b1c3bde12f",
+    "merged_at": "2026-12-20T20:32:10Z",
+    "number": 8149,
+    "repo": "omnimarket",
+    "state": "MERGED",
+    "title": "OMN-23172: the R2 scenario child runs in the scenario's fresh home, not the unit's working directory"
+   }
+  },
+  "omnimarket#8157": {
+   "ci": {
+    "read_at": "2026-12-20T19:49:16Z",
+    "runs": [
+     [
+      "Architectural Compliance Lint",
+      "completed",
+      "success",
+      "2026-12-20T19:21:57Z"
+     ],
+     [
+      "CI Naming Convention",
+      "completed",
+      "success",
+      "2026-12-20T19:21:32Z"
+     ],
+     [
+      "CI Summary",
+      "completed",
+      "success",
+      "2026-12-20T19:45:39Z"
+     ],
+     [
+      "Canonical Inference Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:22:18Z"
+     ],
+     [
+      "Customer Path Boundary (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-20T19:23:48Z"
+     ],
+     [
+      "Dep Provenance Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:21:54Z"
+     ],
+     [
+      "Ecosystem Integration Validation",
+      "completed",
+      "success",
+      "2026-12-20T19:21:35Z"
+     ],
+     [
+      "Enforce validator-requirements.yaml (OMN-13291)",
+      "completed",
+      "success",
+      "2026-12-20T19:21:51Z"
+     ],
+     [
+      "JS Toolchain Hermetic (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-20T19:22:48Z"
+     ],
+     [
+      "Leaked Literals Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:26:08Z"
+     ],
+     [
+      "Legacy Compatibility Check",
+      "completed",
+      "success",
+      "2026-12-20T19:21:37Z"
+     ],
+     [
+      "No Faked Boundary Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:22:37Z"
+     ],
+     [
+      "Omni Standards Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:21:47Z"
+     ],
+     [
+      "PR Arch Review Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:22:11Z"
+     ],
+     [
+      "Precommit Fail-Loud Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:21:44Z"
+     ],
+     [
+      "Projection Exposure Drift Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:22:27Z"
+     ],
+     [
+      "Repository Structure Validation",
+      "completed",
+      "success",
+      "2026-12-20T19:21:33Z"
+     ],
+     [
+      "Resolve Bot Token",
+      "completed",
+      "success",
+      "2026-12-20T19:21:26Z"
+     ],
+     [
+      "Stale TODO Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:21:48Z"
+     ],
+     [
+      "URL Authority Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:22:53Z"
+     ],
+     [
+      "Wire Compatibility Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:22:32Z"
+     ],
+     [
+      "call / validate-docs",
+      "completed",
+      "success",
+      "2026-12-20T19:21:58Z"
+     ],
+     [
+      "dispatcher-route-coverage",
+      "completed",
+      "success",
+      "2026-12-20T19:21:57Z"
+     ],
+     [
+      "imperative-contract-guard / Imperative Contract Guard",
+      "completed",
+      "success",
+      "2026-12-20T19:23:32Z"
+     ],
+     [
+      "main-target-guard",
+      "completed",
+      "success",
+      "2026-12-20T19:21:25Z"
+     ],
+     [
+      "non-dev-base-guard",
+      "completed",
+      "success",
+      "2026-12-20T19:21:24Z"
+     ],
+     [
+      "pr-title / check-title",
+      "completed",
+      "success",
+      "2026-12-20T19:21:29Z"
+     ],
+     [
+      "repo-evidence / dod-verify",
+      "completed",
+      "success",
+      "2026-12-20T19:23:56Z"
+     ],
+     [
+      "required-check-skip-guard / check-skip-vectors",
+      "completed",
+      "success",
+      "2026-12-20T19:21:39Z"
+     ],
+     [
+      "state-coverage-gate",
+      "completed",
+      "success",
+      "2026-12-20T19:22:18Z"
+     ]
+    ],
+    "sha": "ed1986a807c5985a6a57faff7305389033871d4a"
+   },
+   "facts": {
+    "head_sha": "ed1986a807c5985a6a57faff7305389033871d4a",
+    "merged_at": "2026-12-20T19:56:49Z",
+    "number": 8157,
+    "repo": "omnimarket",
+    "state": "MERGED",
+    "title": "evidence(OMN-27467): accepted acceptance-criterion bindings (2026-12-18T0328Z)"
+   }
+  },
+  "omnimarket#8232": {
+   "ci": {
+    "read_at": "2026-12-20T16:52:15Z",
+    "runs": [
+     [
+      "Architectural Compliance Lint",
+      "completed",
+      "success",
+      "2026-12-20T16:12:38Z"
+     ],
+     [
+      "CI Naming Convention",
+      "completed",
+      "success",
+      "2026-12-20T16:12:13Z"
+     ],
+     [
+      "CI Summary",
+      "completed",
+      "success",
+      "2026-12-20T16:48:16Z"
+     ],
+     [
+      "Canonical Inference Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:12:55Z"
+     ],
+     [
+      "Customer Path Boundary (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-20T16:14:31Z"
+     ],
+     [
+      "Dep Provenance Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:12:26Z"
+     ],
+     [
+      "Ecosystem Integration Validation",
+      "completed",
+      "success",
+      "2026-12-20T16:12:13Z"
+     ],
+     [
+      "Enforce validator-requirements.yaml (OMN-13291)",
+      "completed",
+      "success",
+      "2026-12-20T16:12:29Z"
+     ],
+     [
+      "JS Toolchain Hermetic (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-20T16:13:30Z"
+     ],
+     [
+      "Leaked Literals Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:15:09Z"
+     ],
+     [
+      "Legacy Compatibility Check",
+      "completed",
+      "success",
+      "2026-12-20T16:12:10Z"
+     ],
+     [
+      "No Faked Boundary Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:13:07Z"
+     ],
+     [
+      "Omni Standards Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:12:25Z"
+     ],
+     [
+      "PR Arch Review Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:12:48Z"
+     ],
+     [
+      "Precommit Fail-Loud Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:12:20Z"
+     ],
+     [
+      "Projection Exposure Drift Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:12:48Z"
+     ],
+     [
+      "Repository Structure Validation",
+      "completed",
+      "success",
+      "2026-12-20T16:12:11Z"
+     ],
+     [
+      "Resolve Bot Token",
+      "completed",
+      "success",
+      "2026-12-20T16:12:05Z"
+     ],
+     [
+      "Stale TODO Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:12:26Z"
+     ],
+     [
+      "URL Authority Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:13:10Z"
+     ],
+     [
+      "Wire Compatibility Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:13:08Z"
+     ],
+     [
+      "call / validate-docs",
+      "completed",
+      "success",
+      "2026-12-20T16:12:36Z"
+     ],
+     [
+      "dispatcher-route-coverage",
+      "completed",
+      "success",
+      "2026-12-20T16:12:35Z"
+     ],
+     [
+      "imperative-contract-guard / Imperative Contract Guard",
+      "completed",
+      "success",
+      "2026-12-20T16:13:20Z"
+     ],
+     [
+      "main-target-guard",
+      "completed",
+      "success",
+      "2026-12-20T16:12:00Z"
+     ],
+     [
+      "non-dev-base-guard",
+      "completed",
+      "success",
+      "2026-12-20T16:12:03Z"
+     ],
+     [
+      "pr-title / check-title",
+      "completed",
+      "success",
+      "2026-12-20T16:12:08Z"
+     ],
+     [
+      "repo-evidence / dod-verify",
+      "completed",
+      "success",
+      "2026-12-20T16:13:56Z"
+     ],
+     [
+      "required-check-skip-guard / check-skip-vectors",
+      "completed",
+      "success",
+      "2026-12-20T16:12:20Z"
+     ],
+     [
+      "state-coverage-gate",
+      "completed",
+      "success",
+      "2026-12-20T16:12:47Z"
+     ]
+    ],
+    "sha": "63339de1874d4e37d108211753d5e0ad108b02ad"
+   },
+   "facts": {
+    "head_sha": "63339de1874d4e37d108211753d5e0ad108b02ad",
+    "merged_at": "2026-12-20T16:57:47Z",
+    "number": 8232,
+    "repo": "omnimarket",
+    "state": "MERGED",
+    "title": "OMN-26906: one usage row per GitHub call the runtime makes"
+   }
+  },
+  "omnimarket#8237": {
+   "ci": {
+    "read_at": "2026-12-20T17:04:13Z",
+    "runs": [
+     [
+      "Architectural Compliance Lint",
+      "completed",
+      "success",
+      "2026-12-20T16:22:02Z"
+     ],
+     [
+      "CI Naming Convention",
+      "completed",
+      "success",
+      "2026-12-20T16:21:37Z"
+     ],
+     [
+      "CI Summary",
+      "in_progress",
+      "",
+      "2026-12-20T16:22:41Z"
+     ],
+     [
+      "Canonical Inference Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:22:20Z"
+     ],
+     [
+      "Customer Path Boundary (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-20T16:25:08Z"
+     ],
+     [
+      "Dep Provenance Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:22:14Z"
+     ],
+     [
+      "Ecosystem Integration Validation",
+      "completed",
+      "success",
+      "2026-12-20T16:21:38Z"
+     ],
+     [
+      "Enforce validator-requirements.yaml (OMN-13291)",
+      "completed",
+      "success",
+      "2026-12-20T16:21:48Z"
+     ],
+     [
+      "JS Toolchain Hermetic (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-20T16:24:20Z"
+     ],
+     [
+      "Leaked Literals Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:24:47Z"
+     ],
+     [
+      "Legacy Compatibility Check",
+      "completed",
+      "success",
+      "2026-12-20T16:21:37Z"
+     ],
+     [
+      "No Faked Boundary Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:22:40Z"
+     ],
+     [
+      "Omni Standards Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:21:49Z"
+     ],
+     [
+      "PR Arch Review Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:22:14Z"
+     ],
+     [
+      "Precommit Fail-Loud Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:21:47Z"
+     ],
+     [
+      "Projection Exposure Drift Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:22:10Z"
+     ],
+     [
+      "Repository Structure Validation",
+      "completed",
+      "success",
+      "2026-12-20T16:21:37Z"
+     ],
+     [
+      "Resolve Bot Token",
+      "completed",
+      "success",
+      "2026-12-20T16:21:28Z"
+     ],
+     [
+      "Stale TODO Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:21:51Z"
+     ],
+     [
+      "URL Authority Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:22:57Z"
+     ],
+     [
+      "Wire Compatibility Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:23:43Z"
+     ],
+     [
+      "call / validate-docs",
+      "completed",
+      "success",
+      "2026-12-20T16:21:57Z"
+     ],
+     [
+      "dispatcher-route-coverage",
+      "completed",
+      "success",
+      "2026-12-20T16:22:04Z"
+     ],
+     [
+      "imperative-contract-guard / Imperative Contract Guard",
+      "completed",
+      "success",
+      "2026-12-20T16:23:10Z"
+     ],
+     [
+      "main-target-guard",
+      "completed",
+      "success",
+      "2026-12-20T16:21:22Z"
+     ],
+     [
+      "non-dev-base-guard",
+      "completed",
+      "success",
+      "2026-12-20T16:21:25Z"
+     ],
+     [
+      "pr-title / check-title",
+      "completed",
+      "success",
+      "2026-12-20T16:21:32Z"
+     ],
+     [
+      "repo-evidence / dod-verify",
+      "completed",
+      "success",
+      "2026-12-20T16:28:41Z"
+     ],
+     [
+      "required-check-skip-guard / check-skip-vectors",
+      "completed",
+      "success",
+      "2026-12-20T16:21:39Z"
+     ],
+     [
+      "state-coverage-gate",
+      "completed",
+      "success",
+      "2026-12-20T16:22:23Z"
+     ]
+    ],
+    "sha": "6c5c001ec18a786bc65a1a06716224e7d720a832"
+   },
+   "facts": {
+    "head_sha": "6c5c001ec18a786bc65a1a06716224e7d720a832",
+    "merged_at": "2026-12-20T17:06:26Z",
+    "number": 8237,
+    "repo": "omnimarket",
+    "state": "MERGED",
+    "title": "feat(OMN-27474): a cloud run carries its run facts, the charge the provider reported, and its usage by model"
+   }
+  },
+  "omnimarket#8239": {
+   "ci": {
+    "read_at": "2026-12-20T17:04:13Z",
+    "runs": [
+     [
+      "Architectural Compliance Lint",
+      "completed",
+      "success",
+      "2026-12-20T16:26:23Z"
+     ],
+     [
+      "CI Naming Convention",
+      "completed",
+      "success",
+      "2026-12-20T16:25:57Z"
+     ],
+     [
+      "CI Summary",
+      "completed",
+      "success",
+      "2026-12-20T16:55:55Z"
+     ],
+     [
+      "Canonical Inference Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:26:45Z"
+     ],
+     [
+      "Customer Path Boundary (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-20T16:28:23Z"
+     ],
+     [
+      "Dep Provenance Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:26:24Z"
+     ],
+     [
+      "Ecosystem Integration Validation",
+      "completed",
+      "success",
+      "2026-12-20T16:25:57Z"
+     ],
+     [
+      "Enforce validator-requirements.yaml (OMN-13291)",
+      "completed",
+      "success",
+      "2026-12-20T16:26:15Z"
+     ],
+     [
+      "JS Toolchain Hermetic (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-20T16:27:00Z"
+     ],
+     [
+      "Leaked Literals Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:30:38Z"
+     ],
+     [
+      "Legacy Compatibility Check",
+      "completed",
+      "success",
+      "2026-12-20T16:25:57Z"
+     ],
+     [
+      "No Faked Boundary Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:26:58Z"
+     ],
+     [
+      "Omni Standards Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:26:13Z"
+     ],
+     [
+      "PR Arch Review Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:26:35Z"
+     ],
+     [
+      "Precommit Fail-Loud Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:26:14Z"
+     ],
+     [
+      "Projection Exposure Drift Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:26:49Z"
+     ],
+     [
+      "Repository Structure Validation",
+      "completed",
+      "success",
+      "2026-12-20T16:26:01Z"
+     ],
+     [
+      "Resolve Bot Token",
+      "completed",
+      "success",
+      "2026-12-20T16:25:51Z"
+     ],
+     [
+      "Stale TODO Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:26:12Z"
+     ],
+     [
+      "URL Authority Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:27:00Z"
+     ],
+     [
+      "Wire Compatibility Gate",
+      "completed",
+      "success",
+      "2026-12-20T16:26:55Z"
+     ],
+     [
+      "call / validate-docs",
+      "completed",
+      "success",
+      "2026-12-20T16:26:17Z"
+     ],
+     [
+      "dispatcher-route-coverage",
+      "completed",
+      "success",
+      "2026-12-20T16:26:19Z"
+     ],
+     [
+      "imperative-contract-guard / Imperative Contract Guard",
+      "completed",
+      "success",
+      "2026-12-20T16:28:03Z"
+     ],
+     [
+      "main-target-guard",
+      "completed",
+      "success",
+      "2026-12-20T16:25:47Z"
+     ],
+     [
+      "non-dev-base-guard",
+      "completed",
+      "success",
+      "2026-12-20T16:25:49Z"
+     ],
+     [
+      "pr-title / check-title",
+      "completed",
+      "success",
+      "2026-12-20T16:25:55Z"
+     ],
+     [
+      "repo-evidence / dod-verify",
+      "completed",
+      "success",
+      "2026-12-20T16:27:59Z"
+     ],
+     [
+      "required-check-skip-guard / check-skip-vectors",
+      "completed",
+      "success",
+      "2026-12-20T16:26:03Z"
+     ],
+     [
+      "state-coverage-gate",
+      "completed",
+      "success",
+      "2026-12-20T16:26:46Z"
+     ]
+    ],
+    "sha": "b9d42f2e097f82857d9c1fb257f7693885592f43"
+   },
+   "facts": {
+    "head_sha": "b9d42f2e097f82857d9c1fb257f7693885592f43",
+    "merged_at": "2026-12-20T17:16:38Z",
+    "number": 8239,
+    "repo": "omnimarket",
+    "state": "MERGED",
+    "title": "OMN-27723: the owner verdict reads one ticks.jsonl line and refuses a stale ticks.jsonl copy"
+   }
+  },
+  "omnimarket#8301": {
+   "ci": {
+    "read_at": "2026-12-20T16:16:02Z",
+    "runs": [
+     [
+      "Architectural Compliance Lint",
+      "completed",
+      "success",
+      "2026-12-20T15:41:32Z"
+     ],
+     [
+      "CI Naming Convention",
+      "completed",
+      "success",
+      "2026-12-20T15:41:03Z"
+     ],
+     [
+      "CI Summary",
+      "completed",
+      "success",
+      "2026-12-20T16:16:11Z"
+     ],
+     [
+      "Canonical Inference Gate",
+      "completed",
+      "success",
+      "2026-12-20T15:41:57Z"
+     ],
+     [
+      "Customer Path Boundary (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-20T15:43:09Z"
+     ],
+     [
+      "Dep Provenance Gate",
+      "completed",
+      "success",
+      "2026-12-20T15:41:29Z"
+     ],
+     [
+      "Ecosystem Integration Validation",
+      "completed",
+      "success",
+      "2026-12-20T15:41:04Z"
+     ],
+     [
+      "Enforce validator-requirements.yaml (OMN-13291)",
+      "completed",
+      "success",
+      "2026-12-20T15:41:13Z"
+     ],
+     [
+      "JS Toolchain Hermetic (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-20T15:42:24Z"
+     ],
+     [
+      "Leaked Literals Gate",
+      "completed",
+      "success",
+      "2026-12-20T15:44:03Z"
+     ],
+     [
+      "Legacy Compatibility Check",
+      "completed",
+      "success",
+      "2026-12-20T15:41:04Z"
+     ],
+     [
+      "No Faked Boundary Gate",
+      "completed",
+      "success",
+      "2026-12-20T15:42:06Z"
+     ],
+     [
+      "Omni Standards Gate",
+      "completed",
+      "success",
+      "2026-12-20T15:41:17Z"
+     ],
+     [
+      "PR Arch Review Gate",
+      "completed",
+      "success",
+      "2026-12-20T15:41:46Z"
+     ],
+     [
+      "Precommit Fail-Loud Gate",
+      "completed",
+      "success",
+      "2026-12-20T15:41:16Z"
+     ],
+     [
+      "Projection Exposure Drift Gate",
+      "completed",
+      "success",
+      "2026-12-20T15:41:38Z"
+     ],
+     [
+      "Repository Structure Validation",
+      "completed",
+      "success",
+      "2026-12-20T15:41:05Z"
+     ],
+     [
+      "Resolve Bot Token",
+      "completed",
+      "success",
+      "2026-12-20T15:40:55Z"
+     ],
+     [
+      "Stale TODO Gate",
+      "completed",
+      "success",
+      "2026-12-20T15:41:13Z"
+     ],
+     [
+      "URL Authority Gate",
+      "completed",
+      "success",
+      "2026-12-20T15:42:31Z"
+     ],
+     [
+      "Wire Compatibility Gate",
+      "completed",
+      "success",
+      "2026-12-20T15:42:10Z"
+     ],
+     [
+      "call / validate-docs",
+      "completed",
+      "success",
+      "2026-12-20T15:41:35Z"
+     ],
+     [
+      "dispatcher-route-coverage",
+      "completed",
+      "success",
+      "2026-12-20T15:41:21Z"
+     ],
+     [
+      "imperative-contract-guard / Imperative Contract Guard",
+      "completed",
+      "success",
+      "2026-12-20T15:43:04Z"
+     ],
+     [
+      "main-target-guard",
+      "completed",
+      "success",
+      "2026-12-20T15:40:55Z"
+     ],
+     [
+      "non-dev-base-guard",
+      "completed",
+      "success",
+      "2026-12-20T15:40:55Z"
+     ],
+     [
+      "pr-title / check-title",
+      "completed",
+      "success",
+      "2026-12-20T15:41:04Z"
+     ],
+     [
+      "repo-evidence / dod-verify",
+      "completed",
+      "success",
+      "2026-12-20T15:43:26Z"
+     ],
+     [
+      "required-check-skip-guard / check-skip-vectors",
+      "completed",
+      "success",
+      "2026-12-20T15:41:09Z"
+     ],
+     [
+      "state-coverage-gate",
+      "completed",
+      "success",
+      "2026-12-20T15:41:38Z"
+     ]
+    ],
+    "sha": "07bf04ee5348967f4ea3b008016ae1925bdea1cf"
+   },
+   "facts": {
+    "head_sha": "07bf04ee5348967f4ea3b008016ae1925bdea1cf",
+    "merged_at": "2026-12-20T16:26:57Z",
+    "number": 8301,
+    "repo": "omnimarket",
+    "state": "MERGED",
+    "title": "fix(OMN-27927): a PR ready flip and the draft toggle go out on the personal token; no write operation reaches the writer App without a recorded live proof"
+   }
+  },
+  "omnimarket#8368": {
+   "ci": {
+    "read_at": "2026-12-20T20:09:55Z",
+    "runs": [
+     [
+      "Architectural Compliance Lint",
+      "completed",
+      "success",
+      "2026-12-20T19:18:06Z"
+     ],
+     [
+      "CI Naming Convention",
+      "completed",
+      "success",
+      "2026-12-20T19:17:37Z"
+     ],
+     [
+      "CI Summary",
+      "completed",
+      "success",
+      "2026-12-20T20:02:12Z"
+     ],
+     [
+      "Canonical Inference Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:18:23Z"
+     ],
+     [
+      "Customer Path Boundary (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-20T19:19:52Z"
+     ],
+     [
+      "Dep Provenance Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:17:52Z"
+     ],
+     [
+      "Ecosystem Integration Validation",
+      "completed",
+      "success",
+      "2026-12-20T19:17:40Z"
+     ],
+     [
+      "Enforce validator-requirements.yaml (OMN-13291)",
+      "completed",
+      "success",
+      "2026-12-20T19:17:56Z"
+     ],
+     [
+      "JS Toolchain Hermetic (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-20T19:18:54Z"
+     ],
+     [
+      "Leaked Literals Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:22:14Z"
+     ],
+     [
+      "Legacy Compatibility Check",
+      "completed",
+      "success",
+      "2026-12-20T19:17:38Z"
+     ],
+     [
+      "No Faked Boundary Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:18:44Z"
+     ],
+     [
+      "Omni Standards Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:17:52Z"
+     ],
+     [
+      "PR Arch Review Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:18:18Z"
+     ],
+     [
+      "Precommit Fail-Loud Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:17:47Z"
+     ],
+     [
+      "Projection Exposure Drift Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:18:23Z"
+     ],
+     [
+      "Repository Structure Validation",
+      "completed",
+      "success",
+      "2026-12-20T19:17:36Z"
+     ],
+     [
+      "Resolve Bot Token",
+      "completed",
+      "success",
+      "2026-12-20T19:17:32Z"
+     ],
+     [
+      "Stale TODO Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:17:53Z"
+     ],
+     [
+      "URL Authority Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:18:27Z"
+     ],
+     [
+      "Wire Compatibility Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:18:37Z"
+     ],
+     [
+      "call / validate-docs",
+      "completed",
+      "success",
+      "2026-12-20T19:17:55Z"
+     ],
+     [
+      "dispatcher-route-coverage",
+      "completed",
+      "success",
+      "2026-12-20T19:17:55Z"
+     ],
+     [
+      "imperative-contract-guard / Imperative Contract Guard",
+      "completed",
+      "success",
+      "2026-12-20T19:18:44Z"
+     ],
+     [
+      "main-target-guard",
+      "completed",
+      "success",
+      "2026-12-20T19:17:27Z"
+     ],
+     [
+      "non-dev-base-guard",
+      "completed",
+      "success",
+      "2026-12-20T19:17:30Z"
+     ],
+     [
+      "pr-title / check-title",
+      "completed",
+      "success",
+      "2026-12-20T19:17:34Z"
+     ],
+     [
+      "repo-evidence / dod-verify",
+      "completed",
+      "success",
+      "2026-12-20T19:20:20Z"
+     ],
+     [
+      "required-check-skip-guard / check-skip-vectors",
+      "completed",
+      "success",
+      "2026-12-20T19:17:43Z"
+     ],
+     [
+      "state-coverage-gate",
+      "completed",
+      "success",
+      "2026-12-20T19:18:22Z"
+     ]
+    ],
+    "sha": "92a4c1076c5bfa3931c24358b4c2b4f7b3fdbd3a"
+   },
+   "facts": {
+    "head_sha": "92a4c1076c5bfa3931c24358b4c2b4f7b3fdbd3a",
+    "merged_at": "2026-12-20T20:22:27Z",
+    "number": 8368,
+    "repo": "omnimarket",
+    "state": "MERGED",
+    "title": "OMN-26097: the Mac uv cache retention unit runs the uv_cache class alone"
+   }
+  },
+  "omnimarket#8369": {
+   "ci": {
+    "read_at": "2026-12-20T19:37:07Z",
+    "runs": [
+     [
+      "Architectural Compliance Lint",
+      "completed",
+      "success",
+      "2026-12-20T18:56:23Z"
+     ],
+     [
+      "CI Naming Convention",
+      "completed",
+      "success",
+      "2026-12-20T18:55:57Z"
+     ],
+     [
+      "CI Summary",
+      "completed",
+      "success",
+      "2026-12-20T19:37:22Z"
+     ],
+     [
+      "Canonical Inference Gate",
+      "completed",
+      "success",
+      "2026-12-20T18:56:40Z"
+     ],
+     [
+      "Customer Path Boundary (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-20T18:57:52Z"
+     ],
+     [
+      "Dep Provenance Gate",
+      "completed",
+      "success",
+      "2026-12-20T18:56:08Z"
+     ],
+     [
+      "Ecosystem Integration Validation",
+      "completed",
+      "success",
+      "2026-12-20T18:55:56Z"
+     ],
+     [
+      "Enforce validator-requirements.yaml (OMN-13291)",
+      "completed",
+      "success",
+      "2026-12-20T18:56:10Z"
+     ],
+     [
+      "JS Toolchain Hermetic (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-20T18:56:57Z"
+     ],
+     [
+      "Leaked Literals Gate",
+      "completed",
+      "success",
+      "2026-12-20T19:00:30Z"
+     ],
+     [
+      "Legacy Compatibility Check",
+      "completed",
+      "success",
+      "2026-12-20T18:56:00Z"
+     ],
+     [
+      "No Faked Boundary Gate",
+      "completed",
+      "success",
+      "2026-12-20T18:57:01Z"
+     ],
+     [
+      "Omni Standards Gate",
+      "completed",
+      "success",
+      "2026-12-20T18:56:12Z"
+     ],
+     [
+      "PR Arch Review Gate",
+      "completed",
+      "success",
+      "2026-12-20T18:56:36Z"
+     ],
+     [
+      "Precommit Fail-Loud Gate",
+      "completed",
+      "success",
+      "2026-12-20T18:56:06Z"
+     ],
+     [
+      "Projection Exposure Drift Gate",
+      "completed",
+      "success",
+      "2026-12-20T18:56:43Z"
+     ],
+     [
+      "Repository Structure Validation",
+      "completed",
+      "success",
+      "2026-12-20T18:55:58Z"
+     ],
+     [
+      "Resolve Bot Token",
+      "completed",
+      "success",
+      "2026-12-20T18:55:46Z"
+     ],
+     [
+      "Stale TODO Gate",
+      "completed",
+      "success",
+      "2026-12-20T18:56:13Z"
+     ],
+     [
+      "URL Authority Gate",
+      "completed",
+      "success",
+      "2026-12-20T18:56:57Z"
+     ],
+     [
+      "Wire Compatibility Gate",
+      "completed",
+      "success",
+      "2026-12-20T18:57:11Z"
+     ],
+     [
+      "call / validate-docs",
+      "completed",
+      "success",
+      "2026-12-20T18:56:31Z"
+     ],
+     [
+      "dispatcher-route-coverage",
+      "completed",
+      "success",
+      "2026-12-20T18:56:10Z"
+     ],
+     [
+      "imperative-contract-guard / Imperative Contract Guard",
+      "completed",
+      "success",
+      "2026-12-20T18:57:33Z"
+     ],
+     [
+      "main-target-guard",
+      "completed",
+      "success",
+      "2026-12-20T18:55:45Z"
+     ],
+     [
+      "non-dev-base-guard",
+      "completed",
+      "success",
+      "2026-12-20T18:55:45Z"
+     ],
+     [
+      "pr-title / check-title",
+      "completed",
+      "success",
+      "2026-12-20T18:55:51Z"
+     ],
+     [
+      "repo-evidence / dod-verify",
+      "completed",
+      "success",
+      "2026-12-20T18:58:28Z"
+     ],
+     [
+      "required-check-skip-guard / check-skip-vectors",
+      "completed",
+      "success",
+      "2026-12-20T18:56:00Z"
+     ],
+     [
+      "state-coverage-gate",
+      "completed",
+      "success",
+      "2026-12-20T18:56:44Z"
+     ]
+    ],
+    "sha": "387198208f2679e3a42a817e89e75baa1f506564"
+   },
+   "facts": {
+    "head_sha": "387198208f2679e3a42a817e89e75baa1f506564",
+    "merged_at": "2026-12-20T19:42:48Z",
+    "number": 8369,
+    "repo": "omnimarket",
+    "state": "MERGED",
+    "title": "OMN-27999: Messages-API body drops rejected sampling keys; a provider 400 keeps its error type"
+   }
+  },
+  "omnimarket#8370": {
+   "ci": {
+    "read_at": "2026-12-20T20:54:48Z",
+    "runs": [
+     [
+      "Architectural Compliance Lint",
+      "completed",
+      "success",
+      "2026-12-20T20:11:42Z"
+     ],
+     [
+      "CI Naming Convention",
+      "completed",
+      "success",
+      "2026-12-20T20:11:08Z"
+     ],
+     [
+      "CI Summary",
+      "completed",
+      "success",
+      "2026-12-20T20:49:44Z"
+     ],
+     [
+      "Canonical Inference Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:11:38Z"
+     ],
+     [
+      "Customer Path Boundary (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-20T20:22:11Z"
+     ],
+     [
+      "Dep Provenance Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:11:32Z"
+     ],
+     [
+      "Ecosystem Integration Validation",
+      "completed",
+      "success",
+      "2026-12-20T20:11:08Z"
+     ],
+     [
+      "Enforce validator-requirements.yaml (OMN-13291)",
+      "completed",
+      "success",
+      "2026-12-20T20:11:22Z"
+     ],
+     [
+      "JS Toolchain Hermetic (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-20T20:21:03Z"
+     ],
+     [
+      "Leaked Literals Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:14:58Z"
+     ],
+     [
+      "Legacy Compatibility Check",
+      "completed",
+      "success",
+      "2026-12-20T20:11:08Z"
+     ],
+     [
+      "No Faked Boundary Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:12:03Z"
+     ],
+     [
+      "Omni Standards Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:11:19Z"
+     ],
+     [
+      "PR Arch Review Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:11:55Z"
+     ],
+     [
+      "Precommit Fail-Loud Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:11:18Z"
+     ],
+     [
+      "Projection Exposure Drift Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:11:59Z"
+     ],
+     [
+      "Repository Structure Validation",
+      "completed",
+      "success",
+      "2026-12-20T20:11:09Z"
+     ],
+     [
+      "Resolve Bot Token",
+      "completed",
+      "success",
+      "2026-12-20T20:11:04Z"
+     ],
+     [
+      "Stale TODO Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:11:20Z"
+     ],
+     [
+      "URL Authority Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:12:19Z"
+     ],
+     [
+      "Wire Compatibility Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:20:57Z"
+     ],
+     [
+      "call / validate-docs",
+      "completed",
+      "success",
+      "2026-12-20T20:11:28Z"
+     ],
+     [
+      "dispatcher-route-coverage",
+      "completed",
+      "success",
+      "2026-12-20T20:11:26Z"
+     ],
+     [
+      "imperative-contract-guard / Imperative Contract Guard",
+      "completed",
+      "success",
+      "2026-12-20T20:12:28Z"
+     ],
+     [
+      "main-target-guard",
+      "completed",
+      "success",
+      "2026-12-20T20:11:00Z"
+     ],
+     [
+      "non-dev-base-guard",
+      "completed",
+      "success",
+      "2026-12-20T20:10:58Z"
+     ],
+     [
+      "pr-title / check-title",
+      "completed",
+      "success",
+      "2026-12-20T20:11:05Z"
+     ],
+     [
+      "repo-evidence / dod-verify",
+      "completed",
+      "success",
+      "2026-12-20T20:13:14Z"
+     ],
+     [
+      "required-check-skip-guard / check-skip-vectors",
+      "completed",
+      "success",
+      "2026-12-20T20:11:17Z"
+     ],
+     [
+      "state-coverage-gate",
+      "completed",
+      "success",
+      "2026-12-20T20:11:54Z"
+     ]
+    ],
+    "sha": "e952e5163f782c63d452fb3aaddd58d116cf1ab9"
+   },
+   "facts": {
+    "head_sha": "e952e5163f782c63d452fb3aaddd58d116cf1ab9",
+    "merged_at": "2026-12-20T20:59:26Z",
+    "number": 8370,
+    "repo": "omnimarket",
+    "state": "MERGED",
+    "title": "OMN-27992: Use trusted publishing in omnimarket release workflows"
+   }
+  },
+  "omnimarket#8371": {
+   "ci": {
+    "read_at": "2026-12-20T20:30:44Z",
+    "runs": [
+     [
+      "Architectural Compliance Lint",
+      "completed",
+      "success",
+      "2026-12-20T20:04:19Z"
+     ],
+     [
+      "CI Naming Convention",
+      "completed",
+      "success",
+      "2026-12-20T20:03:45Z"
+     ],
+     [
+      "CI Summary",
+      "completed",
+      "success",
+      "2026-12-20T20:30:42Z"
+     ],
+     [
+      "Canonical Inference Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:04:32Z"
+     ],
+     [
+      "Customer Path Boundary (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-20T20:05:55Z"
+     ],
+     [
+      "Dep Provenance Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:04:11Z"
+     ],
+     [
+      "Ecosystem Integration Validation",
+      "completed",
+      "success",
+      "2026-12-20T20:03:49Z"
+     ],
+     [
+      "Enforce validator-requirements.yaml (OMN-13291)",
+      "completed",
+      "success",
+      "2026-12-20T20:04:01Z"
+     ],
+     [
+      "JS Toolchain Hermetic (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-20T20:04:54Z"
+     ],
+     [
+      "Leaked Literals Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:08:00Z"
+     ],
+     [
+      "Legacy Compatibility Check",
+      "completed",
+      "success",
+      "2026-12-20T20:03:48Z"
+     ],
+     [
+      "No Faked Boundary Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:04:48Z"
+     ],
+     [
+      "Omni Standards Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:04:01Z"
+     ],
+     [
+      "PR Arch Review Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:04:29Z"
+     ],
+     [
+      "Precommit Fail-Loud Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:03:59Z"
+     ],
+     [
+      "Projection Exposure Drift Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:04:46Z"
+     ],
+     [
+      "Repository Structure Validation",
+      "completed",
+      "success",
+      "2026-12-20T20:03:46Z"
+     ],
+     [
+      "Resolve Bot Token",
+      "completed",
+      "success",
+      "2026-12-20T20:03:41Z"
+     ],
+     [
+      "Stale TODO Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:04:03Z"
+     ],
+     [
+      "URL Authority Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:04:55Z"
+     ],
+     [
+      "Wire Compatibility Gate",
+      "completed",
+      "success",
+      "2026-12-20T20:04:42Z"
+     ],
+     [
+      "call / validate-docs",
+      "completed",
+      "success",
+      "2026-12-20T20:04:14Z"
+     ],
+     [
+      "dispatcher-route-coverage",
+      "completed",
+      "success",
+      "2026-12-20T20:04:11Z"
+     ],
+     [
+      "imperative-contract-guard / Imperative Contract Guard",
+      "completed",
+      "success",
+      "2026-12-20T20:05:51Z"
+     ],
+     [
+      "main-target-guard",
+      "completed",
+      "success",
+      "2026-12-20T20:03:38Z"
+     ],
+     [
+      "non-dev-base-guard",
+      "completed",
+      "success",
+      "2026-12-20T20:03:39Z"
+     ],
+     [
+      "pr-title / check-title",
+      "completed",
+      "success",
+      "2026-12-20T20:03:42Z"
+     ],
+     [
+      "repo-evidence / dod-verify",
+      "completed",
+      "success",
+      "2026-12-20T20:06:21Z"
+     ],
+     [
+      "required-check-skip-guard / check-skip-vectors",
+      "completed",
+      "success",
+      "2026-12-20T20:03:51Z"
+     ],
+     [
+      "state-coverage-gate",
+      "completed",
+      "success",
+      "2026-12-20T20:04:26Z"
+     ]
+    ],
+    "sha": "4a7db607e7536c628b2a99c5b7e365c9c254c851"
+   },
+   "facts": {
+    "head_sha": "4a7db607e7536c628b2a99c5b7e365c9c254c851",
+    "merged_at": "2026-12-20T20:39:24Z",
+    "number": 8371,
+    "repo": "omnimarket",
+    "state": "MERGED",
+    "title": "OMN-27589: the lab roll reads Deployment readiness before it applies and changes nothing when one is not Ready"
+   }
+  },
+  "omnimarket#8373": {
+   "ci": {
+    "read_at": "2026-12-21T02:42:29Z",
+    "runs": [
+     [
+      "Architectural Compliance Lint",
+      "completed",
+      "success",
+      "2026-12-21T01:57:28Z"
+     ],
+     [
+      "CI Naming Convention",
+      "completed",
+      "success",
+      "2026-12-21T01:57:00Z"
+     ],
+     [
+      "CI Summary",
+      "completed",
+      "success",
+      "2026-12-21T02:42:02Z"
+     ],
+     [
+      "Canonical Inference Gate",
+      "completed",
+      "success",
+      "2026-12-21T01:57:47Z"
+     ],
+     [
+      "Customer Path Boundary (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-21T01:59:37Z"
+     ],
+     [
+      "Dep Provenance Gate",
+      "completed",
+      "success",
+      "2026-12-21T01:57:45Z"
+     ],
+     [
+      "Ecosystem Integration Validation",
+      "completed",
+      "success",
+      "2026-12-21T01:57:00Z"
+     ],
+     [
+      "Enforce validator-requirements.yaml (OMN-13291)",
+      "completed",
+      "success",
+      "2026-12-21T01:57:15Z"
+     ],
+     [
+      "JS Toolchain Hermetic (OMN-18012)",
+      "completed",
+      "success",
+      "2026-12-21T01:58:23Z"
+     ],
+     [
+      "Leaked Literals Gate",
+      "completed",
+      "success",
+      "2026-12-21T02:01:04Z"
+     ],
+     [
+      "Legacy Compatibility Check",
+      "completed",
+      "success",
+      "2026-12-21T01:56:59Z"
+     ],
+     [
+      "No Faked Boundary Gate",
+      "completed",
+      "success",
+      "2026-12-21T01:58:05Z"
+     ],
+     [
+      "Omni Standards Gate",
+      "completed",
+      "success",
+      "2026-12-21T01:57:18Z"
+     ],
+     [
+      "PR Arch Review Gate",
+      "completed",
+      "success",
+      "2026-12-21T01:57:39Z"
+     ],
+     [
+      "Precommit Fail-Loud Gate",
+      "completed",
+      "success",
+      "2026-12-21T01:57:11Z"
+     ],
+     [
+      "Projection Exposure Drift Gate",
+      "completed",
+      "success",
+      "2026-12-21T01:57:43Z"
+     ],
+     [
+      "Repository Structure Validation",
+      "completed",
+      "success",
+      "2026-12-21T01:57:05Z"
+     ],
+     [
+      "Resolve Bot Token",
+      "completed",
+      "success",
+      "2026-12-21T01:56:52Z"
+     ],
+     [
+      "Stale TODO Gate",
+      "completed",
+      "success",
+      "2026-12-21T01:57:21Z"
+     ],
+     [
+      "URL Authority Gate",
+      "completed",
+      "success",
+      "2026-12-21T01:57:50Z"
+     ],
+     [
+      "Wire Compatibility Gate",
+      "completed",
+      "success",
+      "2026-12-21T01:58:06Z"
+     ],
+     [
+      "call / validate-docs",
+      "completed",
+      "success",
+      "2026-12-21T01:57:15Z"
+     ],
+     [
+      "dispatcher-route-coverage",
+      "completed",
+      "success",
+      "2026-12-21T01:57:13Z"
+     ],
+     [
+      "imperative-contract-guard / Imperative Contract Guard",
+      "completed",
+      "success",
+      "2026-12-21T01:58:15Z"
+     ],
+     [
+      "main-target-guard",
+      "completed",
+      "success",
+      "2026-12-21T01:56:50Z"
+     ],
+     [
+      "non-dev-base-guard",
+      "completed",
+      "success",
+      "2026-12-21T01:56:49Z"
+     ],
+     [
+      "pr-title / check-title",
+      "completed",
+      "success",
+      "2026-12-21T01:56:56Z"
+     ],
+     [
+      "repo-evidence / dod-verify",
+      "completed",
+      "success",
+      "2026-12-21T01:58:44Z"
+     ],
+     [
+      "required-check-skip-guard / check-skip-vectors",
+      "completed",
+      "success",
+      "2026-12-21T01:57:03Z"
+     ],
+     [
+      "state-coverage-gate",
+      "completed",
+      "success",
+      "2026-12-21T01:57:40Z"
+     ]
+    ],
+    "sha": "80faea3a03e20cb5c3cefb40a6886cb326628900"
+   },
+   "facts": {
+    "head_sha": "80faea3a03e20cb5c3cefb40a6886cb326628900",
+    "merged_at": "2026-12-21T03:03:23Z",
+    "number": 8373,
+    "repo": "omnimarket",
+    "state": "MERGED",
+    "title": "OMN-28003: the lab fill-tick pass runs as an omnimarket node"
+   }
+  }
+ },
+ "settings": {
+  "omnibase_core": {
+   "branches": {
+    "dev": {
+     "branch": "dev",
+     "contexts": [
+      "AST Risk Labeler",
+      "CI Naming Convention",
+      "CI Summary",
+      "Canonical Inference Gate",
+      "Check architecture handshake",
+      "CodeQL",
+      "CodeQL / CodeQL Analysis (python)",
+      "Decommissioned Pattern Scanner (OMN-4801)",
+      "Dep Provenance Gate",
+      "Ecosystem Integration Validation",
+      "Legacy Compatibility Check",
+      "No Faked Boundary Gate",
+      "ONEX Architecture Compliance",
+      "Precommit Parity Gate",
+      "Skip Count Ratchet (OMN-18776)",
+      "Stale TODO Gate",
+      "URL Authority Gate",
+      "call-reject-skip-token / scan / reject-skip-gate-token",
+      "contract-validation",
+      "deploy-gate / deploy-gate",
+      "fsm-handler-drift",
+      "kb-doc-gate / kb-doc-gate",
+      "lint (shadow)",
+      "main-target-guard",
+      "no-plugin-daemon-classes",
+      "no-unguarded-git-subprocess",
+      "pr-title / check-title",
+      "product-readiness / evaluate",
+      "reason-graph",
+      "receipt-honesty",
+      "required-check-skip-guard / check-skip-vectors",
+      "runtime-profiles",
+      "tests+coverage (shadow)",
+      "typecheck (shadow)"
+     ],
+     "enforce_admins": true,
+     "protection": "protected",
+     "read_at": "2026-12-21T02:18:25Z",
+     "rule_contexts": [],
+     "unread": {}
+    }
+   }
+  },
+  "omnibase_infra": {
+   "branches": {
+    "dev": {
+     "branch": "dev",
+     "contexts": [
+      "CI Summary"
+     ],
+     "enforce_admins": true,
+     "protection": "protected",
+     "read_at": "2026-12-21T02:18:25Z",
+     "rule_contexts": [],
+     "unread": {}
+    }
+   }
+  },
+  "omnimarket": {
+   "branches": {
+    "dev": {
+     "branch": "dev",
+     "contexts": [
+      "Architectural Compliance Lint",
+      "CI Naming Convention",
+      "CI Summary",
+      "Canonical Inference Gate",
+      "Customer Path Boundary (OMN-18012)",
+      "Dep Provenance Gate",
+      "Ecosystem Integration Validation",
+      "Enforce validator-requirements.yaml (OMN-13291)",
+      "JS Toolchain Hermetic (OMN-18012)",
+      "Leaked Literals Gate",
+      "Legacy Compatibility Check",
+      "No Faked Boundary Gate",
+      "Omni Standards Gate",
+      "PR Arch Review Gate",
+      "Precommit Fail-Loud Gate",
+      "Projection Exposure Drift Gate",
+      "Repository Structure Validation",
+      "Resolve Bot Token",
+      "Stale TODO Gate",
+      "URL Authority Gate",
+      "Wire Compatibility Gate",
+      "call / validate-docs",
+      "dispatcher-route-coverage",
+      "imperative-contract-guard / Imperative Contract Guard",
+      "main-target-guard",
+      "non-dev-base-guard",
+      "pr-title / check-title",
+      "required-check-skip-guard / check-skip-vectors",
+      "state-coverage-gate"
+     ],
+     "enforce_admins": true,
+     "protection": "protected",
+     "read_at": "2026-12-21T03:12:50Z",
+     "rule_contexts": [
+      "repo-evidence / dod-verify"
+     ],
+     "unread": {}
+    }
+   }
+  }
+ }
+}

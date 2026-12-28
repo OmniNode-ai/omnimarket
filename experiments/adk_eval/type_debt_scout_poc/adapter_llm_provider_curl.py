@@ -51,7 +51,7 @@ class AdapterLlmProviderCurl:
         default_model: str,
         provider_name: str = "curl-openai-compatible",
         provider_type: str = "local",
-        timeout_seconds: float = 180.0,
+        timeout_seconds: float,
         api_key: str | None = None,
         curl_executable: str = "/usr/bin/curl",
     ) -> None:

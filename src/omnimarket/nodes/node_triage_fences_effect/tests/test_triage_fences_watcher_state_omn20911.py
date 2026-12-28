@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 
 _NODE_CLI = "omnimarket.nodes.node_triage_fences_effect.runtime_triage_fences_cli"
+_RUNNER = "tests.helpers.run_with_file_rows"
 # Repositories the overlay of these tests sweeps; the production list is the overlays repository's.
 DEFAULT_REPOS = (
     "omnibase_core",
@@ -116,7 +117,9 @@ def _run(
         [
             sys.executable,
             "-m",
+            _RUNNER,
             _NODE_CLI,
+            str(ledger),
             str(ledger),
             "--open-prs",
             "--now",
@@ -245,7 +248,16 @@ def test_the_ledger_only_run_reads_neither_the_state_nor_github(
         "ONEX_SKILL_OVERLAY_ROOTS": str(_overlay_root(tmp_path)),
     }
     done = subprocess.run(
-        [sys.executable, "-m", _NODE_CLI, str(ledger), "--now", NOW],
+        [
+            sys.executable,
+            "-m",
+            _RUNNER,
+            _NODE_CLI,
+            str(ledger),
+            str(ledger),
+            "--now",
+            NOW,
+        ],
         capture_output=True,
         text=True,
         check=False,

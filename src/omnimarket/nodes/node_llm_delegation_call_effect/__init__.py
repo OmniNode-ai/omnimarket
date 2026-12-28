@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 _EXPORTS: dict[str, str] = {
     "HandlerAgentSession": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_agent_session",
     "HandlerAntigravityArguments": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_delegation_target",
+    "HandlerClaudeApiBackendCall": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_claude_api_backend_call",
     "HandlerClaudeCodeArguments": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_delegation_target",
     "HandlerClaudeCredentialProbe": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_claude_credential_probe",
     "HandlerClaudeGlmArguments": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_delegation_target",
@@ -33,6 +34,7 @@ _EXPORTS: dict[str, str] = {
     "HandlerHarnessEvalProcess": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_eval_process",
     "HandlerLabJobDelegation": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_lab_job_delegation",
     "HandlerLlmDelegationCall": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call",
+    "HandlerTenantInferenceIntent": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_inference_intent",
     "ModelClaudeCredentialProbeReceipt": "omnimarket.models.delegation.model_claude_credential_probe",
     "ModelClaudeCredentialProbeRequest": "omnimarket.models.delegation.model_claude_credential_probe",
     "ModelCodexHarnessPolicy": "omnimarket.nodes.node_llm_delegation_call_effect.models.model_codex_harness_attempt",
@@ -47,6 +49,7 @@ _EXPORTS: dict[str, str] = {
     "current_call_observer": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call",
     "current_local_model_entry": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call",
     "post_chat_completion": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport",
+    "probe_served_models": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport",
     "slot_receipt_fields": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.credential_failover",
 }
 
@@ -62,6 +65,9 @@ if TYPE_CHECKING:
     )
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_agent_session import (
         HandlerAgentSession as HandlerAgentSession,
+    )
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_claude_api_backend_call import (
+        HandlerClaudeApiBackendCall as HandlerClaudeApiBackendCall,
     )
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_claude_credential_probe import (
         HandlerClaudeCredentialProbe as HandlerClaudeCredentialProbe,
@@ -99,6 +105,9 @@ if TYPE_CHECKING:
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_eval_process import (
         HandlerHarnessEvalProcess as HandlerHarnessEvalProcess,
     )
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_inference_intent import (
+        HandlerTenantInferenceIntent as HandlerTenantInferenceIntent,
+    )
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_lab_job_delegation import (
         HandlerLabJobDelegation as HandlerLabJobDelegation,
     )
@@ -116,6 +125,9 @@ if TYPE_CHECKING:
     )
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport import (
         post_chat_completion as post_chat_completion,
+    )
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport import (
+        probe_served_models as probe_served_models,
     )
     from omnimarket.nodes.node_llm_delegation_call_effect.models.model_codex_harness_attempt import (
         ModelCodexHarnessPolicy as ModelCodexHarnessPolicy,
@@ -156,6 +168,7 @@ def __dir__() -> list[str]:
 __all__ = [
     "HandlerAgentSession",
     "HandlerAntigravityArguments",
+    "HandlerClaudeApiBackendCall",
     "HandlerClaudeCodeArguments",
     "HandlerClaudeCredentialProbe",
     "HandlerClaudeGlmArguments",
@@ -168,6 +181,7 @@ __all__ = [
     "HandlerHarnessEvalProcess",
     "HandlerLabJobDelegation",
     "HandlerLlmDelegationCall",
+    "HandlerTenantInferenceIntent",
     "ModelClaudeCredentialProbeReceipt",
     "ModelClaudeCredentialProbeRequest",
     "ModelCodexHarnessPolicy",
@@ -182,5 +196,6 @@ __all__ = [
     "current_local_model_entry",
     "forget_endpoint_health",
     "post_chat_completion",
+    "probe_served_models",
     "slot_receipt_fields",
 ]

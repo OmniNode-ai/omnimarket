@@ -18,7 +18,14 @@ from uuid import UUID, uuid4
 from omnimarket.handlers.container.container_bus_record_reader import (
     bind_bus_record_reader,
 )
+from omnimarket.handlers.tenant_runtime_sessions import (
+    SessionRuntimeDirectory,
+)
 from omnimarket.models.model_gateway_tenant import ModelVerifiedClaims
+from omnimarket.models.model_own_machine import (
+    ModelOwnMachineCall,
+    ModelOwnMachineOutcome,
+)
 from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
     TOPIC_ID_INFERENCE_REQUEST,
     TOPIC_ID_INFERENCE_RESPONSE,
@@ -26,13 +33,6 @@ from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
 from omnimarket.nodes.node_gateway_batch_ingest_effect.asgi import OverlayBindings
 from omnimarket.nodes.node_gateway_batch_pull_effect.handlers.handler_gateway_batch_pull import (
     HandlerGatewayBatchPull,
-)
-from omnimarket.nodes.node_gateway_batch_pull_effect.models.model_own_machine import (
-    ModelOwnMachineCall,
-    ModelOwnMachineOutcome,
-)
-from omnimarket.nodes.node_gateway_batch_pull_effect.runtime_sessions import (
-    SessionRuntimeDirectory,
 )
 from tests.nodes.node_gateway_batch_ingest_effect.fakes import T1, T2, make_overlay
 from tests.nodes.node_gateway_batch_pull_effect.fakes import (

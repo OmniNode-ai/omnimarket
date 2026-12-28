@@ -26,11 +26,17 @@ from omnimarket.nodes.node_lab_proof_judge_compute.models.model_changed_path_liv
     ModelMatchedEntry,
     ModelNotApplicableUse,
 )
+from omnimarket.nodes.node_lab_proof_judge_compute.models.model_contract_surface import (
+    ModelDeclaredSurface,
+)
 from omnimarket.nodes.node_lab_proof_judge_compute.models.model_live_probe import (
     ModelLiveProbeRequest,
 )
 from omnimarket.nodes.node_lab_proof_judge_compute.overlay import (
     ModelLabProofJudgeOverlay,
+    ModelNotApplicableEntry,
+    ModelNotApplicableRepo,
+    ModelSubstituteProof,
 )
 
 
@@ -49,6 +55,42 @@ class HandlerChangedPathLive:
         ]
         return named[0] if len(named) == 1 else repo
 
+    def _repo_declaration(
+        self, repo: str, declared_surfaces: tuple[ModelDeclaredSurface, ...]
+    ) -> ModelNotApplicableRepo | None:
+        """The repository's overlay declaration with the contracts' own declared surfaces laid over it (a contract wins).
+
+        A repository the overlay does not name is declared by its contracts alone, with the node path the probe uses
+        (``src/<package>/nodes/<node>/``).
+        """
+        base = next(
+            (r for r in self._overlay.not_applicable.repos if r.repo == repo), None
+        )
+        if not declared_surfaces:
+            return base
+        own = {
+            d.node: ModelNotApplicableEntry(
+                node=d.node,
+                runs_by=d.surface.runs_by,
+                reason=d.surface.reason,
+                substitute_proof=ModelSubstituteProof(
+                    how=d.surface.substitute_proof.how,
+                    host_classes=d.surface.substitute_proof.host_classes,
+                ),
+            )
+            for d in declared_surfaces
+        }
+        if base is None:
+            package = repo.rsplit("/", 1)[-1]
+            return ModelNotApplicableRepo(
+                repo=repo,
+                node_path_regex=rf"^src/{re.escape(package)}/nodes/(?P<node>[^/]+)/",
+                non_runtime_regex=("/tests/",),
+                entries=tuple(own.values()),
+            )
+        kept = tuple(e for e in base.entries if e.node not in own)
+        return base.model_copy(update={"entries": (*kept, *own.values())})
+
     def handle(
         self, request: ModelChangedPathLiveRequest
     ) -> ModelChangedPathLiveResult:
@@ -61,6 +103,7 @@ class HandlerChangedPathLive:
                 request,
                 bool(request.base_changed_path_live),
                 request.contract_local_nodes,
+                (),
             )
         probed = HandlerLiveProbe().handle(ModelLiveProbeRequest(probe=request.probe))
         if probed.base is None:
@@ -69,7 +112,9 @@ class HandlerChangedPathLive:
                 ok=False,
                 evidence="the probe printed no live-grep line, so there is no changed-path check",
             )
-        result = self._judge(request, probed.base, probed.contract_local_nodes)
+        result = self._judge(
+            request, probed.base, probed.contract_local_nodes, probed.declared
+        )
         evidence = "; ".join([result.evidence, *probed.notes])
         return result.model_copy(update={"evidence": evidence, "notes": probed.notes})
 
@@ -78,6 +123,7 @@ class HandlerChangedPathLive:
         request: ModelChangedPathLiveRequest,
         base_live: bool,
         contract_local_nodes: tuple[str, ...],
+        declared_surfaces: tuple[ModelDeclaredSurface, ...],
     ) -> ModelChangedPathLiveResult:
         # 1. If the base judge already passed, nothing changes.
         if base_live:
@@ -89,11 +135,7 @@ class HandlerChangedPathLive:
             )
 
         # 2. Look up the repo's not-applicable declaration.
-        repo_decl = None
-        for r in self._overlay.not_applicable.repos:
-            if r.repo == request.repo:
-                repo_decl = r
-                break
+        repo_decl = self._repo_declaration(request.repo, declared_surfaces)
         if repo_decl is None:
             return ModelChangedPathLiveResult(
                 verdict=EnumJudgeVerdict.FAIL,

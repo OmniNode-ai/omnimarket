@@ -29,12 +29,12 @@ from omnimarket.handlers.github_pr_graphql import (
     normalize_open_pr_rollup,
     normalize_review_threads,
 )
+from omnimarket.handlers.github_usage_log import recorded
 from omnimarket.models import model_release_asset_retry_policy as retry_policy
 
-_GITHUB_REST = GITHUB_REST_URL
-_GITHUB_GRAPHQL = GITHUB_GRAPHQL_URL
 _GITHUB_API_VERSION = "2026-03-10"
 _REQUEST_TIMEOUT = 30.0
+_urlopen = recorded(lambda *a, **k: urllib.request.urlopen(*a, **k), "rest")
 _ASSET_RETRY_POLICY = retry_policy.load_release_asset_retry_policy()
 
 
@@ -129,10 +129,10 @@ def _rest_raw(
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(
-        f"{_GITHUB_REST}{path}", data=data, headers=headers, method=method
+        f"{GITHUB_REST_URL}{path}", data=data, headers=headers, method=method
     )
     try:
-        with urllib.request.urlopen(req, timeout=_REQUEST_TIMEOUT) as resp:
+        with _urlopen(req, timeout=_REQUEST_TIMEOUT) as resp:
             return bytes(resp.read())
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace").strip()
@@ -236,13 +236,13 @@ def rest_no_content(
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(
-        f"{_GITHUB_REST}{path}",
+        f"{GITHUB_REST_URL}{path}",
         data=data,
         headers=headers,
         method=method,
     )
     try:
-        with urllib.request.urlopen(req, timeout=_REQUEST_TIMEOUT):
+        with _urlopen(req, timeout=_REQUEST_TIMEOUT):
             return
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace").strip()
@@ -270,13 +270,13 @@ def graphql(
     headers = _base_headers(token)
     headers["Content-Type"] = "application/json"
     req = urllib.request.Request(
-        _GITHUB_GRAPHQL,
+        GITHUB_GRAPHQL_URL,
         data=json.dumps({"query": query, "variables": variables}).encode("utf-8"),
         headers=headers,
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=_REQUEST_TIMEOUT) as resp:
+        with _urlopen(req, timeout=_REQUEST_TIMEOUT) as resp:
             body = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         raise GitHubApiError(error_text(exc), status_code=exc.code) from exc

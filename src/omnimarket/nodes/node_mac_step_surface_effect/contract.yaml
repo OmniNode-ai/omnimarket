@@ -77,6 +77,11 @@ event_bus:
 externally_produced_topics:
   - topic: onex.cmd.omnimarket.mac-step-surface-requested.v1
     producer: "onex run-node by a finder (record_step) and by the mac-step-surface host unit tick (surface_open), not a node contract"
+# OMN-28118: nothing publishes the command topic yet. The mac-step-surface host unit runs the module and does not publish the
+# command. AC4 of OMN-27737 (the node runs on the dev lane over a recorded step) is the criterion that needs that caller.
+caller_owed:
+  ticket: OMN-27737
+  criterion: AC4
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
     grants:

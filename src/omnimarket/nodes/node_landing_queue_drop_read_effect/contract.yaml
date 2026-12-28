@@ -1,0 +1,132 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Landing queue drop read effect (OMN-27679)
+name: node_landing_queue_drop_read_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: EFFECT_GENERIC
+node_version: {major: 1, minor: 0, patch: 0}
+lifecycle: experimental
+
+description: >
+  Reads the merge group that dropped each head the merge queue removed, and
+  fills that head's live read with the group's first failed test and the pull
+  requests ahead of it, in the shape node_landing_green_requeue_compute takes.
+  Reads the repository's merge_group run list once, the jobs of the ejecting
+  group's failed runs and the logs of its failed jobs. A read that fails or
+  names no failed test fills nothing and says why. Writes nothing.
+
+input_model:
+  name: ModelLandingQueueDropReadRequest
+  module: omnimarket.nodes.node_landing_queue_drop_read_effect.models.model_landing_queue_drop_read
+
+output_model:
+  name: ModelLandingQueueDropReadResult
+  module: omnimarket.nodes.node_landing_queue_drop_read_effect.models.model_landing_queue_drop_read
+
+handler:
+  module: omnimarket.nodes.node_landing_queue_drop_read_effect.handlers.handler_landing_queue_drop_read
+  class: HandlerLandingQueueDropRead
+  input_model: omnimarket.nodes.node_landing_queue_drop_read_effect.models.model_landing_queue_drop_read.ModelLandingQueueDropReadRequest
+
+# A drop older than the pages read, or a failed test only past the logs read, reads unread.
+read_limits:
+  max_pages: 3
+  max_job_logs: 10
+
+operations:
+  - name: read_merge_group_runs
+    description: "GET the repository's merge_group workflow runs, the jobs of the ejecting group's failed runs and their logs."
+    transport: rest
+
+terminal_event: onex.evt.omnimarket.landing-queue-drop-read-completed.v1
+
+# The handler takes its GitHub reads from the container; runtime_landing_queue_drop_read supplies them.
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.landing-queue-drop-read-requested.v1
+  terminal_events:
+    success: onex.evt.omnimarket.landing-queue-drop-read-completed.v1
+    failure: onex.evt.omnimarket.landing-queue-drop-read-failed.v1
+  # A step of the landing workflow, ahead of the green requeue step.
+  callers:
+    - path: src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml
+  on_demand:
+    command: python -m omnimarket.nodes.node_landing_queue_drop_read_effect.runtime_landing_queue_drop_read
+    owner: the landing pass
+
+descriptor:
+  node_archetype: effect
+  purity: impure
+  # A failed read is not handed back by the bus: the next landing pass asks again.
+  idempotent: false
+  timeout_ms: 120000
+  runtime_profiles:
+    - effects
+
+runtime_profiles:
+  - effects
+
+# Reads only, sent as the reader App; without its refs a read uses GITHUB_TOKEN.
+github_identity:
+  personal_secret: GITHUB_TOKEN
+  refresh_margin_seconds: 600
+  app:
+    name: onexbot-pr-reader
+    app_id_secret: ONEX_PR_READER_APP_ID
+    private_key_secret: ONEX_PR_READER_APP_PRIVATE_KEY
+    installation_id_secret: ONEX_PR_READER_INSTALLATION_ID
+    narrow_to_repository: false
+    permissions:
+      metadata: read
+      actions: read
+  personal_operations: {}
+
+secrets:
+  GITHUB_TOKEN:
+    description: "A person's GitHub token, used for reads only when the reader App's refs are absent."
+    required: true
+  ONEX_PR_READER_APP_ID:
+    description: "Reader GitHub App (onexbot-pr-reader) id."
+    required: false
+  ONEX_PR_READER_APP_PRIVATE_KEY:
+    description: "Reader App signing key; never logged."
+    required: false
+  ONEX_PR_READER_INSTALLATION_ID:
+    description: "Reader App installation id; absent means discover the installation on the repository's owner."
+    required: false
+
+event_bus:
+  version:
+    major: 1
+    minor: 0
+    patch: 0
+  subscribe_topics:
+    - onex.cmd.omnimarket.landing-queue-drop-read-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.landing-queue-drop-read-completed.v1
+    - onex.evt.omnimarket.landing-queue-drop-read-failed.v1
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.landing-queue-drop-read-completed.v1
+  - onex.evt.omnimarket.landing-queue-drop-read-failed.v1
+
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_landing_queue_drop_read_effect.handlers.handler_landing_queue_drop_read:HandlerLandingQueueDropRead"
+  handlers:
+    - operation: "read"
+      handler:
+        name: "HandlerLandingQueueDropRead"
+        module: "omnimarket.nodes.node_landing_queue_drop_read_effect.handlers.handler_landing_queue_drop_read"
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.landing-queue-drop-read-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.landing-queue-drop-read-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.landing-queue-drop-read-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.landing-queue-drop-read-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.landing-queue-drop-read-failed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.landing-queue-drop-read-failed.v1, operation: DESCRIBE}
+
+metadata:
+  transport_type: kafka

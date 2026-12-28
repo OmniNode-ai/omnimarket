@@ -133,7 +133,9 @@ class LaneProvisioner:
         plan: ModelLaneProvisioningPlan,
         host: HandlerRemoteLaneStartEffect,
         echo: Callable[[str], None] = print,
+        rows_reader: Callable[..., tuple[str, ...]] | None = None,
     ) -> None:
+        self._rows_reader = rows_reader
         self._plan = plan
         self._host = host
         self._echo = echo
@@ -230,7 +232,7 @@ class LaneProvisioner:
         common = {"host": host_ref, "lane": request.lane, "run_id": request.run_id}
         if op is EnumLaneHostOperation.STAGE_LEDGER_SNAPSHOT:
             ledger = Path(request.ledger_path)
-            snapshot = build_ledger_snapshot(ledger)
+            snapshot = build_ledger_snapshot(ledger, rows_reader=self._rows_reader)
             return ModelRemoteLaneHostCall(
                 operation=op,
                 stage=ModelLaneStageInputRequest(

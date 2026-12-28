@@ -1,0 +1,51 @@
+schema_version: "1.0.0"
+ticket_id: OMN-25548
+title: "Join tests for the cloud ingest client proof overlay and door lab overlay"
+summary: "The client proof overlay and the door lab overlay on the settings repository's main are loaded through each node's own model and joined, and the real HTTPS publisher posts a largest-legal batch to the real door on a virtual clock. The overlay-main-load CI job runs both. Only AC1 is bound here; the other criteria of the ticket are not delivered by this contract."
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn25548-overlay-join-ci:
+    - label: AC1
+      criterion_hash: db552e31b236da5eeac7a99c576bac7ad7a3043f53bc80efe1855254ada1a385
+      proposed_by: lane=q-5wstrand25548-1945c
+requirements:
+  - id: req-omn25548-overlay-join
+    statement: The client proof overlay and the door lab overlay load through their own models and no legal client batch is refused by the door's bounds.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the join test loads the actual overlay files through each node's own overlay model (failing, never skipping, when the checkout is absent) and enforces: client `max_batch_records`, `max_batch_bytes`, `max_event_bytes`, `max_authorization_bytes` and each of the six field limits at most the door's; the shared `CLIENT_HEADER_SET` worst case plus `HEADER_BUDGET_MARGIN` inside the door's header limits; the allowlist worst case inside the margin; the client's `door_record_confirm_timeout_seconds` at least the door's `record_confirm_timeout_seconds` -- falsifier: `pytest ... -k overlay_join` with `max_attempts` deleted from the proof overlay turns the load case red, with the client record bound set to 101 turns the count case red, with `max_batch_bytes` above `max_request_bytes` turns the batch-byte case red, and with the client's `max_key_bytes` one above the door's turns the field-limit case red"
+evidence_requirements:
+  - kind: tests
+    description: The overlay join tests pass against the committed overlay documents; with none they fail.
+    command: OVERLAY_DOCUMENTS_ROOT="${ONEX_SKILL_OVERLAY_ROOTS%%:*}" uv run pytest tests/nodes/node_gateway_batch_ingest_effect/test_overlay_join.py -q --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn25548-overlay-join-ci
+    description: >-
+      The join tests read documents in a private repository, which the hosted evidence runner cannot check out. This item
+      runs the test that the workflow of the tree under test has the job's step, with the checkout named, and reads the
+      conclusion, at the pull request head, of the CI job that does check it out and runs the joined load. Both checks fail
+      at the merge base.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_gateway_batch_ingest_effect/test_overlay_join.py -q --no-cov -p no:cacheprovider -k overlay_job
+        cwd: .
+      - check_type: command
+        check_value: >-
+          grep -q "uv run pytest .*test_overlay_join.py .*test_deadline_join.py" .github/workflows/ci.yml ||
+          { echo "the workflow of this tree does not run the joined load"; exit 1; };
+          sha="$(git rev-parse HEAD)";
+          for n in $(seq 1 27); do
+          r="$(gh api "repos/OmniNode-ai/omnimarket/commits/$sha/check-runs?filter=latest&check_name=Overlay%20Main%20Load%20%28OMN-23963%29" --jq '.check_runs[] | .conclusion // "pending"')";
+          case "$r" in success) exit 0 ;; ""|pending) sleep 10 ;; *) echo "Overlay Main Load concluded $r at $sha"; exit 1 ;; esac;
+          done; echo "Overlay Main Load has no conclusion at $sha"; exit 1
+        cwd: .

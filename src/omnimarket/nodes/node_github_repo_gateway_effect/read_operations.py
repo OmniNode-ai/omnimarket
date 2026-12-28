@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 import re
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -50,6 +51,7 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpResponse,
 )
 from omnimarket.models.github_landing.model_transport_error import (
+    GitHubRateLimitedError,
     GitHubTransportError,
     refusal_error,
 )
@@ -108,6 +110,8 @@ from omnimarket.nodes.node_github_repo_gateway_effect.transport import (
 
 # A runaway paging guard: MAX_LIST_LIMIT items need at most 3 pages of 100.
 _MAX_PAGES = 10
+
+logger = logging.getLogger(__name__)
 
 _OverallState = Literal["green", "red", "pending"]
 
@@ -978,6 +982,9 @@ def _alert_unavailable_reason(
     """Why GitHub has no alerts to give for the ref, or None for any other answer."""
     if response.status not in (403, 404):
         return None
+    refusal = refusal_error(response.status, response.headers, "")
+    if isinstance(refusal, GitHubRateLimitedError):
+        return None
     message = response.message().lower()
     if "no analysis found" in message:
         return "no_analysis"
@@ -1015,10 +1022,32 @@ def read_code_scanning_alerts(
 
     A 404 or 403 that says there is no analysis for the ref, that scanning is
     not enabled, or that the token cannot read alerts is an ``available=False``
-    answer naming the reason. Any other non-2xx status raises
-    ``GitHubTransportError`` like the other list reads.
+    answer naming the reason. So is any other failed answer, or no answer
+    (``transport_failure``). A quota refusal raises ``GitHubRateLimitedError``,
+    which the dispatcher types as ``rate_limited``.
     """
     ref = _alert_ref(request)
+    try:
+        return _read_alert_pages(transport, request, ref)
+    except GitHubRateLimitedError:
+        raise
+    except GitHubTransportError as exc:
+        logger.warning("code-scanning alerts of %s %s: %s", request.repo, ref, exc)
+        return ModelCodeScanningAlertsResult(
+            repo=request.repo,
+            ref=ref,
+            available=False,
+            unavailable_reason="transport_failure",
+            truncated=False,
+        )
+
+
+def _read_alert_pages(
+    transport: GitHubReadTransportProtocol,
+    request: ModelGithubGatewayRequest,
+    ref: str,
+) -> ModelCodeScanningAlertsResult:
+    """Page the alerts of ``ref`` up to the request's limit."""
     first = code_scanning_alerts_request(
         request.repo, ref, per_page=min(request.limit, LIST_PAGE_SIZE)
     )

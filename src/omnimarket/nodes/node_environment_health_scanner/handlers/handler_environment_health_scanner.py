@@ -12,6 +12,12 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from omnimarket.handlers.lab_database_psql import (
+    LabDatabaseNotDeclaredError,
+    lab_database_psql_argv,
+    lab_database_psql_env,
+)
+from omnimarket.handlers.node_timeouts_reader import load_node_timeouts
 from omnimarket.handlers.runtime_paths import runtime_path
 
 if TYPE_CHECKING:
@@ -188,7 +194,7 @@ class NodeEnvironmentHealthScanner:
                 probe_projections,
             )
 
-            specs = self._collect_projection_specs(ssh_target)
+            specs = self._collect_projection_specs()
             results.append(probe_projections(specs=specs))
 
         if EnumSubsystem.ENTRY_POINTS.value in subsystems_to_run:
@@ -247,10 +253,8 @@ class NodeEnvironmentHealthScanner:
                 continue
         return sorted(topics)
 
-    def _collect_projection_specs(
-        self, ssh_target: str | None
-    ) -> list[ModelProjectionSpec]:
-        """Query projection table row counts and timestamps via SSH psql."""
+    def _collect_projection_specs(self) -> list[ModelProjectionSpec]:
+        """Query projection table row counts and timestamps on the lab database."""
         import subprocess
 
         from omnimarket.nodes.node_environment_health_scanner.handlers.prober_projections import (
@@ -269,7 +273,10 @@ class NodeEnvironmentHealthScanner:
             "baselines_breakdown": 86400,
         }
 
-        if not ssh_target:
+        # An undeclared database is "not measured", never a zero row count.
+        try:
+            lab_database_psql_argv("onex", [])
+        except LabDatabaseNotDeclaredError:
             return [
                 ModelProjectionSpec(
                     table_name=table, max_freshness_seconds=max_freshness
@@ -277,17 +284,19 @@ class NodeEnvironmentHealthScanner:
                 for table, max_freshness in table_slos.items()
             ]
 
+        query_timeout = load_node_timeouts("node_environment_health_scanner").get(
+            "database_query_timeout_seconds"
+        )
         specs = []
         for table, max_freshness in table_slos.items():
             try:
                 query = f"SELECT COUNT(*), MAX(updated_at) FROM {table};"
-                cmd = [
-                    "ssh",
-                    ssh_target,
-                    f'docker exec omnibase-infra-postgres psql -U onex -d onex -t -c "{query}"',
-                ]
                 out = subprocess.check_output(
-                    cmd, timeout=15, text=True, stderr=subprocess.DEVNULL
+                    lab_database_psql_argv("onex", ["-t", "-c", query]),
+                    timeout=query_timeout,
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                    env=lab_database_psql_env(),
                 )
                 parts = out.strip().split("|")
                 row_count = int(parts[0].strip()) if parts else 0

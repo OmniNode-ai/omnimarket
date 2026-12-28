@@ -77,11 +77,9 @@ async def test_ingest_then_query_emits_started_then_completed_under_one_key(
     assert ingested.status is EnumMemoryPilotStatus.COMPLETED
     assert ingested.reading is EnumMemoryPilotReading.WORKING
     assert ingested.documents_ingested == len(planted_documents) == 6
-    answer = await handler.handle(
-        _ask("What number fixes the sampling in the pilot that estimates spend?")
-    )
+    answer = await handler.handle(_ask("What is the signal word for calm water?"))
     assert answer.status is EnumMemoryPilotStatus.COMPLETED
-    assert "8123" in answer.answer
+    assert "amberquill" in answer.answer
     assert bus.topics == ["started", "completed", "started", "completed"]
     assert [topic for topic, _k, _v in bus.events] == [
         "onex.evt.omnimarket.memory-pilot-started.v1",
@@ -130,7 +128,7 @@ async def test_lexical_lab_backend_answers_from_the_lab_model_over_retrieved_con
     class FakeAnswerer:
         async def answer(self, system_prompt: str, question: str, context: str) -> str:
             seen.append((system_prompt, question, context))
-            return "fixed seed 8123"
+            return "the word is amberquill"
 
     backend = BackendInMemory(
         name="lexical_lab", answerer=FakeAnswerer(), system_prompt="frozen"
@@ -142,14 +140,12 @@ async def test_lexical_lab_backend_answers_from_the_lab_model_over_retrieved_con
         backend=backend,
     )
     await handler.handle(_ingest(planted_documents))
-    result = await handler.handle(
-        _ask("What number fixes the sampling in the pilot that estimates spend?")
-    )
-    assert result.answer == "fixed seed 8123"
+    result = await handler.handle(_ask("What is the signal word for calm water?"))
+    assert result.answer == "the word is amberquill"
     assert result.backend == "lexical_lab"
     assert seen
     assert seen[0][0] == "frozen"
-    assert "planted_notes/PN-2-estimator-seed.txt" in seen[0][2]
+    assert "planted_notes/PN-3-calm-word.txt" in seen[0][2]
 
 
 async def test_graphiti_backend_chunks_adds_episodes_then_answers_from_retrieved_facts(

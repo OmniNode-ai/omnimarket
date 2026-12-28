@@ -7,8 +7,56 @@ FROM ${INFRA_RUNTIME_IMAGE}
 
 RUN echo "Building the omnimarket layer on the supplied infra runtime image"
 
-ARG OMNIMARKET_VCS_REF=unknown
+# OMN-28096: the commit this layer installs. Readers take it from
+# /app/build-provenance.json (per_repo_vcs_provenance.siblings.omnimarket) and from the
+# image label below. The build stops without it. OMNIMARKET_VCS_REF is the commit of the
+# build context. A builder that passes only OMNIMARKET_REF (the deploy agent's compose
+# build) is accepted when the base image staged that same commit, because the staged tree
+# is then the build context. OMNIMARKET_SOURCE_DIRTY=false states that the context holds
+# exactly that commit; unstated, the staged record's flag is kept, else the tree is
+# recorded as dirty, which no reader takes for a reproducible commit.
+ARG OMNIMARKET_VCS_REF=""
+ARG OMNIMARKET_REF=""
+ARG OMNIMARKET_SOURCE_DIRTY=""
 USER root
+RUN /app/.venv/bin/python - <<'PROVENANCE'
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+path = Path("/app/build-provenance.json")
+built = os.environ.get("OMNIMARKET_VCS_REF", "")
+commit = built or os.environ.get("OMNIMARKET_REF", "")
+declared = os.environ.get("OMNIMARKET_SOURCE_DIRTY", "")
+if not re.fullmatch("[0-9a-f]{40}", commit):
+    sys.exit(
+        "OMN-28096: the build names no omnimarket commit; pass --build-arg "
+        f"OMNIMARKET_VCS_REF=<40-hex commit of the build context> (got {commit!r})"
+    )
+if declared not in ("", "true", "false"):
+    sys.exit(f"OMN-28096: OMNIMARKET_SOURCE_DIRTY is true or false, got {declared!r}")
+if not path.is_file():
+    sys.exit(f"OMN-28096: the base image carries no {path}")
+manifest = json.loads(path.read_text(encoding="utf-8"))
+siblings = manifest.setdefault("per_repo_vcs_provenance", {}).setdefault("siblings", {})
+record = siblings.get("omnimarket") or {}
+staged = record.get("vcs_ref") == commit
+if not built and not staged:
+    sys.exit(
+        f"OMN-28096: OMNIMARKET_REF {commit} is not the omnimarket commit the base image "
+        "staged, so it does not identify the build context; pass OMNIMARKET_VCS_REF"
+    )
+if declared:
+    dirty = declared == "true"
+else:
+    dirty = record.get("vcs_dirty") is not False if staged else True
+kept = record if staged else {"vcs_branch": "HEAD"}
+siblings["omnimarket"] = {**kept, "vcs_ref": commit, "vcs_dirty": dirty}
+path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+print("omnimarket commit", commit, "vcs_dirty", dirty)
+PROVENANCE
 COPY --chown=omniinfra:omniinfra pyproject.toml README.md /opt/omnimarket/
 COPY --chown=omniinfra:omniinfra src/ /opt/omnimarket/src/
 # pyproject's wheel force-include packages this lane file and the overlay tree.
@@ -108,5 +156,5 @@ ONEX_ACTIVE_RUNTIME_PACKAGES="${active}" \
     --workload "${workload}"
 MANIFEST
 
-LABEL com.omninode.omnimarket_vcs_ref=${OMNIMARKET_VCS_REF}
+LABEL com.omninode.omnimarket_vcs_ref=${OMNIMARKET_VCS_REF:-${OMNIMARKET_REF}}
 USER root

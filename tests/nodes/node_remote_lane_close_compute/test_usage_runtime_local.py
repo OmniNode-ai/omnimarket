@@ -49,7 +49,11 @@ def test_usage_through_runtime_local(tmp_path: Path, engine: str) -> None:
         "contract_id": "work-42",
         "attempt_id": "attempt-2",
     }
-    assert terminal["ledger_cells"] == {
-        "contract_id": "work-42",
-        "attempt_id": "attempt-2",
-    }
+    assert (
+        terminal["ledger_cells"]
+        == {
+            "contract_id": "work-42",
+            "attempt_id": "attempt-2",
+            "delegate_calls": "0",  # OMN-27914: events were supplied and hold no delegate call
+        }
+    )

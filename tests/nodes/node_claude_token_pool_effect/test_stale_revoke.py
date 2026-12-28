@@ -134,6 +134,7 @@ class Rig:
                 )
             )
         self.tick_handler = HandlerClaudeTokenRotation(
+            login_board=None,
             pool=self.pool,
             token_file=FileTokenFile(self.tmp / "home" / "login"),
             marks_source=source or FakeSource(),

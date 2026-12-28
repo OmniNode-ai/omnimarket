@@ -25,6 +25,9 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     NodeOverlayNotFoundError,
 )
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    SETTINGS_UNLOADABLE_ERRORS,
+)
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
 from omnimarket.models.schedule_trigger.model_schedule_trigger import (
@@ -79,9 +82,10 @@ class HandlerLaneResultSweepScheduled:
                 raise NodeOverlayNotFoundError(
                     f"{NODE_NAME}: the overlay is not a lane result sweep schedule overlay"
                 )
-        except NodeOverlayNotFoundError as exc:
+        except SETTINGS_UNLOADABLE_ERRORS as exc:
             self._refusals.refuse(exc)
             return None
+        self._refusals.recovered()
         now = request.now.astimezone(UTC)
         if not self._gate.due(now):
             return None

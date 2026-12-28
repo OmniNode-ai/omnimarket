@@ -163,13 +163,22 @@ def test_golden_serve_prints_one_line_and_writes_the_unit_heartbeat(
     assert heartbeat["result"]["status"] == "served"
 
 
-def test_error_serve_a_requested_dev_tag_is_a_bad_payload_event_and_runs_nothing() -> (
-    None
-):
+@pytest.mark.parametrize(
+    "value",
+    [
+        "dev-20261030195247-1e3c83494587",
+        "1e3c83494587",
+        "main",
+    ],
+    ids=["dev-tag", "sha", "branch"],
+)
+def test_error_serve_a_requested_non_release_ref_is_refused_and_runs_nothing(
+    value: str,
+) -> None:
     rig = Rig()
     publisher = FakePublisher()
     requested = {
-        "omnibase_infra": "dev-20261030195247-1e3c83494587",
+        "omnibase_infra": value,
         "omnibase_core": "v2.3.4",
         "omnimarket": "v3.4.5",
     }
@@ -180,10 +189,36 @@ def test_error_serve_a_requested_dev_tag_is_a_bad_payload_event_and_runs_nothing
         publisher,
     )
     assert [topic for topic, _, _ in publisher.events] == [
+        TOPICS["stability_refresh_refused"]
+    ]
+    assert publisher.events[0][2] == CORRELATION
+    body = json.loads(publisher.events[0][1])
+    assert body["correlation_id"] == CORRELATION
+    assert body["outcome"] == "refused-not-release-tag"
+    assert "omnibase_infra" in body["detail"]
+    assert evidence.refused == 1
+    assert evidence.answered == 1
+    assert evidence.unreadable == 0
+    assert evidence.exit_code == 0
+    assert rig.runner.calls == []
+
+
+def test_error_serve_a_bad_payload_with_a_request_id_fails_under_that_id() -> None:
+    rig = Rig()
+    publisher = FakePublisher()
+    evidence = serve.run_once(
+        _serve_overlay(),
+        rig.handler,
+        FakeReader([_payload(branch="main")]),
+        publisher,
+    )
+    assert [topic for topic, _, _ in publisher.events] == [
         TOPICS["stability_refresh_failed"]
     ]
-    assert publisher.events[0][2] is None
-    assert str(json.loads(publisher.events[0][1])["failure"]).startswith("bad-payload:")
+    assert publisher.events[0][2] == CORRELATION
+    body = json.loads(publisher.events[0][1])
+    assert body["correlation_id"] == CORRELATION
+    assert body["failure"].startswith("bad-payload:")
     assert evidence.unreadable == 1
     assert evidence.answered == 0
     assert rig.runner.calls == []

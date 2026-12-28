@@ -293,9 +293,11 @@ def test_hop4_the_terminal_event_and_dlq_are_declared() -> None:
 def test_hop4_the_contract_declares_the_table_it_writes() -> None:
     """Without the db_io block the consumer advances offsets and never writes."""
     tables = _contract()["db_io"]["db_tables"]
-    assert len(tables) == 1
+    assert [t["name"] for t in tables] == [
+        "dod_verify_runs",
+        "dod_verify_criterion_verdicts",
+    ]
     table = tables[0]
-    assert table["name"] == "dod_verify_runs"
     assert table["schema"] == "omninode_internal"
     assert table["migration"] == "0000_create_dod_verify_runs.sql"
     assert table["access"] == "write"

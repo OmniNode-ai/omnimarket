@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """OMN-21433: a delegation routing test leaves no routing global behind.
 
-``test_delegation_refusal_reads_overlay`` routes through ``HandlerRoutingIntent``,
+``test_delegation_refusal_reads_overlay`` routes through ``RoutingIntentDecider``,
 which binds the handler's process-global ``_config`` (the tier ladder) from the
 contract and overlay the test wrote. It cleared the bifrost endpoint cache on
 teardown and nothing else, so the next test file in the same pytest process

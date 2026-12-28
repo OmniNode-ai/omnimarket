@@ -242,6 +242,9 @@ class HostReconcileScheduler:
                 stdout=(
                     f"{host}: scheduled by {row.scheduler} {row.scheduled_by}; "
                     f"the node installs only {INSTALLED_SCHEDULER}, nothing to do\n"
+                    "that scheduler's command may run no pinned tree pass; on Linux "
+                    f"install it with: onex-host-install-units "
+                    f"{self.schedule.pinned_trees_unit} --install\n"
                 ),
             )
         venv = self._venv(omni_root)

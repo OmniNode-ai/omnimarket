@@ -237,7 +237,7 @@ async def test_a_dry_run_build_starts_a_non_acting_lifecycle(tmp_path: Path) -> 
     assert start.model_dump(mode="json")["dry_run"] is True
 
 
-async def test_a_build_with_no_prs_starts_the_lifecycle_without_a_read(
+async def test_a_build_with_no_prs_writes_evidence_and_starts_nothing(
     tmp_path: Path,
 ) -> None:
     reader = _Reader("green")
@@ -246,4 +246,4 @@ async def test_a_build_with_no_prs_starts_the_lifecycle_without_a_read(
     await router.run()
 
     assert reader.reads == []
-    assert router.topics().count(_LIFECYCLE_START) == 1
+    assert _LIFECYCLE_START not in router.topics()

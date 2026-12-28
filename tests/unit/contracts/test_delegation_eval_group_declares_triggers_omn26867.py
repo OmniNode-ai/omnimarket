@@ -18,6 +18,7 @@ from omnimarket.nodes.node_trigger_declaration_check_effect.handlers.handler_tri
 )
 from omnimarket.nodes.node_trigger_declaration_check_effect.models.model_trigger_declaration_check import (
     ModelTriggerCheckRequest,
+    ModelTriggerCheckResult,
 )
 
 pytestmark = pytest.mark.unit
@@ -41,7 +42,7 @@ DEAD_CANDIDATES = (
 )
 
 
-def _check(node: str):  # type: ignore[no-untyped-def]
+def _check(node: str) -> ModelTriggerCheckResult:
     return HandlerTriggerDeclarationCheck().handle(
         ModelTriggerCheckRequest(
             root=str(ROOT),

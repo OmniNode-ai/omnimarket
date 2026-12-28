@@ -42,6 +42,18 @@ _EXIT_OVERLAY = 78
 _STEP = "select_lab_fill_candidates"
 
 
+def bus_ledger_rows(env: Mapping[str, str]) -> BusLabFillLedgerRows:
+    """The bus-fed rows reader over the work ledger reader node's overlay."""
+    overlay = load_overlay(env)
+    return BusLabFillLedgerRows(
+        HandlerWorkLedgerReader(
+            overlay,
+            build_point_read(overlay.route, env),
+            build_sink(overlay, env),
+        )
+    )
+
+
 def main(
     stdin: TextIO | None = None,
     stdout: TextIO | None = None,
@@ -60,18 +72,13 @@ def main(
     if selector is None:
         env = os.environ if environ is None else environ
         try:
-            overlay = load_overlay(env)
+            rows = bus_ledger_rows(env)
         except NodeOverlayError as error:
             err.write(
                 f"lab-fill select: REFUSED: the reader overlay could not be loaded: {error}\n"
             )
             return _EXIT_OVERLAY
-        reader = HandlerWorkLedgerReader(
-            overlay,
-            build_point_read(overlay.route, env),
-            build_sink(overlay, env),
-        )
-        selector = HandlerLabFillSelect(BusLabFillLedgerRows(reader))
+        selector = HandlerLabFillSelect(rows)
     try:
         result = selector.handle(request)
     except ValidationError as error:

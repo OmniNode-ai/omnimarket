@@ -920,3 +920,98 @@ def test_postgres_reader_redacts_failures_and_names_missing_dsn(
         assert dsn not in str(failure.value)
         assert "secret" not in str(failure.value)
         assert "[redacted]" in str(failure.value)
+
+
+# ---------------------------------------------------------------------------------------------
+# AC4: superseding a review row returns its range to the carry set
+
+REVIEW_ROW = (
+    "2026-10-19T07:30:00Z | RULING | lane=orch | ticket=OMN-1 | kind=decision"
+    " | reviewed=u1..u9 | reviewed with nothing further to record"
+)
+
+
+def superseding(row_type: str, stamp: str, target: str) -> str:
+    if row_type == "OPERATOR-CONSENT":
+        return (
+            f"{stamp} | OPERATOR-CONSENT | lane=orch | ticket=OMN-1"
+            f" | APPROVED SCOPE: none | OUT OF SCOPE: none | supersedes={target}"
+        )
+    return (
+        f"{stamp} | RULING | lane=orch | ticket=OMN-1 | kind=decision"
+        f" | supersedes={target} | the review is withdrawn"
+    )
+
+
+@pytest.mark.parametrize(
+    ("case", "later_row", "reviewed"),
+    [
+        ("review row stands", None, 4),
+        (
+            "superseded by a ruling",
+            superseding("RULING", "2026-10-19T07:45:00Z", "2026-10-19T07:30:00Z"),
+            0,
+        ),
+        (
+            "superseded by a consent",
+            superseding(
+                "OPERATOR-CONSENT", "2026-10-19T07:45:00Z", "2026-10-19T07:30:00Z"
+            ),
+            0,
+        ),
+        (
+            "another row superseded",
+            superseding("RULING", "2026-10-19T07:45:00Z", "2026-10-19T07:00:00Z"),
+            4,
+        ),
+        (
+            "superseded after the package was built",
+            superseding("RULING", "2026-10-19T08:30:00Z", "2026-10-19T07:30:00Z"),
+            4,
+        ),
+    ],
+)
+def test_live_a_superseded_review_row_returns_its_range(
+    case: str, later_row: str | None, reviewed: int
+) -> None:
+    rows = (REVIEW_ROW,) if later_row is None else (REVIEW_ROW, later_row)
+    result = read_live(live_projection(rows))
+    assert result.entry_counts["reviewed"] == reviewed, case
+    assert (LIVE_UNRECORDED in texts(result)) is (reviewed == 0), case
+
+
+def test_live_a_review_row_recorded_later_does_not_change_an_earlier_package() -> None:
+    before = read_live(live_projection())
+    later = REVIEW_ROW.replace("07:30:00Z", "08:30:00Z")
+    after = read_live(live_projection((later,)))
+    assert after.model_dump_json() == before.model_dump_json()
+
+
+def test_pinned_a_superseded_review_row_returns_its_range(tmp_path: Path) -> None:
+    ruled = (
+        b"2025-02-15T00:30:00Z | RULING | lane=synthetic-lane-a | ticket=OMN-1 | "
+        b"kind=decision | reviewed=op-ok..op-during | reviewed\n"
+        b"2025-02-15T00:31:00Z | RULING | lane=synthetic-lane-a | ticket=OMN-1 | "
+        b"kind=decision | supersedes=2025-02-15T00:30:00Z | the review is withdrawn\n"
+    )
+    result = read(tmp_path, write_bundle(tmp_path, ruled))
+    assert result.entry_counts["reviewed"] == 0
+    assert "ok" in texts(result)
+    assert "also keep the canary" in texts(result)
+
+
+def test_live_a_superseded_review_row_range_keeps_outside_prompts_and_is_as_of() -> (
+    None
+):
+    partial = REVIEW_ROW.replace("reviewed=u1..u9", "reviewed=u1..u3")
+    stands = read_live(live_projection((partial,)))
+    assert stands.entry_counts["reviewed"] == 2
+    assert LIVE_UNRECORDED not in texts(stands)
+    # u8 and u9 are outside the range and stay verbatim.
+    assert LIVE_ENCODED in texts(stands)
+    assert "cited by a covers row" in texts(stands)
+
+    # A review row recorded after generated_at does not change that package.
+    later = REVIEW_ROW.replace("07:30:00Z", "08:30:00Z").replace("u1..u9", "u8..u9")
+    again = read_live(live_projection((partial, later)))
+    assert again.model_dump_json() == stands.model_dump_json()

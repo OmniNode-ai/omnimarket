@@ -14,9 +14,9 @@ import contextlib
 import inspect
 import os
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -36,25 +36,22 @@ from omnimarket.models.model_github_gateway_io import (
     ModelGithubGatewayRequest,
     ModelWorkflowRunsResult,
 )
-from omnimarket.models.scm import ModelScmTerminal
+from omnimarket.models.scm import ModelScmTerminal, ModelScmTopics
 from omnimarket.models.work_ledger_query.model_work_ledger_query import (
     EnumWorkLedgerQueryKind,
+    ModelWorkLedgerLateWriter,
     ModelWorkLedgerQueryRequest,
     ModelWorkLedgerQueryResult,
 )
-from omnimarket.nodes.node_lab_alarm.adapters.runtime_adapters import FileLedgerNewest
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_chain_canary import (
     ModelCanaryRun,
 )
 from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelDelegationChainCanarySettings,
-    ModelWorkLedgerProjectionStaleSettings,
 )
 from omnimarket.nodes.node_lab_alarm.protocols import (
     CanaryRunsUnreadableError,
-    LedgerUnreadableError,
     ProjectionUnreadableError,
-    ProtocolLedgerNewestReader,
 )
 
 
@@ -135,7 +132,7 @@ def _result_body(payload: dict[str, JsonValue]) -> dict[str, JsonValue]:
 
 
 class BusQueryCaller:
-    """One typed bus call to the work-ledger query node, shared by the projection and ledger newest readers."""
+    """One typed bus call to a node: the work-ledger query node unless ``topics`` names another node's."""
 
     def __init__(
         self,
@@ -143,13 +140,15 @@ class BusQueryCaller:
         timeout_seconds: float,
         *,
         call: Callable[[BaseModel, uuid.UUID], ModelScmTerminal] | None = None,
+        topics: Callable[[], ModelScmTopics] = work_ledger_query_topics,
     ) -> None:
+        self._topics = topics
         self._lane = lane
         self._timeout = timeout_seconds
         self._call = call or self._bus_call
 
     def ask(self, request: BaseModel, correlation_id: uuid.UUID) -> ModelScmTerminal:
-        """One typed bus call to the work-ledger query node; the default ``call`` of ProjectionLedgerReader."""
+        """One typed bus call to the node of ``topics``; the default ``call`` of ProjectionLedgerReader."""
         return self._call(request, correlation_id)
 
     def _bus_call(
@@ -182,7 +181,7 @@ class BusQueryCaller:
         async def run() -> ModelScmTerminal:
             async with opener(**dict(zip(names, values, strict=True))) as bus:
                 return await ScmBusCaller(bus).call_topics(
-                    topics=work_ledger_query_topics(),
+                    topics=self._topics(),
                     request=request,
                     correlation_id=correlation_id,
                     timeout_s=self._timeout,
@@ -212,6 +211,27 @@ class BusProjectionNewest(BusQueryCaller):
             page_size=1,
             lines_only=True,
         )
+        result = self._answer(request, correlation_id)
+        if result.freshness is None or result.freshness.newest_row_ts is None:
+            return None
+        return result.freshness.newest_row_ts
+
+    def late_writers(
+        self, since: datetime, over_seconds: float
+    ) -> tuple[ModelWorkLedgerLateWriter, ...]:
+        correlation_id = uuid.uuid4()
+        request = ModelWorkLedgerQueryRequest(
+            correlation_id=correlation_id,
+            query=EnumWorkLedgerQueryKind.LATE_ROWS,
+            since=since,
+            stored_delay_over_seconds=over_seconds,
+        )
+        return self._answer(request, correlation_id).late_writers
+
+    def _answer(
+        self, request: ModelWorkLedgerQueryRequest, correlation_id: uuid.UUID
+    ) -> ModelWorkLedgerQueryResult:
+        """The query node's answer; a refusal or an unreadable answer is never an empty one."""
         terminal = self._call(request, correlation_id)
         if terminal.failed or terminal.payload.get("status") == "failed":
             raise ProjectionUnreadableError(
@@ -227,94 +247,12 @@ class BusProjectionNewest(BusQueryCaller):
             ) from exc
         if result.error:
             raise ProjectionUnreadableError(f"the query node answered: {result.error}")
-        if result.freshness is None or result.freshness.newest_row_ts is None:
-            return None
-        return result.freshness.newest_row_ts
-
-
-class BusLedgerNewest(BusQueryCaller):
-    """The ledger's newest canonical row, asked of the work-ledger query node over the bus.
-
-    The pod form of ``FileLedgerNewest``: a pod has no ledger file tail, so the newest row of the declared types in
-    the window is read through the query node. A window with no such row, or an answer that is not a query result,
-    is unread, never current.
-    """
-
-    def __init__(
-        self,
-        lane: str,
-        timeout_seconds: float,
-        *,
-        row_types: Sequence[str],
-        window_seconds: float,
-        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
-        call: Callable[[BaseModel, uuid.UUID], ModelScmTerminal] | None = None,
-    ) -> None:
-        super().__init__(lane, timeout_seconds, call=call)
-        self._row_types = tuple(row_types)
-        self._window = timedelta(seconds=window_seconds)
-        self._clock = clock
-
-    def newest(self) -> tuple[datetime, str]:
-        correlation_id = uuid.uuid4()
-        request = ModelWorkLedgerQueryRequest(
-            correlation_id=correlation_id,
-            query=EnumWorkLedgerQueryKind.ROWS,
-            since=self._clock() - self._window,
-            kinds=self._row_types,
-            page_size=1,
-        )
-        try:
-            terminal = self._call(request, correlation_id)
-        except ProjectionUnreadableError as exc:
-            raise LedgerUnreadableError(str(exc)) from exc
-        if terminal.failed or terminal.payload.get("status") == "failed":
-            raise LedgerUnreadableError(
-                f"the query node refused: {terminal.payload.get('error', 'no reason given')}"
-            )
-        try:
-            result = ModelWorkLedgerQueryResult.model_validate(
-                _result_body(terminal.payload)
-            )
-        except (ValidationError, ValueError) as exc:
-            raise LedgerUnreadableError(
-                "the query node's answer is not a query result"
-            ) from exc
-        if result.error:
-            raise LedgerUnreadableError(f"the query node answered: {result.error}")
-        if result.freshness is None or result.freshness.newest_row_ts is None:
-            raise LedgerUnreadableError(
-                f"the ledger holds no {'/'.join(self._row_types)} row in its last {self._window.total_seconds():.0f}s"
-            )
-        newest = result.freshness.newest_row_ts
-        row_type = result.rows[0].row_type if result.rows else "row"
-        return newest, row_type
-
-
-def ledger_newest_reader(
-    lane: str,
-    settings: ModelWorkLedgerProjectionStaleSettings,
-    clock: Callable[[], datetime],
-) -> ProtocolLedgerNewestReader:
-    """The ledger's newest-row reader the settings declare: the file tail on a host, the query node over the bus in a pod."""
-    if settings.ledger_source == "bus":
-        return BusLedgerNewest(
-            lane,
-            settings.timeout_seconds,
-            row_types=settings.row_types,
-            window_seconds=settings.projection_window_seconds,
-            clock=clock,
-        )
-    return FileLedgerNewest(
-        Path(settings.ledger_path), settings.tail_bytes, settings.row_types
-    )
+        return result
 
 
 __all__ = [
-    "BusLedgerNewest",
     "BusProjectionNewest",
     "GatewayCanaryRunSource",
     "ProtocolGatewayReader",
-    "ledger_newest_reader",
     "work_ledger_query_topics",
 ]

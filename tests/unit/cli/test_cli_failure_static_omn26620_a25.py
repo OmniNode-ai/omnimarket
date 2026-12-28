@@ -34,6 +34,7 @@ from pathlib import Path
 import pytest
 
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
+from tests.unit.nodes.node_onex_setup_effect import tui_parts
 
 pytestmark = pytest.mark.unit
 
@@ -63,6 +64,8 @@ COMMAND_MODULES: tuple[Path, ...] = (
     _NODES / "node_onex_update_effect" / "cli.py",
     _NODES / "node_onex_sign_in_effect" / "cli.py",
 )
+#: Those, and the other files of the onex TUI, which is one of them (AC203).
+_READ: tuple[Path, ...] = (*COMMAND_MODULES, *tui_parts.FILES[1:])
 
 #: A typed onex error whose message is plain onex words, and the test that proves it. The
 #: proving test must exist and name the type (F3).
@@ -235,7 +238,7 @@ def test_the_helper_and_a_listed_plain_type_pass(clean: str) -> None:
 # --- F2: the command modules --------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("path", COMMAND_MODULES, ids=_rel)
+@pytest.mark.parametrize("path", _READ, ids=_rel)
 def test_a_command_module_shows_no_raw_text(path: Path) -> None:
     assert path.is_file(), path
     source = path.read_text(encoding="utf-8")
@@ -264,7 +267,7 @@ def test_a_plain_type_has_its_proving_test(name: str, proof: tuple[str, str]) ->
 def _all_literals() -> dict[str, list[str]]:
     return {
         _rel(path): sorted(literal_sentences(path.read_text(encoding="utf-8")))
-        for path in COMMAND_MODULES
+        for path in _READ
     }
 
 
@@ -310,7 +313,7 @@ def _word_names(source: str) -> set[str]:
     return names
 
 
-@pytest.mark.parametrize("path", COMMAND_MODULES, ids=_rel)
+@pytest.mark.parametrize("path", _READ, ids=_rel)
 def test_every_word_a_failure_says_is_in_tui_design(path: Path) -> None:
     words = tui_design().words
     missing = sorted(

@@ -13,7 +13,10 @@ reads the source as the value itself (``text``) or as a YAML document in the ove
 ``select`` key's value is rendered as compact JSON (``json_compact``) or, for a string, used as it is (``scalar``).
 
 ``runner_group_reads`` names each (organization, runner group id) pair a runner_group_get may read: a group of another
-id, or of another organization, is never read.
+id, or of another organization, is never read. A runner_group_member_list is bounded by the same key.
+
+``runner_group_moves`` names each (organization, runner group id, runner name) a runner_group_member_add may move:
+another runner, or another group, is never touched.
 
 ``required_contexts`` names each (repository, branch, context) a required_context_apply may add to a branch's
 protection: any other repository, branch or context is refused before any GitHub call.
@@ -28,11 +31,15 @@ secret.
 
 The document also carries ``event_bus`` and ``comment_author_logins`` for their own readers; they are optional here
 because the node never reads them, and each reader refuses on its own when its key is absent.
+
+``repo_secret_sets`` names each repository Actions secret a repo_secret_set write may set: one repository, one secret
+name and the store reference. It is apart from ``org_secret_sets``, so neither list allows the other write.
 """
 
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Mapping
 from typing import Literal
 
@@ -47,6 +54,9 @@ from pydantic import (
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.models.bus_binding.model_node_event_bus import ModelNodeEventBus
+from omnimarket.nodes.node_github_repo_write_effect.services.repo_variable import (
+    inline_variable_value,
+)
 
 NODE_NAME = "node_github_repo_write_effect"
 
@@ -80,6 +90,10 @@ class ModelRepoVariablesEntry(BaseModel):
     ``json_compact`` renders the JSON value as compact JSON, ``text`` takes a string as it
     is. Exactly one of ``source`` and ``value`` is given, and an inline entry carries no
     ``select``. The value rides in the audit row of the set and holds no secret.
+
+    ``allow_empty_list`` (``json_compact`` only, OMN-24239) lets a list be shortened to
+    nothing: an empty list is then written as ``[]``. Without it, and for every other
+    empty or absent value, the set is refused.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -90,9 +104,12 @@ class ModelRepoVariablesEntry(BaseModel):
     format: Literal["text", "json_compact", "scalar"] = "text"
     select: str | None = None
     value: JsonValue | None = None
+    allow_empty_list: bool = False
 
     @model_validator(mode="after")
     def _shape(self) -> ModelRepoVariablesEntry:
+        if self.allow_empty_list and self.format != "json_compact":
+            raise ValueError("allow_empty_list is only for a json_compact entry")
         if (self.source is None) == (self.value is None):
             raise ValueError(
                 "a repository variable names exactly one of source and value"
@@ -106,8 +123,11 @@ class ModelRepoVariablesEntry(BaseModel):
                 )
             if self.format == "text" and not isinstance(self.value, str):
                 raise ValueError("an inline text repository variable is a string")
-            if self.format == "json_compact" and (
-                isinstance(self.value, str | list | dict) and not self.value
+            if (
+                self.format == "json_compact"
+                and isinstance(self.value, str | list | dict)
+                and not self.value
+                and not (self.allow_empty_list and isinstance(self.value, list))
             ):
                 raise ValueError("an inline repository variable value is empty")
             return self
@@ -203,6 +223,37 @@ class ModelRunnerGroupReadOverlay(BaseModel):
                 raise ValueError(
                     "a runner group read entry is named twice: "
                     f"{entry.organization} {entry.group_id}"
+                )
+            seen.add(key)
+        return self
+
+
+class ModelRunnerGroupMoveEntry(BaseModel):
+    """One runner a runner_group_member_add may move into one runner group."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    organization: str = Field(pattern=r"^[A-Za-z0-9_.-]+$")
+    group_id: int = Field(gt=0)
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+
+
+class ModelRunnerGroupMoveOverlay(BaseModel):
+    """The runner moves a runner_group_member_add may make, none in code."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    entries: tuple[ModelRunnerGroupMoveEntry, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _shape(self) -> ModelRunnerGroupMoveOverlay:
+        seen: set[tuple[str, int, str]] = set()
+        for entry in self.entries:
+            key = (entry.organization.lower(), entry.group_id, entry.name)
+            if key in seen:
+                raise ValueError(
+                    "a runner group move entry is named twice: "
+                    f"{entry.organization} {entry.group_id} {entry.name}"
                 )
             seen.add(key)
         return self
@@ -338,6 +389,55 @@ class ModelOrgSecretSetsOverlay(BaseModel):
         return self
 
 
+class ModelRepoSecretSetEntry(BaseModel):
+    """One repository Actions secret the node may set, none in code.
+
+    ``secret_ref`` is the name of the store entry the value is read under, never the value.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    repository: str = Field(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    name: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,99}$")
+    secret_ref: str = Field(pattern=r"^[A-Za-z0-9_./:-]{1,200}$")
+
+
+class ModelRepoSecretSetsOverlay(BaseModel):
+    """The repository secrets a repo_secret_set write may set.
+
+    Its own overlay key: an entry here allows no organization write, and an
+    ``org_secret_sets`` entry allows no repository write.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    entries: tuple[ModelRepoSecretSetEntry, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _shape(self) -> ModelRepoSecretSetsOverlay:
+        seen: set[tuple[str, str]] = set()
+        for entry in self.entries:
+            key = (entry.repository.lower(), entry.name)
+            if key in seen:
+                raise ValueError(
+                    f"a repository secret is named twice: {entry.repository} {entry.name}"
+                )
+            seen.add(key)
+        return self
+
+
+class ModelLabParityOverlay(BaseModel):
+    """Where a repository keeps its lab parity manifest; the path is not named in code.
+
+    pr_create and pr_edit supply the manifest's statements to a repository whose base
+    branch carries this file.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    manifest_path: str = Field(pattern=r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$")
+
+
 class ModelRepoWriteOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -346,7 +446,10 @@ class ModelRepoWriteOverlay(BaseModel):
     repo_variables: ModelRepoVariablesOverlay | None = None
     runner_removals: ModelRunnerRemovalOverlay | None = None
     runner_group_reads: ModelRunnerGroupReadOverlay | None = None
+    runner_group_moves: ModelRunnerGroupMoveOverlay | None = None
     org_secret_sets: ModelOrgSecretSetsOverlay | None = None
+    repo_secret_sets: ModelRepoSecretSetsOverlay | None = None
+    lab_parity: ModelLabParityOverlay | None = None
     event_bus: ModelNodeEventBus | None = None
     comment_author_logins: tuple[str, ...] | None = None
 
@@ -367,6 +470,35 @@ class ModelRepoWriteOverlay(BaseModel):
                 raise ValueError("a comment author login is named twice")
             seen.add(login)
         return value
+
+
+class ModelRepoWriteSettableOverlay(ModelRepoWriteOverlay):
+    """The document a set of this node's overlay is validated as (OMN-27928).
+
+    A set publishes the record and an audit row holding the new value, so an inline value
+    carrying a ``refuse_value_marker`` is refused here, before either. It is not part of
+    ``ModelRepoWriteOverlay``: a stored record that already holds one must still load, and
+    the write node refuses that one variable ``secret_refused``.
+    """
+
+    @model_validator(mode="after")
+    def _no_marked_inline_value(self) -> ModelRepoWriteSettableOverlay:
+        variables = self.repo_variables
+        if variables is None:
+            return self
+        markers = tuple(m.lower() for m in variables.refuse_value_markers)
+        for entry in variables.entries:
+            if entry.value is None:
+                continue
+            rendered = inline_variable_value(
+                entry.value, fmt=entry.format, max_chars=sys.maxsize
+            ).lower()
+            if any(marker in rendered for marker in markers):
+                raise ValueError(
+                    "a repository variable value carries a refuse_value_marker, "
+                    f"and a secret can never be allowlisted: {entry.name}"
+                )
+        return self
 
 
 def load_overlay(environ: Mapping[str, str] | None = None) -> ModelRepoWriteOverlay:

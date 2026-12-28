@@ -5,6 +5,7 @@
 handle takes the runtime tick and returns the delegation request every delegation node on the bus can serve, or None when
 the interval is not due. The probe's prompt, task class and cadence are this node's contract (probe_schedule); the request's
 correlation id carries its own issue time, which the judge node reads back. Nothing here names a host, a port or a model.
+The request names the tenant declared for the lane, read from settings; with none declared the tick refuses once per interval.
 """
 
 from __future__ import annotations
@@ -15,9 +16,8 @@ from pathlib import Path
 import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
-from omnimarket.models.delegation.wire.model_delegation_request import (
-    ModelDelegationRequest,
-)
+from omnimarket.events.delegation import ModelDelegationRequest
+from omnimarket.handlers.routing.customer_key_terminus import declared_lane_tenant
 from omnimarket.models.delegation_bus_probe import encode_probe_correlation_id
 
 _CONTRACT_PATH = Path(__file__).parent.parent / "contract.yaml"
@@ -57,6 +57,7 @@ class HandlerDelegationBusProbeTrigger:
                 "source_session_id": "delegation-bus-probe",
                 "correlation_id": encode_probe_correlation_id(now),
                 "emitted_at": now,
+                "tenant_id": declared_lane_tenant(),
             }
         )
 

@@ -13,6 +13,8 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     ProvesDecision,
     declare_or_park,
     declare_row_proves,
+    delivers_line,
+    delivers_of,
     park_key,
     row_verdict,
 )
@@ -86,19 +88,28 @@ def _door(decision: ProvesDecision) -> tuple[str, ...]:
     )
 
 
-def test_fill_line_proves_declared_open_ticket_no_contract_is_bind_first() -> None:
-    for case in (PLAYWRIGHT_WAIT, OVERLAY):
+def test_fill_line_proves_scope_refused_when_nothing_declares_it() -> None:
+    """The three recorded changes declared no criterion: the queue names none and never leaves the choice to the author."""
+    for case in (PLAYWRIGHT_WAIT, OVERLAY, LAUNCHD_ROUND):
         got = _decide(contract=case["contract"])
-        assert got.kind == "bind-first"
-        assert got.proves == NON_INTEGRATED
-        assert "contracts/OMN-1.yaml" in got.line
-        assert "blocked" in got.line
+        assert (got.kind, got.line, got.proves) == ("refuse", "", ())
+        assert got.reason.startswith("SCOPE-UNDECLARED pkg#7 ")
+        assert "`proves: AC1, AC2, AC3`" in got.reason
+        assert "AC4" not in got.reason
+        assert "narrow" not in got.reason
+        assert "First step" not in got.reason
+        assert declare_or_park(TICKET, PR, "brief", got, parked={}, now=NOW) == (
+            None,
+            None,
+        )
 
 
-def test_fill_line_proves_declared_contract_without_delivers_is_bind_first() -> None:
-    got = _decide(contract=LAUNCHD_ROUND["contract"])
-    assert got.kind == "bind-first"
-    assert got.proves == NON_INTEGRATED
+def test_fill_line_proves_scope_refused_cell_is_one_the_runner_reads() -> None:
+    got = _decide()
+    cell = got.reason.partition("`proves:")[2].partition("`")[0]
+    line = f"proves:{cell}"
+    assert delivers_of(line) == NON_INTEGRATED
+    assert delivers_line(line) == ""
 
 
 def test_fill_line_proves_declared_delivered_labels_the_ticket_lists() -> None:
@@ -115,10 +126,13 @@ def test_fill_line_proves_declared_label_the_title_names_when_none_delivered() -
     assert got.proves == ("AC3",)
 
 
-def test_fill_line_proves_declared_integrated_only_ticket_is_not_parked() -> None:
+def test_fill_line_proves_scope_refused_integrated_only_ticket_names_the_append() -> (
+    None
+):
     got = _decide(criteria=[CRITERIA[3]])
-    assert got.kind == "bind-first"
-    assert got.proves == ("AC4",)
+    assert (got.kind, got.line, got.proves) == ("refuse", "", ())
+    assert "append-criteria OMN-1 --label AC5" in got.reason
+    assert "`proves: AC5`" in got.reason
 
 
 def test_fill_line_proves_parked_each_case_has_its_own_typed_reason() -> None:
@@ -176,13 +190,10 @@ def test_fill_line_proves_parked_row_carries_contract_title_and_requirements() -
 
 def test_fill_line_proves_door_let_through_rows_have_no_criteria_fit_refusal() -> None:
     decisions = [
-        _decide(contract=PLAYWRIGHT_WAIT["contract"]),
-        _decide(contract=LAUNCHD_ROUND["contract"]),
         _decide(contract={"delivers": ["AC2"]}),
         _decide(pr_title="AC1: poll", contract={"delivers": ["AC9"]}),
-        _decide(criteria=[CRITERIA[3]]),
     ]
-    assert {d.kind for d in decisions} == {"bind-first", "proves"}
+    assert {d.kind for d in decisions} == {"proves"}
     for decision in decisions:
         assert not [r for r in _door(decision) if r.startswith("CRITERIA-FIT")]
 
@@ -191,3 +202,46 @@ def test_fill_line_proves_door_parked_row_is_never_a_line() -> None:
     for decision in (_decide(state="Done"), _decide(contract=DELIVERS_NONE)):
         line, _key = declare_or_park(TICKET, PR, "brief", decision, parked={}, now=NOW)
         assert line is None
+
+
+# Criteria one lane cannot show: the door refuses a `kind: code` line that proves one.
+WHOLE_TREE = (
+    "AC5: the fill declares it -- falsifier: uv run pytest tests -q -k fill_line in pkg"
+)
+
+
+@pytest.mark.parametrize(
+    ("criteria", "pr_title", "contract", "kind", "proves"),
+    [
+        ([*CRITERIA, WHOLE_TREE], "Change", None, "refuse", ()),
+        (CRITERIA, "Change", {"delivers": ["AC4", "AC2"]}, "proves", ("AC2",)),
+        (CRITERIA, "AC4: print less", None, "refuse", ()),
+        ([CRITERIA[3], WHOLE_TREE], "Change", None, "refuse", ()),
+    ],
+)
+def test_fill_line_proves_door_code_row_never_binds_an_unshowable_criterion(
+    criteria: list[str],
+    pr_title: str,
+    contract: dict[str, Any] | None,
+    kind: str,
+    proves: tuple[str, ...],
+) -> None:
+    got = _decide(criteria=criteria, pr_title=pr_title, contract=contract)
+    assert (got.kind, got.proves) == (kind, proves)
+    if kind == "refuse":
+        assert got.line == ""
+        assert "AC4" not in got.reason.partition("`proves:")[2]
+        return
+    quote = "\n".join(["ticket-criteria: OMN-1", *(f"> {c}" for c in criteria)])
+    refusals = row_verdict(
+        TICKET,
+        "pkg",
+        PR,
+        f"kind: code\nfix-site: pkg@dev:src/pkg/app.py\n{quote}\n{got.line}\nfix it",
+        live_criteria=criteria,
+        base_tree=_tree,
+        public_repos=frozenset(),
+        parked={},
+        now=NOW,
+    )
+    assert not [r for r in refusals if r.startswith("CRITERIA-FIT")]

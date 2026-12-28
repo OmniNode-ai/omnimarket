@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from click.testing import Result
 from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
@@ -27,6 +28,7 @@ from omnimarket.nodes.node_lab_placement_compute.handlers import HandlerLabPoolP
 from omnimarket.nodes.node_lab_placement_compute.models import (
     EnumPlacementDecision,
     EnumRefusalReason,
+    ModelLabPoolPlaceRequest,
 )
 from omnimarket.nodes.node_lab_work_unit_effect import (
     EnumLabWorkUnitStatus,
@@ -43,7 +45,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols import (
     LocalShellLabWorkExecutor,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 #: The host table the bus tests place against: the hosts they run, all available.
 HOST_TABLE = tuple(
@@ -58,7 +60,8 @@ def host_table_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     table.write_text(
         "hosts:\n"
         + "".join(
-            f"  - name: {row.name}\n    target: {row.target}\n" for row in HOST_TABLE
+            f"  - name: {name}\n    target: {name}\n"
+            for name in ("worker-a", "worker-b")
         ),
         encoding="utf-8",
     )
@@ -70,7 +73,17 @@ SHA = "4c3985a451847571e2cebd06a6edf1940069946e"
 
 
 class _Reader:
-    def __init__(self, load1: float, cores: int, *, fail: bool = False) -> None:
+    def __init__(
+        self,
+        load1: float,
+        cores: int,
+        *,
+        fail: bool = False,
+        io_pressure: float | None = None,
+        swap_in_kb_s: float | None = None,
+    ) -> None:
+        self.io_pressure = io_pressure
+        self.swap_in_kb_s = swap_in_kb_s
         self.load1, self.cores, self.fail = load1, cores, fail
 
     def read(self, tools: list[str]) -> HostReading:
@@ -80,6 +93,11 @@ class _Reader:
             cores=self.cores,
             load1=self.load1,
             mem_available_bytes=32 * 1024**3,
+            mem_total_bytes=64 * 1024**3 if self.io_pressure is not None else None,
+            cpu_psi_avg60=5.0 if self.io_pressure is not None else None,
+            io_psi_avg60=self.io_pressure,
+            swap_in_kb_s=self.swap_in_kb_s,
+            swap_out_kb_s=None if self.swap_in_kb_s is None else 0.0,
             tools=("git", "uv"),
         )
 
@@ -344,14 +362,21 @@ def test_cli_run_exits_69_when_no_pool_host_advertises(host_table_env: Path) -> 
     assert "could_not_check" in result.output
 
 
-def test_cli_run_exits_75_when_every_host_is_over_the_load_bar(
-    monkeypatch: pytest.MonkeyPatch, host_table_env: Path
-) -> None:
+def _run_cli_against_pool(
+    monkeypatch: pytest.MonkeyPatch,
+    readers: tuple[_Reader, _Reader],
+    extra_args: tuple[str, ...],
+) -> tuple[Result, list[_Runner], list[ModelHostCapacityAdvertisement]]:
+    """``lab-work run`` over an in-memory pool of worker-a and worker-b that must send nothing.
+
+    Returns the CLI result, the two hosts' runners and the advertisements the caller placed on.
+    """
     from click.testing import CliRunner
 
     from omnimarket.lab_work import cli
 
     runners = [_Runner(), _Runner()]
+    collected: list[ModelHostCapacityAdvertisement] = []
 
     @asynccontextmanager
     async def open_busy_pool(**kwargs: object) -> AsyncIterator[EventBusInmemory]:
@@ -362,13 +387,12 @@ def test_cli_run_exits_75_when_every_host_is_over_the_load_bar(
                 bus,
                 HandlerLabWorkUnitEffect(name, runner),
                 HandlerHostCapacityAdvertiseEffect(
-                    _Reader(load, cores), registry_root=lambda: None
+                    reader, registry_root=lambda: None, watermark=lambda _: ()
                 ),
             )
-            for name, runner, load, cores in [
-                ("h202", runners[0], 25, 32),
-                ("h105", runners[1], 8, 10),
-            ]
+            for name, runner, reader in zip(
+                ("worker-a", "worker-b"), runners, readers, strict=True
+            )
         ]
 
         async def collect_busy_hosts(
@@ -376,7 +400,8 @@ def test_cli_run_exits_75_when_every_host_is_over_the_load_bar(
         ) -> list[ModelHostCapacityAdvertisement]:
             for host in hosts:
                 await host.advertise_once()
-            return caller.advertisements()
+            collected[:] = caller.advertisements()
+            return list(collected)
 
         monkeypatch.setattr(LabWorkCaller, "collect", collect_busy_hosts)
         try:
@@ -404,6 +429,7 @@ def test_cli_run_exits_75_when_every_host_is_over_the_load_bar(
             SHA,
             "--lane",
             "test-lane",
+            *extra_args,
             "--window",
             "0.1",
             "--",
@@ -412,10 +438,49 @@ def test_cli_run_exits_75_when_every_host_is_over_the_load_bar(
             "pytest",
         ],
     )
+    return result, runners, collected
+
+
+@pytest.mark.usefixtures("host_capacity_overlay")
+@pytest.mark.parametrize(
+    ("load1", "io_pressure", "extra_args", "reason"),
+    [
+        pytest.param(50.0, None, (), "over the 1.50 load/core bar", id="load"),
+        pytest.param(
+            20.0, 45.0, (), "capacity: IO pressure 45.0% > 40%", id="capacity_refusal"
+        ),
+        pytest.param(
+            20.0,
+            45.0,
+            ("--host", "worker-a", "--read-only"),
+            "capacity: IO pressure 45.0% > 40%",
+            id="capacity_refusal_pinned",
+        ),
+    ],
+)
+def test_cli_run_exits_75_when_no_host_has_capacity(
+    monkeypatch: pytest.MonkeyPatch,
+    host_table_env: Path,
+    load1: float,
+    io_pressure: float | None,
+    extra_args: tuple[str, ...],
+    reason: str,
+) -> None:
+    from omnimarket.lab_work import cli
+
+    result, runners, _ = _run_cli_against_pool(
+        monkeypatch,
+        (
+            _Reader(load1, 32, io_pressure=io_pressure),
+            _Reader(16, 10),
+        ),
+        extra_args,
+    )
     assert result.exit_code == cli.EXIT_NO_HOST == 75, result.output
     assert "placement: refused (over_capacity)" in result.output
-    assert "h202: over the 0.75 load/core bar" in result.output
-    assert "h105: over the 0.75 load/core bar" in result.output
+    assert f"worker-a: {reason}" in result.output
+    if not extra_args:
+        assert "worker-b: over the 1.50 load/core bar" in result.output
     assert "not running it anywhere" in result.output
     assert "lab-work: sent" not in result.output
     assert all(runner.ran == [] for runner in runners)
@@ -569,3 +634,58 @@ def test_two_installed_lane_guards_are_both_advertised(tmp_path: Path) -> None:
     assert _guard_tools(reader.read([]).tools) == sorted(
         [f"lane-guard:{first}", f"lane-guard:{second}"]
     )
+
+
+@pytest.mark.usefixtures("host_capacity_overlay")
+@pytest.mark.parametrize(
+    "extra_args",
+    [
+        pytest.param((), id="unpinned"),
+        pytest.param(("--host", "worker-a", "--read-only"), id="pinned_read_only"),
+    ],
+)
+def test_cli_run_capacity_refusal_alone_exits_75_without_sending(
+    monkeypatch: pytest.MonkeyPatch,
+    host_table_env: Path,
+    extra_args: tuple[str, ...],
+) -> None:
+    """Both hosts advertise a swap-in refusal, a bar the placer never judges itself."""
+    from omnimarket.lab_work import cli
+
+    result, runners, ads = _run_cli_against_pool(
+        monkeypatch,
+        (
+            _Reader(2.0, 32, io_pressure=0.0, swap_in_kb_s=25000.0),
+            _Reader(2.0, 10, io_pressure=0.0, swap_in_kb_s=25000.0),
+        ),
+        extra_args,
+    )
+    assert result.exit_code == cli.EXIT_NO_HOST == 75, result.output
+    assert "placement: refused (over_capacity)" in result.output
+    assert [ad.host_name for ad in ads] == ["worker-a", "worker-b"]
+    for ad in ads:
+        assert ad.capacity_refusal.startswith("swap-in 25000 KB/s")
+    assert "worker-a: capacity: swap-in 25000 KB/s" in result.output
+    if extra_args:
+        assert "worker-b: not the requested host" in result.output
+    else:
+        assert "worker-b: capacity: swap-in 25000 KB/s" in result.output
+    assert "lab-work: sent" not in result.output
+    assert all(runner.ran == [] for runner in runners)
+    # With the advertised refusal cleared, each host takes the unit: nothing else refuses it.
+    cleared = [ad.model_copy(update={"capacity_refusal": ""}) for ad in ads]
+    for ad in ads:
+        placement = HandlerLabPoolPlace(environ={}).handle(
+            ModelLabPoolPlaceRequest(
+                advertisements=tuple(cleared),
+                evaluated_at=max(ad.advertised_at for ad in ads),
+                table=ModelLabHostsTable(
+                    hosts=(
+                        ModelLabHostRow(name="worker-a", target="worker-a"),
+                        ModelLabHostRow(name="worker-b", target="worker-b"),
+                    )
+                ),
+                only_host=ad.host_name,
+            )
+        )
+        assert placement.decision is EnumPlacementDecision.PLACED

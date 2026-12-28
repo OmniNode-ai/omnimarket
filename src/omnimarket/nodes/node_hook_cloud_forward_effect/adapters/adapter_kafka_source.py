@@ -15,7 +15,7 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
-from omnimarket.nodes.node_hook_cloud_forward_effect.models.model_hook_cloud_forward import (
+from omnimarket.models.model_hook_cloud_forward import (
     ModelSourceRead,
     ModelSourceRecord,
 )

@@ -34,6 +34,8 @@ def test_example_overlay_loads() -> None:
     overlay = ModelDevKeycloakClientOverlay.model_validate(_data())
     assert overlay.lane == "dev"
     assert overlay.keycloak.realm == "omninode"
+    assert overlay.bootstrap.secret_folder == "/example/keycloak"
+    assert overlay.bootstrap.secret_key == "KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD"
     assert overlay.client.client_id == "provisioner-client"
     assert overlay.client.secret_key_id == "dev_keycloak_client_secret"
     assert overlay.client.secret_folder == "/shared/env"
@@ -74,3 +76,11 @@ def test_no_defaults() -> None:
     """The overlay has no default values for deployment facts."""
     with pytest.raises(ValidationError):
         ModelDevKeycloakClientOverlay.model_validate({})
+
+
+def test_a_host_env_file_bootstrap_is_refused() -> None:
+    """OMN-27397: the admin login comes from the secret store; a host file is not a source."""
+    data = _data()
+    data["bootstrap"]["env_file"] = ".example/.env"
+    with pytest.raises(ValidationError):
+        ModelDevKeycloakClientOverlay.model_validate(data)

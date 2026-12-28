@@ -1,0 +1,41 @@
+schema_version: 1.0.0
+ticket_id: OMN-28098
+title: The lane PR opener splits a comma-joined repo cell into one target per repository
+summary: A closeout row that named two repositories in one repo cell reached onex scm pr-list as one target, which the command refuses, and every lab lane-pr-open Job ended failed. The target reader now makes one target per repository, so each repository is listed on its own.
+delivers:
+- AC1
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn28098-split-repo-cell
+  statement: A row whose repo cell joins repositories with commas yields one target per repository, and one branch goes to every repository.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a row whose repo cell joins two repositories with a comma yields one (repo, branch) target per repository'
+evidence_requirements:
+- kind: tests
+  description: The target tests for the one-target-per-repository split pass at the pushed head and fail at the merge base.
+  command: uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28098-targets
+  description: The target tests for the one-target-per-repository split pass at the pushed head and fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick.py -q --no-cov -p no:randomly -k "targets or one_repository_at_a_time"
+    cwd: .
+- id: dod-omn28098-integration-proof
+  description: The pushed head, run on a lab host, passes the tick tests. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28098 --kind test -- uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick.py -q --no-cov -p no:randomly
+    cwd: .

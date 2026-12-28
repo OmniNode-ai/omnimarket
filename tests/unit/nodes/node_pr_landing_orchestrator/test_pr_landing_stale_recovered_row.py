@@ -127,6 +127,15 @@ def test_a_row_the_runtime_did_not_recover_keeps_its_effect_in_flight() -> None:
     assert row.effect_in_flight.read_id == 1
 
 
+@pytest.mark.parametrize(
+    "reason", [None, "", "other", False, ["stale_in_flight_recovery"]]
+)
+def test_unconfirmed_recovery_keeps_the_pending_read(reason: object) -> None:
+    row = StateIoCodec().decode(json.dumps(_live_row(failure_reason=reason)).encode())
+    assert row.effect_in_flight is not None
+    assert row.effect_in_flight.read_id == 1
+
+
 def test_an_unknown_payload_key_is_still_refused() -> None:
     with pytest.raises(ValidationError):
         decode_row(json.dumps(_live_row(not_a_row_field="x")))

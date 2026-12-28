@@ -376,6 +376,7 @@ async def test_runtime_discovers_and_dispatches_the_real_submit_envelope(
     import asyncio
     import json
 
+    from omnibase_core.container import ModelONEXContainer
     from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
     from omnibase_infra.runtime.auto_wiring.discovery import (
         discover_contracts_from_paths,
@@ -425,7 +426,11 @@ async def test_runtime_discovers_and_dispatches_the_real_submit_envelope(
     )
     try:
         report = await wire_from_manifest(
-            manifest, engine, event_bus=bus, environment="lab"
+            manifest,
+            engine,
+            event_bus=bus,
+            environment="lab",
+            container=ModelONEXContainer(),
         )
         assert report.total_failed == 0, report
         engine.freeze()

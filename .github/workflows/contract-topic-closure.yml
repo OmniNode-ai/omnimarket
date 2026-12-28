@@ -73,6 +73,7 @@ name: Contract Topic Closure
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main, dev]
   push:
     branches: [main]
@@ -92,6 +93,7 @@ env:
 
 jobs:
   mixed-category-routing:
+    if: ${{ !github.event.pull_request.draft }}
     name: mixed-category-routing
     runs-on: >-
       ${{
@@ -177,6 +179,7 @@ jobs:
         run: bash scripts/ci/check_mixed_category_routing.sh
 
   routing-input-model-fit:
+    if: ${{ !github.event.pull_request.draft }}
     name: routing-input-model-fit
     runs-on: >-
       ${{
@@ -201,6 +204,7 @@ jobs:
         run: uv run python -m omnimarket.validators.routing_input_model_fit src/omnimarket
 
   local-ingress-alias-collision:
+    if: ${{ !github.event.pull_request.draft }}
     name: local-ingress-alias-collision
     runs-on: >-
       ${{
@@ -226,6 +230,7 @@ jobs:
         run: uv run python -m omnimarket.validators.local_ingress_alias_collision
 
   handler-event-type-source:
+    if: ${{ !github.event.pull_request.draft }}
     name: handler-event-type-source
     runs-on: >-
       ${{
@@ -248,6 +253,7 @@ jobs:
         run: uv run python -m omnimarket.validators.handler_event_type_source
 
   no-literal-event-type-in-tests:
+    if: ${{ !github.event.pull_request.draft }}
     name: no-literal-event-type-in-tests
     runs-on: >-
       ${{
@@ -273,6 +279,7 @@ jobs:
   # the CI Summary strict list, which IS a required context on dev, because a
   # gate on a context nobody requires is detection rather than enforcement.
   key-grain-declared:
+    if: ${{ !github.event.pull_request.draft }}
     name: key-grain-declared
     runs-on: >-
       ${{
@@ -297,6 +304,7 @@ jobs:
         run: uv run python -m omnimarket.validators.key_grain_declared
 
   no-baseline-refreeze:
+    if: ${{ !github.event.pull_request.draft }}
     name: no-baseline-refreeze
     runs-on: >-
       ${{

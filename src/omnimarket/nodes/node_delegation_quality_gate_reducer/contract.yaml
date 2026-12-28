@@ -255,7 +255,7 @@ identifier_grounding:
 # Measured on the matrix: zero refusals across the 20 prose trials whose DoD
 # passed, two refusals among the trials whose DoD failed.
 numeric_grounding:
-  policy_version: "numeric-grounding.v1"
+  policy_version: "numeric-grounding.v2"
   check_name: "numbers_grounded"
   # A digit claim. The look-behind keeps numbers that belong to an identifier
   # (OMN-123, #45, v1.2, a/b/3, file.py:12, 2026-09-25) out of the claim set;
@@ -313,6 +313,37 @@ numeric_grounding:
   # generous. The compound pattern consumes "twenty-three" before this follower
   # is tried, so an unjoined "twenty-three rows" remains a claim of 23.
   spelled_modifier_follower: '-[^\W\d_]'
+  # A count the input proves. An input that lists "a development lane, a
+  # stability lane, a judge lane, and a collaborator lane" holds the number four
+  # without writing it. Measured on the staging gateway 2026-12-21: a customer's
+  # own key returned "four local compose lanes" over exactly
+  # that list, and the gate refused the correct answer on 6 of 10 runs, each a
+  # finished, billed answer the customer never received. The list has to be of
+  # the noun the answer counts (the only plural the introducing words name, so
+  # "tickets for several teams: ..." proves neither), or be repeated item by item
+  # next to the number
+  # ("four components (a mutable development lane, ...)", the same recording
+  # day), and be exactly as long as the number says; a wrong
+  # count, a count of something the input does not list, or a list whose length
+  # cannot be read stays ungrounded. A request that limits the answer to its own
+  # numbers, or forbids counting, still refuses a derived count (run f740d9ca).
+  counted_items:
+    min_items: 2
+    max_items: 20
+    noun_window_words: 4
+    introducer_pattern: ':|\b(?:are|were|namely|comprise[sd]?|comprising)\b'
+    # A prose "a and b" is read as often from two adjectives as from two things.
+    min_series_items: 3
+    phrase_break_pattern: '\b(?:of|in|on|at|to|for|per|across|from|with|by|than|and|or|but|percent|times)\b'
+    clause_pattern: '\b(?:is|are|was|were|be|been|has|have|had|will|would|can|could|should|may|might|must|because|which|that|while|but)\b'
+    partial_list_pattern: '\b(?:such as|include[sd]?|including|for example|for instance|among|some)\b'
+    open_tail_pattern: '\b(?:others?|more|so on|so forth|etc|the like|the rest)\b'
+    request_forbids_patterns:
+      - '\bonly\b[^.\n]{0,40}\b(?:numbers?|figures?|counts?)\b'
+      - '\b(?:numbers?|figures?|counts?)\b[^.\n]{0,20}\bonly\b'
+      - "\\b(?:do not|don't|never|without)\\b[^.\\n]{0,30}\\b(?:count(?:ing)?|deriv(?:e|ed|ing)|comput(?:e|ing)|new numbers?|other numbers?)\\b"
+      - "\\b(?:do not|don't|never|without)\\b[^.\\n]{0,30}\\b(?:add(?:ing)?|invent(?:ing)?|introduc(?:e|ing)|mak(?:e|ing) up)\\b[^.\\n]{0,30}\\b(?:numbers?|figures?|counts?)\\b"
+      - '\bno (?:new|added|extra|derived|invented) (?:numbers?|figures?|counts?)\b'
   # Same convention as identifier grounding: a response may state a number it
   # could not check, provided it says so right after it.
   unverified_markers:
@@ -385,6 +416,23 @@ claim_grounding:
     - '^[ \t]*===[ \t]+\S.*$'
     - '^commit [0-9a-f]{7,40}\b.*$'
     - '^Title: .*$'
+  # OMN-20492. A source with no section header that names exactly one distinct
+  # ticket id is about that ticket, so a claim about the id is checked against
+  # the whole source, not only the line that holds the id. Ids are counted
+  # wherever they appear (paths and branch names too), so any second ticket
+  # keeps the rows apart.
+  ticket_id_pattern: '(?i)(?<![a-z0-9])OMN-\d+'
+  # OMN-21367. A worker's brief names its pull request and head on one line and
+  # writes what failed on the lines below ("ci=RED", "Cause: ..."). Those lines
+  # name no other thing, so they support a failed or blocked claim about the
+  # subject of the line they follow, or about its commit on that line. A blank
+  # line or a row that names another ticket or pull request ends the list.
+  # `completed` is left out on purpose: "5047 passed" in a cause line does not
+  # make the pull request merged, and that claim is still held to its own row.
+  fact_list:
+    subject_pattern: '(?i)(?<![a-z0-9])OMN-\d+|(?:[A-Za-z][A-Za-z0-9._-]*)?#\d{1,7}(?!\w)'
+    version_pattern: '(?<!\w)(?=[0-9a-f]*\d)[0-9a-f]{7,40}(?!\w)'
+    state_groups: [failed, blocked]
   excluded_answer_spans:
     - '```.*?(?:```|\Z)'
   # OMN-20492. The first word of a conventional commit subject is an imperative
@@ -402,7 +450,10 @@ claim_grounding:
     deprioritized: [deprioriti, demot, shelv, backlog, postpon, defer, paus, sidelin, low priority, lower priority]
     cancelled: [cancel, abandon, withdr, retire, dropped, scrapp, supersed]
     delayed: [delay, displac, slip, pushed back]
-    failed: [fail, kill, crash, broke, error, abort, reject, refus]
+    # OMN-21367: a source row writes a failure as ci=RED, a Red check or state
+    # red. A trailing $ ends the word, so "state redesign" asserts nothing, and a
+    # bare "red" is not a term.
+    failed: [fail, kill, crash, broke, error, abort, reject, refus, "ci=red$", "red check$", "state red$", "state=red$"]
   unverified_markers:
     - '\(\s*unverified\s*\)'
     - '\[\s*unverified\s*\]'
@@ -473,6 +524,26 @@ cause_grounding:
     - '\[\s*unverified\s*\]'
     - '\(\s*not\s+verified\s*\)'
     - '\(\s*unconfirmed\s*\)'
+  # OMN-19432: where the request asks for a cause and hands over no material
+  # (causes_grounded.waived_unless_material_matches in
+  # task_class_contracts.v1.yaml), a reply whose every statement only says the
+  # cause is not known, or asks for more input, is not an answer and is refused.
+  # A statement holding a contrast word goes on to say something and counts.
+  # The line the facts_first prompt shape puts before the task. Facts computed
+  # from the prompt ahead of it are not material the caller handed over.
+  stated_task_marker: "The task, exactly as given:\n"
+  unanswered_markers:
+    - '\b(?:cause|reason)\b[^.\n]{0,40}\b(?:unknown|unclear|not\s+(?:known|stated|given|specified|clear))\b'
+    - '^\W*(?:unknown|unclear)\W*$'
+    - '\b(?:input|request|question|prompt|task|text)\b[^.\n]{0,20}\b(?:does|do)(?:\s+not|n''t)\s+(?:say|state|give|specify|hold|contain|mention|show|tell|identify)\b'
+    - '\b(?:cannot|can\s*not|can''t)\s+(?:answer|tell|say|determine|know|establish)\b'
+    - '\bi\s+(?:do\s+not|don''t)\s+know\b'
+    - '\bno\s+(?:way\s+to\s+tell|basis)\b'
+    - '\bno\s+(?:information|evidence|record|input|details?|logs?)\b[^.\n]*\b(?:provided|supplied|given|included|attached|available)\b'
+    - '^\W*(?:if|once|please)\b[^.\n]*\b(?:share|provide|paste|attach|send)\b'
+    - '\b(?:nobody|no[\s-]*one)\b[^.\n]{0,20}\bknows?\b[^.\n]{0,25}\bwhy\W*$'
+  unanswered_contrast_patterns:
+    - '\b(?:but|however|although|though|likely|probably|usually|typically|generally)\b'
   stop_words: [that, this, with, from, have, has, been, were, was, are, the, and, for, not, but, you, your, its, it, they, them, their, there, then, than, which, what, when, while, also, into, some, such, only, will, would, could, should, may, might, can, does, did, being, each, other, those, these, because, due, owing, caused, result, results, resulted, probably, likely, possibly, perhaps, maybe, presumably, most, cause, reason]
   min_word_length: 4
   stem_length: 5
@@ -718,3 +789,8 @@ required_input_content:
         - '\b(?:name|include|identify|report|state|give)\b[^\n.]*\bupstream run[- ]ID\b'
       source_value_patterns:
         - '^\s*(?:[-*]\s*)?(?:\*\*)?Upstream run[- ]ID(?:\*\*)?\s*:\s*[`"\x27]?(?P<value>\d{9,12})\b'
+
+# OMN-19260: a failed record is delivered again. The reason names what removes the double.
+failed_delivery:
+  redeliver: true
+  reason: "A second run judges the same answer again and writes nothing outside: the orchestrator takes one gate result for the run's correlation id."

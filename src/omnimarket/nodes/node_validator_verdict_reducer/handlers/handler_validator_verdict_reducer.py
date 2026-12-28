@@ -5,10 +5,11 @@
 ``fold`` is pure: state and request in, result out. ``HandlerValidatorVerdictReducer``
 loads the state from the injected store, folds, and saves the new state.
 
-A ratchet reading that would move its baseline against the declared direction is refused:
-the baseline stays where it was and the pull request's verdict is ``fail``. A reading for a
-key the overlay does not declare is refused the same way. The first reading of a declared
-key seeds its baseline.
+Each repository holds its own baseline for a ratchet key. A reading that would move it
+against the direction it was seeded with is refused: the baseline stays where it was and the
+pull request's verdict is ``fail``. A later change of the overlay's direction does not turn a
+held baseline around. A reading for a key the overlay does not declare is refused the same
+way. A repository's first reading of a declared key seeds its baseline.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from omnimarket.models.model_validator_verdict import (
     ModelVerdictFoldResult,
     ModelVerdictState,
     pr_key,
+    ratchet_baseline_key,
 )
 from omnimarket.nodes.node_validator_verdict_reducer.overlay import (
     ModelVerdictReducerOverlay,
@@ -45,11 +47,13 @@ def allowed(direction: EnumRatchetDirection, before: int, after: int) -> bool:
 
 def _ratchet(
     baselines: dict[str, ModelRatchetBaseline],
+    repo: str,
     reading: ModelRatchetReading,
     overlay: ModelVerdictReducerOverlay,
 ) -> ModelRatchetMove | ModelRatchetRefusal | None:
     declaration = overlay.declaration(reading.key)
-    current = baselines.get(reading.key)
+    held_key = ratchet_baseline_key(repo, reading.key)
+    current = baselines.get(held_key)
     if declaration is None:
         return ModelRatchetRefusal(
             key=reading.key,
@@ -58,11 +62,11 @@ def _ratchet(
             proposed=reading.value,
         )
     if current is None:
-        baselines[reading.key] = ModelRatchetBaseline(
+        baselines[held_key] = ModelRatchetBaseline(
             key=reading.key, direction=declaration.direction, value=reading.value
         )
         return ModelRatchetMove(key=reading.key, before=None, after=reading.value)
-    if not allowed(declaration.direction, current.value, reading.value):
+    if not allowed(current.direction, current.value, reading.value):
         return ModelRatchetRefusal(
             key=reading.key,
             reason=REASON_AGAINST_DIRECTION,
@@ -71,7 +75,7 @@ def _ratchet(
         )
     if reading.value == current.value:
         return None
-    baselines[reading.key] = current.model_copy(update={"value": reading.value})
+    baselines[held_key] = current.model_copy(update={"value": reading.value})
     return ModelRatchetMove(key=reading.key, before=current.value, after=reading.value)
 
 
@@ -84,7 +88,7 @@ def fold(
     moves: list[ModelRatchetMove] = []
     refusals: list[ModelRatchetRefusal] = []
     for reading in request.ratchet_readings:
-        outcome = _ratchet(baselines, reading, overlay)
+        outcome = _ratchet(baselines, request.repo, reading, overlay)
         if isinstance(outcome, ModelRatchetMove):
             moves.append(outcome)
         elif isinstance(outcome, ModelRatchetRefusal):

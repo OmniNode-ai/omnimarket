@@ -1,0 +1,50 @@
+# Settings of one agent's rounds (OMN-28239), the file `run --settings` names. Every key is required
+# unless it has a default. Real values belong to whoever runs the agents, never in this repository.
+agent: seams-reader
+brief: >-
+  Look for seams: two sides of a boundary that disagree. The event one node sends against what the next
+  reads, contract against handler, topic names, settings read but never declared, a table's migration
+  against the model that reads it.
+code_root: /path/to/agent/code
+state_dir: /path/to/agent/state
+python: /path/to/omnimarket/.venv/bin/python
+repos:
+  - name: omnimarket
+    visibility: public
+    source: https://github.com/OmniNode-ai/omnimarket.git
+    source_refspec: "+refs/heads/*:refs/remotes/origin/*"
+    ref: origin/dev
+    review: true
+sweeps:
+  # proves: true means a deterministic reading whose claims a hand check found right: they go
+  # on the list and a model only explains and ranks them. Everything else is a lead. The stored
+  # graph reading is the first source.
+  - id: enola
+    parser: dependency_health
+    argv: ["cat", "{code_root}/../readings/{repo}.json"]
+    include_types: [CODE_UNREACHED, HANDLER_WITHOUT_TEST, HANDLER_WITHOUT_CONTRACT, CONTRACT_HANDLER_GONE, SIGNATURE_BREAKS_CALLER]
+    proves: true
+  - id: bus-model-seam
+    parser: bus_model_seam
+    argv: ["{python}", "-m", "omnimarket.nodes.node_bus_model_seam_check_effect", "--repo-root", "{repo_path}", "--list-findings"]
+    # Not proves: true. The comparison reads a consumer's input_model and not its event_model,
+    # and 3 of 5 claims checked by hand on 2026-12-24 were false.
+leads:
+  - id: ENV_READ
+    pattern: 'os\.environ(\.get)?[\[\(]"ONEX_'
+    pathspecs: ["src/*.py"]
+judge: {model_id: judge-model, base_url: "http://judge.lan:8000", locality: lab, timeout_seconds: 600}
+second_reader: {model_id: reader-model, base_url: "http://reader.lan:8000", locality: lab, timeout_seconds: 600}
+limits:
+  max_runs_per_day: 3
+  quiet_start_hour: 0
+  quiet_end_hour: 6
+  max_model_seconds: 3600
+  max_candidates: 20
+  max_leads: 8
+  max_consecutive_failures: 3
+  max_model_errors: 3
+  sweep_timeout_seconds: 600
+bus_lane: null
+# Lane whose lab alarm delivery hears that the agent stopped itself; null keeps it local.
+alarm_lane: null

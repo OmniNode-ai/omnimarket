@@ -326,7 +326,7 @@ class ModelRotationEvent(BaseModel):
     host: str
     from_label: str | None
     to_label: str | None
-    reason: Literal["limited", "revoked", "absent", "spread", "assigned"]
+    reason: Literal["limited", "revoked", "absent", "spread", "assigned", "shared"]
     at: datetime
 
 

@@ -19,6 +19,7 @@ runtime dead-letters the trigger instead of advancing half the callers.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
 from collections.abc import Callable
@@ -50,6 +51,7 @@ from omnimarket.nodes.node_receipt_gate_pin_advance_compute.handlers.handler_rec
 )
 from omnimarket.nodes.node_receipt_gate_pin_advance_effect.adapters.git_core_tag_source import (
     GitCloneCoreTagSource,
+    newest_verifier_dev_tag,
 )
 from omnimarket.nodes.node_receipt_gate_pin_advance_effect.adapters.github_pin_repository import (
     GithubPinRepository,
@@ -63,6 +65,7 @@ from omnimarket.nodes.node_receipt_gate_pin_advance_effect.models import (
     EnumPinAdvanceMode,
     EnumPinPrOutcome,
     ModelDevMergeTagEvent,
+    ModelLoadedPinPolicy,
     ModelPinAdvanceEffectConfig,
     ModelPinPrResult,
     ModelPinUnjudged,
@@ -78,6 +81,7 @@ from omnimarket.nodes.node_receipt_gate_pin_advance_effect.protocols import (
     ProtocolPinPrOpener,
 )
 
+_LOG = logging.getLogger(__name__)
 _CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 _CONFIG_KEY = "pin_advance_effect_config"
 _OUTCOME_OF_RESULT: dict[EnumPinPrOutcome, EnumPinOutcomeKind] = {
@@ -116,12 +120,19 @@ class HandlerReceiptGatePinAdvanceEffect:
         tag_source: ProtocolCoreTagSource | None = None,
         repository: ProtocolCallerRepository | None = None,
         pr_opener: ProtocolPinPrOpener | None = None,
+        verifier_tag_reader: Callable[
+            [ModelReceiptGatePinPolicy, Callable[[], Path], bool], str
+        ] = newest_verifier_dev_tag,
+        policy_loader: Callable[[], ModelLoadedPinPolicy] = load_pin_policy,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._planner = (
             planner if planner is not None else HandlerReceiptGatePinAdvance()
         )
-        self._policy = policy if policy is not None else load_pin_policy()
+        # None: read per event, so a private_callers set after start applies.
+        self._policy = policy
+        self._policy_loader = policy_loader
+        self._read_verifier_tag = verifier_tag_reader
         self._config = config if config is not None else load_effect_config()
         self._tag_source = tag_source
         self._repository = repository
@@ -145,7 +156,14 @@ class HandlerReceiptGatePinAdvanceEffect:
     async def _run(
         self, event: ModelDevMergeTagEvent
     ) -> tuple[ModelReceiptGatePinAdvanceCompleted, tuple[ModelPinOutcomeEvent, ...]]:
-        policy = self._policy
+        loaded = (
+            ModelLoadedPinPolicy(policy=self._policy)
+            if self._policy is not None
+            else await asyncio.to_thread(self._policy_loader)
+        )
+        policy = loaded.policy
+        if loaded.private_callers_note:
+            _LOG.warning("%s", loaded.private_callers_note)
         if event.repo != policy.source_repository:
             return (
                 ModelReceiptGatePinAdvanceCompleted(
@@ -156,15 +174,26 @@ class HandlerReceiptGatePinAdvanceEffect:
                 ),
                 (),
             )
-        tag_source = self._tag_source or self._default_tag_source()
+        tag_source = self._tag_source or self._default_tag_source(policy)
         repository = self._repository or await self._default_repository()
         tags = await asyncio.to_thread(tag_source.dev_tags, required_tag=event.tag)
+        newest_verifier_tag = None
+        if any(c.verifier_pin_sites for c in policy.callers):
+            newest_verifier_tag = await asyncio.to_thread(
+                self._read_verifier_tag,
+                policy,
+                self._clone_root,
+                self._config.fetch_tags,
+            )
         snapshots = []
         for caller in policy.callers:
             snapshots.append(await asyncio.to_thread(repository.read_snapshot, caller))
         planned = self._planner.handle(
             ModelReceiptGatePinAdvanceRequest(
-                policy=policy, core_tags=tags, callers=tuple(snapshots)
+                policy=policy,
+                core_tags=tags,
+                callers=tuple(snapshots),
+                newest_verifier_tag=newest_verifier_tag,
             )
         )
         dry_run = event.dry_run or self._config.mode is EnumPinAdvanceMode.DRY_RUN
@@ -199,6 +228,7 @@ class HandlerReceiptGatePinAdvanceEffect:
             newest_tag=planned.newest_tag,
             results=tuple(results),
             unjudged=unjudged,
+            private_callers_note=loaded.private_callers_note,
         )
         outcomes = self._outcome_events(
             event, completed, branch_prefix=policy.branch_prefix
@@ -331,16 +361,20 @@ class HandlerReceiptGatePinAdvanceEffect:
             pr_url=url,
         )
 
-    def _default_tag_source(self) -> ProtocolCoreTagSource:
+    def _clone_root(self) -> Path:
         root = os.environ.get(self._config.source_clone_root_env)
         if not root:
             raise PinAdvanceError(
                 f"{self._config.source_clone_root_env} is not set; it names the "
                 "directory that holds the source repository's clone"
             )
-        policy = self._policy
+        return Path(root)
+
+    def _default_tag_source(
+        self, policy: ModelReceiptGatePinPolicy
+    ) -> ProtocolCoreTagSource:
         return GitCloneCoreTagSource(
-            Path(root) / policy.source_repository.split("/")[1],
+            self._clone_root() / policy.source_repository.split("/")[1],
             policy.workflow_path,
             fetch_tags=self._config.fetch_tags,
         )

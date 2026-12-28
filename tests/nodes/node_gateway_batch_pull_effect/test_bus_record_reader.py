@@ -26,6 +26,8 @@ from omnimarket.protocols.protocol_bus_record_reader import (
     BusReadUnavailableError,
     ProtocolBusRecordReader,
 )
+from tests.nodes.node_gateway_batch_ingest_effect.fakes import T1
+from tests.nodes.node_gateway_batch_pull_effect.fakes import SETTINGS, Bus
 
 Fetched = namedtuple("Fetched", "offset key value headers timestamp")
 At = namedtuple("At", "offset")
@@ -210,6 +212,33 @@ async def test_read_since_returns_everything_from_the_time_to_the_end() -> None:
     assert [r.value for r in records] == many[2:]
     assert await reader.read_since("t", NOW + timedelta(days=1)) == ()
     assert await reader.read_since("absent", NOW) == ()
+
+
+async def test_open_since_starts_at_the_time_and_then_takes_what_is_new() -> None:
+    broker = Broker({("t", 0): (7, [b"a", b"b", b"c"]), ("u", 0): (0, [])})
+    reader = KafkaBusRecordReader(broker.consumer)
+    async with reader.open_since(("t", "u"), NOW + timedelta(seconds=1)) as session:
+        first = await session.poll(max_records=10, wait_s=0)
+        assert [r.value for r in first] == [b"b", b"c"]
+        broker.held[TopicPartition("u", 0)][1].append(b"later")
+        later = await session.poll(max_records=10, wait_s=1)
+        assert [(r.topic, r.value) for r in later] == [("u", b"later")]
+    async with reader.open_since(("absent",), NOW) as session:
+        assert await session.poll(max_records=1, wait_s=0.01) == ()
+
+
+async def test_open_since_on_the_in_memory_bus_leaves_out_what_is_older() -> None:
+    bus = await Bus().start()
+    now = datetime.now(UTC)
+    await bus.session(T1, "old", at=now - timedelta(seconds=60))
+    await bus.session(T1, "new", at=now)
+    reader = bind_bus_record_reader(bus.event_bus)
+    async with reader.open_since(
+        (SETTINGS.session_topic,), now - timedelta(seconds=1)
+    ) as session:
+        [record] = await session.poll(max_records=10, wait_s=0)
+        assert b'"new"' in record.value
+        assert await session.poll(max_records=10, wait_s=0) == ()
 
 
 def test_the_reader_is_bound_to_the_bus_the_runtime_runs_on() -> None:

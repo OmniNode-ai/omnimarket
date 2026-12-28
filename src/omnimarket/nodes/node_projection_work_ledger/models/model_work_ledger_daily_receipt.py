@@ -39,6 +39,13 @@ class ModelDailyReceiptConfig(BaseModel):
     lane: str = Field(
         ..., min_length=1, description="The lane cell of the receipt row."
     )
+    poll_timeout_ms: int = Field(..., ge=1, description="Wait of one topic poll.")
+    read_deadline_seconds: int = Field(
+        ..., ge=1, description="Deadline of the whole topic read."
+    )
+    clock_slack_minutes: int = Field(
+        ..., ge=0, description="Topic search starts this long before the day."
+    )
 
 
 class ModelDailyReceiptRow(BaseModel):

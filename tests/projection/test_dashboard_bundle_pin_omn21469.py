@@ -172,11 +172,15 @@ def test_the_release_carries_the_bundle_and_its_sidecar(tmp_path: Path) -> None:
     ]
 
 
-@pytest.mark.unit
-def test_the_publish_run_for_the_tag_succeeded() -> None:
-    assert _publish_runs(_recorded_publish_body()).succeeded_at(_BUMP_MERGE_COMMIT), (
+def _check_publish_run(body: dict[str, object]) -> None:
+    assert _publish_runs(body).succeeded_at(_BUMP_MERGE_COMMIT), (
         f"no successful publish-dashboard-bundle run for {_RELEASE}"
     )
+
+
+@pytest.mark.unit
+def test_the_publish_run_for_the_tag_succeeded() -> None:
+    _check_publish_run(_recorded_publish_body())
 
 
 @pytest.mark.unit
@@ -187,16 +191,28 @@ def test_the_publish_run_check_reads_the_recorded_fixture_without_network(
         raise AssertionError("the publish-run check opened a network connection")
 
     monkeypatch.setattr(socket.socket, "connect", _refuse)
-    assert _publish_runs(_recorded_publish_body()).succeeded_at(_BUMP_MERGE_COMMIT)
+    _check_publish_run(_recorded_publish_body())
 
 
 @pytest.mark.unit
-def test_the_publish_run_check_rejects_a_wrong_run() -> None:
+@pytest.mark.parametrize(
+    "mutation",
+    ["different_head_commit", "non_success_conclusion", "no_run"],
+    ids=["different_head_commit", "non_success_conclusion", "no_run"],
+)
+def test_the_publish_run_control_rejects_a_wrong_run(mutation: str) -> None:
     body = _recorded_publish_body()
     runs = cast(list[dict[str, object]], body["workflow_runs"])
-    assert not _publish_runs(body).succeeded_at("0" * 40)
-    failed = {**body, "workflow_runs": [{**runs[0], "conclusion": "failure"}]}
-    assert not _publish_runs(failed).succeeded_at(_BUMP_MERGE_COMMIT)
-    assert not _publish_runs({**body, "workflow_runs": []}).succeeded_at(
-        _BUMP_MERGE_COMMIT
-    )
+    if mutation == "different_head_commit":
+        altered: dict[str, object] = {
+            **body,
+            "workflow_runs": [{**runs[0], "head_sha": "0" * 40}],
+        }
+    elif mutation == "non_success_conclusion":
+        altered = {**body, "workflow_runs": [{**runs[0], "conclusion": "failure"}]}
+    else:
+        altered = {**body, "workflow_runs": []}
+    with pytest.raises(
+        AssertionError, match="no successful publish-dashboard-bundle run"
+    ):
+        _check_publish_run(altered)

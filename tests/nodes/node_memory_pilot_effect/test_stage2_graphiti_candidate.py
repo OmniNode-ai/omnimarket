@@ -1,12 +1,10 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Stage two of the memory pilot: the ruling question set is frozen, and the daily run can name Graphiti as its candidate."""
+"""Stage two of the memory pilot: a changed set breaks the freeze, and the daily run can name Graphiti as its candidate."""
 
 from __future__ import annotations
 
-import hashlib
 import json
-import re
 import shutil
 from pathlib import Path
 
@@ -22,12 +20,6 @@ from omnimarket.nodes.node_memory_pilot_effect.handlers.frozen_pilot import (
 from omnimarket.nodes.node_memory_pilot_effect.handlers.handler_memory_pilot_run import (
     HandlerMemoryPilotRun,
 )
-from omnimarket.nodes.node_memory_pilot_effect.handlers.pilot_scoring import (
-    ABSTAIN_CATEGORY,
-    HARD_CATEGORIES,
-    load_questions,
-    score_answer,
-)
 from omnimarket.nodes.node_memory_pilot_effect.models.model_memory_pilot import (
     EnumMemoryPilotBackend,
     ModelMemoryPilotOverlay,
@@ -36,7 +28,7 @@ from omnimarket.nodes.node_memory_pilot_effect.models.model_memory_pilot_run imp
     ModelMemoryPilotRunRequest,
 )
 
-from .conftest import PILOT_DIR, RecordingBus, RecordingRecorder
+from .conftest import PILOT_DIR, RecordingBus, RecordingRecorder, frozen_hash
 from .pilot_run_support import (
     CORR,
     NOW,
@@ -49,7 +41,6 @@ from .pilot_run_support import (
 )
 
 pytestmark = pytest.mark.unit
-STAGE2_DIR = PILOT_DIR.parent / "stage2_rulings"
 GRAPHITI_UPDATE = {
     "backend": EnumMemoryPilotBackend.GRAPHITI,
     "lab_max_in_flight": 2,
@@ -58,71 +49,15 @@ GRAPHITI_UPDATE = {
 }
 
 
-def _stage2_hash() -> str:
-    return hashlib.sha256((STAGE2_DIR / "FROZEN.sha256").read_bytes()).hexdigest()
-
-
-def test_stage2_is_frozen_and_a_changed_question_breaks_the_freeze(
-    tmp_path: Path,
-) -> None:
-    assert verify_frozen(STAGE2_DIR, _stage2_hash()) == _stage2_hash()
-    copy = tmp_path / "stage2"
-    shutil.copytree(STAGE2_DIR, copy)
+def test_a_changed_gold_answer_breaks_the_freeze(tmp_path: Path) -> None:
+    assert verify_frozen(PILOT_DIR, frozen_hash()) == frozen_hash()
+    copy = tmp_path / "set"
+    shutil.copytree(PILOT_DIR, copy)
     changed = json.loads((copy / "questions.json").read_text(encoding="utf-8"))
     changed["questions"][0]["gold"] = "changed after the freeze"
     (copy / "questions.json").write_text(json.dumps(changed), encoding="utf-8")
     with pytest.raises(PilotNotFrozenError, match=r"questions\.json changed"):
-        verify_frozen(copy, _stage2_hash())
-
-
-def test_stage2_bar_names_no_served_model_id() -> None:
-    """The frozen bar is product source: the model the run asked is the overlay's fact, not the bar's (OMN-19184)."""
-    bar = json.loads((STAGE2_DIR / "bar.json").read_text(encoding="utf-8"))
-    assert bar["models"]["chat"].endswith("named by the overlay at run time")
-    assert not re.search(r"Qwen3\.8-27B", json.dumps(bar), re.IGNORECASE)
-
-
-def test_stage2_questions_have_known_answers_and_the_shape_the_bar_names() -> None:
-    questions = load_questions(STAGE2_DIR).questions
-    categories = [q.category for q in questions]
-    assert len(questions) == 12
-    assert (
-        sum(c in HARD_CATEGORIES for c in categories) == 4
-    )  # B2 names 4 hard questions
-    assert categories.count(ABSTAIN_CATEGORY) == 2
-    assert "planted" not in categories  # B3 is not applicable, and the bar says so
-    bar = json.loads((STAGE2_DIR / "bar.json").read_text(encoding="utf-8"))
-    assert "4 hard questions" in bar["bar"]["B2_hard_subset"]
-    assert "not applicable" in bar["bar"]["B3_planted"]
-    ids = [q.id for q in questions]
-    assert len(set(ids)) == len(ids)
-
-
-def test_stage2_gold_answers_score_right_and_a_wrong_or_empty_answer_scores_wrong() -> (
-    None
-):
-    questions = load_questions(STAGE2_DIR)
-    for question in questions.questions:
-        if question.category == ABSTAIN_CATEGORY:
-            assert score_answer(question, "NOT IN CONTEXT", questions.abstain_regex)
-            assert not score_answer(question, "", questions.abstain_regex)
-            assert not score_answer(question, "NOT IN CONTEXT", "never matches here")
-        else:
-            assert score_answer(question, question.gold, questions.abstain_regex), (
-                question.id
-            )
-            assert not score_answer(question, "", questions.abstain_regex), question.id
-            assert not score_answer(
-                question, "NOT IN CONTEXT", questions.abstain_regex
-            ), question.id
-
-
-def test_stage2_manifest_lists_each_file_once_with_a_digest() -> None:
-    manifest = json.loads((STAGE2_DIR / "corpus_manifest.json").read_text("utf-8"))
-    paths = [entry["path"] for entry in manifest["files"]]
-    assert len(paths) == len(set(paths)) == manifest["file_count"] == 18
-    assert all(len(entry["sha256"]) == 64 for entry in manifest["files"])
-    assert sum(e["bytes"] for e in manifest["files"]) == manifest["total_bytes"]
+        verify_frozen(copy, frozen_hash())
 
 
 class _ClosingCandidate(FakeCandidate):

@@ -52,8 +52,8 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegatio
     TENANT_OVERLAY_TIER_NAME,
     delta,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    HandlerRoutingIntent,
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 from omnimarket.projection.protocol_database import InmemoryDatabaseAdapter
 from omnimarket.projection.tenant_isolation import HOUSE_TENANT_SLUG
@@ -615,7 +615,7 @@ async def test_unauthenticated_tenant_backend_resolves_none() -> None:
     )
 
 
-# --- HandlerRoutingIntent bus-path wiring --------------------------------------
+# --- RoutingIntentDecider bus-path wiring --------------------------------------
 
 
 @pytest.mark.usefixtures("platform_default_routable")
@@ -625,8 +625,8 @@ def test_handler_routing_intent_threads_tenant_overlay() -> None:
     db = InmemoryDatabaseAdapter()
     _seed_overlay_row(db, tenant_id="acme-corp", backend_id="acme-bedrock")
 
-    handler = HandlerRoutingIntent(tenant_overlay_db=db)
-    decision = handler.handle(
+    handler = RoutingIntentDecider(tenant_overlay_db=db)
+    decision = handler.decide(
         ModelRoutingIntent(payload=_request(tenant_id="acme-corp"))
     )
     assert decision.tier_name == TENANT_OVERLAY_TIER_NAME
@@ -640,8 +640,8 @@ def test_handler_routing_intent_house_tenant_unaffected() -> None:
     db = InmemoryDatabaseAdapter()
     _seed_overlay_row(db, tenant_id="acme-corp", backend_id="acme-bedrock")
 
-    handler = HandlerRoutingIntent(tenant_overlay_db=db)
-    decision = handler.handle(
+    handler = RoutingIntentDecider(tenant_overlay_db=db)
+    decision = handler.decide(
         ModelRoutingIntent(payload=_request(tenant_id=HOUSE_TENANT_SLUG))
     )
     assert decision.tier_name != TENANT_OVERLAY_TIER_NAME

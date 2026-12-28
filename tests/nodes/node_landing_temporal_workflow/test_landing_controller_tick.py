@@ -245,7 +245,8 @@ def test_controller_tick_answer_cases() -> None:
 def test_controller_plan_runs_one_tick_per_pass_and_never_acts() -> None:
     cfg = contract_config()
     plan = build_controller_plan(cfg)
-    assert plan.steps.decide == (PY, "-m", NODE, "controller-tick")
+    # The schedule keeps this plan: it names no checkout, the serving worker fills in its interpreter (OMN-28211).
+    assert plan.steps.decide == ("{python}", "-m", NODE, "controller-tick")
     assert plan.act_enabled is False
     # A failed tick is the next scheduled pass's to retry, never a second tick inside this one.
     assert plan.step_max_attempts == 1

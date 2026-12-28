@@ -12,6 +12,7 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_pass im
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
     HostRetentionPorts,
+    ScanDeadlineError,
 )
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
     ModelRetentionItem,
@@ -133,6 +134,13 @@ def evict_oldest(
                     out.done(CLASS_NAME, entry.bytes, path)
                 taken.add(path)
                 freed += entry.bytes
+        except ScanDeadlineError as exc:
+            # A spent budget on a pass that is removing entries is left for the next pass (OMN-28189); one that removed
+            # nothing made no headway and stays an error.
+            if taken:
+                out.keep(CLASS_NAME, bucket_dir, "scan_budget_spent")
+            else:
+                out.os_error(CLASS_NAME, bucket_dir, exc)
         except OSError as exc:
             # An unreadable tree or this bucket's spent budget: record errno and path, keep what was freed, go on to the next bucket.
             out.os_error(CLASS_NAME, bucket_dir, exc)

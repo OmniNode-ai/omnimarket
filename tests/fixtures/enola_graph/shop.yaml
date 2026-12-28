@@ -1,0 +1,180 @@
+# A small public repository, as text: path -> contents. The recorded facts beside this
+# file are what the pinned tool wrote for it.
+head:
+  pyproject.toml: |
+    [project]
+    name = "shop"
+    version = "0"
+  src/shop/__init__.py: ""
+  src/shop/nodes/__init__.py: ""
+  src/shop/nodes/node_price_effect/__init__.py: ""
+  src/shop/nodes/node_price_effect/contract.yaml: |
+    name: node_price_effect
+    contract_version: {major: 1, minor: 0, patch: 0}
+    node_type: EFFECT_GENERIC
+    handler_routing:
+      routing_strategy: operation_match
+      handlers:
+        - operation: price
+          handler:
+            name: HandlerPrice
+            module: shop.nodes.node_price_effect.handlers.handler_price
+  src/shop/nodes/node_price_effect/handlers/__init__.py: ""
+  src/shop/nodes/node_price_effect/handlers/handler_price.py: |
+    from shop.prices import Price
+
+
+    class HandlerPrice:
+        def handle(self, count: int) -> int:
+            return Price().total(count, 2)
+  src/shop/nodes/node_price_effect/handlers/handler_lost.py: |
+    class HandlerLost:
+        def handle(self, count: int) -> int:
+            return count
+  src/shop/nodes/node_gone_effect/contract.yaml: |
+    name: node_gone_effect
+    contract_version: {major: 1, minor: 0, patch: 0}
+    node_type: EFFECT_GENERIC
+    handler_routing:
+      routing_strategy: operation_match
+      handlers:
+        - operation: gone
+          handler:
+            name: HandlerGone
+            module: shop.nodes.node_gone_effect.handlers.handler_gone
+  src/shop/nodes/node_quiet_effect/__init__.py: ""
+  src/shop/nodes/node_quiet_effect/contract.yaml: |
+    name: node_quiet_effect
+    contract_version: {major: 1, minor: 0, patch: 0}
+    node_type: EFFECT_GENERIC
+    handler_routing:
+      routing_strategy: operation_match
+      handlers:
+        - operation: quiet
+          handler:
+            name: HandlerQuiet
+            module: shop.nodes.node_quiet_effect.handlers.handler_quiet
+  src/shop/nodes/node_quiet_effect/handlers/__init__.py: ""
+  src/shop/nodes/node_quiet_effect/handlers/handler_quiet.py: |
+    class HandlerQuiet:
+        def handle(self, count: int) -> int:
+            return count
+  src/shop/nodes/node_writer_effect/__init__.py: |
+    class NodeWriterEffect:
+        """Found by its place in the package."""
+  src/shop/nodes/node_half_effect/__init__.py: ""
+  src/shop/nodes/node_half_effect/contract.yaml: |
+    name: node_half_effect
+    contract_version: {major: 1, minor: 0, patch: 0}
+    node_type: EFFECT_GENERIC
+    handler_routing:
+      routing_strategy: operation_match
+      handlers:
+        - operation: half
+          handler:
+            name: HandlerHalf
+            module: shop.nodes.node_half_effect.handlers.handler_half
+  src/shop/nodes/node_half_effect/handlers/__init__.py: ""
+  src/shop/nodes/node_half_effect/handlers/handler_half.py: |
+    def halve(count: int) -> int:
+        return count // 2
+
+
+    class HandlerHalf:
+        def handle(self, count: int) -> int:
+            return halve(count)
+  src/shop/testing/__init__.py: ""
+  src/shop/testing/fakes.py: |
+    def fake_count() -> int:
+        return 2
+  src/shop/nodes/node_writer_effect/contract.yaml: |
+    name: node_writer_effect
+    contract_version: {major: 1, minor: 0, patch: 0}
+    node_type: EFFECT_GENERIC
+    handler_routing:
+      routing_strategy: operation_match
+      handlers:
+        - operation: write
+          handler:
+            name: RowWriter
+            module: shop.nodes.node_writer_effect.handlers.handler_writer
+  src/shop/nodes/node_writer_effect/writer.py: |
+    class RowWriter:
+        def handle(self, count: int) -> int:
+            return count
+  src/shop/nodes/node_writer_effect/handlers/__init__.py: ""
+  src/shop/nodes/node_writer_effect/handlers/handler_writer.py: |
+    from shop.nodes.node_writer_effect.writer import RowWriter
+
+    __all__ = ["RowWriter"]
+  src/shop/prices.py: |
+    class Price:
+        def total(self, count: int, rate: int) -> int:
+            return count * rate
+  src/shop/bill.py: |
+    from shop.prices import Price
+
+
+    def bill() -> int:
+        return Price().total(2)
+
+
+    def receipt(numbers: tuple[int, ...]) -> int:
+        return Price().total(*numbers)
+  src/shop/tools.py: |
+    from collections.abc import Callable
+
+    from shop.bill import bill, receipt
+
+
+    def forgotten() -> int:
+        return 1
+
+
+    def helper() -> int:
+        return 2
+
+
+    def default_read() -> int:
+        return 3
+
+
+    def read(source: Callable[[], int] | None = None) -> int:
+        chosen = source if source is not None else default_read
+        return chosen()
+
+
+    TABLE = {"bill": bill, "other": lambda: receipt((1, 2))}
+
+
+    def main(name: str) -> int:
+        return TABLE[name]() + read()
+  tests/test_shop.py: |
+    from shop.nodes.node_half_effect.handlers.handler_half import halve
+    from shop.nodes.node_price_effect.handlers.handler_price import HandlerPrice
+    from shop.testing.fakes import fake_count
+    from shop.tools import helper
+
+
+    def test_half() -> None:
+        assert halve(fake_count()) == 1
+
+
+    def test_price() -> None:
+        assert HandlerPrice().handle(2) == 4
+
+
+    def test_helper() -> None:
+        assert helper() == 2
+base:
+  src/shop/prices.py: |
+    class Price:
+        def total(self, count: int) -> int:
+            return count
+  src/shop/nodes/node_price_effect/handlers/handler_price.py: |
+    from shop.prices import Price
+
+
+    class HandlerPrice:
+        def handle(self, count: int) -> int:
+            return Price().total(count)

@@ -55,6 +55,7 @@ from typing import cast
 from uuid import uuid4
 
 import pytest
+from omnibase_core.container import ModelONEXContainer
 from omnibase_core.models.contracts.subcontracts.model_event_bus_subcontract import (
     ModelEventBusSubcontract,
 )
@@ -322,7 +323,7 @@ async def _run_chain(case: ChainCase) -> ChainRun:
             local_node_names=frozenset({contract.name})
         ),
         event_bus=bus,
-        container=None,
+        container=ModelONEXContainer(),
         # The REAL checked-in topology. A contract that declares db_io is
         # refused outright without one, so passing None would make this row
         # fail for a harness reason instead of the defect under gate.

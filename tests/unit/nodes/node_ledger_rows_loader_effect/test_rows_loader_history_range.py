@@ -130,3 +130,61 @@ def test_a_read_names_exactly_one_of_a_window_or_a_range(
     with pytest.raises(SystemExit) as raised:
         run(tmp_path, QueryNodePointRead(query_node(ROWS)), capsys, *argv)
     assert raised.value.code == 2
+
+
+def test_each_lane_and_term_is_its_own_read_and_no_row_repeats(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    point = QueryNodePointRead(query_node(ROWS))
+    term = ROWS[0].split(" | ")[0]
+    code, out, err = run(
+        tmp_path,
+        point,
+        capsys,
+        "--since",
+        SINCE,
+        "--lane",
+        "lane-a",
+        "--lane",
+        "lane-b",
+        "--term",
+        term,
+        "--term",
+        term,
+    )
+    assert code == 0, err
+    assert [(q.lane, q.lanes, q.term) for q in point.requests] == [
+        ("lane-a", ("lane-a",), None),
+        ("lane-b", ("lane-b",), None),
+        (None, (), term),
+        (None, (), term),
+    ]
+    lines = out.splitlines()
+    assert lines
+    assert len(lines) == len(set(lines))
+
+
+def test_one_refused_lane_read_refuses_the_whole_answer(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, err = run(
+        tmp_path, OutagePointRead(), capsys, "--since", SINCE, "--lane", "lane-a"
+    )
+    assert code == 69, err
+    assert out == ""
+
+
+@pytest.mark.parametrize("flag", ["--lane", "--term"])
+def test_a_lane_or_term_needs_a_range(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], flag: str
+) -> None:
+    with pytest.raises(SystemExit):
+        run(
+            tmp_path,
+            QueryNodePointRead(query_node(ROWS)),
+            capsys,
+            "--window-hours",
+            "1",
+            flag,
+            "x",
+        )

@@ -106,6 +106,7 @@ class ModelGithubIdentityChoice(BaseModel):
     refresh_margin_seconds: int = Field(ge=60, le=3000)
     app: ModelGithubAppRefs
     personal_operations: dict[str, str] = Field(default_factory=dict)
+    app_proven: dict[str, str] = Field(default_factory=dict)
 
     @classmethod
     def from_contract(cls, contract_path: Path) -> ModelGithubIdentityChoice:

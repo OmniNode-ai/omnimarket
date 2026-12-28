@@ -61,10 +61,10 @@ def _rig(
     )
 
 
-def test_refused_apply_row_carries_the_first_line_of_the_command_message() -> None:
+def test_refused_apply_row_carries_the_error_line_of_the_command_message() -> None:
     rig = _rig(
         apply_raises=LabRolloutCommandError(
-            "kubectl exited 1: error: the Job is invalid\nsecond line never in the row"
+            "kubectl exited 1: error: the Job is invalid\nprogress line not in the row"
         )
     )
     event = HandlerLabRolloutScheduled(ports=rig.ports, settings=SETTINGS).handle(
@@ -76,7 +76,7 @@ def test_refused_apply_row_carries_the_first_line_of_the_command_message() -> No
         "the roll was refused at step apply: LabRolloutCommandError"
     )
     assert "kubectl exited 1: error: the Job is invalid" in detail
-    assert "second line" not in detail
+    assert "progress line" not in detail
 
 
 def test_bare_command_error_still_names_the_step() -> None:
@@ -104,7 +104,7 @@ def test_failed_check_row_carries_the_check_detail() -> None:
     assert "onex-api not rolled out" in detail
 
 
-def test_check_that_could_not_run_carries_the_message_first_line() -> None:
+def test_check_that_could_not_run_carries_the_message_last_lines() -> None:
     rig = _rig()
 
     class Boom:
@@ -122,7 +122,7 @@ def test_check_that_could_not_run_carries_the_message_first_line() -> None:
     detail = rig.status.rows[0].detail
     assert "step check" in detail
     assert "kubectl exited 7: no route" in detail
-    assert "more" not in detail.split("no route", 1)[1].split(";")[0]
+    assert "no route / more" in detail
 
 
 def test_command_error_message_carries_stderr_first_line() -> None:

@@ -69,6 +69,7 @@ from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
 
 import pytest
 import yaml
+from omnibase_core.container import ModelONEXContainer
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_infra.event_bus.models.model_event_message import ModelEventMessage
@@ -554,6 +555,7 @@ async def _capture_real_boundary_terminal(
         engine,
         event_bus=bus,
         environment="local",
+        container=ModelONEXContainer(),
     )
     engine.freeze()
 

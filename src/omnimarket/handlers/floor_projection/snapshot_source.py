@@ -14,6 +14,7 @@ from omnimarket.handlers.overlay_store.group_release import (
     GroupDeleter,
     release_quietly,
 )
+from omnimarket.models.model_bus_record import ModelBusRecord
 
 OpenBus = Callable[[], Any]
 
@@ -32,6 +33,48 @@ class InMemorySnapshotSource:
 
     async def publications(self, topic: str) -> Sequence[bytes]:
         return tuple(self._held.get(topic, ()))
+
+
+class ProtocolTopicEndReader(Protocol):
+    """Every record a topic holds, up to the end it had when the read began; a null value arrives as empty bytes."""
+
+    async def read_to_end(self, topic: str) -> Sequence[ModelBusRecord]: ...
+
+
+class BusPositionSnapshotSource:
+    """What a compacted topic holds now, read by position: no consumer group, and a tombstone deletes its key (OMN-19998).
+
+    A subscription cannot carry a null value: the bus client treats a tombstone as a record it could not read, and
+    without a dead-letter right holds its position there for good.
+    """
+
+    def __init__(
+        self,
+        *,
+        open_bus: OpenBus,
+        reader_of: Callable[[Any], ProtocolTopicEndReader],
+        timeout_s: float,
+    ) -> None:
+        self._open_bus = open_bus
+        self._reader_of = reader_of
+        self._timeout_s = timeout_s
+
+    async def publications(self, topic: str) -> Sequence[bytes]:
+        async with self._open_bus() as bus:
+            records = await asyncio.wait_for(
+                self._reader_of(bus).read_to_end(topic), self._timeout_s
+            )
+        held: dict[tuple[int, bytes | int], bytes] = {}
+        for record in records:
+            at = (
+                record.partition,
+                record.offset if record.key is None else record.key,
+            )
+            if record.value:
+                held[at] = record.value
+            else:
+                held.pop(at, None)
+        return tuple(held.values())
 
 
 class BusSnapshotSource:

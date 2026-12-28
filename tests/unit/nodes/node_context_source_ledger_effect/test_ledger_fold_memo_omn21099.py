@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from pathlib import Path
 
 import pytest
 from omnibase_core.enums.enum_context_factor import EnumContextFactor
@@ -32,7 +31,6 @@ from omnimarket.nodes.node_context_source_ledger_effect import (
     HandlerContextSourceLedger,
 )
 from omnimarket.nodes.node_context_source_ledger_effect.handlers.ledger_row_reader import (
-    MarkdownLedgerRowReader,
     ModelLedgerSourceRow,
     ProtocolLedgerRowReader,
 )
@@ -176,17 +174,8 @@ def test_a_fold_refusal_is_memoized_as_none() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("markdown", [False, True])
-def test_three_tiers_share_folds_with_equal_results(
-    tmp_path: Path, markdown: bool
-) -> None:
-    reader: ProtocolLedgerRowReader
-    if markdown:
-        path = tmp_path / "ROLLING_WORK_LEDGER.md"
-        path.write_text("# ledger\n\n" + "\n".join(ROWS) + "\n", encoding="utf-8")
-        reader = MarkdownLedgerRowReader([path], manifest_root=tmp_path)
-    else:
-        reader = _ListReader()
+def test_three_tiers_share_folds_with_equal_results() -> None:
+    reader: ProtocolLedgerRowReader = _ListReader()
     fold = _CountingFold()
     memo = WorkLedgerFoldMemo(fold)
     ledger = HandlerContextSourceLedger(

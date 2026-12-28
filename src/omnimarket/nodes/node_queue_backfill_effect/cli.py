@@ -15,6 +15,7 @@ from typing import TextIO
 
 from omnimarket.models.queue_backfill import (
     ModelQueueBackfillRequest,
+    ModelReadingAnswer,
     ModelTicketFact,
     ModelTrackerRow,
 )
@@ -47,15 +48,22 @@ def _label(state: str) -> str:
 
 
 def tracker_model_rows(
-    text: str, facts: dict[str, ModelTicketFact]
+    text: str,
+    facts: dict[str, ModelTicketFact],
+    answers: dict[str, ModelReadingAnswer] | None = None,
 ) -> list[ModelTrackerRow]:
-    """One typed row per tracker row; a ticket with no fact joins as a bare fact."""
+    """One typed row per tracker row; a ticket with no fact joins as a bare fact.
+
+    ``answers`` joins the newest reading answer to the rows of its ticket.
+    """
+    answers = answers or {}
     out: list[ModelTrackerRow] = []
     for row in parse_tracker_rows(text):
         found = _TICKET.search(row.tickets)
         ticket_id = found.group(0) if found else ""
         refs = [m.group(1) or "" for m in _PR_REF.finditer(row.pr)]
         terminal = [w.lower() in _TERMINAL_WORDS for w in refs]
+        answer = answers.get(ticket_id)
         out.append(
             ModelTrackerRow(
                 row_id=row.row_id,
@@ -66,6 +74,8 @@ def tracker_model_rows(
                 mac_only=bool(_MAC_ONLY.search(row.state)),
                 area=row.tickets,
                 next_step=row.next_step,
+                reading_answer=answer.outcome if answer else None,
+                merged_since_answer=answer.merged_since if answer else False,
             )
         )
     return out
@@ -93,8 +103,9 @@ def run(
     printed_skips: list[str] = []
     if tracker is not None:
         by_id = {t.id: t for t in facts.tickets}
+        answers = {a.ticket: a for a in facts.reading_answers}
         rows: list[ModelTrackerRow] = []
-        for row in tracker_model_rows(Path(tracker).read_text(), by_id):
+        for row in tracker_model_rows(Path(tracker).read_text(), by_id, answers):
             if row.label not in TRACKER_LABELS:
                 printed_skips.append(
                     _skip_line(row.row_id, row.ticket.id, f"label-{row.label.lower()}")

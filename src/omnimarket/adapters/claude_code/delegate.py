@@ -28,6 +28,9 @@ from omnimarket.events.delegation import (
     EnumQualityContractMode,
     validate_acceptance_criteria,
 )
+from omnimarket.handlers.routing.delegation_limits import (
+    delegate_skill_time_budget_ms,
+)
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
 )
@@ -89,7 +92,9 @@ def resolve_topics_from_contract(
         command_topic=rd["command_topic"],
         success_topic=terminal["success"],
         failure_topic=terminal["failure"],
-        default_timeout_ms=int(rd["default_timeout_ms"]),
+        # OMN-28167: the caller waits the budget setting; the contract
+        # value mirrors its default.
+        default_timeout_ms=delegate_skill_time_budget_ms(),
         max_timeout_ms=int(rd["max_timeout_ms"]),
     )
 
@@ -107,18 +112,11 @@ def _coerce_correlation_id(correlation_id: str | UUID | None) -> UUID:
         ) from exc
 
 
-def _validate_task_type(task_type: str) -> str:
-    allowed = declared_request_values("task_type")
-    if task_type not in allowed:
-        raise ValueError(f"task_type must be one of {allowed}, got {task_type!r}")
-    return task_type
-
-
-def _validate_source(source: str) -> str:
-    allowed = declared_request_values("source")
-    if source not in allowed:
-        raise ValueError(f"source must be one of {allowed}, got {source!r}")
-    return source
+def _validate_declared(field: str, value: str) -> str:
+    allowed = declared_request_values(field)
+    if value not in allowed:
+        raise ValueError(f"{field} must be one of {allowed}, got {value!r}")
+    return value
 
 
 def build_delegation_payload(
@@ -157,8 +155,8 @@ def build_delegation_payload(
     cid = _coerce_correlation_id(correlation_id)
     payload: dict[str, Any] = {
         "prompt": prompt,
-        "task_type": _validate_task_type(task_type),
-        "source": _validate_source(source),
+        "task_type": _validate_declared("task_type", task_type),
+        "source": _validate_declared("source", source),
         "wait": wait,
         "correlation_id": str(cid),
         "metadata": dict(metadata or {}),
@@ -431,8 +429,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        task_type = _validate_task_type(args.task_type)
-        source = _validate_source(args.adapter_source)
+        task_type = _validate_declared("task_type", args.task_type)
+        source = _validate_declared("source", args.adapter_source)
         correlation_id = _coerce_correlation_id(args.correlation_id)
     except ValueError as exc:
         sys.stdout.write(json.dumps({"ok": False, "error": str(exc)}, indent=2) + "\n")

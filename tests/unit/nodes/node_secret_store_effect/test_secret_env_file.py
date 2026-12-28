@@ -395,3 +395,45 @@ def test_secret_env_file_write_cli_fake_store(
     assert mode == 0o600
     assert count == "1"
     print(f"count={count} mode={mode:o} sha256={reading.sha256}")
+
+
+async def test_the_principal_grant_audit_broker_login_binding_writes_both_stored_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """OMN-24239: a pod's grant audit gets its broker login from the store by reference, as one private env file."""
+    target = tmp_path / ".omnibase" / "broker-login.env"
+    overlay = tmp_path / "roots" / "node_principal_grant_audit_effect" / "overlay.yaml"
+    overlay.parent.mkdir(parents=True)
+    overlay.write_text(
+        yaml.safe_dump(
+            {
+                "broker_login": {
+                    "user_env": "STORED_BROKER_USER",
+                    "password_env": "STORED_BROKER_PASS",
+                    "env_file": str(target),
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(overlay.parent.parent))
+    store = _FakeSecretStore(
+        {
+            _FOLDER + "/STORED_BROKER_USER": "broker-user",
+            _FOLDER + "/STORED_BROKER_PASS": value,
+        }
+    )
+    handler = HandlerSecretEnvFile(store_handler=_handler(store), home=tmp_path)
+    result = await handler.handle(
+        ModelSecretEnvFileRequest(overlay_key="broker_login.env_file", folder=_FOLDER)
+    )
+    assert result.ok
+    assert [reading.name for reading in result.secrets] == [
+        "STORED_BROKER_USER",
+        "STORED_BROKER_PASS",
+    ]
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    assert target.read_bytes() == (
+        f"STORED_BROKER_USER=broker-user\nSTORED_BROKER_PASS={value}\n".encode()
+    )
+    _no_value(value, result.model_dump_json(), repr(result))

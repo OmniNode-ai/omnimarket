@@ -29,12 +29,48 @@ from omnimarket.models.delegation.prompt_text_block import (
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_anthropic_messages_reading import (
     ModelAnthropicMessagesReading,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.models.model_reply_charge_evidence import (
+    ModelReplyChargeEvidence,
+)
 
 ANTHROPIC_VERSION = "2023-06-01"
 #: The credential header of the native API. The key is attached at the effect
 #: boundary only, never carried on a request.
 API_KEY_HEADER = "x-api-key"
 VERSION_HEADER = "anthropic-version"
+#: Request options a local chat server takes and the Messages API rejects with
+#: HTTP 400 ``invalid_request_error``. The class sampling overlay writes them for
+#: every backend, so the one place the native body is built drops them.
+UNSUPPORTED_OPTION_KEYS = frozenset(
+    {
+        "chat_template_kwargs",
+        "top_p",
+        "top_k",
+        "min_p",
+        "presence_penalty",
+        "repetition_penalty",
+        "thinking_token_budget",
+        "thinking_budget_tokens",
+    }
+)
+
+
+def _native_options(options: Mapping[str, Any]) -> dict[str, Any]:
+    """``options`` as the Messages API takes them.
+
+    A class's thinking-off setting (``chat_template_kwargs.enable_thinking`` false)
+    becomes the native ``thinking`` field, as in the Claude review gateway; a
+    ``thinking`` the caller set itself is kept.
+    """
+    native = {k: v for k, v in options.items() if k not in UNSUPPORTED_OPTION_KEYS}
+    template_kwargs = options.get("chat_template_kwargs")
+    if (
+        "thinking" not in native
+        and isinstance(template_kwargs, Mapping)
+        and template_kwargs.get("enable_thinking") is False
+    ):
+        native["thinking"] = {"type": "disabled"}
+    return native
 
 
 def _cache_control(block: ModelPromptTextBlock) -> dict[str, Any]:
@@ -59,7 +95,8 @@ def build_messages_payload(request: ModelLlmDelegationCallRequest) -> dict[str, 
 
     Blocks are sent as given, in order; a plain ``prompt`` and ``system_prompt``
     become one user message and one system string. ``provider_request_options``
-    are merged last, as on the chat path.
+    are merged last, as on the chat path, minus the keys the Messages API
+    rejects (``UNSUPPORTED_OPTION_KEYS``).
     """
     payload: dict[str, Any] = {
         "model": request.model_id,
@@ -84,7 +121,7 @@ def build_messages_payload(request: ModelLlmDelegationCallRequest) -> dict[str, 
     if request.tool_choice is not None:
         payload["tool_choice"] = request.tool_choice
     if request.provider_request_options:
-        payload.update(request.provider_request_options)
+        payload.update(_native_options(request.provider_request_options))
     return payload
 
 
@@ -100,8 +137,60 @@ def native_headers(
     return headers
 
 
+def token_count(value: object) -> int | None:
+    """``value`` when it is a whole number of tokens, else None: unknown, not zero."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
 def _int(value: object) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+    return token_count(value) or 0
+
+
+def counts_are_measured(usage: object) -> bool:
+    """Whether every count of a native reply's ``usage`` can be used as measured.
+
+    Both token counts must be there. A cache count may be absent or null, which is how
+    the provider says there was none; one that is there and malformed is unknown.
+    """
+    if not isinstance(usage, Mapping):
+        return False
+    split = usage.get("cache_creation")
+    optional = [
+        usage.get("cache_creation_input_tokens"),
+        usage.get("cache_read_input_tokens"),
+    ]
+    if isinstance(split, Mapping):
+        optional += [
+            split.get("ephemeral_5m_input_tokens"),
+            split.get("ephemeral_1h_input_tokens"),
+        ]
+    elif split is not None:
+        return False
+    return all(
+        token_count(usage.get(name)) is not None
+        for name in ("input_tokens", "output_tokens")
+    ) and all(value is None or token_count(value) is not None for value in optional)
+
+
+def charge_evidence(body: Mapping[str, Any]) -> ModelReplyChargeEvidence:
+    """What the reply says of its charge beside the token counts (OMN-27099)."""
+    usage_raw = body.get("usage")
+    usage: Mapping[str, Any] = usage_raw if isinstance(usage_raw, Mapping) else {}
+    split_raw = usage.get("cache_creation")
+    split: Mapping[str, Any] = split_raw if isinstance(split_raw, Mapping) else {}
+    model, geo = body.get("model"), usage.get("inference_geo")
+    return ModelReplyChargeEvidence(
+        model=model if isinstance(model, str) else None,
+        inference_geo=None if geo is None else str(geo),
+        unsplit_cache_write_tokens=max(
+            0,
+            _int(usage.get("cache_creation_input_tokens"))
+            - _int(split.get("ephemeral_5m_input_tokens"))
+            - _int(split.get("ephemeral_1h_input_tokens")),
+        ),
+    )
 
 
 def _cache_creation(usage: Mapping[str, Any]) -> tuple[int, int, int]:
@@ -168,6 +257,9 @@ __all__ = [
     "VERSION_HEADER",
     "ModelAnthropicMessagesReading",
     "build_messages_payload",
+    "charge_evidence",
+    "counts_are_measured",
     "native_headers",
     "parse_messages_response",
+    "token_count",
 ]

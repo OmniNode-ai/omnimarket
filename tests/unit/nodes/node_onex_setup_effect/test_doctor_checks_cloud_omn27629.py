@@ -78,11 +78,13 @@ def test_doctor_checks_cloud_are_registered_for_onex_doctor() -> None:
 def test_doctor_checks_cloud_plain_onex_local_only_shows_no_failure(
     probed: list[str],
 ) -> None:
+    """Amended 2026-12-24 (OMN-26620 AC222): someone who only works locally asks nothing
+    of the cloud; before, its gateway was asked."""
     said = _all()
     assert said["onex environment"].message.startswith("prod")
-    assert probed == [_PROD]
-    assert said["Cloud gateway"].status is EnumHealthStatusValue.HEALTHY
-    assert _PROD in said["Cloud gateway"].message
+    assert probed == []
+    assert said["Cloud gateway"].status is EnumHealthStatusValue.UNKNOWN
+    assert said["Cloud gateway"].message.startswith("Not asked")
     assert said["Sign-in"].message.startswith("Not signed in.")
     assert said["Cloud key"].message.startswith("Not set up.")
     assert all(r.status is not EnumHealthStatusValue.UNHEALTHY for r in said.values())
@@ -94,10 +96,14 @@ def test_doctor_checks_cloud_plain_onex_local_only_shows_no_failure(
 def test_doctor_checks_cloud_a_flagged_run_reports_and_probes_its_own_environment(
     env: str, gateway: str, probed: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Amended 2026-12-24 (OMN-26620 AC222): only someone who uses the cloud asks it.
+    _save_key(gateway)
     monkeypatch.setenv("ONEX_ENV", env)
     said = _all()
     assert said["onex environment"].message.startswith(env)
     assert probed == [gateway]
+    assert said["Cloud gateway"].status is EnumHealthStatusValue.HEALTHY
+    assert gateway in said["Cloud gateway"].message
 
 
 def test_doctor_checks_cloud_a_key_counts_only_in_its_own_environment(
@@ -118,7 +124,13 @@ def test_doctor_checks_cloud_a_silent_gateway_fails_only_someone_set_up_for_it(
     monkeypatch.setattr(rows, "gateway_answers", lambda _gateway: False)
     local_only = CheckCloudGateway().run()
     assert local_only.status is EnumHealthStatusValue.UNKNOWN
-    assert "Not answering" in local_only.message
+    # Amended 2026-12-24 (OMN-26620 AC222): it is not asked, so it is not judged.
+    assert local_only.message.startswith("Not asked")
+    with monkeypatch.context() as only_here:
+        only_here.setattr(rows, "_view", lambda: {"signed_in": True})
+        signed_in = CheckCloudGateway().run()
+    assert signed_in.status is EnumHealthStatusValue.UNKNOWN
+    assert "Not answering" in signed_in.message
     _save_key(_PROD)
     set_up = CheckCloudGateway().run()
     assert set_up.status is EnumHealthStatusValue.UNHEALTHY

@@ -20,6 +20,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from omnimarket.handlers.routing.byok_provider_backends import BYOK_MODEL_UNRESOLVED
 from omnimarket.routing.tenant_overlay_resolver import (
     BYOK_ALL_TASK_TYPES,
     TENANT_CREDENTIALS_TABLE,
@@ -86,6 +87,7 @@ def _cred(
     tenant: str = _TENANT,
     revoked_at: object = None,
     expires_at: object = _JAN_1,
+    models: object = ("claude-model",),
 ) -> dict[str, object]:
     return {
         "api_key_ref": ref,
@@ -94,7 +96,7 @@ def _cred(
         "name": ref[-4:],
         # A healthy key has an explicit owner choice. Unknown legacy choices
         # are refused separately by the per-key storage regression suite.
-        "models": ["claude-model"],
+        "models": list(models) if isinstance(models, tuple) else models,
         "revoked_at": revoked_at,
         "expires_at": expires_at,
     }
@@ -290,3 +292,43 @@ def test_key_pool_malformed_catalog_keeps_the_overlay_as_read(
     )
     assert _selected(reader, "c") == _ref(4)
     assert "tenant key pool read failed" in caplog.text
+
+
+def test_key_pool_modelless_key_is_never_picked_beside_one_with_a_model(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """OMN-28362: a key with no chosen model would refuse the request."""
+    reader = _pool(_cred(_ref(1), models=None), _cred(_ref(2)), overlay_ref=_ref(1))
+    with caplog.at_level("WARNING"):
+        assert {_selected(reader, f"c{i}") for i in range(64)} == {_ref(2)}
+        caplog.clear()
+        assert _selected(reader, None) == _ref(2)
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1
+    assert "skipped 1 key(s) with no chosen model" in warnings[0]
+    assert "cred_" not in warnings[0]
+
+
+@pytest.mark.parametrize("unusable", [None, [], [" "], ["m", "m"], "claude-model"])
+def test_key_pool_modelless_keys_alone_keep_todays_refusal(unusable: object) -> None:
+    """OMN-28362: with no usable list anywhere the pool and refusal are unchanged."""
+    reader = _pool(_cred(_ref(1), models=unusable), _cred(_ref(2), models=unusable))
+    chosen: set[str | None] = set()
+    for i in range(64):
+        overlay = resolve_tenant_overlay(
+            reader,
+            tenant_id=_TENANT,
+            task_type=_TASK,
+            selector_key=f"c{i}",
+            now=_NOW,
+        )
+        assert overlay is not None
+        assert overlay.models == (BYOK_MODEL_UNRESOLVED,)
+        chosen.add(overlay.secret_ref)
+    assert chosen == {_ref(1), _ref(2)}
+
+
+def test_key_pool_modelless_single_key_is_unchanged() -> None:
+    """OMN-28362: one key is still selected, model or not."""
+    reader = _pool(_cred(_ref(1), models=None))
+    assert _selected(reader, "c") == _ref(1)

@@ -59,6 +59,15 @@ runtime_dispatch:
     command: uv run python -m omnimarket.nodes.node_work_ledger_reader_effect --reader <moved reader name> --query <query>
     owner: OmniNode Platform Team
 
+# Where the lab sees it run (OMN-28118): no topic feeds it, so no runtime consumes or logs it.
+lab_proof_surface:
+  runs_by: command
+  reason: A caller runs it through its own command when it asks for a read; it subscribes to no topic.
+  substitute_proof:
+    how: The lab runs the reader's own unit tests on the head
+    host_classes:
+      - lab
+
 # The topics by role; the handler reads these and holds no topic string.
 topics:
   reader_answered: onex.evt.omnimarket.work-ledger-reader-answered.v1
@@ -67,6 +76,11 @@ topics:
 event_bus:
   subscribe_topics: []
   publish_topics: []
+
+# The query node's point lane this node publishes its point reads to. The reader takes the lanes from that node's
+# contract at run time; the name is repeated here so the caller check (OMN-28118) finds the publisher.
+calls:
+  point_command_topic: onex.cmd.omnimarket.work-ledger-point-query-requested.v1
 
 externally_consumed_topics:
   - onex.evt.omnimarket.work-ledger-reader-answered.v1
@@ -79,6 +93,11 @@ detail_capture:
   max_bytes: 4194304
   head_lines: 200
   tail_lines: 200
+
+# How often the reader process looks for the process that started it (runtime_work_ledger_reader.watch_caller). Once that
+# process has exited, the reader exits 69: the whole read has no other bound than its caller's own timeout (OMN-27273).
+caller_watch:
+  poll_seconds: 1.0
 
 overlay:
   node: node_work_ledger_reader_effect

@@ -78,6 +78,9 @@ class ModelLabFillTickRequest(BaseModel):
     mvp_repos: tuple[str, ...] = ()
     process_repos: tuple[str, ...] = ()
     window_end_epoch_s: int | None = None
+    # When the step that runs this pass is ended by its scheduler: no candidate is started unless a whole launch slice still
+    # fits before it, so the pass ends itself and prints its result instead of being killed with none (OMN-19998).
+    pass_end_epoch_s: int | None = None
     # The tick's memory between fires: the idle streak, the diagnose lane's last dispatch
     # and the parked candidates. Empty keeps no memory, so there is no alarm and no parking.
     state_path: str = ""
@@ -136,6 +139,8 @@ class ModelLabFillTickDispatch(BaseModel):
     receipt: str = ""
     # ``auto`` when the lane went with --placement auto (OMN-21881); empty otherwise.
     placement: str = ""
+    # Seconds from the first check of this candidate to the runner's answer.
+    elapsed_s: int = 0
 
 
 class ModelLabFillTickSkip(BaseModel):
@@ -173,6 +178,8 @@ class ModelLabFillTickRefusal(BaseModel):
     host: str
     reason: str
     detail: str = ""
+    # Seconds the candidate's checks took before it was refused; 0 for one never tried.
+    elapsed_s: int = 0
 
 
 class ModelLabFillTickAlarm(BaseModel):

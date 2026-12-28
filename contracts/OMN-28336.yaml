@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28336
+title: "The ticket closer reads the usual sentences of the ticket form as a test run"
+summary: >-
+  A falsifier whose test command is followed by one of the usual sentences about that run is read as a test run, and
+  words that ask for more than the run shows stay unread. The closed set read before is tried first and is unchanged.
+  The second worker's reading (AC4 to AC8 of the ticket) stays open and is not part of this change.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28336-closer-readings
+    statement: The ticket closer reads what a requirement asks for.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a requirement whose test command is followed by one of the usual sentences about that run, such as that it fails without the change and passes with it, is read as a test run, and every requirement read today is read as before"
+      - id: AC2
+        statement: "AC2: added words that ask for more than the run shows, such as a named case the test must hold, a count of mutation runs or a reading of a system, leave the requirement unread although the sentence before them is accepted"
+      - id: AC3
+        statement: "AC3: when the added words name the repository of the test, only a check that ran in that repository answers the requirement"
+evidence_requirements:
+  - kind: tests
+    description: Run the closer's falsifier tests.
+    command: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q -k form_sentence
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28336-sentence-read
+    description: The usual sentences are read as a test run; through the closer one reaches Done.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect -q -k form_sentence_read
+        cwd: .
+  - id: dod-omn28336-sentence-refused
+    description: Each added demand leaves a line unread although the sentence before it is accepted.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect -q -k form_sentence_refused
+        cwd: .
+  - id: dod-omn28336-sentence-repository
+    description: A named repository is answered only by a check that ran there.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect -q -k form_sentence_repository
+        cwd: .
+  - id: dod-omn28336-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      wider reader of the words after a test command.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/sprint_closer_falsifier.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def _rest_in_the_usual_sentences(' > /dev/null"
+        cwd: .
+  - id: dod-omn28336-integration-proof
+    description: Run the closer's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28336 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

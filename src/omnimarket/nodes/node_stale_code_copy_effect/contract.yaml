@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_stale_code_copy_effect
+lifecycle: experimental
+node_type: EFFECT_GENERIC
+runtime_profiles: []
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  Names each code copy (the registry root, the clones in it and in each extra root) that has been behind its origin
+  branch for more than one hour, and each ownerless ref lock, without fetching or writing. A second operation
+  refuses a tar or unzip destination that resolves into a canonical clone, contains one, or holds links into one;
+  clones beside the registry root are protected too.
+input_model:
+  name: ModelStaleCodeCopyRequest
+  module: omnimarket.nodes.node_stale_code_copy_effect.models.model_stale_code_copy
+  description: The operation (check or guard_unpack), the registry root, extra roots and the unpack destination.
+output_model:
+  name: ModelStaleCodeCopyResult
+  module: omnimarket.nodes.node_stale_code_copy_effect.models.model_stale_code_copy
+  description: The copies read and their lines, or whether the destination is refused and why.
+handler:
+  module: omnimarket.nodes.node_stale_code_copy_effect.handlers.handler_stale_code_copy
+  class: HandlerStaleCodeCopy
+  input_model: omnimarket.nodes.node_stale_code_copy_effect.models.model_stale_code_copy.ModelStaleCodeCopyRequest
+  output_model: omnimarket.nodes.node_stale_code_copy_effect.models.model_stale_code_copy.ModelStaleCodeCopyResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_stale_code_copy_effect.handlers.handler_stale_code_copy:HandlerStaleCodeCopy
+  handlers:
+    - operation: handle
+      handler:
+        name: HandlerStaleCodeCopy
+        module: omnimarket.nodes.node_stale_code_copy_effect.handlers.handler_stale_code_copy
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: the node's own hourly systemd user timer (python -m omnimarket.nodes.node_stale_code_copy_effect schedule install --registry-root <path>), which runs the check verb; guard-unpack is run by hand before an unpack.
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 300000
+metadata:
+  transport_type: local
+  execution_locus: host-local
+  description: Name stale code copies and refuse an unpack into a canonical clone.
+  author: OmniNode Team
+  created: '2026-12-25'
+runtime:
+  stale_after_seconds: 3600
+  lock_settle_seconds: 60
+  git_timeout_seconds: 30
+  max_scanned_entries: 200000
+schedule:
+  unit_name: onex-stale-code-copy-hourly
+  state_directory: .onex_state/stale-code-copy
+  unit_directory: "~/.config/systemd/user"
+  timeout_seconds: 300
+  cadence:
+    on_calendar: "*-*-* *:20:00"
+    randomized_delay: 60s
+    persistent: true
+    description: hourly, twenty minutes past

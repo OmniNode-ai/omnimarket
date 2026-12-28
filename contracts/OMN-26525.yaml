@@ -1,0 +1,73 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26525"
+title: "The lab stack reaper reads and writes the work ledger only through the bus"
+summary: >-
+  omnimarket's lab stack reaper read CLAIM and TERMINAL rows from a ledger file and appended through the file writer.
+  It now reads them through the ledger rows loader node, as a range read narrowed to those two row types, because a
+  14-day claim window is over the reader node's stdout bound, and appends over the bus. A stale, unread or claim-less
+  answer refuses the pass. The remote setup check and the silent failure alarm in this repository had already moved.
+  AC1 is not claimed here: it is a census over a different repository's worktree, and that repository's copy of the
+  remote setup check, a published item, still names ONEX_LEDGER_PATH on two lines. AC3 is proved here over this
+  repository's copies.
+delivers: ["AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26525-ledger-over-the-bus"
+    statement: "The moved readers and writers use the bus-backed work-ledger client and name no ledger file."
+    acceptance:
+      - id: "AC2"
+        statement: |-
+          AC2: a test run with ONEX_LEDGER_PATH unset and no ledger file on disk shows each moved reader or writer calling the bus-backed work-ledger client and never opening the file -- falsifier: uv run pytest tests/test_node_handlers_ledger_bus.py -q, failing on the merge base
+      - id: "AC3"
+        statement: |-
+          AC3: no handler or contract of the seven files carries ONEX_LEDGER_PATH or the ledger file name as a path to read or write -- falsifier: uv run pytest tests/test_node_handlers_ledger_bus.py -k no_file_path -q, failing on the merge base
+evidence_requirements:
+  - kind: "tests"
+    description: "The bus tests and the reaper node tests pass."
+    command: "uv run --frozen pytest tests/test_node_handlers_ledger_bus.py tests/nodes/node_lab_stack_reaper_effect tests/unit/handlers/test_adapter_work_ledger_rows_reader.py -q --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26525-ac2-bus-client"
+    description: >-
+      With ONEX_LEDGER_PATH unset and every open of a ledger-named path refused, a reaper pass reads through the rows loader
+      node and appends through the append command; an unread, stale or claim-less answer removes nothing. Fails at the
+      merge base.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_node_handlers_ledger_bus.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn26525-ac3-no-file-path"
+    description: >-
+      The reaper request, contract and handlers carry no ledger path, and this repository's remote setup check and silent
+      failure alarm name neither ONEX_LEDGER_PATH nor the ledger file.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_node_handlers_ledger_bus.py -k no_file_path -q --no-cov"
+        cwd: "."
+  - id: "dod-omn26525-integration-proof-live-read"
+    description: >-
+      On a lab host, at the pushed sha, the reaper's own claim read answers from the deployed bus projection and holds a
+      CLAIM row. It exits non-zero when the projection does not answer, the answer is stale or the reader name
+      lab-stack-reaper is not moved. Hosted CI holds no lab bus, so only the local Done gate runs this unbound check; it
+      binds no acceptance criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
+          --lane dod-deploy-26525 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen python -c
+          "from omnimarket.nodes.node_lab_stack_reaper_effect.handlers.lab_stack_claim_read import claim_rows_over_bus,
+          read_claim_rows; print(len(read_claim_rows(claim_rows_over_bus)))"
+        cwd: "."

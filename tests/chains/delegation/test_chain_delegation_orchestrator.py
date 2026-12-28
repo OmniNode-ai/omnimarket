@@ -187,6 +187,7 @@ async def test_real_golden_delegation_orchestrator_chain() -> None:
             "ModelRoutingIntent",
             "ModelInferenceIntent",
             "ModelQualityGateIntent",
+            "ModelUsageCallEvent",
             "ModelDelegationCompleted",
             "ModelDelegationTerminalCompletedV2",
         ],

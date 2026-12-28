@@ -68,6 +68,17 @@ runtime_dispatch:
 externally_consumed_topics:
 - onex.evt.omnimarket.lab-daemon-install-refused.v1
 - onex.evt.omnimarket.lab-daemon-sync-completed.v1
+# Time bounds and the clone URL (RULING 2026-12-21T12:03:22Z, OMN-28038): a daemon installer bound or a clone URL template the
+# overlay does not name is this default; the overlay and the settings store override one key at a time.
+timeouts:
+  installer_s: 1800
+  installer_s_by_daemon:
+    landing-controller: 3600
+    omni-plugin: 600
+    onex-overlays-plugin: 600
+clone_defaults:
+  host: github.com
+  owner: OmniNode-ai
 metadata:
   transport_type: kafka
   execution_locus: host-local

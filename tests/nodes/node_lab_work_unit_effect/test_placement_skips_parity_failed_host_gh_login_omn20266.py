@@ -26,7 +26,7 @@ from omnimarket.nodes.node_lab_placement_compute.models import (
 )
 from omnimarket.nodes.node_lab_work_unit_effect.protocols import local_host_reader
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 NOW = datetime(2026, 12, 10, 3, 0, 0, tzinfo=UTC)
 

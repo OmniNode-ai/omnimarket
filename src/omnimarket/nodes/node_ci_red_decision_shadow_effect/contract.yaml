@@ -1,0 +1,90 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeCiRedDecisionShadowEffect (OMN-26911)
+#
+#   handle(ModelCiRedShadowRequest) -> ModelCiRedShadowRecord
+#
+# The endpoint, adapter and threshold are the node's record in the injected settings store (shape:
+# overlay.example.yaml); there is no default. The node writes no controller state. Its terminal is read by the shadow report node only.
+name: "node_ci_red_decision_shadow_effect"
+contract_name: "node_ci_red_decision_shadow_effect"
+node_name: "node_ci_red_decision_shadow_effect"
+lifecycle: experimental
+node_type: "EFFECT_GENERIC"
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+description: >
+  Asks the red-check decision model's serving unit about one failed check attempt and publishes one shadow
+  record. An unbound or invalid overlay, a refusal, a timeout or an error is recorded as decider=refused.
+  The model never acts.
+# No overlay file: the node reads its record from the settings store and records a refusal without one.
+overlay:
+  required: false
+input_model:
+  name: "ModelCiRedShadowRequest"
+  module: "omnimarket.models.ci_red_shadow.model_ci_red_shadow_request"
+  description: "The features of one failed check attempt; no label."
+output_model:
+  name: "ModelCiRedShadowRecord"
+  module: "omnimarket.models.ci_red_shadow.model_ci_red_shadow_record"
+  description: "The model's answer, or a typed refusal, keyed by attempt and adapter."
+handler:
+  module: "omnimarket.nodes.node_ci_red_decision_shadow_effect.handlers.handler_ci_red_decision_shadow"
+  class: "HandlerCiRedDecisionShadow"
+  input_model: "omnimarket.models.ci_red_shadow.model_ci_red_shadow_request.ModelCiRedShadowRequest"
+  output_model: "omnimarket.models.ci_red_shadow.model_ci_red_shadow_record.ModelCiRedShadowRecord"
+handler_routing:
+  routing_strategy: topic_match
+  handlers:
+    - operation: ci_red_decision_shadow_requested
+      topic: onex.cmd.omnimarket.ci-red-decision-shadow-requested.v1
+      message_category: command
+      event_model: omnimarket.models.ci_red_shadow.model_ci_red_shadow_request.ModelCiRedShadowRequest
+      handler_module: omnimarket.nodes.node_ci_red_decision_shadow_effect.handlers.handler_ci_red_decision_shadow
+      handler:
+        name: HandlerCiRedDecisionShadow
+        module: omnimarket.nodes.node_ci_red_decision_shadow_effect.handlers.handler_ci_red_decision_shadow
+published_events:
+  - event_type: "ModelCiRedShadowRecord"
+    topic: onex.evt.omnimarket.ci-red-decision-shadow-predicted.v1
+    description: "One shadow record per request."
+terminal_event: "onex.evt.omnimarket.ci-red-decision-shadow-predicted.v1"
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.ci-red-decision-shadow-requested.v1"
+event_bus:
+  subscribe_topics:
+    - "onex.cmd.omnimarket.ci-red-decision-shadow-requested.v1"
+  publish_topics:
+    - "onex.evt.omnimarket.ci-red-decision-shadow-predicted.v1"
+externally_produced_topics:
+  - topic: "onex.cmd.omnimarket.ci-red-decision-shadow-requested.v1"
+    producer: "the red-check shadow tap, which is not on dev; until it is, requests are sent by hand"
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.ci-red-decision-shadow-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.ci-red-decision-shadow-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-red-decision-shadow-predicted.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-red-decision-shadow-predicted.v1, operation: DESCRIBE}
+# OMN-26912 AC1 adds the shadow tap, which sends one request per new failed check attempt (OMN-28118).
+caller_owed:
+  ticket: OMN-26912
+  criterion: AC1
+runtime_profiles: [effects]
+descriptor:
+  runtime_profiles: [effects]
+  node_archetype: effect
+  purity: impure
+  side_effects: [filesystem-read, network]
+  idempotent: true
+  timeout_ms: 60000
+metadata:
+  transport_type: http
+  description: "Red-check decision model, served in shadow."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-23"
+  tags: ["effect", "ci-red", "shadow", "serving"]
+  related_tickets: ["OMN-26911"]

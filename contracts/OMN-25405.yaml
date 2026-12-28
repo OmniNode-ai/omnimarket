@@ -3,6 +3,9 @@ ticket_id: OMN-25405
 title: A launchd job alarms the operator when the orchestrating session stops dequeuing input or firing its ticks for 15 minutes
 summary: The orchestrating session stopped dequeuing queued input and firing its scheduled ticks from 07:58:57Z to 11:37:15Z on 2026-11-17 and nothing alarmed, because every check that could have said so ran inside that session. node_session_stall_alarm_compute judges the transcript's queue rows (the oldest enqueue with no dequeue for 15 minutes, or no scheduled task for 45 minutes while a recurring tick is declared); node_session_stall_alarm_effect reads the newest transcript and delivers a stall once through node_lab_alarm_deliver_effect; a declared launchd unit (session-stall-alarm, installed with onex-host-install-units) ticks it every 300 s on the operator Mac.
 is_seam_ticket: false
+delivers:
+- AC1
+- AC2
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -41,6 +44,9 @@ dod_evidence:
     cwd: .
   - check_type: test_passes
     check_value: uv run --frozen pytest -q tests/nodes/node_session_stall_alarm_effect/test_session_stall_unit.py -p no:cacheprovider --no-cov
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run --frozen pytest -q tests/nodes/node_session_stall_alarm_effect/test_session_stall_transcript_reader.py -p no:cacheprovider --no-cov
     cwd: .
 - id: dod-omn25405-ac2
   description: A planted stall judged on three ticks gives one channel post and one ledger row, a clearing tick ends the episode, and an unreadable transcript neither alarms nor clears.

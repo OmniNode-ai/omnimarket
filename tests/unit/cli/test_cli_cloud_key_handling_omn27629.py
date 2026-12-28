@@ -71,8 +71,10 @@ def test_the_key_is_never_echoed_to_a_terminal(tmp_path: Path) -> None:
         os.execv(sys.executable, [sys.executable, "-c", code])
     seen = b""
     # A person types after the prompt shows, once echo is off; a command that prints no
-    # prompt (and so never turns echo off) gets the key after a short wait.
-    waited = time.monotonic() + 5
+    # prompt (and so never turns echo off) gets the key after the wait. The wait is
+    # long enough for a slow start under load (OMN-27629 Amendment 12: at 5 s the
+    # key was typed before echo was off, so it was echoed and the test failed).
+    waited = time.monotonic() + 30
     while b"hidden)" not in seen and time.monotonic() < waited:
         ready, _, _ = select.select([master], [], [], 0.2)
         if ready:

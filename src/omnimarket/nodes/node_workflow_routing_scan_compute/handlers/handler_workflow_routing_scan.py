@@ -36,6 +36,7 @@ from omnimarket.nodes.node_workflow_routing_scan_compute.models import (
     ModelRoutingScanPolicy,
     ModelRoutingScenario,
     ModelScannedRepository,
+    ModelScheduledSelfHosted,
     ModelStaleRoute,
     ModelWorkflowRoutingScanRequest,
     ModelWorkflowRoutingScanResult,
@@ -185,6 +186,105 @@ def _caller_hits(
     return named(*callee, frozenset({own, callee}))
 
 
+_HOSTED_SELECTIONS = (
+    EnumRoutingSelection.HOSTED_LABEL,
+    EnumRoutingSelection.SEAM_VARIABLE,
+)
+
+
+def _document(source: str) -> Mapping[object, object] | None:
+    try:
+        document = yaml.safe_load(source)
+    except yaml.YAMLError:
+        return None
+    return document if isinstance(document, Mapping) else None
+
+
+def _is_scheduled(document: Mapping[object, object]) -> bool:
+    # YAML 1.1 reads an unquoted ``on`` key as the boolean True.
+    triggers = document.get(True, document.get("on"))
+    if isinstance(triggers, str):
+        return triggers == "schedule"
+    return isinstance(triggers, (list, Mapping)) and "schedule" in triggers
+
+
+def _not_hosted(
+    caller: str,
+    repository: str,
+    job: Mapping[object, object],
+    variables: Mapping[tuple[str, str], str],
+    policy: ModelRoutingScanPolicy,
+    sources: Mapping[tuple[str, str], str],
+    seen: frozenset[tuple[str, str]],
+) -> list[str]:
+    """What keeps one job, or the workflow it calls, from being shown hosted."""
+    uses = job.get("uses")
+    if not isinstance(uses, str):
+        selections = _selections(job.get("runs-on"), job, caller, variables, policy)
+        if not selections:
+            return ["no runs-on"]
+        return [d for kind, d in selections if kind not in _HOSTED_SELECTIONS]
+    match = _re(policy.uses_pattern).match(uses.strip())
+    callee = (match.group("repo") or repository, match.group("path")) if match else None
+    if callee is None or callee not in sources:
+        return [uses]
+    if callee in seen:
+        return []
+    document = _document(sources[callee])
+    jobs = document.get("jobs") if document is not None else None
+    if not isinstance(jobs, Mapping):
+        return [uses]
+    return [
+        detail
+        for below in jobs.values()
+        if isinstance(below, Mapping)
+        for detail in _not_hosted(
+            caller, callee[0], below, variables, policy, sources, seen | {callee}
+        )
+    ]
+
+
+def _scheduled_public(
+    request: ModelWorkflowRoutingScanRequest,
+    variables: Mapping[tuple[str, str], str],
+    sources: Mapping[tuple[str, str], str],
+) -> tuple[ModelScheduledSelfHosted, ...]:
+    """Every scheduled job of a public repository that is not shown to be hosted."""
+    out: list[ModelScheduledSelfHosted] = []
+    for repo in request.repositories:
+        if repo.visibility.strip().lower() != "public":
+            continue
+        for file in repo.workflows:
+            document = _document(file.source)
+            if document is None or not _is_scheduled(document):
+                continue
+            jobs = document.get("jobs")
+            if not isinstance(jobs, Mapping):
+                continue
+            for job_id, job in jobs.items():
+                if not isinstance(job, Mapping):
+                    continue
+                details = _not_hosted(
+                    repo.name,
+                    repo.name,
+                    job,
+                    variables,
+                    request.policy,
+                    sources,
+                    frozenset({(repo.name, file.path)}),
+                )
+                out.extend(
+                    ModelScheduledSelfHosted(
+                        repository=repo.name,
+                        workflow=file.path,
+                        job=str(job_id),
+                        detail=detail,
+                    )
+                    for detail in dict.fromkeys(details)
+                )
+    return tuple(out)
+
+
 class HandlerWorkflowRoutingScan:
     """Expand every job of every injected workflow into scenarios and resolve each."""
 
@@ -265,6 +365,7 @@ class HandlerWorkflowRoutingScan:
 
         stale = self._stale(request, scenarios)
         group7 = self._group7_public(request, scenarios)
+        scheduled = _scheduled_public(request, variables, sources)
         return ModelWorkflowRoutingScanResult(
             complete=not unread,
             repositories_expected=len(request.expected_repositories),
@@ -285,6 +386,8 @@ class HandlerWorkflowRoutingScan:
             group7_labels_declared=len(_group7_labels(request)),
             group7_public_count=len(group7),
             group7_public=group7,
+            scheduled_public_self_hosted_count=len(scheduled),
+            scheduled_public_self_hosted=scheduled,
         )
 
     @staticmethod

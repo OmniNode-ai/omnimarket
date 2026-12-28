@@ -154,6 +154,47 @@ class ModelProdRuntimeSyncResult(BaseModel):
     mutation_started: bool = False
 
 
+class ModelSyncWait(BaseModel):
+    """One reading of the application while the sync node waits for it to settle.
+
+    ``settled`` is the verdict. An application is settled once its operation
+    succeeded at the requested revision and it is Healthy, with nothing in the
+    deployed set out of sync. A resource Argo reports OutOfSync only because it
+    awaits pruning is recorded in ``prunable`` and never blocks: a superseded
+    resource does not prune itself, so waiting for the application-level
+    ``Synced`` would never return (OMN-28219).
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    settled: bool
+    phase: str | None = None
+    sync_status: str | None = None
+    health_status: str | None = None
+    synced_revision: str | None = None
+    blocking: tuple[str, ...] = Field(
+        default=(),
+        description="Resources out of sync that do not await pruning, as kind/name.",
+    )
+    prunable: tuple[str, ...] = Field(
+        default=(),
+        description="Resources out of sync only because they await pruning.",
+    )
+
+    def why_unsettled(self) -> str:
+        """One line naming what is not settled, for a refusal a reader can act on."""
+        parts: list[str] = []
+        if self.phase != "Succeeded":
+            parts.append(f"operation phase {self.phase or 'unknown'}")
+        if self.health_status != "Healthy":
+            parts.append(f"health {self.health_status or 'unknown'}")
+        if self.blocking:
+            parts.append("out of sync: " + ", ".join(self.blocking))
+        if self.prunable:
+            parts.append("awaiting pruning (not blocking): " + ", ".join(self.prunable))
+        return "; ".join(parts) or "no reading"
+
+
 __all__ = [
     "EnumGateCheck",
     "EnumProdHealth",
@@ -165,4 +206,5 @@ __all__ = [
     "ModelProdRuntimeSyncResult",
     "ModelStagingGreenReport",
     "ModelSyncTarget",
+    "ModelSyncWait",
 ]

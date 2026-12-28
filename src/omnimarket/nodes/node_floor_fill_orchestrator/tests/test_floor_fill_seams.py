@@ -13,7 +13,8 @@ own code, so it fails when either side changes shape:
 * state table (``floor_fill_state``, omnibase_infra migration 113): the statements the store issues name only columns
   of the migration, and the insert names every column the migration leaves without a default.
 * ticket seam (T11, ``node_floor_task_ticket_effect``): the mint result states and the seam's methods are pinned; the
-  other side pins the same literal in its own tests.
+  other side pins the same literal in its own tests. The effect's result model and every binding of the seam are
+  read here too.
 * overlay: the contract's keys, the config model's fields and the example overlay are one list, and the start node's
   example names a key of it.
 """
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import inspect
 import os
 import re
 import signal
@@ -37,6 +39,12 @@ import yaml
 from omnibase_spi.protocols.lane import ProtocolLaneProcessRunner
 
 from omnimarket.handlers import floor_fill_state_store_postgres as store_module
+from omnimarket.models.model_floor_task_ticket_effect import (
+    ModelFloorTaskTicketMintResult,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.handlers.adapter_floor_seams_live import (
+    LiveFloorTickets,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.models import (
     EnumFloorFillCommand,
     ModelFloorFillConfig,
@@ -44,10 +52,15 @@ from omnimarket.nodes.node_floor_fill_orchestrator.models import (
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     ModelMintResult,
+    ModelStateRead,
     ProtocolFloorTickets,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.scripted_ports import (
     ScriptedStarter,
+    ScriptedTickets,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.unbound_ports import (
+    UnboundFloorTickets,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.tests.support import (
     harness,
@@ -334,6 +347,7 @@ class _Recorder:
     def __init__(self, rowcount: int = 1) -> None:
         self.statements: list[tuple[str, tuple[Any, ...]]] = []
         self.rowcount = rowcount
+        self.rows: list[tuple[str, str, int]] = []
 
     def connect(self, *_: Any, **__: Any) -> Any:
         recorder = self
@@ -352,6 +366,9 @@ class _Recorder:
 
             def fetchone(self) -> None:
                 return None
+
+            def fetchall(self) -> list[tuple[str, str, int]]:
+                return recorder.rows
 
         class _Connection:
             autocommit = False
@@ -441,6 +458,19 @@ def test_reads_name_the_migration_columns(monkeypatch: pytest.MonkeyPatch) -> No
     assert "WHERE scope = %s" in statement
 
 
+def test_bulk_read_names_the_migration_columns_and_keys_rows_by_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, recorder = _store(monkeypatch)
+    recorder.rows = [("floor-fill-test", "{}", 3)]
+    read = store.load_many(["floor-fill-test", "absent"])
+    [(statement, params)] = recorder.statements
+    assert "SELECT scope, payload::text, version" in statement
+    assert "WHERE scope = ANY(%s)" in statement
+    assert params == (["floor-fill-test", "absent"],)
+    assert read == {"floor-fill-test": ModelStateRead(payload="{}", version=3)}
+
+
 # ------------------------------------------------------------------ seam: tickets (T11)
 
 
@@ -455,6 +485,27 @@ def test_ticket_seam_methods_are_pinned() -> None:
         if not name.startswith("_") and callable(vars(ProtocolFloorTickets)[name])
     }
     assert methods == TICKET_SEAM_METHODS
+
+
+def test_ticket_effect_answers_the_states_the_fill_reads() -> None:
+    """The other side of the mint: the effect's result model, read directly."""
+    effect = ModelFloorTaskTicketMintResult.model_fields
+    assert get_args(effect["state"].annotation) == MINT_STATES
+    assert set(ModelMintResult.model_fields) <= set(effect)
+
+
+def _parameters(method: Callable[..., Any]) -> list[tuple[str, Any]]:
+    return [(p.name, p.kind) for p in inspect.signature(method).parameters.values()]
+
+
+@pytest.mark.parametrize(
+    "binding", [LiveFloorTickets, ScriptedTickets, UnboundFloorTickets]
+)
+def test_every_ticket_binding_takes_the_seam_parameters(binding: type) -> None:
+    for name in sorted(TICKET_SEAM_METHODS):
+        assert _parameters(getattr(binding, name)) == _parameters(
+            getattr(ProtocolFloorTickets, name)
+        ), name
 
 
 # ------------------------------------------------------------------ seam: overlay

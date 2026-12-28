@@ -1,14 +1,16 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The frozen baseline retrieval, the frozen question set and its scorer, each with a control."""
+"""The frozen baseline retrieval, the frozen example set and its scorer, each with a control."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 
+import omnimarket.nodes.node_memory_pilot_effect as node_package
 from omnimarket.nodes.node_memory_pilot_effect.handlers.lexical_retrieval import (
     CONTEXT_CHARS,
     TOP_FILES,
@@ -31,16 +33,16 @@ pytestmark = pytest.mark.unit
 
 def test_terms_drop_short_words_and_stop_words_and_repeat_once() -> None:
     assert question_terms(
-        "What is the maximum number of retries the Gamma scheduler allows per job? Gamma!"
+        "What is the longest list of crates the Harbor loader stacks per bay? Harbor!"
     ) == (
-        "maximum",
-        "number",
-        "retries",
-        "gamma",
-        "scheduler",
-        "allows",
+        "longest",
+        "list",
+        "crates",
+        "harbor",
+        "loader",
+        "stacks",
         "per",
-        "job",
+        "bay",
     )
 
 
@@ -83,20 +85,20 @@ def test_frozen_listing_matches_every_file_it_names() -> None:
 def test_question_set_shape_and_scorer_controls() -> None:
     qs = load_questions(PILOT_DIR)
     ids = [q.id for q in qs.questions]
-    assert len(ids) == len(set(ids)) == 36
+    assert len(ids) == len(set(ids)) == 14
     cats = {
         c: sum(q.category == c for q in qs.questions)
         for c in {q.category for q in qs.questions}
     }
     assert cats == {
-        "lexical": 9,
-        "paraphrase": 8,
-        "multihop": 8,
-        "aggregate": 3,
+        "lexical": 2,
+        "paraphrase": 1,
+        "multihop": 2,
+        "aggregate": 1,
         "planted": 6,
         "abstain": 2,
     }
-    assert sum(q.category in HARD_CATEGORIES for q in qs.questions) == 11
+    assert sum(q.category in HARD_CATEGORIES for q in qs.questions) == 3
     for q in qs.questions:
         if q.category != "abstain":
             assert score_answer(q, q.gold, qs.abstain_regex), (
@@ -110,15 +112,31 @@ def test_question_set_shape_and_scorer_controls() -> None:
             )
         else:
             assert score_answer(q, "NOT IN CONTEXT", qs.abstain_regex)
+            assert not score_answer(q, "", qs.abstain_regex)
+            assert not score_answer(q, "NOT IN CONTEXT", "never matches here")
             assert not score_answer(
                 q, "The answer is 42. " + "x" * 700, qs.abstain_regex
             )
 
 
-def test_manifest_counts_match_the_bar() -> None:
+def test_manifest_lists_each_file_once_with_its_digest() -> None:
     manifest = json.loads((PILOT_DIR / "corpus_manifest.json").read_text())
-    assert manifest["file_count"] == len(manifest["files"]) == 71
-    assert manifest["source_sha"] == "a6a1d1125a47d483b8a76eb3ee4f9be3749eef1f"
-    bar = json.loads((PILOT_DIR / "bar.json").read_text())
-    assert bar["product"]["version_pin"] == "1.6.6"
-    assert bar["answering"]["trials"] == 3
+    paths = [entry["path"] for entry in manifest["files"]]
+    assert len(paths) == len(set(paths)) == manifest["file_count"] == 6
+    for entry in manifest["files"]:
+        data = (PILOT_DIR / entry["path"]).read_bytes()
+        assert hashlib.sha256(data).hexdigest() == entry["sha256"], entry["path"]
+        assert len(data) == entry["bytes"], entry["path"]
+    assert sum(e["bytes"] for e in manifest["files"]) == manifest["total_bytes"]
+
+
+def test_the_package_ships_no_question_set_or_corpus_list() -> None:
+    """A set is named by ``pilot_dir`` in the node's settings; none travels with the node."""
+    package = Path(node_package.__file__).parent
+    shipped = sorted(
+        path.relative_to(package).as_posix()
+        for name in ("questions.json", "corpus_manifest.json", "bar.json", "FROZEN.*")
+        for path in package.rglob(name)
+    )
+    assert shipped == []
+    assert not (package / "pilot").exists()

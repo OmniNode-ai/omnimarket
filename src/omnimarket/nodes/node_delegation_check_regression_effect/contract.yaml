@@ -30,8 +30,10 @@ handler:
 # Trigger: a settings-store change reaches the bus as one audit row per set on the topic below, published by
 # node_overlay_setting_set_effect; HandlerCheckRegressionOnSettingSet turns the row into one settings_store change and runs
 # HandlerCheckRegression. The handler takes the settings, the check runner, the check history, the alarm delivery and a clock
-# as constructor parameters, which the deployment supplies; the replay command (runtime_check_regression) runs it from a
-# recorded incident. Each run's result goes out on the completed topic; the alarm delivery owns the ledger's and the channel's.
+# as constructor parameters. Auto-wiring passes none: the settings are then the declared defaults below, and there is no live
+# check source yet, so every selected check reads unread and the result says so in its failure field. The replay command
+# (runtime_check_regression) runs the node from a recorded incident. Each run's result goes out on the completed topic; the
+# alarm delivery owns the ledger's and the channel's.
 handler_routing:
   routing_strategy: payload_type_match
   handlers:

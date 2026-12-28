@@ -87,6 +87,7 @@ class Bus:
         event_type: str = "ATTACHED",
         *,
         at: datetime | None = None,
+        served_models: tuple[str, ...] | None = None,
     ) -> None:
         """Publish the session event the gateway attach node publishes for a machine."""
         emitted = at or datetime.now(UTC)
@@ -99,6 +100,8 @@ class Bus:
             "edge_instance_id": runtime_id,
             "emitted_at": emitted.isoformat(),
         }
+        if served_models is not None:
+            event["served_models"] = list(served_models)
         envelope = {
             "correlation_id": str(uuid4()),
             "payload": {"session_event": event},

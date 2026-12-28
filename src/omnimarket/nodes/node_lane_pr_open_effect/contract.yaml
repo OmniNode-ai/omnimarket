@@ -42,6 +42,22 @@ handler_routing:
         module: "omnimarket.nodes.node_lane_pr_open_effect.handlers.handler_lane_pr_open"
       input_model: "omnimarket.nodes.node_lane_pr_open_effect.models.model_lane_pr_open.ModelLanePrOpenRequest"
       output_model: "omnimarket.nodes.node_lane_pr_open_effect.models.model_lane_pr_open.ModelLanePrOpenResult"
+lab_proof_surface:
+  runs_by: schedule
+  reason: "The lab CronJob lane-pr-open and a lab host unit run the node's tick; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one tick pass read from its pod or unit log"
+    host_classes: [lab]
+# One tick pass's time budget, in seconds (OMN-28069). The lab host unit ends the tick at run_timeout_s 280
+# (node_host_installer_registry_units), and one `onex scm pr-heads` was measured at about 49 s on that host at load average 53.
+# No request starts with less than request_reserve_s of budget_s left, and every scm call is cut at scm_call_timeout_s or
+# at the end of the budget, whichever is first. A request the pass has no time for is left unanswered for the next pass.
+# The 80 s above budget_s holds the interpreter's start and the last answer's append.
+pass_budget:
+  budget_s: 200
+  request_reserve_s: 60
+  scm_call_timeout_s: 120
+  append_timeout_s: 30
 descriptor:
   node_archetype: effect
   purity: effectful

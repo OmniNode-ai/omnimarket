@@ -9,6 +9,7 @@ summary: >-
   receipt named only the first refusal reason of a run, hiding the sender's own refusal of the event (a recorded event carries ten
   headers) behind the command topic's allow-list refusal, and no test held the recorded header shape against the sender and door
   limits or held the wire record the door gives the producer against what the lab reader validates.
+delivers: ["AC1", "AC2"]
 is_seam_ticket: true
 interface_change: false
 interfaces_touched: []
@@ -41,6 +42,17 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_runtime_bus_forward_effect/test_runtime_bus_forward.py -q --no-cov -k every_distinct"
+        cwd: "."
+  - id: "dod-omn27004-ac1-reason-order"
+    description: >-
+      AC1: the test compares the whole receipt detail for three distinct reasons, one of them met twice, so it fails when a
+      reason is repeated, dropped or moved out of the order met.
+      The reason join is already merged, so its control is the merge base with fix dde83da489 reverted.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_runtime_bus_forward_effect/test_runtime_bus_forward.py -q --no-cov -k names_every_distinct"
         cwd: "."
   - id: "dod-omn27004-ac2-ingest-seams"
     description: >-

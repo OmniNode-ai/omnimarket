@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: "1.0.0"
+ticket_id: OMN-28023
+title: "The C15 check tick takes its terminal broker from the settings store"
+summary: The C15 check tick sent the consumer a command with no terminal broker, because the broker was an optional environment value no host carried, and the consumer read the command as a canary that was never configured. The broker is now a declared setting of the store's node_c15_check_trigger_effect record, required like the probe URL and the tenant, so a tick missing it publishes nothing and exits 3.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28023-terminal-broker-setting
+    statement: The C15 check tick reads the terminal broker from the settings store and publishes nothing while it is unset.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the terminal broker is a declared, validated setting of node_c15_check_trigger_effect that the settings door accepts as one or more host:port values and refuses with a space in it -- falsifier: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_probe_and_ingest_tenants.py -q fails when the key is not declared or its pattern is dropped"
+      - id: AC2
+        statement: "AC2: the tick sends the stored broker in the command, ignores ONEX_C15_TERMINAL_BOOTSTRAP_SERVERS, and publishes nothing and exits 3 when the setting is absent -- falsifier: uv run pytest tests/unit/nodes/node_c15_check_trigger_effect -q fails when the environment value reaches the command or a missing broker still publishes"
+evidence_requirements:
+  - kind: tests
+    description: The settings door tests and the tick tests hold the declaration, the pattern, the source of the broker and the refusal; the declaration is absent at the merge base.
+    command: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_probe_and_ingest_tenants.py tests/unit/nodes/node_c15_check_trigger_effect -q --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28023-terminal-broker-declared
+    description: The settings door declares and validates the terminal broker; the added rows fail at the merge base, where the key is undeclared.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_probe_and_ingest_tenants.py -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28023-terminal-broker-tick
+    description: The tick sends the stored broker, ignores the environment value and refuses to publish without it; the added cases fail at the merge base.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_c15_check_trigger_effect tests/test_golden_chain_c15_check_trigger_effect.py -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28023-integration-proof
+    description: The live settings store holds the terminal broker the lab dev bus member uses, so the tick on a lab host sends a command the C15 consumer can run; it reads the store, which a hosted runner cannot, so only the local Done gate runs it and it binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: onex settings get node_c15_check_trigger_effect terminal_bootstrap_servers | grep -q 'ts.net:19092'
+        cwd: .

@@ -158,6 +158,17 @@ def _own_revisions(sha: str, base_sha: str) -> tuple[str, ...]:
     return (sha, "--not", base_sha, *merged)
 
 
+def _contract_at_base(path: str, sha: str, base: str | None) -> str | None:
+    """The contract where the outgoing head left the base; ``None`` when absent or unread."""
+    try:
+        base_sha = _resolve_base(base) if base is not None else None
+        if base_sha is None:
+            return None
+        return _git("show", f"{_git('merge-base', base_sha, sha)}:{path}")
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def _changed_paths(sha: str, base: str | None) -> tuple[str, ...]:
     """The paths this push's own commits change; unreadable fails closed.
 
@@ -444,7 +455,12 @@ def check(
         )
         # Unreadable objects never count as a present contract.
         text = None if exists.returncode else _git("show", f"{sha}:{path}")
-        failure = contract_prerequisite(ticket, text)
+        failure = contract_prerequisite(
+            ticket,
+            text,
+            base_text=_contract_at_base(path, sha, base) if text else None,
+            refuse_carried=False,
+        )
         if failure and text is None:
             if release_cut is None:
                 release_cut = _is_release_cut(sha, base)

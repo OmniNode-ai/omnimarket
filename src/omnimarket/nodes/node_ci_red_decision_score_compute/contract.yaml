@@ -1,0 +1,86 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeCiRedDecisionScoreCompute (OMN-26910)
+#
+#   handle(ModelCiRedDecisionScoreRequest) -> ModelCiRedDecisionScoreReport
+#
+# Scores red-check decision predictions against the controller's labels and the resolved outcomes. Used by
+# the held-out evaluation and by the daily shadow report. It reads no live state and writes nothing.
+name: "node_ci_red_decision_score_compute"
+contract_name: "node_ci_red_decision_score_compute"
+node_name: "node_ci_red_decision_score_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  Agreement by class, confident-slice agreement and resolved accuracy with coverage over every eligible
+  red check, cluster-bootstrap intervals over PR-and-cause components, the would-have-changed list and the
+  baselines on the same items. Calibration metrics are refused below the sample floor.
+input_model:
+  name: "ModelCiRedDecisionScoreRequest"
+  module: "omnimarket.nodes.node_ci_red_decision_score_compute.models.model_ci_red_decision_score_request"
+  description: "Every eligible check with its labels, the predictions, the threshold and the class pass bar."
+output_model:
+  name: "ModelCiRedDecisionScoreReport"
+  module: "omnimarket.nodes.node_ci_red_decision_score_compute.models.model_ci_red_decision_score_report"
+  description: "Counts, ratios with intervals, class verdicts, changed cases, baselines and calibration."
+handler:
+  module: "omnimarket.nodes.node_ci_red_decision_score_compute.handlers.handler_ci_red_decision_score"
+  class: "HandlerCiRedDecisionScore"
+  input_model: "omnimarket.nodes.node_ci_red_decision_score_compute.models.model_ci_red_decision_score_request.ModelCiRedDecisionScoreRequest"
+  output_model: "omnimarket.nodes.node_ci_red_decision_score_compute.models.model_ci_red_decision_score_report.ModelCiRedDecisionScoreReport"
+handler_routing:
+  routing_strategy: "payload_type_match"
+  handlers:
+    - handler:
+        name: "HandlerCiRedDecisionScore"
+        module: "omnimarket.nodes.node_ci_red_decision_score_compute.handlers.handler_ci_red_decision_score"
+      event_model:
+        name: "ModelCiRedDecisionScoreRequest"
+        module: "omnimarket.nodes.node_ci_red_decision_score_compute.models.model_ci_red_decision_score_request"
+terminal_event: "onex.evt.omnimarket.ci-red-decision-score-computed.v1"
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.ci-red-decision-score-requested.v1"
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_ci_red_decision_score_compute < <request.json>
+    owner: OmniNode Platform Team
+event_bus:
+  subscribe_topics:
+    - "onex.cmd.omnimarket.ci-red-decision-score-requested.v1"
+  publish_topics:
+    - "onex.evt.omnimarket.ci-red-decision-score-computed.v1"
+externally_consumed_topics:
+  - "onex.evt.omnimarket.ci-red-decision-score-computed.v1"
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.ci-red-decision-score-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.ci-red-decision-score-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-red-decision-score-computed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-red-decision-score-computed.v1, operation: DESCRIBE}
+runtime_profiles: [main]
+descriptor:
+  runtime_profiles: [main]
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 120000
+metadata:
+  transport_type: kafka
+  description: "Scores red-check decision predictions with fixed denominators."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-22"
+  tags:
+    - compute
+    - ci-red
+    - evaluation

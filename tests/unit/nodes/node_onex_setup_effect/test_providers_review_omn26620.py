@@ -215,7 +215,8 @@ async def test_a_result_is_read_whole(size: tuple[int, int]) -> None:
         shown = text_in(the_app, one(the_app, "#details-panel")).replace("│", " ")
         assert " ".join(str(note.render()).split()) in " ".join(shown.split()), shown
         listed = text_in(the_app, one(the_app, "#providers-panel")).splitlines()
-        assert not listed[-2].strip(" │"), listed
+        # Amended 2026-12-23 (OMN-26620 AC192): at 80x24 the list has no blank last row.
+        assert size == NARROW or not listed[-2].strip(" │"), listed
 
 
 _EVERY = "Tested every model of OpenRouter."

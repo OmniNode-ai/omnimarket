@@ -387,7 +387,8 @@ quality_rules:
       Same standing as `accurate`: it fires only on an EXPLICIT self-disclaimer.
       A summary reporting that a scan found "0 unverified secrets" has disclaimed
       nothing.
-  # OMN-20489: the prompt's own "at most N sentences", enforced.
+  # OMN-20489: the prompt's own "at most N sentences", enforced; OMN-28294: also
+  # "in N sentences" and "exactly N sentences", held as a ceiling.
   within_sentence_limit:
     enforcement: blocking
     rationale: >-
@@ -397,6 +398,7 @@ quality_rules:
       in that prompt's definition of done and moves no score.
     waived_unless_prompt_matches:
       - "\\b(?:at\\s+most|no\\s+more\\s+than)\\s+(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\\s+sentences?\\b"
+      - "\\b(?:in\\s+exactly|exactly|in)\\s+(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\\s+sentences?\\b(?!\\s+(?:per|a|each|every|apiece)\\b)"
   # OMN-17427: the prompt's own "at most N words", enforced.
   within_word_limit:
     enforcement: blocking
@@ -701,6 +703,46 @@ quality_rules:
       - '\breasons?\b'
       - '\bwent wrong\b'
       - '\bwhat (?:led to|happened)\b'
+    # OMN-19432: asking why is not enough. The rule judges a cause against
+    # evidence the request hands over; a one-line question hands over none, and
+    # telling the model to say "unknown" left it unanswered. Material is, in a
+    # request of two or more lines, a line that is neither a question nor a
+    # request about how to answer (a log, a diff, a report), or a fenced block,
+    # or files and text attached beside the prompt. Evidence typed on the same
+    # line as the question is not read as material. A verb followed by ":" or
+    # "=" is a label in pasted text, not a request.
+    waived_unless_material_matches:
+      - |-
+        (?x)
+        (?: \n | \A (?= [^\n]* \n \s* \S ) )
+        (?! [^\n]* \? [ \t]* $ )
+        (?! [ \t]*
+          (?: (?: please | kindly | also | and | then | now | so | just ) \b [ \t,]* )*
+          (?: (?: why | how[ \t]+come ) \b
+            | (?: explain | answer | describe | tell | keep | be | give | use | write
+                | reply | respond | make | list | show | include | summari[sz]e | state
+                | say | avoid | skip | assume | focus | start | limit | find | name )
+              \b (?! [ \t]* [:=] )
+            | (?: do[ \t]+not | don'?t ) \b
+            | (?: can | could | would | will ) [ \t]+ you \b
+            | (?: in | with ) [ \t]+
+              (?: one | two | three | a | plain | simple | \d+ ) \b [^\n]*
+              \b (?: words? | sentences? | paragraphs? | lines? | english | terms | bullets? ) \b
+            | no [ \t]+ (?: jargon | preamble | markdown | bullets? | more[ \t]+than ) \b
+            | (?: one | two | three ) [ \t]+ (?: short[ \t]+ )?
+              (?: sentences? | paragraphs? | lines? | words? ) \b
+            | (?: short | brief | briefly | simple | simply ) \b (?! [ \t]* [:=] )
+            | (?: audience | format | tone | length | style ) [ \t]* :
+            | like [ \t]+ i (?: 'm | [ \t]+ am ) \b
+            | (?: thanks | thank[ \t]+you ) \b
+            | (?: i (?: 'm | [ \t]+ am ) [ \t]+ )? (?: just [ \t]+ )? (?: curious | wondering ) \b
+            | i (?: 'm | [ \t]+ am ) [ \t]+ (?: just [ \t]+ )? asking \b
+            | i (?: 've | [ \t]+ have ) [ \t]+ (?: (?: always | often ) [ \t]+ )? wondered \b
+            | i [ \t]+ (?: was[ \t]+wondering | want | need | would[ \t]+like ) \b
+          )
+        )
+        [ \t]* \S
+      - '```'
     rationale: >-
       Reject-only grounding. A cause the input does not hold is a fabricated
       explanation that no score can make usable; it can fail a response and
@@ -2116,6 +2158,9 @@ task_classes:
         - no_refusal
         - step_by_step_explanation
         - semantic_adequacy
+        # OMN-28294: the sentence count the prompt asks for ("in three
+        # sentences"). Reject-only; without a stated count it is waived.
+        - within_sentence_limit
         # OMN-18297: identifier grounding. Every repo#NNN / OMN-NNNN / sha /
         # run-id / UUID the response emits must occur in the input it was
         # derived from, or be marked unverified. The classes, the lookup form

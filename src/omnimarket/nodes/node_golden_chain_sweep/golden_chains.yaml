@@ -72,7 +72,7 @@ chains:
         handler: node_delegation_routing_reducer.HandlerRoutingIntent
         topic: onex.evt.omnibase-infra.routing-decision.v1
       - name: inference_response
-        handler: node_llm_delegation_call_effect.HandlerInferenceIntent
+        handler: node_llm_delegation_call_effect.HandlerTenantInferenceIntent
         topic: onex.evt.omnibase-infra.inference-response.v1
       - name: terminal_projection
         handler: node_projection_delegation.HandlerProjectionDelegation
@@ -145,10 +145,10 @@ chains:
       - total_tokens
     stages:
       - name: inference_request
-        handler: node_llm_delegation_call_effect.HandlerInferenceIntent
+        handler: node_llm_delegation_call_effect.HandlerTenantInferenceIntent
         topic: onex.cmd.omnibase-infra.delegation-inference-request.v1
       - name: inference_response
-        handler: node_llm_delegation_call_effect.HandlerInferenceIntent
+        handler: node_llm_delegation_call_effect.HandlerTenantInferenceIntent
         topic: onex.evt.omnibase-infra.inference-response.v1
 
   # OMN-15147: cloud ops-mirror canary — push-validation golden chain,

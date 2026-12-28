@@ -37,6 +37,11 @@ import shlex
 import subprocess
 from typing import Final
 
+from omnimarket.handlers.lab_database_psql import (
+    lab_database_psql_argv,
+    lab_database_psql_env,
+)
+from omnimarket.handlers.node_timeouts_reader import load_node_timeouts
 from omnimarket.nodes.node_data_flow_sweep.handlers.handler_data_flow_sweep import (
     EnumProducerStatus,
     ModelFlowInput,
@@ -92,7 +97,26 @@ def _docker_exec(
     return _run_argv(argv, timeout=timeout)
 
 
-def _run_argv(argv: list[str], *, timeout: int) -> tuple[int, str]:
+def _psql_on_lane(target: ModelLaneTarget, sql: str) -> tuple[int, str]:
+    """Run ``sql`` in the lane's Postgres container, else on the declared lab database."""
+    timeout = int(
+        load_node_timeouts("node_data_flow_sweep").get("database_query_timeout_seconds")
+    )
+    if target.postgres_container:
+        psql = ["psql", "-U", target.postgres_user, "-d", target.postgres_db]
+        return _docker_exec(
+            target, target.postgres_container, [*psql, "-tAc", sql], timeout=timeout
+        )
+    return _run_argv(
+        lab_database_psql_argv(target.postgres_db, ["-tAc", sql]),
+        timeout=timeout,
+        env=lab_database_psql_env(),
+    )
+
+
+def _run_argv(
+    argv: list[str], *, timeout: int, env: dict[str, str] | None = None
+) -> tuple[int, str]:
     """Run an argv list; return (returncode, combined stdout+stderr)."""
     try:
         result = subprocess.run(
@@ -100,6 +124,7 @@ def _run_argv(argv: list[str], *, timeout: int) -> tuple[int, str]:
             capture_output=True,
             text=True,
             timeout=timeout,
+            env=env,
         )
         return result.returncode, result.stdout + result.stderr
     except FileNotFoundError as exc:
@@ -292,24 +317,10 @@ def probe_consumer_lag(target: ModelLaneTarget, topic: str) -> tuple[int, bool]:
 def probe_table_row_count(target: ModelLaneTarget, table_name: str) -> tuple[int, bool]:
     """Return (row_count, has_recent_data_within_24h) for the lane's table.
 
-    Runs ``psql`` inside the lane's Postgres container. Falls back to (0, False)
-    on any error.
+    Runs ``psql`` through :func:`_psql_on_lane`. Falls back to (0, False) on
+    any error.
     """
-    psql_base = [
-        "psql",
-        "-U",
-        target.postgres_user,
-        "-d",
-        target.postgres_db,
-        "-tAc",
-    ]
-
-    code, out = _docker_exec(
-        target,
-        target.postgres_container,
-        [*psql_base, f"SELECT COUNT(*) FROM {table_name};"],
-        timeout=15,
-    )
+    code, out = _psql_on_lane(target, f"SELECT COUNT(*) FROM {table_name};")
     if code != 0:
         _log.debug(
             "psql row count failed for %s on lane %s: %s",
@@ -330,12 +341,7 @@ def probe_table_row_count(target: ModelLaneTarget, table_name: str) -> tuple[int
         f"SELECT CASE WHEN MAX(created_at) > NOW() - INTERVAL '24 hours' "
         f"THEN 1 ELSE 0 END FROM {table_name};"
     )
-    code2, out2 = _docker_exec(
-        target,
-        target.postgres_container,
-        [*psql_base, recency_sql],
-        timeout=15,
-    )
+    code2, out2 = _psql_on_lane(target, recency_sql)
     if code2 != 0:
         # No created_at column or error — treat as recent if rows exist.
         return row_count, True

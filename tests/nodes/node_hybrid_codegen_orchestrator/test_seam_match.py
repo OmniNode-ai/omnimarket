@@ -30,11 +30,11 @@ from pydantic import BaseModel
 from omnimarket.codegen.models import (
     ModelCodegenPipelineState,
     ModelCodegenSerializeOutcome,
-    ModelCodegenSpec,
     ModelCodegenTypecheckOutcome,
     ModelCodegenValidationOutcome,
     ModelLlmGenerateResult,
 )
+from omnimarket.models.model_codegen_spec import ModelCodegenSpec
 from omnimarket.nodes.node_hybrid_codegen_orchestrator.handlers.handler_hybrid_codegen_orchestrator import (
     HandlerHybridCodegenOrchestrator,
 )
@@ -111,6 +111,9 @@ def _resolve_topic(model: BaseModel) -> str:
 
 def _spec() -> ModelCodegenSpec:
     return ModelCodegenSpec(
+        inputs={"name": {"type": "str"}},
+        outputs={"greeting": {"type": "str"}},
+        rule="Greet by name.",
         node_name="NodeGreeterCompute",
         namespace="omninode.services.greeter.compute",
         archetype="compute",

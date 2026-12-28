@@ -11,6 +11,18 @@ delivers: ["AC1", "AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27958-search-operation:
+      - label: AC1
+        criterion_hash: aab6fddce3226a84084c4908a96ef43144d8d0b4be74c8f16b3f1bc88e7d9df0
+        proposed_by: lane=dod-closeout-bind-2026-12-20T0945Z-c2
+        accepted_by: lane=dod-closeout-accept-2026-12-20T0945Z-c2
+    dod-omn27958-search-cli:
+      - label: AC2
+        criterion_hash: acc8d291682000c10a7ccb6e63557c95a81ea67d2d341ae8c900b5c7bb0c356a
+        proposed_by: lane=dod-closeout-bind-2026-12-20T0945Z-c2
+        accepted_by: lane=dod-closeout-accept-2026-12-20T0945Z-c2
 requirements:
   - id: "req-omn27958-search"
     statement: >-
@@ -31,7 +43,7 @@ dod_evidence:
       The focused test file searches through the real ticket handler and the consumer effect: one entry per match with a null
       assignee and parent read as empty, the team filter always sent, state, parent and assignee filters built, the limit
       honoured, a blank query and a limit of 0 or 101 refused, and no replay of a search. It fails at the merge base, where
-      the operation does not exist.
+      the operation does not exist. Second-lane acceptance of AC1 is recorded in context.ac_binding_provenance.
     source: "manual"
     binds_ac: ["AC1"]
     checks:
@@ -42,6 +54,7 @@ dod_evidence:
     description: >-
       The CLI search command publishes the query, the filters and the limit, defaults to no filter and a limit of 20, and
       refuses a limit outside 1 to 100 before it publishes. It fails at the merge base, where the subcommand does not exist.
+      Second-lane acceptance of AC2 is recorded in context.ac_binding_provenance.
     source: "manual"
     binds_ac: ["AC2"]
     checks:

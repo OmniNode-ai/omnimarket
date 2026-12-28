@@ -9,6 +9,8 @@ whether the guide's own line is bare or already pinned.
 from __future__ import annotations
 
 import re
+import tomllib
+from pathlib import Path
 
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.grade_customer_guide import (
     ONEX_CLIENT_PIN,
@@ -40,3 +42,14 @@ def test_a_guide_line_already_pinned_keeps_its_own_version() -> None:
 
 def test_the_pin_is_concrete() -> None:
     assert re.fullmatch(r"\d+\.\d+\.\d+", ONEX_CLIENT_PIN)
+
+
+def test_the_pin_is_at_most_one_release_behind_the_client() -> None:
+    """OMN-28064: a pin left four releases behind graded a client no new customer installs, and read red on it."""
+    project = (
+        Path(__file__).parents[3] / "packages" / "omninode-onex" / "pyproject.toml"
+    )
+    current = tomllib.loads(project.read_text(encoding="utf-8"))["project"]["version"]
+    major, minor, patch = (int(part) for part in current.split("."))
+    pin = tuple(int(part) for part in ONEX_CLIENT_PIN.split("."))
+    assert pin >= (major, minor, max(patch - 1, 0))

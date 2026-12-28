@@ -21,7 +21,7 @@ A lane does GitHub work through this command and no ``gh`` verb:
 - **PR authoring writes** (pr-create, pr-edit, pr-ready, pr-close, pr-comment,
   pr-thread-reply, pr-thread-resolve, pr-review-post, pr-label, workflow-run,
   check-run-create, commit-status-create, required-context-apply, variable-set, variable-get, runner-list, runner-remove,
-  runner-group-get, org-secret-set)
+  runner-group-get, runner-group-member-add, runner-group-member-list, org-secret-set, repo-secret-set)
   publish node_github_repo_write_effect's typed
   request. Its guards apply: quota floor, expected head, idempotency, and the claim pr-close
   needs. pr-edit, pr-ready, pr-close, pr-review-post and pr-label take the expected head from the
@@ -99,10 +99,17 @@ from omnimarket.handlers.scm.handler_scm_local_state import (
 from omnimarket.handlers.scm.scm_duplicate_guard import (
     duplicate_check_command,
     refuse_or_continue,
+    slow_note_every_s,
 )
 from omnimarket.handlers.scm.scm_gateway_open_prs import GatewayOpenPrFactsSource
 from omnimarket.handlers.scm.scm_git_credential import git_credential_command
+from omnimarket.handlers.scm.scm_ready_place import label_waiting, waiting_label
 from omnimarket.handlers.scm.scm_rerun_request import rerun_request_command
+from omnimarket.handlers.scm.scm_slow_note import (
+    CHECKING,
+    waiting_for,
+    with_slow_note,
+)
 from omnimarket.lab_work.cli import _with_bus_options
 from omnimarket.models.model_gateway_node_skew import plain_sentence, refused_fields
 from omnimarket.models.model_github_gateway_io import (
@@ -227,7 +234,10 @@ def _call_bus(
     bus_opts: dict[str, object],
     timeout_s: float,
     dispatch_receipt: Path | None = None,
+    terminals: list[ModelScmTerminal] | None = None,
 ) -> int:
+    """``terminals``, when given, receives the terminal event the exit code was read from."""
+
     async def main() -> ModelScmTerminal:
         async with _open_bus({**bus_opts, "scm_node": spec.node}) as opened:
             return await ScmBusCaller(
@@ -276,6 +286,8 @@ def _call_bus(
             ):
                 return EXIT_BUS_UNAVAILABLE
         else:
+            if terminals is not None:
+                terminals.append(terminal)
             failed = (
                 terminal.failed
                 or terminal.payload.get("outcome") == "failed"
@@ -967,7 +979,10 @@ _WRITE_OPTIONS: Final[dict[str, tuple[str, ...]]] = {
     "runner_list": (),
     "runner_remove": ("runner",),
     "runner_group_get": ("runner_group",),
+    "runner_group_member_add": ("runner_group", "runner"),
+    "runner_group_member_list": ("runner_group",),
     "org_secret_set": ("org_secret",),
+    "repo_secret_set": ("org_secret",),
     "pr_review_post": ("body", "body_file"),
     "workflow_dispatch": ("workflow", "ref", "input"),
     "commit_status_create": (
@@ -998,7 +1013,10 @@ _REPO_SCOPED_WRITES: Final[frozenset[str]] = frozenset(
         "runner_list",
         "runner_remove",
         "runner_group_get",
+        "runner_group_member_add",
+        "runner_group_member_list",
         "org_secret_set",
+        "repo_secret_set",
     }
 )
 _HEAD_FROM_WATCHER: Final[frozenset[str]] = frozenset(
@@ -1135,7 +1153,8 @@ _OPTION_DECORATORS: Final[
         help="The runner's registered name. The pair of the repository's "
         "organization and this name must be in the write node's overlay "
         "runner_removals, and the runner must be offline and idle before it "
-        "is deleted.",
+        "is deleted. For runner-group-member-add it is the runner to move, "
+        "bounded by runner_group_moves.",
     ),
     "runner_group": click.option(
         "--group-id",
@@ -1143,16 +1162,18 @@ _OPTION_DECORATORS: Final[
         required=True,
         type=click.IntRange(min=1),
         help="The runner group's id. The pair of the repository's organization "
-        "and this id must be in the write node's overlay runner_group_reads.",
+        "and this id must be in the write node's overlay runner_group_reads "
+        "(runner_group_moves for runner-group-member-add).",
     ),
     "org_secret": click.option(
         "--secret",
         "secret_name",
         required=True,
-        help="The organization Actions secret's name. The pair of the "
-        "repository's organization and this name must be in the write node's "
-        "overlay org_secret_sets; the value is read from the secret store by "
-        "the entry's declared reference, never from this command line.",
+        help="The Actions secret's name. org-secret-set: the repository's "
+        "organization and this name must be in the write node's overlay "
+        "org_secret_sets. repo-secret-set: the repository and this name must be "
+        "in repo_secret_sets. The value is read from the secret store by the "
+        "entry's declared reference, never from this command line.",
     ),
     "add_label": click.option(
         "--add", "add_labels", multiple=True, help="A label to add (repeatable)."
@@ -1256,21 +1277,30 @@ def _write_command(spec: ModelScmVerb) -> click.Command:
                 raise click.UsageError(f"--input {item!r} is not KEY=VALUE")
             inputs[key] = value
         replaces = _replaces_given(fields.pop("replaces", ()))
+        waiting = ""
         if spec.operation == EnumRepoWriteOperation.PR_CREATE:
             # One fix, one pull request (OMN-17427): a duplicate or an unreadable check opens nothing.
-            refused = refuse_or_continue(
-                repo=repo,
-                head=str(fields["head"]),
-                base=_optional_str(fields.get("base")),
-                title=_optional_str(fields.get("title")),
-                body=body,
-                lane=lane,
-                watcher_state=watcher_state,
-                open_prs_source=gateway_open_prs_source(bus_opts, timeout_s),
-                replaces=replaces,
+            refused = with_slow_note(
+                lambda: refuse_or_continue(
+                    repo=repo,
+                    head=str(fields["head"]),
+                    base=_optional_str(fields.get("base")),
+                    title=_optional_str(fields.get("title")),
+                    body=body,
+                    lane=lane,
+                    watcher_state=watcher_state,
+                    open_prs_source=gateway_open_prs_source(bus_opts, timeout_s),
+                    replaces=replaces,
+                ),
+                verb=spec.verb,
+                doing=CHECKING,
+                every_s=slow_note_every_s(),
             )
             if refused is not None:
                 sys.exit(refused)
+            waiting = "" if dry_run else waiting_label(repo, fields, body)
+            if waiting:
+                fields["draft"] = True
         run = fields.pop("run", None)
         claims_dir = fields.pop("claims_dir", None)
         claim = (
@@ -1334,7 +1364,24 @@ def _write_command(spec: ModelScmVerb) -> click.Command:
             )
         except ValidationError as exc:
             raise click.UsageError(str(exc)) from exc
-        sys.exit(_call_bus(spec, repo, request, correlation_id, bus_opts, timeout_s))
+        terminals: list[ModelScmTerminal] = []
+        code = with_slow_note(
+            lambda: _call_bus(
+                spec,
+                repo,
+                request,
+                correlation_id,
+                bus_opts,
+                timeout_s,
+                terminals=terminals,
+            ),
+            verb=spec.verb,
+            doing=waiting_for(correlation_id),
+            every_s=slow_note_every_s(),
+        )
+        if waiting and code == 0:
+            label_waiting(repo, waiting, terminals[-1])
+        sys.exit(code)
 
     decorated: Callable[..., None] = command
     for name in reversed(_WRITE_OPTIONS[spec.operation]):

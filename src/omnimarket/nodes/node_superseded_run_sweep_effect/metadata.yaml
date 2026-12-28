@@ -1,0 +1,23 @@
+name: node_superseded_run_sweep_effect
+version: "1.0.0"
+description: "The landing pass's superseded-run sweep step: a budget, one sweep per repository a tick and a liveness read of the sweep a prior tick started, over node_superseded_run_cancel_effect (OMN-27690)"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_superseded_run_sweep_effect: "omnimarket.nodes.node_superseded_run_sweep_effect"
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: true
+  requires_repo: false
+  requires_secrets: true
+  requires_docker: false
+  side_effect_class: external_io
+dependencies:
+  - "omnibase_core>=0.39.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["ci", "github", "cancel", "effect", "landing", "OMN-27690"]
+pack: "pr-landing"
+display_name: "Superseded Run Sweep Effect"
+node_role: "effect"

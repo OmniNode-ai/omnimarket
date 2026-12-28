@@ -10,9 +10,9 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_infra.enums import EnumDispatchStatus
+from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_infra.models.dispatch.model_dispatch_result import ModelDispatchResult
 from omnibase_infra.runtime.dispatch_envelope_context import bind_dispatch_envelope
 from omnibase_infra.runtime.event_bus_subcontract_wiring import (
@@ -20,6 +20,9 @@ from omnibase_infra.runtime.event_bus_subcontract_wiring import (
     load_published_events_map,
 )
 
+from omnimarket.handlers.tenant_runtime_models import (
+    TenantRuntimeModels,
+)
 from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
     TOPIC_ID_INFERENCE_REQUEST,
 )
@@ -30,28 +33,24 @@ from omnimarket.nodes.node_delegation_orchestrator.plugin import (
     _CONTRACT_PATH,
     _build_delegation_result_applier,
 )
-from omnimarket.nodes.node_gateway_batch_pull_effect.runtime_models import (
-    TenantRuntimeModels,
-)
 
 
 class _Directory:
-    def __init__(self, held: set[tuple[str, str]]) -> None:
+    """A machine directory: the (tenant, machine) pairs held, each with the models its session event listed."""
+
+    def __init__(self, held: dict[tuple[str, str], frozenset[str]]) -> None:
         self._held = held
 
-    async def holds(self, tenant_id: str, runtime_id: str) -> bool:
-        return (tenant_id, runtime_id) in self._held
+    async def runtimes_for(self, tenant_id: str) -> frozenset[str]:
+        return frozenset(r for (t, r) in self._held if t == tenant_id)
+
+    async def models_for(self, tenant_id: str, runtime_id: str) -> frozenset[str]:
+        return self._held.get((tenant_id, runtime_id), frozenset())
 
 
 def _models() -> TenantRuntimeModels:
     return TenantRuntimeModels(
-        _Directory({("tenant-a", "machine-2")}),
-        {
-            "tenant-a": {
-                "machine-1": frozenset({"gone-model"}),
-                "machine-2": frozenset({"my-local-model"}),
-            }
-        },
+        _Directory({("tenant-a", "machine-2"): frozenset({"my-local-model"})})
     )
 
 
@@ -72,7 +71,7 @@ def _consumed(tenant_id: str | None) -> Iterator[None]:
 async def _publish(
     model: str, *, tenant_id: str | None, inject: bool
 ) -> list[str | None]:
-    bus = EventBusInmemory()
+    bus = EventBusInmemory(environment="test", group="test")
     await bus.start()
     subcontract = load_event_bus_subcontract(_CONTRACT_PATH)
     assert subcontract is not None

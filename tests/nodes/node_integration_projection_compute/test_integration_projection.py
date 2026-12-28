@@ -73,7 +73,7 @@ READINGS: list[dict[str, Any]] = [
         gap_class="second_copy",
         gap="lanes run the plugin's copy of the guard; this fixed omnimarket's copy",
         step="one copy, overlay rows, plugin bump",
-        owner="",
+        owner="none",
     ),
     reading(
         repository="omnimarket",
@@ -85,7 +85,7 @@ READINGS: list[dict[str, Any]] = [
         gap_class="needs_unit",
         gap="no unit for it on the Mac or the lab hosts",
         step="install a timer unit from the canonical clone via the installer, read one clean run",
-        owner="",
+        owner="none",
     ),
     reading(
         repository="omnimarket",

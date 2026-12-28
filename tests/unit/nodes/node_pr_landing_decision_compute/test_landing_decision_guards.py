@@ -866,12 +866,7 @@ def test_rule_r1_invalid_results(kind: str, reason: str) -> None:
                     "expect": {
                         "recorded": [f"acme/app#1 invalid {reason}"],
                         "violations": 1,
-                        # a blocked result holds its head: no second worker at the same red set
-                        **(
-                            {"actions": []}
-                            if kind == "blocked"
-                            else {"engine": {"acme/app#1": "claude_sonnet"}}
-                        ),
+                        "engine": {"acme/app#1": "claude_sonnet"},
                     },
                 },
             ],

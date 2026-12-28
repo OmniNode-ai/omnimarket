@@ -16,6 +16,9 @@ from omnimarket.nodes.node_dod_verify.models.model_dod_verify_state import (
     EnumEvidenceCheckStatus,
     ModelEvidenceCheckResult,
 )
+from omnimarket.nodes.node_dod_verify.services.declared_external_tools import (
+    hosted_item_absent_tool,
+)
 
 # Repositories whose pull requests are known to run the hosted gate; they open
 # the precondition with no caller-file read. Any other repository opens it only
@@ -24,12 +27,15 @@ M4_REPOSITORIES = frozenset(
     {"omnibase_core", "omnibase_infra", "omnimarket", "omniclaude", "omnidash"}
 )
 
-# Executables the verifier host (the hosted runner) provides for a command
-# check. The PR writer has no docker, and a container smoke runs only where the
-# check is verified, so authoring judges these names as commands (OMN-20910).
-# ``onex`` is a shell alias on the operator Mac and on no lab host's PATH, while
-# the verifier resolves it itself (OMN-27806).
-VERIFIER_HOST_TOOLS = frozenset({"onex", "docker"})
+# Executables the running verifier provides that a PR writer may not, so
+# authoring judges these names as commands. ``onex`` is a shell alias on the
+# operator Mac and on no lab host's PATH, while the verifier resolves it itself
+# (OMN-27806). docker is not one of them (OMN-25856).
+VERIFIER_HOST_TOOLS = frozenset({"onex"})
+# Programs the running verifier that judges a Done write does not have. A hosted
+# check this change writes that starts with one is refused at authoring and by
+# the local Done gate.
+VERIFIER_ABSENT_TOOLS = frozenset({"docker"})
 
 
 def cited_tickets(text: str) -> tuple[str, ...]:
@@ -90,11 +96,15 @@ def contract_prerequisite(
     base_text: str | None = None,
     parent_tickets: Sequence[str] | None = None,
     cited: Sequence[str] = (),
+    refuse_carried: bool = True,
 ) -> str | None:
     """Presence and static verifier prerequisites; never run declared commands.
 
     ``base_text`` is the same ticket's contract at the base branch (``None`` when
-    the base has none). ``parent_tickets`` is the declared umbrella list (``None``
+    the base has none, or the caller did not read it: then every item counts as the
+    pull request's own). ``refuse_carried`` is False where the hosted gate exempts a
+    pin-only or release pull request that adds no evidence, which only its diff
+    shows. ``parent_tickets`` is the declared umbrella list (``None``
     when unreadable, which refuses nothing) and ``cited`` every ticket the pull
     request cites.
     """
@@ -133,7 +143,10 @@ def contract_prerequisite(
                 if not isinstance(value, str):
                     return f"{path}: check value must be a string."
                 reason = _invalid_check_value_reason(
-                    value, verifier_host_tools=VERIFIER_HOST_TOOLS
+                    # An absent tool is still a command word: who may run
+                    # it is judged below, for this change's own items only.
+                    value,
+                    verifier_host_tools=VERIFIER_HOST_TOOLS | VERIFIER_ABSENT_TOOLS,
                 )
                 if reason:
                     return f"{path}: INVALID_CHECK_VALUE_NOT_A_COMMAND: {reason}"
@@ -148,11 +161,30 @@ def contract_prerequisite(
     )
     if summary.unbound_criteria:
         return f"{path}: unbound acceptance criteria: {', '.join(summary.unbound_criteria)}"
-    if base_text is not None and not _binds_own_evidence(raw, base_text, path):
+    own = _own_evidence(raw, base_text, path)
+    if not own and refuse_carried:
         return (
             f"{path}: every evidence item and acceptance criterion in {path} is "
             "carried unchanged from the merge base's contract; this pull request "
             "binds no evidence of its own"
+        )
+    for item in own:
+        tool = hosted_item_absent_tool(item, VERIFIER_ABSENT_TOOLS)
+        if tool is not None:
+            return (
+                f"{path}: VERIFIER_TOOL_NOT_AVAILABLE: evidence item "
+                f"{item.get('id')} starts with '{tool}', which the running verifier "
+                "does not have; use a command it has, or scope the item "
+                "local_done_gate and bind no criterion to it"
+            )
+    if own and not any(item.get("binds_ac") for item in own):
+        ids = ", ".join(str(item.get("id")) for item in own)
+        return (
+            f"{path}: zero bound checks: the evidence this pull request adds or "
+            f"changes ({ids}) binds no acceptance criterion, and the hosted gate "
+            "refuses it. Name the criterion the change proves in the item's binds_ac; "
+            "when the ticket lists none, append it first with onex ticket "
+            f"append-criteria {ticket}"
         )
     if (
         parent_tickets is not None
@@ -166,18 +198,54 @@ def contract_prerequisite(
     return None
 
 
-def _binds_own_evidence(raw: dict[str, Any], base_text: str, path: Path) -> bool:
-    """True when some head evidence item is new or changed against the base contract."""
+def has_unbound_evidence(text: str) -> bool:
+    """Whether an evidence item binds no criterion, so only the base says whose it is.
+
+    A contract that does not parse has none here; ``contract_prerequisite`` refuses it.
+    """
+    try:
+        raw = load_yaml_mapping_no_duplicates(text, source="contract")
+    except (yaml.YAMLError, ValueError):
+        return False
+    items = raw.get("dod_evidence")
+    return isinstance(items, list) and any(
+        isinstance(item, dict) and not item.get("binds_ac") for item in items
+    )
+
+
+def needs_base_contract(text: str) -> bool:
+    """Whether the refusal depends on which evidence items this change wrote.
+
+    True for an unbound item, and for a hosted item that starts with a tool the
+    running verifier does not have: a carried one is not refused.
+    """
+    if has_unbound_evidence(text):
+        return True
+    try:
+        raw = load_yaml_mapping_no_duplicates(text, source="contract")
+    except (yaml.YAMLError, ValueError):
+        return False
+    items = raw.get("dod_evidence")
+    return isinstance(items, list) and any(
+        isinstance(item, dict) and hosted_item_absent_tool(item, VERIFIER_ABSENT_TOOLS)
+        for item in items
+    )
+
+
+def _own_evidence(
+    raw: dict[str, Any], base_text: str | None, path: Path
+) -> list[dict[str, Any]]:
+    """The head's evidence items that are new or changed against the base contract."""
     from omnimarket.nodes.node_dod_verify.services.occ_replay import (
         carried_evidence_ids,
     )
 
-    try:
-        base_raw = load_yaml_mapping_no_duplicates(base_text, source=str(path))
-    except (yaml.YAMLError, ValueError):
-        return True  # a base that does not parse carries nothing over.
-    carried = carried_evidence_ids(raw, base_raw)
-    return any(
-        not (isinstance(item, dict) and item.get("id") in carried)
-        for item in raw["dod_evidence"]
-    )
+    carried: frozenset[str] | set[str] = frozenset()
+    if base_text is not None:
+        try:
+            base_raw = load_yaml_mapping_no_duplicates(base_text, source=str(path))
+        except (yaml.YAMLError, ValueError):
+            pass  # a base that does not parse carries nothing over.
+        else:
+            carried = set(carried_evidence_ids(raw, base_raw))
+    return [item for item in raw["dod_evidence"] if item.get("id") not in carried]

@@ -7,10 +7,16 @@ summary: >-
   The gateway workflow terminal writer reads its settings from the store only and has no default. The store holds no record
   of them, so every finished delegation on the stability lane is refused and its gateway row stays published (C16 red). The
   writer's whole settings document is now a declared setting, so one set with a revision check creates the record.
-delivers: ["AC1"]
+delivers: ["AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27508-receipt-route-cost:
+      - label: AC6
+        criterion_hash: "eded9d224172572e04df4f4f14f4a6cb272ced0c3ea64a92b76ae421ed23c4a1"
+        proposed_by: lane=q-c16k8s-cost
 requirements:
   - id: "req-omn27508-terminal-document-settable"
     statement: >-
@@ -20,12 +26,33 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: a set of the terminal writer's whole document publishes a record the writer's model reads, and an invalid document or an inner key writes nothing -- falsifier: uv run pytest tests/unit/nodes/node_overlay_setting_set -q -k terminal fails at the merge base and passes on the change"
+  - id: "req-omn27508-receipt-carries-measured-cost"
+    statement: "a completed run's receipt prices the backend-id route it was served on"
+    acceptance:
+      - id: "AC6"
+        statement: "AC6: a completed run's receipt carries its measured cost -- falsifier: a receipt whose route is a backend id a tier declares reads cost_measurement_source=no_cost_model"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn27508-receipt-route-cost"
+    description: >-
+      A receipt whose route is a backend id a tier declares carries that tier's cost and source; it is null when the
+      declaring tiers disagree, when none declares it and on a tenant's own key. Red at the merge base, where every
+      backend-id route reads no_cost_model. The second check is the deploy-gate evidence: the change adds no topic,
+      migration or image, and the gateway effect's tests run at the checkout on a hosted runner.
+    source: "manual"
+    binds_ac: ["AC6"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_workflow_gateway_effect/test_workflow_receipt_render.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_workflow_gateway_effect tests/unit/delegation/test_omn24874_tenant_overlay_budget_readers.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn27508-terminal-document-settable"
     description: >-
       The setter accepts the terminal writer's whole document and the record it publishes validates as the writer's

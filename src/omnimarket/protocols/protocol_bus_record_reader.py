@@ -45,6 +45,12 @@ class ProtocolBusRecordReader(Protocol):
         """
         ...
 
+    def open_since(
+        self, topics: tuple[str, ...], since: datetime
+    ) -> AbstractAsyncContextManager[ProtocolBusReadSession]:
+        """Open a read of ``topics`` whose first record of each partition is the first one from ``since`` on."""
+        ...
+
     async def read_since(
         self, topic: str, since: datetime
     ) -> tuple[ModelBusRecord, ...]:

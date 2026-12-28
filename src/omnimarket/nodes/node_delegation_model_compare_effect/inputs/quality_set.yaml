@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# The delegation quality set (OMN-27910): ten short tasks, one per task class the delegation gate grades, each with a prompt a
+# small model can answer in a few seconds. The comparison asks every named backend every task, pinned, so the projection holds
+# the same work for each model. The prompts are the ones the lab's own quality runs used.
+tasks:
+  - task_id: code_generation
+    task_type: code_generation
+    prompt: "Write a Python function is_palindrome(s: str) -> bool that ignores case and non-alphanumeric characters. Return only the code."
+  - task_id: complex_reasoning
+    task_type: complex_reasoning
+    prompt: "Explain step by step why a naive recursive Fibonacci function takes exponential time, and how memoization changes the time complexity. Keep it under 150 words."
+  - task_id: document
+    task_type: document
+    prompt: "Write a two-line doc comment for a Python function add(a, b) that returns the sum of two integers."
+  - task_id: planning
+    task_type: planning
+    prompt: "Plan the steps to add a --verbose flag to a small Python command line tool. Give a numbered plan of at most five steps."
+  - task_id: reasoning
+    task_type: reasoning
+    prompt: "A train leaves at 3:15 pm and the trip takes 2 hours 50 minutes. When does it arrive? Explain briefly."
+  - task_id: refactor
+    task_type: refactor
+    prompt: "Refactor this Python function to use a list comprehension and keep its behavior:\n\ndef evens(xs):\n    out = []\n    for x in xs:\n        if x % 2 == 0:\n            out.append(x)\n    return out"
+  - task_id: research
+    task_type: research
+    prompt: "In three sentences, explain what idempotency means for HTTP methods and name two idempotent methods, citing RFC 9110."
+  - task_id: review
+    task_type: review
+    prompt: "Review this Python function for bugs and list the problems in two bullets:\n\ndef avg(xs):\n    return sum(xs) / len(xs)"
+  - task_id: summarization
+    task_type: summarization
+    prompt: "Summarize in one sentence: The team shipped the new search page on Monday. Latency fell from 800 ms to 200 ms. Two bugs were found on Tuesday and fixed the same day."
+  - task_id: test
+    task_type: test
+    prompt: "Write one pytest unit test function for def add(a, b): return a + b. Mark it with @pytest.mark.unit."

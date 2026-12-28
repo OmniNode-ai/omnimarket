@@ -55,6 +55,9 @@ event_bus:
   - onex.evt.omnimarket.host-storage-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.host-storage-requested.v1
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_host_storage_effect.runtime_host_storage --host <host> --command <name> --requested-by <lane>
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful
@@ -69,6 +72,9 @@ descriptor:
 overlay_profiles:
   in_memory: overlays/in_memory.yaml
   real: overlays/subprocess.example.yaml
+# Time bounds (RULING 2026-12-21T12:03:22Z, OMN-28038): a bound the overlay does not name is this default; the overlay and the settings store override one key at a time.
+timeouts:
+  free_bytes_timeout_seconds: 30
 metadata:
   transport_type: kafka
   ticket: OMN-22906

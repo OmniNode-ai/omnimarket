@@ -135,14 +135,14 @@ def _positive_int(value: str) -> int:
 # ModelTrackBConfig.max_tokens is constrained to ge=256; mirror that bound at
 # the argparse boundary so a CLI input error fails fast with a clear message
 # instead of raising as a Pydantic ValidationError deeper in the pipeline.
-_MIN_MAX_TOKENS = 256
+_TOKENS = ModelTrackBConfig.model_fields["max_tokens"]
 
 
 def _max_tokens_int(value: str) -> int:
     """argparse type for --max-tokens; mirrors the model-side ge=256 bound."""
     parsed = int(value)
-    if parsed < _MIN_MAX_TOKENS:
-        msg = f"must be >= {_MIN_MAX_TOKENS} (got {parsed})"
+    if parsed < _TOKENS.metadata[0].ge:
+        msg = f"must be >= {_TOKENS.metadata[0].ge} (got {parsed})"
         raise argparse.ArgumentTypeError(msg)
     return parsed
 
@@ -162,11 +162,9 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         required=True,
         help="OpenAI-compatible endpoint base URL (a deployment fact; no default).",
     )
-    parser.add_argument(
-        "--model-id",
-        required=True,
-    )
-    parser.add_argument("--max-tokens", type=_max_tokens_int, default=4096)
+    parser.add_argument("--model-id", required=True)
+    parser.add_argument("--max-tokens", type=_max_tokens_int, default=_TOKENS.default)
+    parser.add_argument("--timeout-seconds", type=float, required=True)
     return parser.parse_args(argv)
 
 
@@ -187,12 +185,12 @@ async def _main_async(args: argparse.Namespace) -> int:
         print("No findings loaded from input; aborting.", file=sys.stderr)  # noqa: T201
         return 2
 
-    base_url = args.base_url
     config = ModelTrackBConfig(
         repo_name=args.repo_name,
-        base_url=base_url,
+        base_url=args.base_url,
         model_id=args.model_id,
         max_tokens=args.max_tokens,
+        timeout_seconds=args.timeout_seconds,
     )
 
     started = datetime.now(UTC)

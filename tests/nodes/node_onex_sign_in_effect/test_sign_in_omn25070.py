@@ -872,7 +872,14 @@ def test_onex_settings_environment_switches_like_the_account_view(
 def test_onex_settings_keeps_the_five_operator_subcommands() -> None:
     group = _onex_settings()
     assert isinstance(group, click.Group)
-    assert sorted(group.commands) == ["bootstrap-file", "get", "list", "seed", "set"]
+    assert sorted(group.commands) == [
+        "bootstrap-file",
+        "get",
+        "list",
+        "remove",
+        "seed",
+        "set",
+    ]
     result = _run(group, "get", "--help")
     assert result.exit_code == 0, result.output
     assert "Print one declared setting" in result.output

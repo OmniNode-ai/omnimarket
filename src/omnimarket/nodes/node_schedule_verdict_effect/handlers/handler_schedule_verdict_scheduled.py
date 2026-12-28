@@ -21,6 +21,9 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayNotFoundError,
     load_structured_overlay,
 )
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    SETTINGS_UNLOADABLE_ERRORS,
+)
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.handlers.schedule_run_store import get_schedule_run_store
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
@@ -71,7 +74,7 @@ class HandlerScheduleVerdictScheduled:
                 raise NodeOverlayNotFoundError(
                     f"{SCHEDULE_OVERLAY_ID}: the overlay is not a verdict overlay"
                 )
-        except NodeOverlayNotFoundError as exc:
+        except SETTINGS_UNLOADABLE_ERRORS as exc:
             self._refusals.refuse(exc)
             return None
         now = request.now.astimezone(UTC)

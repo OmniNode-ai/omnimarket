@@ -12,7 +12,7 @@
 # Check`, is in no required list: it is not in EXPECTED_EXTERNAL_CONTEXTS in
 # scripts/ci/ci_summary_gate.py, not in ci_summary_external_producers.json, and
 # CI Summary admits the row a head that ran the old pull_request caller still
-# carries through a dated entry in scripts/ci/ci_summary_sweep_exclusions.json.
+# carries as outside_service in the check-modes overlay (OMN-27674).
 #
 # It reads delegation verdicts from lab, stability and customer-surface runs, so
 # a red verdict elsewhere (the M4 C17 customer-surface workflow) put a red row
@@ -27,8 +27,8 @@
 #
 # THE PIN. The reusable is called at a full commit sha, and it checks its own
 # scripts and config out at github.job_workflow_sha, so the YAML and the code it
-# runs are one omnibase_infra commit (the same pinning runtime-rebuild-trigger.yml
-# uses, OMN-18387). The pin is a tag that carries the reusable's push and
+# runs are one omnibase_infra commit (the same pinning rule as
+# OMN-18387). The pin is a tag that carries the reusable's push and
 # schedule branch (omnibase_infra#6054). tests/ci/test_delegation_health_check_caller_omn19451.py
 # replays infra's own fixtures at this pin, so moving it re-proves the check.
 name: Delegation Health Check

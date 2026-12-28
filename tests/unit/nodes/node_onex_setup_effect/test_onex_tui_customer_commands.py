@@ -48,10 +48,12 @@ _CUSTOMER = [
     "/dashboard",
     "/docker",
     "/doctor",
-    # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
+    # AC48: /metering is no longer listed; it prints the numbers.
     # OMN-25070: a person's sign-in, in the places its spec names.
     "/resume",
     "/settings",
+    # Amended 2026-12-24 (OMN-26620 AC220, AC226): /privacy after /settings, /feedback after /help.
+    "/privacy",
     "/theme",
     # Amended 2026-12-08 (OMN-25070 amendment 6, AC33): /update after /theme.
     "/update",
@@ -59,6 +61,7 @@ _CUSTOMER = [
     "/logout",
     "/clear",
     "/help",
+    "/feedback",
     "/quit",
 ]
 

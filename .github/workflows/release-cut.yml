@@ -132,8 +132,10 @@ jobs:
     # in release-on-merge run 34066508864 — AFTER the tag was pushed and 0.4.20
     # was already live on PyPI. The tag push itself does not need this: it
     # authenticates as the App token minted below.
+    # The OIDC id-token permission lets uv exchange the job's OIDC token for PyPI trusted publishing.
     permissions:
       contents: write
+      id-token: write
     outputs:
       version: ${{ steps.tag.outputs.tag }}
       tag_sha: ${{ steps.release_commit.outputs.sha }}
@@ -328,7 +330,8 @@ jobs:
       # idempotent — uv queries the PyPI simple index and skips every file
       # already present, so a retry re-transfers only what is still missing.
       # The loop READS the failure instead of retrying every non-zero exit: a
-      # 4xx (bad token, malformed metadata, rejected filename) is deterministic.
+      # 4xx (rejected credentials, malformed metadata, rejected filename) is deterministic.
+      # Publishing uses PyPI trusted publishing (GitHub OIDC); no token is passed.
       - name: Publish to PyPI
         run: |
           set -uo pipefail
@@ -347,8 +350,8 @@ jobs:
 
           while true; do
             if uv publish \
+              --trusted-publishing always \
               --check-url https://pypi.org/simple/ \
-              --token "$UV_PUBLISH_TOKEN" \
               dist/*.whl dist/*.tar.gz 2>&1 | tee "$publish_log"
             then
               exit 0
@@ -366,8 +369,6 @@ jobs:
             attempt=$((attempt + 1))
             backoff=$((backoff * 3))
           done
-        env:
-          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_TOKEN }}
 
       - name: Generate checksums
         run: sha256sum dist/*.whl dist/*.tar.gz > dist/SHA256SUMS.txt

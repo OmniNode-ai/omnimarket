@@ -27,6 +27,7 @@ from omnimarket.delegation.response_contract_instruction import (
     compose_system_prompt_with_response_contract,
     render_response_contract_instruction,
 )
+from omnimarket.models.model_usage_call_event import ModelUsageCallEvent
 from omnimarket.nodes.node_delegation_orchestrator.handlers import (
     handler_delegation_workflow as workflow_module,
 )
@@ -245,6 +246,10 @@ def test_compliance_repair_preserves_provider_semantics_and_gate_contract() -> N
         )
     )
 
+    # OMN-27474 r6 G5: a run's usage calls ride beside its terminal, on their own topic.
+    terminal_events = [
+        e for e in terminal_events if not isinstance(e, ModelUsageCallEvent)
+    ]
     assert len(terminal_events) == 1
     terminal = terminal_events[0]
     assert isinstance(terminal, ModelDelegationCompleted)

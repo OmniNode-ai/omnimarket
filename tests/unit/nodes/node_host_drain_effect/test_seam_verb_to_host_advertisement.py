@@ -46,7 +46,10 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols import (
 pytestmark = pytest.mark.unit
 
 HOST = "example-host-a"
-WINDOW = 1.2
+WINDOW = 2.0
+# The reader needs two advertisements in the window; a loaded runner stalls the beat loop, so the host beats
+# every 0.1 s and the window holds about twenty beats, not about five.
+BEAT_SECONDS = 0.1
 
 
 class _Reader:
@@ -84,7 +87,7 @@ def _overlay(outputs: str = "0") -> ModelHostDrainOverlay:
 
 @contextmanager
 def _fleet(lanes: list[str] | None) -> Iterator[tuple[SyncBus, EventBusInmemory]]:
-    """A bus on a loop of its own with one serving host that beats every 0.25 s."""
+    """A bus on a loop of its own with one serving host that beats every BEAT_SECONDS."""
     loop = asyncio.new_event_loop()
     ready = threading.Event()
     state: dict[str, object] = {}
@@ -107,7 +110,7 @@ def _fleet(lanes: list[str] | None) -> Iterator[tuple[SyncBus, EventBusInmemory]
         async def beat() -> None:
             while not stop.is_set():
                 await host.advertise_once()
-                await asyncio.sleep(0.25)
+                await asyncio.sleep(BEAT_SECONDS)
 
         task = asyncio.create_task(beat())
         await stop.wait()

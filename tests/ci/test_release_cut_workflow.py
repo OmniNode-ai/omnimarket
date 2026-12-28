@@ -149,7 +149,11 @@ def test_the_release_job_can_actually_create_a_github_release(
     block REPLACES the workflow-level one, so the scope has to be declared on
     this job specifically.
     """
-    assert workflow["jobs"]["release"]["permissions"] == {"contents": "write"}
+    # id-token:write is the OIDC exchange for PyPI trusted publishing.
+    assert workflow["jobs"]["release"]["permissions"] == {
+        "contents": "write",
+        "id-token": "write",
+    }
 
 
 def test_only_the_release_job_elevates_the_workflow_token(

@@ -3,7 +3,6 @@
 # In-memory profile: simulated hosts and commands, nothing leaves the process. Synthetic names only.
 backend: in_memory
 free_bytes_argv: [df, "--output=avail", "-B1", "{path}"]
-free_bytes_timeout_seconds: 30
 commands:
   - name: prune_temp
     argv: [sim-prune, "--temp"]

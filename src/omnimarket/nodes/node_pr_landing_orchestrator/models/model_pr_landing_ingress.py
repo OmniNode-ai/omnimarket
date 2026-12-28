@@ -21,8 +21,8 @@ fields change without this workflow.
 
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Self
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -37,13 +37,19 @@ from omnimarket.events.pr_landing_github.model_pr_landing_github_failed import (
 from omnimarket.events.pr_lifecycle_fix.model_fix_command import (
     ModelPrLifecycleFixCommand,
 )
-from omnimarket.events.pr_state import EnumPrState
+from omnimarket.events.pr_state import EnumPrState, pr_state_event_from_wire
 from omnimarket.models.ci_red_triage import ci_red_repo_slug
+from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_observation import (
     REPOSITORY_PATTERN,
     fill_landing_key,
     landing_key,
 )
+
+if TYPE_CHECKING:
+    from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_workflow_row import (
+        ModelPrLandingInFlight,
+    )
 
 _OP_FIELD = "op"
 
@@ -93,6 +99,14 @@ class ModelPrLandingGithubCompletedIngress(ModelPrLandingGithubCompleted):
 
 class ModelPrLandingGithubFailedIngress(ModelPrLandingGithubFailed):
     """The GitHub landing effect's typed failure (T4, T9)."""
+
+    @property
+    def landing_key(self) -> str:
+        return landing_key(self.repository, self.pr_number)
+
+
+class ModelPrLandingGoalJudgedIngress(ModelPrLandingGoalJudged):
+    """The watcher facts node's goal-scope judgment of one PR (OMN-20866)."""
 
     @property
     def landing_key(self) -> str:
@@ -158,6 +172,40 @@ class ModelPrLandingObservedPrompt(BaseModel):
     head_sha: str = Field(..., description="The head the watcher observed.")
     observed_at: datetime = Field(..., description="When the watcher observed it.")
 
+    digest: str | None = Field(
+        default=None,
+        description="Verified watcher digest for recognizing an active read.",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _verify_digest(cls, value: object) -> object:
+        if not isinstance(value, dict) or "digest" not in value:
+            return value
+        # A partial or redacted observation can still prompt a refresh.
+        try:
+            pr_state_event_from_wire(value)
+        except (ValueError, TypeError):
+            return {**value, "digest": None}
+        return value
+
+    @property
+    def read_detail(self) -> str | None:
+        if not self.digest:
+            return None
+        # The producer excludes the observation time from its digest.
+        return f"watcher:{self.observed_at.astimezone(UTC).isoformat()}:{self.digest}"
+
+    def repeats_read(self, active: ModelPrLandingInFlight | None) -> bool:
+        """Only the original observation can match its still-outstanding GET."""
+        return (
+            active is not None
+            and active.read_id is not None
+            and not active.recovery_uncertain
+            and bool(self.digest)
+            and active.intent.detail == self.read_detail
+        )
+
     @field_validator("observed_at")
     @classmethod
     def _require_timezone(cls, value: datetime) -> datetime:
@@ -183,6 +231,7 @@ PrLandingOrchestratorInput = (
     | ModelPrLandingGithubCompletedIngress
     | ModelPrLandingGithubFailedIngress
     | ModelPrLandingReconcileCommand
+    | ModelPrLandingGoalJudgedIngress
 )
 
 
@@ -191,6 +240,7 @@ __all__: list[str] = [
     "ModelPrLandingCompanionOutcomeIngress",
     "ModelPrLandingGithubCompletedIngress",
     "ModelPrLandingGithubFailedIngress",
+    "ModelPrLandingGoalJudgedIngress",
     "ModelPrLandingMergedIngress",
     "ModelPrLandingObservedPrompt",
     "ModelPrLandingReconcileCommand",

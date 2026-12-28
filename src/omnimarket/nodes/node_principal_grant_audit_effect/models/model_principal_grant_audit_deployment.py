@@ -19,12 +19,16 @@ def _positive_int(value: object, name: str) -> None:
 
 @dataclass(frozen=True, slots=True)
 class ModelPrincipalGrantAuditDeployment:
-    """Paths, names and the timeout of the audit; all relative to registry_root unless absolute."""
+    """Paths, names and the timeout of the audit; all relative to registry_root unless absolute.
+
+    issuer_container is None when no container holds the broker identity: the audit then reads it from its own
+    environment (a pod on the lab cluster, OMN-24239).
+    """
 
     infra_checkout: str
     script: str
     grants_file: str
-    issuer_container: str
+    issuer_container: str | None
     overlay_source: str
     ledger_file: str
     role: str
@@ -35,10 +39,11 @@ class ModelPrincipalGrantAuditDeployment:
             "infra_checkout",
             "script",
             "grants_file",
-            "issuer_container",
             "overlay_source",
             "ledger_file",
             "role",
         ):
             _nonblank(getattr(self, name), name)
+        if self.issuer_container is not None:
+            _nonblank(self.issuer_container, "issuer_container")
         _positive_int(self.timeout_seconds, "timeout_seconds")

@@ -347,13 +347,21 @@ async def test_handoff_review_status_on_another_head_is_refused() -> None:
     await _assert_refused(cid, run, E.REVIEW_STATUS_OTHER_HEAD)
 
 
+@chain_obligation("error:accepted>evaluated_ci_red")
+async def test_handoff_of_a_head_the_watcher_reads_red_is_refused() -> None:
+    cid, run = await _refused_on_observation(
+        ci_verdict="RED", red_contexts=["CI Summary", "Coverage Sweep Gate"]
+    )
+    await _assert_refused(cid, run, E.CI_RED)
+
+
 @chain_obligation("error:accepted>evaluated_repo-out-of-landing-scope")
 async def test_repository_outside_the_landing_scope_is_refused() -> None:
     cid = b.new_cid()
     run = await b.drive(
         [],
         [(b.request(cid), cid)],
-        landing_scope=ModelPrHandoffLandingScopeReading(repos=("acme-gadgets",)),
+        landing_scope=ModelPrHandoffLandingScopeReading(scope=b.landing_scope(b.REPO)),
     )
     assert_error_chain(
         run.events,

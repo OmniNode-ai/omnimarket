@@ -28,7 +28,7 @@ from omnimarket.nodes.node_host_drift_owner_dispatch_effect.runtime_host_drift_o
     build_handler,
 )
 
-from .support import NODE, item, rig
+from .support import NODE, causes, item, rig
 
 pytestmark = pytest.mark.unit
 
@@ -51,7 +51,7 @@ def test_a_refused_placement_is_a_failed_lane_that_is_not_recorded_and_is_retrie
     r.runner.refuse = None
     retry = r.handler.handle(ModelDriftOwnerRequest(dry_run=False))
     assert [x.started for x in retry.lanes] == [True]
-    assert set(r.record.record) == {CAUSE}
+    assert causes(r.record.record) == {CAUSE}
 
 
 def test_an_excluded_kind_and_an_excluded_key_render_no_row() -> None:

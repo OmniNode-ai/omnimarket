@@ -5,6 +5,7 @@
         "ModelRoutingIntent",
         "ModelInferenceIntent",
         "ModelQualityGateIntent",
+        "ModelUsageCallEvent",
         "ModelDelegationFailed"
       ],
       "expected_states": [
@@ -28,6 +29,7 @@
         "ModelRoutingIntent",
         "ModelInferenceIntent",
         "ModelQualityGateIntent",
+        "ModelUsageCallEvent",
         "ModelDelegationFailed",
         "ModelDelegationTerminalFailedRoutedV2"
       ],
@@ -183,6 +185,7 @@
         "ModelInferenceIntent",
         "ModelQualityGateIntent",
         "ModelRoutingIntent",
+        "ModelUsageCallEvent",
         "ModelDelegationCompleted"
       ],
       "expected_states": [
@@ -206,6 +209,7 @@
         "ModelRoutingIntent",
         "ModelInferenceIntent",
         "ModelQualityGateIntent",
+        "ModelUsageCallEvent",
         "ModelDelegationCompleted",
         "ModelDelegationTerminalCompletedV2"
       ],

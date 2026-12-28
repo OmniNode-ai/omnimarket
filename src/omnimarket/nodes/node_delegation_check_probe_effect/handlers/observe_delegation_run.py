@@ -15,7 +15,7 @@ import ipaddress
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final
 
 #: The distributions a delegation imports; each must have come from the package index.
@@ -36,6 +36,7 @@ TOKEN_COUNTERS: Final[tuple[str, ...]] = (
 KIND_RESPONDER: Final = "model"
 KIND_EXTERNAL: Final = "external"
 KIND_NAME_LOOKUP: Final = "name_lookup"
+KIND_ACCOUNT_LOOKUP: Final = "account_lookup"
 
 _INET_RE: Final = re.compile(
     r"sa_family=AF_INET, sin_port=htons\((?P<port>\d+)\), "
@@ -47,6 +48,10 @@ _INET6_RE: Final = re.compile(
 )
 _UNIX_RE: Final = re.compile(r'sa_family=AF_UNIX, sun_path=@?"(?P<path>[^"]*)"')
 _FAMILY_RE: Final = re.compile(r"sa_family=(?P<family>AF_[A-Z0-9]+)")
+# glibc connects to nscd before it reads ANY database; the file the same thread opens next says which one it asked for.
+_NSS_OPEN_RE: Final = re.compile(
+    r'openat\(AT_FDCWD, "/etc/(?P<db>passwd|group|hosts|host\.conf|resolv\.conf)"'
+)
 
 
 @dataclass(frozen=True)
@@ -107,9 +112,20 @@ def classify(
 def parse_connects(
     strace_text: str, *, model_host: str, model_port: int
 ) -> tuple[Connect, ...]:
-    """Every connect() of a ``strace -f -e trace=connect`` log, classified; ``resumed`` lines carry no address and are skipped."""
+    """Every connect() of a ``strace -f -e trace=connect[,openat]`` log, classified; ``resumed`` lines carry no address.
+
+    An unanswered nscd connect whose thread next opens the account or group file was an account lookup, not a name
+    lookup. A trace without ``openat`` lines cannot tell the two apart, so it keeps them name lookups.
+    """
     connects: list[Connect] = []
+    asked: dict[str, list[int]] = {}  # thread -> nscd connects not yet explained
     for line in strace_text.splitlines():
+        thread = line.split(" ", 1)[0]
+        if (opened := _NSS_OPEN_RE.search(line)) is not None:
+            waiting = asked.pop(thread, [])
+            for at in waiting if opened.group("db") in ("passwd", "group") else []:
+                connects[at] = replace(connects[at], kind=KIND_ACCOUNT_LOOKUP)
+            continue
         if "connect(" not in line or "resumed>" in line:
             continue
         family_match = _FAMILY_RE.search(line)
@@ -130,6 +146,10 @@ def parse_connects(
         kind = classify(
             family, host, port, path, model_host=model_host, model_port=model_port
         )
+        if kind == KIND_NAME_LOOKUP and unix and not line.endswith(" = 0"):
+            asked.setdefault(thread, []).append(len(connects))
+        else:
+            asked.pop(thread, None)
         connects.append(Connect(family, host, port, path, kind))
     return tuple(connects)
 

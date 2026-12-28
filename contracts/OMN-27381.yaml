@@ -6,7 +6,7 @@ title: "The pool snapshot keeps the last good open claims when one read times ou
 summary: >-
   One TimeoutExpired on the open-claims read keeps the previous record's per-host open claims (while that record is
   inside the freshness bound) and still writes the snapshot record.
-delivers: ["AC1"]
+delivers: ["AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,6 +17,13 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: a test where one TimeoutExpired on the open-claims read still writes a snapshot record built from the last good open claims -- falsifier: uv run pytest on the new pool snapshot timeout test fails when the record is skipped"
+  - id: "req-omn27381-fill-prepare-ledger-timeout"
+    statement: >-
+      One unanswered ledger read in the fill pod's prepare step is asked again, and a read that stays unanswered ends
+      the step named and bounded with no line leased.
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: a lab fill pass whose ledger read times out in prepare reads again inside its deadline, or ends with the slow read named and its lease released, and never fails every line of the pass -- falsifier: uv run pytest -q -k fill_prepare_ledger_timeout fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -54,4 +61,16 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27381 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_host_pool_snapshot_effect/test_open_claims_lanes_source.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27381-fill-prepare-ledger-timeout"
+    description: >-
+      A timed-out first mirror read is asked again; one that stays unanswered ends exit 1 after three reads with the
+      page, its start and the slowest read named; other refusals and a resumed mirror ask once. The prepare step runs
+      before the pass leases any line, so no lease is held.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_work_ledger_host_mirror_effect/test_omn27381_fill_prepare_ledger_timeout.py -q --no-cov -k fill_prepare_ledger_timeout"
         cwd: "."

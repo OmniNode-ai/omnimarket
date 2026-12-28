@@ -43,7 +43,7 @@ sources:
     overlay: DELEGATION_ROUTING_TIERS_PATH pin, then the node_delegation_routing_reducer node overlay
     resolution_sites:
       - "src/omnimarket/handlers/routing/routing_tiers_path.py:resolve_path_config(ROUTING_TIERS_PATH_ENV_KEY)"
-      - "src/omnimarket/handlers/routing/routing_tiers_path.py:find_node_overlay(ROUTING_TIERS_OVERLAY_NODE)"
+      - "src/omnimarket/handlers/routing/routing_tiers_path.py:find_process_declared_overlay(ROUTING_TIERS_OVERLAY_NODE)"
     precedence:
       probe: routing_tiers_ladder
   - id: harness_routing_overlay
@@ -52,7 +52,7 @@ sources:
     packaged_defaults: []
     overlay: the delegation_routing document under the first ONEX_SKILL_OVERLAY_ROOTS root that holds one (the overlay store, OMN-23826), then DELEGATION_ROUTING_OVERLAY_PATH; neither resolves to the empty overlay, with no packaged file
     resolution_sites:
-      - "src/omnimarket/handlers/routing/routing_tiers_path.py:find_node_overlay(ROUTING_OVERLAY_STORE_ID)"
+      - "src/omnimarket/handlers/routing/routing_tiers_path.py:find_process_declared_overlay(ROUTING_OVERLAY_STORE_ID)"
       - "src/omnimarket/handlers/routing/routing_tiers_path.py:resolve_optional_path_config(DELEGATION_ROUTING_OVERLAY_PATH_ENV_KEY)"
     precedence:
       probe: harness_routing_overlay
@@ -185,8 +185,6 @@ not_routing_resolution_sites:
     reason: finds the overlay file of the seam deadline probe to pin its root in the installed unit; the overlay holds the deadline schedule and chooses no backend, model or tier
   - site: "src/omnimarket/nodes/node_host_reading_effect/runtime_host_reading.py:find_node_overlay(NODE_NAME)"
     reason: finds the overlay file of the host readings to pin its root in the installed unit; the overlay holds probe thresholds and host environments and chooses no backend, model or tier
-  - site: "src/omnimarket/nodes/node_reading_writer_effect/adapters/landing_adapters.py:resolve_setting(PR_STATE_NODE)"
-    reason: reads the projection_api_url of the pr_state read node overlay to find the projection address; it is an address and chooses no backend, model, tier or provider
   - site: "src/omnimarket/nodes/node_dev_deploy_reading_effect/runtime_dev_deploy_reading.py:find_node_overlay(NODE_NAME)"
     reason: finds the overlay file of the dev deploy reading to pin its root in the installed unit; the overlay holds the receipt lane, merge globs, probe endpoints and schedule and chooses no backend, model or tier
   - site: "src/omnimarket/nodes/node_pilot_measurement_effect/runtime_pilot_measurement.py:find_node_overlay(NODE_NAME)"
@@ -207,7 +205,7 @@ not_routing_resolution_sites:
     reason: the policy of a remote lane's typed needs cell and report text (the action set, the target pattern, the report length and the outcomes that must carry a cell); it reads a closing message and chooses no backend, model, tier or provider
   - site: "src/omnimarket/nodes/node_machine_grant_role_compute/handlers/handler_machine_grant_role.py:find_node_overlay(overlay_id())"
     reason: the developer.principal overlay, read to find which machine principals hold a broker grant role; it decides broker grants and chooses no backend, model or tier
-  - site: "src/omnimarket/nodes/node_dod_closeout_sweep_compute/handlers/closer_scope_overlay.py:resolve_overlay_file(NODE_NAME)"
+  - site: "src/omnimarket/handlers/declared_repositories.py:resolve_overlay_file(NODE_NAME)"
     reason: reads the closeout scope overlay, the ranking rules, reserve and caps of the ticket closer's bundle; it ranks tickets and chooses no backend, model, tier or provider
   - site: "src/omnimarket/nodes/node_question_guard_compute/overlay.py:find_node_overlay(OVERLAY_ID)"
     reason: the rule data and bus transport of a guard that refuses a question a ruling in force answers; it chooses no backend, model or tier
@@ -225,8 +223,6 @@ not_routing_resolution_sites:
     reason: adds protected compose projects, container names and verbs to a guard that refuses a dev runtime container mutation; it chooses no backend, model or tier
   - site: "src/omnimarket/nodes/node_landing_worker_engine_compute/overlay.py:find_node_overlay(OVERLAY_ID)"
     reason: tells whether the landing_worker_engine overlay is present before it turns the Codex worker routes of a PR-landing worker off; it picks no backend, model or tier for delegated work
-  - site: "src/omnimarket/handlers/execution_budget_overlay.py:find_node_overlay(EXECUTION_BUDGET_OVERLAY_ID)"
-    reason: a site's per-class execution time limit; it bounds how long a delegation may run and chooses no backend, model or tier
   - site: "src/omnimarket/nodes/node_idle_slot_fill_effect/handlers/ruling_live_checks.py:find_node_overlay('node_review_voters_overlay_compute')"
     reason: observes the currently declared required review voter identities to report ruling drift; it never invokes a voter, chooses an inference route or changes the roster
   - site: "src/omnimarket/delegation/content_grounding.py:resolve_path_config(_CONTRACT_PATH_CONFIG_KEY)"
@@ -237,10 +233,6 @@ not_routing_resolution_sites:
     reason: provider protocol directives such as the no-think flag change how a request is shaped, not where it goes
   - site: "src/omnimarket/nodes/node_data_flow_sweep/lane_target.py:resolve_setting(_NODE_NAME)"
     reason: the runtime host a sweep probes; a probe target, not a route for delegated work
-  - site: "src/omnimarket/nodes/node_database_sweep/handlers/handler_database_sweep.py:resolve_setting(_NODE_NAME)"
-    reason: the runtime host a sweep probes; a probe target, not a route for delegated work
-  - site: "src/omnimarket/nodes/node_pr_state_read_effect/cli.py:resolve_setting(_NODE_NAME)"
-    reason: the projection API address the pr-state command reads from; a read target, not a route for delegated work
   - site: "src/omnimarket/nodes/node_model_setup_effect/handlers/handler_model_setup.py:resolve_setting(DEFAULT_MODEL_NODE)"
     reason: the model onboarding offers to register on a customer's own key; it is checked against the key's list and stored as the customer's choice, and the stored model, not this value, selects the delegation route
   - site: "src/omnimarket/nodes/node_model_setup_effect/handlers/handler_model_setup.py:load_node_overlay(DEFAULT_MODEL_NODE)"

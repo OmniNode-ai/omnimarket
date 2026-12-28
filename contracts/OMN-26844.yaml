@@ -6,7 +6,7 @@ summary: node_mcp_server_effect dispatches an admitted tools/call through a swap
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers: [AC1, AC2, AC3, AC4, AC5]
+delivers: [AC1]
 requirements:
   - id: req-omn26844-bus-dispatch
     statement: "An admitted tools/call is published on the owning node's command topic with the server's correlation id and a deadline, and ends in exactly one result: the typed reply, the node's failure text, or a timeout."
@@ -37,6 +37,13 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_mcp_server_effect/test_handler_mcp_tool_call_dispatch_omn26844.py -q -p no:cacheprovider -k 'completed_reply or failed_reply or late_reply or mount_hooks'"
+  - id: "dod-omn26844-mounted-tools-call-over-the-bus"
+    description: "tools/call on the mounted server, built from the contract's resolved dependencies over the in-memory bus, returns the typed output, the failed reply's text, or the timeout text"
+    source: "manual"
+    binds_ac: [AC1]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_mcp_server_effect/test_mounted_tools_call_bus_omn26844.py -q -p no:cacheprovider"
   - id: "dod-omn26844-envelope-deadline-access-class"
     description: "The published envelope carries the correlation id and a deadline; a timed-out write or destructive call says the outcome is unknown, a read does not"
     source: "manual"

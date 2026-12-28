@@ -15,6 +15,9 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.models.model_contract_section_layering import (
+    lay_contract_section_under,
+)
 from omnimarket.models.model_lab_work_unit import MAX_TIMEOUT_SECONDS, WorkKind
 from omnimarket.models.schedule_trigger.model_schedule_trigger import (
     ModelScheduleDeclaration,
@@ -82,6 +85,14 @@ class ModelHostDriftOrchestratorOverlay(ModelScheduleDeclaration):
     lab_work: ModelHostDriftLabWork
     check: ModelHostDriftCheck
     hosts: Annotated[tuple[ModelHostDriftHostRow, ...], Field(min_length=1)]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _contract_timeouts(cls, data: object) -> object:
+        """The result bound is the node contract's ``timeouts`` unless the overlay names it."""
+        return lay_contract_section_under(
+            "node_host_drift_orchestrator", "timeouts", data
+        )
 
     @model_validator(mode="after")
     def _hosts_unique(self) -> ModelHostDriftOrchestratorOverlay:

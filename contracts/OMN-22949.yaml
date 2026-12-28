@@ -3,6 +3,8 @@ ticket_id: OMN-22949
 title: Group 7 closes to public repositories, and the scan and the readback name a group-7 label and a public-repository run
 summary: >-
   The workflow routing scan takes the group-7 labels from its caller (the private overlay home, none is named here) and counts every job of a public repository that selects one, directly, through a seam variable value or through a reusable-workflow callee. The runner-group exposure reading gains a sixth subject, g7_public_repository_jobs, which is NOT WORKING while a run on the group belongs to a public repository whatever its event, and UNKNOWN while a run did not say whether its repository is private. The GitHub group source now reads the run's repository private flag.
+delivers:
+  - AC4
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -15,6 +17,10 @@ requirements:
         statement: "AC1: no workflow of a public repository names a group-7 label -- falsifier: uv run pytest src/omnimarket/nodes/node_workflow_routing_scan_compute -q -k no_group7_label"
       - id: AC2
         statement: "AC2: after the group command, the group reads allows_public_repositories false and no run is in progress or queued on a group-7 runner for a public repository -- falsifier: uv run pytest tests/unit/test_group7_drain_readback.py -q"
+      - id: AC3
+        statement: "AC3: no workflow of omnimarket names a self-hosted or omnibase- runner label on a job that runs for a pull request or a merge, and the routing scan pins it -- falsifier: uv run pytest tests/nodes/node_workflow_routing_scan_compute -q -k public_repo_no_self_hosted fails at the merge base"
+      - id: AC4
+        statement: "AC4: no scheduled workflow of a public repository resolves its runner to a self-hosted label, a repository or organisation variable that holds one included; each such workflow runs on a GitHub-hosted runner or is removed -- falsifier: uv run pytest tests/nodes/node_workflow_routing_scan_compute -q -k scheduled_public_self_hosted, failing at the merge base"
 evidence_requirements:
   - kind: tests
     description: >-
@@ -44,6 +50,29 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/test_group7_drain_readback.py -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn22949-ac3-public-repo-no-self-hosted
+    description: >-
+      The routing scan over this repository's workflow files, with the called reusable workflow of the rebuild trigger beside it, reports no job that runs for a pull request or a merge and names self-hosted or omnibase-ci; a planted pull-request job and a planted caller of the fleet callee are reported, a scheduled job is not. At the merge base the first test fails on pr-merged-publisher.yml and runtime-rebuild-trigger.yml.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_workflow_routing_scan_compute -q -n 0 --no-cov -k public_repo_no_self_hosted
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn22949-ac4-scheduled-public-self-hosted
+    description: >-
+      The routing scan over this repository's workflow files, with each cross-repository reusable a scheduled workflow calls
+      declared beside it, reports no scheduled job that is not shown hosted; planted lab labels, a runner group, a variable
+      holding a lab label, an unread variable and an unread callee are each refused. At the merge base the scan result has no
+      scheduled_public_self_hosted field and every selected test fails.
+    source: manual
+    binds_ac:
+      - AC4
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_workflow_routing_scan_compute -q -n 0 --no-cov -k scheduled_public_self_hosted
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn22949-integration-proof
     description: >-

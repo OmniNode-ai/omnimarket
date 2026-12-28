@@ -45,6 +45,13 @@ descriptor:
 
 # Started by one caller outside the bus: the production deploy workflow's sync job, dispatched by a
 # person from the deploy branch. on_demand names that command; there is no command_topic.
+lab_proof_surface:
+  runs_by: workflow
+  reason: "The production deploy workflow runs the node's own module as its gated sync step (deploy-onex-prod.yml, \"Gate, then sync prod-runtime\"); the node subscribes to no topic, so no runtime consumes or logs it."
+  substitute_proof:
+    how: "The node's own unit tests at the change's exact head, plus the deploy run's recorded sync result for that revision read back from the workflow log"
+    host_classes: [lab]
+
 runtime_dispatch:
   on_demand:
     command: >-

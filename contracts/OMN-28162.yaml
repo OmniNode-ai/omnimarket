@@ -1,0 +1,77 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: "1.0.0"
+ticket_id: OMN-28162
+title: "The disk watermark pages on a local-time unit timestamp and on a quoted project path"
+summary: The dead cleanup unit check read a systemd timestamp printed in the host's local zone as UTC, and kept the quotes of a quoted --project path. On a lab host outside UTC the disk watermark named its own running unit, and a unit whose project directory exists, and exited 2 with every volume below its page mark.
+delivers: [AC4, AC5, AC6]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28162-false-dead-units
+    statement: A healthy cleanup unit is not named dead because of the host's time zone or the quoting of its ExecStart.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a systemd timestamp that names a non-UTC zone is read in that zone -- falsifier: uv run pytest tests -k cleanup_unit_local_time fails when the zone is ignored"
+      - id: AC2
+        statement: "AC2: a quoted --project path is checked without its quotes -- falsifier: uv run pytest tests -k cleanup_unit_quoted_project fails when the quotes are kept"
+  - id: req-omn28162-one-reading-per-host-and-volume
+    statement: A host reading carries only what that host read, names the mount its free disk was read on, and a disk refusal names the volume, its free space, the need and the setting.
+    acceptance:
+      - id: AC4
+        statement: "AC4: a canary whose pinned host the placement refused, and which ran on another host, is never written as the pinned host's reading -- falsifier: uv run pytest tests/unit/nodes/node_host_reading_effect -k fell_through fails when the other host's result is filed under the pinned host"
+      - id: AC5
+        statement: "AC5: the free disk in a host reading row names the mount it was read on -- falsifier: uv run pytest tests/unit/nodes/node_host_reading_effect -k names_the_volume fails when the row carries a figure with no mount"
+      - id: AC6
+        statement: "AC6: a placement refusal for the disk watermark names the volume, its free space, the space needed and the setting that holds the limit -- falsifier: uv run pytest tests/nodes/node_lab_work_unit_effect -k refusal_names_the_volume fails when the refusal says only that a volume is past its mark"
+evidence_requirements:
+  - kind: tests
+    description: The two added cases fail at the merge base.
+    command: uv run pytest tests/nodes/node_cleanup_unit_liveness_effect -q --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28162-local-time
+    description: A unit that started a minute ago on a host in US Eastern time is not activating past a ten minute timeout, and one that started an hour ago is.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_cleanup_unit_liveness_effect/test_cleanup_unit_liveness.py -k cleanup_unit_local_time -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28162-quoted-project
+    description: A quoted --project path that exists is not missing, and a quoted one that is gone still is.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_cleanup_unit_liveness_effect/test_cleanup_unit_liveness.py -k cleanup_unit_quoted_project -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28162-canary-other-host
+    description: A canary the placement moved to another host leaves the pinned host busy with the refusal and no figures, and a typed host names its mount.
+    source: manual
+    binds_ac: [AC4, AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_host_reading_effect/test_probe_host_canary.py -k "fell_through or names_the_volume" -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28162-refusal-names-volume
+    description: The disk watermark refusal names the volume, its free space, the need and the setting.
+    source: manual
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lab_work_unit_effect/test_disk_watermark_placement_omn23390.py -k refusal_names_the_volume -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28162-integration-proof
+    description: On the lab host named by LAB_HOST, the last scheduled disk watermark run exited 0, so it named neither itself nor a unit with a quoted project path dead. It reads that host's service manager, which a hosted runner cannot, so only the local Done gate runs it and it binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: ssh "$LAB_HOST" systemctl --user show onex-disk-watermark.service -p ExecMainStatus | grep -qx ExecMainStatus=0
+        cwd: .

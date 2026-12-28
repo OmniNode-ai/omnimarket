@@ -36,6 +36,7 @@ from omnimarket.models.pr_handoff import (
     ModelPrHandoffDecisionRequest,
     ModelPrHandoffFailed,
     ModelPrHandoffHandedOff,
+    ModelPrHandoffLandingScopeOverlay,
     ModelPrHandoffLedgerAppendCommand,
     ModelPrHandoffLedgerAppended,
     ModelPrHandoffRequested,
@@ -75,6 +76,7 @@ TRANSITIONS: Mapping[tuple[str, str], str] = {
     ("WAITING", "evaluated_review_status_missing"): "REFUSED",
     ("WAITING", "evaluated_review_status_failing"): "REFUSED",
     ("WAITING", "evaluated_review_status_other_head"): "REFUSED",
+    ("WAITING", "evaluated_ci_red"): "REFUSED",
     ("WAITING", "evaluated_held"): "REFUSED",
     ("WAITING", "evaluated_withheld"): "REFUSED",
     ("WAITING", "evaluated_pr_not_open"): "REFUSED",
@@ -151,7 +153,7 @@ class PrHandoffPorts:
     review_status: ProtocolPrHandoffReviewStatusReader = field(
         default_factory=NoReviewStatus
     )
-    landing_scope: tuple[str, ...] | None = None
+    landing_scope: ModelPrHandoffLandingScopeOverlay | None = None
     landing_scope_problem: str | None = None
 
 

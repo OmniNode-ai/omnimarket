@@ -76,6 +76,9 @@ config:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.platform-readiness-start.v1
+  on_demand:
+    command: uv run onex node node_platform_readiness --input <request.json>
+    owner: OmniNode Platform Team
 
 # SOW Phase 2 topics the readiness dimension PROBES for broker presence. The node
 # never consumes or publishes them, so they are not event_bus subscriptions; the

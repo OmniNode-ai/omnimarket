@@ -98,6 +98,15 @@ class ModelProfileUnit(_Frozen):
     comment: str = ""
 
 
+class ModelProfileLimitUnit(_Frozen):
+    """One systemd unit whose live limits must be the ones its merged unit file declares."""
+
+    unit: str
+    declared_path: str = Field(
+        description="the merged unit file on the host; relative to the registry root via $OMNI_HOME/"
+    )
+
+
 class ModelProfileLiveness(_Frozen):
     rows_target: str = Field(
         description="file the host's derived liveness rows are written to"
@@ -123,11 +132,22 @@ class ModelHostProfile(_Frozen):
         default=(),
         description="systemd units the host carries besides its liveness units",
     )
+    limit_units: tuple[ModelProfileLimitUnit, ...] = Field(
+        default=(),
+        description="units whose live limits are read back against their merged unit file",
+    )
     watcher_serve_host: str | None = Field(
         default=None,
         description=(
             "the one setting naming the host that serves the PR watcher; a host that does not carry the serve unit "
             "carries the pr-watcher-state-sync unit that copies the watcher state from it"
+        ),
+    )
+    watcher_venv: str | None = Field(
+        default=None,
+        description=(
+            "the virtual environment the PR watcher runs from, absolute or via $OMNI_HOME/; the drift check reports "
+            "a half installed package in it"
         ),
     )
     clones: tuple[ModelProfileClone, ...]
@@ -205,6 +225,8 @@ class EnumDriftKind(StrEnum):
     UNDECLARED_UNIT = "undeclared_unit"
     SESSION_HOOKS_STALE = "session_hooks_stale"
     STALE_WATCHER_STATE = "stale_watcher_state"
+    UNIT_LIMIT_DIFFERS = "unit_limit_differs"
+    DAMAGED_PACKAGE = "damaged_package"
 
 
 class ModelClaudeSession(_Frozen):
@@ -228,6 +250,10 @@ class ModelHostMeasurement(_Frozen):
     present_venvs: tuple[str, ...] = Field(
         description="resolved venv paths with an interpreter"
     )
+    damaged_packages: tuple[str, ...] = Field(
+        default=(),
+        description="install records of the watcher's environment that lack METADATA or RECORD, one line each",
+    )
     workroot_present: bool = False
     prepush_rows: dict[str, tuple[str, ...]] = Field(
         default_factory=dict, description="rows found per declared target file"
@@ -248,6 +274,14 @@ class ModelHostMeasurement(_Frozen):
     )
     overlay_clone_dirty: bool = Field(
         default=False, description="a tracked file of the overlay clone is edited"
+    )
+    declared_limits: dict[str, dict[str, str]] = Field(
+        default_factory=dict,
+        description="per limit unit, the limits its merged unit file declares, in systemd's own spelling",
+    )
+    live_limits: dict[str, dict[str, str]] = Field(
+        default_factory=dict,
+        description="per limit unit, the limits systemd reports for it",
     )
     claude_sessions: tuple[ModelClaudeSession, ...] = Field(
         default=(), description="running claude sessions (pid, start time)"

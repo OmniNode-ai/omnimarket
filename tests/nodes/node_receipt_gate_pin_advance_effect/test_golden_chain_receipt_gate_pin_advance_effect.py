@@ -53,6 +53,7 @@ from omnimarket.nodes.node_receipt_gate_pin_advance_compute.models import (
 )
 from omnimarket.nodes.node_receipt_gate_pin_advance_effect.adapters.git_core_tag_source import (
     GitCloneCoreTagSource,
+    GitCloneNewestDevTagSource,
 )
 from omnimarket.nodes.node_receipt_gate_pin_advance_effect.adapters.github_pin_repository import (
     GithubPinRepository,
@@ -69,9 +70,11 @@ from omnimarket.nodes.node_receipt_gate_pin_advance_effect.models import (
     EnumPinAdvanceMode,
     EnumPinPrOutcome,
     ModelDevMergeTagEvent,
+    ModelLoadedPinPolicy,
     ModelReceiptGatePinAdvanceCompleted,
 )
 from omnimarket.nodes.node_receipt_gate_pin_advance_effect.policy_source import (
+    load_contract_pin_policy,
     load_pin_policy,
 )
 from omnimarket.nodes.node_receipt_gate_pin_advance_effect.protocols import (
@@ -120,6 +123,30 @@ class FakeTags:
         return self.tags
 
 
+VERIFIER_OLD = "dev-20261016000000-000000000001"
+VERIFIER_NEW = "dev-20261101000000-000000000002"
+
+
+def _verifier_tag(*_: object) -> str:
+    return VERIFIER_NEW
+
+
+class FakeStore:
+    """The settings store holding the given document of the private callers."""
+
+    def __init__(self, document: dict[str, object] | None = None) -> None:
+        self.document = document
+
+    async def read_current(self, overlay_id: str) -> dict[str, object] | None:
+        return None if self.document is None else {"document": self.document}
+
+
+def _loader(
+    document: dict[str, object] | None = None,
+) -> Callable[[], ModelLoadedPinPolicy]:
+    return lambda: load_pin_policy(store=FakeStore(document), environ={})
+
+
 class FakeRepository:
     """Every caller pinned at ``pinned``; records what was published."""
 
@@ -151,6 +178,14 @@ class FakeRepository:
             else:
                 line = f'RECEIPT_GATE_PIN_{"TAG" if site.ref_form.value == "tag" else "SHA"} = "{ref}"\n'
                 files[site.path] = files.get(site.path, "") + line
+        for site in caller.verifier_pin_sites:
+            if site.path == WORKFLOW:
+                files[site.path] += f"      verifier-tag: {VERIFIER_OLD}\n"
+            else:
+                files[site.path] = files.get(site.path, "") + (
+                    f'_VERIFIER_TAG = "{VERIFIER_OLD}"\n'
+                    f'VERIFIER_TAG = "{VERIFIER_OLD}"\n'
+                )
         return ModelCallerSnapshot(
             repository=caller.repository, base_head_sha=HEAD, files=files
         )
@@ -217,6 +252,8 @@ def _handler(
         tag_source=tags,
         repository=repository,
         pr_opener=opener,
+        verifier_tag_reader=_verifier_tag,
+        policy_loader=_loader(),
         clock=clock,
     )
     return handler, repository, opener, tags
@@ -251,7 +288,7 @@ def test_a_stale_pin_opens_one_pull_request_per_caller_each_with_one_commit() ->
     assert done.disposition is EnumPinAdvanceDisposition.ADVANCED
     assert done.newest_tag == NEW.tag
     assert {r.outcome for r in done.results} == {EnumPinPrOutcome.OPENED}
-    assert len(done.results) == len(handler._policy.callers) == 6
+    assert len(done.results) == len(load_contract_pin_policy().callers) == 6
     assert len(repository.published) == len(opener.opened) == 6
     by_repo = {repo: edits for repo, _, _, edits in repository.published}
     market = {e.path: e.new_text for e in by_repo["OmniNode-ai/omnimarket"]}
@@ -483,7 +520,7 @@ def test_rest_repository_reuses_an_existing_branch_without_writing() -> None:
 def test_rest_repository_reads_the_files_at_the_base_head_and_skips_a_missing_one() -> (
     None
 ):
-    caller = load_pin_policy().callers[1]
+    caller = load_contract_pin_policy().callers[1]
     encoded = base64.b64encode(b"pin text\n").decode()
     workflow_path = caller.pin_sites[0].path
     transport = RecordingTransport(
@@ -524,16 +561,19 @@ def test_the_opener_sends_the_write_nodes_pr_create_command() -> None:
         }
 
     handler, repository, _, _ = _handler()
-    snapshot = repository.read_snapshot(handler._policy.callers[2])
+    snapshot = repository.read_snapshot(load_contract_pin_policy().callers[2])
     from omnimarket.nodes.node_receipt_gate_pin_advance_compute.models import (
         ModelReceiptGatePinAdvanceRequest,
     )
 
     plan = handler._planner.handle(
         ModelReceiptGatePinAdvanceRequest(
-            policy=handler._policy,
+            policy=load_contract_pin_policy(),
             core_tags=(OLD, NEW),
-            callers=tuple(repository.read_snapshot(c) for c in handler._policy.callers),
+            callers=tuple(
+                repository.read_snapshot(c) for c in load_contract_pin_policy().callers
+            ),
+            newest_verifier_tag=VERIFIER_NEW,
         )
     ).plans[2]
     assert snapshot.repository == plan.repository
@@ -668,3 +708,63 @@ def test_a_dry_run_and_an_ignored_tag_emit_no_outcome() -> None:
     _, ignored = _outcomes(_handler()[0], _event(repo="OmniNode-ai/omnimarket"))
     _, current = _outcomes(_handler(NEW)[0], _event())
     assert dry == ignored == current == ()
+
+
+def test_completed_event_says_the_private_callers_setting_is_absent() -> None:
+    handler, repository, _, _ = _handler()
+    completed = asyncio.run(handler.advance(_event()))
+    assert "private_callers is absent" in completed.private_callers_note
+    workflow = {
+        edit.path: edit.new_text
+        for name, _, _, edits in repository.published
+        if name == "OmniNode-ai/omnimarket"
+        for edit in edits
+    }[WORKFLOW]
+    assert f"verifier-tag: {VERIFIER_NEW}" in workflow
+
+
+def test_a_stored_private_caller_gets_its_own_pull_request() -> None:
+    private = "example-org/private-alpha"
+    caller = {
+        "repository": private,
+        "base_branch": "main",
+        "pin_sites": [
+            {
+                "path": WORKFLOW,
+                "pattern": r"receipt-gate\.yml@(?P<ref>dev-\d{14}-[0-9a-f]{12})",
+                "ref_form": "tag",
+            }
+        ],
+        "verifier_pin_sites": [
+            {
+                "path": WORKFLOW,
+                "pattern": r"^\s*verifier-tag: (?P<ref>dev-\d{14}-[0-9a-f]{12})$",
+                "ref_form": "tag",
+            }
+        ],
+    }
+    handler, repository, _, _ = _handler()
+    handler._policy_loader = _loader({"private_callers": [caller]})
+    completed = asyncio.run(handler.advance(_event()))
+    assert completed.private_callers_note == ""
+    assert private in [result.repository for result in completed.results]
+    edits = next(e for name, _, _, e in repository.published if name == private)
+    assert f"verifier-tag: {VERIFIER_NEW}" in edits[0].new_text
+
+
+def test_git_newest_dev_tag_source_takes_the_latest_stamp(tmp_path: Path) -> None:
+    repo = tmp_path / "market"
+    _git(tmp_path, "init", "-q", str(repo))
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "one")
+    with pytest.raises(PinAdvanceError, match="no dev-merge tag"):
+        GitCloneNewestDevTagSource(repo, fetch_tags=False).newest_dev_tag()
+    for tag in (
+        "dev-20261002000000-bbbbbbbbbbbb",
+        "dev-20261001000000-cccccccccccc",
+        "v9.0.0",
+    ):
+        _git(repo, "tag", tag)
+    assert (
+        GitCloneNewestDevTagSource(repo, fetch_tags=False).newest_dev_tag()
+        == "dev-20261002000000-bbbbbbbbbbbb"
+    )

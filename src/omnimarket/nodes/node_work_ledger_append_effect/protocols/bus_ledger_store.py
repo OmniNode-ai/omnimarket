@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from typing import Protocol
 from uuid import UUID
@@ -15,6 +16,12 @@ class LedgerStoreUnavailableError(RuntimeError):
     """The ledger of record did not answer; nothing is known to be wrong with the rows, so the writer retries.
 
     A request whose commit was cut off is looked up by its request id on the retry, so it lands once."""
+
+
+class LedgerStoreConnectionLostError(LedgerStoreUnavailableError):
+    """The connection that held the ledger dropped mid-step, taking the lock and anything uncommitted with it.
+
+    Whether a commit that was under way landed is not known, so the step is run again from its lookup."""
 
 
 class ProtocolBusLedgerStore(Protocol):
@@ -39,6 +46,10 @@ class ProtocolBusLedgerStore(Protocol):
 
     def text(self) -> str:
         """Every row the store holds, in sequence order, as ledger text."""
+        ...
+
+    def lane_rows(self, lanes: Sequence[str]) -> str:
+        """The CLAIM and TERMINAL rows of ``lanes``, as ledger text (OMN-21090)."""
         ...
 
     def holds_cell(self, cell: str) -> bool:
@@ -69,6 +80,7 @@ class ProtocolBusAcceptedSink(Protocol):
 
 
 __all__: list[str] = [
+    "LedgerStoreConnectionLostError",
     "LedgerStoreUnavailableError",
     "ProtocolBusAcceptedSink",
     "ProtocolBusLedgerJudge",

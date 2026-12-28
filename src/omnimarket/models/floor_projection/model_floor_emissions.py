@@ -9,6 +9,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.models.floor_projection.model_publish_size import (
+    DEFAULT_SIZE_WARNING_SHARE,
+    SizeWarningShare,
+)
+
 
 class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -29,6 +34,8 @@ class ModelFloorEmissionsOverlay(_Frozen):
     emission_topics: tuple[str, ...] = Field(min_length=1)
     window_hours: int = Field(gt=0)
     max_events: int = Field(gt=0)
+    # The share of the producer's request limit above which a publication warns (OMN-26167).
+    size_warning_share: SizeWarningShare = DEFAULT_SIZE_WARNING_SHARE
 
     @model_validator(mode="after")
     def _kafka_names_its_broker(self) -> ModelFloorEmissionsOverlay:

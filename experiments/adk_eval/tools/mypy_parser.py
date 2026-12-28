@@ -15,6 +15,7 @@ Task P4 of docs/plans/2026-04-23-adk-evaluation-tech-debt-agent.md.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from enum import StrEnum, unique
 from pathlib import Path
@@ -42,9 +43,6 @@ class ModelMypyFinding(BaseModel):
     severity: EnumLintSeverity
     error_code: str
     message: str
-
-
-MYPY_TIMEOUT_SECONDS = 120
 
 
 @unique
@@ -129,7 +127,7 @@ def run_mypy_and_parse(repo_path: Path, target: str = "src/") -> list[ModelMypyF
     """Run ``uv run mypy <target> --strict --output json`` in ``repo_path`` and parse output.
 
     Raises:
-        TimeoutError: if mypy does not finish within ``MYPY_TIMEOUT_SECONDS``.
+        TimeoutError: if mypy does not finish within the seconds ``ADK_EVAL_MYPY_TIMEOUT_SECONDS`` names.
         RuntimeError: if the subprocess fails to launch.
     """
     cmd = ["uv", "run", "mypy", target, "--strict", "--output", "json"]
@@ -139,11 +137,11 @@ def run_mypy_and_parse(repo_path: Path, target: str = "src/") -> list[ModelMypyF
             cwd=str(repo_path),
             capture_output=True,
             text=True,
-            timeout=MYPY_TIMEOUT_SECONDS,
+            timeout=float(os.environ["ADK_EVAL_MYPY_TIMEOUT_SECONDS"]),
             check=False,
         )
     except subprocess.TimeoutExpired as e:
-        msg = f"mypy exceeded {MYPY_TIMEOUT_SECONDS}s in {repo_path}"
+        msg = f"mypy exceeded its time bound in {repo_path}"
         raise TimeoutError(msg) from e
     except FileNotFoundError as e:
         msg = f"Failed to launch mypy subprocess: {e!r}"
@@ -180,7 +178,6 @@ def categorize(finding: ModelMypyFinding) -> EnumDebtCategory | None:
 
 
 __all__ = [
-    "MYPY_TIMEOUT_SECONDS",
     "EnumDebtCategory",
     "categorize",
     "parse_mypy_jsonl",

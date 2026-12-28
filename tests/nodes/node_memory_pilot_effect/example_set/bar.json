@@ -1,0 +1,11 @@
+{
+ "pilot": "memory-example",
+ "answering": {
+  "temperature": 0.0,
+  "system_prompt": "Answer from the given context only. If it does not hold the answer, reply exactly: NOT IN CONTEXT.",
+  "trials": 1
+ },
+ "models": {
+  "chat": "a lab chat model named by the overlay at run time"
+ }
+}

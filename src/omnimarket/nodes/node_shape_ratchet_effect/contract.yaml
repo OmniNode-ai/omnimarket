@@ -1,0 +1,112 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeShapeRatchetEffect
+#
+# The node shape ratchet (OMN-27106): a new node in the wrong shape cannot merge, and the list of old breaks only
+# gets shorter. The effect reads the node packages of one checkout and the committed lists:
+#
+#   handle(ModelShapeRatchetRequest) -> ModelShapeRatchetVerdict
+#
+# The judgement of outside work is omnibase_core's (checker_no_io_outside_effects and validator_node_purity) and the
+# list comparison is omnibase_core's HandlerFindingBaseline. This node adds only the two contract rules no check
+# saw: a reducer sends no command, and an orchestrator has no state_io.
+name: "node_shape_ratchet_effect"
+contract_name: "node_shape_ratchet_effect"
+node_name: "node_shape_ratchet_effect"
+lifecycle: experimental
+node_type: "EFFECT_GENERIC"
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+runtime_profiles: [effects]
+
+description: >
+  Refuses a new node in the wrong shape: a compute or reducer node that does outside work or reads a clock, a reducer
+  that sends a command, an orchestrator that declares state_io or does outside work itself, and a node whose kind
+  cannot be read. The breaks that existed when the check was installed are in one shrink-only list per rule.
+
+handler:
+  module: omnimarket.nodes.node_shape_ratchet_effect.handlers.handler_shape_ratchet
+  class: HandlerShapeRatchet
+  input_model: omnimarket.nodes.node_shape_ratchet_effect.models.model_shape_ratchet.ModelShapeRatchetRequest
+
+input_model:
+  name: ModelShapeRatchetRequest
+  module: omnimarket.nodes.node_shape_ratchet_effect.models.model_shape_ratchet
+  description: "The checkout to judge, optionally the merge base's copies of the lists, and whether to write them."
+output_model:
+  name: ModelShapeRatchetVerdict
+  module: omnimarket.nodes.node_shape_ratchet_effect.models.model_shape_ratchet
+  description: "Per rule: the new, stale and raised entries, and whether every list holds."
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: true
+  side_effects: []
+  timeout_ms: 600000
+
+terminal_event: onex.evt.omnimarket.shape-ratchet-completed.v1
+
+runtime_dispatch:
+  external_trigger: true
+  # Run by the node-purity pre-commit hook and the CI step in lint-group-4; it never runs on a timer.
+  on_demand:
+    command: python -m omnimarket.nodes.node_shape_ratchet_effect.runtime_shape_ratchet check, run by the pre-commit hook and the CI step
+    owner: OmniNode Platform Team
+
+lab_proof_surface:
+  runs_by: command
+  reason: "The pre-commit hook and the CI step run it against a checkout; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests and its check of the whole tree at the change's exact head on a lab host"
+    host_classes: [lab]
+
+topics:
+  shape_ratchet_requested: onex.cmd.omnimarket.shape-ratchet-requested.v1
+  shape_ratchet_completed: onex.evt.omnimarket.shape-ratchet-completed.v1
+  shape_ratchet_failed: onex.evt.omnimarket.shape-ratchet-failed.v1
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.shape-ratchet-completed.v1
+  - onex.evt.omnimarket.shape-ratchet-failed.v1
+
+config:
+  shape_ratchet:
+    nodes_dir: src/omnimarket/nodes
+    list_dir: .onex_ratchets
+    lists:
+      compute_reducer_outside_work: node_shape_compute_reducer_outside_work_ratchet.yaml
+      reducer_sends_command: node_shape_reducer_sends_command_ratchet.yaml
+      orchestrator_state_io: node_shape_orchestrator_state_io_ratchet.yaml
+      orchestrator_outside_work: node_shape_orchestrator_outside_work_ratchet.yaml
+      node_kind_unreadable: node_shape_node_kind_unreadable_ratchet.yaml
+    # An orchestrator is judged for outside work and not for reading a clock.
+    orchestrator_excluded_rules: [clock]
+    # False hits, fixed in the check and never listed: a name that only describes a type, a result or a failure does no
+    # outside work, so a call to it or an import that brings nothing else is not a break. A bare `environ` in a module
+    # that never takes the process environment from os is a mapping the caller handed in, and is not a break either.
+    type_only_callees: [TypeAdapter, CompletedProcess, CalledProcessError, SubprocessError, TimeoutExpired]
+    type_only_imports: [urllib.error, asyncpg.exceptions, aiokafka.errors]
+    type_only_names:
+      subprocess: [CompletedProcess, CalledProcessError, SubprocessError, TimeoutExpired]
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.shape-ratchet-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.shape-ratchet-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.shape-ratchet-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.shape-ratchet-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.shape-ratchet-failed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.shape-ratchet-failed.v1, operation: DESCRIBE}
+
+metadata:
+  ticket: OMN-27106
+  transport_type: inmemory

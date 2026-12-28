@@ -32,7 +32,8 @@ if TYPE_CHECKING:
 
 #: The rows each form of the guide takes, and each form of the flow.
 GUIDE_ROWS = {"row": 4, "grid": 8, "list": 4}
-FLOW_ROWS = {"full": 9, "compact": 1}
+#: "line" is the one line without its heading, where only two rows are left.
+FLOW_ROWS = {"full": 9, "compact": 1, "line": 0}
 #: The guide forms, widest first.
 FORMS = ("row", "grid", "list")
 #: The rows the conversation keeps under the welcome: the next-step line and
@@ -44,6 +45,8 @@ MIN_CONVERSATION = 2
 #: prompt with its margin and the status bar.
 ROOMY_FIXED = 17
 COMPACT_FIXED = 10
+#: The small one with the big logo in place of the header and the summary (AC217).
+LOGO_FIXED = 15
 SPACE = " "
 NEWLINE = "\n"
 #: The delegation state that reads as on.
@@ -378,21 +381,31 @@ def flow_compact(design: Any) -> Text:
 
 
 def home_plan(
-    status: ModelTuiStatus, width: int, height: int, *, roomy: bool
+    status: ModelTuiStatus,
+    width: int,
+    height: int,
+    *,
+    roomy: bool,
+    logo: bool = False,
+    printed: int = 0,
 ) -> HomePlan:
-    """The richest guide and flow that fit, leaving the conversation its rows.
+    """The richest guide and flow that fit, leaving the conversation its rows and
+    those of what is ``printed`` there already.
 
     The widest guide that fits the width comes first, with the drawn flow when
     it fits too, then the one-line flow; then each narrower guide with the
     one-line flow; then the list alone."""
     design = tui_design()
-    rows = height - (ROOMY_FIXED if roomy else COMPACT_FIXED) - MIN_CONVERSATION
+    fixed = ROOMY_FIXED if roomy else LOGO_FIXED if logo else COMPACT_FIXED
+    rows = height - fixed - MIN_CONVERSATION - printed
     widest = guide_form(status, width)
     options: list[tuple[str, str | None]] = []
     for form in FORMS[FORMS.index(widest) :]:
         if form == widest and flow_width(design) <= width:
             options.append((form, "full"))
         options.append((form, "compact"))
+    if not roomy:
+        options.append((FORMS[-1], "line"))
     options.append((FORMS[-1], None))
     for form, flow in options:
         need = GUIDE_ROWS[form] + 1 + (FLOW_ROWS[flow] + 1 if flow else 0)
@@ -423,13 +436,13 @@ def home_parts(
     flow: list[Text] = []
     if plan.flow == "full":
         flow = list(flow_diagram(design, tick).split(NEWLINE))
-    elif plan.flow == "compact":
+    elif plan.flow:
         flow = [flow_compact(design)]
     title = _rule(welcome.guide.title, span)
     heading = _rule(welcome.diagram.heading, span)
     small = [title, *cards]
     if flow:  # R1-12: the same blank row over How it works as over Setup guide
-        small += [Text(), heading, *flow]
+        small += [Text(), *([] if plan.flow == "line" else [heading]), *flow]
     return {
         "guide-title": _centred([title], width),
         "guide": _centred(cards, width),

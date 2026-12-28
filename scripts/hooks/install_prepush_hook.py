@@ -316,31 +316,14 @@ def prepare(*, cwd: Path, local_sha: str) -> Path:
     entry.parent.mkdir(parents=True, exist_ok=True)
     try:
         _git(["worktree", "add", "--detach", str(tree), local_sha], root)
-        env = _scrubbed_env()
-        env["UV_PROJECT_ENVIRONMENT"] = str(venv)
-        env["UV_OFFLINE"] = "1"
-        result = subprocess.run(
-            [
-                str(Path(shutil.which("uv") or "uv").resolve()),
-                "sync",
-                "--frozen",
-                "--offline",
-                "--no-editable",
-                "--project",
-                str(tree),
-            ],
-            cwd=tree,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
+        request = pruner.ModelPrepushSnapshotEnvRequest(
+            tree=str(tree),
+            entry=str(entry),
+            uv=str(Path(shutil.which("uv") or "uv").resolve()),
         )
-        if result.returncode:
-            raise HookInstallError(
-                f"offline target-lock preparation failed: {(result.stderr or result.stdout).strip()[:500]}"
-            )
-        if not (venv / "bin/python").is_file():
-            raise HookInstallError("offline preparation produced no interpreter")
+        env_handler = pruner.HandlerPrepushSnapshotEnv()
+        if error := env_handler.handle(request).error:
+            raise HookInstallError(f"offline target-lock preparation failed: {error}")
         manifest.write_text(
             json.dumps(
                 _manifest_data(tree=tree, local_sha=local_sha, venv=venv),

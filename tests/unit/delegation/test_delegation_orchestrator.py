@@ -33,6 +33,7 @@ from omnimarket.config.settings import Settings
 from omnimarket.models.delegation.llm_cost_routing.model_llm_delegation_escalation_triggered_event import (
     ModelLlmDelegationEscalationTriggeredEvent,
 )
+from omnimarket.models.model_usage_call_event import ModelUsageCallEvent
 from omnimarket.models.routing.model_escalation_decision_result import (
     ModelEscalationDecisionResult,
 )
@@ -447,6 +448,8 @@ class TestHappyPath:
         # completed path is 1 event, not 2.
         gate = _make_gate_result(cid, passed=True, quality_score=0.9)
         intents = handler.handle_gate_result(gate)
+        # OMN-27474 r6 G5: a run's usage calls ride beside its terminal, on their own topic.
+        intents = [e for e in intents if not isinstance(e, ModelUsageCallEvent)]
         assert len(intents) == 1
         assert isinstance(intents[0], ModelDelegationCompleted)
         assert handler.workflows[cid].state == EnumDelegationState.COMPLETED

@@ -189,3 +189,31 @@ def _overlay_loader(real: Any) -> Any:
         )
 
     return load
+
+
+def test_owner_not_live_blank_owner_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # A blank owner is neither a role nor a lane: "none" is how a reading says nobody.
+    key = f"{NOT_RUNNING[0]['repository']}#{NOT_RUNNING[0]['number']}"
+    for owner in ("", "   "):
+        assert owner_refusals(_batch(owner), frozenset()) == (
+            f"OWNER-NOT-LIVE: {key} names no owner; "
+            "fix: name a role or a lane with an open CLAIM",
+        )
+    # A settled reading carries no owner and is never judged.
+    assert owner_refusals(_batch("", state="running"), frozenset()) == ()
+
+    memory = InMemoryEnvelopePublisher()
+    code, events = _run_main(
+        monkeypatch,
+        tmp_path,
+        _batch("").model_dump_json(),
+        frozenset(),
+        incremental=False,
+        memory=memory,
+    )
+    assert code == 65
+    assert memory.published == []
+    assert events[-1]["failure_code"] == "integration_batch_invalid"
+    assert "OWNER-NOT-LIVE" in events[-1]["failure_detail"]

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -56,6 +56,9 @@ class FakeRunnerState:
             return False
         return self.idle
 
+    def between_jobs(self, container: str, setup_seconds: int) -> bool:
+        return self.is_idle(container) is True
+
 
 class FakeRunnerRemove:
     """Removes the host copy of the container path it is given, as a bind mount would."""
@@ -64,14 +67,38 @@ class FakeRunnerRemove:
         self.host_root = host_root
         self.fail = fail
         self.calls: list[tuple[str, str]] = []
+        self.requests: list[tuple[str, str, tuple[str, ...], str]] = []
 
-    def remove(self, container: str, user: str, home_relative_path: str) -> None:
+    def remove(
+        self,
+        container: str,
+        user: str,
+        home_relative_path: str,
+        timeout_s: float | None = None,
+    ) -> None:
         container_path = home_relative_path
         self.calls.append((container, container_path))
         if self.fail:
             raise OSError("exec refused")
         assert self.host_root is not None
         shutil.rmtree(self.host_root / Path(container_path).name)
+
+    def set_aside(
+        self,
+        container: str,
+        user: str,
+        container_root: str,
+        names: Sequence[str],
+        aside: str,
+    ) -> None:
+        if self.fail:
+            raise OSError("exec refused")
+        self.requests.append((container, container_root, tuple(names), aside))
+        assert self.host_root is not None
+        evicted = self.host_root / ".evicted"
+        evicted.mkdir()
+        for name in names:
+            (self.host_root / name).rename(evicted / name)
 
 
 class FakeUv:
@@ -234,7 +261,7 @@ class FakeArchive:
         self.archived: list[tuple[Path, Path]] = []
         self.verified: list[tuple[Path, Path]] = []
 
-    def root(self) -> Path | None:
+    def root(self, host: str) -> Path | None:
         return self._root
 
     def archive(self, source: Path, dest: Path) -> int:
@@ -275,6 +302,31 @@ class FakeMounts:
 
     def mount_sources(self) -> set[str] | None:
         return self.sources
+
+
+class FakeSuperseded:
+    """The superseded folder port: ``mounts`` of every container, ``holder`` for a host process of the owner; records each
+    emptying and really empties the folder."""
+
+    def __init__(
+        self, mounts: Collection[str] | None = (), holder: bool | None = False
+    ) -> None:
+        self.mounts = mounts
+        self.holder = holder
+        self.emptied: list[tuple[str, int, str]] = []
+
+    def mount_sources(self) -> set[str] | None:
+        return None if self.mounts is None else set(self.mounts)
+
+    def unseen_holder(self, owner_uid: int) -> bool | None:
+        return self.holder
+
+    def empty_as(
+        self, folder: str, uid: int, gid: int, image: str, timeout_s: float
+    ) -> None:
+        self.emptied.append((folder, uid, image))
+        for child in Path(folder).iterdir():
+            shutil.rmtree(child) if child.is_dir() else child.unlink()
 
 
 class FakeUnits:
@@ -339,6 +391,7 @@ def make_ports(
     receipts: Any = None,
     archive: Any = None,
     disk: Any = None,
+    superseded: Any = None,
 ) -> HostRetentionPorts:
     return HostRetentionPorts(
         runner_state=runner_state or FakeRunnerState(),
@@ -354,6 +407,7 @@ def make_ports(
         lane_closure=closure if closure is not None else FakeClosure({}),
         lane_receipts=receipts or FakeReceipts(),
         archive=archive or FakeArchive(),
+        superseded=superseded or FakeSuperseded(),
     )
 
 

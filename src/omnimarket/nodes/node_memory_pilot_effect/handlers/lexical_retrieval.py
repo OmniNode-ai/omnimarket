@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The frozen lexical baseline retrieval (stage-one bar, systems.baseline).
 
-A deterministic stand-in for the hand-run internal knowledge-base lookup: rank
+A deterministic stand-in for a hand-run keyword lookup of documents: rank
 files by distinct question terms matched, then take the best paragraphs of the
 best files up to a character budget. Nothing here calls a model.
 """

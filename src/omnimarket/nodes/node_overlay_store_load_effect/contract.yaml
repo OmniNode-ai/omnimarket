@@ -28,6 +28,13 @@ runtime_dispatch:
   # The loader runs from the declared systemd unit of node_host_installer_registry_units, one tick per timer interval.
   host_unit:
     unit: overlay-store-load-systemd
+# Where the node runs and what proves it, read by the lab proof judge (OMN-28118): no runtime consumes a topic for it.
+lab_proof_surface:
+  runs_by: schedule
+  reason: "A lab host's timer runs the node's own tick module every five minutes; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one tick of the installed unit read from its last-run record"
+    host_classes: [lab]
 event_bus:
   subscribe_topics: []
   publish_topics:

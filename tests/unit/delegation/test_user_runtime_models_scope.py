@@ -7,30 +7,36 @@ from __future__ import annotations
 
 import pytest
 
-from omnimarket.nodes.node_gateway_batch_pull_effect.runtime_models import (
+from omnimarket.handlers.tenant_runtime_models import (
     TenantRuntimeModels,
 )
 
 
 class _FakeDirectory:
-    """Minimal directory that holds a set of (tenant, runtime) pairs."""
+    """A machine directory: the (tenant, machine) pairs held, each with the models its session event listed."""
 
-    def __init__(self, pairs: set[tuple[str, str]]) -> None:
-        self._pairs = pairs
+    def __init__(self, held: dict[tuple[str, str], frozenset[str]]) -> None:
+        self._held = held
 
-    async def holds(self, tenant_id: str, runtime_id: str) -> bool:
-        return (tenant_id, runtime_id) in self._pairs
+    async def runtimes_for(self, tenant_id: str) -> frozenset[str]:
+        return frozenset(r for (t, r) in self._held if t == tenant_id)
+
+    async def models_for(self, tenant_id: str, runtime_id: str) -> frozenset[str]:
+        return self._held.get((tenant_id, runtime_id), frozenset())
 
 
 @pytest.mark.unit
 async def test_user_runtime_models_scope_machine_of_another_tenant_returns_none() -> (
     None
 ):
-    directory = _FakeDirectory({("tenant-b", "runtime-b")})
-    served: dict[str, dict[str, frozenset[str]]] = {
-        "tenant-a": {"runtime-a": frozenset({"model-x"})},
-    }
-    models = TenantRuntimeModels(directory, served)
+    models = TenantRuntimeModels(
+        _FakeDirectory(
+            {
+                ("tenant-b", "runtime-b"): frozenset(),
+                ("tenant-a", "runtime-a"): frozenset({"model-x"}),
+            }
+        )
+    )
 
     result = await models.runtime_for("tenant-b", "model-x")
 
@@ -41,11 +47,7 @@ async def test_user_runtime_models_scope_machine_of_another_tenant_returns_none(
 async def test_user_runtime_models_scope_session_ended_holds_false_returns_none() -> (
     None
 ):
-    directory = _FakeDirectory(set())  # runtime-a is NOT held
-    served: dict[str, dict[str, frozenset[str]]] = {
-        "tenant-a": {"runtime-a": frozenset({"model-x"})},
-    }
-    models = TenantRuntimeModels(directory, served)
+    models = TenantRuntimeModels(_FakeDirectory({}))
 
     result = await models.runtime_for("tenant-a", "model-x")
 
@@ -56,11 +58,9 @@ async def test_user_runtime_models_scope_session_ended_holds_false_returns_none(
 async def test_user_runtime_models_scope_model_not_served_by_machine_returns_none() -> (
     None
 ):
-    directory = _FakeDirectory({("tenant-a", "runtime-a")})
-    served: dict[str, dict[str, frozenset[str]]] = {
-        "tenant-a": {"runtime-a": frozenset({"model-y"})},
-    }
-    models = TenantRuntimeModels(directory, served)
+    models = TenantRuntimeModels(
+        _FakeDirectory({("tenant-a", "runtime-a"): frozenset({"model-y"})})
+    )
 
     result = await models.runtime_for("tenant-a", "model-x")
 
@@ -69,11 +69,9 @@ async def test_user_runtime_models_scope_model_not_served_by_machine_returns_non
 
 @pytest.mark.unit
 async def test_user_runtime_models_scope_absent_tenant_returns_none() -> None:
-    directory = _FakeDirectory({("tenant-a", "runtime-a")})
-    served: dict[str, dict[str, frozenset[str]]] = {
-        "tenant-a": {"runtime-a": frozenset({"model-x"})},
-    }
-    models = TenantRuntimeModels(directory, served)
+    models = TenantRuntimeModels(
+        _FakeDirectory({("tenant-a", "runtime-a"): frozenset({"model-x"})})
+    )
 
     result = await models.runtime_for("tenant-unknown", "model-x")
 
@@ -82,11 +80,9 @@ async def test_user_runtime_models_scope_absent_tenant_returns_none() -> None:
 
 @pytest.mark.unit
 async def test_user_runtime_models_scope_none_tenant_id_returns_none() -> None:
-    directory = _FakeDirectory({("tenant-a", "runtime-a")})
-    served: dict[str, dict[str, frozenset[str]]] = {
-        "tenant-a": {"runtime-a": frozenset({"model-x"})},
-    }
-    models = TenantRuntimeModels(directory, served)
+    models = TenantRuntimeModels(
+        _FakeDirectory({("tenant-a", "runtime-a"): frozenset({"model-x"})})
+    )
 
     result = await models.runtime_for(None, "model-x")
 
@@ -95,11 +91,9 @@ async def test_user_runtime_models_scope_none_tenant_id_returns_none() -> None:
 
 @pytest.mark.unit
 async def test_user_runtime_models_scope_served_and_held_returns_runtime_id() -> None:
-    directory = _FakeDirectory({("tenant-a", "runtime-a")})
-    served: dict[str, dict[str, frozenset[str]]] = {
-        "tenant-a": {"runtime-a": frozenset({"model-x"})},
-    }
-    models = TenantRuntimeModels(directory, served)
+    models = TenantRuntimeModels(
+        _FakeDirectory({("tenant-a", "runtime-a"): frozenset({"model-x"})})
+    )
 
     result = await models.runtime_for("tenant-a", "model-x")
 

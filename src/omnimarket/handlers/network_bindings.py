@@ -11,8 +11,10 @@ missing reference or a value of the wrong shape raises ``KeyError`` or
 from __future__ import annotations
 
 from functools import lru_cache
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -62,6 +64,20 @@ def network_hosts(reference: str) -> tuple[str, ...]:
             f"network_bindings.yaml key {reference!r} must be a non-empty list of strings"
         )
     return tuple(value)
+
+
+def on_this_computer(url: str) -> bool:
+    """Whether ``url`` is an address of the computer that asks it: a request to it never
+    needs a proxy, and a proxy would send it to another computer (OMN-26620 AC190)."""
+    host = (urlsplit(url).hostname or "").lower()
+    if host == network_host("loopback.name"):
+        return True
+    try:
+        address = ip_address(host)
+    except ValueError:  # a name that has to be looked up
+        return False
+    # A server that listens everywhere, 0.0.0.0, prints that as its address.
+    return address.is_loopback or address.is_unspecified
 
 
 def network_port(reference: str) -> int:

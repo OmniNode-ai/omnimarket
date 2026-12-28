@@ -1,0 +1,64 @@
+schema_version: 1.0.0
+ticket_id: OMN-27785
+title: The lane-pr-open unit declares the overlay root its settings store is found through
+summary: The onex-lane-pr-open unit named no overlay root, so its process resolved no settings store and its ledger reader node kept the overlay file in force. The unit now declares the root the declared way and refuses a worktree root.
+delivers:
+- AC3
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn27785-unit-declares-root
+  statement: The rendered lane-pr-open unit carries the overlay root declaration the other registry units carry.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: the rendered onex-lane-pr-open unit carries the settings store declaration (the same way the other registry units declare their overlay root) and a render test asserts it'
+- id: req-omn27785-unreadable-line-carries-node-reason
+  statement: An unreadable ROWS-LOADER line names the ledger reader node's own status and reason.
+  acceptance:
+  - id: AC3
+    statement: 'AC3: an unreadable ROWS-LOADER line carries the ledger reader node''s own reason'
+evidence_requirements:
+- kind: tests
+  description: The node-reason tests pass at the pushed head and fail at the merge base.
+  command: uv run --frozen pytest tests/nodes/node_ledger_rows_loader_effect -q -k carries_the_node_reason --no-cov -p no:randomly
+- kind: tests
+  description: The lane-pr-open overlay root test passes at the pushed head and fails at the merge base.
+  command: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_lane_pr_open_overlay_root.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27785-rows-loader-node-reason
+  description: An unreadable ROWS-LOADER line carries the reader node's status and reason; the tests fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_ledger_rows_loader_effect -q -k carries_the_node_reason --no-cov -p no:randomly
+    cwd: .
+  - check_type: command
+    check_value: grep -qF "node_reason={self.node_reason}" src/omnimarket/nodes/node_ledger_rows_loader_effect/models/model_rows_loader.py
+    cwd: .
+- id: dod-omn27785-lane-pr-open-overlay-root
+  description: The lane-pr-open overlay root test passes at the pushed head; the unit declaration test fails at the merge base.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_lane_pr_open_overlay_root.py -q --no-cov -p no:randomly
+    cwd: .
+  - check_type: command
+    check_value: grep -qF "OMN-27785" src/omnimarket/nodes/node_host_installer_registry_units/contract.yaml
+    cwd: .
+- id: dod-omn27785-integration-proof
+  description: The pushed head, run on a lab host, passes the lane-pr-open overlay root test. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27785 --kind test -- uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_lane_pr_open_overlay_root.py -q --no-cov -p no:randomly
+    cwd: .

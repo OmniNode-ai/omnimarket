@@ -105,7 +105,8 @@ def test_derived_writers_and_exemptions_have_positive_controls(
         "projection_routing_feedback",
     } <= in_process.keys()
     assert "node_delegation_routing_reducer" in exempt
-    # OMN-19972: the run-trace writer is a standalone runner under its own
-    # profile, so it is exempt here, not an in-process tenant-projection writer.
-    assert "projection_run_trace" in exempt
-    assert "projection_run_trace" not in in_process
+    # OMN-28138: the run-trace writer is dispatched in-process through its
+    # adapter, so it is one of the writers the profile rule above holds off the
+    # shared runtimes, on its own projection-writer profile.
+    assert in_process["projection_run_trace"] == ("projection-writer-run-trace",)
+    assert "projection_run_trace" not in exempt

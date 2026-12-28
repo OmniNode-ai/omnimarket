@@ -23,6 +23,7 @@ from typing import Any, Final
 
 from omnibase_core.types import JsonType
 
+from omnimarket.handlers.overlay_store.setting_paths import paths_outside
 from omnimarket.handlers.overlay_store.store_operator_values import (
     keep_operator_values,
 )
@@ -135,6 +136,21 @@ class PostgresOverlayStore:
                 return await self._apply_load(conn, write)
             return await self._apply_set(conn, write, write.audit)
 
+    async def adopt_version(self, record: ModelOverlayStoreRecord) -> bool:
+        """Take a record another store holds at a higher revision, under its own number; True when the table took it.
+
+        No value changes hands here, so there is no audit row: the row keeps the record's own source, writer and time."""
+        async with self._pool.acquire() as conn, conn.transaction():
+            await conn.execute(_LOCK, f"overlay_store:{record.overlay_id}")
+            held = int(await conn.fetchval(_READ_REVISION, record.overlay_id) or 0)
+            if record.revision <= held:
+                return False
+            await self._put_version(
+                conn, record, record.revision, list(record.operator_paths)
+            )
+            await conn.execute(_UPSERT_REVISION, record.overlay_id, record.revision)
+            return True
+
     async def _apply_load(
         self, conn: Any, write: ModelOverlayStoreWrite
     ) -> ModelOverlayWriteReply:
@@ -185,12 +201,8 @@ class PostgresOverlayStore:
             )
         new_revision = revision + 1
         held = await conn.fetchrow(_READ_HELD, write.overlay_id)
-        paths = sorted(
-            {
-                *_held_paths(held),
-                *write.operator_paths,
-            }
-        )
+        before = [*_held_paths(held), *write.operator_paths]
+        paths = paths_outside(before, write.removed_paths)
         await self._put_version(conn, write, new_revision, paths)
         await conn.execute(
             _INSERT_WRITE, write_id, write.overlay_id, new_revision, revision
@@ -209,7 +221,11 @@ class PostgresOverlayStore:
             _UPSERT_PROVENANCE,
             write.overlay_id,
             audit.setting_path,
-            EnumOverlayValueSource.OPERATOR.value,
+            (
+                EnumOverlayValueSource.REMOVED
+                if audit.removed
+                else EnumOverlayValueSource.OPERATOR
+            ).value,
             audit.actor,
             new_revision,
             write_id,
@@ -225,7 +241,7 @@ class PostgresOverlayStore:
     async def _put_version(
         self,
         conn: Any,
-        write: ModelOverlayStoreWrite,
+        write: ModelOverlayStoreRecord,
         revision: int,
         paths: list[str],
     ) -> None:

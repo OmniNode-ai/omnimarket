@@ -42,10 +42,14 @@ from omnimarket.models.overlay_store import (
     ModelOverlayAssertion,
     ModelOverlayAssertionCheck,
     ModelOverlayAssertionStaleAlarm,
+    ModelOverlayStoreLoadBatch,
     ModelOverlayStoreLoadOverlay,
 )
 from omnimarket.nodes.node_overlay_assertion_stale_compute.handlers import (
     HandlerOverlayAssertionStale,
+)
+from omnimarket.nodes.node_overlay_store_load_effect.handlers import (
+    OverlayLoadInterruptedError,
 )
 from omnimarket.nodes.node_overlay_store_load_effect.runtime_overlay_store_load import (
     NODE,
@@ -165,6 +169,35 @@ def _unchanged(
         if (now - asserted).total_seconds() >= REASSERT_AFTER_S:
             return False
     return True
+
+
+def _keep_loaded(
+    state_dir: Path,
+    held: dict[str, dict[str, str]],
+    batch: ModelOverlayStoreLoadBatch,
+    now: datetime,
+) -> list[dict[str, Any]]:
+    """Record each load that went out as its overlay's assertion, however the run ended, and return the loads as rows.
+
+    A run that recorded nothing when it failed at its last overlay sent every overlay before it again on every tick: 23 loads
+    each five minutes in place of 23 an hour, for 14 hours (measured 2026-12-22, OMN-26636)."""
+    loaded = [result.model_dump(mode="json") for result in batch.results]
+    if loaded:
+        # A refused id keeps the assertion it had, so its age keeps growing until it loads again.
+        held.update(
+            {
+                row["overlay_id"]: {
+                    "source_ref": row["source_ref"],
+                    "digest": row["digest"],
+                    "asserted_at": now.isoformat(),
+                }
+                for row in loaded
+            }
+        )
+        _write_atomically(state_dir / _LAST_LOAD_FILE, json.dumps(held, sort_keys=True))
+    for row in loaded:
+        sys.stdout.write(json.dumps(row, sort_keys=True) + "\n")
+    return loaded
 
 
 def _stale_alarms(
@@ -294,38 +327,26 @@ def main(argv: list[str] | None = None) -> int:
             except (
                 Exception
             ) as exc:  # a broker that does not answer is a reading, not a crash
-                sys.stderr.write(f"{NODE}: bus: {type(exc).__name__}: {exc}\n")
+                reason = f"{type(exc).__name__}: {exc}"
+                if isinstance(exc, OverlayLoadInterruptedError):
+                    reason = str(exc)
+                    loaded = _keep_loaded(args.state_dir, held, exc.batch, now)
+                sys.stderr.write(f"{NODE}: bus: {reason}\n")
                 failed = _raise_alarms(overlay, ids, args.state_dir, now)
                 _record(
                     args.state_dir,
                     {
-                        "loaded": [],
-                        "refused": f"bus: {exc}",
+                        "loaded": loaded,
+                        "refused": f"bus: {reason}",
                         "alarms": _alarm_rows(failed),
                         **state,
                     },
                 )
                 return EXIT_BUS
-            loaded = [result.model_dump(mode="json") for result in batch.results]
+            loaded = _keep_loaded(args.state_dir, held, batch, now)
             refused = {r.overlay_id: r.reason for r in batch.refused}
-            for row in loaded:
-                sys.stdout.write(json.dumps(row, sort_keys=True) + "\n")
             for overlay_id, reason in refused.items():
                 sys.stderr.write(f"{NODE}: refused {overlay_id}: {reason}\n")
-            # A refused id keeps the assertion it had, so its age keeps growing until it loads again.
-            held.update(
-                {
-                    row["overlay_id"]: {
-                        "source_ref": row["source_ref"],
-                        "digest": row["digest"],
-                        "asserted_at": now.isoformat(),
-                    }
-                    for row in loaded
-                }
-            )
-            _write_atomically(
-                args.state_dir / _LAST_LOAD_FILE, json.dumps(held, sort_keys=True)
-            )
         alarms = _raise_alarms(overlay, ids, args.state_dir, now)
         _record(
             args.state_dir,

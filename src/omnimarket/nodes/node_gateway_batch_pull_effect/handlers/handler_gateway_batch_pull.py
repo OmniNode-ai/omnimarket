@@ -18,6 +18,15 @@ from omnibase_core.models.contracts.model_ingest_contract import compute_event_i
 from pydantic_core import PydanticCustomError
 
 from omnimarket.models.model_bus_record import ModelBusPosition, ModelBusRecord
+from omnimarket.models.model_own_machine import (
+    ERROR_FAILED,
+    ERROR_OFFLINE,
+    ERROR_SILENT_PAST_LIMIT,
+    ERROR_TENANT,
+    ModelOwnMachineCall,
+    ModelOwnMachineOutcome,
+)
+from omnimarket.models.model_tenant_machine_model import OWN_MACHINE_ROUTE
 from omnimarket.nodes.node_gateway_batch_ingest_effect.protocols.protocol_tenant_bindings import (
     ProtocolTenantBindings,
 )
@@ -35,14 +44,6 @@ from omnimarket.nodes.node_gateway_batch_pull_effect.models.model_batch_pull imp
     ModelBatchPullRequest,
     ModelBatchPullResponse,
 )
-from omnimarket.nodes.node_gateway_batch_pull_effect.models.model_own_machine import (
-    ERROR_FAILED,
-    ERROR_OFFLINE,
-    ERROR_SILENT_PAST_LIMIT,
-    ERROR_TENANT,
-    ModelOwnMachineCall,
-    ModelOwnMachineOutcome,
-)
 from omnimarket.nodes.node_gateway_batch_pull_effect.overlay import (
     ModelBatchPullSettings,
 )
@@ -57,8 +58,6 @@ from omnimarket.protocols.protocol_bus_record_reader import (
 logger = logging.getLogger(__name__)
 
 # The route a machine names on its own answer; the provider it names is the machine itself.
-OWN_MACHINE_ROUTE = "own-machine"
-
 # ModelEventHeaders.destination, as the event bus writes it on the wire: the machine the record is for.
 DESTINATION_HEADER = "destination"
 
@@ -288,7 +287,6 @@ class HandlerGatewayBatchPull:
 
 __all__ = [
     "DESTINATION_HEADER",
-    "OWN_MACHINE_ROUTE",
     "HandlerGatewayBatchPull",
     "addressed_to",
     "wire_item",

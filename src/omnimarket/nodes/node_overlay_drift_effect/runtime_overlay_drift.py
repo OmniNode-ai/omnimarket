@@ -44,7 +44,7 @@ from omnimarket.nodes.node_overlay_drift_effect.adapters.pin_history import (
 )
 from omnimarket.nodes.node_overlay_drift_effect.adapters.runtime_revision import (
     GitRevisionTree,
-    ProvenanceRuntimeRevision,
+    build_runtime_revision,
 )
 from omnimarket.nodes.node_overlay_drift_effect.adapters.runtime_validator import (
     InterpreterRuntimeValidator,
@@ -139,7 +139,7 @@ def build_handler(
     validator: ProtocolRuntimeValidator = (
         RevisionTreeRuntimeValidator(
             interpreter,
-            ProvenanceRuntimeRevision(source, environ),
+            build_runtime_revision(source, environ),
             GitRevisionTree(
                 Path(_required(source.clone_env, environ)), source.git_timeout_seconds
             ),

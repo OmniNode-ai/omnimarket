@@ -15,15 +15,16 @@ description: >
   E2E orchestrator: bridges build-loop completion to the PR lifecycle. On a build-loop completion it
   asks node_e2e_bridge_effect to read CI for the build's PRs through the typed GitHub gateway, asks
   again each poll interval until every required check is green or the deadline passes, then publishes
-  pr-lifecycle-orchestrator-start. On lifecycle completion it writes the evidence bundle under
-  .onex_state/e2e-runs/{correlation_id}/. A build event with dry_run true makes the start command
-  non-acting. Definition-B handler: one event in, the commands out, no I/O.
+  one pr-lifecycle-orchestrator-start per repository, naming only the build's PRs and running one
+  pass. A build that names no PR starts nothing. On lifecycle completion it writes the evidence bundle under
+  .onex_state/e2e-runs/{correlation_id}/. The start command is non-acting
+  unless the build event says dry_run false. Definition-B handler: one event in, the commands out, no I/O.
 node_type: ORCHESTRATOR_GENERIC
 contract_version: {major: 2, minor: 0, patch: 0}
 node_version: {major: 2, minor: 0, patch: 0}
 
-# Pure decisions, no I/O: the main runtime hosts it. The loop ends in a PR lifecycle start, which arms
-# and merges unless the build event says dry_run; a build loop's completion is what triggers it, and
+# Pure decisions, no I/O: the main runtime hosts it. The loop ends in a PR lifecycle start, which may arm
+# and merge only when the build event says dry_run false; a build loop's completion is what triggers it, and
 # the change reaches a lane only through the sanctioned delivery (lab first, then promotion).
 runtime_profiles:
   - main
@@ -57,7 +58,7 @@ published_events:
     description: "Files of the run's evidence bundle."
   - event_type: "E2ePrLifecycleStart"
     topic: onex.cmd.omnimarket.pr-lifecycle-orchestrator-start.v1
-    description: "Every PR the build opened is green: start the PR lifecycle (dry_run carried from the build event)."
+    description: "Every PR the build opened is green: one start per repository with its PR numbers, one pass (dry run unless the build event says dry_run false)."
 
 handler:
   module: omnimarket.nodes.node_e2e_orchestrator.handlers.handler_e2e_orchestrator
@@ -76,7 +77,7 @@ handler_routing:
         name: ModelE2eBuildCompleted
         module: omnimarket.nodes.node_e2e_orchestrator.models.model_e2e_ingress
       topic: onex.evt.omnimarket.build-loop-orchestrator-completed.v1
-      description: "Record the run and request the first CI read (or start the lifecycle when the build opened no PR)."
+      description: "Record the run and request the first CI read (a build that opened no PR stops after the evidence write)."
     - operation: e2e.ci_read_completed
       message_category: event
       handler:

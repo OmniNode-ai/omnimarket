@@ -24,6 +24,12 @@ runtime_dispatch:
   # Every 60 s on a developer machine, the host unit of node_host_installer_registry_units runs runtime_hook_cloud_send_tick (OMN-27010).
   host_unit:
     unit: hook-cloud-send
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "A developer machine's host unit runs the node's sender tick every 60 s; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one tick's status file read back on the sending machine"
+    host_classes: [lab]
 descriptor:
   node_archetype: effect
   purity: impure

@@ -14,6 +14,10 @@ The first unhealthy tick opens an episode in the state directory and appends the
 the same episode write nothing. The first healthy tick after it appends the recovery row and closes the episode. The
 episode state is written only after its row was appended, so a row that could not be appended is tried again on the
 next tick. A reading informs and refuses nothing: an append error is reported in the result, never raised.
+
+A fourth reason, ``run-not-completed``, is read per declared schedule: its two newest closed runs did not complete.
+Each schedule has its own episode: one alarm row naming it, and one recovery row when its newest closed run completed.
+A schedule that could not be read keeps its episode as it is.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from omnimarket.nodes.node_temporal_health_alarm_effect.models.model_temporal_health_alarm import (
+    ModelScheduleAlarmRow,
     ModelTemporalHealthAlarmRequest,
     ModelTemporalHealthAlarmResult,
     ModelTemporalHealthFacts,
@@ -34,6 +39,8 @@ from omnimarket.nodes.node_temporal_health_alarm_effect.models.model_temporal_he
 logger = logging.getLogger(__name__)
 
 EPISODE_FILE = "episode.json"
+SCHEDULE_EPISODES_FILE = "schedule_episodes.json"
+RUN_NOT_COMPLETED = "run-not-completed"
 
 # An appender takes one row and returns an error text, or "" when the row was appended.
 Appender = Callable[[str], str]
@@ -139,6 +146,56 @@ def _write_episode(state_dir: Path, episode: str, reasons: tuple[str, ...]) -> N
     tmp.replace(state_dir / EPISODE_FILE)
 
 
+def build_schedule_row(
+    settings: ModelTemporalHealthSettings,
+    request: ModelTemporalHealthAlarmRequest,
+    schedule_id: str,
+    statuses: tuple[str, ...],
+    episode: str,
+    *,
+    recovered: bool,
+) -> str:
+    cells = [
+        *_head(settings, request.facts.read_at),
+        f"host={request.host}",
+        f"state={'recovered' if recovered else 'alarm'}",
+        f"episode={episode}",
+        f"schedule={schedule_id}",
+    ]
+    if recovered:
+        cells.append(
+            f"A run of schedule {schedule_id} on {request.host} completed again"
+        )
+    else:
+        cells += [
+            f"reasons={RUN_NOT_COMPLETED}",
+            f"owner={settings.alarm_owner}",
+            f"owner_line={settings.alarm_owner_line}",
+            f"The two newest closed runs of schedule {schedule_id} on {request.host} did not complete "
+            f"({', '.join(statuses[:2])})",
+        ]
+    return " | ".join(cells)
+
+
+def _read_schedule_episodes(state_dir: Path) -> dict[str, str]:
+    try:
+        data = json.loads(
+            (state_dir / SCHEDULE_EPISODES_FILE).read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, str)}
+
+
+def _write_schedule_episodes(state_dir: Path, episodes: dict[str, str]) -> None:
+    state_dir.mkdir(parents=True, exist_ok=True)
+    tmp = state_dir / f"{SCHEDULE_EPISODES_FILE}.tmp"
+    tmp.write_text(json.dumps(episodes, sort_keys=True) + "\n", encoding="utf-8")
+    tmp.replace(state_dir / SCHEDULE_EPISODES_FILE)
+
+
 def _no_appender(row: str) -> str:
     return "no appender is configured for the alarm row"
 
@@ -158,6 +215,75 @@ class HandlerTemporalHealthAlarm:
         self._append: Appender = append or _no_appender
 
     def handle(
+        self, request: ModelTemporalHealthAlarmRequest
+    ) -> ModelTemporalHealthAlarmResult:
+        server = self._handle_server(request)
+        rows, failing = self._handle_schedules(request)
+        reasons = (*server.reasons, RUN_NOT_COMPLETED) if failing else server.reasons
+        return server.model_copy(
+            update={
+                "verdict": "unhealthy" if reasons else "healthy",
+                "reasons": reasons,
+                "schedule_rows": rows,
+                "unread_schedules": request.facts.unread_schedules,
+            }
+        )
+
+    def _handle_schedules(
+        self, request: ModelTemporalHealthAlarmRequest
+    ) -> tuple[tuple[ModelScheduleAlarmRow, ...], bool]:
+        """The rows of this tick, and whether any schedule is failing."""
+        episodes = _read_schedule_episodes(request.state_dir)
+        rows: list[ModelScheduleAlarmRow] = []
+        failing = set(episodes)
+        for runs in request.facts.schedule_runs:
+            schedule_id, newest = runs.schedule_id, runs.statuses[:2]
+            episode = episodes.get(schedule_id, "")
+            if episode:
+                if not newest or newest[0] != "completed":
+                    continue
+                failing.discard(schedule_id)
+            else:
+                if len(newest) < 2 or "completed" in newest:
+                    continue
+                failing.add(schedule_id)
+            recovered = bool(episode)
+            episode = episode or _stamp(request.facts.read_at)
+            row = build_schedule_row(
+                self._settings,
+                request,
+                schedule_id,
+                newest,
+                episode,
+                recovered=recovered,
+            )
+            error = self._append(row)
+            rows.append(
+                ModelScheduleAlarmRow(
+                    schedule_id=schedule_id,
+                    row_kind="recovery" if recovered else "alarm",
+                    row=row,
+                    outcome="unappended" if error else "appended",
+                    episode=episode,
+                    error=error,
+                )
+            )
+            if error:
+                logger.warning("temporal schedule row not appended: %s", error)
+                continue
+            if recovered:
+                del episodes[schedule_id]
+            else:
+                episodes[schedule_id] = episode
+            _write_schedule_episodes(request.state_dir, episodes)
+        if request.facts.unread_schedules and request.facts.server_answers:
+            logger.warning(
+                "temporal schedule runs not read: %s",
+                ", ".join(request.facts.unread_schedules),
+            )
+        return tuple(rows), bool(failing)
+
+    def _handle_server(
         self, request: ModelTemporalHealthAlarmRequest
     ) -> ModelTemporalHealthAlarmResult:
         reasons = evaluate(request.facts, self._settings)

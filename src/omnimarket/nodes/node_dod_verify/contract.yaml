@@ -55,6 +55,49 @@ handler_routing:
         name: ModelPrMergedEvent
         module: omnimarket.events.github
 
+# OMN-28460: a command check that needs one of these programs on a host that has
+# none is recorded as not run (cause tool_not_available), not failed. The names are
+# the external programs seen as the first word of a command check in the
+# repositories' contracts/ folders; shell words and base utilities are left out.
+missing_tool:
+  handler:
+    module: omnimarket.nodes.node_dod_verify.handlers.handler_missing_tool
+    function: missing_declared_tool
+  external_tools:
+    - curl
+    - docker
+    - gh
+    - git
+    - jq
+    - kcat
+    - kubectl
+    - launchctl
+    - npm
+    - onex
+    - pre-commit
+    - python
+    - python3
+    - rg
+    - rpk
+    - shellcheck
+    - ssh
+    - trivy
+    - uv
+    - uvx
+
+# OMN-28460: an item recorded tool_not_available is sent, as a lab work unit of
+# node_lab_work_unit_effect, to a pool host that has the tool; only the receipt
+# answering that unit counts. job_argv runs in a checkout of the contract's
+# revision, so a repository whose locked environment lacks this package answers
+# no reading and its item stays not run.
+lab_reading:
+  bus_lane: dev
+  lane: dod-verify-lab-reading
+  collect_window_seconds: 25
+  timeout_seconds: 900
+  wait_slack_seconds: 60
+  job_argv: [uv, run, --frozen, python, -m, omnimarket.nodes.node_dod_verify, lab-item]
+
 descriptor:
   node_archetype: compute
   purity: pure
@@ -227,13 +270,19 @@ outputs:
 
 terminal_event: onex.evt.omnimarket.dod-verify-completed.v1
 
+# OMN-21146: the durable gate and the criteria check read the ticket through
+# node_linear_ticket_write_effect's read operation. This is the bus lane the request is
+# published on and how long the answer is waited for; no answer refuses.
+ticket_read:
+  bus_lane: dev
+  timeout_seconds: 90
+
 secrets:
-  # OMN-21676: read only by a run that is not hosted (the local Done gate), to read a ticket's
-  # body through the project tracker the ticketing nodes use. A hosted run holds no Linear
-  # credential and reads no ticket: it records the criteria comparison as delegated to
-  # node_dod_criteria_check_effect, which runs before the merge on a trusted host.
+  # OMN-21676: read only by the ``rebind-criteria`` CLI mode. A verification run holds no
+  # Linear credential: it reads the ticket over the bus (see ticket_read), and a hosted run
+  # records the criteria comparison as delegated to node_dod_criteria_check_effect.
   LINEAR_API_KEY:
-    description: "Linear API key the local Done gate reads a ticket body with; resolved from the lab key store, never a repository secret."
+    description: "Linear API key the rebind-criteria CLI mode reads a ticket body with; resolved from the lab key store, never a repository secret."
     required: false
 
 event_bus:

@@ -11,7 +11,7 @@ Verbs:
 * ``schedule``: create or update the hourly batch schedule, with an optional immediate trigger.
 * ``read-not-running``, ``group-by-host`` and ``write-line-row``: batch step commands. The first reads the integration pass's typed batch
   from its snapshot topic (no ledger file) and selects every NOT RUNNING line; the second builds child plans per host; the third
-  writes the result row of a line that has no workflow of its own in this batch.
+  writes the row of a proof that failed and the pass's one summary row counting every other line.
 * ``read``: a step command. Reads the step input on stdin, reads the change through
   ``node_merged_change_reading_effect`` (its declared CLI) and answers one ``ModelProveRunningAnswer`` line.
 * ``install``: a step command. The declared installer of the change's target, from the contract's ``installers``.
@@ -76,6 +76,9 @@ from omnimarket.nodes.node_prove_running_workflow.handlers.prove_running_hosts i
 from omnimarket.nodes.node_prove_running_workflow.handlers.prove_running_merge_sha import (
     CliMergeShaResolver,
 )
+from omnimarket.nodes.node_prove_running_workflow.handlers.step_runner import (
+    resolve_interpreter,
+)
 from omnimarket.nodes.node_prove_running_workflow.models.model_prove_running import (
     EnumProveRunningOutcome,
     ModelProveRunningAnswer,
@@ -83,6 +86,7 @@ from omnimarket.nodes.node_prove_running_workflow.models.model_prove_running imp
     ModelProveRunningBatchStepInput,
     ModelProveRunningBatchSteps,
     ModelProveRunningChange,
+    ModelProveRunningChildSettings,
     ModelProveRunningHostGroups,
     ModelProveRunningHostsOverlay,
     ModelProveRunningPlan,
@@ -139,34 +143,40 @@ def worker_options(cfg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _argv(template: list[str]) -> tuple[str, ...]:
-    """The contract's step argv with ``{python}`` as this interpreter, so the worker runs the steps in its own venv."""
-    return tuple(sys.executable if part == "{python}" else part for part in template)
-
-
 def build_plan(
     change: ModelProveRunningChange, cfg: dict[str, Any], *, batch_id: str = ""
 ) -> ModelProveRunningPlan:
-    steps = {name: _argv(list(argv)) for name, argv in cfg["steps"].items()}
-    return ModelProveRunningPlan(
-        change=change,
+    return build_child_settings(cfg).plan_for(change, batch_id)
+
+
+def build_child_settings(cfg: dict[str, Any]) -> ModelProveRunningChildSettings:
+    """The plan settings of a proof. The step argv stay as the contract writes them: the worker that runs a step puts its
+    own interpreter in place of ``{python}``."""
+    steps = {name: tuple(argv) for name, argv in cfg["steps"].items()}
+    return ModelProveRunningChildSettings(
         steps=ModelProveRunningSteps(**steps),
         wait_seconds=int(cfg["wait_seconds"]),
         max_readings=int(cfg["max_readings"]),
         deadline_seconds=int(cfg["deadline_seconds"]),
         step_timeout_seconds=int(cfg["step_timeout_seconds"]),
         step_max_attempts=int(cfg["step_max_attempts"]),
-        batch_id=batch_id,
     )
 
 
 def build_batch_plan(cfg: dict[str, Any]) -> ModelProveRunningBatchPlan:
     batch = cfg["batch"]
-    steps = {name: _argv(list(argv)) for name, argv in batch["steps"].items()}
+    steps = {name: tuple(argv) for name, argv in batch["steps"].items()}
     return ModelProveRunningBatchPlan(
         steps=ModelProveRunningBatchSteps(**steps),
         step_timeout_seconds=int(batch["step_timeout_seconds"]),
         step_max_attempts=int(batch["step_max_attempts"]),
+        pass_reserve_divisor=int(batch["pass_reserve_divisor"]),
+        write_timeout_seconds=int(batch["write_timeout_seconds"]),
+        write_timeout_floor_seconds=int(batch["write_timeout_floor_seconds"]),
+        write_max_attempts=int(batch["write_max_attempts"]),
+        write_payload_max_chars=_declared_positive_int(
+            batch, "write_payload_max_chars", "batch.write_payload_max_chars"
+        ),
     )
 
 
@@ -264,7 +274,12 @@ def cmd_install(cfg: dict[str, Any]) -> int:
     detail = str(entry["detail"])
     argv = list(entry.get("argv") or [])
     if argv:
-        proc = subprocess.run(_argv(argv), capture_output=True, text=True, check=False)
+        proc = subprocess.run(
+            resolve_interpreter(tuple(argv)),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
         if proc.returncode != 0:
             sys.stderr.write(
                 f"installer exited {proc.returncode}: {proc.stderr[-300:]}\n"
@@ -473,7 +488,13 @@ def cmd_read_not_running(cfg: dict[str, Any]) -> int:
     if cache is not None:
         resolver = CachedMergeShaResolver(resolver, cache)
     selected = HandlerProveRunningStarter(
-        resolver, workers=int(cfg["batch"]["resolve_workers"])
+        resolver,
+        workers=int(cfg["batch"]["resolve_workers"]),
+        budget_seconds=float(
+            _declared_positive_int(
+                cfg["batch"], "read_budget_seconds", "batch.read_budget_seconds"
+            )
+        ),
     ).handle(ModelProveRunningStartRequest(batch=batch))
     sys.stdout.write(selected.model_dump_json() + "\n")
     return 0
@@ -490,16 +511,13 @@ def cmd_group_by_host(cfg: dict[str, Any]) -> int:
     except NodeOverlayError as exc:
         sys.stderr.write(f"refused: the hosts overlay is unreadable: {exc}\n")
         return EXIT_REFUSED
-    grouped = group_by_host(
-        selected.changes,
-        lambda change: build_plan(change, child_cfg, batch_id=step.batch_id),
-        hosts,
-        default_host,
-    )
+    grouped = group_by_host(selected.changes, hosts, default_host)
     # Keep the named hosts in order, then run the fallback group.
     result = ModelProveRunningHostGroups(
-        groups=tuple(
-            sorted(grouped.groups, key=lambda group: group.host == default_host)
+        groups=tuple(sorted(grouped, key=lambda group: group.host == default_host)),
+        child=build_child_settings(child_cfg),
+        max_child_starts=_declared_positive_int(
+            batch, "max_child_starts", "batch.max_child_starts"
         ),
         skipped=selected.skipped,
     )

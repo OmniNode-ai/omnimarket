@@ -7,15 +7,20 @@ Exit 0: answered within the freshness bound. Exit 1: answered, but stale (the li
 printed). Exit 3: the reader is not moved; the caller keeps its own read. Exit 69: unreadable;
 nothing was read, and the file is not read in its place; also an answer past the contract's
 stdout bound with no ``--out`` (reason=answer-over-stdout-bound, nothing printed on stdout).
+The ``python -m`` process also exits 69 (reason=caller-gone) once the process that started it has
+exited: the caller's own timeout dies with the caller, so nothing else ends the read (OMN-27273).
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import re
 import sys
 import tempfile
+import threading
+import time
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,6 +35,7 @@ from omnimarket.nodes.node_work_ledger_reader_effect.handlers import (
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.handlers.detail_capture_bound import (
     bound_capture,
+    load_contract_section,
     load_detail_capture_settings,
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.handlers.inbox_rows import (
@@ -41,6 +47,9 @@ from omnimarket.nodes.node_work_ledger_reader_effect.models import (
     ModelReaderOverlay,
     ModelReaderRequest,
     ModelReaderResult,
+)
+from omnimarket.nodes.node_work_ledger_reader_effect.models.model_caller_watch import (
+    ModelCallerWatchSettings,
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.models.model_detail_capture import (
     ModelDetailCaptureSettings,
@@ -59,6 +68,26 @@ EXIT = {
     EnumReaderStatus.NOT_MOVED: 3,
     EnumReaderStatus.UNREADABLE: 69,
 }
+
+
+def watch_caller(caller_pid: int) -> None:
+    """End this process with exit 69 once ``caller_pid`` is no longer its parent.
+
+    For the process entry only: it exits the whole interpreter, from a daemon thread, while the
+    main thread is still blocked in a read.
+    """
+    poll_seconds = ModelCallerWatchSettings.model_validate(
+        load_contract_section("caller_watch")
+    ).poll_seconds
+
+    def watch() -> None:
+        while os.getppid() == caller_pid:
+            time.sleep(poll_seconds)
+        with contextlib.suppress(OSError):  # the caller's end of stderr may be closed
+            os.write(2, b"READER status=unreadable reason=caller-gone\n")
+        os._exit(EXIT[EnumReaderStatus.UNREADABLE])
+
+    threading.Thread(target=watch, name="caller-watch", daemon=True).start()
 
 
 def build_sink(
@@ -140,6 +169,13 @@ def _inbox_as_rows(
     )
 
 
+def reader_sender(reader: str, lane: str | None) -> str:
+    """The name a reader run gives the ledger-query requests it makes (OMN-27953): the reader, and
+    the lane that runs it when there is one, so the lane that asks every minute is read too."""
+    lane = (lane or "").strip()
+    return f"reader:{reader}@{lane}" if lane else f"reader:{reader}"
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -153,7 +189,10 @@ def main(
         "--query", required=True, choices=[q.value for q in EnumReaderQuery]
     )
     parser.add_argument("--lane")
-    parser.add_argument("--ticket")
+    parser.add_argument(
+        "--ticket",
+        help="an open-rulings read: its ticket; a rows read: keep the rows naming this ticket",
+    )
     parser.add_argument("--parity", action="store_true")
     parser.add_argument("--window-hours", type=int)
     parser.add_argument(
@@ -216,7 +255,8 @@ def main(
         type=Path,
         help=(
             "write every row of the answer to this file and print only the row count and the path; "
-            "without it, an answer past the contract's stdout bound exits 69"
+            "without it, an answer past the contract's stdout bound exits 69. A rows read of "
+            "--window-hours taken this way is read in parts (the contract's rows_window_parts)"
         ),
     )
     args = parser.parse_args(argv)
@@ -226,7 +266,11 @@ def main(
     overlay = load_declared_overlay(env)
     handler = HandlerWorkLedgerReader(
         overlay,
-        point_read if point_read is not None else build_point_read(overlay.route, env),
+        point_read
+        if point_read is not None
+        else build_point_read(
+            overlay.route, env, sender=reader_sender(args.reader, env.get("ONEX_LANE"))
+        ),
         build_sink(overlay, env),
     )
     result = handler.handle(
@@ -245,6 +289,10 @@ def main(
             lanes=tuple(args.row_lane),
             term=args.term,
             repo=args.repo,
+            # a long answer is taken to a file; its window is read in parts (OMN-24239)
+            in_parts=args.out is not None
+            and args.query == EnumReaderQuery.ROWS.value
+            and args.window_hours is not None,
         )
     )
     answered = result.status in (EnumReaderStatus.OK, EnumReaderStatus.STALE)

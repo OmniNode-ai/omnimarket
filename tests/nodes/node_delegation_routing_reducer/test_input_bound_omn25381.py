@@ -15,16 +15,11 @@ from uuid import uuid4
 
 import pytest
 
-from omnimarket.handlers.routing import input_token_bound as bound_module
 from omnimarket.handlers.routing.input_token_bound import (
-    LOCAL_MEMBER_INPUT_BOUNDS,
-    LOCAL_MEMBER_OUTPUT_RESERVES,
-    LOCAL_MEMBER_WINDOWS,
     WRAPPER_MARGIN_TOKENS,
     clamp_max_tokens,
     input_bound_members,
     input_token_upper_bound,
-    member_input_bound,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
     port_local_delegation_dispatch as port_mod,
@@ -36,7 +31,11 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
 from .test_local_rung_context_ceiling_omn24980 import (
     LOCAL_HEAVY,
     PEER,
+    PEER_ENDPOINT,
+    RUNG_ENDPOINT,
+    Member,
     local_choices,
+    offered,
     packaged_ladder,
     with_spread_peer,
 )
@@ -72,9 +71,18 @@ def mixed_case_words(letters: int, width: int = 12, seed: int = 11) -> str:
     return " ".join(text[i : i + width] for i in range(0, letters, width))
 
 
-class _Member:
-    def __init__(self, backend_ref: str) -> None:
-        self.backend_ref = backend_ref
+REFS = ("local-coder", "local-heavy-reasoning", PEER["backend_id"])
+
+
+def clamp(prompt: str, ref: str, max_tokens: int, tier: str = "local") -> int:
+    return clamp_max_tokens(
+        prompt,
+        tier,
+        ref,
+        max_tokens,
+        endpoint_url=PEER_ENDPOINT if ref == PEER["backend_id"] else RUNG_ENDPOINT,
+        model_name=ref,
+    )
 
 
 # ---- finding 3: the meter, per sample, against the bound --------------------
@@ -90,8 +98,7 @@ def test_input_token_bound_meters_the_hex_word_sample_at_one_token_per_character
     meter_at_one_token_per_character = len(text)
     assert meter_at_one_token_per_character > RUNG
     assert input_token_upper_bound(text) >= meter_at_one_token_per_character
-    for ref in LOCAL_MEMBER_INPUT_BOUNDS:
-        assert input_bound_members("local", [_Member(ref)], text) == ()
+    assert offered(REFS, text) == []
 
 
 def test_input_token_bound_meters_the_270000_letter_sample_in_words_and_in_one_run() -> (
@@ -106,7 +113,7 @@ def test_input_token_bound_meters_the_270000_letter_sample_in_words_and_in_one_r
     one_run = in_words.replace(" ", "")
     assert input_token_upper_bound(one_run) >= 270000
     for text in (in_words, one_run):
-        assert input_bound_members("local", [_Member("local-coder")], text) == ()
+        assert offered(("local-coder",), text) == []
 
 
 def test_input_token_bound_counts_overlapping_case_switches() -> None:
@@ -116,7 +123,7 @@ def test_input_token_bound_counts_overlapping_case_switches() -> None:
     assert input_token_upper_bound("aBc") >= 3
     text = " ".join(["aBc"] * 70000)
     assert input_token_upper_bound(text) >= len(text)  # one token per character
-    assert input_bound_members("local", [_Member("local-coder")], text) == ()
+    assert offered(("local-coder",), text) == []
 
 
 def test_input_token_bound_still_admits_plain_prose_at_the_rung() -> None:
@@ -124,7 +131,7 @@ def test_input_token_bound_still_admits_plain_prose_at_the_rung() -> None:
     # prompts the tier exists to take.
     prose = "the quick brown fox jumps over the lazy dog " * 2000  # 90000 chars
     assert input_token_upper_bound(prose) <= RUNG
-    assert input_bound_members("local", [_Member("local-coder")], prose)
+    assert offered(("local-coder",), prose)
 
 
 # ---- finding 3: max_tokens is clamped at dispatch ----------------------------
@@ -134,11 +141,11 @@ def test_clamp_max_tokens_cuts_the_rung_output_to_what_the_window_leaves() -> No
     dense = hex_words(21000)  # bound 273000, window 334848
     room = RUNG_WINDOW - WRAPPER_MARGIN_TOKENS - input_token_upper_bound(dense)
     assert room < 65536
-    assert clamp_max_tokens(dense, "local", "local-coder", 65536) == room
+    assert clamp(dense, "local-coder", 65536) == room
     # input + clamped output + margin never passes the window.
     assert (
         input_token_upper_bound(dense)
-        + clamp_max_tokens(dense, "local", "local-coder", 65536)
+        + clamp(dense, "local-coder", 65536)
         + WRAPPER_MARGIN_TOKENS
         <= RUNG_WINDOW
     )
@@ -146,20 +153,20 @@ def test_clamp_max_tokens_cuts_the_rung_output_to_what_the_window_leaves() -> No
 
 def test_clamp_max_tokens_leaves_an_admitted_prompt_and_other_tiers_alone() -> None:
     small = "summarise this" * 10
-    assert clamp_max_tokens(small, "local", "local-coder", 65536) == 65536
-    assert clamp_max_tokens(hex_words(6000), "cheap_frontier", "x", 65536) == 65536
+    assert clamp(small, "local-coder", 65536) == 65536
+    assert clamp(hex_words(6000), "x", 65536, "cheap_frontier") == 65536
     # No room left: refused, never sent with max_tokens 1 (finding 9).
     with pytest.raises(ValueError, match="no output room"):
-        clamp_max_tokens(hex_words(60000), "local", "local-coder", 65536)
+        clamp(hex_words(60000), "local-coder", 65536)
 
 
 def test_clamp_max_tokens_uses_the_peer_window_not_the_rung_window() -> None:
     text = hex_words(3500)  # bound about 45500: inside the peer's 48128
     bound = input_token_upper_bound(text)
     assert bound < PEER_BOUND
-    assert clamp_max_tokens(text, "local", "local-omnipc2-chat", 16384) == 16384
+    assert clamp(text, "local-omnipc2-chat", 16384) == 16384
     over = hex_words(4000)  # bound about 52000: the peer's slot holds 65536
-    assert clamp_max_tokens(over, "local", "local-omnipc2-chat", 16384) < 16384
+    assert clamp(over, "local-omnipc2-chat", 16384) < 16384
 
 
 def test_clamp_max_tokens_is_applied_to_the_resolved_backend_at_dispatch() -> None:
@@ -205,7 +212,7 @@ def test_prompt_required_calls_without_it_fail() -> None:
             *("local", "document", frozenset())
         )
     with pytest.raises(TypeError, match="prompt"):
-        untyped_bound_members(*("local", [_Member("local-coder")]))
+        untyped_bound_members(*("local", [Member("local-coder")]))
 
 
 def _calls_without_prompt() -> list[str]:
@@ -225,13 +232,14 @@ def _calls_without_prompt() -> list[str]:
                 if isinstance(func, ast.Attribute)
                 else None
             )
-            if name not in (*GATED, "input_bound_members"):
+            if name not in (*GATED, "input_bound_members", "bounded_members"):
                 continue
             has_prompt = any(k.arg == "prompt" for k in node.keywords) or any(
                 k.arg is None for k in node.keywords
             )
             positional = {
                 "input_bound_members": 3,
+                "bounded_members": 2,
                 "sibling_backend_available_in_tier": 4,
                 "_tier_can_route_task": 5,
             }.get(name)
@@ -304,32 +312,21 @@ def test_prompt_required_the_production_dispatch_path_carries_the_prompt() -> No
 # ---- finding 5: the bound comes from the resolved backend -------------------
 
 
-def test_resolved_backend_bound_is_window_less_reserve_less_margin() -> None:
-    assert set(LOCAL_MEMBER_WINDOWS) == set(LOCAL_MEMBER_OUTPUT_RESERVES)
-    for ref, window in LOCAL_MEMBER_WINDOWS.items():
-        assert (
-            LOCAL_MEMBER_INPUT_BOUNDS[ref]
-            == window - LOCAL_MEMBER_OUTPUT_RESERVES[ref] - WRAPPER_MARGIN_TOKENS
-        )
-    assert LOCAL_MEMBER_INPUT_BOUNDS["local-coder"] == RUNG
-    assert LOCAL_MEMBER_INPUT_BOUNDS["local-omnipc2-chat"] == PEER_BOUND
-    assert PEER["window_per_slot_tokens"] == LOCAL_MEMBER_WINDOWS["local-omnipc2-chat"]
-    assert PEER["max_tokens"] == LOCAL_MEMBER_OUTPUT_RESERVES["local-omnipc2-chat"]
-
-
 def test_resolved_backend_max_tokens_moves_the_bound() -> None:
-    # A peer resolved with a larger output reserve than the table declares takes
-    # a smaller input, and a rung resolved with a smaller one a larger input.
-    assert member_input_bound("local", "local-omnipc2-chat", 16384) == PEER_BOUND
-    assert member_input_bound("local", "local-omnipc2-chat", 32768) == 31744
-    assert member_input_bound("local", "local-coder", 65536) == RUNG
-    assert member_input_bound("local", "local-coder", 32768) == 301056
-    assert member_input_bound("cheap_frontier", "x", 1) is None
-    assert member_input_bound("local", "unlisted-peer") == PEER_BOUND
-
-
-def test_resolved_backend_gate_uses_member_input_bound() -> None:
-    assert "member_input_bound" in inspect.getsource(bound_module.input_bound_members)
+    # A peer resolved with a larger output reserve takes a smaller input.
+    peer = routing.BifrostBackendRef(
+        endpoint_url=PEER_ENDPOINT,
+        model_name="served",
+        timeout_ms=1000,
+        max_tokens=32768,
+    )
+    members = (Member(PEER["backend_id"]),)
+    backends = {PEER["backend_id"]: peer}
+    over = "ab " * (31744 // 2 + 1)
+    assert input_bound_members("local", members, over, backends) == ()
+    assert offered((PEER["backend_id"],), over) == [PEER["backend_id"]]
+    at = "ab " * (31744 // 2)
+    assert input_bound_members("local", members, at, backends) == members
 
 
 @pytest.mark.parametrize("words", [3800, 4300, 4900])
@@ -406,7 +403,7 @@ def test_input_token_bound_holds_lab_metered_samples_the_rule_did_not_choose(
 def test_clamp_refuses_a_prompt_with_no_output_room() -> None:
     # 42000 copies bound at 336000 tokens, above 334848 - 1024: no room at all.
     with pytest.raises(ValueError, match="no output room"):
-        clamp_max_tokens("a1b2c3d " * 42000, "local", "local-coder", 65536)
+        clamp("a1b2c3d " * 42000, "local-coder", 65536)
 
 
 def _bare_port() -> port_mod.LocalDelegationDispatchPort:

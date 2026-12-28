@@ -6,7 +6,11 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
-from omnimarket.models.landing_decision import ModelLandingFacts
+from omnimarket.models.goal_scope_admission import (
+    ModelGoalCandidate,
+    ModelGoalScopeAdmissionRequest,
+    ModelGoalScopeAdmissionResult,
+)
 
 
 class InMemoryWatcherStateSource:
@@ -19,17 +23,6 @@ class InMemoryWatcherStateSource:
         return self._state
 
 
-class InMemoryLandingFactsSink:
-    """Keeps every facts it is given."""
-
-    def __init__(self) -> None:
-        self.written: list[ModelLandingFacts] = []
-
-    def write(self, facts: ModelLandingFacts) -> str:
-        self.written.append(facts)
-        return "memory"
-
-
 class InMemoryWatcherFactsPublisher:
     """Records the events it is given, with their topic."""
 
@@ -40,8 +33,28 @@ class InMemoryWatcherFactsPublisher:
         self.published.append((topic, event))
 
 
+class GoalRuleOff:
+    """The in-memory default: the goal rule is switched off on purpose, so nothing is kept out.
+
+    No program builds it. A live source that finds no rule answers ModelGoalRuleNotLoaded.
+    """
+
+    def declared_write_logins(self) -> frozenset[str]:
+        return frozenset()
+
+    def admission_request(
+        self, candidates: dict[str, ModelGoalCandidate]
+    ) -> ModelGoalScopeAdmissionRequest | None:
+        return None
+
+    def admit(
+        self, request: ModelGoalScopeAdmissionRequest
+    ) -> ModelGoalScopeAdmissionResult:
+        return ModelGoalScopeAdmissionResult()
+
+
 __all__: list[str] = [
-    "InMemoryLandingFactsSink",
+    "GoalRuleOff",
     "InMemoryWatcherFactsPublisher",
     "InMemoryWatcherStateSource",
 ]

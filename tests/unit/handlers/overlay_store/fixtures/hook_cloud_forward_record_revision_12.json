@@ -1,0 +1,13 @@
+{
+  "overlay_id": "hook_cloud_forward",
+  "revision": 12,
+  "loaded_at": "2026-12-07T09:30:00Z",
+  "loaded_by": "onex-settings-set",
+  "source_ref": "hook_cloud_forward@store-first-record",
+  "operator_paths": ["topic", "batch_size"],
+  "document": {
+    "schema_version": 1,
+    "topic": "onex.evt.hook.cloud-forward.v1",
+    "batch_size": 50
+  }
+}

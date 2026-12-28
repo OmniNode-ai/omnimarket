@@ -141,8 +141,10 @@ def test_seam_the_topics_of_loader_projection_and_reader_are_the_same_names() ->
         .read_text(encoding="utf-8")
     )
     assert reader_contract["snapshot_read"]["topic"] == SNAPSHOT_TOPIC
+    # The command topic (OMN-26635) makes the runtime attach the store at boot; the loads arrive on the event topic.
     assert contract_topics("node_projection_overlay_store", "subscribe_topics") == [
-        LOADED_TOPIC
+        LOADED_TOPIC,
+        "onex.cmd.omnimarket.overlay-store-write-requested.v1",
     ]
     # The loaded topic first: the projection subscribes to it. OMN-26495 adds the drift and refusal reports.
     assert contract_topics("node_overlay_store_load_effect", "publish_topics") == [

@@ -19,6 +19,7 @@ capabilities:
   side_effect_class: write
 dependencies:
 - PyYAML>=6.0.3
+- omnibase-spi>=0.23.15,<0.24.0
 license: MIT
 authors:
 - OmniNode Team

@@ -14,9 +14,9 @@ name: "node_pr_lifecycle_triage_compute"
 node_type: "COMPUTE_GENERIC"
 contract_version:
   major: 1
-  minor: 3
+  minor: 4
   patch: 0
-node_version: "1.3.0"
+node_version: "1.4.0"
 # No bus input since OMN-24121: the orchestrator calls triage in process, so the
 # drift gate sees a producer with no subscription; experimental is its declared exemption.
 lifecycle: experimental
@@ -25,6 +25,10 @@ event_bus:
   subscribe_topics: []
   publish_topics:
     - "onex.evt.omnimarket.pr-lifecycle-triage-completed.v1"
+# How long a required context may still be running before it stops holding a red
+# head off the worker queue.
+pending_required:
+  bound_minutes: 30
 input_model:
   name: "ModelPrTriageInput"
   module: "omnimarket.nodes.node_pr_lifecycle_triage_compute.models.model_pr_triage_input"
@@ -198,7 +202,8 @@ operations:
       module: "omnimarket.nodes.node_pr_lifecycle_triage_compute.handlers.handler_next_stale_step"
   - name: "list_pending_required"
     description: >-
-      The required contexts still running on a head; a context pending longer than two hours holds nothing. Pure, no I/O.
+      The required contexts still running on a head; a context pending longer than the bound declared in
+      pending_required.bound_minutes holds nothing. Pure, no I/O.
     input_model:
       name: "ModelPendingRequiredFacts"
       module: "omnimarket.nodes.node_pr_lifecycle_triage_compute.models.model_pending_required_facts"
@@ -208,6 +213,16 @@ operations:
     handler:
       name: "HandlerListPendingRequired"
       module: "omnimarket.nodes.node_pr_lifecycle_triage_compute.handlers.handler_list_pending_required"
+# The node takes no command of its own (OMN-24121): the lifecycle orchestrator imports it and calls triage in process.
+runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_pr_lifecycle_orchestrator/handlers/handler_pr_lifecycle_orchestrator.py
+lab_proof_surface:
+  runs_by: command
+  reason: "The landing controller's tick imports the rule handlers and calls them in process; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host"
+    host_classes: [lab]
 handler_routing:
   routing_strategy: "operation_match"
   handlers:

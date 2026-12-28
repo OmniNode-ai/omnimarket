@@ -115,6 +115,7 @@ class HandlerStallResponderScheduled:
                 )
             )
             return None
+        self._refusals.recovered()
         now = request.now.astimezone(UTC)
         if not self._gate.due(now):
             return None

@@ -11,6 +11,19 @@ delivers: ["AC1", "AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27723-owner-verdict-tick-line:
+      - label: "AC1"
+        criterion_hash: "c4f45715b16ab7b1d8f8b87645cea79d54dd0dd28692752daf04a269e8595251"
+        proposed_by: "lane=q-gpownerverdict-1750cg"
+        accepted_by: "lane=q-gpownerverdict-1750cg"
+        accepted_at: "2026-12-18T22:50:00Z"
+      - label: "AC2"
+        criterion_hash: "5ad236a202730503d5993dea97737be24583f36c6df80adec623c9a15e71e39b"
+        proposed_by: "lane=q-gpownerverdict-1750cg"
+        accepted_by: "lane=q-gpownerverdict-1750cg"
+        accepted_at: "2026-12-18T22:50:00Z"
 requirements:
   - id: "req-omn27723-owner-verdict"
     statement: >-
@@ -56,4 +69,20 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27723 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_landing_pr_owner_verdict_compute/test_real_tick.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27723-owner-verdict-tick-line"
+    description: "The existing owner-verdict compute node reads one ticks.jsonl line (ts, Org/repo#n keys, worker_gated, landing_classes.deferred, leases) and refuses a copy of ticks.jsonl whose newest line is older than the controller host's. The fixture is a reconstruction of tick 16995 from the ticket's reading, not a recorded line; the consumer, the red:product decline reason and the refresh wiring are not delivered."
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_landing_pr_owner_verdict_compute/test_owner_verdict_tick_line.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27723-integration-proof-ac1"
+    description: "Run the focused tests of the change on a lab host at the pushed head; the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27723 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_landing_pr_owner_verdict_compute/test_owner_verdict_tick_line.py -q --no-cov -p no:randomly"
         cwd: "."

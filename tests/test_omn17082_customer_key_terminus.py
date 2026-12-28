@@ -584,15 +584,15 @@ def test_platform_work_may_escalate_to_the_house_credentialed_tier() -> None:
 def test_the_bus_routing_consumer_declares_the_cloud_surface(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``HandlerRoutingIntent`` is the deployed multi-tenant consumer.
+    """``RoutingIntentDecider`` is what the deployed multi-tenant consumer runs.
 
     The surface is not read from an env var — it is a property of WHICH entry
     point ran. This asserts the bus consumer names it explicitly, so a future
     edit that drops the kwarg (silently reverting to the default) is still
     safe, and one that passes CUSTOMER_LOCAL fails here.
     """
-    from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
-        handler_routing_intent,
+    from omnimarket.nodes.node_delegation_routing_reducer import (
+        routing_intent_decider,
     )
 
     seen: dict[str, object] = {}
@@ -606,14 +606,14 @@ def test_the_bus_routing_consumer_declares_the_cloud_surface(
             surface=EnumDelegationSurface.CLOUD,
         )
 
-    monkeypatch.setattr(handler_routing_intent, "routing_delta", _capture)
-    handler = handler_routing_intent.HandlerRoutingIntent(tenant_overlay_db=None)
+    monkeypatch.setattr(routing_intent_decider, "routing_delta", _capture)
+    handler = routing_intent_decider.RoutingIntentDecider(tenant_overlay_db=None)
 
     from omnibase_core.models.delegation.wire import ModelRoutingIntent
 
     intent = ModelRoutingIntent(payload=_request(tenant_id=_CUSTOMER))
     with pytest.raises(CustomerKeyRefusedError):
-        handler.handle(intent)
+        handler.decide(intent)
     assert seen["surface"] is EnumDelegationSurface.CLOUD
 
 

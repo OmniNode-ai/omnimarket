@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-23976
 title: Hook drainer spool drains and every loss raises an alarm
 summary: A new effect node carries the hook-emit drainer's dead letters back to its journal when their class is no longer refused, and raises one typed alarm on the emission journal for every loss no alarm covered.
+delivers: [AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -15,6 +16,8 @@ requirements:
     statement: "AC2: a loss with no alarm raises one typed alarm on the emission journal, once, and a dropped alarm reads as unalarmed -- falsifier: uv run pytest tests/unit/nodes/node_hook_spool_reconcile_effect -k 'error or control' -q -p no:randomly --no-cov fails at the merge base"
   - id: AC3
     statement: "AC3: integrated: on h053 the node run from its branch reads the real spool before and after and the alarm is on the emission journal -- falsifier: the probe on h053 with the declared overlay prints no spool counts or no loss alarm"
+  - id: AC5
+    statement: "AC5: the hook-emit drainer installer installs a pushed branch and records its revision, so a drainer change is installed and read before it merges -- falsifier: uv run pytest tests -q -k drainer_install_branch fails at the merge base and passes on the change"
 evidence_requirements:
 - kind: tests
   description: The hook spool reconcile tests pass at the pushed head.
@@ -50,6 +53,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_hook_spool_reconcile_effect -k "seam or parity" -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn23976-ac5-revision-hold
+  description: 'AC5: the alarm repair leaves a drainer at a recorded revision in place while it runs or installs, and still reinstalls a dead one with its backlog kept; fails at the merge base.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_drainer_install_branch_hold_omn23976.py -q -p no:randomly --no-cov
     cwd: .
 - id: dod-omn23976-integration-proof
   description: the hook spool reconcile tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check

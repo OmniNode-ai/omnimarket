@@ -37,6 +37,10 @@ from omnimarket.nodes.node_projection_floor_integration.ports.floor_integration_
     PassOutcome,
     PostgresFloorIntegrationStore,
 )
+from tests.nodes.node_integration_reading_publish_effect.large_batch import (
+    batch,
+    publish,
+)
 from tests.nodes.node_integration_reading_publish_effect.test_integration_reading_publish import (
     _batch,
 )
@@ -372,5 +376,34 @@ def test_real_postgres_same_as_of_corrected_pass_is_applied() -> None:
         assert {r["key"] for r in rows} == set(corrected.rows)
         again = _handle(writer, envelope, 2)
         assert again.get("skipped_older_pass") is True
+    finally:
+        asyncio.run(_drop())
+
+
+@pytest.mark.integration
+def test_real_postgres_parted_pass_is_applied_only_when_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OMN-26167: no part but the last one writes or deletes a row."""
+    dsn = _dsn_or_skip()
+    asyncio.run(_prepare())
+    try:
+        writer = FloorIntegrationProjectionWriter(
+            store=_AsyncpgFloorIntegrationStore(dsn)
+        )
+        held_projection, held = _envelope(_batch())
+        _handle(writer, held, 0)
+        monkeypatch.setenv("KAFKA_MAX_REQUEST_SIZE", "70000")
+        parts = publish(batch(30, as_of="2026-11-20T11:47:56Z"))
+        assert len(parts) > 1
+
+        for offset, part in enumerate(parts[:-1], start=1):
+            result = _handle(writer, part.model_dump(mode="json"), offset)
+            assert result["awaiting_parts"] is True
+        rows = asyncio.run(_served())
+        assert {r["key"] for r in rows} == set(held_projection.rows)
+
+        _handle(writer, parts[-1].model_dump(mode="json"), len(parts))
+        assert len(asyncio.run(_served())) == 30
     finally:
         asyncio.run(_drop())

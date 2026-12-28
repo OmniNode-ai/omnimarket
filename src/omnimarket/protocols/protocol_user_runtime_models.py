@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
+from omnimarket.models.model_tenant_machine_model import ModelTenantMachineModel
+
 
 @runtime_checkable
 class ProtocolUserRuntimeModels(Protocol):
@@ -16,4 +18,19 @@ class ProtocolUserRuntimeModels(Protocol):
         ...
 
 
-__all__ = ["ProtocolUserRuntimeModels"]
+@runtime_checkable
+class ProtocolTenantServedModels(Protocol):
+    """The models a tenant's connected machines serve, read from their gateway sessions."""
+
+    async def machine_model(
+        self, tenant_id: str | None
+    ) -> ModelTenantMachineModel | None:
+        """The machine and model that answer for the tenant, or None when no attached machine serves a model."""
+        ...
+
+    async def away_machine(self, tenant_id: str | None) -> str | None:
+        """The tenant's machine that went away, or None when the caller has no tenant or none went away."""
+        ...
+
+
+__all__ = ["ProtocolTenantServedModels", "ProtocolUserRuntimeModels"]
