@@ -19,6 +19,8 @@ from collections.abc import Sequence
 from contextlib import closing
 from typing import Any, Literal
 
+from pydantic import SecretStr
+
 from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_store_settings import (
     ModelFloorFillStoreSettings,
 )
@@ -34,6 +36,25 @@ sql: Any = importlib.import_module("psycopg2.sql")
 
 class PostgresFloorStateStore:
     """Versioned rows in the ``floor_fill_state`` table; one connection per call, so instances share nothing."""
+
+    @classmethod
+    def from_values(
+        cls,
+        *,
+        dsn: SecretStr,
+        schema_name: str,
+        table_name: str,
+        connect_timeout_seconds: int,
+    ) -> PostgresFloorStateStore:
+        """Build the store for a caller that may not import the settings model."""
+        return cls(
+            ModelFloorFillStoreSettings(
+                dsn=dsn,
+                schema_name=schema_name,
+                table_name=table_name,
+                connect_timeout_seconds=connect_timeout_seconds,
+            )
+        )
 
     def __init__(self, settings: ModelFloorFillStoreSettings) -> None:
         self._settings = settings

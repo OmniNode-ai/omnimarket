@@ -133,9 +133,6 @@ from omnimarket.models.pr_landing_window.model_pr_landing_window_target import (
     ModelPrLandingWindowTarget,
 )
 from omnimarket.nodes.contract_topics import contract_secret_ref, contract_section
-from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_store_settings import (
-    ModelFloorFillStoreSettings,
-)
 from omnimarket.nodes.node_pr_landing_github_effect.handlers.landing_app_transport_source import (
     LandingAppTransportSource,
 )
@@ -426,13 +423,11 @@ def _postgres_window_store(
     dsn = get_settings().omnibase_infra_db_url.get_secret_value().strip()
     if not dsn or not isinstance(table, str) or not isinstance(schema, str):
         raise ValueError("the window store is not configured")
-    return PostgresFloorStateStore(
-        ModelFloorFillStoreSettings(
-            dsn=SecretStr(dsn),
-            schema_name=schema,
-            table_name=table,
-            connect_timeout_seconds=setting.store_connect_timeout_seconds,
-        )
+    return PostgresFloorStateStore.from_values(
+        dsn=SecretStr(dsn),
+        schema_name=schema,
+        table_name=table,
+        connect_timeout_seconds=setting.store_connect_timeout_seconds,
     )
 
 
