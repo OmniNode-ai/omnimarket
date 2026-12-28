@@ -13,13 +13,20 @@ the reducer with its arrival time. The reducer reads no clock.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from uuid import uuid4
 
 from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutput
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import BaseModel
 
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    NodeOverlayError,
+)
 from omnimarket.models.delegation.wire.model_delegation_request import (
     ModelDelegationRequest,
 )
@@ -37,9 +44,26 @@ from omnimarket.models.function_generation import (
 from omnimarket.models.overlay_documents.model_function_generation_overlay import (
     ModelFunctionGenerationOverlay,
 )
-from omnimarket.nodes.node_function_generation_orchestrator.overlay import (
-    load_limits,
-)
+
+# --- moved from overlay.py ---
+
+NODE_NAME = "node_function_generation_orchestrator"
+
+
+def load_limits(
+    environ: Mapping[str, str] | None = None,
+    *,
+    store: ProtocolOverlayStore | None = None,
+) -> ModelFunctionGenerationOverlay | None:
+    try:
+        return load_store_setting(
+            NODE_NAME, ModelFunctionGenerationOverlay, environ, store=store
+        )
+    except NodeOverlayError:
+        return None
+
+
+# --- the handler ---
 
 _Reply = ModelGenerationAnswered | ModelGenerationUnanswered | ModelTestRunCompleted
 _Request = ModelGenerationRunRequest | ModelGenerationStateReduced | _Reply
@@ -109,4 +133,4 @@ class HandlerFunctionGenerationOrchestrator:
         )
 
 
-__all__ = ["HandlerFunctionGenerationOrchestrator"]
+__all__ = ["NODE_NAME", "HandlerFunctionGenerationOrchestrator", "load_limits"]

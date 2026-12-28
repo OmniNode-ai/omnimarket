@@ -26,7 +26,7 @@ state_io:
   table: "function_generation_workflow_state"
   key: "job_key"
   codec:
-    module: "omnimarket.nodes.node_function_generation_reducer.state_codec"
+    module: "omnimarket.nodes.node_function_generation_reducer.handlers.handler_function_generation_reducer"
     name: "StateIoCodec"
 runtime_profiles:
   - main

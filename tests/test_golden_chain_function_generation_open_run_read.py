@@ -16,9 +16,14 @@ from omnimarket.models.function_generation import ModelGenerationPageDue
 from omnimarket.models.overlay_documents.model_function_generation_open_runs_overlay import (
     ModelFunctionGenerationOpenRunsOverlay,
 )
-from omnimarket.nodes.node_function_generation_open_run_read_effect import overlay
+from omnimarket.nodes import (
+    node_function_generation_open_run_read_effect as node_package,
+)
 from omnimarket.nodes.node_function_generation_open_run_read_effect.handlers import (
     HandlerFunctionGenerationOpenRunRead,
+)
+from omnimarket.nodes.node_function_generation_open_run_read_effect.handlers import (
+    handler_function_generation_open_run_read as overlay,
 )
 from omnimarket.nodes.node_function_generation_open_run_read_effect.handlers import (
     handler_function_generation_open_run_read as reader_module,
@@ -26,9 +31,9 @@ from omnimarket.nodes.node_function_generation_open_run_read_effect.handlers imp
 
 pytestmark = pytest.mark.unit
 
-_NODES = Path(overlay.__file__).parents[1]
+_NODES = Path(node_package.__file__).parents[1]
 _CONTRACT = yaml.safe_load(
-    (Path(overlay.__file__).parent / "contract.yaml").read_text(encoding="utf-8")
+    (Path(node_package.__file__).parent / "contract.yaml").read_text(encoding="utf-8")
 )
 _REDUCER = yaml.safe_load(
     (_NODES / "node_function_generation_reducer" / "contract.yaml").read_text(

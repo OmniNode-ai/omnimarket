@@ -24,14 +24,19 @@ from omnimarket.models.function_generation import (
 from omnimarket.models.overlay_documents.model_function_generation_test_overlay import (
     ModelFunctionGenerationTestOverlay,
 )
-from omnimarket.nodes.node_function_generation_test_effect import overlay
+from omnimarket.nodes import node_function_generation_test_effect as node_package
 from omnimarket.nodes.node_function_generation_test_effect.handlers import (
     HandlerFunctionGenerationTest,
-    type_check,
+)
+from omnimarket.nodes.node_function_generation_test_effect.handlers import (
+    handler_function_generation_test as overlay,
+)
+from omnimarket.nodes.node_function_generation_test_effect.handlers import (
+    handler_function_generation_test as type_check,
 )
 
 _CONTRACT = yaml.safe_load(
-    (Path(overlay.__file__).parent / "contract.yaml").read_text(encoding="utf-8")
+    (Path(node_package.__file__).parent / "contract.yaml").read_text(encoding="utf-8")
 )
 
 _TESTS = """import pytest

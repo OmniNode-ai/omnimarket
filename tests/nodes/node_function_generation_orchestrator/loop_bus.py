@@ -52,7 +52,7 @@ _NODES = "omnimarket.nodes.node_function_generation"
 #: The clock of a new bus: the time of the run command of the fixtures.
 AT = datetime(2026, 12, 26, tzinfo=UTC)
 _MODULES = (
-    f"{_NODES}_reducer.state_codec",
+    f"{_NODES}_reducer.handlers.handler_function_generation_reducer",
     f"{_NODES}_reducer.handlers.handler_function_generation_reducer",
     f"{_NODES}_orchestrator.handlers.handler_function_generation_orchestrator",
     f"{_NODES}_open_run_read_effect.handlers.handler_function_generation_open_run_read",

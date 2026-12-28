@@ -14,12 +14,17 @@ The table is the one the reducer's ``state_io`` writes. The stored settings name
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Literal, NamedTuple
 from uuid import UUID
 
 import asyncpg
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.function_generation import (
     ModelGenerationOpenRunsFound,
     ModelGenerationPageDue,
@@ -27,10 +32,30 @@ from omnimarket.models.function_generation import (
 from omnimarket.models.overlay_documents.model_function_generation_open_runs_overlay import (
     ModelFunctionGenerationOpenRunsOverlay,
 )
-from omnimarket.nodes.node_function_generation_open_run_read_effect.overlay import (
-    load_search_settings,
-)
 from omnimarket.projection.runner import ModelProjectionRuntimeBinding
+
+# --- moved from overlay.py ---
+
+NODE_NAME = "node_function_generation_open_run_read_effect"
+
+
+def load_search_settings(
+    environ: Mapping[str, str] | None = None,
+    *,
+    store: ProtocolOverlayStore | None = None,
+) -> ModelFunctionGenerationOpenRunsOverlay | None:
+    try:
+        return load_store_setting(
+            NODE_NAME,
+            ModelFunctionGenerationOpenRunsOverlay,
+            environ,
+            store=store,
+        )
+    except NodeOverlayError:
+        return None
+
+
+# --- the handler ---
 
 logger = logging.getLogger(__name__)
 
@@ -111,8 +136,10 @@ class HandlerFunctionGenerationOpenRunRead:
 
 
 __all__ = [
+    "NODE_NAME",
     "PAGE_SQL",
     "HandlerFunctionGenerationOpenRunRead",
     "StoredRunKey",
+    "load_search_settings",
     "read_page",
 ]

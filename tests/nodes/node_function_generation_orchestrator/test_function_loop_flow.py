@@ -26,7 +26,10 @@ from omnimarket.models.function_generation import (
     ModelGenerationVerdict,
     ModelTestRunRequest,
 )
-from omnimarket.nodes.node_function_generation_orchestrator import overlay
+from omnimarket.nodes import node_function_generation_orchestrator as node_package
+from omnimarket.nodes.node_function_generation_orchestrator.handlers import (
+    handler_function_generation_orchestrator as overlay,
+)
 from omnimarket.nodes.node_function_generation_orchestrator.handlers.handler_function_generation_orchestrator import (
     HandlerFunctionGenerationOrchestrator,
 )
@@ -40,11 +43,11 @@ from tests.nodes.node_function_generation_reducer.generation_fixtures import (
 from tests.nodes.node_function_generation_reducer.test_function_loop import Run
 
 _CONTRACT = yaml.safe_load(
-    (Path(overlay.__file__).parent / "contract.yaml").read_text(encoding="utf-8")
+    (Path(node_package.__file__).parent / "contract.yaml").read_text(encoding="utf-8")
 )
 _REDUCER = yaml.safe_load(
     (
-        Path(overlay.__file__).parents[1]
+        Path(node_package.__file__).parents[1]
         / "node_function_generation_reducer"
         / "contract.yaml"
     ).read_text(encoding="utf-8")
