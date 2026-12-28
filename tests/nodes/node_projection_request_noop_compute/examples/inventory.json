@@ -190,6 +190,11 @@
       "file": "contracts/OMN-28681.yaml",
       "lines": "8-9,49-59",
       "why": "summary and one evidence item"
+    },
+    {
+      "file": "tests/ci/test_projection_handlers_runtime_keys.py",
+      "lines": "22,271-274",
+      "why": "a real container at construction of the delegation writer; every assertion unchanged"
     }
   ]
 }
