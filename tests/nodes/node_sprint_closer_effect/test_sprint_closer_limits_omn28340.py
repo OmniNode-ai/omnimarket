@@ -93,6 +93,7 @@ def test_closer_limits_from_store_are_read_at_each_run_and_no_other_value_counts
 
     monkeypatch.setattr(sprint_closer_sources, "bus_ticket_call", ticket_call)
     monkeypatch.setattr(DodVerifyCall, "_run", verify)
+    monkeypatch.setenv("ONEX_SPRINT_CLOSER_BUS_LANE", "dev")
     sources = live_sources_from_env(tmp_path)
 
     def enforced() -> tuple[dict[str, object], list[tuple[object, ...]]]:
