@@ -18,6 +18,7 @@ from omnimarket.nodes.node_host_drain_effect.models.model_host_drain import (
 )
 
 
+@runtime_checkable
 class ProtocolDrainStore(Protocol):
     """Which hosts are draining, and until when.
 
@@ -54,6 +55,7 @@ class ProtocolDrainStore(Protocol):
         ...
 
 
+@runtime_checkable
 class ProtocolLaneSource(Protocol):
     """How many lanes and units run on a host now. ``running`` raises OSError or ValueError when the host cannot be read."""
 

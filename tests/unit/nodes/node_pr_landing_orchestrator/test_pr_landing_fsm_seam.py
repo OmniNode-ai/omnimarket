@@ -61,7 +61,6 @@ from omnimarket.nodes.node_pr_landing_reducer.handlers.handler_pr_landing_reduce
 )
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     KEY,
-    REPO,
     ArmingGate,
     FixedClassifier,
     answer,
@@ -79,8 +78,6 @@ _CLOCK = datetime(2026, 9, 27, 9, 0, 0, tzinfo=UTC)
 
 def _seam(
     tmp_path: Path,
-    *,
-    companion_required: bool = False,
 ) -> tuple[
     RuntimeDispatch, InMemoryTransport, InMemoryBroker, InMemoryPrLandingRowStore
 ]:
@@ -94,12 +91,7 @@ def _seam(
         reducer=HandlerPrLandingReducer(),
         arm_gate=ArmingGate(),
         classifier=FixedClassifier(),
-        config=PrLandingOrchestratorConfig(
-            github_mode=EnumPrLandingGithubMode.ENFORCE,
-            companion_exempt_repos=frozenset()
-            if companion_required
-            else frozenset({REPO}),
-        ),
+        config=PrLandingOrchestratorConfig(github_mode=EnumPrLandingGithubMode.ENFORCE),
         store=store,
     )
     routing_map = build_routing_map(
@@ -261,11 +253,11 @@ def test_the_wiring_matches_the_frozen_bus_seam_and_class_routing() -> None:
     assert wiring["state_io"]["table"] == "pr_landing_workflow_state"
 
 
-async def test_seam_prompt_to_companion_command_with_correlation_propagated(
+async def test_seam_prompt_to_check_read_with_correlation_propagated(
     tmp_path: Path,
 ) -> None:
-    """AC1: an autobind prompt drives a companion command and a transitioned event."""
-    dispatch, transport, broker, store = _seam(tmp_path, companion_required=True)
+    """An autobind prompt drives the check read and no companion command."""
+    dispatch, transport, broker, store = _seam(tmp_path)
     await transport.send(
         OCC_AUTOBIND_COMMAND_TOPIC_V1,
         key=KEY.encode(),
@@ -285,25 +277,18 @@ async def test_seam_prompt_to_companion_command_with_correlation_propagated(
         ),
         headers={},
     )
-    # Two records: the completion, then the orchestrator's own derive command,
-    # which comes back on the autobind topic it also consumes and is ignored.
-    assert await dispatch.drain() == 2
+    # One record: the completion. The orchestrator puts nothing of its own on
+    # the autobind topic it also consumes.
+    assert await dispatch.drain() == 1
     transitioned = _on(broker, PR_LANDING_TRANSITIONED_TOPIC_V1)
     assert [e.payload["to_state"] for e in transitioned] == [  # type: ignore[index]
         "OBSERVED",
-        "COMPANION_PENDING",
+        "CHECKS_PENDING",
     ]
-    commands = [
-        e
-        for e in _on(broker, OCC_AUTOBIND_COMMAND_TOPIC_V1)
-        if e.payload_type == "ModelPrLifecycleFixCommand"
-        and isinstance(e.payload, dict)
-        and e.payload.get("op") == "derive"
-    ]
-    assert len(commands) == 1
+    assert len(_on(broker, OCC_AUTOBIND_COMMAND_TOPIC_V1)) == 1
     # The runtime stamps the consumed envelope's correlation on every emission.
-    assert all(e.correlation_id == correlation for e in [*transitioned, *commands])
+    assert all(e.correlation_id == correlation for e in transitioned)
     row, _version = await store.load(KEY)
     assert row is not None
     assert row.landing is not None
-    assert row.landing.companion.command_id is not None
+    assert row.landing.companion.command_id is None
