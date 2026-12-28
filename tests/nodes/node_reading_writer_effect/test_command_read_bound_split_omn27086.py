@@ -9,9 +9,10 @@ The command source now halves the window on that refusal and merges the halves; 
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -107,6 +108,27 @@ def test_ledger_read_smallest_window_refusal_names_the_window_not_an_empty_answe
     )
 
 
+# A window refused at every size is read once per cut: 13 commands from 24 h down to the window that ends the read.
+READS_PER_CUT = 13
+
+
+@pytest.fixture
+def commands_run(monkeypatch: pytest.MonkeyPatch) -> list[None]:
+    """One entry per read command run. The run past the last cut fails the test there, not thousands of commands later."""
+    real_run = subprocess.run
+    calls: list[None] = []
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        calls.append(None)
+        if len(calls) > READS_PER_CUT:
+            pytest.fail(f"the read ran more than {READS_PER_CUT} commands")
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", counted)
+    return calls
+
+
+@pytest.mark.usefixtures("commands_run")
 def test_ledger_read_smallest_window_refusal_after_the_splits_are_spent() -> None:
     """The whole 24 h window refused at every size ends on a named window after the split budget, not a loop."""
     read = CommandLedgerRowSource([sys.executable, "-c", ALWAYS_BOUND], 30, 20000).read(
@@ -117,18 +139,14 @@ def test_ledger_read_smallest_window_refusal_after_the_splits_are_spent() -> Non
     assert read.error.startswith("read-window-over-answer-bound:2026-12-")
 
 
-def test_a_refused_half_ends_the_read_without_reading_the_other_half(
-    tmp_path: Path,
+def test_ledger_read_smallest_window_refusal_reads_one_half_per_cut(
+    commands_run: list[None],
 ) -> None:
     """OMN-27273 AC6: one failed half is the answer, so a window refused at every size costs one read per cut."""
-    calls = tmp_path / "calls"
-    counting = (
-        f"with open({str(calls)!r}, 'a') as f:\n    f.write('x')\n" + ALWAYS_BOUND
-    )
-    read = CommandLedgerRowSource([sys.executable, "-c", counting], 30, 20000).read(
+    read = CommandLedgerRowSource([sys.executable, "-c", ALWAYS_BOUND], 30, 20000).read(
         _query()
     )
     assert read.error == (
         "read-window-over-answer-bound:2026-12-09T18:00:00Z/2026-12-09T18:00:21Z"
     )
-    assert len(calls.read_text()) == 13
+    assert len(commands_run) == READS_PER_CUT
