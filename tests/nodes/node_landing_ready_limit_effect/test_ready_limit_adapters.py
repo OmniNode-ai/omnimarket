@@ -79,7 +79,11 @@ def _read(path: Path, state: object) -> Any:
 def test_the_watchers_record_becomes_a_change(tmp_path: Path) -> None:
     (change,) = _read(tmp_path / "state.json", _state())[REPO]
     assert (change.number, change.head_sha, change.labels) == (7, HEAD, (LABEL,))
-    assert (change.queued, change.conflicted, change.checks_read) == (True, True, True)
+    assert (change.queued, change.merge_state, change.checks_read) == (
+        True,
+        "DIRTY",
+        True,
+    )
     assert (change.red_checks, change.pending_checks, change.total_checks) == (0, 1, 9)
 
 

@@ -6,16 +6,24 @@ The settings record, the PR watcher's state, the ledger's holds and the tickets'
 ends the pass with nothing changed and the failure named. Writes are made only when the settings store's own record says
 ``act``: a request that carries settings, or asks for a shadow pass, decides and reports.
 
-A draft is made label first, so a draft without the label is never this node's. A change comes back base first, while it
-is still a draft, so its full run starts once, at the head that has the base in it.
+A draft is made label first. A draft of ours without the label waits too when the newest Lab line of its body passes at
+the present head (the rule of ``ModelLabLineRule``). It stays a draft, with the reason said, when a sentence of the body
+says it is not ready, it conflicts with its base, or the hosted evidence check did not pass at the head. That check passes
+only on a verified verdict, which a binding nobody else accepted cannot get. A fact not read leaves the draft too.
+A qualifying one is decided as a labelled draft and gets the label first, so a return that stops part way is retried. A
+change comes back base first, while it is still a draft, so its full run starts once, at the head that has the base in it.
 """
 
 from __future__ import annotations
 
+import re
+
 from omnibase_core.container import ModelONEXContainer
 
 from omnimarket.models.landing_priority import ModelLandingPriority
+from omnimarket.models.model_lab_line_rule import load_lab_line_rule
 from omnimarket.nodes.node_landing_ready_limit_effect.handlers.decide_ready_limit import (
+    class_index,
     decide_ready_limit,
     ticket_of,
 )
@@ -29,6 +37,7 @@ from omnimarket.nodes.node_landing_ready_limit_effect.models.model_ready_limit i
     ModelReadyPlan,
     ModelReadyRow,
     ModelReadyWrite,
+    ModelTicketParents,
     ReadyMove,
 )
 from omnimarket.nodes.node_landing_ready_limit_effect.protocols.protocol_ready_limit_ports import (
@@ -41,6 +50,84 @@ from omnimarket.nodes.node_landing_ready_limit_effect.protocols.protocol_ready_l
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.gate_facts import (
     holds_in_force,
 )
+
+#: The hosted check that passes only when every binding of the change was accepted and verified.
+_EVIDENCE_CHECK = "repo-evidence / dod-verify"
+_LAB_LINE = re.compile(r"^\s*Lab:")
+_NOT_READY = re.compile(
+    r"(?i)\b(?:(?:does|will) not close|not (?:yet )?proven|stacked|do not merge|not ready)\b"
+)
+
+
+def _proven_at_head(change: ModelReadyChange) -> bool:
+    """The newest Lab line of the body names this head and records a pass."""
+    rule = load_lab_line_rule()
+    lines = change.body.splitlines()
+    for at in range(len(lines) - 1, -1, -1):
+        if _LAB_LINE.match(lines[at]):
+            named = re.search(rf"\bhead={change.head_sha}\b", lines[at])
+            return bool(named) and rule.passes(rule.records(lines, at))
+    return False
+
+
+def _unready(change: ModelReadyChange) -> str:
+    """Why a proven draft without the label stays a draft, or ''. Holds, queue and ticket are the decision's."""
+    if said := _NOT_READY.search(change.body):
+        return f"its body says it is not ready: {said.group(0).lower()!r}"
+    if not change.conflicted and change.merge_state in (None, "", "UNKNOWN"):
+        return "conflict with its base not read"
+    runs = [run for run in change.check_runs if run[0] == _EVIDENCE_CHECK]
+    if not change.checks_read or not runs:
+        return f"{_EVIDENCE_CHECK} not read"
+    if any(run[2] == "failure" for run in runs):
+        return f"{_EVIDENCE_CHECK} failed: a new binding may be unaccepted"
+    if any((run[1], run[2]) != ("completed", "success") for run in runs):
+        return f"{_EVIDENCE_CHECK} not read"
+    return ""
+
+
+def _decide(
+    repository: str,
+    changes: list[ModelReadyChange],
+    tickets: ModelTicketParents,
+    settings: ModelLandingPriority,
+) -> ModelReadyPlan:
+    """The decision, with a qualifying draft that has no label standing as a labelled one."""
+    unlabelled = [c for c in changes if c.draft and settings.label not in c.labels]
+    kept = {c.number: why for c in unlabelled if (why := _unready(c))}
+    proven = {c.number for c in unlabelled} - kept.keys()
+    plan = decide_ready_limit(
+        repository,
+        [
+            c.model_copy(update={"labels": (*c.labels, settings.label)})
+            if c.number in proven
+            else c
+            for c in changes
+            if c.number not in kept
+        ],
+        tickets,
+        settings,
+    )
+    rows = [
+        row.model_copy(update={"labelled": False}) if row.number in proven else row
+        for row in plan.rows
+    ]
+    for change in unlabelled:
+        if change.number in kept:
+            index = class_index(ticket_of(change), tickets, settings)
+            rows.append(
+                ModelReadyRow(
+                    number=change.number,
+                    head_sha=change.head_sha,
+                    priority_class=None
+                    if index is None
+                    else settings.classes[index].name,
+                    move="leave",
+                    why=kept[change.number],
+                    labelled=False,
+                )
+            )
+    return plan.model_copy(update={"rows": tuple(rows)})
 
 
 class HandlerLandingReadyLimit:
@@ -107,12 +194,18 @@ class HandlerLandingReadyLimit:
                             repository=repository,
                             pr_number=change.number,
                             now=now,
-                        )
+                        ),
+                        "conflicted": change.conflicted
+                        or change.merge_state == "DIRTY",
                     }
                 )
                 for change in read[repository]
                 if change.author in settings.authors
-                and (not change.draft or settings.label in change.labels)
+                and (
+                    not change.draft
+                    or settings.label in change.labels
+                    or _proven_at_head(change)
+                )
             ]
             for repository in settings.repositories
         }
@@ -122,7 +215,7 @@ class HandlerLandingReadyLimit:
             self._ports.tickets(settings),
         )
         return tuple(
-            decide_ready_limit(repository, changes, tickets, settings)
+            _decide(repository, changes, tickets, settings)
             for repository, changes in ours.items()
         )
 
@@ -209,6 +302,9 @@ class HandlerLandingReadyLimit:
                 writer.draft(repository, row.number, head)
             else:
                 if row.move == "return":
+                    # A draft that had no label gets it first: a return that stops here is retried.
+                    if not row.labelled:
+                        writer.label(repository, row.number, head, add=label)
                     head = writer.update_base(repository, row.number, head)
                     writer.ready(repository, row.number, head)
                 writer.label(repository, row.number, head, remove=label)

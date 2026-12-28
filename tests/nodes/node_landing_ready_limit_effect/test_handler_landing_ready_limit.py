@@ -13,8 +13,10 @@ from omnimarket.nodes.node_landing_ready_limit_effect.container.container_ready_
     build_container,
 )
 from omnimarket.nodes.node_landing_ready_limit_effect.models.model_ready_limit import (
+    ModelReadyChange,
     ModelReadyLimitRequest,
     ModelReadyLimitResult,
+    ModelReadyRow,
 )
 from omnimarket.nodes.node_landing_ready_limit_effect.runtime_ready_limit_tick import (
     exit_code,
@@ -28,6 +30,7 @@ from tests.nodes.node_landing_ready_limit_effect.support import (
     MOVED,
     NOW,
     REPO,
+    REST,
     Ports,
     change,
     settings,
@@ -214,3 +217,130 @@ def test_a_repository_the_record_does_not_declare_changes_nothing() -> None:
     result = run(ports, named("other-repo#4"))
     assert ports.writes == []
     assert (result.plans, exit_code(result, named=True)) == ((), 3)
+
+
+_GATE = "repo-evidence / dod-verify"
+_PASSED = ((_GATE, "completed", "success", "2026-12-25T11:00:00Z"),)
+
+
+def _proven(number: int, ticket: str = REST, **fields: object) -> ModelReadyChange:
+    """A draft of ours with no label whose body proves its present head on the lab."""
+    return change(
+        number,
+        ticket,
+        draft=True,
+        **{
+            "body": f"Lab: host=h1 lane=l head={number:040x} command=`t` observed=3 passed",
+            "check_runs": _PASSED,
+            "merge_state": "BLOCKED",
+            **fields,
+        },
+    )
+
+
+def _rows(ports: Ports) -> dict[int, ModelReadyRow]:
+    return {row.number: row for row in run(ports).plans[0].rows}
+
+
+def test_ready_limit_proven_unlabelled_draft_comes_back_in_order() -> None:
+    """Class first, then oldest, two returns a pass."""
+    changes = [_proven(3), _proven(5, FIRST), _proven(4)]
+    rows = _rows(Ports(changes, config=settings(5)))
+    assert [rows[n].move for n in (5, 3, 4)] == ["return", "return", "wait"]
+    assert not rows[5].labelled
+
+
+def test_ready_limit_proven_unlabelled_is_labelled_then_comes_back() -> None:
+    """The label goes on first, so a return that fails part way is retried as a labelled draft."""
+    ports = Ports([_proven(4, FIRST), change(5, draft=True)])
+    result = run(ports)
+    head = f"{4:040x}"
+    assert ports.writes == [
+        ("label", 4, head, LABEL),
+        ("update_base", 4, head),
+        ("ready", 4, MOVED),
+        ("unlabel", 4, MOVED, LABEL),
+    ]
+    assert [row.number for row in result.plans[0].rows] == [4]
+    failed = Ports([_proven(4, FIRST)], fails="update_base")
+    run(failed)
+    assert [w[:2] for w in failed.writes] == [("label", 4), ("update_base", 4)]
+
+
+@pytest.mark.parametrize(
+    ("fields", "why"),
+    [
+        ({"merge_state": "DIRTY"}, "conflicts with its base"),
+        (
+            {"check_runs": ((_GATE, "completed", "failure", ""),)},
+            f"{_GATE} failed: a new binding may be unaccepted",
+        ),
+        ({"check_runs": ((_GATE, "in_progress", "", ""),)}, f"{_GATE} not read"),
+        ({"check_runs": ()}, f"{_GATE} not read"),
+        ({"checks_read": False}, f"{_GATE} not read"),
+        ({"merge_state": None}, "conflict with its base not read"),
+        ({"merge_state": "UNKNOWN"}, "conflict with its base not read"),
+    ],
+)
+def test_ready_limit_proven_unlabelled_exclusions_keep_the_draft(
+    fields: dict[str, object], why: str
+) -> None:
+    ports = Ports([_proven(1, **fields)])
+    result = run(ports)
+    assert [(r.move, r.why) for r in result.plans[0].rows] == [("leave", why)]
+    assert ports.writes == []
+
+
+def test_ready_limit_proven_unlabelled_held_draft_is_not_touched() -> None:
+    hold = ModelPrLandingLedgerHold(
+        hold_id="hold-1",
+        repo=None,
+        pr=f"{REPO}#1",
+        surface=None,
+        until_at=NOW.replace(hour=13),
+        raw_row="synthetic hold",
+    )
+    ports = Ports([_proven(1)], holds=(hold,))
+    assert [r.why for r in run(ports).plans[0].rows] == ["held by hold-1"]
+    assert ports.writes == []
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Refs OMN-13. It does not close the ticket.",
+        "AC1 is not proven by this change.",
+        "This branch is stacked on pull request 7.",
+        "Do not merge this yet.",
+        "Draft: not ready to land.",
+    ],
+)
+def test_ready_limit_proven_unlabelled_not_ready_sentence_keeps_the_draft(
+    sentence: str,
+) -> None:
+    body = f"{_proven(1).body}\n\n{sentence}"
+    row = _rows(Ports([_proven(1, body=body)]))[1]
+    assert row.move == "leave"
+    assert row.why.startswith("its body says it is not ready")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "",
+        f"Lab: host=h1 head={2:040x} observed=3 passed",
+        f"Lab: host=h1 head={1:040x} observed=1 failed",
+        f"Lab: head={1:040x} observed=3 passed\nLab: head={2:040x} observed=3 passed",
+    ],
+)
+def test_ready_limit_proven_unlabelled_needs_a_passing_line_at_the_head(
+    body: str,
+) -> None:
+    ports = Ports([_proven(1, body=body)])
+    assert run(ports).plans[0].rows == ()
+    assert ports.writes == []
+
+
+def test_ready_limit_proven_unlabelled_full_limit_brings_none() -> None:
+    rows = _rows(Ports([change(1), change(2), _proven(3)]))
+    assert {n: r.move for n, r in rows.items()} == {1: "keep", 2: "keep", 3: "wait"}

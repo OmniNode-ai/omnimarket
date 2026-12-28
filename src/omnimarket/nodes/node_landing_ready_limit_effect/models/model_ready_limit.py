@@ -29,6 +29,13 @@ class ModelReadyChange(BaseModel):
     created_at: AwareDatetime
     queued: bool = False
     conflicted: bool = False
+    merge_state: str | None = Field(
+        default=None,
+        description="How the watcher read the merge with the base; None when not read.",
+    )
+    check_runs: tuple[tuple[str | None, ...], ...] = Field(
+        default=(), description="The head's check runs: name, status, conclusion, when."
+    )
     red_checks: int = Field(default=0, ge=0)
     pending_checks: int = Field(default=0, ge=0)
     total_checks: int = Field(default=0, ge=0)
@@ -65,6 +72,9 @@ class ModelReadyRow(BaseModel):
     priority_class: str | None = Field(description="None when its ticket was unread.")
     move: ReadyMove
     why: str
+    labelled: bool = Field(
+        default=True, description="False when the draft does not carry the label yet."
+    )
 
 
 class ModelReadyPlan(BaseModel):
