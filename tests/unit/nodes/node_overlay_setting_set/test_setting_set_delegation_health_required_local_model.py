@@ -8,6 +8,9 @@ import json
 
 import pytest
 
+from omnimarket.nodes.node_delegation_health_compute import (
+    runtime_local_rung_ruling_tick as tick,
+)
 from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
     SettingNotDeclaredError,
     SettingValueInvalidError,
@@ -53,6 +56,11 @@ def test_contract_declares_the_row() -> None:
             "model_failure_row_limit",
         )
     ]
+
+
+def test_the_local_rung_tick_does_not_read_the_stored_name() -> None:
+    """The stored name decides no rung: the tick judges each route against the model that route declares."""
+    assert not hasattr(tick, "read_ruled_model")
 
 
 async def test_set_on_empty_store_is_accepted_and_stored() -> None:

@@ -79,7 +79,7 @@ dod_evidence:
     check_value: uv run pytest tests/nodes/node_delegation_health_compute/test_local_rung_ruling_tick_omn26905.py tests/nodes/node_host_installer_registry_units/test_local_rung_ruling_unit_omn26905.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26905-required-local-model-settable
-  description: The settings tool accepts a set of required_local_model on the node_delegation_health_compute overlay, which the store holds no record of (the first set creates it from schema_version 1); a blank or non-string value and an undeclared key of that overlay are refused with nothing written. At the merge base the contract declares no such row, so every set is refused as not declared. It is bound to AC1 only as a prerequisite, not as proof of AC1, and finishes none of AC1 to AC4.
+  description: The settings tool accepts a set of required_local_model on the node_delegation_health_compute overlay, which the store holds no record of (the first set creates it from schema_version 1); a blank or non-string value and an undeclared key of that overlay are refused with nothing written. At the merge base the contract declares no such row, so every set is refused as not declared. The local rung tick does not read the stored name. It is bound to AC1 only as a prerequisite, not as proof of AC1, and finishes none of AC1 to AC4.
   source: manual
   binds_ac: [AC1]
   checks:
