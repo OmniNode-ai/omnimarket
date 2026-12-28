@@ -18,7 +18,7 @@ requirements:
     statement: A repair question shows the whole test failure, or names what was left out.
     acceptance:
       - id: AC4
-        statement: "AC4: both digests carry the whole failure beside the unchanged old fields, and the loop asks with it only under a stored bound"
+        statement: "AC4: beside the old fields, which keep their values, both digests carry the whole message, the whole test text and every finding with their lengths, and the loop asks with the whole failure only when a stored bound admits the question's size; without a stored bound every question is byte for byte the one of before and the record names the reason"
 evidence_requirements:
   - kind: tests
     description: Run the digest, choice and loop tests of the whole failure.
