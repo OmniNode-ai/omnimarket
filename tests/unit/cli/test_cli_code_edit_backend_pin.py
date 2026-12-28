@@ -261,12 +261,13 @@ def test_pin_violation_reads_the_delegate_receipt(
 ) -> None:
     path = tmp_path / "receipt.json"
     path.write_text(json.dumps(receipt))
-    found = pin_violation(path, PIN_A)
+    found = pin_violation(path, PIN_A, path.read_text())
     assert (expected in found) if expected else (found == "")
 
 
 def test_pin_violation_treats_a_missing_receipt_as_unverifiable(tmp_path: Path) -> None:
-    assert "unreadable" in pin_violation(tmp_path / "absent.json", PIN_A)
+    # An unreadable receipt reaches the check as an empty text.
+    assert "unreadable" in pin_violation(tmp_path / "absent.json", PIN_A, "")
 
 
 def test_pin_violation_reads_attempts_where_the_in_process_receipt_keeps_them(
@@ -284,4 +285,5 @@ def test_pin_violation_reads_attempts_where_the_in_process_receipt_keeps_them(
             }
         )
     )
-    assert f"an attempt on host {HOST_B}" in pin_violation(path, PIN_A)
+    found = pin_violation(path, PIN_A, path.read_text())
+    assert f"an attempt on host {HOST_B}" in found

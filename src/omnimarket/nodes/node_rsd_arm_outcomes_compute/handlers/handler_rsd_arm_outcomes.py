@@ -24,18 +24,26 @@ from datetime import UTC, date, datetime, timedelta
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
+from omnimarket.nodes.node_rsd_arm_outcomes_compute.handlers.closing_rows import (
+    decide_closing_row,
+)
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_rsd_arm_outcomes import (
+    EnumClosingRefusal,
     EnumComparisonState,
     EnumRsdArm,
     EnumRsdVersionVerdict,
     ModelArmReport,
     ModelBlockedOutcome,
+    ModelClaimStart,
+    ModelClosingFacts,
+    ModelClosingRefusalCount,
     ModelComparison,
     ModelPrFact,
     ModelRsdArmOutcomesConfig,
     ModelRsdArmOutcomesRequest,
     ModelRsdArmOutcomesResult,
     ModelRsdVersionReport,
+    ModelUnmatchedClosingRow,
 )
 
 PRIMARY_OUTCOME = (
@@ -43,6 +51,8 @@ PRIMARY_OUTCOME = (
     "(clean tickets / lane-hours of tickets first claimed at least 14 days ago, with n, the clean count and the lane-hours beside it)"
 )
 _UNREAD = "unread"
+# The spellings a closing row names its start with.
+_CLAIM_NAME_CELLS = ("closes-CLAIM", "closes-claim", "closes")
 _RSD_CELLS = ("rsd-check", "rsd-build", "rsd-measure")
 _ROW_RE = re.compile(
     r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z) \| ([A-Z][A-Z-]*) \| (.*)$"
@@ -84,6 +94,10 @@ class _Row(BaseModel):
     kind: str
     cells: dict[str, str]
     text: str
+    claim_names: tuple[
+        str, ...
+    ] = ()  # read in row order before the cells become a map, so a repeated name is kept
+    line: int = 0  # 1-based place in the lines read
 
     def tickets(self) -> tuple[str, ...]:
         raw = self.cells.get("tickets") or self.cells.get("ticket", "")
@@ -93,20 +107,32 @@ class _Row(BaseModel):
 
 
 def parse_rows(lines: Iterable[str]) -> tuple[_Row, ...]:
-    """The ledger rows among ``lines`` in time order (a line that is no row is skipped; the first cell of a name wins)."""
+    """The ledger rows among ``lines`` in time order (a line that is no row is skipped; the first cell of a name wins).
+
+    Rows of one instant keep the order of the source. A CLAIM or TERMINAL delivered twice is one row.
+    """
     rows: list[_Row] = []
-    for line in lines:
+    delivered: set[tuple[str, ...]] = set()
+    for number, line in enumerate(lines, start=1):
         match = _ROW_RE.match(line.strip())
         if not match:
             continue
         cells: dict[str, str] = {}
         text = ""
+        names: list[str] = []
         for cell in (c.strip() for c in match.group(3).split(" | ")):
             named = _CELL_RE.match(cell)
             if named:
+                if named.group(1) in _CLAIM_NAME_CELLS:
+                    names.append(named.group(2).strip())
                 cells.setdefault(named.group(1), named.group(2).strip())
             else:
                 text = cell
+        if match.group(2) in ("CLAIM", "TERMINAL"):
+            identity = _source_identity(match, cells, names)
+            if identity in delivered:
+                continue
+            delivered.add(identity)
         rows.append(
             _Row(
                 at=datetime.strptime(match.group(1), "%Y-%m-%dT%H:%M:%SZ").replace(
@@ -115,9 +141,73 @@ def parse_rows(lines: Iterable[str]) -> tuple[_Row, ...]:
                 kind=match.group(2),
                 cells=cells,
                 text=text,
+                claim_names=tuple(names),
+                line=number,
             )
         )
     return tuple(sorted(rows, key=lambda r: r.at))
+
+
+def _source_identity(
+    match: re.Match[str], cells: dict[str, str], names: Sequence[str]
+) -> tuple[str, ...]:
+    """What makes two lines one delivery: the writer's req= (one req can write several rows), else the whole row."""
+    req = cells.get("req")
+    if req is None:
+        return (match.group(1), match.group(2), match.group(3))
+    owner = (cells.get("lane", ""), cells.get("ticket", ""), cells.get("tickets", ""))
+    return (match.group(2), req, *owner, *names)
+
+
+class _Binding(BaseModel):
+    """Which CLAIM row each TERMINAL row ends, by place in the rows, and why each other one ends none."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ends: dict[int, int]
+    refused: dict[int, EnumClosingRefusal]
+    named: int
+
+
+def _lane_of(row: _Row) -> str:
+    return row.cells.get("lane") or row.cells.get("from", "")
+
+
+def bind_closing_rows(rows: Sequence[_Row], covers_from: datetime) -> _Binding:
+    """One pass over the rows in order: each TERMINAL is decided against every earlier CLAIM of its lane."""
+    starts: dict[str, list[ModelClaimStart]] = defaultdict(list)
+    ends: dict[int, int] = {}
+    refused: dict[int, EnumClosingRefusal] = {}
+    named = 0
+    for index, row in enumerate(rows):
+        lane = _lane_of(row)
+        if row.kind == "CLAIM" and row.tickets():
+            starts[lane].append(
+                ModelClaimStart(
+                    row=index,
+                    at=row.at,
+                    tickets=frozenset(row.tickets()),
+                    run=row.cells.get("run", ""),
+                )
+            )
+        elif row.kind == "TERMINAL":
+            facts = ModelClosingFacts(
+                at=row.at,
+                lane=lane,
+                tickets=frozenset(row.tickets()),
+                run=row.cells.get("run", ""),
+                names=row.claim_names,
+            )
+            verdict = decide_closing_row(facts, starts[lane], covers_from)
+            if isinstance(verdict, EnumClosingRefusal):
+                refused[index] = verdict
+                continue
+            ends[index] = verdict.row
+            named += bool(row.claim_names)
+            starts[lane][starts[lane].index(verdict)] = verdict.model_copy(
+                update={"closed": True}
+            )
+    return _Binding(ends=ends, refused=refused, named=named)
 
 
 def short_history_days(
@@ -193,26 +283,21 @@ class _Job(BaseModel):
         return tuple(dict.fromkeys([*found, *self.handoffs]))
 
 
-def _jobs(rows: Sequence[_Row], recipient: str) -> list[_Job]:
-    """Every job of the rows in CLAIM order. A TERMINAL ends the CLAIM its closes-CLAIM cell names, else its lane's newest open one."""
+def _jobs(rows: Sequence[_Row], recipient: str, binding: _Binding) -> list[_Job]:
+    """Every job of the rows in CLAIM order. A TERMINAL ends the job ``binding`` gives it, or none."""
     jobs: list[_Job] = []
+    by_row: dict[int, _Job] = {}
     by_lane: dict[str, list[_Job]] = defaultdict(list)
-    for row in rows:
-        lane = row.cells.get("lane") or row.cells.get("from", "")
+    for index, row in enumerate(rows):
+        lane = _lane_of(row)
         tickets = row.tickets()
         if row.kind == "CLAIM" and tickets:
             job = _Job(lane=lane, ticket=tickets[0], claimed_at=row.at, claim=row.cells)
             jobs.append(job)
+            by_row[index] = job
             by_lane[lane].append(job)
-        elif row.kind == "TERMINAL":
-            still_open = [j for j in by_lane[lane] if j.ended_at is None]
-            if not still_open:
-                continue
-            named = row.cells.get("closes-CLAIM", "")
-            job = next(
-                (j for j in still_open if j.claimed_at.strftime(_STAMP) == named),
-                still_open[-1],
-            )
+        elif index in binding.ends:
+            job = by_row[binding.ends[index]]
             job.ended_at, job.end = row.at, row.cells
         elif row.kind == "MSG" and row.cells.get("to") == recipient and by_lane[lane]:
             job = by_lane[lane][-1]
@@ -412,12 +497,14 @@ class HandlerRsdArmOutcomes:
 
     def handle(self, request: ModelRsdArmOutcomesRequest) -> ModelRsdArmOutcomesResult:
         cfg = request.config
-        tickets = self._tickets(request, cfg)
+        # a report is as of its now: a later row is not read
+        rows = tuple(r for r in parse_rows(request.rows.rows) if r.at <= request.now)
+        binding = bind_closing_rows(rows, request.rows.covers_from)
+        tickets = self._tickets(rows, binding, cfg)
         standing = {t for t in tickets if t in cfg.standing_tickets}
         # the rollout's own build work (the ticket of this comparison and its children) is in neither arm: its lanes were briefed by hand, before the assignment ran
         rollout = {t for t in tickets if t in cfg.rollout_tickets} - standing
-        rows = tuple(r for r in parse_rows(request.rows.rows) if r.at <= request.now)
-        jobs = _jobs(rows, cfg.handoff_recipient)
+        jobs = _jobs(rows, cfg.handoff_recipient, binding)
         # the January comparison judges one process: a ticket any of whose CLAIMs runs version 2 is in neither arm
         version2 = {j.ticket for j in jobs if j.claim.get("rsd") == _NEW_VERSION}
         version2 -= standing | rollout
@@ -462,6 +549,24 @@ class HandlerRsdArmOutcomes:
             f"| intent to treat: tickets whose only lanes are arm=none {notes['none_only']}, rsd-number tickets with no rsd-check cell on a TERMINAL {notes['rsd_undelivered']}, control-number tickets whose rows carry an rsd cell {notes['control_contaminated']}, tickets with no arm cell {notes['unassigned']} "
             f"| standing tickets excluded {len(standing)}, rollout tickets excluded {len(rollout)}, version 2 tickets excluded {len(version2)} | tickets too near the rows' start to tell a first claim {history_excluded} | assignment violations {len(violations)}"
         )
+        unmatched = tuple(
+            ModelUnmatchedClosingRow(
+                reason=reason, ref=f"{_stamp(rows[index].at)} row={rows[index].line}"
+            )
+            for index, reason in binding.refused.items()
+        )
+        totals = Counter(u.reason for u in unmatched)
+        refusals = tuple(
+            ModelClosingRefusalCount(reason=reason, count=totals[reason])
+            for reason in EnumClosingRefusal
+            if totals[reason]
+        )
+        closed_unnamed = len(binding.ends) - binding.named
+        closing_line = (
+            f"rsd closing rows | closed_by_name={binding.named} closed_unnamed={closed_unnamed} "
+            f"unmatched={len(unmatched)} | "
+            + " ".join(f"{c.reason.value}={c.count}" for c in refusals)
+        ).rstrip(" |")
         return ModelRsdArmOutcomesResult(
             now=request.now,
             baseline_covered_days=round(covered, 3),
@@ -479,12 +584,21 @@ class HandlerRsdArmOutcomes:
             version2_excluded=len(version2),
             versions=versions,
             version_verdict=verdict,
+            closed_by_name=binding.named,
+            closed_unnamed=closed_unnamed,
+            closing_refusals=refusals,
+            unmatched_closing_rows=unmatched,
             lines=(
                 header,
                 *(r.line for r in reports),
                 comparison.line,
                 *(v.line for v in versions),
                 verdict_line,
+                closing_line,
+                *(
+                    f"rsd unmatched closing row | reason={u.reason.value} | {u.ref}"
+                    for u in unmatched
+                ),
             ),
         )
 
@@ -492,24 +606,21 @@ class HandlerRsdArmOutcomes:
 
     @staticmethod
     def _tickets(
-        request: ModelRsdArmOutcomesRequest, cfg: ModelRsdArmOutcomesConfig
+        rows: Sequence[_Row], binding: _Binding, cfg: ModelRsdArmOutcomesConfig
     ) -> dict[str, _Ticket]:
-        rows = tuple(
-            r for r in parse_rows(request.rows.rows) if r.at <= request.now
-        )  # a report is as of its now: a later row is not read
         found: dict[str, _Ticket] = defaultdict(_Ticket)
-        claim_ticket: dict[tuple[str, str], str] = {}
-        closed: set[tuple[str, str]] = set()
-        open_claims: dict[str, list[str]] = defaultdict(list)
+        claim_ticket: dict[int, str] = {}
+        closed: set[int] = set()
         last_row: dict[str, datetime] = {}
-        stamp = "%Y-%m-%dT%H:%M:%SZ"
-        for row in rows:
+        for index, row in enumerate(rows):
             tickets = row.tickets()
             lane = row.cells.get("lane", "")
-            if lane:
-                last_row[lane] = row.at
             if tickets and any(c in row.cells for c in _RSD_CELLS):
                 found[tickets[0]].rsd_marked = True
+            if index in binding.refused:
+                continue  # no hour, closure, check or block, and no sign that the lane still worked
+            if lane:
+                last_row[lane] = row.at
             if row.kind == "CLAIM" and tickets:
                 ticket = found[tickets[0]]
                 arm = row.cells.get("arm", "")
@@ -527,35 +638,21 @@ class HandlerRsdArmOutcomes:
                         or arm == "none",
                     )
                 )
-                claim_ticket[(lane, row.at.strftime(stamp))] = tickets[0]
-                open_claims[lane].append(row.at.strftime(stamp))
-            elif row.kind == "TERMINAL":
-                if tickets and "rsd-check" in row.cells:
-                    found[tickets[0]].rsd_checks.append(row.cells["rsd-check"])
-                key = (lane, row.cells.get("closes-CLAIM", ""))
-                if key not in claim_ticket or key in closed:
-                    # no closes-CLAIM cell (one TERMINAL in seven): it ends the lane's newest CLAIM still open
-                    key = (
-                        lane,
-                        next(
-                            (
-                                c
-                                for c in reversed(open_claims[lane])
-                                if (lane, c) not in closed
-                            ),
-                            "",
-                        ),
-                    )
-                owner = claim_ticket.get(key) or (tickets[0] if tickets else None)
-                if owner and key in claim_ticket and key not in closed:
-                    closed.add(key)
-                    started = datetime.strptime(key[1], stamp).replace(tzinfo=UTC)
-                    found[owner].lane_hours += max(0.0, _hours(row.at - started))
-                if owner and row.cells.get("outcome") == "blocked":
+                claim_ticket[index] = tickets[0]
+            elif index in binding.ends:
+                claim = binding.ends[index]
+                closed.add(claim)
+                owner = claim_ticket[claim]
+                if "rsd-check" in row.cells:
+                    found[owner].rsd_checks.append(row.cells["rsd-check"])
+                found[owner].lane_hours += max(0.0, _hours(row.at - rows[claim].at))
+                if row.cells.get("outcome") == "blocked":
                     missing = row.cells.get("blocker") or row.text
                     found[owner].blocked.append(
                         ModelBlockedOutcome(
-                            ticket=owner, lane=lane, missing_item=missing[:160]
+                            ticket=owner,
+                            lane=_lane_of(row),
+                            missing_item=missing[:160],
                         )
                     )
             if (
@@ -568,12 +665,12 @@ class HandlerRsdArmOutcomes:
                 "refused-needs" in row.cells or _REFUSED_RE.search(row.text)
             ):
                 found[tickets[0]].refused.append(row.at)
-        for (lane, claimed_at), owner in claim_ticket.items():
-            if (lane, claimed_at) not in closed:
+        for claim, owner in claim_ticket.items():
+            if claim not in closed:
                 found[owner].open_lanes += 1
-                started_at = datetime.strptime(claimed_at, stamp).replace(tzinfo=UTC)
+                started_at = rows[claim].at
                 found[owner].open_spans.append(
-                    (started_at, last_row.get(lane, started_at))
+                    (started_at, last_row.get(_lane_of(rows[claim]), started_at))
                 )
         return dict(found)
 

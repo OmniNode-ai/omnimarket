@@ -8,6 +8,12 @@ interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn27099-no-record-no-call:
+      - label: "AC2"
+        criterion_hash: "26830d222554d077e81570a577e99696b1f3c3e03deb500cbd49dc369db74b61"
+        proposed_by: "lane=apilimit-1845"
+        accepted_by: "lane=q-rd9273b-0235"
+        accepted_at: "2026-12-28T03:04:23Z"
     dod-omn27099-one-counter-database:
       - label: "AC11"
         criterion_hash: "25dcb510df10190cd58be94c17a3cb74dd236d311f20b6b9a8e10c1a596c463d"
@@ -146,6 +152,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/delegation/test_claude_api_bus_route_omn27099.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn27099-no-record-no-call
+    description: "A process that finds no claude_api_credits setting makes no call on a house Claude key, a single key included, while a customer's own key still works. Fails at the merge base, where a single house key was sent without a count."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_claude_credit_guard_omn27099.py -q --no-cov -n 0 -k with_no_setting
         cwd: .
   - id: dod-omn27099-one-counter-database
     description: "The claude_api_credits setting names the one database that counts; a process whose address points at any other, or a setting that names none, gets no Claude API call. Fails at the merge base, where every database with the table allowed the whole limit."

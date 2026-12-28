@@ -126,7 +126,7 @@ class _Node:
 
 def _node(monkeypatch: pytest.MonkeyPatch, *records: ModelWorkLedgerRowRecord) -> _Node:
     node = _Node(list(records))
-    monkeypatch.setattr(fill.subprocess, "run", node)
+    monkeypatch.setattr(subprocess, "run", node)
     return node
 
 

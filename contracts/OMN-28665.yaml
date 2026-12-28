@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28665
+title: "A repair question shows the whole test failure when that is safe"
+summary: >-
+  Both failure digests carry the whole message, test text and findings with their lengths beside their old cut fields,
+  which keep their values, excluded from every dump. The loop asks with the whole failure only when a stored byte bound
+  admits the question's size; without one the question is the one asked before and the record names the reason. AC1, AC2
+  and AC3 are not delivered: the old cut fields keep their fixed counts, no part is fitted into a route's room, and no
+  day of recorded failures was measured.
+delivers: [AC4]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28665-whole-failure
+    statement: A repair question shows the whole test failure, or names what was left out.
+    acceptance:
+      - id: AC4
+        statement: "AC4: beside the old fields, which keep their values, both digests carry the whole message, the whole test text and every finding with their lengths, and the loop asks with the whole failure only when a stored bound admits the question's size; without a stored bound every question is byte for byte the one of before and the record names the reason"
+evidence_requirements:
+  - kind: tests
+    description: Run the digest, choice and loop tests of the whole failure.
+    command: uv run --frozen pytest tests/nodes -q --no-cov -n 0 -p no:randomly -k whole_failure_beside_the_old_fields
+context:
+  ac_binding_provenance:
+    dod-omn28665-whole-failure:
+      - label: AC4
+        criterion_hash: a62f1cef5bf90012560c7cda015918a1690ce9947b56b35396211918a91f0211
+        proposed_by: lane=q-digestpush2-0420
+        accepted_by: lane=q-digestreader-0555
+        accepted_at: "2026-12-28T08:36:00Z"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28665-whole-failure
+    description: >-
+      The digests carry the whole failure with its lengths, the old fields keep their values, and the question takes the
+      whole form only under a stored bound.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_delegated_test_prompt_compute/test_question_whole_failure_omn28665.py tests/nodes/node_delegated_test_loop_orchestrator/test_loop_whole_failure_omn28665.py -q --no-cov -n 0 -p no:randomly -k whole_failure_beside_the_old_fields
+        cwd: .
+  - id: dod-omn28665-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      choosing function.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegated_test_prompt_compute/handlers/handler_delegated_test_prompt.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def _choose(' > /dev/null"
+        cwd: .
+  - id: dod-omn28665-integration-proof
+    description: Run the whole-failure tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28665 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegated_test_prompt_compute tests/nodes/node_delegated_test_loop_orchestrator -q --no-cov -n 0 -p no:randomly'
+        cwd: .

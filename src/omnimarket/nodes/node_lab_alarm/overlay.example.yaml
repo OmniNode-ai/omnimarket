@@ -191,6 +191,15 @@ container_restarts:
   census_lane: dev
   docker_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, docker]
   timeout_seconds: 30
+  # Optional. Every container of each listed lab Kubernetes namespace is read too (kubectl get pods): one killed for its
+  # memory limit is named at once, one restarted more often than restart_bound (or its own entry of container_bounds) is
+  # named, and a namespace that cannot be read or holds no container is INDETERMINATE. The identity behind kubectl_command
+  # needs get and list on pods in each listed namespace. Nothing is written to the cluster.
+  kubernetes:
+    namespaces:
+      - {namespace: example-lab-namespace, restart_bound: 5, container_bounds: {}}
+    kubectl_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, sudo, -n, example-kubectl]
+    timeout_seconds: 30
 # The failed-jobs condition (OMN-28033). Needed by the failed-jobs verbs only; the other verbs run without it.
 # A Job of a listed namespace whose Failed condition turned true inside window_seconds is an ALARM under <namespace>/<its CronJob>.
 # kubectl_command reaches kubectl where the lab cluster is (ssh to the lab server host).
