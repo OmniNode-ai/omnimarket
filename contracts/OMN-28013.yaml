@@ -26,8 +26,8 @@ context:
       - label: AC9
         criterion_hash: "a9cabff29213b24596482a72443be2150371440ce46b48a8c71ccc8d183b07fa"
         proposed_by: lane=q-fsync28013-0840
-        accepted_by: lane=q-rd9493-1025
-        accepted_at: '2026-12-28T12:14:24Z'
+        accepted_by: lane=q-rd9493c-1635
+        accepted_at: '2026-12-28T17:30:24Z'
     dod-omn28013-ac5-door-follows-store:
       - label: AC5
         criterion_hash: "6615c80ec7224d8dc7f97f58c88ff97a57770bda416901ef2b3c64632d879f3a"
