@@ -36,14 +36,25 @@ RATCHET = "overlay-root-read-ratchet"
 CONFIG = Path(__file__).resolve().parents[3] / ".pre-commit-config.yaml"
 
 
-def _clone(root: Path, repo: str = "omnimarket", config: Path = CONFIG) -> None:
-    """A clone under the registry root whose ``origin/dev`` carries a pre-commit config, by default this repository's."""
+def _clone(
+    root: Path,
+    repo: str = "omnimarket",
+    config: Path = CONFIG,
+    files: tuple[str, ...] = (),
+) -> None:
+    """A clone under the registry root whose ``origin/dev`` carries a pre-commit config, by default this repository's.
+
+    ``files`` are copied from this repository to the same paths of the clone.
+    """
     clone = root / repo
     clone.mkdir()
     shutil.copy(config, clone / ".pre-commit-config.yaml")
+    for path in files:
+        (clone / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(CONFIG.parent / path, clone / path)
     for argv in (
         ["init", "-q"],
-        ["add", ".pre-commit-config.yaml"],
+        ["add", ".pre-commit-config.yaml", *files],
         ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"],
         ["update-ref", "refs/remotes/origin/dev", "HEAD"],
     ):
@@ -411,3 +422,53 @@ def test_a_newly_declared_contract_hook_is_told_without_a_mark(tmp_path: Path) -
         "- new-contract-push-rule (omnimarket@dev:contracts/OMN-1.yaml)",
         "  > # A new contract rule at push.",
     ]
+
+
+NODES = "src/omnimarket/nodes"
+ARCHITECTURE = "canonical-architecture-check"
+SHRINKS = "may only shrink"
+POLICY = f"{NODES}/node_canonical_architecture_facts_effect/contract.yaml"
+HELPER = (
+    f"{NODES}/node_delegate_skill_orchestrator/ports/port_local_delegation_dispatch.py"
+)
+HELPER_CONTRACT = f"{NODES}/node_delegate_skill_orchestrator/contract.yaml"
+HANDLER = (
+    f"{NODES}/node_repo_commit_checks_compute/handlers/handler_repo_commit_checks.py"
+)
+HANDLER_CONTRACT = f"{NODES}/node_repo_commit_checks_compute/contract.yaml"
+
+
+def test_a_site_the_architecture_check_refuses_to_grow_is_said_to_only_shrink(
+    tmp_path: Path,
+) -> None:
+    _clone(
+        tmp_path,
+        files=(POLICY, HELPER, HELPER_CONTRACT, HANDLER, HANDLER_CONTRACT),
+    )
+    store = InMemoryFloorStateStore()
+    helper = _line("q-helper", 1, f"fix-site: omnimarket@dev:{HELPER}")
+    handler = _line("q-handler", 2, f"fix-site: omnimarket@dev:{HANDLER}")
+    new = _line("q-new", 3, f"creates: omnimarket@dev:{NODES}/node_x/handlers/a.py")
+    assert _load(tmp_path, store, helper, handler, new) == 0
+
+    said = [t for t in _stored(store, "q-helper").splitlines() if SHRINKS in t]
+    assert len(said) == 1, said
+    assert f"omnimarket@dev:{HELPER}" in said[0]
+    assert ARCHITECTURE in said[0]
+    # A declared handler may grow, and a file the base does not have is not judged.
+    assert f"- {ARCHITECTURE} (" in _stored(store, "q-handler")
+    assert SHRINKS + ":" not in _stored(store, "q-handler")
+    assert SHRINKS + ":" not in _stored(store, "q-new")
+
+
+def test_an_unreadable_shrink_policy_is_said_and_no_file_is_called_shrink_only(
+    tmp_path: Path,
+) -> None:
+    _clone(tmp_path, files=(HELPER, HELPER_CONTRACT))
+    store = InMemoryFloorStateStore()
+    helper = _line("q-helper", 1, f"fix-site: omnimarket@dev:{HELPER}")
+    assert _load(tmp_path, store, helper) == 0
+
+    brief = _stored(store, "q-helper")
+    assert "which declared files may only grow or shrink could not be read" in brief
+    assert SHRINKS + ":" not in brief

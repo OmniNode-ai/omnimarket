@@ -147,10 +147,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict i
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     WATCHER_STATE_ENV,
-    ConfigReader,
+    BaseFileReader,
     HeadDeliversReader,
     appended_labels,
-    base_config_reader,
     base_file_reader,
     continues_change,
     controller_kept_out_reader,
@@ -1641,16 +1640,12 @@ def _refuse_changed_delivers(
     return kept, refused
 
 
-def _with_repo_checks(
-    lines: Mapping[str, str], read_config: ConfigReader
-) -> dict[str, str]:
+def _with_repo_checks(lines: Mapping[str, str], read: BaseFileReader) -> dict[str, str]:
     """Each line with the target repository's commit checks appended to its brief cell (OMN-24650)."""
     out: dict[str, str] = {}
     for lane, raw in lines.items():
         cells = raw.split("\t")
-        if block := repo_checks_block(
-            cells[5].replace("\\n", "\n"), read_config, cells[1]
-        ):
+        if block := repo_checks_block(cells[5].replace("\\n", "\n"), read, cells[1]):
             cells[5] += "\\n" + block.replace("\t", " ").replace("\n", "\\n")
         out[lane] = "\t".join(cells)
     return out
@@ -1877,7 +1872,7 @@ def load_text(
     lines, patched = _refuse_patch_delivers(at_base[0], lines)
     refused = (*refused, *doubled, *patched)
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
-    lines = _with_repo_checks(lines, base_config_reader(*at_base))
+    lines = _with_repo_checks(lines, base_file_reader(*at_base))
     added = queue.enqueue_documents(
         lines, held=held, hold_reason=hold_reason, held_until=held_until
     )

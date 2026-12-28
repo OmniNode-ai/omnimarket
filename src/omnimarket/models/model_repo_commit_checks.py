@@ -7,14 +7,30 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict
 
 
+class ModelRepoSiteFile(BaseModel):
+    """A declared site as the base branch holds it, with its node's contract; ``text`` is None for a new file."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    path: str
+    text: str | None = None
+    contract_text: str | None = None
+
+
 class ModelRepoCommitChecksRequest(BaseModel):
     """The text of a repository's ``.pre-commit-config.yaml``, the paths the work declares there and its contract."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    config_text: str
+    #: None when the config could not be read.
+    config_text: str | None
     paths: tuple[str, ...]
     contract_path: str = ""
+    #: ``repo@base``, as the rendered lines name the repository.
+    at: str = ""
+    sites: tuple[ModelRepoSiteFile, ...] = ()
+    #: The contract that declares the architecture check's policy, at the base branch.
+    policy_text: str | None = None
 
 
 class ModelRepoCommitCheck(BaseModel):
@@ -34,3 +50,5 @@ class ModelRepoCommitChecksResult(BaseModel):
 
     checks: tuple[ModelRepoCommitCheck, ...] = ()
     unreadable: str = ""
+    #: The lines a brief carries for these checks.
+    said: tuple[str, ...] = ()

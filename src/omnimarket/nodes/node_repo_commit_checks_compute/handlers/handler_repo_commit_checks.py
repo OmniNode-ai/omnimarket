@@ -8,6 +8,10 @@ line starting ``# before-writing:``. A hook is also selected, with no mark, when
 ``files`` pattern singles out the ticket contract the work will write. No hook id is written here or in the node
 contract, so another repository gets the same from its own config. The handler reads no file and runs no check: it
 reports what the config says, with the comment above each hook.
+
+It also writes the lines a brief carries. Where a selected hook runs the architecture check node, that node judges each
+declared site the request holds, and a site whose logic it finds outside a handler is said to only shrink: the check
+allows such a file what its merge base holds and no more. The verdict is the check's own; no file name is listed here.
 """
 
 from __future__ import annotations
@@ -18,10 +22,17 @@ from typing import Any
 
 import yaml
 
+from omnimarket.models.canonical_architecture.model_canonical_architecture_check import (
+    ModelArchitectureFileChange,
+    ModelCanonicalArchitectureCheckRequest,
+)
 from omnimarket.models.model_repo_commit_checks import (
     ModelRepoCommitCheck,
     ModelRepoCommitChecksRequest,
     ModelRepoCommitChecksResult,
+)
+from omnimarket.nodes.node_canonical_architecture_check_compute.container.container_canonical_architecture_check_compute import (
+    create_handler_canonical_architecture_check,
 )
 
 _RATCHET = re.compile(
@@ -37,6 +48,72 @@ _TYPE_SUFFIXES = {
     "shell": (".sh",),
     "markdown": (".md",),
 }
+
+
+#: A hook whose entry runs this node refuses growth of a file's logic outside a handler.
+_ARCHITECTURE_CHECK = "node_canonical_architecture_check_compute"
+#: ``name#123`` in a config comment, spaced so the launch text never reads it as a pull request the line cites.
+_COMMENT_REF = re.compile(r"(?<=[\w.-])#(?=\d)")
+
+
+def _shrink_only(request: ModelRepoCommitChecksRequest) -> frozenset[str] | None:
+    """The declared sites the architecture check lets only shrink, or None when its policy cannot be read."""
+    try:
+        contract = yaml.safe_load(request.policy_text or "")
+        policy = contract["config"]["architecture_facts"]["policy"]
+        judged = create_handler_canonical_architecture_check().handle(
+            ModelCanonicalArchitectureCheckRequest(
+                # No base text: what the check finds is what the base holds, and so the file's whole allowance.
+                changes=[
+                    ModelArchitectureFileChange(
+                        path=site.path,
+                        head_text=site.text,
+                        contract_text=site.contract_text,
+                    )
+                    for site in request.sites
+                ],
+                policy=policy,
+                modules={},
+                commits=[],
+            )
+        )
+    except (yaml.YAMLError, KeyError, TypeError, ValueError):
+        return None
+    return frozenset(f.path for f in judged.findings if f.logic_size > 0)
+
+
+def _said(
+    request: ModelRepoCommitChecksRequest,
+    checks: list[ModelRepoCommitCheck],
+    architecture: frozenset[str],
+) -> Iterator[str]:
+    for check in checks:
+        sites = ", ".join(f"{request.at}:{p}" for p in check.paths)
+        yield f"- {check.hook_id} ({sites})"
+        yield from (f"  > {_COMMENT_REF.sub(' #', line)}" for line in check.comment)
+        if check.hook_id not in architecture or not request.sites:
+            continue
+        shrinking = _shrink_only(request)
+        if shrinking is None:
+            yield f"  which declared files may only grow or shrink could not be read from {request.at}"
+            continue
+        yield from (
+            f"  {request.at}:{p} may only shrink: {check.hook_id} refuses a commit that adds logic to it; "
+            "write new logic in a handler class that the node contract names."
+            for p in check.paths
+            if p in shrinking
+        )
+
+
+def _unread(
+    request: ModelRepoCommitChecksRequest, why: str
+) -> ModelRepoCommitChecksResult:
+    return ModelRepoCommitChecksResult(
+        unreadable=why,
+        said=(
+            f"The commit checks could not be read from {request.at} .pre-commit-config.yaml: {why}.",
+        ),
+    )
 
 
 def _comment_above(lines: list[str], index: int) -> tuple[str, ...]:
@@ -108,14 +185,17 @@ class HandlerRepoCommitChecks:
     def handle(
         self, request: ModelRepoCommitChecksRequest
     ) -> ModelRepoCommitChecksResult:
+        if request.config_text is None:
+            return _unread(request, "no clone or no such file")
         try:
             config = yaml.safe_load(request.config_text)
             if not isinstance(config, dict) or not isinstance(
                 config.get("repos"), list
             ):
-                return ModelRepoCommitChecksResult(unreadable="it lists no repos")
+                return _unread(request, "it lists no repos")
             default_stages = config.get("default_stages")
             checks: list[ModelRepoCommitCheck] = []
+            architecture: set[str] = set()
             for hook, comment in _hooks(request.config_text):
                 marked = any(line.startswith(_MARK) for line in comment)
                 contract = request.contract_path
@@ -144,13 +224,16 @@ class HandlerRepoCommitChecks:
                     paths.append(contract)
                 covered = tuple(path for path in paths if _covers(config, hook, path))
                 if covered:
+                    if _ARCHITECTURE_CHECK in str(hook.get("entry") or ""):
+                        architecture.add(str(hook["id"]))
                     checks.append(
                         ModelRepoCommitCheck(
                             hook_id=str(hook["id"]), paths=covered, comment=comment
                         )
                     )
         except (yaml.YAMLError, re.error, KeyError, TypeError, AttributeError) as exc:
-            return ModelRepoCommitChecksResult(
-                unreadable=f"it does not parse ({type(exc).__name__})"
-            )
-        return ModelRepoCommitChecksResult(checks=tuple(checks))
+            return _unread(request, f"it does not parse ({type(exc).__name__})")
+        return ModelRepoCommitChecksResult(
+            checks=tuple(checks),
+            said=tuple(_said(request, checks, frozenset(architecture))),
+        )

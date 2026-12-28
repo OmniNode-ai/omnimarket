@@ -29,6 +29,7 @@ from omnimarket.models.model_brief_prerequisites import (
 )
 from omnimarket.models.model_repo_commit_checks import (
     ModelRepoCommitChecksRequest,
+    ModelRepoSiteFile,
 )
 from omnimarket.models.model_ticket_io import CRITERION_LINE_RE
 from omnimarket.models.model_umbrella_ticket import (
@@ -321,10 +322,10 @@ def intake_problems(
 
 #: The sentence the block of a code line's commit checks opens with; a brief that carries it takes no second block.
 REPO_CHECKS_SENTENCE = "these checks refuse at commit, read them before writing"
-#: ``(repo, base)`` to the text of that base branch's ``.pre-commit-config.yaml``, or None when it cannot be read.
-ConfigReader = Callable[[str, str], str | None]
-#: ``name#123`` in a config comment, spaced so the launch text never reads it as a pull request the line cites.
-_COMMENT_REF = re.compile(r"(?<=[\w.-])#(?=\d)")
+#: The contract that declares the architecture check's policy, read at the target repository's base branch.
+_SHAPE_POLICY = (
+    "src/omnimarket/nodes/node_canonical_architecture_facts_effect/contract.yaml"
+)
 
 
 def base_file_reader(clone_root: Path, timeout_seconds: int) -> BaseFileReader:
@@ -347,13 +348,7 @@ def base_file_reader(clone_root: Path, timeout_seconds: int) -> BaseFileReader:
     return read
 
 
-def base_config_reader(clone_root: Path, timeout_seconds: int) -> ConfigReader:
-    """Read a repository's pre-commit config at ``origin/<base>`` of its canonical clone."""
-    read = base_file_reader(clone_root, timeout_seconds)
-    return lambda repo, base: read(repo, base, ".pre-commit-config.yaml")
-
-
-def repo_checks_block(brief: str, read_config: ConfigReader, ticket: str) -> str:
+def repo_checks_block(brief: str, read: BaseFileReader, ticket: str) -> str:
     """The block a code line's stored brief gains: each commit-stage ratchet covering a declared site, or why unread.
 
     The line's ticket contract counts as a declared path beside each site: a code lane writes it, so the hooks that
@@ -373,29 +368,30 @@ def repo_checks_block(brief: str, read_config: ConfigReader, ticket: str) -> str
     handler = create_handler_repo_commit_checks()
     said: list[str] = []
     for (repo, base), paths in declared.items():
-        text = read_config(repo, base)
-        result = (
-            None
-            if text is None
-            else handler.handle(
+        said.extend(
+            handler.handle(
                 ModelRepoCommitChecksRequest(
-                    config_text=text,
+                    config_text=read(repo, base, ".pre-commit-config.yaml"),
+                    at=f"{repo}@{base}",
                     paths=tuple(dict.fromkeys(paths)),
                     contract_path=f"contracts/{ticket}.yaml",
+                    policy_text=read(repo, base, _SHAPE_POLICY),
+                    sites=tuple(
+                        ModelRepoSiteFile(
+                            path=p,
+                            text=read(repo, base, p),
+                            # src/<package>/nodes/<node>/contract.yaml
+                            contract_text=read(
+                                repo,
+                                base,
+                                "/".join([*p.split("/")[:4], "contract.yaml"]),
+                            ),
+                        )
+                        for p in dict.fromkeys(paths)
+                    ),
                 )
-            )
+            ).said
         )
-        if result is None or result.unreadable:
-            why = result.unreadable if result else "no clone or no such file"
-            said.append(
-                f"The commit checks could not be read from {repo}@{base} .pre-commit-config.yaml: {why}."
-            )
-            continue
-        for check in result.checks:
-            said.append(
-                f"- {check.hook_id} ({', '.join(f'{repo}@{base}:{p}' for p in check.paths)})"
-            )
-            said.extend(f"  > {_COMMENT_REF.sub(' #', line)}" for line in check.comment)
     if not said:
         return ""
     return "\n".join([f"{REPO_CHECKS_SENTENCE}:", "```text", *said, "```"])

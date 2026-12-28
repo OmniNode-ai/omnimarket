@@ -7,6 +7,7 @@ delivers:
 - AC7
 - AC11
 - AC13
+- AC17
 is_seam_ticket: false
 interface_change: false
 requirements:
@@ -30,6 +31,11 @@ requirements:
   acceptance:
   - id: AC13
     statement: "AC13: the hand-over check runs each test check that a new or changed evidence item binds against the merge base and refuses one that passes there, so the refusal is known before the pull request is marked ready -- falsifier: uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k merge_base_control fails at the merge base"
+- id: req-omn24650-shrink-only-fix-site
+  statement: The stored brief of a code line says which declared fix-site a commit check refuses to grow.
+  acceptance:
+  - id: AC17
+    statement: "AC17: isolated: the stored brief of a code line whose declared fix-site is a file a commit check refuses to grow names that file and that check and says the file may only shrink, and a file the check lets grow gets no such sentence -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py with a fix-site of port_local_delegation_dispatch.py, failing at the merge base"
 evidence_requirements:
 - kind: tests
   description: The queue-load test over a throwaway clone that holds this repository's own pre-commit config.
@@ -130,3 +136,27 @@ dod_evidence:
   - check_type: command
     check_value: 'uv run --locked python -c "from omnimarket.nodes.node_rsd_handover_check_effect.services.change_parts import pytest_run; assert pytest_run(''uv run --no-project python -m pytest t.py'').launcher"'
     cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn24650-ac17-shrink-only-site
+  description: A line whose fix-site is a helper file of a node has a stored brief naming that file and the architecture check and saying it may only shrink; a declared handler and a new file get no such sentence. Fails at the merge base, where the brief says neither.
+  source: manual
+  binds_ac:
+  - AC17
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -q --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn24650-deploy-shrink-only-site
+  description: 'Hosted deploy check with no lab route, broker or database. The architecture check node has a container factory the commit-checks handler builds it from; at the merge base the module does not exist.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: 'uv run --locked python -c "from omnimarket.nodes.node_canonical_architecture_check_compute.container.container_canonical_architecture_check_compute import create_handler_canonical_architecture_check as c; assert callable(c)"'
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn24650-ac17-integration-proof
+  description: On a lab host, at the pushed sha, the queue-load test file passes. It binds no acceptance criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24650-ac17 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -q --no-cov -p no:randomly
+    cwd: .
