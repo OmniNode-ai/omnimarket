@@ -5,12 +5,26 @@ ticket_id: OMN-28682
 title: "The hourly version report credits a merged change to the job that named it first"
 summary: >-
   A compute node decides which version owns a merged change, the one whose job named it first, and the hourly version
-  report asks it. The report also prints how many merged changes have no owner. No second worker has checked a
-  criterion yet.
+  report asks it. The report also prints how many merged changes have no owner. A second worker who wrote none of
+  the change has accepted AC1 and AC2.
 delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28682-first-naming-owner:
+      - label: AC1
+        criterion_hash: "6b978ac1c6d47af62bf5cc4804b8b58200a6e0f19860975f3d5b0fab2998c5e7"
+        proposed_by: "lane=q-rsd-firstbuild-1630"
+        accepted_by: "lane=q-rsd-firstreader-1920"
+        accepted_at: "2026-12-28T20:50:47Z"
+    dod-omn28682-first-naming-publication:
+      - label: AC2
+        criterion_hash: "ffed386b05041002f1d2725b6887b3d52b7d9a663ea09d235e886c2702e55aff"
+        proposed_by: "lane=q-rsd-firstbuild-1630"
+        accepted_by: "lane=q-rsd-firstreader-1920"
+        accepted_at: "2026-12-28T20:50:47Z"
 requirements:
   - id: req-omn28682-first-naming
     statement: A merged change is credited to the job that named it first.
