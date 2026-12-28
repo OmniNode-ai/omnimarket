@@ -294,12 +294,16 @@ class HandlerNetUnits:
 
     def handle(self, request: ModelNetUnitsRequest) -> ModelNetUnitsResult:
         try:
-            if self.system() != "Linux":
+            platforms = self.contract["platforms"]
+            declared = platforms.get(self.system())
+            if declared is None:
                 raise RefusalError(
                     "platform-not-linux",
-                    f"this node acts on Linux hosts only; this host is {self.system()}",
+                    f"this node does not act on this platform; this host is {self.system()}",
                 )
-            unit = self.declared_unit(request)
+            unit = self.declared_unit(request, str(declared))
+            if declared == "darwin":
+                return self.mac_power(request, unit)
             plan = self.plan(request, unit)
             if plan.package:
                 return self.package_unit(request, plan)
@@ -324,7 +328,9 @@ class HandlerNetUnits:
 
     # ------------------------------------------------------------------ declaration
 
-    def declared_unit(self, request: ModelNetUnitsRequest) -> dict[str, Any]:
+    def declared_unit(
+        self, request: ModelNetUnitsRequest, platform_name: str
+    ) -> dict[str, Any]:
         overlay = Path(request.overlay_root)
         name = request.units_file or str(self.contract["overlay"]["units_file"])
         if "/" in name or name in ("..", "."):
@@ -357,10 +363,10 @@ class HandlerNetUnits:
             raise RefusalError(
                 "unit-not-declared", f"{request.unit} is not declared in {units_file}"
             )
-        if str(unit.get("platform")) != "linux":
+        if str(unit.get("platform")) != platform_name:
             raise RefusalError(
                 "platform-not-linux",
-                f"{request.unit} is not declared for platform linux",
+                f"{request.unit} is not declared for platform {platform_name}",
             )
         if request.host_name not in [str(h) for h in unit.get("hosts") or []]:
             raise RefusalError(
@@ -368,6 +374,83 @@ class HandlerNetUnits:
                 f"{request.unit} does not name host {request.host_name!r}; it installs only on {unit.get('hosts')}",
             )
         return dict(unit)
+
+    def mac_power(
+        self, request: ModelNetUnitsRequest, unit: dict[str, Any]
+    ) -> ModelNetUnitsResult:
+        """Apply one Mac power unit (OMN-28118): the kind names the settings and values, the overlay the hosts.
+
+        A read needs no privilege. A write goes through ``sudo -n``, which never prompts: without the privilege the
+        write fails and the result names the command an operator can type.
+        """
+        kind = str(unit.get("kind"))
+        spec = (self.contract.get("unit_kinds") or {}).get(kind) or {}
+        settings: dict[str, dict[str, Any]] = spec.get("power_settings") or {}
+        if not settings:
+            raise RefusalError(
+                "kind-not-supported", f"{request.unit} has kind {kind!r}"
+            )
+        current = self.read_power(settings)
+        unreported = sorted(name for name, value in current.items() if value is None)
+        if unreported:
+            raise RefusalError(
+                "setting-not-reported",
+                f"this host does not report {', '.join(unreported)}",
+            )
+        wanted_key = "revert_value" if request.mode == "uninstall" else "value"
+        wanted = {name: int(rule[wanted_key]) for name, rule in settings.items()}
+        todo = {n: v for n, v in wanted.items() if current[n] != v}
+        out = "".join(
+            f"unchanged {n} {v}\n" for n, v in wanted.items() if n not in todo
+        )
+        if request.mode == "status":
+            out += "".join(f"not applied {n} {v}\n" for n, v in todo.items())
+            return self.result(request, int(bool(todo)), out=out)
+        if request.mode == "dry-run":
+            out += "".join(f"would set {n} {v}\n" for n, v in todo.items())
+            return self.result(request, 0, out=out, changed=bool(todo))
+        rule = self.contract["mac_power"]
+        for name, value in todo.items():
+            argv = [str(rule["command"]), *rule["write_args"], name, str(value)]
+            done = self.run([*self.sudo, *argv])
+            if done.returncode:
+                return self.result(
+                    request,
+                    1,
+                    reason="setting-write-failed",
+                    out=out,
+                    error=f"{done.stderr.strip()}\nrun: sudo {' '.join(argv)}\n",
+                )
+            out += f"set {name} {value}\n"
+        after = self.read_power(settings)
+        wrong = sorted(n for n, v in wanted.items() if after[n] != v)
+        if wrong:
+            return self.result(
+                request,
+                1,
+                reason="setting-not-applied",
+                out=out,
+                error=f"read back differs for {', '.join(wrong)}\n",
+                changed=True,
+            )
+        return self.result(request, 0, out=out, changed=bool(todo))
+
+    def read_power(self, settings: dict[str, dict[str, Any]]) -> dict[str, int | None]:
+        """Each setting's current value; None when the host reports none and the contract gives no reading for that."""
+        rule = self.contract["mac_power"]
+        done = self.run([str(rule["command"]), *rule["read_args"]])
+        if done.returncode:
+            raise OSError(f"power settings unreadable: {done.stderr.strip()}")
+        reported: dict[str, str] = {}
+        for line in done.stdout.splitlines():
+            words = line.split()
+            if len(words) >= 2:
+                reported[words[0]] = words[1]
+        readings: dict[str, int | None] = {}
+        for name, spec in settings.items():
+            text = reported.get(str(spec["read_as"]))
+            readings[name] = int(text) if text is not None else spec.get("absent_reads")
+        return readings
 
     def plan(self, request: ModelNetUnitsRequest, unit: dict[str, Any]) -> UnitPlan:
         kind = str(unit.get("kind"))
