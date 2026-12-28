@@ -28,7 +28,7 @@ from omnimarket.models.model_linear_snapshot import (
     ModelLinearSnapshot,
     ModelLinearSnapshotState,
 )
-from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_live_approval import (
     read_stored,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
