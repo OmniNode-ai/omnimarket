@@ -4,12 +4,16 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pyrage
 import pytest
 
+from omnimarket.nodes.node_work_ledger_copy_effect import (
+    runtime_database_offsite_copy as _runtime,
+)
 from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_offsite import (
     AgeStreamCipher,
     DirectoryOffsiteStore,
@@ -26,7 +30,9 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models.model_database_offsite
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.protocols import CopyStepError
 from omnimarket.nodes.node_work_ledger_copy_effect.runtime_database_offsite_copy import (
+    ACCESS_KEY_ID_FILE,
     KEY_FILE,
+    SECRET_ACCESS_KEY_FILE,
     main,
 )
 
@@ -246,3 +252,87 @@ def test_a_missing_key_is_indeterminate(tmp_path: Path) -> None:
         )
         == 3
     )
+
+
+class _RealisticBucket(_WatchedBucket):
+    """Like real S3: held keys are refused only with IfNoneMatch='*', else replaced."""
+
+    def put_object(self, **kw: Any) -> dict[str, str]:
+        self.calls.append("put_object")
+        if kw.get("IfNoneMatch") == "*" and kw["Key"] in self.objects:
+            raise RuntimeError("PreconditionFailed")
+        self.objects[kw["Key"]] = kw["Body"]
+        return {}
+
+    def complete_multipart_upload(self, **kw: Any) -> dict[str, str]:
+        self.calls.append("complete_multipart_upload")
+        if kw.get("IfNoneMatch") == "*" and kw["Key"] in self.objects:
+            raise RuntimeError("PreconditionFailed")
+        self.objects[kw["Key"]] = b"".join(self._parts[kw["UploadId"]])
+        return {}
+
+
+class _FixedDatetime(datetime):
+    @classmethod
+    def now(cls, tz: Any = None) -> datetime:
+        return datetime(2026, 12, 25, tzinfo=tz or UTC)
+
+
+def _upload_secrets(root: Path) -> str:
+    root.mkdir(parents=True)
+    (root / KEY_FILE).write_text(_KEY)
+    (root / ACCESS_KEY_ID_FILE).write_text("test-only-access-key-id")
+    (root / SECRET_ACCESS_KEY_FILE).write_text("test-only-secret-access-key")
+    return str(root)
+
+
+def _patch_upload(monkeypatch: pytest.MonkeyPatch, bucket: _RealisticBucket) -> None:
+    import boto3
+
+    class _FakeSession:
+        def __init__(self, **_kw: Any) -> None:
+            pass
+
+        def client(self, name: str) -> _RealisticBucket:
+            assert name == "s3"
+            return bucket
+
+    monkeypatch.setattr(_runtime, "load_offsite_settings", _overlay)
+    monkeypatch.setattr(_runtime, "datetime", _FixedDatetime)
+    monkeypatch.setattr(boto3.session, "Session", _FakeSession)
+
+
+def _run_upload(source: Path, secrets: str) -> int:
+    return main(["upload", "--source-dir", str(source), "--secrets-dir", secrets])
+
+
+def test_offsite_put_never_overwrites_on_second_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bucket = _RealisticBucket()
+    _patch_upload(monkeypatch, bucket)
+    source = _dump(tmp_path / "d")
+    secrets = _upload_secrets(tmp_path / "s")
+    assert _run_upload(source, secrets) == 0
+    assert capsys.readouterr().out.startswith("copied ")
+    assert list(bucket.objects)[-1] == f"daily/{_RUN}/COMPLETE"
+    stored = dict(bucket.objects)
+    (source / "db" / "toc.dat").write_bytes(b"changed table of contents")
+    (source / "db" / "data.bin").write_bytes(b"changed" * 1000)
+    assert _run_upload(source, secrets) == 1
+    assert capsys.readouterr().out.startswith("write_failed ")
+    assert bucket.objects == stored
+    assert bucket.other == []
+
+
+@pytest.mark.parametrize("taken", ["db/data.bin.age", "db/toc.dat.age"])
+def test_offsite_put_never_overwrites_a_held_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, taken: str
+) -> None:
+    bucket = _RealisticBucket()
+    bucket.objects[f"daily/{_RUN}/{taken}"] = b"already there"
+    _patch_upload(monkeypatch, bucket)
+    assert _run_upload(_dump(tmp_path / "d"), _upload_secrets(tmp_path / "s")) == 1
+    assert bucket.objects[f"daily/{_RUN}/{taken}"] == b"already there"
+    assert f"daily/{_RUN}/COMPLETE" not in bucket.objects
+    assert bucket.other == []
