@@ -39,15 +39,37 @@ handler_routing:
       handler:
         name: "HandlerMergeTestDurations"
         module: "omnimarket.nodes.node_merge_test_durations.handlers.handler_merge_test_durations"
+      input_model: "omnimarket.nodes.node_merge_test_durations.models.model_test_order_request.ModelTestOrderRequest"
+      output_model: "omnimarket.nodes.node_merge_test_durations.models.model_test_order_result.ModelTestOrderResult"
       description: "Order the planned files of one shard."
-# No bus topic: pytest loads the handler module as a plugin inside the test
-# process (`-p`), in the two full-suite steps of ci.yml.
+event_bus:
+  subscribe_topics:
+    - "onex.cmd.omnimarket.test-shard-order.v1"
+  publish_topics:
+    - "onex.evt.omnimarket.test-shard-ordered.v1"
+terminal_event: "onex.evt.omnimarket.test-shard-ordered.v1"
+externally_consumed_topics:
+  - "onex.evt.omnimarket.test-shard-ordered.v1"
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: "onex.cmd.omnimarket.test-shard-order.v1", operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: "onex.cmd.omnimarket.test-shard-order.v1", operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: "onex.evt.omnimarket.test-shard-ordered.v1", operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: "onex.evt.omnimarket.test-shard-ordered.v1", operation: DESCRIBE}
+# A request over the bus gets the order back as the terminal event. The two
+# full-suite steps of ci.yml load the handler module as a pytest plugin (`-p`)
+# inside the test process.
 runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.test-shard-order.v1"
   callers:
     - path: ".github/workflows/ci.yml"
+  on_demand:
+    command: "uv run onex node node_merge_test_durations --input <request.json>"
+    owner: "OmniNode Platform Team"
 lab_proof_surface:
   runs_by: command
-  reason: "pytest loads the handler module as a plugin in the test process; the node subscribes to no topic."
+  reason: "The change in the test steps is observed where pytest loads the handler module as a plugin in the test process."
   substitute_proof:
     how: "One full-suite test group run with the plugin on a lab host at the change's exact head, against the same group on dev"
     host_classes: [lab]
@@ -65,6 +87,7 @@ metadata:
   author: "OmniNode Team"
   license: "MIT"
   created: "2026-12-28"
+  transport_type: kafka
   tags:
     - compute
     - ci
