@@ -76,6 +76,14 @@ class FakeMirror:
         return [{"tenant_slug": slug}]
 
 
+def _declared_hook() -> dict[str, Any]:
+    contract = yaml.safe_load(
+        (Path(projection.__file__).parent.parent / "contract.yaml").read_text()
+    )
+    declared: dict[str, Any] = contract["lifecycle_hooks"]["on_start"]
+    return declared
+
+
 async def _start(
     monkeypatch: pytest.MonkeyPatch, mirror: FakeMirror, values: list[bytes]
 ) -> Any:
@@ -102,7 +110,8 @@ async def _start(
         "log_reader_from_environment",
         lambda: KafkaBusRecordReader(broker.consumer),
     )
-    result = await hook.fill_mirror_on_start(_Context())
+    attribute = _declared_hook()["callable_ref"].rsplit(".", 1)[1]
+    result = await getattr(hook, attribute)(_Context())
     assert result.success
     assert len(result.background_workers) == 1
     await asyncio.gather(
@@ -136,6 +145,23 @@ async def test_a_tenant_the_mirror_lacks_is_written_and_counted(
     assert mirror.rows["bravo"] == (str(BRAVO), "active")
     assert _reports(caplog) == ["tenant_registry_mirror start fill: filled=1 refused=0"]
     assert mirror.closed
+
+
+@pytest.mark.asyncio
+async def test_every_missing_tenant_is_written_and_counted(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    mirror = FakeMirror({"alpha": (str(ALPHA), "active")})
+
+    await _start(
+        monkeypatch,
+        mirror,
+        [_event("bravo", BRAVO), _event("charlie", OTHER), _event("alpha", ALPHA)],
+    )
+
+    assert sorted(mirror.rows) == ["alpha", "bravo", "charlie"]
+    assert _reports(caplog) == ["tenant_registry_mirror start fill: filled=2 refused=0"]
 
 
 @pytest.mark.asyncio
@@ -196,10 +222,7 @@ async def test_a_rebinding_and_an_unreadable_record_are_refused_and_the_rest_fil
 
 
 def test_the_contract_declares_the_start_hook() -> None:
-    contract = yaml.safe_load(
-        (Path(projection.__file__).parent.parent / "contract.yaml").read_text()
-    )
-    declared = contract["lifecycle_hooks"]["on_start"]
+    declared = _declared_hook()
 
     module_name, attribute = declared["callable_ref"].rsplit(".", 1)
 
