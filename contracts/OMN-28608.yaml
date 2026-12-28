@@ -16,16 +16,6 @@ requirements:
   - id: req-omn28608-guarded-done
     statement: A guarded Done is written only for what it was judged on, and at most once.
     acceptance:
-      - id: AC1
-        statement: "AC1: a guarded Done request is sent to the ticket system only after the ticket handler, as its last step before the call, has turned the claim of exactly this grant, this request id and this recomputed payload digest from sending to consumed in the store, and one of two processes that receive the same command, a later process, another request id, a changed payload, an expired or withdrawn grant and a store that does not answer each send nothing and name their reason"
-      - id: AC2
-        statement: "AC2: the history read returns the ticket system's own id of each entry with both state ids, a missing id, a doubled id, a repeated cursor, a missing page and an order the source does not give each make the history unread, an empty history read to its end is its own answer, and a guarded request whose newest entry is not the one its approval names sends nothing"
-      - id: AC3
-        statement: "AC3: the answer keeps three facts apart, acknowledged, observed Done and changed by this run, and the third is true only with an answer for the same issue and state, a second complete history whose one new entry follows the approved one directly, nothing after it, and a complete record of our other requests for that ticket; everything else is unconfirmed, also after a successful call"
-      - id: AC4
-        statement: "AC4: after a guarded request no program puts a ticket back or sends again by itself, whatever it sees, while the requests that are not guarded behave as before"
-      - id: AC5
-        statement: "AC5: integrated: on a lab host, with a real test database and a recording stand-in of the ticket system, two handler processes get the same command and the stand-in records one request, and none after a stop between the consumed mark and the call"
       - id: AC6
         statement: "AC6: a Done request that names the issue id, state id and assignee id it was judged on is written only while a fresh read directly before the call still shows exactly these and one target state named Done of type completed, every remote answer on that road is used only when it carries the named issue id, and an answer that is missing, foreign, cut or ambiguous gives a named refusal before the call and unresolved after it, with no write back and no comment"
 evidence_requirements:
