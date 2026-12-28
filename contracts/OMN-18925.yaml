@@ -98,6 +98,18 @@ context:
         proposed_by: "lane=q-fwgatetopic2-0158"
         accepted_by: "lane=q-rd9338d-0005"
         accepted_at: "2026-12-28T01:03:40Z"
+    dod-omn18925-length-limit-reask:
+      - label: AC41
+        criterion_hash: "2571a6d4f1535db6facc491480cd3b909169a1875fe5c7d125f7525276b5ead8"
+        proposed_by: "lane=q-reasklength18925-1920"
+        accepted_by: "lane=q-rd9531-2220"
+        accepted_at: "2026-12-28T22:58:51Z"
+    dod-omn18925-length-limit-reask-deploy:
+      - label: AC41
+        criterion_hash: "2571a6d4f1535db6facc491480cd3b909169a1875fe5c7d125f7525276b5ead8"
+        proposed_by: "lane=q-reasklength18925-1920"
+        accepted_by: "lane=q-rd9531-2220"
+        accepted_at: "2026-12-28T22:58:51Z"
 requirements:
   - id: "req-blank-output-unscored"
     statement: |-
