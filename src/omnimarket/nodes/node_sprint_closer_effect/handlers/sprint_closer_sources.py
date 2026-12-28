@@ -112,11 +112,6 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_recorded_
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_requirements import (
     read_requirements,
 )
-from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
-    RunningImageLabels,
-    read_registry_address,
-    read_running_image_settings,
-)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_proof import (
     with_declared_sources,
 )
@@ -1368,7 +1363,7 @@ def _registry_address_name() -> str:
 
 
 def _running_image_declared() -> dict[str, Any]:
-    """The pod the node's contract says runs the runtime, and the folder the rollout's setting is held in."""
+    """The read's time limit and the folder the rollout's setting is held in, as the node's contract declares them."""
     text = (
         resources.files("omnimarket.nodes.node_sprint_closer_effect")
         .joinpath("contract.yaml")
@@ -1376,7 +1371,6 @@ def _running_image_declared() -> dict[str, Any]:
     )
     declared = yaml.safe_load(text)["sprint_closer"]["running_image"]
     return {
-        "deployment": str(declared["deployment"]),
         "timeout_seconds": int(declared["timeout_seconds"]),
         "registry_setting_folder": str(declared["registry_setting_folder"]),
     }
@@ -1410,6 +1404,7 @@ def live_sources_from_env(
     verifier_receipt: VerifierReceipt | None = None,
     approval_read: Callable[[ModelStrictApprovalReadRequest], ModelLiveApprovalReading]
     | None = None,
+    running: tuple[Any, ...] | None = None,
 ) -> LiveSprintCloserSources:
     def setting(name: str) -> str:
         return os.environ.get(name, "").strip() or _contract_default(name)
@@ -1461,23 +1456,22 @@ def live_sources_from_env(
         return state
 
     closeout = None
-    if closeout_node is not None and verifier_receipt is not None:
-        running_image = _running_image_declared()
-        registry_folder = running_image.pop("registry_setting_folder")
-        registry_name = _registry_address_name()
+    if closeout_node is not None and verifier_receipt is not None and running:
+        compose, *handlers = running
+        declared_overlay = with_declared_sources(overlay, _declared_running_receipts())
         closeout = CloseoutDecision(
             node=closeout_node,
             verifier_receipt=verifier_receipt,
             home_root=home_root,
-            overlay=with_declared_sources(overlay, _declared_running_receipts()),
+            overlay=declared_overlay,
             verdicts=DoneVerdictStore(state_dir),
             receipts=build_runtime_receipts(process_environment()),
-            image_labels=RunningImageLabels(
-                settings=read_running_image_settings,
-                registry_address=lambda: read_registry_address(
-                    registry_name, registry_folder
-                ),
-                **running_image,
+            **compose(
+                *handlers,
+                _running_image_declared(),
+                _registry_address_name(),
+                home_root,
+                declared_overlay,
             ),
             plugin_record=Path(
                 setting("ONEX_SPRINT_CLOSER_PLUGIN_RECORD")
