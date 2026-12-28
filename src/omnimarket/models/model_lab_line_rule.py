@@ -48,6 +48,8 @@ class ModelLabLineRule(BaseModel):
         str  # a regex; group 1 is head or base, group 2 the name the line gives for it
     )
     lab_before_change: str  # a regex for the phrases with "before" that mark the base
+    lab_before_side: str  # a regex for counts said with a bare "before"; it marks the base only beside a bare "after"
+    lab_after_side: str  # a regex for another part's counts said with a bare "after", which then decide
     lab_head_mark: str  # a regex; a part that matches speaks of the head
     lab_base_mark: str  # a regex; a part that matches speaks of the base
     lab_trailing_base: (
@@ -76,25 +78,35 @@ class ModelLabLineRule(BaseModel):
         return "\n".join(kept)
 
     def passes(self, line: str) -> bool:
-        """Whether the Lab line records a pass for what it claims.
+        """Whether the Lab line records a pass for what it claims."""
+        return self.refusing_clause(line) is None
+
+    def refusing_clause(self, line: str) -> str | None:
+        """The clause that keeps the line from recording a pass; None when it passes, "" when it states no pass.
 
         A pass elsewhere on the line never clears a failed clause or an unfinished word. Two kinds of clause are not a
         failure of the claim: one about the base or the state before the change (the red of a red-first proof), and
         one naming the known-bad control, which counts only while a known-good clause on the line carries no failure.
         """
         said = re.sub(self.lab_command, "", line)
-        if not re.search(self.lab_pass, said) or re.search(self.lab_unfinished, said):
-            return False
-        failed = re.compile(self.lab_failed)
         clauses = [c for c in re.split(self.lab_clause_split, said) if c.strip()]
+        if re.search(self.lab_unfinished, said):
+            return next((c for c in clauses if re.search(self.lab_unfinished, c)), "")
+        if not re.search(self.lab_pass, said):
+            return ""
+        failed = re.compile(self.lab_failed)
         good_ok = any(
             re.search(self.lab_known_good, c) and not failed.search(c) for c in clauses
         )
-        return all(
-            not failed.search(c)
-            or bool(re.search(self.lab_baseline, c))
-            or bool(good_ok and re.search(self.lab_known_bad, c))
-            for c in clauses
+        return next(
+            (
+                c
+                for c in clauses
+                if failed.search(c)
+                and not re.search(self.lab_baseline, c)
+                and not (good_ok and re.search(self.lab_known_bad, c))
+            ),
+            None,
         )
 
 

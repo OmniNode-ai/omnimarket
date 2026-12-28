@@ -207,6 +207,20 @@ def test_a_lab_line_recording_a_refused_or_failed_run_is_not_proof(line: str) ->
     assert EnumProofCode.LAB_RUN_FAILED in codes(r)
 
 
+def test_lab_line_head_failure_reason_quotes_the_clause_and_says_how_to_write_it() -> (
+    None
+):
+    line = f"Lab: head={LAB_HEAD} 599 passed, exit 0. The file exited 65"
+    r = gate(text_of(comments=(GOOD_BAD, line), body="x")).handle(
+        request(head=LAB_HEAD)
+    )
+    detail = next(x.detail for x in r.reasons if x.code is EnumProofCode.LAB_RUN_FAILED)
+    assert '"The file exited 65"' in detail
+    assert "refused on purpose" in detail
+    assert "known-bad" in detail
+    assert "known-good" in detail
+
+
 @pytest.mark.parametrize(
     "line",
     [

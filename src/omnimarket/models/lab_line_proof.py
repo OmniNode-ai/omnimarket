@@ -46,6 +46,7 @@ class ModelLabProofResult(BaseModel):
     answer: EnumLabProofAnswer
     decided_in_body: bool = False  # the deciding line stands in the body
     decided_by_comment: int | None = None  # or in the comment at this place
+    refusing_clause: str = ""  # the clause that kept the deciding line from a pass
     eligible_texts: tuple[str, ...] = ()  # the body and comments that count
     other_passing_names: tuple[
         str, ...

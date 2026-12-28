@@ -121,6 +121,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/models/test_lab_line_head_clause.py -q --no-cov -n 0 -p no:randomly -k leading_head_cell
         cwd: .
+  - id: dod-omn28654-before-and-after-counts
+    description: >-
+      Counts said "before" and "after" side by side keep their pass when nothing failed after, and the refusal words
+      the gate asks for are words the rule takes.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/models/test_lab_line_head_clause.py -q --no-cov -n 0 -p no:randomly -k 'lab_line_control_red and (pair_ or refusal_written)'
+        cwd: .
   - id: dod-omn28654-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the

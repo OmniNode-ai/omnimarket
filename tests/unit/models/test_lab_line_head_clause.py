@@ -112,6 +112,25 @@ HEAD_FAILURES = {
     "words_both_marks_no_join": "exit 0; 3 failed at the merge base passed at the head",
     "words_this_change_beside_base": "exit 0; this change failed like the base",
     "words_known_bad_with_change": f"exit 0; {GOOD}; known bad with this change failed",
+    # OMN-28654: a bare "before" counts only beside a bare "after" with counts of its own
+    "pair_after_failed": "exit 0; 24 failed before and 3 failed after",
+    "pair_after_failed_before_passed": "exit 0; 31 passed before and 24 failed after",
+    "pair_after_failed_written_first": "exit 0; 24 failed after and 31 passed before",
+    "pair_rerun_is_not_the_change": "exit 0; 24 failed before, after a rerun 31 passed",
+    "pair_without_counts": "31 passed; failed before and after",
+    "pair_after_has_an_object": "24 failed before and 31 passed after a rerun",
+    "pair_before_has_an_object": "24 failed before publishing and 31 passed after",
+    "pair_nothing_passed_after": "24 failed 7 passed before and 31 skipped after",
+    "pair_zero_passed_after": "exit 0; 24 failed before and 0 passed after",
+    "pair_failure_with_no_side": "24 failed before and 31 passed after and 2 failed",
+    "pair_across_clauses": "exit 0; 24 failed before, 31 passed after",
+    "pair_about_this_change": "exit 0; this change 24 failed before and 31 passed after",
+    "pair_in_one_part": "exit 0; 24 failed before in the image 31 passed after",
+    "pair_after_without_counts": "24 failed 7 passed before and after",
+    "pair_before_without_counts": "7 passed; failed before and 31 passed after",
+    "pair_mark_is_not_passed_on_to_an_exit": "24 failed before and exit 1 and 31 passed after",
+    "pair_mark_is_not_passed_on_to_errors": "31 passed after and 24 failed before and 2 errors",
+    "pair_refusal_not_said_as_wanted": "599 passed, exit 0. The file printed the line and exited 65",
 }
 
 EXCUSED = {
@@ -146,6 +165,9 @@ EXCUSED = {
     "observed_opens_a_statement": 'observed="merge-base source: check failed; head source: check passed"',
     "source_head_with_base_source": "exit 0; at source head 1111111 with the merge-base handler source 2 failed",
     "before_the_edits": "exit 0; 9 failed before the contract edits and 9 passed after",
+    "pair_in_the_image": "exit 0; observed 24 failed 7 passed before and 31 passed after in the image",
+    "pair_none_failed_after": "exit 0; 3 failed before and 0 failed after",
+    "pair_joined_by_an_arrow": "exit 0; 24 failed before -> 31 passed after",
 }
 
 
@@ -176,6 +198,34 @@ def test_lab_line_control_red_is_not_excused_about_the_head(
 ) -> None:
     assert passed(lab(f"exit 0; {excused}"))
     assert not passed(lab(f"exit 0; {about_the_head}"))
+
+
+@pytest.mark.parametrize(
+    ("rest", "clause"),
+    [
+        (
+            "599 passed, exit 0. The file printed the line and exited 65",
+            "The file printed the line and exited 65",
+        ),
+        ("exit 0; 3 failed and unit tests broke", "3 failed and unit tests broke"),
+    ],
+    ids=["second_reading", "shared_rule"],
+)
+def test_lab_line_head_failure_quotes_the_deciding_clause(
+    rest: str, clause: str
+) -> None:
+    got = read_lab_proof(
+        ModelLabProofRequest(
+            head=H, author="author", is_cross_repository=False, body=lab(rest)
+        )
+    )
+    assert got.answer is EnumLabProofAnswer.NAMES_HEAD_NOT_PASSED
+    assert got.refusing_clause == clause
+
+
+def test_lab_line_control_red_refusal_written_as_the_message_says_passes() -> None:
+    """The words the refusal asks for are words the rule already takes."""
+    assert passed(lab("599 passed, exit 0; known good passed; known bad exited 65"))
 
 
 def test_lab_line_head_failure_takes_an_earlier_pass_away() -> None:
