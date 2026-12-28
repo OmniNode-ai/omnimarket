@@ -33,6 +33,11 @@ context:
         accepted_by: "lane=q-rsd-unitoncereader2-0115"
         accepted_at: "2026-12-27T01:47:00Z"
     dod-omn28560-bound-answers:
+      - label: AC2
+        criterion_hash: "811a53dd33751b62824bba3169cfc00caf2228ef584b42da73a32878322717fd"
+        proposed_by: "lane=q-rsd-unitoncefix-2125"
+        accepted_by: "lane=q-unitoncereader5-1840"
+        accepted_at: "2026-12-28T20:12:00Z"
       - label: AC3
         criterion_hash: "e21f026540775c29025ada1e649036c1f66c5a707b881804f3974b5b0e8d0aa1"
         proposed_by: "lane=q-rsd-unitoncefix-2125"
@@ -61,6 +66,11 @@ context:
         accepted_by: "lane=q-unitoncereader4-0615"
         accepted_at: "2026-12-27T06:38:00Z"
     dod-omn28560-refused-wrong-versions:
+      - label: AC2
+        criterion_hash: "811a53dd33751b62824bba3169cfc00caf2228ef584b42da73a32878322717fd"
+        proposed_by: "lane=q-rsd-unitoncefix3-0215"
+        accepted_by: "lane=q-unitoncereader5-1840"
+        accepted_at: "2026-12-28T20:12:00Z"
       - label: AC1
         criterion_hash: "1fc451c4c08ee41990558a934e12f38ab5a194b7cd529eb47a8b2c8025654008"
         proposed_by: "lane=q-rsd-unitoncefix3-0215"
@@ -83,6 +93,40 @@ context:
         proposed_by: "lane=q-rsd-unitoncefix4-0430"
         accepted_by: "lane=q-unitoncereader4-0615"
         accepted_at: "2026-12-27T06:38:00Z"
+    dod-omn28560-other-request:
+      - label: AC2
+        criterion_hash: "811a53dd33751b62824bba3169cfc00caf2228ef584b42da73a32878322717fd"
+        proposed_by: "lane=q-rsd-unitonce-1915"
+        accepted_by: "lane=q-unitoncereader5-1840"
+        accepted_at: "2026-12-28T20:12:00Z"
+    dod-omn28560-caller-answers:
+      - label: AC3
+        criterion_hash: "e21f026540775c29025ada1e649036c1f66c5a707b881804f3974b5b0e8d0aa1"
+        proposed_by: "lane=q-rsd-unitoncefix4-0430"
+        accepted_by: "lane=q-unitoncereader5-1840"
+        accepted_at: "2026-12-28T20:12:00Z"
+    dod-omn28560-reader4-clauses:
+      - label: AC2
+        criterion_hash: "811a53dd33751b62824bba3169cfc00caf2228ef584b42da73a32878322717fd"
+        proposed_by: "lane=q-unitoncereader4-0615"
+        accepted_by: "lane=q-unitoncereader5-1840"
+        accepted_at: "2026-12-28T20:12:00Z"
+      - label: AC3
+        criterion_hash: "e21f026540775c29025ada1e649036c1f66c5a707b881804f3974b5b0e8d0aa1"
+        proposed_by: "lane=q-unitoncereader4-0615"
+        accepted_by: "lane=q-unitoncereader5-1840"
+        accepted_at: "2026-12-28T20:12:00Z"
+    dod-omn28560-no-value-written:
+      - label: AC2
+        criterion_hash: "811a53dd33751b62824bba3169cfc00caf2228ef584b42da73a32878322717fd"
+        proposed_by: "lane=q-unitoncefix5b-1625"
+        accepted_by: "lane=q-unitoncereader5-1840"
+        accepted_at: "2026-12-28T20:12:00Z"
+      - label: AC3
+        criterion_hash: "e21f026540775c29025ada1e649036c1f66c5a707b881804f3974b5b0e8d0aa1"
+        proposed_by: "lane=q-unitoncefix5b-1625"
+        accepted_by: "lane=q-unitoncereader5-1840"
+        accepted_at: "2026-12-28T20:12:00Z"
 requirements:
   - id: req-omn28560-host-claim
     statement: A serving host takes one unit id once.
