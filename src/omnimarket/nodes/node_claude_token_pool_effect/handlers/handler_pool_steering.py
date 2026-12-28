@@ -27,11 +27,13 @@ import re
 import subprocess
 from collections import Counter
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
-from typing import Protocol
+from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from omnimarket.handlers.ledger_rows_via_node import (
+    read_ledger_rows_range_via_node,
+)
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     find_node_overlay,
@@ -53,12 +55,6 @@ _ROW_TIME = "%Y-%m-%dT%H:%M:%SZ"
 
 #: Runs the verdict command: the argv and its deadline in, the exit code and stdout back.
 VerdictRunner = Callable[[Sequence[str], float], tuple[int, str]]
-
-
-class ProtocolLedgerText(Protocol):
-    """The ledger as the lane start reads it."""
-
-    def read_text(self) -> str: ...
 
 
 class ModelPoolDrainAnswer(BaseModel):
@@ -129,12 +125,12 @@ class HandlerPoolSteering:
         self,
         *,
         steering: ModelRotationSteering | None = None,
-        ledger: ProtocolLedgerText | None = None,
+        rows_reader: Callable[..., tuple[str, ...]] | None = None,
         run: VerdictRunner = run_verdict_command,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._steering = steering
-        self._ledger = ledger
+        self._rows_reader = rows_reader or read_ledger_rows_range_via_node
         self._run = run
         self._now = now
 
@@ -144,8 +140,6 @@ class HandlerPoolSteering:
             return None
         # The runtime boot builds this handler with no arguments (the contract binds it to the node), so an
         # instance with no ledger is steering off, never a guess at a ledger.
-        if self._ledger is None:
-            return None
         # The overlay model refuses an enabled block without these; the checks keep the types honest.
         if (
             steering.verdict_timeout_seconds is None
@@ -155,10 +149,15 @@ class HandlerPoolSteering:
         drain, detail = self._drain_labels(
             steering.verdict_argv, steering.verdict_timeout_seconds
         )
-        try:
-            ledger_text = self._ledger.read_text()
-        except FileNotFoundError:
-            ledger_text = ""  # a ledger nobody has written to holds no open CLAIM
+        moment = self._now()
+        # A reader that does not answer raises LedgerRowsUnreadableError (OMN-28261).
+        ledger_text = "\n".join(
+            self._rows_reader(
+                "claude-pool-steering",
+                moment - timedelta(seconds=steering.open_claim_max_age_seconds),
+                kinds=("CLAIM", "TERMINAL"),
+            )
+        )
         return ModelEngineLoginSteer(
             drain_labels=drain,
             lane_counts=count_open_lanes(
@@ -188,9 +187,7 @@ class HandlerPoolSteering:
         return answer.drain_labels, ""
 
 
-def lane_start_steer(
-    ledger: ProtocolLedgerText,
-) -> Callable[[], ModelEngineLoginSteer | None]:
+def lane_start_steer() -> Callable[[], ModelEngineLoginSteer | None]:
     """The steer the lane start asks at its login draw, read from the deployed overlay at each ask.
 
     No pool overlay under the roots, or one that does not validate, is steering off: the draw is what
@@ -205,7 +202,7 @@ def lane_start_steer(
             overlay = load_structured_overlay(NODE_NAME, ModelRotationOverlay)
         except (NodeOverlayError, ValidationError, OSError):
             return None
-        return HandlerPoolSteering(steering=overlay.steering, ledger=ledger).handle()
+        return HandlerPoolSteering(steering=overlay.steering).handle()
 
     return steer
 
@@ -213,7 +210,6 @@ def lane_start_steer(
 __all__ = [
     "HandlerPoolSteering",
     "ModelPoolDrainAnswer",
-    "ProtocolLedgerText",
     "VerdictRunner",
     "count_open_lanes",
     "lane_start_steer",

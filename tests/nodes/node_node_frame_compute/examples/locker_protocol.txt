@@ -1,0 +1,27 @@
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import Protocol
+
+from pydantic import BaseModel
+
+
+class SizeClass(StrEnum):
+    SMALL = "small"
+    LARGE = "large"
+
+
+class Parcel(BaseModel):
+    weight_grams: int
+    longest_cm: int
+    fragile: bool = False
+
+
+class LockerRules(Protocol):
+    def size_class(self, parcel: Parcel, small_limit_cm: int = 40) -> SizeClass:
+        """A parcel whose longest side is at most the limit is small, else large."""
+        ...
+
+    def price_cents(self, parcel: Parcel, size_class: SizeClass) -> int:
+        """Small costs 300 cents, large 500; fragile adds 100; each started kilogram above two adds 50."""
+        ...

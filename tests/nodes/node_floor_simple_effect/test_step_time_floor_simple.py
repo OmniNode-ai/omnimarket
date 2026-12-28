@@ -28,6 +28,7 @@ import pytest
 import yaml
 
 from omnimarket.handlers.emission_sink import InMemoryEmissionSink
+from omnimarket.handlers.work_ledger_query_topics import work_ledger_query_max_window
 from omnimarket.models.floor_17a import (
     ModelFloorSimple,
     ModelFloorSimpleOverlay,
@@ -239,7 +240,10 @@ def test_one_command_runs_per_query_and_the_count_stays_under_the_bound(
     assert result.error is None
     assert result.facts is not None
     commands = stub_bus.commands_run() - before
-    assert commands == len(queries)
+    # One command per query, and one more for each further window a query longer than the
+    # query node's declared maximum is read in (OMN-26609).
+    longest = work_ledger_query_max_window()
+    assert commands == sum(-((q.since - q.until) // longest) for q in queries)
     assert 0 < commands <= COMMANDS_PER_CYCLE_BOUND, commands
 
 

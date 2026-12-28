@@ -324,6 +324,8 @@ class HandlerStageReceiptValidation:
             )
             if measured is None or getattr(measured, name) is None
         ]
+        if receipt.pull_request_runs is None:
+            absent.append("pull_request_runs")
         if not absent:
             return []
         return [

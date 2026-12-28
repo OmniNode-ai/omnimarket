@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: MIT
 # ONEX Node Contract - GPU Power Caps Effect (OMN-24042)
 #
-# Applies the GPU power caps a lab host must have, read from the gpu_power_caps settings, and reads
-# each card's limit back. The caps, the hosts, the transports and the argv words are all in the
-# node's overlay and the settings document. A host, a cap or a card the settings do not cover is
+# Applies the GPU power caps a lab host must have and reads each card's limit back. The gpu_power_caps
+# settings name the capped cards of a host; the settings store's gpu_power_limits record, by host and card
+# name, is the only source of the watts (OMN-28167), whatever number the settings document carries. The
+# hosts, the transports and the argv words are in the node's overlay. A host, a limit or a card they do not cover is
 # refused with a typed result before any write, and a limit is applied only where the card's limit
 # differs from the cap. The backend is chosen by the overlay: in_memory (simulated hosts) or
 # subprocess (an argv list run behind the host's transport prefix, no shell) or lab_work (the node sends one lab work unit over
@@ -19,7 +20,7 @@ contract_version:
   minor: 0
   patch: 0
 node_version: 1.0.0
-description: Apply the GPU power caps a lab host must have from the gpu_power_caps settings and read
+description: Apply the GPU power limits the settings store holds for a lab host's capped cards and read
   each card's limit back; in-memory backend by default, a subprocess backend chosen by overlay.
 input_model:
   name: ModelGpuPowerCapsRequest
@@ -60,7 +61,7 @@ descriptor:
   timeout_ms: 300000
 # OVERLAY KEYS (overlay.yaml under node_gpu_power_caps_effect): backend (in_memory | subprocess),
 # caps_overlay_id (the id of the gpu_power_caps settings document), name_value_prefix and
-# watts_value_prefix (the key prefixes the caps are read from in that document), read_argv with the
+# watts_value_prefix (the key prefixes of the card names, and of the watts keys checked for a name), read_argv with the
 # nvidia-smi query and format words, set_argv with {index} and {watts} placeholders,
 # read_timeout_seconds, set_timeout_seconds and hosts (name, transport_prefix, caps_unit,
 # simulated_cards) and, for the lab_work backend, a lab_work block (bus_lane or kafka_bootstrap, exactly one: the
@@ -80,7 +81,7 @@ timeouts:
 metadata:
   transport_type: kafka
   ticket: OMN-24042
-  description: Apply a lab host's GPU power caps from the gpu_power_caps settings; read each limit back.
+  description: Apply a lab host's stored GPU power limits; read each limit back.
   created: '2026-11-13'
   tags:
   - gpu-power-caps

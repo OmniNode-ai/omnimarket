@@ -1,0 +1,51 @@
+---
+schema_version: "1.0.0"
+title: "The database sweep answers table sizes, and a cleanup with no database raises a named alarm"
+ticket_id: OMN-28618
+summary: >
+  node_database_sweep answers table, index and overflow table bytes for each database its contract declares, on
+  demand and on the runtime tick, on a read-only session. Retention cleanup, consumer-flow prune and dead-letter
+  prune name an alarm when they have no database or binding. Nothing new is deleted. AC2 is not delivered here.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28618-ac1-sizes-and-alarm:
+      - label: AC1
+        criterion_hash: "sha256:140e5414d7af2f41339fb299c128b21b50ccb2d0401e4c8be6c984ad28f69adf"
+        proposed_by: lane=q-dbsizes28618-1102
+        accepted_by: lane=q-rd9390c-1409
+        accepted_at: "2026-12-27T14:45:18Z"
+requirements:
+  - id: req-sizes-and-alarm
+    statement: "The sweep answers table sizes and an unbound cleanup raises a named alarm."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: isolated: the database sweep answers table, index and overflow table sizes for each declared database over a declared read route, and a cleanup run with no database address raises a named alarm in place of returning a skipped status -- falsifier: uv run pytest tests/nodes/node_database_sweep/test_table_sizes_and_unbound_alarm_omn28167.py -q fails at the merge base and passes on the change"
+evidence_requirements:
+  - kind: tests
+    description: "Sizes per declared database, the tick schedule, and each named alarm."
+    command: "uv run pytest tests/nodes/node_database_sweep/test_table_sizes_and_unbound_alarm_omn28167.py -q --no-cov -p no:randomly"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28618-ac1-sizes-and-alarm
+    description: "The sweep answers the three sizes per declared database; unbound cleanups raise named alarms; a files-only retention run takes no database and raises none."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/node_database_sweep/test_table_sizes_and_unbound_alarm_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+    binds_ac: ["AC1"]
+  - id: dod-omn28618-integration-proof-lab-run
+    description: "the sizes and alarm tests run on a lab host at the pushed head"
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: "onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28618 --kind test -- uv run --frozen pytest tests/nodes/node_database_sweep/test_table_sizes_and_unbound_alarm_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."

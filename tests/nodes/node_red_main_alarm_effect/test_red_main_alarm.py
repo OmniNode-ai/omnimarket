@@ -145,6 +145,7 @@ class LedgerAndScm:
         )
         self.claims: tuple[ModelWorkLedgerOpenClaim, ...] = ()
         self.requests: dict[UUID, ModelWorkLedgerAppendRequest] = {}
+        self.asked_since: list[datetime | None] = []
         self.fail_check = False
 
     def move_to(self, answer: str) -> None:
@@ -162,7 +163,10 @@ class LedgerAndScm:
     async def open_claims(self, now: datetime) -> tuple[ModelWorkLedgerOpenClaim, ...]:
         return self.claims
 
-    async def recorded(self, request_id: UUID) -> bool:
+    async def recorded(
+        self, request_id: UUID, red_since: datetime | None = None
+    ) -> bool:
+        self.asked_since.append(red_since)
         return request_id in self.requests
 
     async def append(
@@ -1256,3 +1260,18 @@ async def test_red_main_alarm_unreadable_row_carries_no_exception_text() -> None
     assert " | cause=timeout | " in request.rows.splitlines()[0]
     for fragment in ("sk-LIVE", "gw-internal", "8443", "token="):
         assert fragment not in request.rows
+
+
+async def test_red_main_alarm_looks_up_from_the_time_the_check_turned_red() -> None:
+    ports = LedgerAndScm()
+    run = max(
+        (check for check in ports.answer.check_runs if check.status == "completed"),
+        key=lambda check: check.id,
+    )
+    assert run.completed_at is not None
+
+    await HandlerRedMainAlarm(ports=ports, settings=SETTINGS, clock=lambda: NOW).handle(
+        tick()
+    )
+
+    assert ports.asked_since == [datetime.fromisoformat(run.completed_at)]

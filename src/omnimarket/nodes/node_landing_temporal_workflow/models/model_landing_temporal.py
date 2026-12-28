@@ -12,6 +12,10 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.superseded_run.model_superseded_run_sweep_shadow import (
+    ModelSupersededRunSweepShadowRecord,
+)
+
 
 class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -37,6 +41,8 @@ class ModelLandingPassSteps(_Frozen):
 
     decide: tuple[str, ...] = Field(min_length=1)
     act: tuple[str, ...] = Field(min_length=1)
+    # Empty: the pass runs no sweep shadow.
+    sweep_shadow: tuple[str, ...] = ()
 
 
 class ModelLandingPassPlan(_Frozen):
@@ -47,6 +53,9 @@ class ModelLandingPassPlan(_Frozen):
     act_kinds: tuple[str, ...] = ("merge",)
     step_timeout_seconds: int = Field(default=600, gt=0)
     step_max_attempts: int = Field(default=3, gt=0, le=20)
+    # Set with steps.sweep_shadow; unset, the shadow step takes step_timeout_seconds.
+    sweep_shadow_timeout_seconds: int | None = Field(default=None, gt=0)
+    sweep_shadow_max_attempts: int | None = Field(default=None, gt=0)
 
 
 class ModelLandingPassAction(_Frozen):
@@ -68,6 +77,8 @@ class ModelLandingPassDecision(_Frozen):
     detail: str = ""
     correlation_id: str = ""
     decided_at: str = ""
+    # The controller tick's number, when this decision is a controller tick's receipt.
+    tick: int | None = None
 
 
 class ModelLandingPassStepInput(_Frozen):
@@ -78,6 +89,7 @@ class ModelLandingPassStepInput(_Frozen):
     workflow_id: str = Field(min_length=1)
     run_id: str = Field(min_length=1)
     action: ModelLandingPassAction | None = None
+    tick: int | None = None
 
 
 class ModelLandingPassActAnswer(_Frozen):
@@ -97,6 +109,7 @@ class ModelLandingPassResult(_Frozen):
     act_enabled: bool
     decision: ModelLandingPassDecision
     acted: tuple[ModelLandingPassActAnswer, ...] = ()
+    sweep_shadow: ModelSupersededRunSweepShadowRecord | None = None
 
 
 class ModelLandingPassStart(_Frozen):
