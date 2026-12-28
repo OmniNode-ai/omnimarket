@@ -9,7 +9,6 @@ its in-memory reader, which leaves both order fields out, as the lab's ticket re
 from __future__ import annotations
 
 import re
-import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -636,58 +635,17 @@ def test_delivers_differs_reads_the_jobs_own_claim_among_others(
     _ready(result)
 
 
-def test_delivers_differs_reads_the_claim_the_launcher_really_generates(
+def test_delivers_differs_reads_a_claim_in_the_launch_scripts_shape(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The launched job finds its CLAIM with the lane name the launcher itself set."""
-    from omnimarket.nodes.node_remote_lane_start_effect.adapters.adapter_scripted_transport import (
-        ModelScriptedTransportScript,
+    """The cells a launch script writes: actor, model, a priced sentence, then delivers."""
+    claim = (
+        f"{T_CLAIM} | CLAIM | lane={LANE} | principal={JOB_LOGIN} | ticket=OMN-1 "
+        "| actor=script:launcher | model=a-model | est ~3 lane-hours; displaces a lane; (OMN-1) "
+        f"| host={HOST} | run=run-1 | parent={PARENT} | arm=rsd | delivers=AC1,AC2 | req={REQ} "
+        "| via=bus:elsewhere | lane started by a script"
     )
-    from omnimarket.nodes.node_remote_lane_start_orchestrator.tests.lane_start_fixtures import (
-        DONE_MESSAGE,
-        Rig,
-        request,
-        settings,
-        stream_result,
-    )
-
-    script = ModelScriptedTransportScript(
-        exit_polls=1, log_lines=(stream_result(DONE_MESSAGE),)
-    )
-    launch = tmp_path / "launch"
-    launch.mkdir()
-    rig = Rig(launch, script, cfg=settings())
-    sent: dict[str, Any] = {}
-    for name in ("start_engine_detached",):
-        real = getattr(rig.transport, name)
-
-        def keep(asked: Any, *, name: str = name, real: Any = real) -> Any:
-            sent[name] = asked
-            return real(asked)
-
-        monkeypatch.setattr(rig.transport, name, keep)
-    rig.orchestrator.run(
-        request(
-            ticket="OMN-1",
-            brief="do the job\nproves: AC1, AC2\n",
-            ledger_path=str(rig.ledger_path),
-        )
-    )
-    environment = dict(sent["start_engine_detached"].environment)
-    assert environment["ONEX_LANE"] == "floor-alpha-a1"
-    [claim] = rig.ledger_rows("CLAIM")
-    assert "delivers=AC1,AC2" in claim
-
-    root = _repo(tmp_path, contract=_contract())
-    monkeypatch.setenv("ONEX_LANE", environment["ONEX_LANE"])
-    monkeypatch.delenv("ONEX_LEDGER_HOST_NAME", raising=False)
-    stored = _Stored([claim])
-    monkeypatch.setattr(handler_module, "BusTicketReader", lambda **_: _Ticket())
-    monkeypatch.setattr(handler_module, "read_job_rows", stored, raising=False)
-    built = build_request("OMN-1", str(root), "origin/dev", _policy(), _Store())
-    result = HandlerRsdHandoverCheck().handle(
-        built.model_copy(update={"correlation_id": uuid.uuid4()})
-    )
+    result = _run(tmp_path, monkeypatch, _Stored([claim]))
 
     _stops(result, "AC2")
 

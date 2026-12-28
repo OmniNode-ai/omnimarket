@@ -96,19 +96,11 @@ class ModelRsdHandoverCheckResult(BaseModel):
     tail: str = ""
     notes: tuple[str, ...] = ()
     seconds: int = 0
-    unlisted: tuple[str, ...] = Field(
-        default=(),
-        description="One clause per given label that delivers lacks and delivered_by names.",
+    line: str = Field(
+        description="The last line printed: the verdict, the failing item or what refused. A READY "
+        "line also names each given label that delivers lacks and delivered_by names. A "
+        "CANNOT-CHECK says nothing about the change.",
     )
-
-    @property
-    def line(self) -> str:
-        """The last line printed. A CANNOT-CHECK says nothing about the change."""
-        if self.verdict is EnumHandoverVerdict.NOT_READY:
-            return f"RSD-HANDOVER NOT-READY item={self.item}"
-        if self.verdict is EnumHandoverVerdict.CANNOT_CHECK:
-            return f"RSD-HANDOVER CANNOT-CHECK why={self.why}"
-        return "; ".join(("RSD-HANDOVER READY", *self.unlisted))
 
 
 class ModelRsdHandoverCheckPolicy(BaseModel):

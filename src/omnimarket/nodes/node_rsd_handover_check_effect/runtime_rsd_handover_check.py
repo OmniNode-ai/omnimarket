@@ -7,7 +7,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import math
-import subprocess
 import sys
 from importlib.resources import files
 from pathlib import Path
@@ -22,6 +21,10 @@ from omnimarket.handlers.handler_packaged_contract_loader import (
 )
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
+)
+from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
+    origin_url_of,
+    repository_of,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     EnumHandoverVerdict,
@@ -77,23 +80,6 @@ def resolve_policy(
     }
     repositories = {**policy.repositories, **overlay.repositories}
     return policy.model_copy(update={**update, "repositories": repositories})
-
-
-def origin_url_of(worktree: Path) -> str:
-    """The URL of the worktree's origin, or "" when it has none."""
-    done = subprocess.run(
-        ["git", "-C", str(worktree), "remote", "get-url", "origin"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return done.stdout.strip()
-
-
-def repository_of(worktree: Path) -> str:
-    """The repository's name from its origin, so a worktree folder may have any name."""
-    url = origin_url_of(worktree)
-    return url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
 
 
 def build_request(

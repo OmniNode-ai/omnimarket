@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -141,7 +142,7 @@ class HandlerRsdHandoverCheck:
             tail=tail,
             notes=tuple(notes),
             seconds=round(time.monotonic() - started),
-            unlisted=tuple(unlisted),
+            line=_last_line(verdict, item, " ".join(why.split()), unlisted),
         )
 
     def _check(
@@ -726,6 +727,34 @@ def _delivered_by_claims(
         if (entry.item_id, _spell(entry.label)) not in retired
     )
     return live, tuple(refused)
+
+
+def origin_url_of(worktree: Path) -> str:
+    """The URL of the worktree's origin, or "" when it has none."""
+    done = subprocess.run(
+        ["git", "-C", str(worktree), "remote", "get-url", "origin"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done.stdout.strip()
+
+
+def repository_of(worktree: Path) -> str:
+    """The repository's name from its origin, so a worktree folder may have any name."""
+    url = origin_url_of(worktree)
+    return url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+
+
+def _last_line(
+    verdict: EnumHandoverVerdict, item: str, why: str, unlisted: list[str]
+) -> str:
+    """The line printed last. A READY line names what delivers lacks and another change holds."""
+    if verdict is EnumHandoverVerdict.NOT_READY:
+        return f"RSD-HANDOVER NOT-READY item={item}"
+    if verdict is EnumHandoverVerdict.CANNOT_CHECK:
+        return f"RSD-HANDOVER CANNOT-CHECK why={why}"
+    return "; ".join(("RSD-HANDOVER READY", *unlisted))
 
 
 def _present_repository(origin_url: str) -> str:
