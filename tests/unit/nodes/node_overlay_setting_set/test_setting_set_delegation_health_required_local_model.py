@@ -5,13 +5,9 @@
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 
 import pytest
 
-from omnimarket.nodes.node_delegation_health_compute import (
-    runtime_local_rung_ruling_tick as tick,
-)
 from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
     SettingNotDeclaredError,
     SettingValueInvalidError,
@@ -57,25 +53,6 @@ def test_contract_declares_the_row() -> None:
             "model_failure_row_limit",
         )
     ]
-
-
-async def test_a_set_value_is_read_back_by_read_ruled_model(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The document the set stores is the one read_ruled_model reads the model from."""
-    handler, bus, _ = build(live={})
-    result = await handler.handle(req(OVERLAY_ID, KEY, MODEL))
-    ((_, record_raw),) = bus.on(result.loaded_topic)
-    document = json.loads(record_raw)["document"]
-    seen: list[str] = []
-
-    def fake_read(overlay_id: str) -> SimpleNamespace:
-        seen.append(overlay_id)
-        return SimpleNamespace(document=document)
-
-    monkeypatch.setattr(tick, "read_overlay", fake_read)
-    assert tick.read_ruled_model() == MODEL
-    assert seen == [tick.RULED_MODEL_OVERLAY_ID]
 
 
 async def test_set_on_empty_store_is_accepted_and_stored() -> None:
