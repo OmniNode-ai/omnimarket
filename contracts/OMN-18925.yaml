@@ -72,10 +72,14 @@ context:
       - label: AC27
         criterion_hash: "51b5040ecf07ed17aa567c415cfdeb40917095864a4d87ff1a40e638d317b7da"
         proposed_by: "lane=q-fwgatetopic2-0158"
+        accepted_by: "lane=q-rd9338d-0005"
+        accepted_at: "2026-12-28T01:03:40Z"
     dod-omn18925-gate-record-topic-deploy:
       - label: AC27
         criterion_hash: "51b5040ecf07ed17aa567c415cfdeb40917095864a4d87ff1a40e638d317b7da"
         proposed_by: "lane=q-fwgatetopic2-0158"
+        accepted_by: "lane=q-rd9338d-0005"
+        accepted_at: "2026-12-28T01:03:40Z"
 requirements:
   - id: "req-blank-output-unscored"
     statement: |-
