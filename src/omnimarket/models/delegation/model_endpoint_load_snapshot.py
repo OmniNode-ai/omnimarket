@@ -10,6 +10,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 
 from omnimarket.models.delegation.model_endpoint_load import ModelEndpointLoad
+from omnimarket.models.delegation.wire import ModelTierModel
 
 
 class ModelEndpointLoadSnapshot(BaseModel):
@@ -37,21 +38,32 @@ class ModelEndpointLoadSnapshot(BaseModel):
         """The backends whose server gave no HTTP answer to the read."""
         return frozenset(load.backend_ref for load in self.loads if not load.answering)
 
-    def explains(self, backend_ref: str, spread_members: frozenset[str]) -> bool:
-        """Whether these readings bear on the pick of ``backend_ref``.
+    def explains(
+        self, selected: ModelTierModel, spread_members: frozenset[str]
+    ) -> bool:
+        """Whether these readings bear on the pick of ``selected``.
 
-        It is a spread member, or it was read while another server gave no answer.
+        It is a spread member or a fallback standing in for a rung, or it was read
+        while another server gave no answer.
         """
-        if backend_ref in spread_members:
+        if selected.backend_ref in spread_members:
             return True
-        reading = self.load_of(backend_ref)
+        if getattr(selected, "stands_in_for", None) is not None:
+            return True
+        reading = self.load_of(selected.backend_ref)
         return reading is not None and reading.readable and bool(self.unanswering())
 
     def describe(self) -> str:
         """One line naming each reading, for the decision's rationale."""
         readings = ", ".join(
             f"{load.backend_ref}={load.waiting}"
-            + (f" (+{load.running} running)" if load.running else "")
+            + (
+                f" (+{load.running} running, {load.house_places} house places)"
+                if load.house_places is not None
+                else f" (+{load.running} running)"
+                if load.running
+                else ""
+            )
             if load.waiting is not None
             else f"{load.backend_ref}=unreadable ({load.reason})"
             for load in self.loads

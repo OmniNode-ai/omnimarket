@@ -20,3 +20,4 @@ node_role: "effect"
 dependencies:
   - "aiokafka>=0.10.0"
   - "omnibase-infra>=0.38.68,<0.39.0"
+  - "omnibase-spi>=0.23.15,<0.24.0"

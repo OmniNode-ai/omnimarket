@@ -7,9 +7,9 @@
 # operator instructions and silent mode) survive in the summary. The caller reads the transcript
 # or the captured session-content rows and passes the records in; the node performs no I/O.
 name: compaction_loss_compute
-contract_version: {major: 1, minor: 2, patch: 0}
+contract_version: {major: 1, minor: 3, patch: 0}
 node_type: compute
-node_version: {major: 1, minor: 2, patch: 0}
+node_version: {major: 1, minor: 3, patch: 0}
 description: >
   Pair each compaction's replaced window with its summary, extract the window's must-carry items,
   and report recall per item kind, the dropped items and an eval case with the replay eval
@@ -21,6 +21,8 @@ description: >
   A third operation measures, per compaction, what share of the ledger-recorded operator quotes
   present in the replaced window came back in the compact item and the restored text, beside
   the native-compaction baseline. A missing input reads INCOMPLETE and no share.
+  node_claude_code_hook_adapter_effect produces the restore command after a compaction
+  restore; it holds no ledger rows or captured items, so its requests read INCOMPLETE.
 handler_routing:
   routing_strategy: operation_match
   handlers:
@@ -51,6 +53,12 @@ descriptor:
   runtime_profiles: [main]
 terminal_event: onex.evt.omnimarket.compaction-loss-measured.v1
 
+# OMN-28118: no publisher, schedule, unit or workflow step names this node's command topic
+# yet (the base has none either); OMN-27492 AC3 records the missing caller.
+caller_owed:
+  ticket: OMN-27492
+  criterion: AC3
+
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.compaction-loss-requested.v1
@@ -64,10 +72,6 @@ runtime_dispatch:
   on_demand:
     command: uv run onex node node_compaction_loss_compute --input <request.json>
     owner: OmniNode Platform Team
-
-externally_produced_topics:
-  - topic: onex.cmd.omnimarket.compaction-restore-requested.v1
-    producer: "the compaction restore measurement caller (onex run-node), not a node contract"
 
 externally_consumed_topics:
   - onex.evt.omnimarket.compaction-loss-measured.v1

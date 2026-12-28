@@ -3,6 +3,8 @@ ticket_id: "OMN-23825"
 title: "A participant cannot add a provider key after setup"
 summary: "Phases 1 and 2 of the approved spec (records/plans/OMN-23825/spec.md, phase 2 sha256 42d9666a838e2bdc0bdf76478b8d88c45038204678a043f65e43d21468886058). A bare listed provider name under `onex models` exits non-zero with a one-line hint naming `onex models add <provider>`; an `onex setup` configure re-run offers the provider choice, asks a provider with no stored key for its key, and reuses the stored key of an unchanged provider; `onex models --help` and the setup completion output name `onex models add`."
 is_seam_ticket: false
+delivers:
+- AC2
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -68,3 +70,12 @@ dod_evidence:
       - check_type: command
         check_value: "onex models gemini >/dev/null 2>&1 && exit 1; grep -qF \"onex models add gemini\" <(onex models gemini 2>&1)"
         cwd: .
+  - id: dod-omn23825-ac2-rerun-leaves-no-stub
+    description: 'AC2: the re-run tests pass and leave no stubbed workflow bound, so the configuration journey that runs after them in one process still reads an unconfigured home. The command fails at the merge base.'
+    source: manual
+    binds_ac:
+    - AC2
+    checks:
+    - check_type: test_passes
+      check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_setup_rerun_new_provider_omn23825.py tests/e2e/test_setup_configuration_cli.py -q -n 0 --no-cov -p no:cacheprovider -p no:randomly
+      cwd: .

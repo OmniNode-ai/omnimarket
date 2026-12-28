@@ -33,6 +33,12 @@ The rules reproduce the change-control gate's, and name where they diverge:
   two sentences under one label would not say which, so the ticket must make the label
   unique. Duplicates count only within the reading pass that resolved the label, so a
   verdict line written below the criteria block (the sanctioned place) is not one.
+* The pins are hashes, so they do not see the statement a change writes beside them. Where
+  the caller holds the base contract, an acceptance statement the change adds or edits under
+  a label the ticket carries must hold the ticket's text for it (``restated``): the text
+  without its label and its falsifier clause, markdown marks, line breaks and letter case
+  aside. A statement the base already wrote, and one under a label the ticket lacks, are not
+  judged. The falsifier clause itself is not compared.
 * A label the contract claims and the ticket lacks is deleted; a labelled criterion the
   ticket carries and the contract never claimed is added. Both are reported, never
   silently ignored.
@@ -46,7 +52,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Protocol, runtime_checkable
 
 from omnimarket.enums.enum_criteria_drift_kind import EnumCriteriaDriftKind
@@ -60,6 +66,7 @@ from omnimarket.models.model_criteria_pins import (
     ModelCriteriaPins,
     ModelCriterionClaim,
     ModelCriterionPin,
+    ModelCriterionStatement,
     bare_criterion_digest,
 )
 from omnimarket.nodes.node_dod_verify.models.model_dod_verify_state import (
@@ -200,6 +207,28 @@ def _without_prose_label_lines(description: str) -> str:
     )
 
 
+_LINK_RE = re.compile(r"\[([^\]]*)\]\((?:<[^>]*>|[^)]*)\)")
+_MARK_RE = re.compile(r"[`*\\]")
+_OWN_LABEL_RE = re.compile(
+    r"^[\s>_+-]*(?:ac|dod)[-_ .]?\d+[a-z]?(?![a-z0-9])[\s_:.)\]\u2013\u2014-]*"
+)
+_FALSIFIER_RE = re.compile(
+    r"(?:\s(?:--|-|\u2013|\u2014)\s*|\s*\(|[.;]\s+)falsifier\s*[:\u2013\u2014].*$"
+)
+
+
+def _comparable(text: str) -> str:
+    """``text`` without link targets, markdown marks, line breaks or letter case."""
+    return " ".join(_MARK_RE.sub("", _LINK_RE.sub(r"\1", text)).split()).casefold()
+
+
+def _holds(statement: str, criterion: str) -> bool:
+    """True when ``statement`` contains the criterion's text, its label and falsifier aside."""
+    whole = _comparable(criterion)
+    claim = _FALSIFIER_RE.sub("", _OWN_LABEL_RE.sub("", whole)).rstrip(" .;,")
+    return (claim or whole) in _comparable(statement)
+
+
 @runtime_checkable
 class ProtocolDodTicketCriteriaReader(Protocol):
     """Reads the live ticket body; one read, readable or not."""
@@ -225,6 +254,7 @@ def extract_criteria_pins(
     )
     labels: list[str] = []
     declared: list[str] = []
+    statements: dict[tuple[str, str], None] = {}
     bindings: list[ModelCriterionPin] = []
     claims: dict[tuple[str, str], str] = {}
     engaged = False
@@ -249,6 +279,10 @@ def extract_criteria_pins(
                 note(canonical_ac_label(criterion["id"]))
                 if canonical_ac_label(criterion["id"]) not in declared:
                     declared.append(canonical_ac_label(criterion["id"]))
+                label = canonical_ac_label(criterion["id"])
+                statement = criterion.get("statement")
+                if label and isinstance(statement, str) and statement.split():
+                    statements[label, " ".join(statement.split())] = None
 
     for index, item in enumerate(dod_items):
         if not isinstance(item, Mapping):
@@ -305,6 +339,10 @@ def extract_criteria_pins(
                 for label in map(canonical_ac_label, contract_delivers(contract))
                 if label
             )
+        ),
+        statements=tuple(
+            ModelCriterionStatement(label=label, text=text)
+            for label, text in statements
         ),
         claims=every,
         retired=tuple(
@@ -369,6 +407,9 @@ def merge_criteria_pins(
             labels([pins.delivers for _, pins in parts])
             if all(pins.delivers for _, pins in parts)
             else ()
+        ),
+        statements=tuple(
+            dict.fromkeys(s for _, pins in parts for s in pins.statements)
         ),
         claims=tuple(c for name, pins in parts for c in claims(name, pins.claims)),
         retired=tuple(c for name, pins in parts for c in claims(name, pins.retired)),
@@ -464,9 +505,18 @@ def criteria_revision(description: str) -> str:
 
 
 def compare_criteria(
-    pins: ModelCriteriaPins, ticket_id: str, description: str
+    pins: ModelCriteriaPins,
+    ticket_id: str,
+    description: str,
+    *,
+    base_statements: Collection[ModelCriterionStatement] | None = None,
 ) -> tuple[tuple[ModelCriterionDrift, ...], ModelCriteriaAmendment | None]:
-    """Every drift between the pins and the live description, and the amendment for it."""
+    """Every drift between the pins and the live description, and the amendment for it.
+
+    ``base_statements`` are the base contract's acceptance statements, empty when the
+    change brings the contract. None says the caller does not hold the base contract, and
+    no statement is judged.
+    """
     description = _without_prose_label_lines(description)
     resolved = criteria_by_label(description)
     variants = requirements_by_label(description)
@@ -474,6 +524,16 @@ def compare_criteria(
     by_label: dict[str, list[ModelCriterionPin]] = {}
     for pin in pins.bindings:
         by_label.setdefault(pin.label, []).append(pin)
+
+    written = (
+        () if base_statements is None else set(pins.statements) - set(base_statements)
+    )
+    restated = {
+        s.label
+        for s in written
+        if s.label in variants
+        and not any(_holds(s.text, text) for text in variants[s.label])
+    }
 
     drift: list[ModelCriterionDrift] = []
     retired_labels, _ = _retired_criteria(pins, frozenset(resolved))
@@ -510,6 +570,14 @@ def compare_criteria(
                 )
             )
         current = live_hash[label]
+        if label in restated:
+            drift.append(
+                ModelCriterionDrift(
+                    kind=EnumCriteriaDriftKind.RESTATED,
+                    label=label,
+                    live_hash=current,
+                )
+            )
         if len(variants.get(label, [])) > 1:
             drift.append(
                 ModelCriterionDrift(
@@ -570,6 +638,7 @@ def compare_criteria(
         retire=entries(EnumCriteriaDriftKind.DELETED),
         add=entries(EnumCriteriaDriftKind.ADDED),
         disambiguate=entries(EnumCriteriaDriftKind.DUPLICATE_LABEL),
+        restate=entries(EnumCriteriaDriftKind.RESTATED),
     )
 
 
@@ -578,6 +647,8 @@ def evaluate_criteria(
     ticket_id: str,
     before: ModelTicketCriteriaRead,
     after: ModelTicketCriteriaRead,
+    *,
+    base_statements: Collection[ModelCriterionStatement] | None = None,
 ) -> ModelCriteriaCheck:
     """Compare the pins with the ticket read before the checks ran and again after.
 
@@ -591,7 +662,9 @@ def evaluate_criteria(
             unavailable_reason=unavailable or "ticket unreadable",
             known_labels=pins.known_labels,
         )
-    drift, amendment = compare_criteria(pins, ticket_id, before.description)
+    drift, amendment = compare_criteria(
+        pins, ticket_id, before.description, base_statements=base_statements
+    )
     revision = criteria_revision(before.description)
     revision_after = criteria_revision(after.description)
     retired_labels, retired_items = _retired_criteria(

@@ -20,7 +20,13 @@ from omnimarket.models.model_contract_section_layering import (
     lay_contract_section_under,
 )
 
-from ..host_table import HostTableError, own_host_id, read_host_aliases
+from ..host_table import (
+    HostTableError,
+    add_host_names,
+    own_host_id,
+    read_host_aliases,
+    read_stored_host_names,
+)
 from .model_closer_liveness_options import ModelCloserLivenessOptions
 from .model_delivery_results_options import ModelDeliveryResultsOptions
 from .model_drainer_watch_options import ModelDrainerWatchOptions
@@ -290,7 +296,7 @@ class ModelSilentFailureAlarmOptions(BaseModel):
         exists, so an absent runner stays unset and the daily dispatch-unconfigured row still fires. A
         value the configuration names is never replaced.
         """
-        options = cls._load_environment()
+        options = cls._with_stored_host_names(cls._load_environment())
         # A configuration with no host id names this machine by the pool id its short hostname answers to, else by
         # that short name, so it is never an anonymous sender of lab-wide alarms (OMN-27751). The drainer this host
         # watches is its own, so its row carries that id and never a host the configuration names (OMN-27826).
@@ -324,6 +330,28 @@ class ModelSilentFailureAlarmOptions(BaseModel):
                 update={"dispatch_command": (options.python, str(runner), "run")}
             )
         return options
+
+    @classmethod
+    def _with_stored_host_names(
+        cls, options: "ModelSilentFailureAlarmOptions"
+    ) -> "ModelSilentFailureAlarmOptions":
+        """Add the machine names the settings store declares to those of the host table (OMN-19513).
+
+        Only a configuration that names a host table asks, and only one that was read. A store that does not
+        answer, or a name two hosts claim, leaves the hook events unattributable and says why.
+        """
+        if options.host_table is None or options.host_table_error:
+            return options
+        names, error = read_stored_host_names()
+        if not error:
+            try:
+                aliases = add_host_names(options.host_aliases, names)
+                return options.model_copy(update={"host_aliases": aliases})
+            except HostTableError as exc:
+                error = str(exc)
+        return options.model_copy(
+            update={"host_table_error": f"settings store lab_hosts: {error}"}
+        )
 
     @classmethod
     def _load_environment(cls) -> "ModelSilentFailureAlarmOptions":

@@ -9,10 +9,10 @@ MEASURED CAUSE (cloud dev, 2026-12-22T15:41Z). Run c9feea41-83ad-4344-8a87-fa2d2
 answer, then builds its response without it; the workflow's attempt takes the reason from the
 gate verdict, and the bus gate is told none, so every cloud attempt recorded ABSENT.
 
-The response model is omnibase_core's, and the pinned core does not yet declare the field.
-``_NextCoreResponse`` below is that model with the one optional field the core change adds,
-so these tests exercise this repo's half now; ``test_an_older_core_*`` pins the guard that
-keeps the field off until the pinned core carries it.
+The response model is omnibase_core's. ``_NextCoreResponse`` below is that model with the
+one optional field the core change added, and ``_OlderCoreResponse`` is the model without
+it, so ``test_an_older_core_*`` pins the guard that keeps the field off such a core,
+whichever core is pinned.
 
 Failure modes, written before the change:
   F1 the model-call step drops the provider's finish reason.
@@ -32,7 +32,7 @@ from typing import Any
 from uuid import NAMESPACE_DNS, uuid4, uuid5
 
 import pytest
-from pydantic import Field
+from pydantic import Field, create_model
 
 import omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_inference_intent as inference_intent
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
@@ -69,6 +69,19 @@ class _NextCoreResponse(ModelInferenceResponseData):
     """The pinned core's response model plus the optional field the core change adds."""
 
     finish_reason: str | None = Field(default=None, exclude_if=lambda v: v is None)
+
+
+# The response model as a core without the field declares it, with the same config, so
+# passing the field to it raises (extra="forbid").
+_OlderCoreResponse: Any = create_model(
+    "_OlderCoreResponse",
+    __config__=ModelInferenceResponseData.model_config,
+    **{
+        name: (field.annotation, field)
+        for name, field in ModelInferenceResponseData.model_fields.items()
+        if name != "finish_reason"
+    },
+)
 
 
 def _body(choice_extra: dict[str, Any]) -> dict[str, Any]:
@@ -139,9 +152,10 @@ def test_a_reply_with_no_finish_reason_records_none_never_stop(
 def test_an_older_core_without_the_field_sends_none_and_does_not_raise(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """F3: the pinned core today; the guard keeps the field off the response."""
-    if "finish_reason" in ModelInferenceResponseData.model_fields:
-        pytest.skip("the pinned omnibase_core already carries finish_reason")
+    """F3: the guard keeps the field off a response model that does not declare it."""
+    monkeypatch.setattr(
+        inference_intent, "ModelInferenceResponseData", _OlderCoreResponse
+    )
     _bind_transport(monkeypatch, _body({"finish_reason": "stop"}))
     response = inference_intent.HandlerInferenceIntent().handle(_intent())
     assert response.content == "OK"

@@ -14,13 +14,12 @@ self-hosted runner-fleet saturation the gate jobs never terminalized and
 PR wedged ``BLOCKED`` forever with no auto-recovery. This is the *exact* failure
 class OMN-14127 fixed in ``omnibase_core`` (#1397), ``omnibase_infra`` (#2230),
 and ``omniclaude`` (#1870); ``omnimarket`` was never ported and is the last
-``needs``-gated ``ci-summary`` on the fleet. This module + the no-``needs``
-poller job in ``ci.yml`` close that gap here.
+``needs``-gated ``ci-summary`` on the fleet. This module + the poller job in
+``ci.yml`` close that gap here.
 
-The ``ci-summary`` workflow job is now a NO-``needs``, GitHub-hosted poller: its
-check-run instantiates immediately (so the required context can never be
-absent), and it calls this module in a loop against the current run's job list
-until a terminal verdict is reached (or a bounded deadline fires → fail-closed).
+The GitHub-hosted ``ci-summary`` job calls this module in a loop against the run's
+job list until a terminal verdict or the deadline (fail-closed). OMN-27865: it needs
+every other job with ``if: always()``, so it starts after them; they are hosted and end.
 
 Verdict policy — DEFAULT-DENY, FAIL-CLOSED
 ------------------------------------------
@@ -240,10 +239,7 @@ DEV_SUITE_REUSE_JOB = "Dev Push Full Suite Reuse"
 # ---------------------------------------------------------------
 # omnibase_core's OMN-16625 pilot could gate its ``quality-gate`` aggregator by
 # adding ``needs: [zone-filter]`` and reading the output directly. That is not
-# available here: ``ci-summary`` is a NO-``needs`` poller *on purpose*
-# (OMN-14127 -- a ``needs``-gated job gets no check-run until its needs
-# terminalize, which is exactly how the old gate went ABSENT under fleet
-# saturation and wedged PRs BLOCKED with 0 failing / 0 pending), and job
+# used here: this module takes its verdict from the jobs list alone, and job
 # OUTPUTS do not appear in the ``actions/runs/{id}/jobs`` payload this module
 # reads. So the bit is carried by a job the poller can already see:
 # ``docs-only-marker``, whose own ``if:`` is
@@ -804,9 +800,10 @@ def _evaluate_test_matrix(
         return "pending"
     if any(s.status != "completed" for s in splits):
         return "pending"
-    if require_full_suite and {
-        name for name in latest if name.startswith(split_prefix)
-    } != {f"Tests (Split {i}/20)" for i in range(1, 21)}:
+    # A complete set of today's 12, or of the 20 that runs before OMN-19684 had.
+    names = {name for name in latest if name.startswith(split_prefix)}
+    full = [{f"Tests (Split {i}/{n})" for i in range(1, n + 1)} for n in (12, 20)]
+    if require_full_suite and names not in full:
         return "pending"
     return "ok"
 
@@ -1175,10 +1172,7 @@ def _check_run_severity(state: CheckRunState) -> int:
 def _is_skipped_row(raw: dict[str, object]) -> bool:
     """True for a completed check-run whose conclusion is ``skipped``."""
 
-    return (
-        str(raw.get("status") or "") == "completed"
-        and str(raw.get("conclusion") or "") == "skipped"
-    )
+    return (raw.get("status"), raw.get("conclusion")) == ("completed", "skipped")
 
 
 def _skip_partition_key(raw: dict[str, object]) -> tuple[str, str]:
@@ -1243,11 +1237,9 @@ def drop_superseded_skips(
       :func:`_skip_partition_key`.
     """
 
-    non_skipped_keys = {
-        _skip_partition_key(raw)
-        for raw in check_runs
-        if str(raw.get("name") or "") and not _is_skipped_row(raw)
-    }
+    ran = {_skip_partition_key(r) for r in check_runs if not _is_skipped_row(r)}
+    # OMN-26815: a caller that ran writes only ``<caller> / <job>`` rows.
+    non_skipped_keys = ran | {(n.partition(" / ")[0], h) for n, h in ran}
     return [
         raw
         for raw in check_runs
@@ -1934,12 +1926,18 @@ def evaluate_external_sweep(
     events = check_run_event_index(workflow_runs)
     # OMN-17427: scope before collapsing so a newer non-PR success cannot
     # hide a PR failure under the same name. Reuse the existing skip policy.
-    rows = [
+    # Skips are superseded before the name and run scoping below, so an inner
+    # row that an earlier layer asserts still speaks for its skipped caller.
+    pr_rows = [
         raw
         for raw in check_runs or []
+        if resolve_check_run_event(raw, events) not in SWEEP_NON_PR_EVENTS
+    ]
+    rows = [
+        raw
+        for raw in drop_superseded_skips(pr_rows)
         if str(raw.get("name") or "") not in accounted
         and check_run_workflow_run_id(raw) not in own_run_ids
-        and resolve_check_run_event(raw, events) not in SWEEP_NON_PR_EVENTS
     ]
     # A row a declared-advisory check's mode admits lands in ``excluded`` as
     # "name (conclusion, declared advisory)"; an unreadable registry is a failure.

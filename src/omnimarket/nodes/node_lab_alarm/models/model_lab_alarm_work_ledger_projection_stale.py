@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class EnumWorkLedgerProjectionStaleOutcome(StrEnum):
-    """OK: the projection is inside its bound of the ledger file. ALARM: it trails the file by more than the bound, or holds no row in the window. INDETERMINATE: the ledger file or the projection cannot be read."""
+    """OK: the newest stored row is inside its age bound, or a breach is still waiting on its streak. ALARM: it is older than the bound, there is no row in the window, or the source cannot be read. INDETERMINATE: kept for readers of older run records; no run of this condition reads it."""
 
     OK = "OK"
     ALARM = "ALARM"

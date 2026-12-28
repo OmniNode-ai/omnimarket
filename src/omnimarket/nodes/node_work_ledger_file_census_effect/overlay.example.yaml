@@ -41,3 +41,13 @@ journal_env: ONEX_LEDGER_CENSUS_JOURNAL
 daily_history_file: daily-records.json
 daily_history_days: 35
 ratchet_file: src/omnimarket/nodes/node_work_ledger_file_census_effect/ratchet.yaml
+# The reader run (--run-readers): every command a repository lists under `reader_commands` is started with each of the
+# path_variables naming a file that does not exist. A command is {name, argv, covers: [repository-relative openers it
+# starts], placement: true for a lane placement up to its brief check, ok_exit_codes, timeout_seconds}. The private
+# readers and the placement are listed in the deployment overlay.
+reader_run:
+  # one answered row: its UTC stamp directly before the cell separator
+  row_stamp_pattern: '(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z) \|'
+  max_row_age_hours: 24
+  file_error_patterns: ['FileNotFoundError', 'No such file or directory', 'NotADirectoryError', 'IsADirectoryError', 'PermissionError']
+  attribute_error_patterns: ['AttributeError']

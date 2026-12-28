@@ -118,6 +118,13 @@ handler_routing:
         name: "HandlerQualityGateIntent"
         module: "omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate_intent"
       description: "Unwrap ModelQualityGateIntent from the orchestrator and publish ModelQualityGateResult to quality-gate-result.v1 (OMN-12294 — Kafka-native quality-gate-intent consumer for the pure-bus delegation chain)."
+# Built in process by container/container_numbers_grounded.py. The gate calls it for
+# the check numeric_grounding names. It subscribes to nothing, so it is declared here and not in handler_routing.
+in_process_handlers:
+  numbers_grounded:
+    handler:
+      module: "omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_numbers_grounded"
+      class: "HandlerNumbersGrounded"
 error_handling:
   retry_policy:
     max_retries: 0
@@ -255,7 +262,12 @@ identifier_grounding:
 # Measured on the matrix: zero refusals across the 20 prose trials whose DoD
 # passed, two refusals among the trials whose DoD failed.
 numeric_grounding:
-  policy_version: "numeric-grounding.v2"
+  # v3 (OMN-28676): the numbers of a file the model was shown count as given too.
+  # Only the text of a file that was read counts, not a folder listing and not a
+  # refused read. The files decide nothing else: whether the check runs, and which
+  # counts of a list are honest (counted_items), is read from the request alone, so
+  # a file can turn a refusal into a pass and never the reverse.
+  policy_version: "numeric-grounding.v3"
   check_name: "numbers_grounded"
   # A digit claim. The look-behind keeps numbers that belong to an identifier
   # (OMN-123, #45, v1.2, a/b/3, file.py:12, 2026-09-25) out of the claim set;
@@ -422,6 +434,17 @@ claim_grounding:
   # wherever they appear (paths and branch names too), so any second ticket
   # keeps the rows apart.
   ticket_id_pattern: '(?i)(?<![a-z0-9])OMN-\d+'
+  # OMN-21367. A worker's brief names its pull request and head on one line and
+  # writes what failed on the lines below ("ci=RED", "Cause: ..."). Those lines
+  # name no other thing, so they support a failed or blocked claim about the
+  # subject of the line they follow, or about its commit on that line. A blank
+  # line or a row that names another ticket or pull request ends the list.
+  # `completed` is left out on purpose: "5047 passed" in a cause line does not
+  # make the pull request merged, and that claim is still held to its own row.
+  fact_list:
+    subject_pattern: '(?i)(?<![a-z0-9])OMN-\d+|(?:[A-Za-z][A-Za-z0-9._-]*)?#\d{1,7}(?!\w)'
+    version_pattern: '(?<!\w)(?=[0-9a-f]*\d)[0-9a-f]{7,40}(?!\w)'
+    state_groups: [failed, blocked]
   excluded_answer_spans:
     - '```.*?(?:```|\Z)'
   # OMN-20492. The first word of a conventional commit subject is an imperative
@@ -513,6 +536,26 @@ cause_grounding:
     - '\[\s*unverified\s*\]'
     - '\(\s*not\s+verified\s*\)'
     - '\(\s*unconfirmed\s*\)'
+  # OMN-19432: where the request asks for a cause and hands over no material
+  # (causes_grounded.waived_unless_material_matches in
+  # task_class_contracts.v1.yaml), a reply whose every statement only says the
+  # cause is not known, or asks for more input, is not an answer and is refused.
+  # A statement holding a contrast word goes on to say something and counts.
+  # The line the facts_first prompt shape puts before the task. Facts computed
+  # from the prompt ahead of it are not material the caller handed over.
+  stated_task_marker: "The task, exactly as given:\n"
+  unanswered_markers:
+    - '\b(?:cause|reason)\b[^.\n]{0,40}\b(?:unknown|unclear|not\s+(?:known|stated|given|specified|clear))\b'
+    - '^\W*(?:unknown|unclear)\W*$'
+    - '\b(?:input|request|question|prompt|task|text)\b[^.\n]{0,20}\b(?:does|do)(?:\s+not|n''t)\s+(?:say|state|give|specify|hold|contain|mention|show|tell|identify)\b'
+    - '\b(?:cannot|can\s*not|can''t)\s+(?:answer|tell|say|determine|know|establish)\b'
+    - '\bi\s+(?:do\s+not|don''t)\s+know\b'
+    - '\bno\s+(?:way\s+to\s+tell|basis)\b'
+    - '\bno\s+(?:information|evidence|record|input|details?|logs?)\b[^.\n]*\b(?:provided|supplied|given|included|attached|available)\b'
+    - '^\W*(?:if|once|please)\b[^.\n]*\b(?:share|provide|paste|attach|send)\b'
+    - '\b(?:nobody|no[\s-]*one)\b[^.\n]{0,20}\bknows?\b[^.\n]{0,25}\bwhy\W*$'
+  unanswered_contrast_patterns:
+    - '\b(?:but|however|although|though|likely|probably|usually|typically|generally)\b'
   stop_words: [that, this, with, from, have, has, been, were, was, are, the, and, for, not, but, you, your, its, it, they, them, their, there, then, than, which, what, when, while, also, into, some, such, only, will, would, could, should, may, might, can, does, did, being, each, other, those, these, because, due, owing, caused, result, results, resulted, probably, likely, possibly, perhaps, maybe, presumably, most, cause, reason]
   min_word_length: 4
   stem_length: 5

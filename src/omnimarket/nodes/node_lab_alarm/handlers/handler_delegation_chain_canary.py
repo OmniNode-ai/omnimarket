@@ -256,10 +256,7 @@ class HandlerDelegationChainCanary:
             return self._with_delivery_failure(
                 result, (), f"delivery-unavailable:{type(exc).__name__}"
             )
-        entries = tuple(
-            f"{d.key} channel={d.channel.value} ledger={d.ledger.value}"
-            for d in reply.deliveries
-        )
+        entries = tuple(d.line() for d in reply.deliveries)
         if reply.outcome is EnumDeliveryOutcome.FAILED:
             return self._with_delivery_failure(
                 result, entries, f"delivery-failed:{reply.failure}"

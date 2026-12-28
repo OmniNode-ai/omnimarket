@@ -7,7 +7,7 @@ output for 580 to 590 s (rc=124), while a 21-check gate finished in 147 s. The g
 printed no phase line, so the stuck phase could not be named, and the closer treated
 rc=124 as final.
 
-Every phase of a local gate run (ticket read, product-clone freshness, each item)
+Each bound comes from the ``dod_verify_gate_limits`` store record (OMN-28340). Every phase of a local gate run (ticket read, product-clone freshness, each item)
 now writes one start line and one end line with elapsed seconds to stderr as it
 happens. Each phase also carries its own bound: when it is exceeded the phase is cut
 (a main-thread ``SIGALRM`` interrupts the blocked call; elsewhere the overrun is
@@ -18,7 +18,6 @@ bare timeout. The overall bound is not touched and no check is dropped.
 
 from __future__ import annotations
 
-import os
 import signal
 import sys
 import threading
@@ -26,27 +25,28 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+from omnimarket.handlers.operating_limits import read_limits
 from omnimarket.models.model_dod_verify_state import (
     PHASE_BOUND_MARKER,
     PHASE_TICKET_READ,
 )
+from omnimarket.models.model_operating_limits import ModelDodVerifyGateLimits
 
 PHASE_CLONE_FRESHNESS = "clone_freshness"
 PHASE_ITEM = "item"
 
-# Defaults sit well below the closer's ~580 s overall bound so a stuck phase ends the
-# gate with its name long before the caller's own timeout does.
-_DEFAULT_BOUNDS_S: dict[str, float] = {
-    PHASE_TICKET_READ: 60.0,
-    PHASE_CLONE_FRESHNESS: 150.0,
-    PHASE_ITEM: 300.0,
+# The bound of each phase kind is a key of the ``dod_verify_gate_limits`` store record.
+_BOUND_KEY = {
+    PHASE_TICKET_READ: "ticket_read_bound_s",
+    PHASE_CLONE_FRESHNESS: "clone_freshness_bound_s",
+    PHASE_ITEM: "item_bound_s",
 }
+GATE_LIMITS_RECORD = "dod_verify_gate_limits"
 
-_BOUND_ENV = {
-    PHASE_TICKET_READ: "DOD_VERIFY_GATE_TICKET_READ_BOUND_S",
-    PHASE_CLONE_FRESHNESS: "DOD_VERIFY_GATE_CLONE_FRESHNESS_BOUND_S",
-    PHASE_ITEM: "DOD_VERIFY_GATE_ITEM_BOUND_S",
-}
+
+def read_gate_limits() -> ModelDodVerifyGateLimits:
+    """The gate's three bounds, read now; :class:`LimitsUnreadError` names what was not read."""
+    return read_limits(GATE_LIMITS_RECORD, ModelDodVerifyGateLimits)
 
 
 class GatePhaseBoundExceeded(BaseException):
@@ -67,19 +67,6 @@ class GatePhaseBoundExceeded(BaseException):
         )
 
 
-def phase_bound_s(kind: str) -> float:
-    """The bound of a phase kind; a malformed or non-positive override uses the default."""
-    default = _DEFAULT_BOUNDS_S[kind]
-    raw = os.environ.get(_BOUND_ENV[kind], "").strip()
-    if not raw:
-        return default
-    try:
-        value = float(raw)
-    except ValueError:
-        return default
-    return value if value > 0 else default
-
-
 class _Frame:
     def __init__(self, name: str, bound_s: float) -> None:
         self.name = name
@@ -89,10 +76,10 @@ class _Frame:
 
 
 class GatePhaseTrace:
-    """Writes phase lines and enforces phase bounds when ``enabled``."""
+    """Writes phase lines and enforces phase bounds when ``limits`` are given."""
 
-    def __init__(self, *, enabled: bool) -> None:
-        self.enabled = enabled
+    def __init__(self, limits: ModelDodVerifyGateLimits | None = None) -> None:
+        self.limits = limits
         self._stack: list[_Frame] = []
         self._origin = time.monotonic()
 
@@ -125,10 +112,10 @@ class GatePhaseTrace:
     @contextmanager
     def phase(self, name: str, kind: str) -> Iterator[None]:
         """Run one phase: start line, bound, end line (with outcome and elapsed)."""
-        if not self.enabled:
+        if self.limits is None:
             yield
             return
-        bound_s = phase_bound_s(kind)
+        bound_s = float(getattr(self.limits, _BOUND_KEY[kind]))
         frame = _Frame(name, bound_s)
         previous = None
         if self._can_alarm() and not self._stack:
@@ -161,15 +148,16 @@ class GatePhaseTrace:
             )
 
 
-DISABLED_TRACE = GatePhaseTrace(enabled=False)
+DISABLED_TRACE = GatePhaseTrace()
 
 __all__: list[str] = [
     "DISABLED_TRACE",
+    "GATE_LIMITS_RECORD",
     "PHASE_BOUND_MARKER",
     "PHASE_CLONE_FRESHNESS",
     "PHASE_ITEM",
     "PHASE_TICKET_READ",
     "GatePhaseBoundExceeded",
     "GatePhaseTrace",
-    "phase_bound_s",
+    "read_gate_limits",
 ]

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import socket
 import sys
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -22,7 +23,20 @@ from omnimarket.handlers.overlay_store.customer_path_settings import load_store_
 from omnimarket.handlers.scm.handler_gateway_read_client import (
     HandlerGatewayReadClient,
 )
+from omnimarket.handlers.state_path import resolve_state_path
 from omnimarket.models.node_overlays.model_node_overlays import ModelPrStateReadOverlay
+from omnimarket.nodes.node_host_down_compute.handlers.handler_host_down import (
+    HandlerHostDown,
+)
+from omnimarket.nodes.node_host_down_reading_effect.adapters.fakes import (
+    FakeHostProber,
+)
+from omnimarket.nodes.node_host_down_reading_effect.adapters.probes import (
+    TcpHostProber,
+)
+from omnimarket.nodes.node_host_down_reading_effect.protocols import (
+    ProtocolHostProber,
+)
 from omnimarket.nodes.node_lab_alarm.adapters.condition_adapters import (
     CommandCensusSource,
     FileCensusSource,
@@ -77,8 +91,10 @@ from omnimarket.nodes.node_lab_alarm.adapters.receipt_adapters import (
     HttpDeliveredShaSource,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.restart_adapters import (
+    InMemoryPodRestartReader,
     InMemoryRestartBounds,
     InMemoryRestartReader,
+    KubectlPodRestartReader,
     SshDockerRestartReader,
     YamlLaneManifestBounds,
 )
@@ -94,6 +110,7 @@ from omnimarket.nodes.node_lab_alarm.adapters.runner_adapters import (
 from omnimarket.nodes.node_lab_alarm.adapters.runtime_adapters import (
     FileGrowthStreaks,
     FileRunRecords,
+    SshConfigAddress,
     SshDevImageSource,
     SshHygieneLastRunSource,
     lane_client_kwargs,
@@ -137,6 +154,15 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_queue_wait impo
 from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_queue_wait import (
     load_topics as delegation_queue_wait_load_topics,
 )
+from omnimarket.nodes.node_lab_alarm.handlers.handler_deployment_not_ready import (
+    HandlerDeploymentNotReady,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_deployment_not_ready import (
+    events_for as deployment_not_ready_events_for,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_deployment_not_ready import (
+    load_topics as deployment_not_ready_load_topics,
+)
 from omnimarket.nodes.node_lab_alarm.handlers.handler_failed_jobs import (
     HandlerFailedJobs,
 )
@@ -154,6 +180,15 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_handoff_refusal_unanswered
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_handoff_refusal_unanswered import (
     load_topics as handoff_refusal_load_topics,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_host_down_alarm import (
+    HandlerHostDownAlarm,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_host_down_alarm import (
+    events_for as host_down_events_for,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_host_down_alarm import (
+    load_topics as host_down_load_topics,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_house_route_drift import (
     HandlerHouseRouteDrift,
@@ -255,6 +290,10 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_queue_wai
     EnumDelegationQueueWaitOutcome,
     ModelDelegationQueueWaitCommand,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_deployment_not_ready import (
+    EnumDeploymentNotReadyOutcome,
+    ModelDeploymentNotReadyCommand,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_failed_jobs import (
     EnumFailedJobsOutcome,
     ModelFailedJobsCommand,
@@ -262,6 +301,10 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_failed_jobs import (
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_handoff_refusal_unanswered import (
     EnumHandoffRefusalOutcome,
     ModelHandoffRefusalCommand,
+)
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_host_down import (
+    EnumHostDownAlarmOutcome,
+    ModelHostDownAlarmCommand,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_house_route_drift import (
     EnumHouseRouteDriftOutcome,
@@ -309,10 +352,13 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_stale_indeterminate 
     ModelStaleIndeterminateCommand,
 )
 from omnimarket.nodes.node_lab_alarm.overlay import (
+    DEPLOYMENT_NOT_READY_RECORD,
     ModelContainerRestartsSettings,
     ModelDelegationQueueWaitSettings,
+    ModelDeploymentNotReadySettings,
     ModelFailedJobsSettings,
     ModelHandoffRefusalUnansweredSettings,
+    ModelHostDownAlarmSettings,
     ModelHouseRouteDriftSettings,
     ModelHygieneLastRunStaleSettings,
     ModelIdleRunnerSettings,
@@ -322,19 +368,25 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelLaneCensusSettings,
     ModelNodeUnreachableSettings,
     ModelOnexDevImageStaleSettings,
+    ModelPodRestartSettings,
     ModelStaleIndeterminateSettings,
+    load_deployment_not_ready_bound,
 )
 from omnimarket.nodes.node_lab_alarm.protocols import (
+    NotReadyBoundUnreadableError,
     ProtocolContainerRestartReader,
     ProtocolDelegationPickupSource,
     ProtocolDelegationReceiptSource,
+    ProtocolDeploymentReader,
     ProtocolDevImageSource,
     ProtocolGrowthStreakStore,
     ProtocolHouseRouteRowReader,
     ProtocolHygieneLastRunSource,
     ProtocolJobReader,
     ProtocolK3sDatastoreReader,
+    ProtocolLabHostTable,
     ProtocolNodeKubeletReader,
+    ProtocolPodRestartReader,
     ProtocolQueuedJobReader,
     ProtocolRestartBoundSource,
     ProtocolRouteLadderReader,
@@ -350,6 +402,9 @@ from omnimarket.nodes.node_lab_alarm.runtime_lab_alarm_db_standby import (
 from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import (
     load_overlay as load_delivery_overlay,
 )
+from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_placement import (
+    load_host_table,
+)
 
 __all__ = [
     "CONDITION_VERBS",
@@ -364,9 +419,11 @@ __all__ = [
     "build_onex_dev_image_stale_ports",
     "build_stale_indeterminate_handler",
     "journal_exit",
+    "read_store_not_ready_bound",
     "run_condition_verb",
     "run_container_restarts",
     "run_delegation_queue_wait",
+    "run_deployment_not_ready",
     "run_failed_jobs",
     "run_handoff_refusal_unanswered",
     "run_house_route_drift",
@@ -691,7 +748,37 @@ def build_container_restarts_handler(
         bounds=bounds,
         reader=reader,
         delivery=_delivery_for(overlay),
+        pods=_pod_restart_reader(overlay, settings),
     )
+
+
+def _inmemory_pod_restart_reader(
+    settings: ModelPodRestartSettings,
+) -> ProtocolPodRestartReader:
+    return InMemoryPodRestartReader()
+
+
+def _runtime_pod_restart_reader(
+    settings: ModelPodRestartSettings,
+) -> ProtocolPodRestartReader:
+    return KubectlPodRestartReader(settings.kubectl_command)
+
+
+_POD_RESTART_READERS: dict[
+    str, Callable[[ModelPodRestartSettings], ProtocolPodRestartReader]
+] = {
+    "inmemory": _inmemory_pod_restart_reader,
+    "runtime": _runtime_pod_restart_reader,
+}
+
+
+def _pod_restart_reader(
+    overlay: ModelLabAlarmOverlay, settings: ModelContainerRestartsSettings
+) -> ProtocolPodRestartReader | None:
+    """None when the settings declare no cluster; else the reader of the overlay's backend."""
+    if settings.kubernetes is None:
+        return None
+    return _POD_RESTART_READERS[overlay.bus.backend](settings.kubernetes)
 
 
 def _inmemory_job_reader(settings: ModelFailedJobsSettings) -> ProtocolJobReader:
@@ -713,6 +800,101 @@ def build_failed_jobs_reader(
 ) -> ProtocolJobReader:
     """The Job reader of the overlay's backend: kubectl through the overlay's prefix on the runtime backend, fixtures in memory."""
     return _JOB_READERS[overlay.bus.backend](settings)
+
+
+def read_store_not_ready_bound() -> int:
+    """The deployment-not-ready bound from the settings store; an unset or unread one is named."""
+    key = f"{DEPLOYMENT_NOT_READY_RECORD}.max_not_ready_seconds"
+    try:
+        record = load_deployment_not_ready_bound()
+    except Exception as exc:  # every failure is one fact: the bound was not read
+        raise NotReadyBoundUnreadableError(
+            f"{key} was not read: {type(exc).__name__}"
+        ) from None
+    if record is None:
+        raise NotReadyBoundUnreadableError(f"{key} is unset in the settings store")
+    return record.max_not_ready_seconds
+
+
+def _inmemory_not_ready_bound() -> int:
+    raise NotReadyBoundUnreadableError("no fixture bound")
+
+
+#: Backend to (Deployment reader, bound source).
+_DEPLOYMENT_NOT_READY_PORTS: dict[
+    str,
+    Callable[
+        [ModelDeploymentNotReadySettings],
+        tuple[ProtocolDeploymentReader, Callable[[], int]],
+    ],
+] = {
+    "inmemory": lambda _settings: (InMemoryJobReader(), _inmemory_not_ready_bound),
+    "runtime": lambda settings: (
+        SshKubectlJobReader(settings.kubectl_command),
+        read_store_not_ready_bound,
+    ),
+}
+
+_DEPLOYMENT_NOT_READY_EXIT: dict[EnumDeploymentNotReadyOutcome, int] = {
+    EnumDeploymentNotReadyOutcome.OK: 0,
+    EnumDeploymentNotReadyOutcome.ALARM: 2,
+    EnumDeploymentNotReadyOutcome.INDETERMINATE: 3,
+}
+
+
+def run_deployment_not_ready(
+    verb: str,
+    *,
+    overlay: ModelLabAlarmOverlay,
+    handler: HandlerDeploymentNotReady | None = None,
+    out: Callable[[str], object] = sys.stdout.write,
+) -> int:
+    """One deployment-not-ready tick."""
+    settings = overlay.deployment_not_ready
+    if settings is None:
+        sys.stderr.write(
+            "LAB-ALARM-REFUSED deployment_not_ready: the overlay has no deployment_not_ready block; "
+            "the other verbs do not need it\n"
+        )
+        return 1
+    if handler is None:
+        reader, bound = _DEPLOYMENT_NOT_READY_PORTS[overlay.bus.backend](settings)
+        handler = HandlerDeploymentNotReady(
+            settings=settings,
+            reader=reader,
+            bound=bound,
+            since=FileGrowthStreaks(
+                resolve_state_path(
+                    settings.state_path,
+                    purpose="lab deployment-not-ready first-seen store",
+                )
+            ),
+            clock=lambda: datetime.now(UTC),
+            delivery=_delivery_for(overlay),
+        )
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    result = handler.handle(
+        ModelDeploymentNotReadyCommand(
+            correlation_id=f"lab-alarm-deployment-not-ready-{now}",
+            write=not verb.endswith("-probe"),
+        )
+    )
+    for topic, body in deployment_not_ready_events_for(
+        result, deployment_not_ready_load_topics()
+    ):
+        out(f"EVENT topic={topic} correlation_id={body['correlation_id']}\n")
+    out(
+        f"DEPLOYMENT-NOT-READY outcome={result.outcome.value} alarms={len(result.alarms)} "
+        f"reasons={','.join(result.reasons) or 'none'}\n"
+    )
+    out(f"READ {result.evidence}\n")
+    for alarm in result.alarms:
+        out(f"ALARM {alarm}\n")
+    for entry in result.delivery:
+        out(f"DELIVERY {entry}\n")
+    if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
+        return _DEPLOYMENT_NOT_READY_EXIT[EnumDeploymentNotReadyOutcome.ALARM]
+    return _DEPLOYMENT_NOT_READY_EXIT[result.outcome]
 
 
 def _inmemory_k3s_datastore_reader(
@@ -875,6 +1057,12 @@ _NODE_UNREACHABLE_EXIT: dict[EnumNodeUnreachableOutcome, int] = {
     EnumNodeUnreachableOutcome.OK: 0,
     EnumNodeUnreachableOutcome.ALARM: 2,
     EnumNodeUnreachableOutcome.INDETERMINATE: 3,
+}
+
+_HOST_DOWN_EXIT: dict[EnumHostDownAlarmOutcome, int] = {
+    EnumHostDownAlarmOutcome.OK: 0,
+    EnumHostDownAlarmOutcome.ALARM: 2,
+    EnumHostDownAlarmOutcome.INDETERMINATE: 3,
 }
 
 _LAB_PASS_RECEIPT_EXIT: dict[EnumLabPassReceiptOutcome, int] = {
@@ -1129,6 +1317,102 @@ def run_node_unreachable(
     if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
         return _NODE_UNREACHABLE_EXIT[EnumNodeUnreachableOutcome.ALARM]
     return _NODE_UNREACHABLE_EXIT[result.outcome]
+
+
+def _no_fixture_host_table() -> ProtocolLabHostTable:
+    raise OSError("no fixture host table")
+
+
+def _inmemory_host_down_ports(
+    settings: ModelHostDownAlarmSettings,
+) -> tuple[
+    Callable[[], ProtocolLabHostTable], ProtocolHostProber, ProtocolGrowthStreakStore
+]:
+    return _no_fixture_host_table, FakeHostProber({}), InMemoryGrowthStreaks()
+
+
+def _runtime_host_down_ports(
+    settings: ModelHostDownAlarmSettings,
+) -> tuple[
+    Callable[[], ProtocolLabHostTable], ProtocolHostProber, ProtocolGrowthStreakStore
+]:
+    return (
+        load_host_table,
+        TcpHostProber(),
+        FileGrowthStreaks(
+            resolve_state_path(
+                settings.state_path, purpose="lab host-down failure store"
+            )
+        ),
+    )
+
+
+_HOST_DOWN_PORTS: dict[
+    str,
+    Callable[
+        [ModelHostDownAlarmSettings],
+        tuple[
+            Callable[[], ProtocolLabHostTable],
+            ProtocolHostProber,
+            ProtocolGrowthStreakStore,
+        ],
+    ],
+] = {
+    "inmemory": _inmemory_host_down_ports,
+    "runtime": _runtime_host_down_ports,
+}
+
+
+def run_host_down(
+    verb: str,
+    *,
+    overlay: ModelLabAlarmOverlay,
+    handler: HandlerHostDownAlarm | None = None,
+    out: Callable[[str], object] = sys.stdout.write,
+) -> int:
+    """One host-down tick, from whichever host runs it."""
+    settings = overlay.host_down
+    if settings is None:
+        sys.stderr.write(
+            "LAB-ALARM-REFUSED host_down: the overlay has no host_down block; "
+            "the other verbs do not need it\n"
+        )
+        return 1
+    if handler is None:
+        table_source, prober, failures = _HOST_DOWN_PORTS[overlay.bus.backend](settings)
+        handler = HandlerHostDownAlarm(
+            settings=settings,
+            table_source=table_source,
+            prober=prober,
+            compute=HandlerHostDown(),
+            address_of=SshConfigAddress(settings.probe_timeout_seconds),
+            failures=failures,
+            delivery=_delivery_for(overlay),
+            observer=socket.gethostname(),
+        )
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    result = handler.handle(
+        ModelHostDownAlarmCommand(
+            correlation_id=f"lab-alarm-host-down-{now}",
+            write=not verb.endswith("-probe"),
+        )
+    )
+    for topic, body in host_down_events_for(result, host_down_load_topics()):
+        out(f"EVENT topic={topic} correlation_id={body['correlation_id']}\n")
+    out(
+        f"HOST-DOWN outcome={result.outcome.value} alarms={len(result.alarms)} "
+        f"reasons={','.join(result.reasons) or 'none'}\n"
+    )
+    out(f"EVIDENCE {result.evidence}\n")
+    for alarm in result.alarms:
+        out(f"ALARM {alarm}\n")
+    for entry in result.delivery:
+        out(f"DELIVERY {entry}\n")
+    if result.failure:
+        sys.stderr.write(f"LAB-ALARM-HOST-DOWN failure={result.failure}\n")
+    if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
+        return _HOST_DOWN_EXIT[EnumHostDownAlarmOutcome.ALARM]
+    return _HOST_DOWN_EXIT[result.outcome]
 
 
 def _delegation_consumer_client_config(
@@ -1789,6 +2073,10 @@ CONDITION_VERBS: tuple[str, ...] = (
     "k3s-datastore-probe",
     "node-unreachable",
     "node-unreachable-probe",
+    "deployment-not-ready",
+    "deployment-not-ready-probe",
+    "host-down",
+    "host-down-probe",
     "delegation-consumer-live",
     "delegation-consumer-live-probe",
     "handoff-refusal-unanswered",
@@ -1869,6 +2157,14 @@ def add_condition_parsers(
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
         )
+    for verb in ("deployment-not-ready", "deployment-not-ready-probe"):
+        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
+            fault="none"
+        )
+    for verb in ("host-down", "host-down-probe"):
+        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
+            fault="none"
+        )
     for verb in ("handoff-refusal-unanswered", "handoff-refusal-unanswered-probe"):
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
@@ -1942,6 +2238,10 @@ def run_condition_verb(
         )
     if base == "node-unreachable":
         return run_node_unreachable(verb, overlay=overlay)
+    if base == "deployment-not-ready":
+        return run_deployment_not_ready(verb, overlay=overlay)
+    if base == "host-down":
+        return run_host_down(verb, overlay=overlay)
     if base == "handoff-refusal-unanswered":
         return run_handoff_refusal_unanswered(verb, overlay=overlay)
     if base == "house-route-drift":

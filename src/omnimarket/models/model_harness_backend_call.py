@@ -21,6 +21,7 @@ from omnimarket.enums.enum_harness_rung_refusal import EnumHarnessRungRefusal
 from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
     EnumDelegationBackendSurface,
 )
+from omnimarket.models.model_answer_limit_facts import ModelAnswerLimitFacts
 
 HarnessExitCause = Literal[
     "completed",
@@ -34,6 +35,19 @@ HarnessExitCause = Literal[
     "api_key_login_refused",
     "credential_refused",
 ]
+
+# OMN-23381: the exit causes of an attempt that ended before any model answered it: the
+# harness never started, or had no login or credential to call with. A process, turn,
+# timeout or output failure is not listed, since a model may have been reached.
+HARNESS_NO_MODEL_EXIT_CAUSES: frozenset[str] = frozenset(
+    {
+        "launch_failed",
+        "not_logged_in",
+        "startup_refused",
+        "api_key_login_refused",
+        "credential_refused",
+    }
+)
 
 
 class ModelHarnessBackendCallRequest(BaseModel):
@@ -68,6 +82,8 @@ class ModelHarnessRunReceipt(BaseModel):
     exit_code: int | None = None
     # The model the harness reports it ran, when it reports one; None is unknown, never the requested name.
     model: str | None = None
+    # OMN-23381: the endpoint the call went to, or ``harness on <machine>`` when the route declares none.
+    host: str | None = None
     # A refusal names the offending variable (never its value); empty otherwise.
     detail: str = ""
     # OMN-22350: which credential legs gave no login, when the run ends not_logged_in.
@@ -84,7 +100,7 @@ class ModelHarnessGateVerdict(BaseModel):
     gate_kind: str = Field(min_length=1)
 
 
-class ModelHarnessAttemptRecord(BaseModel):
+class ModelHarnessAttemptRecord(ModelAnswerLimitFacts):
     """One attempt: the rung that ran, what it cost and what the gate said.
 
     One of these is written per attempt, accepted or not; it is the cost record the
@@ -99,6 +115,8 @@ class ModelHarnessAttemptRecord(BaseModel):
     backend_id: str = Field(min_length=1)
     harness: str = Field(min_length=1)
     model_name: str | None = None
+    # OMN-23381: who answered; absent when the attempt ended before any model did.
+    host: str | None = Field(default=None, exclude_if=lambda value: value is None)
     tokens_in: int | None = Field(default=None, ge=0)
     tokens_out: int | None = Field(default=None, ge=0)
     cost_usd: Decimal | None = Field(default=None, ge=0)
@@ -125,7 +143,7 @@ class ModelHarnessRungRefusal(BaseModel):
     refusals: tuple[EnumHarnessRungRefusal, ...]
 
 
-class ModelHarnessBackendCallResult(BaseModel):
+class ModelHarnessBackendCallResult(ModelAnswerLimitFacts):
     """The call's outcome; ``attempts`` is empty only when nothing was admitted."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")

@@ -247,7 +247,7 @@ class RoutingIntentDecider:
         # them, so a request could queue behind bulk work while another server of its rung was idle. A pinned backend
         # or a customer's own provider leaves nothing to pick, so nothing is read for either.
         load_state = (
-            read_spread_load_snapshot()
+            read_spread_load_snapshot(tenant_id=tenant_id)
             if tenant_overlay is None and not intent.payload.backend_id
             else None
         )

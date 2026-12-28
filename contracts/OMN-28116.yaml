@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC15", "AC18", "AC25"]
+delivers: ["AC22"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -76,6 +76,11 @@ requirements:
     acceptance:
       - id: "AC20"
         statement: "AC20: one placement that finds no host or a host fault does not stop the fill pass: the pass goes on to its next lines and stops only after three such answers in a row -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_no_host_run_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac22"
+    statement: "the floor step leaves the pass time to print its FILL line and end before the job's deadline"
+    acceptance:
+      - id: "AC22"
+        statement: "AC22: the fill pass gives the floor step only the time the job has left: the derivation stops inside it, stores what it derived, and the pass prints its FILL line and ends before the job's deadline -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect/test_floor_step_deadline_omn28116.py -q fails at the merge base and passes on the change"
   - id: "req-omn28116-ac23"
     statement: "the fill pass's ledger snapshot read reads only the lines the snapshot writes"
     acceptance:
@@ -86,6 +91,16 @@ requirements:
     acceptance:
       - id: "AC25"
         statement: "AC25: a line stored held carries the reason it is held and the time the hold ends: queue-load --held refuses without both, queue-read --reasons prints them, and once that time has passed the line is leased like any waiting line with no hand step -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_held_line_reason_until_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac26"
+    statement: "the floor of running lanes counts workers, not install probes"
+    acceptance:
+      - id: "AC26"
+        statement: "AC26: a running install probe does not count toward the fill pass's floor of running lanes and still counts against its ceiling -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect/test_floor_count_without_probes_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac27"
+    statement: "one fill pass judges every queue line on one reading of the umbrella ticket set"
+    acceptance:
+      - id: "AC27"
+        statement: "AC27: a fill pass reads the umbrella ticket set from the settings store once and uses that one value for every line it looks at, so a later read the store does not answer cannot end the pass -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_umbrella_read_once_omn28116.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -253,6 +268,17 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_work_ledger_host_mirror_effect/test_snapshot_read_time_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn28116-floor-counts-workers"
+    description: >-
+      A running install probe does not count toward the floor of running lanes and still counts against the ceiling; the pass
+      prints the workers as running= and the rest as not_workers. Both cases fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC26"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_floor_count_without_probes_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn28116-ac25-held-line"
     description: >-
       queue-load --held refuses without a reason and a time with a UTC offset and stores nothing, queue-read --reasons
@@ -272,4 +298,44 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac25 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_held_line_reason_until_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac27-umbrella-read-once"
+    description: >-
+      Over a settings-store double that answers one read of the umbrella set and refuses the next, a fill-tick pass places
+      its lines and the queue-plan step hands the set to the launch step; a pass whose one read is refused leases nothing.
+    source: "manual"
+    binds_ac: ["AC27"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_umbrella_read_once_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac27-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the read-once test file runs through the lab work unit.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac27 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_umbrella_read_once_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac22-floor-step-closing"
+    description: >-
+      The floor step ends the closing seconds of pass_budget before the pass does; a step killed for time names the part
+      it was in and the parts not reached. Four of the five cases fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC22"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_floor_step_deadline_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac22-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the floor-step deadline test file runs through the lab work unit.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac22 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_floor_step_deadline_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."

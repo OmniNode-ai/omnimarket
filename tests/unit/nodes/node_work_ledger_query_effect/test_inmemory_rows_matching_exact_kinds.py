@@ -46,13 +46,13 @@ def _reader() -> InMemoryWorkLedgerQueryReader:
 
 def test_canonical_kind_keeps_only_the_exact_row_type() -> None:
     rows = _reader().read_rows_matching(
-        since=SINCE, until=UNTIL, kinds=("STATUS",), contains=None
+        since=SINCE, until=UNTIL, kinds=("STATUS",), contains=()
     )
     assert [r.row_id for r in rows] == ["upper"]
 
 
 def test_lower_case_kind_does_not_match_the_canonical_row_type() -> None:
     rows = _reader().read_rows_matching(
-        since=SINCE, until=UNTIL, kinds=("status",), contains=None
+        since=SINCE, until=UNTIL, kinds=("status",), contains=()
     )
     assert [r.row_id for r in rows] == ["lower"]

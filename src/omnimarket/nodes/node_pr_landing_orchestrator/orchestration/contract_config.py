@@ -61,8 +61,8 @@ _KEYS = frozenset(
         "github_mode_by_repository",
         "dry_run_operations",
         "served_base_refs",
-        "companion_exempt_repositories",
         "queue_repositories",
+        "main_without_grant_repositories",
         "observed_prompt_repositories",
         "arm_policy",
     }
@@ -179,8 +179,8 @@ def config_from_block(block: object) -> PrLandingOrchestratorConfig:
         dry_run_operations=dry_run_operations,
         served_base_refs=_served_bases(block),
         arm_policy=arm_policy,
-        companion_exempt_repos=_repositories(block, "companion_exempt_repositories"),
         queue_repos=_repositories(block, "queue_repositories"),
+        grant_free_repos=_repositories(block, "main_without_grant_repositories"),
         observed_prompt_repos=_repositories(block, "observed_prompt_repositories"),
     )
 

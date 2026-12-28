@@ -50,6 +50,7 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     _delegation_absent,
     _hint_text,
     _say,
+    _spinner_frames,
 )
 from omnimarket.nodes.node_onex_setup_effect.tui_tabs import (
     _TabbedScreen,
@@ -813,7 +814,7 @@ class DelegationScreen(_TabbedScreen[None]):
         if self._steps is None:
             return
         glyphs = tui_design().glyphs
-        frames = tui_design().spinner.frames
+        frames = _spinner_frames()
         lines = Text()
         for key, state in self._steps:
             name = (

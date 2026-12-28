@@ -27,7 +27,10 @@ class EnumLaneBriefTierMode(StrEnum):
 
 
 class EnumLaneBriefRung(StrEnum):
-    """The delegation chain of a model-selected tier, in order: lab GPU hosts, then GLM, then Sonnet."""
+    """The delegation chain of a model-selected tier, in order: lab GPU hosts, then GLM, then Sonnet.
+
+    Sonnet closes the chain but is never called: a tier that reaches it refuses the pack.
+    """
 
     LOCAL = "local"
     GLM = "glm"
@@ -38,8 +41,13 @@ class EnumLaneBriefRung(StrEnum):
 MODEL_SELECTED_TIERS: frozenset[EnumLaneBriefTier] = frozenset(
     {EnumLaneBriefTier.EXEMPLAR}
 )
+#: The rungs that are Claude. A judgement tier is never assembled by one (OMN-25556 AC1).
+CLAUDE_LANE_BRIEF_RUNGS: frozenset[EnumLaneBriefRung] = frozenset(
+    {EnumLaneBriefRung.SONNET}
+)
 
 __all__ = [
+    "CLAUDE_LANE_BRIEF_RUNGS",
     "MODEL_SELECTED_TIERS",
     "EnumLaneBriefRung",
     "EnumLaneBriefTier",
