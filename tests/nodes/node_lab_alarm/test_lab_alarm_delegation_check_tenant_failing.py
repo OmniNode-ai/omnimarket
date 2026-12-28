@@ -229,6 +229,30 @@ def test_delegation_check_repeated_failure_a_pass_after_an_alarm_ends_the_episod
     assert len(rig.channel.posts) == sent + 1
 
 
+@pytest.mark.parametrize("quiet", ["no-runs", "unreadable"])
+@pytest.mark.parametrize(
+    "since_the_alarm",
+    [((30, True),), ((30, True), (45, False))],
+    ids=["newest-run-passed", "passed-then-failed-once"],
+)
+def test_delegation_check_repeated_failure_a_pass_ends_the_episode_while_another_tenant_is_undecided(
+    quiet: str, since_the_alarm: tuple[tuple[int, bool], ...]
+) -> None:
+    rig = _Rig(tenants=(_TENANT, "other-check-tenant"))
+    if quiet == "unreadable":
+        rig.sources["other-check-tenant"].unreadable = "projection-read-http-503"
+    rig.tick(_run(0, ok=False), _run(15, ok=False))
+    assert len(rig.channel.posts) == 1
+
+    recovery = rig.tick(*(_run(minute, ok=ok) for minute, ok in since_the_alarm))
+    assert recovery.outcome is EnumDelegationCheckTenantOutcome.INDETERMINATE
+    assert len(rig.channel.posts) == 1
+
+    again = rig.tick(_run(60, ok=False), _run(75, ok=False))
+    assert again.outcome is EnumDelegationCheckTenantOutcome.ALARM
+    assert len(rig.channel.posts) == 2
+
+
 @pytest.mark.parametrize("case", ["no-runs", "unreadable"])
 def test_delegation_check_repeated_failure_a_tenant_with_no_runs_or_an_unreadable_source_is_indeterminate(
     case: str,

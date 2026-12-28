@@ -164,7 +164,7 @@ description: >
   The delegation-check-tenant-failing condition (HandlerDelegationCheckTenantFailing, verb delegation-check-tenant-failing, OMN-28022) reads each
   check tenant the overlay lists its own newest page of delegation runs from the decisions exposure. It alarms when a tenant's newest
   consecutive_failures judged runs all failed, naming the tenant, the count, the failing step and the newest run's time; a pass among
-  them raises none, and a newest judged pass ends the tenant's episode. A tenant with no judged run or an unreadable source is
+  them raises none and ends the tenant's episode, whatever the other tenants read. A tenant with no judged run or an unreadable source is
   undecided, never stops the others, and makes the run INDETERMINATE when nothing alarms.
 
 handler:

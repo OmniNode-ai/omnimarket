@@ -6,8 +6,8 @@ Each check tenant the overlay lists is read its own newest page of delegation ru
 the contract names under pickup_wait_reading, through the same source the queue-wait reading uses, one instance
 per tenant. A run whose terminal recorded no outcome is not judged; among the judged ones, newest first, the
 newest ``consecutive_failures`` must all have failed before the tenant alarms, naming the tenant, the count, the
-failing step of the newest run and its time. A pass anywhere among them raises none, and a newest judged pass
-ends the tenant's episode.
+failing step of the newest run and its time. A pass anywhere among them raises none and ends the tenant's
+episode, whatever the other tenants read.
 
 A tenant whose source cannot be read, or that has no judged run, is undecided and never stops the others: the
 run is ALARM when any tenant alarms, else INDETERMINATE while any is undecided, else OK.
@@ -121,11 +121,9 @@ class HandlerDelegationCheckTenantFailing:
                 undecided.append(f"no-runs:{tenant}")
                 continue
             newest = judged[: self._rules.consecutive_failures]
-            if newest[0].terminal_ok:
+            if any(run.terminal_ok for run in newest):
                 recovered.append(tenant)
-            elif len(newest) == self._rules.consecutive_failures and not any(
-                run.terminal_ok for run in newest
-            ):
+            elif len(newest) == self._rules.consecutive_failures:
                 alarms.append(self._alarm(tenant, newest))
         if alarms:
             outcome = EnumDelegationCheckTenantOutcome.ALARM
@@ -172,9 +170,7 @@ class HandlerDelegationCheckTenantFailing:
                 condition=CONDITION,
                 outcome=EnumDeliveryCondition(outcome.value),
                 alarms=tuple(alarms),
-                cleared_subjects=tuple(recovered)
-                if outcome is EnumDelegationCheckTenantOutcome.ALARM
-                else (),
+                cleared_subjects=tuple(recovered),
                 evidence="; ".join(a.detail for a in alarms),
             )
         )
