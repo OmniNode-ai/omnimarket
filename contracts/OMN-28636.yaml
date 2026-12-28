@@ -16,6 +16,8 @@ context:
       - label: AC1
         criterion_hash: "sha256:e82436f6ab41636d440338fe27c8406d1a3b9d5f29632b3bfeedcb79c76668fd"
         proposed_by: lane=q-savings28636-1408
+        accepted_by: lane=q-rd9409-0025
+        accepted_at: '2026-12-28T08:03:26Z'
 requirements:
   - id: req-savings-row-identity
     statement: "A savings estimate row is identified by tenant and run."
