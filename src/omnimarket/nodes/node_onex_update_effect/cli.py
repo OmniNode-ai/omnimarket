@@ -36,6 +36,9 @@ from omnimarket.models.onex_update import (
     ModelOnexUpdateRequest,
     ModelOnexUpdateStep,
 )
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+    tui_design,
+)
 from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
     DOCS_URL,
     LOG_NAME,
@@ -96,8 +99,9 @@ def _beside(step: ModelOnexUpdateStep) -> Iterator[str]:
             known.append(say("update_speed", size=size_of(step.speed)))
             if step.left is not None:
                 known.append(time_left(step.left))
-        for count in range(len(known), 0, -1):
-            yield "  ·  ".join(known[:count])
+        while known:
+            yield tui_design().drawing.wide_separator.join(known)
+            known.pop()
     else:
         yield step.line
 
@@ -114,9 +118,9 @@ class ProgressBar:
         self._full_colour = main_colour()
         self._empty_colour = terminal_colour("muted")
         encoding = (getattr(sys.stdout, "encoding", None) or "").lower()
-        self._full, self._empty = (
-            ("■", "■" if self._colour else "･") if "utf" in encoding else ("#", "-")
-        )
+        # A full cell and an empty one, read before the update replaces their file.
+        cells = say("update_bar_colour" if self._colour else "update_bar_plain")
+        self._full, self._empty = cells if "utf" in encoding else "#-"
         self._shown = -1
         self._waits = False
         self._width = _BAR_WIDTH
